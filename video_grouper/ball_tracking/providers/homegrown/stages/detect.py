@@ -122,7 +122,15 @@ class DetectStage(ProcessingStage):
     ) -> dict[str, Any] | None:
         cfg = self.provider_config
         in_path = Path(artifacts["input_path"])
-        detections_path = in_path.with_name("detections.json")
+        # Honor a pre-set detections_path (used by secondary passes that
+        # need to keep multiple sibling JSONs from clobbering each other).
+        # Default: drop next to the input video.
+        detections_path = (
+            Path(artifacts["detections_path"])
+            if artifacts.get("detections_path")
+            else in_path.with_name("detections.json")
+        )
+        detections_path.parent.mkdir(parents=True, exist_ok=True)
 
         if cfg.model_key:
             # Production path: license-acquire, decrypt in memory, run.

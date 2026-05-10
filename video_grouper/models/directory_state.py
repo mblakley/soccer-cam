@@ -320,6 +320,76 @@ class DirectoryState:
             pass
         return None
 
+    # ------------------------------------------------------------------
+    # Secondary run tracking
+    # ------------------------------------------------------------------
+    # The secondary-render feature can produce multiple ancillary passes
+    # per game (one per configured (label, model_path) pair). Each pass
+    # records its outcome under state.json["secondary_runs"][label] so
+    # the discovery processor can dedupe re-enqueues across cycles.
+
+    def set_secondary_run(self, label: str, run_data: dict) -> None:
+        """Merge a single secondary-run entry into state.json under FileLock.
+
+        Args:
+            label: Label key under ``secondary_runs`` (matches the
+                ``SecondaryModelEntry.label`` from config).
+            run_data: Dict with ``status`` (``done``/``failed``),
+                ``output``, ``model_path``, ``finished_at`` (ISO8601).
+        """
+        try:
+            with FileLock(self.state_file_path):
+                state_data: dict = {
+                    "files": {},
+                    "status": "pending",
+                    "error_message": None,
+                }
+                if os.path.exists(self.state_file_path):
+                    try:
+                        with open(self.state_file_path, "r") as f:
+                            state_data = json.load(f)
+                    except (json.JSONDecodeError, FileNotFoundError):
+                        pass
+
+                runs = state_data.get("secondary_runs") or {}
+                if not isinstance(runs, dict):
+                    runs = {}
+                runs[label] = run_data
+                state_data["secondary_runs"] = runs
+
+                os.makedirs(os.path.dirname(self.state_file_path), exist_ok=True)
+                temp_path = self.state_file_path + ".tmp"
+                with open(temp_path, "w") as f:
+                    json.dump(state_data, f, indent=4)
+                os.replace(temp_path, self.state_file_path)
+        except TimeoutError as e:
+            logger.error(
+                "Timeout updating secondary_runs[%s] for %s: %s",
+                label,
+                self.directory_path,
+                e,
+            )
+        except Exception as e:
+            logger.error(
+                "Could not update secondary_runs[%s] for %s: %s",
+                label,
+                self.directory_path,
+                e,
+            )
+
+    def get_secondary_runs(self) -> dict:
+        """Read all secondary-run entries; empty dict if none recorded."""
+        try:
+            with FileLock(self.state_file_path):
+                if os.path.exists(self.state_file_path):
+                    with open(self.state_file_path, "r") as f:
+                        state_data = json.load(f)
+                    runs = state_data.get("secondary_runs") or {}
+                    return runs if isinstance(runs, dict) else {}
+        except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
+            pass
+        return {}
+
     def _update_state_field(self, key: str, value) -> None:
         """Read-modify-write a single state.json field under FileLock.
 

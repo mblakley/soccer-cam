@@ -109,17 +109,22 @@ class VideoGrouperApp:
         #   tray runs the BallTrackingProcessor for this provider, not us.
         # - homegrown: pure ONNX/CUDA compute (Session 0 fine); we run it.
         # See `~/.claude/plans/web-ui-consolidation.md` Phase 0a for the matrix.
+        # The secondary-render feature also runs in the service (homegrown
+        # stack) regardless of the primary provider, so a service-side
+        # BallTrackingProcessor is also needed when secondary is enabled.
         self.ball_tracking_processor = None
         self.ball_tracking_discovery_processor = None
+        self.ball_tracking_secondary_processor = None
         bt = self.config.ball_tracking
-        if bt.enabled and bt.provider == "homegrown":
+        secondary_active = (
+            bt.enabled and bt.secondary.enabled and bool(bt.secondary.models)
+        )
+        service_side_homegrown = bt.enabled and bt.provider == "homegrown"
+        if service_side_homegrown or secondary_active:
             # Side-effect import: registers the BallTrackingProvider implementations.
             import video_grouper.ball_tracking.register_providers  # noqa: F401
             from video_grouper.task_processors.ball_tracking_processor import (
                 BallTrackingProcessor,
-            )
-            from video_grouper.task_processors.ball_tracking_discovery_processor import (
-                BallTrackingDiscoveryProcessor,
             )
 
             self.ball_tracking_processor = BallTrackingProcessor(
@@ -127,19 +132,36 @@ class VideoGrouperApp:
                 config=self.config,
                 upload_processor=self.upload_processor,
             )
+        if service_side_homegrown:
+            from video_grouper.task_processors.ball_tracking_discovery_processor import (
+                BallTrackingDiscoveryProcessor,
+            )
+
             self.ball_tracking_discovery_processor = BallTrackingDiscoveryProcessor(
                 storage_path=self.storage_path,
                 config=self.config,
                 ball_tracking_processor=self.ball_tracking_processor,
             )
-        elif bt.enabled and bt.provider == "autocam_gui":
+        if secondary_active:
+            from video_grouper.task_processors.ball_tracking_secondary_discovery_processor import (
+                BallTrackingSecondaryDiscoveryProcessor,
+            )
+
+            self.ball_tracking_secondary_processor = (
+                BallTrackingSecondaryDiscoveryProcessor(
+                    storage_path=self.storage_path,
+                    config=self.config,
+                    ball_tracking_processor=self.ball_tracking_processor,
+                )
+            )
+        if bt.enabled and bt.provider == "autocam_gui" and not secondary_active:
             # Linux refusal already happened at the top of __init__.
             logger.info(
                 "BALL_TRACKING: provider = autocam_gui; the service does not run "
                 "ball-tracking processors (Session 0 has no GUI). Run the tray "
                 "for AutoCam, or switch [BALL_TRACKING].provider to 'homegrown'."
             )
-        elif bt.enabled:
+        elif bt.enabled and bt.provider not in ("autocam_gui", "homegrown"):
             logger.warning(
                 "BALL_TRACKING: unknown provider %r; ball-tracking disabled",
                 bt.provider,
@@ -510,6 +532,8 @@ class VideoGrouperApp:
             self.processors.append(self.ball_tracking_processor)
         if self.ball_tracking_discovery_processor:
             self.processors.append(self.ball_tracking_discovery_processor)
+        if self.ball_tracking_secondary_processor:
+            self.processors.append(self.ball_tracking_secondary_processor)
         # Polling processors last -- StateAuditor discover_work() must see
         # already-loaded queues to avoid duplicate enqueues.
         self.processors.extend(self.camera_pollers.values())

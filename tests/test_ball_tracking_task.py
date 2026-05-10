@@ -133,7 +133,7 @@ class TestExecute:
 
         assert result is True
         assert mock_invoke.call_count == 1
-        executable, in_path, out_path = mock_invoke.call_args.args
+        executable, in_path, out_path, _group_dir = mock_invoke.call_args.args
         assert executable == "fake.exe"
         assert in_path == str(input_path)
         assert out_path == "/tmp/out.mp4"

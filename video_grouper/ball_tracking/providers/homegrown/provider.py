@@ -19,7 +19,11 @@ class HomegrownProvider(BallTrackingProvider):
         self.config = config
 
     async def run(
-        self, input_path: str, output_path: str, ctx: ProviderContext
+        self,
+        input_path: str,
+        output_path: str,
+        ctx: ProviderContext,
+        extra_artifacts: dict[str, Any] | None = None,
     ) -> bool:
         # Threaded artifacts dict — stages mutate / replace keys as they go.
         # Conventional keys:
@@ -28,11 +32,15 @@ class HomegrownProvider(BallTrackingProvider):
         #   stitched_path:   set by stitch_correct (and copied to input_path)
         #   detections_path: per-frame detections JSON written by detect
         #   trajectory_path: smoothed (x, y) per-frame JSON written by track
+        # extra_artifacts lets a caller pre-seed sidecar paths so
+        # secondary passes don't clobber each other's JSONs.
         artifacts: dict[str, Any] = {
             "input_path": input_path,
             "output_path": output_path,
             "group_dir": str(ctx.group_dir),
         }
+        if extra_artifacts:
+            artifacts.update(extra_artifacts)
 
         for stage_name in self.config.enabled_stages:
             try:

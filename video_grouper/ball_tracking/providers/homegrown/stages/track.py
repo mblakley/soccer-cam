@@ -86,7 +86,12 @@ class TrackStage(ProcessingStage):
             )
 
         in_path = Path(artifacts["input_path"])
-        trajectory_path = in_path.with_name("trajectory.json")
+        trajectory_path = (
+            Path(artifacts["trajectory_path"])
+            if artifacts.get("trajectory_path")
+            else in_path.with_name("trajectory.json")
+        )
+        trajectory_path.parent.mkdir(parents=True, exist_ok=True)
 
         populated = await asyncio.to_thread(
             _run_tracking,

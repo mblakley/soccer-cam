@@ -53,9 +53,13 @@ def register_service_tasks() -> None:
     from .tasks.ball_tracking.external_ball_tracking_task import (
         ExternalBallTrackingTask,
     )
+    from .tasks.ball_tracking.ball_tracking_secondary_task import (
+        BallTrackingSecondaryTask,
+    )
 
     task_registry.register_task(BallTrackingTask)
     task_registry.register_task(ExternalBallTrackingTask)
+    task_registry.register_task(BallTrackingSecondaryTask)
 
 
 def register_tray_tasks() -> None:
