@@ -5,17 +5,17 @@
 ## Field-boundary reference-label training (in progress, 2026-06-11)
 
 Building an in-house "trained model" model to replace the third-party reference model field-polygon
-model, on branch `feat/field-keypoint-reference-labeling`. Code is complete and unit-tested:
-`training/field_keypoints/` (package: augment, dataset, model) plus
-`training/cli/{generate,train,eval,export}_field_keypoints.py`. See DECISIONS 2026-06-11
+model, on branch `feat/field-outline-reference-labeling`. Code is complete and unit-tested:
+`training/field_outline/` (package: augment, dataset, model) plus
+`training/cli/{generate,train,eval,export}_field_outline.py`. See DECISIONS 2026-06-11
 and EXP-008.
 
 **Next steps (run on the GPU server — footage + CUDA are local there):**
 1. Archive `D:/soccer-cam-storage` Reolink games to `F:` (team-routed Heat/Flash) and
-   confirm zero UNKNOWN team routing (`generate_field_labels --dry-run`).
-2. `generate_field_labels` over the F: archive → per-frame labels + overlays.
-3. `train_field_keypoints` (overfit smoke first, then full run).
-4. `eval_field_keypoints` on held-out venues; `export_field_keypoints --check` for parity.
+   confirm zero UNKNOWN team routing (`generate_field_outline_labels --dry-run`).
+2. `generate_field_outline_labels` over the F: archive → per-frame labels + overlays.
+3. `train_field_outline` (overfit smoke first, then full run).
+4. `eval_field_outline` on held-out venues; `export_field_outline --check` for parity.
 
 ## What's Running
 
