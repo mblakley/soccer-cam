@@ -18,6 +18,19 @@ from video_grouper.models import MatchInfo
 
 logger = logging.getLogger(__name__)
 
+# Google may return a superset of the requested scopes (e.g. it folds in
+# openid/email/profile when the same OAuth client was also used for a sign-in),
+# which trips oauthlib's strict equality check. Relaxing it is the standard,
+# documented handling — the granted token still carries the scopes we need.
+os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
+
+
+def _strip_angle_brackets(text: str | None) -> str:
+    """YouTube's API rejects ``<`` and ``>`` in titles/descriptions — drop them."""
+    if not text:
+        return text or ""
+    return text.replace("<", "").replace(">", "")
+
 
 class YouTubeQuotaError(Exception):
     """Raised when YouTube API quota is exceeded. Should not be retried immediately."""
@@ -27,11 +40,14 @@ class YouTubeQuotaError(Exception):
 
 MAX_RETRIES = 5
 
-# If modifying these scopes, delete the token.json file.
+# The single broad ``youtube`` scope covers upload + playlists + read, so it's
+# the only scope we request. ``youtube.upload`` is intentionally NOT requested:
+# it's a subset of ``youtube``, and on a published consent screen that doesn't
+# list it Google rejects the whole request with ``invalid_scope``. Tokens granted
+# the older three-scope set already include ``youtube``, so they keep working
+# without a forced re-auth. (If modifying scopes, delete token.json to re-consent.)
 SCOPES = [
-    "https://www.googleapis.com/auth/youtube.upload",
-    "https://www.googleapis.com/auth/youtube.readonly",
-    "https://www.googleapis.com/auth/youtube",  # Required for playlist operations
+    "https://www.googleapis.com/auth/youtube",
 ]
 API_SERVICE_NAME = "youtube"
 API_VERSION = "v3"
@@ -464,6 +480,10 @@ class YouTubeUploader:
         logger.info(
             f"Uploading {os.path.basename(video_path)} ({file_size / (1024 * 1024):.1f} MB)"
         )
+
+        # YouTube's API rejects '<' and '>' in metadata — strip before building.
+        title = _strip_angle_brackets(title)
+        description = _strip_angle_brackets(description)
 
         try:
             # Prepare the request body

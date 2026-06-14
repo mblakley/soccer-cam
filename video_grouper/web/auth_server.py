@@ -25,6 +25,9 @@ Trust model: unauthenticated. Default bind is localhost; anyone who can
 reach the port is treated as the signed-in TTT user.
 """
 
+import base64
+import hashlib
+import hmac
 import html
 import json
 import logging
@@ -341,23 +344,50 @@ def auto_claim_camera_manager(client: TTTApiClient) -> None:
     logger.info("Camera-manager auto-claim returned %d row(s)", len(rows))
 
 
-# In-memory OAuth state store for the YouTube flow. Maps an
-# unguessable random ``state`` token to the wizard's chosen
-# ``storage_path`` (so the callback writes ``token.json`` to the
-# right place even when the wizard's storage_path doesn't match the
-# service's current config) and the URL to redirect to after success.
-# Entries expire after 10 minutes to bound memory growth on abandoned
-# attempts and prevent stale state-token replay.
+# Stateless, signed OAuth ``state`` for the YouTube flow. ``/start`` and
+# ``/callback`` can be served by different worker processes — or by a process
+# that restarted between the two — so an in-memory store loses the state and the
+# callback fails with "state mismatch". Instead we pack (return_to, callback_uri,
+# issued-at) into the state and sign it with a per-install key derived from the
+# user's ``client_secret.json``. The callback re-derives the key and verifies the
+# signature + freshness: unforgeable without filesystem access, and
+# self-validating with zero server-side storage (restart-/worker-safe).
 _YT_STATE_TTL_SECONDS = 600
-_yt_oauth_states: dict[str, dict] = {}
 
 
-def _yt_states_gc() -> None:
-    """Drop OAuth state entries older than the TTL."""
-    cutoff = time.time() - _YT_STATE_TTL_SECONDS
-    stale = [k for k, v in _yt_oauth_states.items() if v["created_at"] < cutoff]
-    for k in stale:
-        _yt_oauth_states.pop(k, None)
+def _yt_state_key(secret_file: Path) -> bytes:
+    """Per-install HMAC key bound to ``client_secret.json`` (never leaves disk)."""
+    return hashlib.sha256(secret_file.read_bytes()).digest()
+
+
+def _b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64u_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _yt_sign_state(payload: dict, key: bytes) -> str:
+    """Return ``<b64url(payload)>.<b64url(hmac-sha256)>``."""
+    body = _b64u(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    sig = _b64u(hmac.new(key, body.encode("ascii"), hashlib.sha256).digest())
+    return f"{body}.{sig}"
+
+
+def _yt_verify_state(state: str, key: bytes) -> dict | None:
+    """Return the payload if the signature is valid and unexpired, else ``None``."""
+    try:
+        body, sig = state.split(".", 1)
+        expected = _b64u(hmac.new(key, body.encode("ascii"), hashlib.sha256).digest())
+        if not hmac.compare_digest(sig, expected):
+            return None
+        payload = json.loads(_b64u_decode(body))
+        if time.time() - float(payload.get("t", 0)) > _YT_STATE_TTL_SECONDS:
+            return None
+        return payload
+    except Exception:
+        return None
 
 
 def _read_youtube_status(token_file: Path) -> dict:
@@ -1152,11 +1182,20 @@ def create_app(
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme
         host = request.headers.get("host") or request.url.netloc
         callback_uri = f"{proto}://{host}/auth/youtube/callback"
+        # Stateless signed state — survives a service restart / multiple workers
+        # between /start and /callback (no in-memory store to lose).
+        state = _yt_sign_state(
+            {"r": return_to, "c": callback_uri, "t": time.time()},
+            _yt_state_key(secret_file),
+        )
         try:
             flow = make_youtube_flow(str(secret_file), callback_uri)
-            authorize_url, state = flow.authorization_url(
+            # No include_granted_scopes: it folds previously granted scopes
+            # (e.g. openid/email from a TTT sign-in under the same client) into
+            # the token response and trips oauthlib's strict scope check.
+            authorize_url, _ = flow.authorization_url(
+                state=state,
                 access_type="offline",
-                include_granted_scopes="true",
                 prompt="consent",
             )
         except Exception as exc:
@@ -1167,13 +1206,7 @@ def create_app(
                 ),
                 status_code=500,
             )
-        _yt_states_gc()
-        _yt_oauth_states[state] = {
-            "return_to": return_to,
-            "callback_uri": callback_uri,
-            "created_at": time.time(),
-        }
-        logger.info("Starting YouTube OAuth, state=%s return_to=%s", state, return_to)
+        logger.info("Starting YouTube OAuth, return_to=%s", return_to)
         return RedirectResponse(url=authorize_url, status_code=302)
 
     @app.get("/auth/youtube/callback", response_class=HTMLResponse)
@@ -1197,20 +1230,33 @@ def create_app(
                 ),
                 status_code=400,
             )
-        _yt_states_gc()
-        entry = _yt_oauth_states.pop(state, None)
-        if entry is None:
+        secret_file = storage / "youtube" / "client_secret.json"
+        if not secret_file.exists():
             return HTMLResponse(
                 _ERROR_TEMPLATE.format(
                     message=(
-                        "OAuth state mismatch. The sign-in attempt expired or "
-                        "was tampered with — please start over from the "
+                        "No YouTube <code>client_secret.json</code> on disk — "
+                        'start over from the <a href="/">dashboard</a>.'
+                    )
+                ),
+                status_code=400,
+            )
+        payload = _yt_verify_state(state, _yt_state_key(secret_file))
+        if payload is None:
+            return HTMLResponse(
+                _ERROR_TEMPLATE.format(
+                    message=(
+                        "This YouTube sign-in link has expired or was tampered "
+                        "with — please start over from the "
                         '<a href="/">dashboard</a>.'
                     )
                 ),
                 status_code=400,
             )
-        secret_file = storage / "youtube" / "client_secret.json"
+        callback_uri = payload["c"]
+        return_to = payload.get("r", "/")
+        if not return_to.startswith("/") or return_to.startswith("//"):
+            return_to = "/"
         try:
             from video_grouper.utils.youtube_upload import make_youtube_flow
         except ImportError as exc:
@@ -1221,14 +1267,18 @@ def create_app(
                 status_code=500,
             )
         try:
-            flow = make_youtube_flow(str(secret_file), entry["callback_uri"])
+            flow = make_youtube_flow(str(secret_file), callback_uri)
             flow.fetch_token(code=code)
             creds = flow.credentials
         except Exception as exc:
             logger.error("YouTube OAuth callback failed: %s", exc)
             return HTMLResponse(
                 _ERROR_TEMPLATE.format(
-                    message=f"OAuth exchange failed: {html.escape(str(exc))}"
+                    message=(
+                        "Couldn't complete YouTube sign-in: "
+                        f"{html.escape(str(exc))}. Please start over from the "
+                        '<a href="/">dashboard</a>.'
+                    )
                 ),
                 status_code=400,
             )
@@ -1237,7 +1287,7 @@ def create_app(
         token_path.write_text(creds.to_json(), encoding="utf-8")
         clear_auth_needed(storage_path, "youtube")
         logger.info("YouTube OAuth complete, token saved to %s", token_path)
-        return RedirectResponse(url=entry["return_to"], status_code=303)
+        return RedirectResponse(url=return_to, status_code=303)
 
     @app.post("/recordings/{name}/reprocess")
     async def reprocess_recording(name: str, request: Request) -> Response:

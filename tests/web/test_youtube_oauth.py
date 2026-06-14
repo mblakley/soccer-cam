@@ -52,14 +52,6 @@ def client(storage, tmp_path):
         yield c
 
 
-@pytest.fixture(autouse=True)
-def reset_state_store():
-    """Each test gets a fresh OAuth state store."""
-    auth_server._yt_oauth_states.clear()
-    yield
-    auth_server._yt_oauth_states.clear()
-
-
 def _write_client_secret(storage):
     yt_dir = storage / "youtube"
     yt_dir.mkdir(parents=True, exist_ok=True)
@@ -180,8 +172,14 @@ def test_start_redirects_to_google_with_state(client, storage):
     assert qs["redirect_uri"] == ["http://localhost:8765/auth/youtube/callback"]
     assert qs["access_type"] == ["offline"]
     assert qs["prompt"] == ["consent"]
+    # include_granted_scopes is intentionally absent (it caused scope-change errors).
+    assert "include_granted_scopes" not in qs
     state_token = qs["state"][0]
-    assert state_token in auth_server._yt_oauth_states
+    # The state is a self-contained signed token, not a server-side dict key.
+    key = auth_server._yt_state_key(storage / "youtube" / "client_secret.json")
+    payload = auth_server._yt_verify_state(state_token, key)
+    assert payload is not None
+    assert payload["c"].endswith("/auth/youtube/callback")
 
 
 def test_start_honors_return_to(client, storage):
@@ -190,7 +188,8 @@ def test_start_honors_return_to(client, storage):
         "/auth/youtube/start?return_to=/setup/youtube", follow_redirects=False
     )
     state_token = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
-    assert auth_server._yt_oauth_states[state_token]["return_to"] == "/setup/youtube"
+    key = auth_server._yt_state_key(storage / "youtube" / "client_secret.json")
+    assert auth_server._yt_verify_state(state_token, key)["r"] == "/setup/youtube"
 
 
 def test_start_rejects_external_return_to(client, storage):
@@ -199,8 +198,9 @@ def test_start_rejects_external_return_to(client, storage):
         "/auth/youtube/start?return_to=https://evil.example", follow_redirects=False
     )
     state_token = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    key = auth_server._yt_state_key(storage / "youtube" / "client_secret.json")
     # Anything not starting with a single "/" gets normalized to "/"
-    assert auth_server._yt_oauth_states[state_token]["return_to"] == "/"
+    assert auth_server._yt_verify_state(state_token, key)["r"] == "/"
 
 
 # ----- /auth/youtube/callback -------------------------------------------------
@@ -212,7 +212,8 @@ def test_callback_rejects_missing_state(client):
     assert "missing" in r.text.lower()
 
 
-def test_callback_rejects_unknown_state(client):
+def test_callback_rejects_unknown_state(client, storage):
+    _write_client_secret(storage)
     r = client.get(
         "/auth/youtube/callback?code=abc&state=nonexistent", follow_redirects=False
     )
@@ -226,24 +227,37 @@ def test_callback_surfaces_google_error(client):
     assert "access_denied" in r.text
 
 
-# ----- _yt_states_gc ----------------------------------------------------------
+# ----- signed stateless OAuth state -------------------------------------------
 
 
-def test_state_gc_drops_expired_entries():
-    auth_server._yt_oauth_states.clear()
-    auth_server._yt_oauth_states["fresh"] = {
-        "return_to": "/",
-        "callback_uri": "x",
-        "created_at": time.time(),
-    }
-    auth_server._yt_oauth_states["old"] = {
-        "return_to": "/",
-        "callback_uri": "x",
-        "created_at": time.time() - auth_server._YT_STATE_TTL_SECONDS - 1,
-    }
-    auth_server._yt_states_gc()
-    assert "fresh" in auth_server._yt_oauth_states
-    assert "old" not in auth_server._yt_oauth_states
+def test_signed_state_roundtrips():
+    key = b"k" * 32
+    state = auth_server._yt_sign_state(
+        {"r": "/setup/youtube", "c": "http://localhost:8765/cb", "t": time.time()}, key
+    )
+    payload = auth_server._yt_verify_state(state, key)
+    assert payload is not None
+    assert payload["r"] == "/setup/youtube"
+    assert payload["c"] == "http://localhost:8765/cb"
+
+
+def test_signed_state_rejects_tampered_or_wrong_key():
+    key = b"k" * 32
+    state = auth_server._yt_sign_state({"r": "/", "c": "x", "t": time.time()}, key)
+    # Wrong key → signature mismatch.
+    assert auth_server._yt_verify_state(state, b"x" * 32) is None
+    # Tampered body → signature mismatch.
+    body, sig = state.split(".", 1)
+    assert auth_server._yt_verify_state(f"{body}AA.{sig}", key) is None
+    # Structurally invalid.
+    assert auth_server._yt_verify_state("not-a-state", key) is None
+
+
+def test_signed_state_rejects_expired():
+    key = b"k" * 32
+    stale = time.time() - auth_server._YT_STATE_TTL_SECONDS - 1
+    state = auth_server._yt_sign_state({"r": "/", "c": "x", "t": stale}, key)
+    assert auth_server._yt_verify_state(state, key) is None
 
 
 # ----- /auth/youtube/upload-credentials --------------------------------------
