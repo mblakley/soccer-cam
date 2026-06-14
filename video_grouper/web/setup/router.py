@@ -311,19 +311,19 @@ def _render_youtube_body(has_secret: bool, has_token: bool) -> str:
         "Library</strong>, find <em>YouTube Data API v3</em>, click "
         "<strong>Enable</strong>.</li>"
         "<li>Open <strong>APIs &amp; Services &rsaquo; OAuth consent "
-        "screen</strong>, configure as <em>External</em>, and add these "
-        "scopes:"
+        "screen</strong>, configure as <em>External</em>, fill the app name "
+        "+ your email, and add this scope:"
         '<pre style="margin:0.4rem 0;font-size:11px;">'
-        "https://www.googleapis.com/auth/youtube.upload\n"
-        "https://www.googleapis.com/auth/youtube.readonly\n"
         "https://www.googleapis.com/auth/youtube"
         "</pre>"
-        "Add your own Google account as a Test user.</li>"
+        "Then <strong>Publish</strong> the app (Publishing status &rsaquo; "
+        "<em>In production</em>) so your login doesn't expire every 7 days "
+        "&mdash; ignore the &ldquo;needs verification&rdquo; notice, it's not "
+        "required for your own channel.</li>"
         "<li>Open <strong>APIs &amp; Services &rsaquo; Credentials</strong>, "
         "click <strong>Create credentials &rsaquo; OAuth client ID</strong>, "
-        "pick <em>Desktop app</em>, and authorize "
-        "<code>http://127.0.0.1:8765/auth/youtube/callback</code> as a "
-        "redirect URI.</li>"
+        "pick <em>Desktop app</em>, and Create. No redirect URIs to add "
+        "&mdash; Desktop clients allow loopback automatically.</li>"
         "<li>Download the JSON file and upload it below.</li>"
         "</ol>"
     )
@@ -379,6 +379,10 @@ def _render_youtube_body(has_secret: bool, has_token: bool) -> str:
             "Google will redirect you back here, and the resulting token "
             "will be saved to <code>&lt;storage&gt;/youtube/token.json</code>."
             "</p>"
+            '<p class="muted">If Google warns &ldquo;this app isn\'t '
+            "verified,&rdquo; click <strong>Advanced &rsaquo; Go to &hellip; "
+            "(unsafe)</strong> &mdash; it's your own app uploading to your own "
+            "channel.</p>"
             '<div class="row">'
             '<a class="btn" href="/auth/youtube/start?return_to=/setup/youtube">'
             "Authorize with YouTube</a>"

@@ -1,6 +1,9 @@
 # YouTube Upload Setup
 
-This document explains how to set up YouTube API credentials for automatic video uploads.
+soccer-cam uploads to **your own** YouTube channel using **your own** Google Cloud
+OAuth client (BYO). It's a one-time, ~5-minute setup; after that uploads are
+hands-off. soccer-cam never uses a shared/third-party client — your credentials
+stay on your machine and your daily API quota is yours alone.
 
 ## Prerequisites
 
@@ -9,80 +12,76 @@ This document explains how to set up YouTube API credentials for automatic video
 
 ## Setup Instructions
 
-### 1. Create a Google Cloud Project
+### 1. Create a Google Cloud project
 
-1. Go to the [Google Cloud Console](https://console.cloud.google.com/)
-2. Click on the project dropdown at the top of the page and select "New Project"
-3. Enter a name for your project and click "Create"
-4. Select your newly created project from the project dropdown
+1. Open the [Google Cloud Console](https://console.cloud.google.com/).
+2. Click the project dropdown (top bar) → **New Project**, name it (e.g. "soccer-cam"),
+   **Create**, then select it.
 
 ### 2. Enable the YouTube Data API v3
 
-1. In your project, go to "APIs & Services" > "Library"
-2. Search for "YouTube Data API v3"
-3. Click on the API in the results
-4. Click "Enable"
+1. **APIs & Services → Library**.
+2. Search **YouTube Data API v3**, open it, click **Enable**.
 
-### 3. Create OAuth 2.0 Credentials
+### 3. Configure the OAuth consent screen — and PUBLISH it
 
-1. Go to "APIs & Services" > "Credentials"
-2. Click "Create Credentials" and select "OAuth client ID"
-3. If prompted, configure the OAuth consent screen:
-   - User Type: External
-   - App name: "Soccer Camera YouTube Uploader" (or your preferred name)
-   - User support email: Your email address
-   - Developer contact information: Your email address
-   - Add the following scopes:
-     - `https://www.googleapis.com/auth/youtube.upload`
-     - `https://www.googleapis.com/auth/youtube.readonly`
-     - `https://www.googleapis.com/auth/youtube` (required for playlist operations)
-   - Add your email as a test user
-4. Create the OAuth client ID:
-   - Application type: Desktop app
-   - Name: "Soccer Camera YouTube Uploader" (or your preferred name)
-5. Click "Create"
-6. **Important**: After creating the client ID, click on it to edit and add the following Authorized redirect URIs:
-   - `http://localhost:8080/` (note the trailing slash)
-7. Click "Save"
-8. Download the JSON file by clicking the download icon
-9. Rename the downloaded file to `client_secret.json`
+1. **APIs & Services → OAuth consent screen**.
+2. **User type: External** → Create.
+3. Fill the required fields: **App name** (e.g. "soccer-cam"), **User support email**,
+   **Developer contact email**. (No website, privacy policy, or domain is needed.)
+4. **Scopes**: add the single scope `https://www.googleapis.com/auth/youtube`
+   (this one broad scope covers upload, playlists, and read).
+5. **Publish the app.** On the consent-screen page set **Publishing status → In production**
+   (click **Publish app** and confirm).
 
-### 4. Configure the Application
+   > **This step is important.** If you leave the app in **Testing**, Google expires your
+   > login every **7 days** and you'll have to reconnect weekly. Publishing to *In production*
+   > makes the connection effectively permanent.
+   >
+   > When you publish, Google may warn that the app "will need to be verified." **Ignore that
+   > and publish anyway** — verification is only needed to remove the unverified-app warning
+   > for *other* people. For your own channel it's unnecessary; you'll just click through a
+   > one-time warning the first time you connect (see step 6).
 
-1. Place the `client_secret.json` file in the `youtube` directory inside your storage path
-   - The application will automatically create this directory if it doesn't exist
-   - For example, if your storage path is `/path/to/storage`, place the file at `/path/to/storage/youtube/client_secret.json`
-2. Update the `config.ini` file to enable YouTube uploads:
-   ```ini
-   [YOUTUBE]
-   enabled = true
-   privacy_status = unlisted
-   
-   # Playlist configuration for processed videos
-   [youtube.playlist.processed]
-   # Format string for playlist name. Available variables: {my_team_name}, {opponent_team_name}, {location}
-   name_format = {my_team_name} 2013s
-   description = Processed videos for {my_team_name} 2013s team
-   privacy_status = unlisted
-   
-   # Playlist configuration for raw videos
-   [youtube.playlist.raw]
-   # Format string for playlist name. Available variables: {my_team_name}, {opponent_team_name}, {location}
-   name_format = {my_team_name} 2013s - Full Field
-   description = Raw full field videos for {my_team_name} 2013s team
-   privacy_status = unlisted
-   ```
+### 4. Create the OAuth client ID (Desktop app)
 
-### 5. First-time Authentication
+1. **APIs & Services → Credentials → Create Credentials → OAuth client ID**.
+2. **Application type: Desktop app**, give it a name, **Create**.
+   (Desktop clients accept loopback redirects automatically — you do **not** need to add any
+   "Authorized redirect URIs".)
+3. **Download JSON** and rename it to `client_secret.json`.
 
-When the application attempts to upload a video for the first time, it will:
+### 5. Connect soccer-cam to YouTube
 
-1. Open a browser window asking you to sign in to your Google account
-2. Request permission to upload videos to YouTube on your behalf
-3. After granting permission, you'll be redirected to a "localhost" page
-4. The application will automatically receive the authorization code and save the token
+1. In soccer-cam, open the **dashboard** (or the setup wizard's **YouTube** step) and **upload
+   your `client_secret.json`**. (It's stored at `<storage>/youtube/client_secret.json`.)
+2. Click **Authorize with YouTube**.
+3. Sign in with the Google account that owns your channel. If you see **"Google hasn't verified
+   this app,"** click **Advanced → Go to … (unsafe)** — this is expected for your own
+   unpublished-for-verification app and is safe.
+4. You'll land back on the soccer-cam dashboard showing **Authorized**. Done — this is a
+   one-time step; soccer-cam refreshes the token automatically from here on.
 
-This authentication process only needs to be completed once. Subsequent uploads will use the saved token.
+### 6. Enable uploads in config
+
+```ini
+[YOUTUBE]
+enabled = true
+privacy_status = unlisted
+
+# Playlist configuration for processed videos
+[youtube.playlist.processed]
+# Format string. Variables: {my_team_name}, {opponent_team_name}, {location}
+name_format = {my_team_name} 2013s
+description = Processed videos for {my_team_name} 2013s team
+privacy_status = unlisted
+
+# Playlist configuration for raw videos
+[youtube.playlist.raw]
+name_format = {my_team_name} 2013s - Full Field
+description = Raw full field videos for {my_team_name} 2013s team
+privacy_status = unlisted
+```
 
 ## Video Title and Playlist Features
 
@@ -114,21 +113,21 @@ You can customize the playlist naming format in the configuration UI under Setti
 
 ## Troubleshooting
 
-- **Error: "redirect_uri_mismatch"**: This means the redirect URI used by the application doesn't match any authorized URIs in your Google Cloud Console. Make sure you've added both versions (with and without trailing slash) of the redirect URIs to your OAuth client:
-  - `http://localhost:8080/` (with trailing slash)
-  - `http://localhost:8080` (without trailing slash)
-  - `http://127.0.0.1:8080/` (with trailing slash)
-  - `http://127.0.0.1:8080` (without trailing slash)
+- **Your login keeps expiring (~weekly), or `invalid_grant: Token has been expired or revoked`**:
+  your OAuth consent screen is still in **Testing**, which expires the token every 7 days. Set
+  **Publishing status → In production** (Setup step 3.5), then reconnect once from the dashboard
+  (**YouTube → Re-authenticate**).
+- **`redirect_uri_mismatch`**: you created a **Web application** client instead of a **Desktop app**
+  client. Delete it and create a **Desktop app** OAuth client (Setup step 4) — loopback redirects
+  then work automatically, with no URIs to register.
+- **`invalid_scope`**: the `https://www.googleapis.com/auth/youtube` scope isn't listed on your
+  consent screen. Add it (Setup step 3.4); soccer-cam requests only this one scope.
+- **"Google hasn't verified this app"**: expected for a BYO app — click **Advanced → Go to …
+  (unsafe)** to continue. It's your own app uploading to your own channel.
+- **`quota exceeded`**: the YouTube Data API allows ~6 uploads/day on the default quota (each upload
+  costs ~1,600 of 10,000 daily units). Wait for the daily reset, or request a quota increase in your
+  project.
+- **Need to reconnect or switch channels**: dashboard → **YouTube → Re-authenticate** (or
+  *Re-authorize a different account*).
 
-- **Error: "insufficientPermissions"**: Make sure you've added all required scopes to your OAuth consent screen:
-  - `https://www.googleapis.com/auth/youtube.upload`
-  - `https://www.googleapis.com/auth/youtube.readonly`
-  - `https://www.googleapis.com/auth/youtube`
-  
-  You may need to delete your existing `token.json` file and re-authenticate if you've updated the scopes.
-
-- **Error: "invalid_grant"**: The token may have expired. Delete the `token.json` file and restart the authentication process.
-- **Error: "quota exceeded"**: YouTube API has daily quotas. If you exceed them, you'll need to wait until the quota resets.
-- **Error: "unauthorized_client"**: Ensure your OAuth consent screen is properly configured and your application has the correct scopes.
-
-For more information, refer to the [YouTube Data API documentation](https://developers.google.com/youtube/v3/docs). 
+For more information, see the [YouTube Data API documentation](https://developers.google.com/youtube/v3/docs).
