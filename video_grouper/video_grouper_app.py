@@ -18,6 +18,9 @@ from video_grouper.task_processors import (
 )
 from video_grouper.task_processors.register_tasks import register_service_tasks
 from video_grouper.task_processors.update_check_processor import UpdateCheckProcessor
+from video_grouper.task_processors.youtube_token_health_processor import (
+    YouTubeTokenHealthProcessor,
+)
 from video_grouper.utils.config import Config
 from video_grouper.utils.error_tracker import ErrorTracker
 from video_grouper.utils.logger import get_logger, setup_logging_from_config
@@ -640,6 +643,16 @@ class VideoGrouperApp:
             shutdown_callback=self._shutdown_for_upgrade,
         )
 
+        # Keeps the YouTube refresh token warm and flags a needed re-auth (dashboard
+        # banner + NTFY) before an upload is ever blocked. No-op until connected.
+        self.youtube_token_health_processor = YouTubeTokenHealthProcessor(
+            storage_path=self.storage_path,
+            config=self.config,
+            ntfy_service=getattr(self.ntfy_processor, "ntfy_service", None)
+            if self.ntfy_processor
+            else None,
+        )
+
         # Queue processors must start (and load_state) BEFORE StateAuditor
         # runs discover_work(), otherwise duplicate items get queued.
         self.processors = list(self.download_processors.values())
@@ -681,6 +694,7 @@ class VideoGrouperApp:
         self.processors.extend(self.camera_pollers.values())
         self.processors.append(self.state_auditor)
         self.processors.append(self.update_check_processor)
+        self.processors.append(self.youtube_token_health_processor)
 
         self._shutdown_event = asyncio.Event()
 
