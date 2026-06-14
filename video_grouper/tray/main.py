@@ -136,6 +136,58 @@ class UpdateStatusPoller(threading.Thread):
                 logger.warning("on_cleared callback raised: %s", exc)
 
 
+class YouTubeAuthStatusPoller(threading.Thread):
+    """Polls the cross-process ``youtube_auth_needed`` flag the service writes
+    (on an upload auth failure or from the periodic token health check) and
+    bridges its transitions onto the tray's Qt signals, so a needed YouTube
+    re-auth surfaces as an OS notification the user can act on — closing the loop
+    for headless service installs where there's no other prompt.
+
+    - ``youtube`` flag appears: fire ``on_needed`` once with the error message.
+    - flag clears (re-auth succeeded): fire ``on_cleared`` once.
+    """
+
+    POLL_INTERVAL_SECONDS = 60
+
+    def __init__(self, storage_path: str, on_needed, on_cleared):
+        super().__init__()
+        self.storage_path = storage_path
+        self.on_needed = on_needed
+        self.on_cleared = on_cleared
+        self.daemon = True
+        self._stop = threading.Event()
+        self._flagged = False
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        from video_grouper.web.auth_status import list_auth_needed
+
+        while not self._stop.is_set():
+            try:
+                self._handle_flags(list_auth_needed(self.storage_path))
+            except Exception as exc:
+                logger.warning("youtube auth status poll error: %s", exc)
+            self._stop.wait(self.POLL_INTERVAL_SECONDS)
+
+    def _handle_flags(self, flags: list[dict]) -> None:
+        entry = next((f for f in flags if f.get("provider") == "youtube"), None)
+        if entry and not self._flagged:
+            self._flagged = True
+            message = entry.get("last_error") or "YouTube needs re-authentication."
+            try:
+                self.on_needed(message)
+            except Exception as exc:
+                logger.warning("youtube on_needed callback raised: %s", exc)
+        elif not entry and self._flagged:
+            self._flagged = False
+            try:
+                self.on_cleared()
+            except Exception as exc:
+                logger.warning("youtube on_cleared callback raised: %s", exc)
+
+
 class YouTubeAuthRunner(QRunnable):
     class Signals(QObject):
         finished = Signal(bool, str)
@@ -247,6 +299,7 @@ class SystemTrayIcon(QSystemTrayIcon):
     # thread; config reads do disk I/O).
     update_pending_signal = Signal(str, bool)
     update_cleared_signal = Signal()
+    youtube_auth_needed_signal = Signal(str)
 
     def __init__(self, config_path=None):
         super().__init__()
@@ -310,6 +363,7 @@ class SystemTrayIcon(QSystemTrayIcon):
 
         self.init_ui()
         self.start_update_checker()
+        self.start_youtube_auth_checker()
 
         self.threadpool = QThreadPool()
         logger.info(
@@ -429,6 +483,8 @@ class SystemTrayIcon(QSystemTrayIcon):
             await self.pipeline_discovery_processor.stop()
         if hasattr(self, "pipeline_processor") and self.pipeline_processor:
             await self.pipeline_processor.stop()
+        if getattr(self, "youtube_auth_poller", None):
+            self.youtube_auth_poller.stop()
         logger.info("SystemTrayIcon shutdown complete")
 
     def init_ui(self):
@@ -520,6 +576,8 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.activated.connect(self.icon_activated)
         self.update_pending_signal.connect(self.on_update_pending)
         self.update_cleared_signal.connect(self.on_update_cleared)
+        self.youtube_auth_needed_signal.connect(self.on_youtube_auth_needed)
+        self.messageClicked.connect(self._on_tray_message_clicked)
 
     def start_update_checker(self):
         """Start the background poller that mirrors the service's
@@ -530,6 +588,36 @@ class SystemTrayIcon(QSystemTrayIcon):
             on_cleared=lambda: self.update_cleared_signal.emit(),
         )
         self.update_poller.start()
+
+    def start_youtube_auth_checker(self):
+        """Start the poller that surfaces a needed YouTube re-auth (flagged by the
+        service) as an OS notification. No-op unless YouTube upload is enabled."""
+        self.youtube_auth_poller = None
+        youtube = self.config and getattr(self.config, "youtube", None)
+        if not (youtube and youtube.enabled):
+            return
+        storage_path = getattr(self.config.storage, "path", None)
+        if not storage_path:
+            return
+        self.youtube_auth_poller = YouTubeAuthStatusPoller(
+            storage_path=storage_path,
+            on_needed=lambda msg: self.youtube_auth_needed_signal.emit(msg),
+            on_cleared=lambda: None,
+        )
+        self.youtube_auth_poller.start()
+
+    def on_youtube_auth_needed(self, message: str) -> None:
+        """Surface a needed YouTube reconnect as an OS notification (click → dashboard)."""
+        self.showMessage(
+            "YouTube — reconnect needed",
+            f"{message}\nClick here to reconnect from the dashboard.",
+            QSystemTrayIcon.MessageIcon.Warning,
+        )
+
+    def _on_tray_message_clicked(self) -> None:
+        """Any tray notification opens the dashboard — it hosts both the update and
+        the YouTube re-auth actions."""
+        self.open_dashboard()
 
     def icon_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
