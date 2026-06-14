@@ -118,8 +118,11 @@ def ensure_valid_token(credentials_file: str, token_file: str) -> tuple[bool, st
     try:
         with open(token_file) as f:
             creds_data = json.load(f)
+            # Load with the token's OWN granted scopes (no override): forcing a
+            # superset (e.g. youtube.upload a token wasn't granted) makes the
+            # access-token refresh request invalid_scope and fail mid-operation.
             creds = google.oauth2.credentials.Credentials.from_authorized_user_info(
-                creds_data, SCOPES
+                creds_data
             )
     except Exception as e:
         return False, f"Error loading YouTube token: {e}"
@@ -171,7 +174,7 @@ def authenticate_youtube(credentials_file: str, token_file: str) -> tuple[bool, 
                     creds_data = json.load(token)
                     creds = (
                         google.oauth2.credentials.Credentials.from_authorized_user_info(
-                            creds_data, SCOPES
+                            creds_data
                         )
                     )
             except Exception as e:
@@ -316,7 +319,7 @@ class YouTubeUploader:
             with open(self.token_file) as token:
                 creds_data = json.load(token)
                 creds = google.oauth2.credentials.Credentials.from_authorized_user_info(
-                    creds_data, SCOPES
+                    creds_data
                 )
             self.youtube = build(API_SERVICE_NAME, API_VERSION, credentials=creds)
             return True

@@ -305,3 +305,43 @@ def test_wizard_youtube_renders_upload_form_initially(client):
     assert r.status_code == 200
     assert "client_secret.json" in r.text
     assert "/setup/youtube/upload" in r.text
+
+
+# ----- ensure_valid_token: load with the token's own scopes -------------------
+
+
+def test_ensure_valid_token_loads_with_token_own_scopes(tmp_path):
+    """A saved token must be loaded with its OWN granted scopes (no SCOPES
+    override). Forcing a superset (e.g. youtube.upload a token wasn't granted)
+    makes google-auth's refresh request invalid_scope and crash mid-operation —
+    regression: a youtube-only token died ~1h into a large upload."""
+    from unittest.mock import patch
+
+    from video_grouper.utils import youtube_upload
+
+    cs = tmp_path / "client_secret.json"
+    cs.write_text("{}", encoding="utf-8")
+    tok = tmp_path / "token.json"
+    tok.write_text(
+        json.dumps(
+            {
+                "token": "x",
+                "refresh_token": "r",
+                "client_id": "c",
+                "client_secret": "s",
+                "token_uri": "https://oauth2.googleapis.com/token",
+                "expiry": "2099-01-01T00:00:00Z",
+                # subset of the historical 3-scope SCOPES
+                "scopes": ["https://www.googleapis.com/auth/youtube"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    creds_cls = youtube_upload.google.oauth2.credentials.Credentials
+    with patch.object(creds_cls, "from_authorized_user_info") as m:
+        m.return_value.valid = True
+        ok, _ = youtube_upload.ensure_valid_token(str(cs), str(tok))
+    assert ok
+    # Exactly one positional arg (the token data) and no forced scopes override.
+    assert len(m.call_args.args) == 1
+    assert "scopes" not in m.call_args.kwargs
