@@ -7,10 +7,8 @@ video_grouper/config.ini
 *.pem
 
 # Build-time injected config (generated from environment variables).
-# These two contain real secrets (Google OAuth client_secret, TTT
-# Supabase URL+anon_key) and are populated only in the release build
-# from GitHub Actions environment vars.
-video_grouper/utils/_youtube_secrets.py
+# Contains real secrets (TTT Supabase URL+anon_key) and is populated only in
+# the release build from GitHub Actions environment vars.
 video_grouper/utils/_ttt_config.py
 # NOTE: _playmetrics_secrets.py is NOT ignored despite the filename — see
 # its docstring. Firebase Web API keys are public per Firebase's

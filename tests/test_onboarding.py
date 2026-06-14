@@ -1,6 +1,5 @@
 """Tests for the onboarding wizard and supporting config/API functions."""
 
-import json
 from unittest.mock import MagicMock, patch
 
 from video_grouper.utils.config import (
@@ -330,41 +329,6 @@ class TestDeviceConfigPasswordHandling:
 # ---------------------------------------------------------------------------
 # YouTube embedded OAuth client
 # ---------------------------------------------------------------------------
-
-
-class TestYouTubeEmbeddedAuth:
-    def test_embedded_client_config_has_required_fields(self):
-        from video_grouper.utils.youtube_upload import EMBEDDED_CLIENT_CONFIG
-
-        installed = EMBEDDED_CLIENT_CONFIG["installed"]
-        assert "client_id" in installed
-        assert "client_secret" in installed
-        assert "auth_uri" in installed
-        assert "token_uri" in installed
-        assert "redirect_uris" in installed
-
-    @patch("video_grouper.utils.youtube_upload.os.makedirs")
-    def test_embedded_auth_reuses_existing_token(self, mock_makedirs, tmp_path):
-        """If a valid token exists, embedded auth should load it."""
-        youtube_dir = tmp_path / "youtube"
-        youtube_dir.mkdir(parents=True, exist_ok=True)
-        token_file = youtube_dir / "token.json"
-
-        token_data = {
-            "token": "mock-access-token",
-            "refresh_token": "mock-refresh-token",
-            "token_uri": "https://oauth2.googleapis.com/token",
-            "client_id": "test.apps.googleusercontent.com",
-            "client_secret": "test-secret",
-            "scopes": [
-                "https://www.googleapis.com/auth/youtube.upload",
-                "https://www.googleapis.com/auth/youtube.readonly",
-                "https://www.googleapis.com/auth/youtube",
-            ],
-        }
-        token_file.write_text(json.dumps(token_data))
-
-        assert token_file.exists()
 
 
 # ---------------------------------------------------------------------------
