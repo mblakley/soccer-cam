@@ -84,6 +84,13 @@ the kernel, as the sub and ext streams already are, removing the userspace copy
 from the path. That is a `device` change, not a driver one. Until then, full-res
 main is capped near 20 fps no matter what the sensor does.
 
+**This was tried — see `FPS_MAIN_BIND.md`.** The bind is issuable at runtime and
+lifts delivered fps to 22.80, without breaking OSD, snapshots or the stitch, but
+it restarts the camera within minutes because `device`'s pump keeps feeding the
+same encoder input. It also cannot reach 25: dual-sensor frame pairing passes
+only ~22.5 pairs/s, so removing the pump moves the wall from 19.9 to 22.5 and no
+further.
+
 ## 4. The encoder is never the limit
 
 `/proc/hdal/venc/top`, per-frame `hw` microseconds:
