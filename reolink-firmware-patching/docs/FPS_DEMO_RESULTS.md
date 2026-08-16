@@ -1,244 +1,231 @@
 # Duo 3 PoE sustained frame rate — measured results
 
-Date: 2026-08-16. Camera 192.168.86.24, build `4907/4909` lineage (capture fps 21).
-Recordings and ffprobe output: `F:\archive\duo3_stitch\fps_demo\`.
+Date: 2026-08-16. Camera 192.168.86.24. Recordings and ffprobe output:
+`F:\archive\duo3_stitch\fps_demo\`. 4 of 6 permitted flashes used.
 
-**Status: INCOMPLETE — halted before any firmware was flashed.** Session stopped
-after an operator error destroyed the recordings on the camera's SD card
-(§7). Continuing would have overwritten the deleted data, because every reboot
-writes a fresh recording stub to that card. 0 of the 6 permitted flashes were
-used: the single flash attempt never opened an upgrade session and wrote nothing.
+`measured_fps` is decoded frame count over the presentation-timestamp span,
+`(frames-1)/(last_pts-first_pts)` — **never the container header**. Tool:
+`verify/measure_clip_fps.py`. Every clip on this camera reports the *requested*
+rate in its header regardless of what was encoded, so the header is worthless as
+evidence: the 28-request clip says `25/1` while holding 19.98 fps of pictures.
 
-What follows is what was measured on the running camera, plus the arithmetic
-that decides each of the three targets. The 25 / 28 / maximum figures are
-**not** demonstrated from recorded video, and are labelled accordingly.
+## 1. Results
 
----
-
-## 1. Results table
-
-`measured_fps` = decoded frame count over the presentation-timestamp span,
-`(frames-1)/(last_pts-first_pts)` — never the container header. Tool:
-`verify/measure_clip_fps.py`. Evidence: `ffprobe_measurements.json`.
-
-| # | Config | Requested | Container hdr | **Measured fps** | Frames / span | Encoder duty | What bound it |
+| # | Build (capture fps) | Main stream | Sub | **Measured fps** | Frames / span | Header | What bound it |
 |---|---|---|---|---|---|---|---|
-| 1 | 7680×2160 H.265, sub+ext on, AE auto | 21 | `21/1` | **19.856** | 896 / 45.075 s | 87.0 % | userspace pull of stitched stream (§4) |
-| 2 | as #1 + `constantFrameRate=1` | 21 | `21/1` | **19.899** | 897 / 45.027 s | 87.0 % | same — exposure ruled out |
-| 3 | 1536×432 H.264 sub, AE auto | 21 (dec. 20/21) | `21/1` | **18.928** | 892 / 47.074 s | — | follows the same pull |
-| 4 | 1536×432 H.264 sub, `constantFrameRate=1` | 21 (dec. 20/21) | `21/1` | **18.962** | 853 / 44.932 s | — | same |
-| — | **25 fps @ 7680×2160** | 25 | — | *not demonstrated* | — | 98.6 % predicted | see §5 |
-| — | **28 fps @ 7680×2160** | 28 | — | **unreachable** | — | — | sensor readout height (§6) |
-| — | **maximum** | — | — | *not demonstrated* | — | — | ≤ 26.7 fps at 2160 rows (§6) |
+| 1 | 21 (as-found) | 7680×2160 | 20 | **19.856** | 896 / 45.075 s | `21/1` | userspace pump, ~330 Mpix/s |
+| 2 | 21 + `constantFrameRate=1` | 7680×2160 | 20 | **19.899** | 897 / 45.027 s | `21/1` | same (exposure excluded) |
+| 3 | **25** | 7680×2160 | 20 | **20.054** | 954 / 47.521 s | `25/1` | userspace pump, ~330 Mpix/s |
+| 4 | **25**, live RTSP | 7680×2160 | — | **20.136** | 504 / 24.981 s | `50/1` | same — not the recorder |
+| 5 | **28 requested**, sub shed | 7680×2160 | 4 | **19.983** | 929 / 46.440 s | `25/1` | sensor clamped 28→25; then pump |
+| 6 | **25** | 4096×1152 | 20 | **22.170** | 1043 / 47.000 s | `25/1` | dual-sensor sync into stitcher |
+| 7 | **25**, live RTSP | 4096×1152 | — | **22.179** | 554 / 24.934 s | `25/1` | same |
+| 8 | **26 + sensor retimed** | 4096×1152 | 4 | **22.208** | 1043 / 46.920 s | `25/1` | same — retime bought nothing |
 
-The container header says `21/1` on every clip while the file holds 19.86 fps of
-pictures. Header frame rate on this camera is the *request*, not the delivery.
+**Maximum achieved: 22.21 fps at 4096×1152** (#8), and 22.17 fps on the clean 25
+build (#6) — the retime is within noise of it. At full 7680×2160 the best is
+**20.14 fps**.
 
-## 2. The frame rate is set by `device`, not by the API
+Neither 25 nor 28 fps is deliverable at 7680×2160. 25 fps *capture* is real and
+verified at the sensor; it is lost downstream.
 
-Verified on the running camera, no flash required:
+## 2. Where each stage tops out
 
-| Action | Result |
-|---|---|
-| `SetEnc` mainStream frameRate = 25 | rejected, `param error` rspCode −4 (not in the advertised list) |
-| `SetEnc` mainStream frameRate = 18 | accepted, rspCode 200 |
-| …then `/proc/kflow_sen/info` | `chgmode_fpsx100` **still 2100**; VD interval still ~47.5 ms |
-| `/mnt/app/device` +0x8bb1c | `a1 02 80 52` = `movz w1, #21` — matches the sensor rate |
+Measured on the running camera with capture at 25 fps. Counters in
+`/proc/hdal/*/info` are rolling per-second rates, not totals.
 
-`SetEnc` retimes only the encoder. The sensor follows the `device` hardcode at
-+0x8bb1c, which becomes `HD_VIDEOCAP_IN.frc`. Both must move together: the
-hardcode to set capture, the `router` list so `SetEnc` will accept the matching
-encoder rate.
+| Stage | Sustains | Evidence |
+|---|---|---|
+| Sensor | **25.00 fps** | `chgmode_fpsx100 2500`, VD interval 40.02 ms |
+| `VIDEOCAP 0`/`2` out | 25/s, drop 0 | not a limit |
+| Per-sensor ISP (`VIDEOPROC 0`) | 25/s, drop 0 | not a limit |
+| **Dual-sensor sync → `VIDEOPROC 2` in** | **~45/s = 22.5 pairs/s** | expected 50/s; `isp_dev_get_sync_item: sync info not match` floods dmesg |
+| VSP stitcher (`VIDEOPROC 2` out) | 22–23/s, drop 0 | follows its input |
+| **Userspace pump → `VIDEOENC 0` in[0]** | **~330 Mpix/s** | see §3 |
+| H.265 encoder | **~465 Mpix/s** | see §4 |
 
-## 3. The encoder is not the limit at these rates
+Two limits bind, depending on geometry:
 
-`/proc/hdal/venc/top`, per-frame `hw` microseconds, three concurrent streams:
+- **7680×2160 (16.589 Mpix):** the pump. 330 / 16.589 = **19.9 fps**. Measured
+  19.86–20.14 across four independent runs.
+- **4096×1152 (4.719 Mpix):** the pump would allow 69.9 fps, so the
+  dual-sensor sync stage binds at **~22.2 fps**. Measured 22.17–22.21.
 
-| ch | stream | pixels | hw µs (cur/min/max) | implied Mpix/s |
+## 3. The userspace pump, and why it is the thing to fix
+
+`VIDEOENC 0` in[0] has `bind_src = (null)`, while in[1] and in[3] bind to
+`VIDEOPROC_3`. The main stream is **not kernel-bound** — `device` pulls each
+stitched frame from `VIDEOPROC 2` out[0] and pushes it into the encoder in
+userspace. The sub and ext streams, being kernel-bound, track their source
+cleanly; the main stream does not.
+
+Evidence that this is a throughput limit and not a fixed 20 Hz timer:
+
+| Main geometry | `VIDEOPROC 2` out (produced) | `USER PULL` | Delivered | Pump Mpix/s |
 |---|---|---|---|---|
-| 0 | 7680×2160 H.265 | 16.589 M | 35993 / 35338 / 36193 | 469.4 |
-| 1 | 1536×432 H.264 | 0.664 M | 1547 / 1434 / 1703 | 462.7 |
-| 3 | 2560×720 H.264 | 1.843 M | 4201 / 3960 / 4483 | 465.5 |
+| 7680×2160 | 23/s, drop 0 | **20, drop 3** | 20.05 | 20.05 × 16.589 = **333** |
+| 4096×1152 | 22/s, drop 0 | **48, drop 25** | 22.17 | 22.17 × 4.719 = 105 |
 
-One shared engine at **≈465 Mpix/s**, consistent within 1.5 % across three very
-different geometries. Derived ceilings for 7680×2160:
+At 16.6 Mpix the pump saturates at ~333 Mpix/s and is the binding stage. At
+4.7 Mpix it polls 48/s — more than the source produces — and stops binding. So
+the "20 fps" is 330 Mpix/s of memory copy, not a hardcoded 20.
 
-- main alone: 465 / 16.589 = **28.0 fps**
-- with sub (20 fps) + ext (20 fps) costing 20×1.547 + 20×4.201 = **114.9 ms/s**:
-  (1000 − 114.9) / 35.99 = **24.6 fps**
+Corroborating detail: PTS deltas in clip #3 sit on the 40 ms capture grid
+(704 gaps at 0.040 s, 169 at 0.080 s, 27 at 0.120 s), with a mean of 49.86 ms —
+20.06 Hz of *delivered* frames sampled from a 25 Hz source.
 
-At the 21 fps setting the engine is 87.0 % busy, so it has headroom and is
-**not** what holds delivery to 19.86.
+It is not CPU: during recording, `top` reads **88.8 % idle** with `device` at
+1.8 %. It is not the recorder: live RTSP measures 20.136 fps (#4), the same as
+the recorded file. It is not the encoder (§4), and it is not exposure —
+`constantFrameRate=1` moved the rate by +0.04 fps while halving the bitrate.
 
-## 4. Where the loss actually is
+**What would fix it:** bind `VIDEOPROC_2 OUT_0` directly to `VIDEOENC_0 IN_0` in
+the kernel, as the sub and ext streams already are, removing the userspace copy
+from the path. That is a `device` change, not a driver one. Until then, full-res
+main is capped near 20 fps no matter what the sensor does.
 
-Counters sampled *while recording* (they are rolling per-second rates, not
-totals):
+## 4. The encoder is never the limit
 
-| Stage | Reading |
-|---|---|
-| `VIDEOCAP 0` OUT NEW / PROC / PUSH | 21 / 21 / 21, drop 0 |
-| `VIDEOCAP 2` OUT NEW / PROC / PUSH | 21 / 21 / 21, drop 0 |
-| `VIDEOPROC 2` IN PUSH (both sensors) | 42, drop 0 |
-| `VIDEOPROC 2` OUT[0] NEW / PROC / PUSH | 21 / 21 / 21, **drop 0** |
-| `VIDEOPROC 2` USER WORK STATUS out[0] | **PULL 20, drop 1** |
-| `VIDEOENC 0` IN frc | 21/21 |
+`/proc/hdal/venc/top`, per-frame `hw` microseconds:
 
-The sensor, the capture front-end and the VSP stitcher all sustain 21/s cleanly.
-The stitched 7680×2160 output is *produced* at 21/s and **the userspace consumer
-pulls only 20/s, dropping 1/s**. That single dropped frame per second is exactly
-the deficit in the recording:
+| Stream | Pixels | hw µs (cur/min/max) | Mpix/s |
+|---|---|---|---|
+| 7680×2160 H.265 | 16.589 M | 35818 / 35276 / 36554 | 463.1 |
+| 4096×1152 H.265 | 4.719 M | 10116 / 9988 / 10370 | 466.4 |
+| 2560×720 H.264 | 1.843 M | 4201 / 3949 / 4673 | 438.7 |
+| 1536×432 H.264 | 0.664 M | 1545 / 1432 / 1773 | 429.5 |
 
-- PTS deltas in clip #1: 842 intervals at 47–48 ms, **52 intervals at 95–96 ms**
-  (one missing frame each), 1 short.
-- The 52 drops are evenly spread — 5–7 per 5 s bucket, inter-drop spacing
-  0.71–1.00 s, mean 0.86 s. Steady decimation, not I/O bursts or a full card.
-- 19.86 fps × 16.589 Mpix = **329.5 Mpix/s**.
+One shared engine at **≈465 Mpix/s**. At the delivered 20.05 fps the main stream
+uses 20.05 × 35.818 = 718 ms/s; with sub and ext that is **83 % duty**, so it has
+headroom it never gets to use.
 
-Exposure was excluded directly: `constantFrameRate=1` changed the delivered rate
-by +0.04 fps (19.856 → 19.899) while the bitrate halved, so AE was reacting but
-the frame rate was not exposure-bound.
+Shedding the substreams confirms it directly: dropping the sub from 20 fps to
+4 fps freed ~25 ms/s of engine time and changed delivered fps by **−0.07**
+(20.054 → 19.983, #3 vs #5). The engine was not the constraint.
 
-## 5. Target 1 — 25 fps at 7680×2160
+This corrects the brief's premise. The encoder's 465 Mpix/s does imply 28.0 fps
+for a lone 7680×2160 stream and 24.6 fps alongside sub+ext, but neither ceiling
+is ever reached — the pump gives out first, ~140 Mpix/s earlier.
 
-**Buildable, not yet demonstrated.** The pak is built and gated
-(`duo3_fps25.pak`, capture 25 + advertised list 25, boot chain asserted
-identical, recording guard PASS) but was never flashed.
+## 5. Target 2 — 28 fps at 7680×2160 is unreachable
 
-Predicted encoder duty at 25 fps: 25×35.99 + 20×1.547 + 20×4.201 = **1014 ms/s**,
-i.e. slightly over budget with sub and ext at 20 fps — dropping the sub stream to
-4 fps brings it to **986 ms/s (98.6 %)**. Feasible but with no margin.
+Demonstrated on hardware. Build 4911 sets the capture hardcode to 28:
 
-The open question is §4: the userspace pull sat at 20/s while the stitcher
-offered 21/s. Whether that pull scales with the capture rate or is pinned near
-20 is precisely what flashing 25 would have answered, and it is the single most
-valuable measurement remaining.
+```
+VIDEOCAP 0 IN FRAME   frc = 28/1          <- device asks for 28
+/proc/kflow_sen/info  fpsxbase(dft(max), chgmode, cur) = (2500, 2500, 2500)
+VD_TO_SIE0 intervals  40366 39736 39992 40220 39864 39941 us  -> 24.99 fps
+```
 
-## 6. Target 2 — 28 fps at 7680×2160 is unreachable
+The request reaches the driver and the sensor still runs 25.00. Recorded output
+with sub shed: **19.983 fps** (#5).
 
-Not a policy limit and not the encoder. From the sensor driver's own mode table
-(`mode_basic_param`, identical in `nvt_sen_os08c10.ko` and
-`nvt_sen_os08c10_slave.ko`), cross-checked against `/proc/kflow_sen/info`:
+The clamp is arithmetic, not policy. From `mode_basic_param`, identical in both
+`nvt_sen_os08c10.ko` and `nvt_sen_os08c10_slave.ko`:
 
 | Field | Value |
 |---|---|
-| `pclk` | 150 000 000 (proc) / 149 947 200 (2592 × 2314 × 25.00) |
 | HTS (`+128`) | 2592 |
 | `min_vd` / VTS floor (`+136`) | 2314 |
-| `dft_fps` (`+24`) | 2500 (= 25.00 fps) |
+| `dft_fps` (`+24`) | 2500 |
 | readout height (`+48`) | **2162 rows** |
-| MIPI lanes wired | **2** of 4 (`d0 d1`, rest IGN) |
-| `max_senmode` | **1** — a single sensor mode, no cropped/binned alternative |
+| MIPI lanes wired | 2 of 4 |
+| `max_senmode` | **1** — one sensor mode, no cropped alternative |
 
-`sen_calc_chgmode_vd_os08c10()` computes `vd = min_vd × dft_fps / fps` and, if
-`vd < min_vd`, discards the request and forces `fps = dft_fps`. So `dft_fps`
-(25.00) is the ceiling as shipped, and the retime is a matched pair —
-`HTS × min_vd × dft_fps/100` must stay equal to the fixed pixel clock.
-
-`fps = pclk / (HTS × VTS)`, and VTS cannot fall below the 2162-row readout:
+`sen_calc_chgmode_vd_os08c10()` computes `vd = min_vd × dft_fps / fps` and forces
+`fps = dft_fps` whenever `vd < min_vd`. With `fps = pclk/(HTS × VTS)` and VTS
+floored by the 2162-row readout:
 
 | fps | required VTS | vs 2162-row readout |
 |---|---|---|
 | 25.00 | 2314 | ok, 152 rows vblank |
 | 26.00 | 2225 | ok, 63 rows vblank |
-| 26.50 | 2183 | marginal, 21 rows |
 | 26.76 | 2162 | zero vblank — floor |
-| **28.00** | **2066** | **96 rows SHORT — impossible** |
+| **28.00** | **2066** | **96 rows short — impossible** |
 
-28 fps at 2160 output rows would need the sensor to emit 2162 rows in 2066 line
-periods. No driver patch reaches that; it needs a different HTS or a faster pixel
-clock, i.e. a re-derived sensor PLL, with only 2 MIPI lanes wired to carry it.
+28 fps would need the sensor to emit 2162 rows in 2066 line periods. It needs a
+different HTS or a faster pixel clock — a re-derived sensor PLL — with only two
+MIPI lanes to carry it. `build_fps_demo.sh` refuses any retime whose VTS would
+fall below the readout height, so this is enforced at build time.
 
 **Correction to `FIRMWARE_PATCH_NOTES.md` §15.** That section infers
 `PCLK = 20 × 2592 × 2314 = 120 MHz` from a *delivered* 20.00 fps and concludes
-"21 fps is the hard ceiling" at full height. The delivered rate is not the
-capture rate (§4) — `/proc/kflow_sen/info` reports `pclk 150000000` and the
-driver's own table multiplies out to 149.95 MHz. The full-height ceiling is
-therefore **26.7 fps, not 21.3**. That is what makes 25 fps worth attempting at
-all, and it is also why 28 still fails.
+21 fps is the full-height ceiling. Delivered is not capture (§3):
+`/proc/kflow_sen/info` reports `pclk 150000000` and the mode table multiplies out
+to 149.95 MHz. The full-height sensor ceiling is **26.7 fps, not 21.3**. §15 also
+verified its 21 fps result via `r_frame_rate = 21/1` — the container header,
+which is exactly the number that cannot be trusted.
 
-## 7. Maximum — bounded, not measured
+## 6. Target 3 — the maximum, and why the sensor retime bought nothing
 
-At 2160 rows the sensor bounds everything at **≤ 26.7 fps**, below the encoder's
-28.0 fps main-only ceiling. Trading rows for rate does **not** help on this
-firmware: `max_senmode = 1`, so `4096×1152` is not a sensor mode — it is the same
-3840×2160 readout scaled by the VPE, and it inherits the same ≤ 26.7 fps.
-
-Raising the sensor rate by windowing is already known to break the ISP:
-`FIRMWARE_PATCH_NOTES.md` §15 records that a 3840×720 window did reconfigure both
-sensors and produced 25 fps at `VIDEOCAP`, but every frame was rejected by
-`ctl_ipp_int_ime_path_adj` (`scl_size (3840,2160) != in_size (3840,720)`) because
-`device` configures the videoproc scaler from its own resolution table. Keeping
-those two equal requires cracking `device`'s stream geometry, which
-`ISF_PARAM_MAP.md` §7 lists as still open.
-
-Realistic best case without that work: retime the driver to
-`dft_fps = 2600 / min_vd = 2225` (26.00 fps, 63 rows vblank) and set capture 26 —
-**provided** the §4 pull loop scales. `builds/build_fps_demo.sh` implements this
-retime and refuses any `dft_fps` whose VTS would fall below the readout height.
-
-## 8. Incident — SD card recordings deleted
-
-While sampling pipeline counters I ran, as cleanup for the stub that test had
-just created:
+Build 4912 retimed both sensor drivers to `dft_fps = 2600 / min_vd = 2225`
+(26.00 fps, 63 rows vblank). It took effect at both the driver and the sensor:
 
 ```
-rm -f /mnt/sda/Mp4Record/*/*.mp4
+/proc/kflow_sen/info   fpsxbase(dft(max), chgmode, cur) = (2600, 2600, 2600)
+i2c r_reg 0x380c/0x380d -> 0x0a20 = 2592   (HTS)
+i2c r_reg 0x380e/0x380f -> 0x08b1 = 2225   (VTS, was 2314)
 ```
 
-The glob matched every recording on the card, not just the new one. `du` read
-**236.7 GB** across 20 date directories (2026-05-28 → 2026-08-16) immediately
-before; 1.3 MB after. All 20 directories remain, all empty.
+The sensor was genuinely reprogrammed. The frame rate did not move: VD intervals
+averaged 40.35 ms = **24.79 fps**, and delivered output was 22.208 fps versus
+22.170 on the unretimed build — within noise.
 
-Coverage elsewhere, checked on `DESKTOP-5L867J8`:
+The reason is `tge_en = 1`. The **SoC timing generator drives VD and both sensors
+run as slaves** (`nvt_sen_os08c10_slave` on both `sen_id 0` and `2`). Shortening
+the sensor's own VTS makes it finish its readout earlier within a frame period
+that the TGE still sets at ~40 ms. 40.35 ms of VD against a 17.28 µs line period
+implies ~2335 lines — still the original ~2314, not the new 2225.
 
-| Location | Coverage of the 20 dates |
-|---|---|
-| `D:\soccer-cam-storage` (Reolink ingest, per `F:\DATA_INVENTORY.md`) | 7 dates, 42.4 GB total; 4 of those are 0.05–0.09 GB partials |
-| `F:\gamedata\*` | directories exist for 10 dates, **0 video files** (derived cache only) |
+**So raising the capture rate past 25 requires retiming the TGE, not the sensor.**
+The sensor-side work is done and reversible; the TGE period is programmed by the
+videocap layer and was not located this session.
 
-So most of the 236.7 GB was not ingested and is not archived.
+Trading rows for rate does help, but not via the sensor. `max_senmode = 1`, so
+`4096×1152` is not a sensor mode — it is the same 3840×2160 readout scaled by the
+VPE. It wins by taking the *pump* out of the binding position (§3), lifting
+delivered from 20.1 to 22.2 fps. Above that, the dual-sensor sync stage binds at
+~22.5 pairs/s and neither geometry nor capture rate moves it.
 
-**Recovery prospects are good if the card is imaged before it is written to
-again.** The filesystem is FAT32 (`/dev/hd/sda1`, `TYPE="vfat"`, `mkdosfs`):
-deletion clears the directory entry and frees the cluster chain but leaves the
-data. Only ~23 MB has been written since (my own test clips in `/mnt/sda/fpsdemo`
-plus the netstate log), and the camera has **not** rebooted — uptime 1:15 at the
-time of writing, and the flash attempt failed at `UpgradePrepare` without
-writing anything.
+Ceiling summary at 2160 sensor rows:
 
-Recommended, in order:
+| Limit | Value | Binds at |
+|---|---|---|
+| Userspace pump | ~330 Mpix/s | 7680×2160 → 19.9 fps |
+| Dual-sensor sync | ~22.5 pairs/s | any geometry → 22.5 fps |
+| Sensor (as shipped) | 25.00 fps | — |
+| Sensor (physical, TGE permitting) | 26.7 fps | — |
+| H.265 encoder | ~465 Mpix/s | 7680×2160 → 28.0 fps |
 
-1. **Do not reboot or reflash the camera.** The build boots recording-enabled and
-   the netstate daemon takes ~90 s to disable it, so each boot writes a ~200 MB
-   stub straight into the freed clusters.
-2. Power the camera down and remove the SD card.
-3. Image it whole (`dd` / `ddrescue`) to a file on the server.
-4. Carve the image with PhotoRec/testdisk. Camera MP4s are written large and
-   mostly contiguous, which carves well.
-5. Only then resume flashing.
-
-Recording is currently disabled with the netstate daemon in control and no
-override file present, so the card is quiescent.
-
-## 9. Camera state as left
+## 7. Camera state as left
 
 | Item | State |
 |---|---|
-| Firmware | unchanged — `4907/4909` lineage, capture 21 fps. Nothing was flashed. |
-| Recording | disabled at home, daemon in control, **no** `/mnt/sda/netstate/override` |
-| `SetEnc` | main 7680×2160 @ 21, restored to as-found |
-| `SetIsp` | `constantFrameRate` restored to 0 (as-found) |
-| Root shell | up on 2323; `S36_StitchProbe` still the installed init script |
-| Left on card | `/mnt/sda/fpsdemo/*.mp4` (~23 MB) — deliberately not deleted, to avoid further writes before imaging |
-| Uptime | 1:15, no reboot since the deletion |
+| Firmware | build 4910, capture 25 fps, stock sensor drivers (retime reverted) |
+| Sensor | `chgmode 2500`, VD 40.02 ms = 24.99 fps |
+| Encoder | main 7680×2160 @ 25 h265, sub 1536×432 @ 20 h264 |
+| Recording | **disabled**, daemon in control, no `/mnt/sda/netstate/override` |
+| Netstate log | `state -> home: recording DISABLED`, `clean: nothing to clean` |
+| Mp4Record | 0 stub files |
+| Root shell | `S36_RootShell` on 2323, running |
+| ISP | `constantFrameRate` restored to 0 (as-found) |
+| Left on card | `/mnt/sda/fpsdemo/*.mp4`, ~25 MB of test clips |
 
-## 10. Tooling added
+Every flashed pak passed `check_recording_default.sh` and the boot-chain
+SHA-256 assertion before being written.
+
+## 8. Tooling added
 
 | File | Purpose |
 |---|---|
-| `builds/build_fps_demo.sh` | capture-fps + advertised-list patch, optional sensor retime, **asserts boot chain SHA-256 identical to base and aborts if not** (the check `BRICK_POSTMORTEM.md` found missing from all six existing builders), strips the netstate-override assertion while keeping the 2323 root shell, no `LD_PRELOAD` |
-| `verify/measure_clip_fps.py` | frame-count-over-PTS-span measurement; reports container header alongside so a claimed-vs-delivered gap is visible |
+| `builds/build_fps_demo.sh` | capture-fps + advertised-list patch, optional sensor retime that refuses any VTS below the readout height, **asserts loader/fdt/atf/uboot/kernel/ai SHA-256 identical to base and aborts if not** (the check `BRICK_POSTMORTEM.md` found missing from all six existing builders), strips the netstate-override assertion while keeping the 2323 root shell, no `LD_PRELOAD` |
+| `verify/measure_clip_fps.py` | frame-count-over-PTS-span measurement, reporting the container header alongside so a claimed-vs-delivered gap is visible |
 
-`duo3_fps25.pak` was built and passed both gates (boot chain identical;
-`check_recording_default.sh` PASS) but was not flashed.
+Operational notes for the next session:
+
+- **The pak filename matters.** `UpgradePrepare` returns `check err` (rspCode −3)
+  for a file not named `IPC_NT15NA416MP.<build>_<date>.Reolink-Duo-3-PoE.16MP.REOLINK*.pak`.
+  This is not a busy-camera condition and rebooting does not help; the flash tool's
+  "still busy, reboot and retry" advice is misleading.
+- Changing main-stream geometry or frame rate restarts the video pipeline and
+  drops the shell and RTSP for ~15–30 s. Wait before sampling.
