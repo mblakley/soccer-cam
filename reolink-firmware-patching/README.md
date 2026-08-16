@@ -18,6 +18,7 @@ files from Reolink's portal yourself (see "Acquiring stock firmware" below).
 | Home power-on stub recordings | a junk clip every home boot | **auto-deleted** (netstate v2 stub cleanup) | `builds/build_soccercam_v2.sh` |
 | Power-cut recording recovery | orphaned (moov-less) clip discarded | **rebuilt in place** — video + best-effort audio — at next boot | `builds/build_soccercam_comprehensive.sh` |
 | FPS dropdown cap (web UI) | 20 | 25 (encoder still ceilings ~20) | `builds/build_fps_cap.sh` |
+| Capture frame rate | 25.0 fps, fixed by the SoC timing generator | **experimental** — retimes the TGE toward its ~26.8 fps ceiling at 3840×2160 | `builds/build_tge_retime.sh` |
 | Shutter / exposure mode | AE only | full Auto / LowNoise / Anti-Smearing / Manual | runtime API only — `runtime/set_exposure.sh` |
 
 The `build_*.sh` scripts each carry the patches above them in this list,
