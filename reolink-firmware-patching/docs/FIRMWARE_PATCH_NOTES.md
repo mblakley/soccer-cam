@@ -1440,6 +1440,240 @@ ffprobe -v error -select_streams v:0 -count_frames \
 
 ---
 
+## 15b. The two sensors are perfectly synchronised; the ISP is the wall (measured 2026-08-16)
+
+Section 15 located the ceiling in "the capture front-end — sensor readout plus
+SIE/ISP". Live per-engine counters split that pair apart: **capture is clean and
+the ISP is saturated.** A working hypothesis that "~45 of 50 frames survive
+dual-sensor pairing" is wrong in mechanism — the frame loss is real and the
+arithmetic is close, but nothing is failing to pair.
+
+Measured at steady state, geometry stamped `7680x2160 @ 25/25` at `VIDEOENC 0
+IN`, uptime 400-1300 s (all samples outside the boot window).
+
+### The sensors do not drift, and capture loses nothing
+
+`/proc/kflow_sie/info` accu counters are **cumulative** (unlike `/proc/hdal/*/info`,
+which self-reset on read — see the warning in section 15). Over a 60.04 s window:
+
+| | sensor 0 (ISP 0) | sensor 2 (ISP 2) |
+|---|---|---|
+| VD interrupts | **1500** | **1500** |
+| `new_ok` | 1500 | 1500 |
+| `new_fail` / `drop` / `in_q_ful` / `out_q_ful` | 0 | 0 |
+
+24.983 fps each, deltas *identical* every window, and the two VD counters keep a
+**constant offset of 7** (a start-time artefact: `ctl_sen` shows sensor 2's
+`chgmod` 304 ms after sensor 0's) with **zero drift over 1500 frames**. Both
+`VIDEOCAP 0` and `VIDEOCAP 2` OUT read `NEW 25 / PROC 25 / PUSH 25`, all drops
+and errors zero.
+
+They cannot drift, because they are the same clock. `/proc/kflow_sen/info`
+reports for **both** chips `tge_vdhd 0x00000001`, `tge_vd_evt 0x00000001`,
+`signal_type SLV`, and byte-identical `tge_signal(hd_sync 8, hd_period 415,
+vd_sync 2313, vd_period 2314)`. Separate mclk sources (`MCLK` / `MCLK2`) only
+clock the sensor chips themselves; VD comes from the TGE to two slaves.
+
+The TGE has four VD/HD generators (`tge_setVdHd` / `Vd2Hd2` / `Vd3Hd3` /
+`Vd4Hd4`, register stride 0x1C from 0x28), all enabled by one store to bits
+16-19 of reg 0x00 and reloaded by one global LOAD strobe (`tge_setLoad` writes
+`0xf06`), so any two channels are frequency-locked regardless. TGE "phase"
+(reg 0x08) is **rising/falling edge only** — `kdrv_tge_set_vdhd_param` rejects
+anything but 0/1 with `"Unknown vd_phase %u"` — so there is no phase-offset
+register to trim even if one were wanted.
+
+Static analysis of `ctl_sen_tge_open` suggested cap 0 and cap 2 sit on
+*different* channels (ch1/MCLK1 and ch2/MCLK2, selected by the `sensorsync`
+pinmux — FDT `/top@2,f0010000/sensorsync/pinmux = <0x84218421>`, the only
+non-zero sensor pinmux group). **The live reading disagrees and wins:** the
+channel bitmask reads `0x1` for both. Either way the measured result is the
+same and is what matters — 1500 VDs each in 60.04 s with zero drift. Resolving
+one-channel-vs-two would need `echo dumpinfo > /proc/kdrv_tge/cmd && dmesg`
+(the dump prints per-channel VD Period / HD period / Clock source to printk,
+not to the proc file), which is a write and was not done.
+
+Two corroborating negatives from the driver source: `_isf_vdocap_do_setportstruct`
+**refuses** any software sync while the TGE is on —
+`"ERR:%s() Only support HW tge sync by pinmux"` when `vcap_sync_set != 0` — and
+the SIE's own re-alignment loop (`ctl_sie_vd_sync_isr_proc`, which stretches one
+frame by an `adj_t` to walk two sensors together) is reachable only via
+`ctl_sie_set_sync_info` mode 2, which the live dump shows is mode 0. There is no
+FSIN/XVS pin: a scan of the whole rootfs and app for
+`FSIN|XVS|XHS|sensor_sync|vsync_out` returns nothing, and
+`sen_os08c10_539.cfg`'s only GPIOs are the two **resets**
+(`id_0_rst_pin 0x46` = `S_GPIO_6`, `id_2_rst_pin 0x47` = `S_GPIO_7`).
+
+Two corroborating negatives: the SIE's own cross-sensor alignment block
+(`/proc/kflow_sie/info` `-----sync info-----`: `mode, sync_id, sync_diff,
+adj_thres, adj_auto, …`) is **all zeros — disabled**, and the SIE group/combine
+feature is unused (`-----group info-----`: each sensor its own group, `comb_num
+1`), so the SIE is not the stitcher either.
+
+The sensor has exactly one mode (`max_senmode 1`, `MODE_1`, 3840x2160 @ 25.00,
+`fpsxbase dft/max/chgmode/cur = 2500`). **Reduced output geometries are produced
+by downscaling downstream, so the capture layer is bit-identical at 4096x1152 and
+7680x2160** — a sync cap cannot appear at one geometry and not the other.
+
+### `isp_dev_get_sync_item` is 3A/IQ metadata, not frame pairing
+
+`nvt_isp.ko`, `.text+0x8d84` (Ghidra `00108dc4`). It is a **24-slot ring of
+per-frame ISP parameters** (0x54 bytes/slot, per ISP id), written by
+`isp_dev_set_sync_item` and read back by the 3A/IQ threads. `param_2` selects the
+pipeline stage whose frame counter to index by — 0 `isp_sync_id_sie`,
+1 `isp_sync_id_ipp`, 2 `isp_sync_id_enc`; `param_3` selects the item
+(`AE_STATUS`, `TOTAL_GAIN`, `DGAIN`, `LV`, `EV_RATIO`, `CGAIN`, `CT`,
+`HBS_PARAM`, the `ca`/`la`/`va` ROIs …).
+
+The mismatch test at `001096xx` is `(cur_framecnt - slot_framecnt) < 0x18`. It
+means *"the metadata for the frame I am asking about is ≥24 frames stale"* and
+returns `-5`; the caller simply goes without that parameter. Callers, from
+`.rela.text`: `ae_flow_auto_process`, `awb_flow_process` (3 sites) and
+**`iq_flow_process` (50 sites)**. Nothing pairs sensors anywhere in it.
+
+So a `sync info not match` flood is a **symptom of the 3A/IQ threads running
+late**, and it over-reports badly: one late IQ pass emits up to 50 lines.
+
+It is also gated harder than it looks. From the disassembly at `00109698`:
+
+```
+0010969c  and w20,w0,#0x20000000       ; dbg_mode & WRN bit
+001096a0  tbz w0,#0x1d,0x001096b4      ; bit clear -> skip the unlimited printk
+001096b0  b.hi 0x00109774              ; isp_debug_level > 1 -> PRINTK (no rate limit)
+001096c0  bl  isp_dbg_check_wrn_msg    ; returns (arg == 0 && counter < 20)
+001096c4  cbz w0,0x001096e0            ; -> return -5 silently
+```
+
+`isp_debug_level` is `.data+0x11f8` = **3** (file offset `0x14620` in
+`nvt_isp.ko`), so the level gate passes. `dbg_mode[]` is `.bss` (`0x11b2f8`,
+block `.bss` 0x11ac40-0x11b933) = **0 at load**, so the *unlimited* printk is off
+and the surviving path is capped by `isp_dbg_check_wrn_msg` at **20 lines for the
+module's lifetime** (counter `.bss` `0x11b320`, threshold `0x14`;
+`isp_dbg_clr_wrn_msg` has no caller in any hdal module).
+
+**A sustained flood therefore requires something to have set `dbg_mode` bit 29
+(0x20000000) for that ISP id** — after which every mismatch prints, unlimited, to
+`console=ttyS0,115200` (`/proc/cmdline`; `/proc/sys/kernel/printk` = `7 4 1 7`,
+so plain `printk()` at level 4 reaches the UART; `printk.time = N`). At ~65 chars
+that is ~5.6 ms of blocking UART per line, ~280 ms per late IQ pass. If a flood
+was genuinely observed, it was self-amplifying and worth killing on its own — but
+it is a consequence of the ISP being late, not a cause of frames failing to pair.
+
+### The real pairing mechanism: a userspace timestamp match, +/-30000 ticks
+
+Pairing is not in the kernel at all. `device` runs a thread literally named
+**`bc_stitch_main`** — confirmed live: `/proc/751/task/*/comm` lists it on the
+running camera. It pulls one frame from `VIDEOPROC 0` out0 and one from
+`VIDEOPROC 1` out0 (200 ms timeout each), compares `HD_VIDEO_FRAME+0x28`
+(timestamp), and pushes both into `VIDEOPROC 2` in[0] as a 2-frame group.
+
+The tolerance is a hardcoded immediate at `device` **file offset `0x81974`**,
+verified by decoding the instruction word rather than trusting a decompiler:
+
+```
+0x81974: d2 8e a6 02  ->  sf=1 opc=2 fixed=0x25 hw=0 imm16=0x7530 Rd=x2
+                      ->  MOVZ x2, #30000
+```
+
+followed by `subs`/`cneg`/`cmp`/`b.le` — i.e. `if (|tsA - tsB| <= 30000) push`.
+Out of tolerance it increments a streak counter, logs `stitch thread frame %u
+timestamp don't match`, and **still pushes the pair**; only on the 3rd
+consecutive miss does it log `drop main %u.%s frame to sync` and
+release+re-pull on whichever side is ahead. (All three format strings are
+present in `device` at `0x3345d8`, `0x334620`, `0x3345b0`.) The kernel side
+(`_isf_vdoprc_iport_do_push`) pairs only on an ordered index nibble and an
+exact-equality "count" field — no window, no timeout, no wait.
+
+**This tolerance is not the limiter, and widening it would not help.** The
+missing frames are lost *before* pairing: `VIDEOPROC 1 IN drop` is a kernel
+counter at the VideoProc **input**, upstream of anything the stitch thread can
+see. A frame that is refused there never reaches an out-queue and never gets a
+timestamp compared. The tolerance's only visible effect is secondary — it is
+what discards the fast side's surplus, which is why `VIDEOPROC 0 USER PULL`
+reads 26/s against `VIDEOPROC 1 USER PULL` 22/s: ~4 extra pulls per second are
+the resync path re-pulling the left side.
+
+Widening `0x7530` would therefore buy nothing and would cost picture quality —
+it would push temporally-offset halves through the stitcher, tearing the seam
+on anything moving.
+
+### Where the frames actually go: one shared IPP at 99%
+
+`/proc/kdrv_ipp/utilization` reads **`usage 99, fps 66`**, steady across every
+sample. `/proc/kflow_ipp/info` shows three VideoProc clients on that one engine.
+Measured `ctl_end` deltas over 60.64 s:
+
+| IPP client | frames/s | what it is |
+|---|---|---|
+| `vdoprc0` | **25.00** | ISP pipe for sensor 0 (`VIDEOPROC 0`, `RAWALL`) |
+| `vdoprc1` | **21.73** | ISP pipe for sensor 2 (`VIDEOPROC 1`, `RAWALL`) |
+| `vdoprc3` | **19.97** | sub/ext stream splitter (`VIDEOPROC 3`, `YUVALL`) |
+| **total** | **66.71** | matches the engine's own `fps 66` at `usage 99` |
+
+The deficit is **entirely one-sided**, and it is not the sensor — it is the pipe
+behind it. Five independent 1 s windows of `/proc/hdal/vprc/info`:
+
+| | `VIDEOPROC 0` IN | `VIDEOPROC 1` IN |
+|---|---|---|
+| PUSH | 25 25 25 25 25 | 25 25 25 25 25 |
+| **drop** | **0 0 0 0 0** | **3 3 4 4 3** |
+| PROC | 25 25 26 24 25 | 21 22 21 21 22 |
+
+Both sensors push a full 25 into their VideoProc; pipe 0 drops none, pipe 1 drops
+3-4 every second. Cumulative since stream start the ratio is stable at
+26296/30228 = **0.870**, so this is persistent, not jitter. `ctl_drop` is 0 for
+both — frames are refused at the VideoProc *input* (out depth 1) because the pipe
+is still busy, not discarded inside the ISP.
+
+Everything downstream just follows the weaker arm: `VIDEOPROC 2` (the VSP
+stitcher) emits `OUT0 NEW 21`, and `VIDEOENC 0 IN 0` reads `PUSH 20, drop 0`.
+
+```
+sensor 0 --25.0--> SIE 0 --25.0--> VIDEOPROC 0 --25.0--\
+                                                        >-- VSP --21--> VENC --20-->
+sensor 2 --25.0--> SIE 2 --25.0--> VIDEOPROC 1 --21.7--/
+                                        ^ 99%-busy shared IPP starves this one
+```
+
+25.00 + 21.73 = **46.7 of 50** sensor frames reach the ISP. That is the "45 of
+50" — the count was right, the mechanism was not.
+
+> **INFERENCE (not proven):** the deficit lands wholly on `vdoprc1` because the
+> three clients are serviced in a fixed order each VD and pipe 1 is behind pipe 0.
+> The ordering itself was not observed; only that the loss is persistent and
+> one-sided.
+
+### What this means
+
+There is nothing to fix in sensor synchronisation — it is exact. Widening a
+pairing tolerance, deepening a pairing queue or reprogramming the TGE cannot buy
+frames that are already arriving. Deeper input queues on `VIDEOPROC 1` cannot
+help either: with the engine at 99% the shortfall is sustained throughput, so a
+longer queue only adds latency before dropping the same frames.
+
+The only lever is **less IPP work per second**, from one of:
+
+- fewer IPP clients — `vdoprc3` alone accounts for 19.97 of the 66.71 jobs/s;
+- fewer pixels per frame — windowed sensor readout, as section 15 already
+  identified (right remedy, wrong reason: it helps because it cuts ISP load, not
+  because the sensor is slow);
+- fewer per-frame ISP functions — both raw pipes run `func_en 0x000002ad` with
+  `WDR`, `DEFOG`, `3DNR`, `3DNR_STA`, `PRIMASK`, `YUV_SUBOUT` enabled
+  (`/proc/kflow_ipp/info`, `---- ctrl handle func_en ----`). The bit-to-flag
+  mapping is **not** sequential and has not been decoded — do not guess it.
+
+### Next experiment (not yet run)
+
+Shed the `vdoprc3` IPP load and re-measure. Via ISF that is param `0x1013`
+(`VDO_FRAMERATE`, 4 bytes, packed `(num<<16)|den`) on the out-ports of unit
+`0x0094` = `VIDEOPROC 3`; via the product API it is simply disabling the sub and
+ext streams. Predicted: `vdoprc3` -> ~0 jobs/s, IPP `usage` off 99,
+`VIDEOPROC 1 IN drop` -> 0, `VIDEOPROC 2 OUT0 NEW` -> 25, `VIDEOENC 0 IN 0
+PUSH` -> 25. Refuted if `VIDEOPROC 1 IN drop` stays >= 3/s — most informatively
+if IPP `usage` *does* fall and pipe 1 still drops, which would mean IPP
+saturation is not the cause and DDR bandwidth or per-VD scheduling is.
+
+---
+
 ## 16. Encoder ROI / per-region QP bias (STATIC ANALYSIS ONLY — see `ENCODER_ROI_QP.md`)
 
 Half the encoded bits go to the treeline and the foreground spectators; the ball
