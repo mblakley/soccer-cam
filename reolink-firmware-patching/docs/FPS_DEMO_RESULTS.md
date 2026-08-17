@@ -521,3 +521,117 @@ advertises `[… 10240, 40960]` and can select neither 20480 nor 40960 — its
 maximum selectable is 10240. 20480 only survives on this build because the
 stored config predates the flash. **Build 4915 (ceiling 20480) is the better
 daily driver and is what the camera should be left on.**
+
+
+## C3. The warp mesh — `set` NOT attempted, and why
+
+The plan was the safe one: dump the factory mesh, confirm the byte-identical
+round-trip, write the *same* mesh back to validate the untested `set` path with
+zero geometric risk, then try a mesh biased toward the ends of the field.
+
+It stopped at step one. `lut2d_ioctl get` succeeds and reports the right shape:
+
+```
+GET id=0 -> 0  hdr={0,257,257}   wrote lut_vpe0.bin (267292 bytes)
+GET id=1 -> 0  hdr={1,257,257}   wrote lut_vpe1.bin (267292 bytes)
+```
+
+but **both dumps are empty** — 4 and 5 non-zero bytes respectively, all inside
+the 12-byte header. `lut2d.py selftest` passes 17/17 on it, which is misleading:
+with an all-zero table the header-detection and padding invariants are satisfied
+by construction, and G14 quietly reports the giveaway, `source x 0.00..0.00
+y 0.00..0.00`, against the README's factory range of `x 4.50..3398.00`.
+
+The driver disagrees with the dump. `/proc/hdal/vendor/vpe` shows DCE enabled in
+2dlut mode on ids 0-3, and a **real mesh on VPE 0**:
+
+```
+dce enable = 1, dce mode = 1          (mode 1 = 2dlut)
+id(0) 2dlut size = 257
+  2dlut[0]     = 0x004200A0  x = 40,   y = 16
+  2dlut[6]     = 0x006A0184  x = 97,   y = 26
+  2dlut[66816] = 0x21AB32DC  x = 3255, y = 2154
+id(1) 2dlut  — all zero
+```
+
+So the warp lives on VPE 0, it is populated, and `lut2d_ioctl get` is not
+reading it on this firmware. **`set` was therefore not run.** Writing the dump
+back would not have been the no-op the validation step requires — it would have
+written an all-zero mesh over a live one and blanked the warp. That is precisely
+the geometric risk the "write the same mesh back first" step exists to avoid, so
+the prerequisite failing is a stop, not a formality to skip.
+
+A reboot would undo it, so this is not dangerous work — but it is not
+*validated* work either, and validating it needs the `get` path fixed first.
+The driver's own `get_2dlut_param` output is archived in
+`F:rchive\duo3_stitchps_demo\` as the only real record of the factory mesh
+obtained this session; note it is truncated by the proc handler to the first and
+last few entries, so it is evidence, not a usable dump.
+
+**Next step for someone with a camera in front of them:** fix `lut2d_ioctl get`
+against VPE 0 (the driver clearly holds the data), re-run the round-trip gate,
+and only then attempt `set`.
+
+## C4. TGE retime — deliberately not flashed tonight, with the reason
+
+`build_tge_retime.sh` is built and its four sites are verified, and it would
+raise capture 25.00 -> 26.15 fps. It was not flashed, because the measured
+pipeline says the gain cannot surface:
+
+| stage | rate at capture 25 |
+|---|---|
+| capture | 25/s, drop 0 |
+| ISP into VideoProc 1 | **21-24/s, drop 3-4** (saturated, IPP usage 99) |
+| stitcher out | 22-23/s |
+| pump | ~21/s |
+
+Capture is already the *least* constrained stage. Feeding 26.15 into an ISP that
+is dropping frames at 25 produces more drops, not more delivered frames. The
+honest expected gain at 7680x2160 is ~0 until the ISP is freed, and the analysis
+note itself warns that AE reprograms `hd_period`, so a night test in a dark
+garage would under-read and be uninterpretable either way.
+
+It is worth doing *after* the ISP is freed, in daylight, with someone able to
+power-cycle. Flashing sensor timing overnight to measure a number the downstream
+cannot pass through is not a good trade.
+
+
+## C5. Final state and the measured summary
+
+Camera left on **build 4915** (`aux640`): capture 25 fps, aux stream inputs
+starved to 640x192, bitrate ceiling 20480 (the encoder's own limit).
+
+| geometry | recorded fps | RTSP fps | IPP | DDR BUSY | bound by |
+|---|---|---|---|---|---|
+| **7680x2160** | **21.179** | **21.218** | 99 / 68 | 90-91 | userspace pump, ~332 Mpix/s |
+| 4096x1152 | 23.395 | 23.383 | 79 / 53 | 78-79 | ISP starvation of VideoProc 1 |
+
+Sustained full-resolution RTSP, 90 s in 30 s windows: 21.261 / 21.221 / 21.190,
+spread **0.071 fps**. Over the earlier 4-minute run: 21.385 fps, spread 0.058.
+**The full-res stream does not decay** — it is usable by a downstream tracker.
+
+Net movement this session at 7680x2160: **20.004 -> 21.179 recorded**
+(+5.9 %), from starving the aux streams. Everything else tried was either
+already at a hardware limit or blocked on a prerequisite:
+
+| lever | outcome |
+|---|---|
+| aux-stream starve | **+1.18 fps**, the only thing that moved full res |
+| pump poll-miss sleep 20 ms -> 2 ms | no effect; hypothesis falsified (sigma 17 ms, bimodal on the 40 ms grid) |
+| bitrate 20480 -> 40960 | rejected by the encoder, `rspCode -13`; ceiling is (20,21) Mbps and was already binary-searched |
+| kernel bind of the main stream | +1.6 fps but restarts the camera in ~4 min; not shippable |
+| sensor retime 25 -> 26 | no effect; TGE drives VD, not sensor VTS |
+| aux geometry below 480x135 | **breaks the app layer** — ISE scaler caps at 16x downscale |
+| warp mesh | `get` returns an empty table while the driver holds a real mesh; `set` not attempted |
+| TGE retime | not flashed; capture is the least-constrained stage, gain cannot surface |
+
+**The two walls that remain**, both needing work no binary patch reaches:
+
+1. **The userspace pump**, ~332 Mpix/s, which is why 16.6 Mpix lands on ~20 fps
+   and 4.7 Mpix does not bind at all. Removing it needs `device` replaced
+   (`APP_REPLACEMENT_DESIGN.md`); the kernel bind proves the gain is real
+   (+1.6 fps) and that doing it halfway crashes the camera.
+2. **The ISP**, saturated at usage 99, starving VideoProc 1 (`drop 3-4` of 25)
+   so the stitcher only ever makes 22-23 pairs/s. Finishing the aux kill needs
+   the size-code path that drives VideoProc 3 out[0]/out[1]; the descriptor
+   table in `device` .data reaches its *input* only.
