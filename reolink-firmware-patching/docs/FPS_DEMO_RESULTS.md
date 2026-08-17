@@ -373,3 +373,86 @@ static search can reach, so both belong to `APP_REPLACEMENT_DESIGN.md`.
 | 7680x2160, stock pipeline | 20.00 | 20.04 | none, shipping now |
 | 4096x1152, stock pipeline | 22.17 | 22.18 | none, `SetEnc` only |
 | 7680x2160 + kernel bind | 22.80 distinct | — | restarts in ~4 min |
+
+
+---
+
+# Addendum 2, 2026-08-17 — starving VideoProc 3, and the geometry curve
+
+Objective widened to "maximum recordable fps at any geometry". First real gain
+at full resolution since the investigation began. 3 of 10 flashes used.
+
+## B1. The measured curve so far
+
+Capture 25 fps throughout. Both paths measured; `r_frame_rate` ignored.
+
+| build | main geometry | recorded fps | RTSP fps | IPP usage/fps | VPRC1 IN | DDR BUSY | bound by |
+|---|---|---|---|---|---|---|---|
+| 4910 baseline | 7680x2160 | 20.004 | 20.041 | 99 / 66 | 25 drop 3 | 90-92 | pump (332 Mpix/s) |
+| **4915 aux640** | **7680x2160** | **21.167** | **21.095** | 99 / 68 | 25 drop 3 | 90-91 | pump |
+| 4910 baseline | 4096x1152 | 22.170 | 22.179 | 99 / 66 | 25 drop 3 | 79-80 | ISP starvation |
+| **4915 aux640** | **4096x1152** | **23.395** | **23.383** | **79 / 53** | 25 drop 3 | 78-79 | ISP starvation |
+
+Shrinking VideoProc 3's input bought **+1.16 fps at 7680x2160** and **+1.22 fps
+at 4096x1152**, and it is the first change to move full-resolution delivery at
+all. At 4096x1152 the ISP is no longer saturated (usage 79, 53 jobs/s) and DDR
+sits at BUSY 79 — there is headroom at that geometry for the first time.
+
+## B2. How VideoProc 3 was starved
+
+`device` carries a stream-descriptor table in `.data`: pairs of HDAL path ids
+(`0x22xxxxxx` / `0x24xxxxxx`) followed by `(max_w, max_h, cur_w, cur_h)`. Four
+entries matched VideoProc 3's live geometry exactly:
+
+| offset | stock | patched | what it turned out to be |
+|---|---|---|---|
+| `0x336920` | 1536 x 432 | 640 x 192 | **VideoProc 3 IN** |
+| `0x336960` | 2560 x 720 | 640 x 192 | (part of the same in-path descriptor) |
+| `0x336970` | 1280 x 352 | 640 x 192 | VideoProc 3 out[2] (AI) |
+| `0x336990` | 480 x 136 | 640 x 192 | VideoProc 3 out[3] (AI) |
+
+Result on hardware: `VIDEOPROC 3 IN FRAME` became **640x192** (was 2560x720) and
+out[2]/out[3] became 640x192. **out[0] and out[1] did not move** — they stayed
+1536x432 and 2560x720, so VideoProc 3 now upscales. Those two sizes come from
+the API/`enc.cfg` size codes (70 and 81), not from this table, so the encoder
+still pays for them. Sub and ext are consequently soft; that is accepted.
+
+So this is a partial starve, not the full removal, and it still bought >1 fps at
+both geometries. Removing out[0]/out[1] as well needs the size-code table, which
+is the remaining thread.
+
+## B3. The ISE scaler has a hard 16x downscale limit
+
+The first attempt used 640x192 -> no, it used **320x180**, and that bricked the
+app layer. dmesg:
+
+```
+ERR:gximg_scale_by_ise() scale factor over 16, SrcW=7680,SrcH=2160,DstW=320,DstH=180
+ERR:gfx_scale() scale fail
+```
+
+7680/320 = 24, over the limit. `device` then loops on `gfx_scale()` failures and
+never finishes start-up: **no nginx, no port 80, no HTTP API**, so `flash_pak.py`
+could not reach the camera. The stock table's smallest entry, 480x136, is
+exactly 7680/16 x 2160/16 — the limit itself.
+
+`build_fps_demo.sh` now refuses any aux geometry needing more than 16x, with the
+minimum stated in the error. Self-tested: 320x180 is rejected before the build
+runs.
+
+**Recovery, for the record.** The 2323 root shell was up the whole time, which is
+the entire reason this cost minutes rather than a UART cable. nginx was not
+running because `device` never got far enough to write `/mnt/tmp/nginx.conf`, but
+the template lives at `/mnt/app/nginx_conf/conf/nginx.conf` with `_HTTP_PORT_`
+placeholders, and `cgiserver.cgi` was already listening on 127.0.0.1:9527:
+
+```sh
+mkdir -p /mnt/tmp/run /mnt/tmp/logs /mnt/tmp/download
+cp /mnt/app/nginx_conf/conf/mime.types /mnt/tmp/mime.types
+sed -e 's/_HTTP_PORT_/80/' -e 's/_HTTPS_PORT_/443/' -e 's/_RTMP_PORT_/1935/'     /mnt/app/nginx_conf/conf/nginx.conf > /mnt/tmp/nginx.conf
+/mnt/app/nginx -p /mnt/tmp/ -c /mnt/tmp/nginx.conf
+```
+
+Port 80 came up, the API answered, and a normal reflash recovered the camera.
+Worth keeping: **the HTTP API can be restored by hand whenever `device` stalls
+before its nginx setup.**

@@ -70,6 +70,8 @@ OUT="${2:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100] [pump_sleep
 FPS="${3:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100] [pump_sleep_us]}"
 DFT="${4:-0}"
 SLEEP_US="${5:-0}"
+AUX_W="${6:-0}"
+AUX_H="${7:-0}"
 [[ "$EUID" -eq 0 ]] || { echo "ERROR: run as root (needs unsquashfs/mksquashfs)"; exit 1; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -88,6 +90,7 @@ echo " out         : $OUT"
 echo " capture fps : $FPS"
 echo " sensor dft  : $([ "$DFT" = 0 ] && echo '(unchanged, 25.00 ceiling)' || echo "$(echo "$DFT" | sed 's/..$/.&/') fps")"
 echo " pump sleep  : $([ "$SLEEP_US" = 0 ] && echo '(unchanged)' || echo "${SLEEP_US} us")"
+echo " aux streams : $([ "$AUX_W" = 0 ] && echo '(unchanged)' || echo "shrunk to ${AUX_W}x${AUX_H}")"
 echo "==================================================================="
 
 echo "==> 1) Extract sections"
@@ -190,6 +193,61 @@ open("app/device", "wb").write(bytes(d))
 PY
 else
     echo "   (skipped -- pump sleeps left as found)"
+fi
+
+echo "==> 4c) Optional aux-stream shrink (starve VideoProc 3)"
+# `device` carries its own stream-descriptor table in .data. Each entry is a
+# pair of HDAL path ids (0x22xxxxxx / 0x24xxxxxx) followed by
+# (max_w, max_h, cur_w, cur_h). The four entries below are exactly the live
+# VideoProc 3 outputs seen in /proc/hdal/vprc/info:
+#
+#   0x336920  1536 x 432   -> VideoEnc 0 in[1]  (sub stream)
+#   0x336960  2560 x 720   -> VideoEnc 0 in[3]  (ext stream)
+#   0x336970  1280 x 352   -> VideoProc 3 out[2] (AI, 10/21 fps)
+#   0x336990   480 x 136   -> VideoProc 3 out[3] (AI, 5/21 fps)
+#
+# VideoProc 3 costs ~20 of the ISP's ~66.7 jobs/s (`/proc/kdrv_ipp/utilization`
+# reads usage 99, fps 66) and its two encoder outputs cost ~108 ms/s of encoder
+# time. Runtime attempts to stop it failed: isf_unit_set_state on its out ports
+# returns rc=0 but leaves IPP at 99/66, and /mnt/para/0_4|0_5 are not its
+# config. Shrinking its geometry here starves it instead of removing it, which
+# is a data-only change and trivially reversible.
+#
+# Sub and ext are lost. That is intended and approved.
+if [ "$AUX_W" != "0" ]; then
+python3 - "$AUX_W" "$AUX_H" <<'PY'
+import struct, sys
+aw, ah = int(sys.argv[1]), int(sys.argv[2])
+SITES = [(0x336920, 1536, 432, "sub  -> VideoEnc in[1]"),
+         (0x336960, 2560, 720, "ext  -> VideoEnc in[3]"),
+         (0x336970, 1280, 352, "ai   -> VideoProc 3 out[2]"),
+         (0x336990,  480, 136, "ai   -> VideoProc 3 out[3]")]
+# The ISE scaler refuses more than a 16x downscale in either axis. All of these
+# paths are scaled from the full 7680x2160 stitched frame, so anything below
+# 480x135 is rejected at runtime with
+#     ERR:gximg_scale_by_ise() scale factor over 16, SrcW=7680,SrcH=2160,...
+# and `device` then loops on gfx_scale() failures and never finishes bringing
+# the app up -- no nginx, no HTTP API, recoverable only through the 2323 shell.
+# That is exactly what 320x180 did on 2026-08-17. Note the stock table's
+# smallest entry is 480x136, i.e. the limit itself.
+SRC_W, SRC_H, MAX_RATIO = 7680, 2160, 16
+if SRC_W / aw > MAX_RATIO or SRC_H / ah > MAX_RATIO:
+    raise SystemExit(
+        f"REFUSING: {aw}x{ah} needs {SRC_W/aw:.1f}x/{SRC_H/ah:.1f}x downscale from "
+        f"{SRC_W}x{SRC_H}; the ISE scaler caps at {MAX_RATIO}x. "
+        f"Minimum is {SRC_W // MAX_RATIO}x{SRC_H // MAX_RATIO}.")
+
+d = bytearray(open("app/device", "rb").read())
+for off, w, h, name in SITES:
+    cur = struct.unpack_from("<4I", d, off)
+    if cur != (w, h, w, h):
+        raise SystemExit(f"ABORT: device[0x{off:x}] = {cur}, expected {(w, h, w, h)}")
+    struct.pack_into("<4I", d, off, aw, ah, aw, ah)
+    print(f"   0x{off:06x} {name:28s} {w}x{h} -> {aw}x{ah}")
+open("app/device", "wb").write(bytes(d))
+PY
+else
+    echo "   (skipped -- aux streams left at full size)"
 fi
 
 echo "==> 5) Optional sensor retime"
