@@ -236,3 +236,140 @@ Operational notes for the next session:
   "still busy, reboot and retry" advice is misleading.
 - Changing main-stream geometry or frame rate restarts the video pipeline and
   drops the shell and RTSP for ~15–30 s. Wait before sampling.
+
+
+---
+
+# Addendum, 2026-08-16 — chasing 25 fps at 7680x2160
+
+Objective: a consistent 25 fps at 7680x2160, recorded and streamed. **Not
+achieved, and the reason is now pinned down.** Ceiling is ~20 fps, and the
+binding stage is the userspace pump's throughput -- *not* its poll-miss sleep.
+2 of 6 flashes used (one to test, one to revert).
+
+## A1. Results
+
+Every row is frame-count-over-PTS-span, recorded **and** live RTSP, at
+7680x2160 capture 25:
+
+| build | recorded fps | RTSP fps | IPP | VPRC1 IN | VPRC2 OUT | USER PULL | DDR |
+|---|---|---|---|---|---|---|---|
+| 4910 baseline | **20.054** | **20.136** | 99 / 66 | 25 drop 3 | 22 | 20 drop 2 | BUSY 92, 5118 MB/s |
+| 4913 pump sleep 20 ms -> 2 ms | **20.013** | **19.964** | 99 / 66 | 25 drop 3 | 22 | 20 drop 2 | BUSY 91, 5012 MB/s |
+| 4910 restored (final) | **20.004** | **20.041** | 99 / 66 | 25 drop 4 | 22 | 20 drop 3 | BUSY 92, 5118 MB/s |
+
+## A2. The poll-miss sleep is not the quantiser -- falsified
+
+The hypothesis was that `FUN_00481df0` pulls non-blocking and `usleep(20000)` on
+every miss, quantising the frame period to `k x 20 ms + w` and landing on 50 ms.
+All three sites were verified byte-for-byte in the *running* binary before
+patching, and all three were changed to 2 ms:
+
+| offset | before | after | site |
+|---|---|---|---|
+| `0x081904` | `movz w0,#20000` | `movz w0,#2000` | `bc_stitch_main` poll-miss |
+| `0x081b18` | `movz w0,#10000` | `movz w0,#2000` | `bc_stitch_main` success |
+| `0x081e54` | `movz w0,#20000` | `movz w0,#2000` | VSP->VENC pump poll-miss |
+
+Confirmed live after flashing (`00 fa 80 52` at all three). Delivered fps moved
+by **-0.04 recorded and -0.17 RTSP** — i.e. nothing.
+
+The cadence evidence rules it out independently. If a fixed sleep were setting
+the period, the inter-frame deltas would cluster tightly around 50 ms. They do
+not, before or after:
+
+| clip | mean delta | sigma | histogram |
+|---|---|---|---|
+| baseline | 49.66 ms | **17.33 ms** | 40 ms x198, 41 x75, 80 x57, 39 x55 |
+| pump 2 ms | 49.92 ms | **17.05 ms** | 40 ms x153, 39 x68, 41 x65, 80 x45 |
+
+The distribution is bimodal on the **40 ms capture grid** (take a frame / skip a
+frame), not a 50 ms period with small jitter. sigma is 17 ms, not < 1 ms. The
+20 ms sleep never set the cadence.
+
+## A3. What the pump actually is: copy throughput
+
+The pump consumes a fixed ~20 frames/s at 16.589 Mpix and that number does not
+move when more frames are offered:
+
+| main geometry | stitcher offers | pump takes | delivered |
+|---|---|---|---|
+| 7680x2160 (16.589 Mpix) | 22/s | **20, drop 2** | 20.0 |
+| 7680x2160, ISP eased (A5) | **23/s** | **20, drop 3** | — |
+| 4096x1152 (4.719 Mpix) | 22/s | **101, drop 79** | 22.2 |
+
+At 4.7 Mpix the pump polls 101/s and mostly finds nothing — it is nowhere near
+its limit. At 16.6 Mpix it saturates at 20/s. That is 20 x 16.589 = **332
+Mpix/s**, the same figure measured three ways in the main document. A 16.589
+Mpix NV12 frame is 24.9 MB; copied in and out that is ~49.8 MB per frame, so
+20 fps is ~1.0 GB/s of pure copy traffic.
+
+**Raising the offered rate does not raise the delivered rate.** That is the
+definition of the binding stage, and it is throughput, not scheduling.
+
+## A4. DDR — the "not DDR" call needs a correction
+
+Raw numbers agree (`BUSY 92, EFF 52, UTI 48, 5118 MB/s`) but the conclusion does
+not follow from comparing 5118 MB/s to a 10.66 GB/s theoretical peak. `EFF 52`
+is the controller's efficiency: only ~52 % of theoretical is achievable, so the
+practical ceiling is **~5.5 GB/s**, and 5118 MB/s is **~93 % of it**. `BUSY 92`
+says the same thing directly.
+
+DDR load also tracks main-stream size, which is what a copy-bound pump predicts:
+
+| main geometry | DDR | pump state |
+|---|---|---|
+| 7680x2160 | BUSY 90-92, 4905-5118 MB/s | saturated, 20/s |
+| 4096x1152 | **BUSY 79-80, 3732-3839 MB/s** | not saturated, polls 101/s |
+
+So DDR is not comfortably clear — it is close to its effective ceiling exactly
+when the pump is stuck, and it relaxes when the pump is not.
+
+## A5. The ISP is a second, independent wall
+
+`/proc/kdrv_ipp/utilization` reads `usage 99, fps 66` and `VIDEOPROC 1 IN` shows
+`PUSH 25 drop 3-4 PROC 21-24` while `VIDEOPROC 0` drops zero — the splitter
+starves the second sensor pipe, confirmed as described.
+
+Two attempts to relieve it:
+
+- **Runtime**: `isf_unit_set_state` on `VIDEOPROC 3` out[0]/out[1] returned
+  `rc=0` and moved them out of START, but IPP stayed at `99/66` and VPRC1 kept
+  dropping. Stopping the outputs does not stop the unit processing. It also left
+  those ports in OPEN rather than START and broke the RTSP path until a restart
+  — do not use this as a throttle.
+- **Config**: `/mnt/para/0_3_enc.cfg` is entirely zeroed, which is the shape of a
+  disabled stream, so `0_4`/`0_5` (both `size="81"` = 2560x720) were zeroed to
+  match and the camera restarted. This **did** help the ISP — `VIDEOPROC 1 IN`
+  drop fell 3 -> 1, PROC rose 22 -> 24, and `VIDEOPROC 2 OUT` rose 22 -> **23**
+  — but `VIDEOENC 0 in[3]` was still 2560x720, so those files are not the ext
+  stream's config. Both were restored from backup.
+
+That experiment is the cleanest proof of A3: **the stitcher produced 23/s and
+the pump still delivered exactly 20.** More supply, same output.
+
+## A6. Ceiling, and what 25 fps would require
+
+| stage | sustains at 7680x2160 |
+|---|---|
+| sensor | 25.0 fps |
+| capture (`VIDEOCAP 0/2`) | 25/s, drop 0 |
+| ISP splitter into `VIDEOPROC 1` | 21-24/s (starved) |
+| stitcher `VIDEOPROC 2` out | 22-23/s |
+| **userspace pump** | **~20/s (332 Mpix/s)** |
+| H.265 encoder | 28.0 fps (83 % duty at 20 fps) |
+
+25 fps at 7680x2160 needs **both** walls removed: the ISP freed so the stitcher
+makes 25 pairs, *and* the pump replaced so 25 frames reach the encoder. The
+kernel bind (`FPS_MAIN_BIND.md`) removes the pump and reaches 22.8 distinct fps
+— ISP-capped, and unstable while `device` keeps pumping. Neither removal is a
+binary patch: `device` does not materialise the ISF ioctl numbers anywhere a
+static search can reach, so both belong to `APP_REPLACEMENT_DESIGN.md`.
+
+**Best available today, measured both ways:**
+
+| configuration | recorded | RTSP | risk |
+|---|---|---|---|
+| 7680x2160, stock pipeline | 20.00 | 20.04 | none, shipping now |
+| 4096x1152, stock pipeline | 22.17 | 22.18 | none, `SetEnc` only |
+| 7680x2160 + kernel bind | 22.80 distinct | — | restarts in ~4 min |

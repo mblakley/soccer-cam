@@ -54,20 +54,22 @@
 # script refuses to build if it would.
 #
 # Usage:
-#   sudo bash build_fps_demo.sh <base.pak> <out.pak> <capture_fps> [dft_fpsx100]
+#   sudo bash build_fps_demo.sh <base.pak> <out.pak> <capture_fps> [dft_fpsx100] [pump_sleep_us]
 #
 # Example:
 #   sudo bash build_fps_demo.sh base.pak duo3_fps25.pak 25
 #   sudo bash build_fps_demo.sh base.pak duo3_fps26.pak 26 2600
+#   sudo bash build_fps_demo.sh base.pak duo3_fps25_pump.pak 25 0 2000
 #
 # ALWAYS run verify/check_recording_default.sh on the output before flashing.
 
 set -euo pipefail
 
-BASE="${1:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100]}"
-OUT="${2:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100]}"
-FPS="${3:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100]}"
+BASE="${1:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100] [pump_sleep_us]}"
+OUT="${2:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100] [pump_sleep_us]}"
+FPS="${3:?usage: $0 <base.pak> <out.pak> <capture_fps> [dft_fpsx100] [pump_sleep_us]}"
 DFT="${4:-0}"
+SLEEP_US="${5:-0}"
 [[ "$EUID" -eq 0 ]] || { echo "ERROR: run as root (needs unsquashfs/mksquashfs)"; exit 1; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,6 +87,7 @@ echo " base        : $BASE"
 echo " out         : $OUT"
 echo " capture fps : $FPS"
 echo " sensor dft  : $([ "$DFT" = 0 ] && echo '(unchanged, 25.00 ceiling)' || echo "$(echo "$DFT" | sed 's/..$/.&/') fps")"
+echo " pump sleep  : $([ "$SLEEP_US" = 0 ] && echo '(unchanged)' || echo "${SLEEP_US} us")"
 echo "==================================================================="
 
 echo "==> 1) Extract sections"
@@ -148,6 +151,46 @@ struct.pack_into("<I", d, X22_SITE, 0xD2800016 | (fps << 5))
 open("app/router", "wb").write(bytes(d))
 print(f"   router fps lists: {n}/{len(W0_SITES)} w0 sites + x22 preload -> {fps}")
 PY
+
+echo "==> 4b) Optional pump poll-miss sleep"
+# The userspace pump that carries the stitched main stream from VideoProc 2
+# out[0] into VideoEnc 0 in[0] pulls NON-BLOCKING (wait_time = 0) and sleeps a
+# fixed interval on every miss. That quantises the delivered frame period to
+#     T = k * sleep + work
+# so at 7680x2160 (work ~10 ms) a 20 ms sleep lands on k=2 -> 50 ms -> 20 fps
+# no matter what rate the sensor is producing. It is the reason capture 21, 25
+# and 28 all delivered ~20 fps (docs/FPS_DEMO_RESULTS.md §3).
+#
+# Shrinking the sleep shrinks the quantum. 2 ms gives ~1 fps of granularity
+# instead of ~8, at the cost of more polling on a core that measured 88.8% idle.
+#
+# Three sites, all `movz w0, #imm`, all in the stitch/pump path:
+#   0x081904  bc_stitch_main   poll-miss sleep   (stock 20000)
+#   0x081b18  bc_stitch_main   success sleep     (stock 10000)
+#   0x081e54  VSP->VENC pump   poll-miss sleep   (stock 20000)  <- the quantiser
+# Any `movz w0, #imm` is accepted: the base pak is usually a previous build of
+# this same tooling, not stock.
+if [ "$SLEEP_US" != "0" ]; then
+python3 - "$SLEEP_US" <<'PY'
+import struct, sys
+us = int(sys.argv[1])
+assert 0 < us <= 0xffff, "sleep must fit a movz imm16"
+SITES = [(0x081904, "bc_stitch_main poll-miss"),
+         (0x081b18, "bc_stitch_main success"),
+         (0x081e54, "VSP->VENC pump poll-miss (the quantiser)")]
+d = bytearray(open("app/device", "rb").read())
+for off, name in SITES:
+    cur = struct.unpack_from("<I", d, off)[0]
+    if (cur & 0xFFE0001F) != 0x52800000:
+        raise SystemExit(f"ABORT: device[0x{off:x}] = {cur:08x} is not `movz w0, #imm`")
+    old = (cur >> 5) & 0xFFFF
+    struct.pack_into("<I", d, off, 0x52800000 | (us << 5))
+    print(f"   0x{off:06x} {name:42s} movz w0,#{old} -> #{us}")
+open("app/device", "wb").write(bytes(d))
+PY
+else
+    echo "   (skipped -- pump sleeps left as found)"
+fi
 
 echo "==> 5) Optional sensor retime"
 if [ "$DFT" != "0" ]; then
