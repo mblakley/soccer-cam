@@ -72,6 +72,7 @@ DFT="${4:-0}"
 SLEEP_US="${5:-0}"
 AUX_W="${6:-0}"
 AUX_H="${7:-0}"
+KBPS="${8:-0}"
 [[ "$EUID" -eq 0 ]] || { echo "ERROR: run as root (needs unsquashfs/mksquashfs)"; exit 1; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,6 +92,7 @@ echo " capture fps : $FPS"
 echo " sensor dft  : $([ "$DFT" = 0 ] && echo '(unchanged, 25.00 ceiling)' || echo "$(echo "$DFT" | sed 's/..$/.&/') fps")"
 echo " pump sleep  : $([ "$SLEEP_US" = 0 ] && echo '(unchanged)' || echo "${SLEEP_US} us")"
 echo " aux streams : $([ "$AUX_W" = 0 ] && echo '(unchanged)' || echo "shrunk to ${AUX_W}x${AUX_H}")"
+echo " bitrate max : $([ "$KBPS" = 0 ] && echo '(unchanged)' || echo "${KBPS} kbps")"
 echo "==================================================================="
 
 echo "==> 1) Extract sections"
@@ -154,6 +156,34 @@ struct.pack_into("<I", d, X22_SITE, 0xD2800016 | (fps << 5))
 open("app/router", "wb").write(bytes(d))
 print(f"   router fps lists: {n}/{len(W0_SITES)} w0 sites + x22 preload -> {fps}")
 PY
+
+echo "==> 4a) Optional main-stream bitrate ceiling"
+# router +0x6351c, `movz w11, #imm` -- the largest value the API will advertise
+# and accept for the main stream (stock 12288, this tooling has been shipping
+# 20480). Raising it costs essentially nothing on this hardware: every limit
+# measured in FPS_DEMO_RESULTS.md is a PIXEL-rate limit. Bitstream write at
+# 20 Mbps is 2.5 MB/s against ~4900 MB/s of DDR frame traffic (0.05%), the ISP
+# and encoder are charged per pixel not per bit, and rate control moves QP
+# rather than throughput. Verified rather than assumed -- see the 20480 vs
+# 40960 rows in the results table.
+if [ "$KBPS" != "0" ]; then
+python3 - "$KBPS" <<'PY'
+import struct, sys
+kbps = int(sys.argv[1])
+assert 0 < kbps < 0x10000, "kbps must fit a movz imm16"
+OFF = 0x6351c
+d = bytearray(open("app/router", "rb").read())
+cur = struct.unpack_from("<I", d, OFF)[0]
+if (cur & 0xFFE0001F) != 0x5280000B:
+    raise SystemExit(f"ABORT: router[0x{OFF:x}] = {cur:08x} is not `movz w11, #imm`")
+old = (cur >> 5) & 0xFFFF
+struct.pack_into("<I", d, OFF, 0x5280000B | (kbps << 5))
+open("app/router", "wb").write(bytes(d))
+print(f"   router max bitrate: movz w11,#{old} -> #{kbps} kbps")
+PY
+else
+    echo "   (skipped -- bitrate ceiling unchanged)"
+fi
 
 echo "==> 4b) Optional pump poll-miss sleep"
 # The userspace pump that carries the stitched main stream from VideoProc 2

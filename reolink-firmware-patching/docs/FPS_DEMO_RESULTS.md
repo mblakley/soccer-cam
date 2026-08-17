@@ -456,3 +456,68 @@ sed -e 's/_HTTP_PORT_/80/' -e 's/_HTTPS_PORT_/443/' -e 's/_RTMP_PORT_/1935/'    
 Port 80 came up, the API answered, and a normal reflash recovered the camera.
 Worth keeping: **the HTTP API can be restored by hand whenever `device` stalls
 before its nginx setup.**
+
+
+---
+
+# Addendum 3, 2026-08-17 (overnight) — bitrate ceiling, sustained stream
+
+## C1. Sustained full-resolution RTSP holds flat
+
+4 minutes of live RTSP at 7680x2160 on build 4915, 5133 frames:
+
+| window | fps |
+|---|---|
+| 0-30 s | 21.420 |
+| 30-60 s | 21.414 |
+| 60-90 s | 21.400 |
+| 90-120 s | 21.395 |
+| 120-150 s | 21.362 |
+| 150-180 s | 21.383 |
+| 180-210 s | 21.405 |
+| 210-240 s | 21.380 |
+
+**Overall 21.385 fps, window spread 0.058 fps, no decay.** The stream a
+downstream tracker would consume is stable over minutes, not just seconds.
+
+## C2. Bitrate cannot go to 40960 — the encoder refuses above ~20 Mbps
+
+Build 4916 raised the advertised ceiling (`router` +0x6351c,
+`movz w11,#20480 -> #40960`) and the API duly advertised
+`[3072 … 10240, 40960]`. Setting it fails:
+
+```
+SetEnc bitRate=40960 -> code 1, "set config failed", rspCode -13
+```
+
+**This was already known and I should have read it first.**
+`FIRMWARE_PATCH_NOTES.md` §"Patches v12-v14" records the binary search:
+
+| kbps | result |
+|---|---|
+| 16384 | accepted |
+| **20480** | accepted — daily driver |
+| 21504 | **rspCode -13** |
+| 22528 | rspCode -13 |
+| 24576 | rspCode -13 |
+
+The encoder ceiling is in `(20, 21)` Mbps for 16MP/H.265 and is enforced below
+the advertised list. My `-13` reproduces theirs exactly.
+
+The *reasoning* for why it should have been free is sound and still holds --
+bitstream write is ~2.5 MB/s against ~4,900 MB/s of DDR frame traffic, and the
+ISP and encoder are billed per pixel, not per bit. It is simply not a bandwidth
+question: there is a separate hard limit in the encoder. Measured either side,
+frame rate and DDR are identical:
+
+| bitrate | recorded fps | RTSP fps | DDR BUSY | IPP |
+|---|---|---|---|---|
+| 20480 | 21.170 | 21.174 | 90-91 | 99/67 |
+| 40960 | *rejected* | *rejected* | 90-91 (unchanged) | 99/68 |
+
+**Consequence, and it matters for the final build:** patching the ceiling to
+40960 *replaces* the 20480 list entry rather than adding to it, so build 4916
+advertises `[… 10240, 40960]` and can select neither 20480 nor 40960 — its
+maximum selectable is 10240. 20480 only survives on this build because the
+stored config predates the flash. **Build 4915 (ceiling 20480) is the better
+daily driver and is what the camera should be left on.**
