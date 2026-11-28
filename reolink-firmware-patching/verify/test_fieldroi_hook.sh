@@ -91,7 +91,8 @@ boot() {  # boot <recording on|off> <settings lines...>  -- a fresh start
     REC=$1; shift
     rm -f "$CONF" "$ROI_CONF" "$LOG" "$TRIGGER" "$FIELDROI_NETSTATE_LOG"
     [ $# -gt 0 ] && printf '%s\n' "$@" >"$CONF"
-    : >"$BIN"; chmod 755 "$BIN"; : >"$WEIGHTS"
+    # A real script, so that "is it executable" is true on every filesystem.
+    printf '#!/bin/sh\nexit 0\n' >"$BIN"; chmod 755 "$BIN"; : >"$WEIGHTS"
     printf 'USER="admin"\nPASS="x"\n' >"$FIELDROI_NETSTATE_INIT"
     if [ "$REC" = on ]; then echo "[t] state -> away: recording ENABLED (TIMING all-on)" >"$FIELDROI_NETSTATE_LOG"
     else echo "[t] state -> home: recording DISABLED" >"$FIELDROI_NETSTATE_LOG"; fi
@@ -137,7 +138,7 @@ check "a near edge that moved 100 rows is a disagreement too" "$(roi)" "off"
 boot on auto=1
 ANSWERS="200:1400 296:1496"
 go
-check "96 rows is still agreement (the measured jitter is 81)" "$(roi)" "on far=296"
+check "96 rows is still agreement (measured: 30 rows look to look, 81 across a game)" "$(roi)" "on far=296"
 
 echo "refusals and failures"
 boot on auto=1
@@ -155,10 +156,32 @@ check "a failed snapshot breaks the pair as well" "$LOOKS $(roi)" "5 on far=200"
 boot on auto=1
 rm -f "$BIN"
 go
+go
 check "auto=1 with no detector on the card: logged once, nothing written" "$LOOKS $(roi) $(logged 'are missing')" "0 none 1"
 boot on auto=1 bands=-10,-6
 go
-check "a malformed settings file switches the hook off, with the reason" "$LOOKS $(roi) $(logged 'REJECTED')" "0 none 1"
+go
+check "a malformed settings file switches the hook off, with the reason, said once" "$LOOKS $(roi) $(logged 'REJECTED')" "0 none 1"
+boot on auto=1 bands=-99,0,77
+go
+check "QP deltas outside -32..31 are rejected here, not five snapshots later" "$LOOKS $(logged 'REJECTED.*outside -32..31')" "0 1"
+boot on auto=1 settle_secs=060
+go
+check "a number with a leading zero is rejected" "$LOOKS $(logged 'REJECTED')" "0 1"
+boot on auto=1 auto=0
+go
+check "the same key twice is rejected" "$LOOKS $(logged 'REJECTED.*given twice')" "0 1"
+boot on
+printf 'auto=1' >"$CONF"
+ANSWERS="200:1400 200:1400"
+go
+check "a settings file whose only line has no newline after it still counts" "$LOOKS $(roi)" "2 on far=200"
+boot on auto=1
+mkdir "$ROI_CONF.new"   # roi.conf cannot be replaced: a full or read-only card
+ANSWERS="200:1400 200:1400"
+go
+check "roi.conf cannot be written: no look is taken, and the log says so" "$LOOKS $(logged 'ERROR: could not write')" "0 1"
+rmdir "$ROI_CONF.new"
 boot on auto=1 settle_secs=60 surprise=1
 go
 check "so does an unknown key" "$LOOKS $(logged 'REJECTED')" "0 1"
@@ -194,6 +217,54 @@ boot off auto=0
 : >"$TRIGGER"
 go
 check "the trigger does nothing while auto=0" "$LOOKS $(roi)" "0 none"
+check "  but it is used up, and the log says it was ignored" \
+    "$([ -f "$TRIGGER" ] && echo there || echo gone) $(logged 'fieldroi.now ignored')" "gone 1"
+printf 'auto=1\n' >"$CONF"
+echo "[t] state -> away: recording ENABLED (TIMING all-on)" >>"$FIELDROI_NETSTATE_LOG"
+ANSWERS="200:1400 200:1400"
+go
+check "  so switching the hook on later starts with the settle wait, not that old trigger" "$SLEPT $LOOKS" "60 2"
+
+echo "the hook's bands do not outlive the hook"
+boot on auto=1
+ANSWERS="200:1400 200:1400"
+go
+check "(bands installed)" "$(roi)" "on far=200"
+printf 'auto=0\n' >"$CONF"
+go
+check "auto=0 saved while its bands are on: they are turned off" "$(roi) $(logged 'turning off the bands')" "off 1"
+boot on auto=1
+ANSWERS="200:1400 200:1400"
+go
+printf 'auto=1\nsettle_secs=sixty\n' >"$CONF"
+go
+check "a typo saved while its bands are on: they are turned off too" "$(roi) $(logged 'REJECTED')" "off 1"
+boot on auto=1
+ANSWERS="200:1400 200:1400"
+go
+rm -f "$BIN"
+go
+check "the detector removed from the card while its bands are on: turned off" "$(roi)" "off"
+boot on auto=0
+printf '%s\n' "# by hand" enable=1 path=0 mode=1 win0=0,128,7680,256,-10 >"$ROI_CONF"
+go
+check "a hand-written roi.conf that is on is still left alone with auto=0" "$(roi)" "on far=128"
+
+echo "the recording state is this boot's"
+boot on auto=1
+{
+    echo "[t] state -> away: recording ENABLED (TIMING all-on)"     # the last game; it ended in a power cut
+    echo "[t] ===== netstate daemon (v3 +stub-clean +rollover) starting ====="
+} >"$FIELDROI_NETSTATE_LOG"
+ANSWERS="200:1400 200:1400"
+go
+check "ENABLED from before the last netstate start is not acted on" "$LOOKS $(roi)" "0 none"
+echo "[t] state -> home: recording DISABLED" >>"$FIELDROI_NETSTATE_LOG"
+go
+check "  nor is anything done when this boot says DISABLED" "$LOOKS $(roi)" "0 none"
+echo "[t] state -> away: recording ENABLED (TIMING all-on)" >>"$FIELDROI_NETSTATE_LOG"
+go
+check "  and this boot's own ENABLED starts the detection" "$LOOKS $(roi)" "2 on far=200"
 
 echo "switching it on in the middle of a game"
 boot on auto=0

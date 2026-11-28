@@ -11,8 +11,13 @@
 #
 # which on stock firmware always lands QP=0/QPMode=0 because of an argument-width
 # bug in the kernel module. The pak this script ships in patches that. Every
-# write is checked against the kernel's own echo of what it parsed; an echo that
-# does not match is an error and the encoder is put back to stock.
+# write, the ones that clear a window included, is checked against the kernel's
+# own echo of what it parsed; an echo that does not match is an error and the
+# encoder is put back to stock. If putting it back cannot be confirmed either,
+# the script keeps believing a window may be on and tries again every
+# REAPPLY_INTERVAL: it never decides "off" on a write it could not confirm.
+# (The echo is the last "Set ROI Index" line in dmesg. It proves the kernel
+# parsed that write; it is not a readback of the encoder.)
 #
 # On the stock module only ROI window 0 is reachable this way: the command's
 # scanf targets are fixed to window 0 and every call re-zeroes the whole 168-byte
@@ -74,6 +79,10 @@ log() {
 
 REASON=""
 
+# A number in a config: no leading zeros (the shell would read 010 as octal and
+# stop dead on 0890), and short enough that arithmetic on it cannot overflow.
+NUM='(0|[1-9][0-9]{0,4})'
+
 # in_range <value> <min> <max>  -- integer compare, tolerates a leading '-'
 in_range() {
     [ "$1" -ge "$2" ] 2>/dev/null && [ "$1" -le "$3" ] 2>/dev/null
@@ -117,6 +126,7 @@ parse_conf() {
     C_ENABLE=""; C_PATH=0; C_X=""; C_Y=""; C_W=""; C_H=""; C_QP=""; C_MODE=""
     C_FRAME_W=7680; C_FRAME_H=2160
     C_WINS=""
+    SEEN=""
     for N in 0 1 2 3 4 5 6 7 8 9; do eval "C_WIN_$N=''"; done
 
     [ -f "$F" ] || { REASON="no config file"; return 1; }
@@ -126,13 +136,16 @@ parse_conf() {
         return 1
     fi
 
-    while IFS= read -r RAW; do
+    # "|| [ -n ... ]": a last line with no newline after it is still a line.
+    # Without that it was dropped in silence, and a file ending "enable=0" or
+    # with its last window cut off was applied as if the line were not there.
+    while IFS= read -r RAW || [ -n "$RAW" ]; do
         # strip CR (files edited on Windows) and surrounding blanks
-        LINE=$(echo "$RAW" | tr -d '\r' | sed 's/^[ \t]*//; s/[ \t]*$//')
+        LINE=$(printf '%s\n' "$RAW" | tr -d '\r' | sed 's/^[ \t]*//; s/[ \t]*$//')
         [ -z "$LINE" ] && continue
         case "$LINE" in \#*) continue ;; esac
         # winN=x,y,w,h,qp -- one line per window, N = 0..9
-        if echo "$LINE" | grep -qE '^win[0-9]=[0-9]+,[0-9]+,[0-9]+,[0-9]+,-?[0-9]+$'; then
+        if printf '%s\n' "$LINE" | grep -qE "^win[0-9]=$NUM,$NUM,$NUM,$NUM,-?$NUM\$"; then
             N=${LINE%%=*}
             N=${N#win}
             eval "V=\$C_WIN_$N"
@@ -141,12 +154,16 @@ parse_conf() {
             eval "C_WIN_$N=\$V"
             continue
         fi
-        if ! echo "$LINE" | grep -qE '^[a-z_]+=-?[0-9]+$'; then
+        if ! printf '%s\n' "$LINE" | grep -qE "^[a-z_]+=-?$NUM\$"; then
             REASON="malformed line: $LINE"
             return 1
         fi
         K=${LINE%%=*}
         V=${LINE#*=}
+        # The same key twice is two answers to one question; which one was
+        # meant is not this script's to guess.
+        case " $SEEN " in *" $K "*) REASON="key given twice: $K"; return 1 ;; esac
+        SEEN="$SEEN $K"
         case "$K" in
             enable)  C_ENABLE=$V ;;
             path)    C_PATH=$V ;;
@@ -214,7 +231,13 @@ parse_conf() {
 
 # --- apply ------------------------------------------------------------------
 
+# APPLIED=1 means "the encoder may hold a window of ours on APPLIED_PATH". It is
+# set before the first write of an apply and cleared only when every window has
+# been confirmed off. PENDING_CLEAR=1 means the config changed and the slots it
+# does not use have not yet been confirmed empty.
 APPLIED=0
+APPLIED_PATH=0
+PENDING_CLEAR=0
 
 # The two touch points with the kernel, kept as functions so the test can stand
 # in for them.
@@ -231,7 +254,11 @@ write_roi() {
         return 1
     fi
     ECHOED=$(last_echo)
-    log "applied: path=$1 window=$2 enable=$3 qp=$4 mode=$5 rect=($6,$7 ${8}x${9})"
+    if [ "$3" -eq 1 ]; then
+        log "applied: path=$1 window=$2 enable=$3 qp=$4 mode=$5 rect=($6,$7 ${8}x${9})"
+    else
+        log "cleared: path=$1 window=$2"
+    fi
     [ -n "$ECHOED" ] && log "  kernel: $ECHOED"
     case "$ECHOED" in
         *"[$1] Set ROI Index = $2, Enable = $3, QP = $4, QPMode = $5,"*) return 0 ;;
@@ -240,27 +267,37 @@ write_roi() {
     return 1
 }
 
+# disable_roi <path>
+# Clears every window on that path. APPLIED goes to 0 only when each clear was
+# confirmed by the kernel's echo; otherwise it stays 1 and the caller's next
+# pass tries again.
 disable_roi() {
     # A ten-window module keeps windows 1..9 from one call to the next, so
-    # clear them all. On the single-window module every one of these writes
-    # re-zeroes the whole set anyway, so the extra nine change nothing there.
-    I=9
-    while [ $I -ge 1 ]; do
-        send_cmd "vdoenc setroi ${1:-0} $I 0 0 0 0 0 1 1"
+    # clear them all. On the single-window module one write re-zeroes the
+    # whole set, so window 0 is the only one there is.
+    if is_multiwin; then I=9; else I=0; fi
+    BAD=0
+    while [ $I -ge 0 ]; do
+        write_roi "${1:-0}" $I 0 0 0 0 0 1 1 || BAD=1
         I=$((I - 1))
     done
-    write_roi "${1:-0}" 0 0 0 0 0 0 1 1 && APPLIED=0
+    if [ $BAD -eq 0 ]; then
+        APPLIED=0
+        return 0
+    fi
+    log "ERROR: could not confirm every window is cleared; a window may still be on. Will try again."
+    return 1
 }
 
-# apply_windows <config_changed>
+# apply_windows <clear_unused>
 # Writes every configured window. When the config changed, the slots the new
-# config does not use are disabled first, so a window from the previous config
+# config does not use are cleared first, so a window from the previous config
 # cannot outlive it. (Only a ten-window module has other slots to clear.)
 apply_windows() {
     if [ "$1" -eq 1 ] && is_multiwin; then
         for I in 9 8 7 6 5 4 3 2 1 0; do
             case " $C_WINS " in *" $I "*) continue ;; esac
-            send_cmd "vdoenc setroi $C_PATH $I 0 0 0 0 0 1 1"
+            write_roi "$C_PATH" "$I" 0 0 0 0 0 1 1 || return 1
         done
     fi
     for I in $C_WINS; do
@@ -286,18 +323,31 @@ tick() {
             log "config $SRC changed (md5 $SIG)"
         fi
         if parse_conf "$SRC"; then
+            [ $CHANGED -eq 1 ] && PENDING_CLEAR=1
             if [ "$C_ENABLE" -eq 1 ]; then
-                if apply_windows $CHANGED; then
+                STALE=0
+                if [ $APPLIED -eq 1 ] && [ "$APPLIED_PATH" != "$C_PATH" ]; then
+                    # The config moved to another encode path. What is on the
+                    # old one goes first, and nothing new is written until it has.
+                    log "path changed from $APPLIED_PATH to $C_PATH: clearing the old path first"
+                    disable_roi "$APPLIED_PATH" || STALE=1
+                fi
+                if [ $STALE -eq 0 ]; then
+                    # From the first write on, a window of ours may be in the
+                    # encoder whether or not the rest of them land.
                     APPLIED=1
-                else
-                    # Some of the windows may have landed. Take them all out.
-                    log "  reverting to stock: clearing every window"
-                    disable_roi "$C_PATH"
-                    APPLIED=0
+                    APPLIED_PATH=$C_PATH
+                    if apply_windows $PENDING_CLEAR; then
+                        PENDING_CLEAR=0
+                    else
+                        # Some of the windows may have landed. Take them all out.
+                        log "  reverting to stock: clearing every window"
+                        disable_roi "$C_PATH"
+                    fi
                 fi
             elif [ $APPLIED -eq 1 ]; then
                 log "config disables the window"
-                disable_roi "$C_PATH"
+                disable_roi "$APPLIED_PATH"
             elif [ $CHANGED -eq 1 ]; then
                 # Nothing of ours is in the encoder, so there is nothing to
                 # undo. Writing a disable anyway would poke the codec's
@@ -311,7 +361,7 @@ tick() {
             log "REJECTED $SRC: $REASON"
             if [ $APPLIED -eq 1 ]; then
                 log "  reverting to stock (disabling previously applied windows)"
-                disable_roi "$C_PATH"
+                disable_roi "$APPLIED_PATH"
             fi
         fi
         LAST_SIG="$SIG"

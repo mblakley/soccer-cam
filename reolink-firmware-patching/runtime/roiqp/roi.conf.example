@@ -30,12 +30,18 @@
 #
 # Windows, either form but not both in one file:
 #
-#   winN=x,y,w,h,qp     N = 0..9, one line per window. More than window 0
-#                       needs the ten-window firmware (build 4923 or later);
-#                       on anything else the file is rejected.
+#   winN=x,y,w,h,qp     N = 0..9, one line per window. Needs build 4924 or
+#                       later (4923 has the ten-window kernel module, but its
+#                       daemon does not read these lines); on anything else
+#                       the file is rejected. This is what fieldroi --bands
+#                       writes.
 #
 #   x= y= w= h= qp=     the original one-window form; it is window 0. Works on
-#                       every ROI build, and is what fieldroi writes.
+#                       every ROI build, and is what fieldroi writes without
+#                       --bands.
+#
+# Numbers are written without leading zeros (128, not 0128), and no key may
+# appear twice. Either is a malformed file.
 # ---------------------------------------------------------------------------
 #
 # The example: a far band at -10 on the lowest index, then the rest of the

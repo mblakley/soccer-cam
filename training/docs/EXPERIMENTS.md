@@ -61,6 +61,17 @@ never used alone, which is the point — but the path taken was "refused", not "
 differ"; that second path has only run in the offline test. The TV's picture of the pitch sits
 right on the colour line (channel spread 23–25 against 24), so this setup cannot say more.
 
+**Review, same day (four independent reviews before merge).** Two things bear on this entry.
+(1) The gap is wider than a dark web page: run through a port of the detector, a flat green
+frame, a flat sky-blue frame and a sky gradient are all accepted with bands (grey, black and
+noise are refused). Reproduced with the real binary for flat green and pinned in
+`verify/test_fieldroi.sh` as KNOWN GAP. A camera lying on grass or pointed at the sky is the
+realistic case. (2) The hook as flashed in 4925 had defects of its own, now fixed in source and
+tested (41 checks) but not on the camera: its bands stayed on if it was switched off or its
+settings were rejected mid-game; it read the last "recording ENABLED" line even when that was
+from before the last reboot; a trigger file left while it was off fired later. None of them
+explains the false accept above, which is the detector's.
+
 ## EXP-ENC-11: the field-colour check reads the colour from the field — blue turf accepted (2026-11-28)
 
 **Why:** `fieldroi` refused any frame whose claimed field rows were not mostly green. The indoor
@@ -106,7 +117,14 @@ night vision, a room with no dominant colour — and nothing more.
 **Not covered:** the dome is one frame, and the model's keypoint scores there are 0.30–0.45
 against up to 0.87 outdoors; its far line was about 125 rows too low (the known direction, inside
 the 200-row padding). A misplaced outline needs a different check — the obvious one is agreement
-between two or three snapshots taken seconds apart — and that is not built.
+between two or three snapshots taken seconds apart — and that is not built. [Built the same
+day as `S38_FieldRoi`, and it does not do this job: two looks at a still scene agree whether or
+not the outline is right. EXP-ENC-12.]
+
+**Also read, from the archive:** the one Reolink game on this dome pitch,
+`flash__2026.03.21_vs_Cuyahoga_Valley_SA_home` (full-size pitch, same framing), ran at about
+12.5 Mbps with slice QP 31–33, under the cap. The outdoor games above sit at the cap at QP
+34–35. So a dome game is the less starved case; it is still the available winter test.
 
 ## EXP-ENC-10: which QP grading for field bands — three bands at -10/-6/-3 (2026-11-28)
 
@@ -153,7 +171,11 @@ of the stream (EXP-ENC-02).
 output, so PSNR is against that, not the scene; one clip, 2 s; sizes matched within −1.3 % to
 +0.7 %, worth roughly 0.1 dB. The band cuts (22 % and 56 % of the field's height) were chosen, not
 searched. Not yet run on a live game: the picture effect of this grading on the camera is
-unmeasured.
+unmeasured. **The measured layout is not the one `fieldroi` writes:** the table's bands sit at
+the field's own rows (128–447 / 448–895 / 896–1535), while the tool pads 200 rows above and
+below (0–464 / 464–880 / 880–1632 for this game, as run on the camera). Its −10 band is 464
+rows, not 320, and takes in rows 0–127, which lose 1.85 dB in this experiment. The padded
+layout has not been measured.
 
 ## EXP-ENC-09: build 4923 on the camera — ten windows work, lower index wins an overlap (2026-11-28)
 
@@ -417,6 +439,11 @@ all unmeasured.
 everything outside the confirmed `field_polygon` blacked out; everything inside it blacked out.
 Separately, read `field_polygon` from every 2026 Reolink `game.json` on F: (23 games) for where the
 field sits in frame.
+
+*Note added 2026-11-28 (review): the count of 23 polygons was not re-checked against
+EXP-ENC-04, which found 14 human-verified polygons, five `gamedata`-sourced ones that look
+stale, and four games with none. If the stale five are among the 23, the row ranges below are
+wider than the truth. The conclusion (no fixed window fits) does not depend on it.*
 
 **Result:** whole 6,197,970 B; field only 2,264,092 B (36.5 %); outside only 4,206,529 B (67.9 %;
 the two sum to 104 % because each carries its own mask edges). The polygon is 35.1 % of the frame

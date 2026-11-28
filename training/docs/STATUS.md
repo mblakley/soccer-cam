@@ -1,11 +1,14 @@
 # Current Status
 
-*Last updated: 2026-11-28 — far-field bits: build 4925 on the camera (bands + game-start hook, hook off by default)*
+*Last updated: 2026-11-28 — far-field bits: build 4925 on the camera (bands + game-start hook, hook off by default); reviewed, and the source is now ahead of the camera*
 
-## 2026-11-28 — FAR-FIELD BITS: build 4923 is on the camera; ten windows work; lower index wins an overlap
+## 2026-11-28 — FAR-FIELD BITS: build 4925 is on the camera; ten windows and field bands work; the game-start hook is built but NOT ready (off)
 
-- **Build 4923 flashed (Mark's go-ahead) and is what the camera runs.** Pre-flight 20/20, `build.txt`
-  names it, all processes up, clean `dmesg`, the 4922 daemon-logging defect is gone. Record:
+Three builds were flashed this day, 4923, then 4924, then 4925. **The camera runs 4925.** The
+bullets are in the order things happened.
+
+- **Build 4923 flashed (Mark's go-ahead); superseded the same day.** Pre-flight 20/20, `build.txt`
+  named it, all processes up, clean `dmesg`, the 4922 daemon-logging defect is gone. Record:
   `reolink-firmware-patching/builds/BUILD_LOG.md`, EXP-ENC-09.
 - **On the real kernel:** windows on separate indexes hold independently (shown in the picture);
   out-of-range indexes are refused and nothing crashes; **where two windows overlap the lower index
@@ -20,7 +23,7 @@
   2026-08-22), image settings identical to the saved start state, encoder 20480 kbps / `gop=2` with
   the kernel's rate control confirmed back at 20.97 Mbps, all ROI windows cleared, `roi.conf`
   `enable=0`. Still at 192.168.86.22.
-- **Build 4924 flashed (Mark's go-ahead) and is what the camera runs:** 4923 plus a daemon that takes
+- **Build 4924 flashed (Mark's go-ahead); superseded the same day by 4925:** 4923 plus a daemon that takes
   `winN=x,y,w,h,qp` lines for up to ten windows, refuses them on a single-window build, and
   reverts to stock when the kernel's echo does not match. `verify/test_roiqp_daemon.sh`, 27 checks,
   is a build gate. Against 4923 only the daemon and the manifest differ. On the camera a three-band
@@ -33,13 +36,17 @@
   bands (EXP-ENC-10).
 - **Grading chosen on game footage: `--bands -10,-6,-3`** (EXP-ENC-10, x265 proxy at the camera's
   bitrate): far band +4.7 dB, mid field +2.2 dB, near field unchanged, foreground −2.6 dB. One
-  rectangle at −6 gives +1.7 to +2.0 dB everywhere on the field instead.
+  rectangle at −6 gives +1.7 to +2.0 dB everywhere on the field instead. Those figures are for
+  bands drawn at the field's own rows; `fieldroi` pads 200 rows above and below, so the bands it
+  writes are wider (the −10 band was 464 rows on the camera against 320 measured) and their
+  effect has not been measured.
 - **The detector's colour check is adaptive now (Mark: no manual bypass; sample the middle of the
   field).** It reads the field's colour from the middle of the claimed field, so the blue indoor
   dome is accepted (0.75 against a 0.60 line) and grey, black and black-and-white frames are
   refused; `--min-green` is gone. On the camera's card and run there on the dome frame
   (EXP-ENC-11). It does NOT catch a misplaced outline outdoors, and it accepts a TV showing a
-  pitch; a multi-snapshot agreement check would, and is not built.
+  pitch. The hook's two-look agreement check (next bullets) does not catch those either: two
+  looks at a still scene agree by construction.
 - **Indoor option for a winter test:** the dome game ran at 12.5 Mbps and QP 31–33, under the cap
   (outdoor games: at the cap, QP 34–35), on a full-size pitch with the same framing.
 - **Build 4925 flashed (Mark's go-ahead) and is what the camera runs: the game-start hook.** `S38_FieldRoi`, off by
@@ -59,15 +66,46 @@
   the 23 archived games);
   (1) a live game or a real pitch: `fieldroi` on the camera's own snapshot, then the
   bands' effect in the recording — neither has been measured outdoors;
-  (2) fix `apply_optimal_settings` (`gop=40` is rejected whole; send 2); (3) `fieldroi` and the
-  window on a real pitch; (4) the auto-run hook; (5) a controlled run above 20.97 Mbps.
+  (2) fix `apply_optimal_settings` (`gop=40` is rejected whole; send 2);
+  (3) a controlled run above 20.97 Mbps.
+- **Trap, learned the hard way (EXP-ENC-09):** after a `setevbr` debug write, re-sending the same
+  `SetEnc` does NOT restore rate control. Change `bitRate` to another allowed value (3072…10240)
+  and back to 20480, then check `/proc/vencrc/info` reads `bitrate(gop) 41943040`.
+- **Reviewed before merge (four independent reviews, 2026-11-28). THE SOURCE IS NOW AHEAD OF THE
+  CAMERA.** No review found a reason not to merge; they found defects, fixed in source and covered
+  by tests, that the camera's build 4925 (built at `11f01c9`) still has:
+  - `S37_RoiQp` on 4925: a `roi.conf` whose last line has no newline loses that line in silence
+    (a last `winN=` is not applied; a last `enable=0` is not obeyed); a number with a leading
+    zero (`0890`) stops the daemon dead with its windows still on; a clear the kernel did not
+    confirm was believed. **Until 4926: end a hand-written `roi.conf` with a newline, no leading
+    zeros, and read `roi.log` after changing it.**
+  - `S38_FieldRoi` on 4925: bands it installed stay on if the hook is switched off or its
+    settings are rejected mid-game; it can act on the previous boot's "recording ENABLED" line;
+    a `fieldroi.now` left while the hook is off fires when it is switched on.
+  - `fieldroi` on the SD card (md5 `e9a540ff…`) predates: strict option values (`--min-score 0`
+    switched the keypoint check off), a check that damaged picture data is refused, a size cap,
+    and exit 4 when the config cannot be written. The rebuilt binary (md5 `4083bd27…`) is in
+    `builds/out/fieldroi/` and gives the same rows on all 18 EXP-ENC-12 frames. Not pushed.
+  - The builder now runs the kernel-handler test and the CRC check as gates and removes a stale
+    output pak first. Run end to end to a scratch pak (thrown away): gates pass, and refuse
+    when they should. No 4926 pak exists yet.
+  None of this is live on the camera as left (hook off, bands off). **The next pak, 4926, carries
+  it; flashing is Mark's call.** Found and NOT fixed: the detector accepts any still frame of one
+  non-grey colour (flat green, sky) — pinned in `test_fieldroi.sh` as KNOWN GAP, and the reason
+  the hook stays off; the weights file has no checksum; nothing times out a hung detector; and,
+  outside this work and by reading only, `S99_NetState` v3's re-assert after "ON FAILED 5x"
+  looks like it does nothing until the next rollover.
 - **TTT hand-off done (Mark's go-ahead):** the camera checklist ran; results are in PR #163
   (`CAMERA_CHECKLIST.md`). A `guest` account can list and download recordings; the throwaway
   `sc_probe` account is deleted. Found: `ReolinkCamera.get_device_info()` returns no MAC on this
-  camera (`GetLocalLink` has it), so device-link registration sends none. Not fixed.
+  camera (`GetLocalLink` has it), so device-link registration sends none. Fixed since in PR #164.
 
 
-## 2026-11-27 — FAR-FIELD BITS: a third of the stream is keyframes; ROI pak staged; NOTHING run on camera yet
+## 2026-11-27 — FAR-FIELD BITS: a third of the stream is keyframes; ROI pak built; first camera session that evening
+
+*The bullets down to "Decided" were written offline, before the camera was connected. Where the
+camera later said otherwise it is noted in brackets; the evening session is the "ON THE CAMERA"
+bullet, and the 2026-11-28 section above is the current state.*
 
 - Goal (Mark): less blockiness in the far field. Camera was disconnected this session, so this is
   the offline half. Record: `reolink-firmware-patching/docs/FAR_FIELD_BITS.md`; EXP-ENC-01.
@@ -76,14 +114,17 @@
   and **keyframes take 34–39 % of all bits**. Far-field detail drops 15 % across each 1 s keyframe
   cycle (near field: 6 %).
 - **New first lever, no flash:** `gop=2` (the API allows 1–2; we run 1). Upper bound +26–32 % bits
-  for the frames between keyframes. Untested.
+  for the frames between keyframes. Untested. [Tested that evening: `gop=2` works and the camera
+  is left on it; no QP gain visible on a TV scene, EXP-ENC-07.]
 - **ROI lever staged:** build `4922` = 4921 + the `setroi` `.ko` fix + `S37_RoiQp`, default
   DISABLED (daemon writes nothing to `/proc` while disabled). All gates pass. Not flashed.
+  [Flashed that evening.]
 - **Trap recorded before it bites:** an indoor scene encodes at ~1.2 Mbps against a 20 Mbps cap, so
   any bit-moving A/B at home reads as "no effect" unless the scene is made rate-limited first. The
   test order in `FAR_FIELD_BITS.md` starts with that check.
 - **Open, found in passing:** `ReolinkCamera.apply_optimal_settings` sends `gop=40`; the camera
-  reports the range as 1–2. Unverified what the camera does with it.
+  reports the range as 1–2. Unverified what the camera does with it. [It rejects the whole
+  `SetEnc`, EXP-ENC-07.]
 - **Where the bits go (EXP-ENC-02/03, x265 proxy, one clip):** stream runs at QP 34–35; the field
   polygon gets ~36 % of the bits, the foreground below the near touchline ~48 %. A uniform six-QP
   gain needs 31–41 Mbps; the far band alone needs <1.5 Mbps. One full-width ROI window on the
@@ -91,11 +132,13 @@
 - **The window must be per game** (far row 110–543, near row 1283–2154 across 23 games), and the
   camera records unattended, so: **`fieldroi/`** — the field-outline model as one dependency-free C
   file, static aarch64, parity-checked against onnxruntime (EXP-ENC-04). Never run on the camera;
-  cannot fetch a frame there yet.
+  cannot fetch a frame there yet. [Both done since: it runs on the camera and the hook fetches
+  the snapshot.]
 - **20.5 Mbps ceiling fully mapped (EXP-ENC-05/06):** `device` provisions the main path's
   `PATH_CONFIG` at exactly 20,971,520 bps (two instructions) and its own HDAL validator rejects any
   rate-control bitrate above that (`cmp`/`b.ls` at `5c1a50`). The kernel has no check, so the
-  `setcbr` debug command can exceed it with no flash. No patch built.
+  `setcbr` debug command can exceed it with no flash. No patch built. [The mode is EVBR, so the
+  command is `setevbr`; an uncontrolled write ran at 29.7 Mbps, EXP-ENC-07.]
 - **`setroi` has three defects, not one.** Build `4922` fixes the QP parse. Build `4923`
   (`ROIQP_MULTIWIN=1`) also makes all ten windows addressable and range-checks the index, which
   otherwise crashes the kernel on a large value. `verify/test_setroi_patch.sh` executes the real
@@ -110,7 +153,8 @@
 - **ON THE CAMERA, 2026-11-27 evening (EXP-ENC-07/08). Build 4922 is flashed and is what the
   camera runs.** The ROI window works: pixels, negative = better, the rate controller compensates.
   With the stream starved to a fixed bitrate, a window took synthetic far-ball detections from ~10 %
-  of an unstarved reference to ~58 %, and on real footage moved +3–13 % detail inside and −8 %
+  of an unstarved reference to ~58 % (direction only: the count cannot tell a moving ball from a
+  stale copy, EXP-ENC-09), and on real footage moved +3–13 % detail inside and −8 %
   outside. `fieldroi` runs on the camera (79–82 s, ~23 MB) and the snapshot → detector →
   `roi.conf` → daemon chain works with no hands. The kernel encodes at 30 Mbps when unbounded.
   Rate control is EVBR; the debug commands take FrameRate in thousandths.

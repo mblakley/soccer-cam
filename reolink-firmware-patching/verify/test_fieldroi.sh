@@ -14,10 +14,17 @@
 #   3. aarch64 build, JPEG input   == host build, JPEG input (same arithmetic,
 #                                     so the same numbers)
 #   4. refusals: truncated weights, grey / black / noise frames, a truncated
-#      JPEG, and the reference frame in black and white -- each must exit
-#      non-zero AND print no config. With a fifth argument, a frame of a pitch
-#      that is not green (the blue indoor dome) must be ACCEPTED: the field's
-#      colour is read from the middle of the field, not assumed.
+#      JPEG, a JPEG with damaged picture data, and the reference frame in black
+#      and white -- each must exit non-zero AND print no config. Option values
+#      that are not numbers, or that would switch a check off, are errors. A
+#      config that cannot be written is exit 4, not 0. With a fifth argument, a
+#      frame of a pitch that is not green (the blue indoor dome) must be
+#      ACCEPTED: the field's colour is read from the middle of the field, not
+#      assumed.
+#
+# What this does NOT show: that the tool refuses everything that is not a
+# pitch. It does not. A flat green frame is accepted, and step 4 pins that as a
+# known gap so that whoever closes it has to come here and say so.
 #
 # Step 3 is the camera's real case: its build, its input format. It runs under
 # qemu-aarch64-static, which proves the numbers and says nothing about how long
@@ -130,6 +137,19 @@ for i in range(0, len(px), 3):
     y = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8
     mono += bytes((y, y, y))
 open("mono.ppm", "wb").write(b"P6\n%d %d\n255\n" % (w, h) + bytes(mono))
+open("lawn.ppm", "wb").write(hdr + bytes((60, 140, 60)) * (768 * 384))
+# The reference JPEG with 512 bytes of its picture data replaced, all of it
+# still there: what a bad sector does. No 0xFF among the new bytes, so no
+# marker appears and the file is not "short" -- the blocks just decode wrong.
+import random
+j = bytearray(open("frame.jpg", "rb").read())
+sos = j.find(b"\xff\xda")
+for seed in range(6):
+    rnd = random.Random(seed)
+    k = bytearray(j)
+    at = sos + 64 + rnd.randrange(len(j) - sos - 64 - 512 - 16)
+    k[at:at + 512] = bytes(rnd.randrange(255) for _ in range(512))
+    open(f"damaged{seed}.jpg", "wb").write(bytes(k))
 PY
 head -c $(( $(stat -c %s w.frw) / 2 )) w.frw > half.frw
 head -c $(( $(stat -c %s frame.jpg) / 2 )) frame.jpg > half.jpg
@@ -138,14 +158,50 @@ refuses "uniform grey frame" w.frw grey.ppm
 refuses "black frame" w.frw black.ppm
 refuses "noise frame" w.frw noise.ppm
 refuses "truncated JPEG" w.frw half.jpg
+grep -q "truncated" err.txt || { echo "    FAIL: the truncated JPEG was refused for some other reason"; exit 1; }
+for SEED in 0 1 2 3 4 5; do
+    refuses "JPEG with damaged picture data ($SEED)" w.frw "damaged$SEED.jpg"
+    grep -qE "corrupt JPEG|truncated" err.txt \
+        || { echo "    FAIL: the damaged JPEG got past the reader and was refused later, by luck"; exit 1; }
+done
 refuses "the reference frame in black and white" w.frw mono.ppm
 grep -q "not a colour" err.txt \
     || { echo "    FAIL: the black-and-white frame was refused for some other reason"; exit 1; }
-# The colour check has no off switch. The old one must be gone, not ignored.
-if ./fieldroi_host w.frw mono.ppm --min-green 0 > out.conf 2> err.txt || [ -s out.conf ]; then
-    echo "    FAIL: --min-green 0 still switches the colour check off"; exit 1
+# The colour check has no off switch. The old one must be gone, not ignored:
+# asked for on a frame that IS accepted, it must be an error.
+if ./fieldroi_host w.frw frame.ppm --min-green 0 > out.conf 2> err.txt || [ -s out.conf ]; then
+    echo "    FAIL: --min-green 0 is still accepted"; exit 1
 fi
+grep -q "unknown option" err.txt || { echo "    FAIL: --min-green was refused for some other reason"; exit 1; }
 echo "    ok: there is no option that turns the colour check off"
+# Nor one that turns the keypoint check off, and a value that is not a number
+# is an error rather than a quiet zero. All on the frame that is accepted.
+for BAD in "--min-score 0" "--min-score -1" "--min-score nan" "--min-score abc" "--min-score 0,15" \
+           "--min-score 1.5" "--qp abc" "--qp 40" "--qp -6x" "--pad-far -1" "--pad-near 2147483647" \
+           "--pad-near 99999999999999999999"; do
+    # shellcheck disable=SC2086
+    if ./fieldroi_host w.frw frame.ppm $BAD > out.conf 2> err.txt || [ -s out.conf ]; then
+        echo "    FAIL: '$BAD' was not refused cleanly"; exit 1
+    fi
+done
+echo "    ok: option values that are not numbers, or out of range, are errors"
+# Exit 0 must mean the config is all there.
+set +e
+./fieldroi_host w.frw frame.ppm --bands -10,-6,-3 > /dev/full 2> err.txt
+RC=$?
+set -e
+[ "$RC" = 4 ] || { echo "    FAIL: writing the config to a full disk exited $RC, not 4"; exit 1; }
+echo "    ok: a config that cannot be written is exit 4"
+# KNOWN GAP, pinned. A flat green frame is not a pitch and is accepted: the
+# network always answers and the colour check agrees with itself. When this
+# starts failing because someone closed the gap, turn it into a refuses line.
+if ./fieldroi_host w.frw lawn.ppm > out.conf 2> err.txt; then
+    echo "    KNOWN GAP: a flat green frame is accepted ($(grep -E '^field rows' err.txt | cut -c1-60))"
+else
+    echo "    FAIL: a flat green frame is now refused ($(tail -1 err.txt | cut -c1-80))."
+    echo "          Good -- make this a 'refuses' check and update fieldroi/README.md."
+    exit 1
+fi
 if [ -n "$BLUE" ]; then
     cp "$BLUE" blue.jpg
     ./fieldroi_host w.frw blue.jpg --bands -10,-6,-3 > blue.conf 2> blue.txt \
@@ -206,4 +262,5 @@ done
 echo "    ok: malformed --bands values are refused with no config"
 
 echo
-echo "PASS: fieldroi matches the model, reads the camera's format, and fails closed."
+echo "PASS: fieldroi matches the model, reads the camera's format, and refuses the frames above."
+echo "      (It does not refuse everything that is not a pitch: see KNOWN GAP in step 4.)"
