@@ -1,6 +1,16 @@
 # Training Pipeline Roadmap
 
-Last updated: 2026-04-09
+Last updated: 2026-04-09 (Priorities 1–7); sections 4.5 and "Player Analytics" were added 2026-07
+
+> **Checked 2026-11-28.** Priorities 1–7 below are the April 2026 tile/pack plan and "Current State" is
+> out of date; `STATUS.md` and `DECISIONS.md` are the live record. A spot-check against the code: 2.3
+> per-game manifests done (`training/data_prep/game_manifest.py`); 4.4 Sonnet QA done in a different
+> shape (`training/tasks/sonnet_qa.py`); 6.1 root redirect done, to `annotate.html`; 7.4 partly done
+> (robocopy at `training/pipeline/machine_manager.py:190-194`, `Copy-Item` still at `:156,179`); 3.1
+> `hdd_lock.py` and 4.3 confidence backfill not built; 1.3 Reolink tiling superseded by the full-frame
+> detector. Still open: 4.5 (game-phase audit) and the Player Analytics checkboxes. This file covers
+> training only; the installable product is tracked in `.claude/plans/` (start with
+> `.claude/plans/plan-update/ROADMAP.md`).
 
 ## Current State
 

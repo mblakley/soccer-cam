@@ -6,8 +6,15 @@ mobile app), this pipeline converts those wall-clock timestamps into 30-second
 video clips and optionally compiles them into highlight reels.
 
 **Started**: 2026-02-28
-**Last updated**: 2026-07-03
+**Last updated**: 2026-11-28
 **Depends on**: team-tech-tools `feature/moment-tagging` branch (DB schema, API)
+
+> **Checked 2026-11-28.** Since the reconciliation below: #150 moved highlight reels onto the broadcast
+> view and off the untrimmed `combined.mp4`; #160 moved the reel and clip-request processors onto the
+> `IWorkSource` port. Two defects are open in this area, tracked in
+> `.claude/plans/plan-update/ROADMAP.md`: moment clips are still cut from the full-field file and
+> tags on a finished game are skipped (L4), and clip requests fall back to the untrimmed recording (L5).
+> The "endpoints needed" table further down predates all of this and is historical.
 
 > **Reconciled 2026-07-03:** all four phases are **DONE and shipped on `main`** — the
 > `NOT STARTED` statuses below were stale. The moment-clip discovery/offsets loop was
