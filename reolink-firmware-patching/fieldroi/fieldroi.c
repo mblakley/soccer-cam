@@ -42,12 +42,24 @@
  *                    middle 34 %, and the near 44 % (plus the near padding),
  *                    with QP deltas F, M and N. The far band goes on window 0
  *                    because the encoder gives an overlap to the lower index.
- *                    Needs the ten-window firmware (build 4923 or later);
- *                    S37_RoiQp refuses the file on anything else.
- *   --min-score F    keypoints below this are ignored   (default 0.15)
+ *                    Needs a daemon that takes winN= lines on the ten-window
+ *                    module (build 4924 or later); S37_RoiQp refuses the
+ *                    file on anything else.
+ *   --min-score F    keypoints below this are ignored   (default 0.15; must
+ *                    be above 0 and at most 1, so it cannot be used to count
+ *                    every keypoint and switch that check off)
  *
  * There is no switch that turns the field-colour check off. If the frame is
  * not a field, the answer is no config.
+ *
+ * Exit status: 0 a config was written, in full; 1 bad input or usage; 2 no
+ * arguments; 3 REFUSED, the frame does not look like a field; 4 the config
+ * could not be written (a full card). Only after 0 is stdout to be used.
+ *
+ * KNOWN GAP: the checks do not establish that the frame shows a pitch. A still
+ * picture of one colour that is not grey (a lawn at the camera's feet, sky, a
+ * painted wall, a dark blue screen) gets ten keypoints from the network and
+ * agrees with its own middle, and a config comes out. See fieldroi/README.md.
  *   --keypoints      print keypoints only, no roi.conf
  *
  * The far padding is generous on purpose. The model's known error is a far
@@ -78,12 +90,50 @@
 #define MIN_TURF_LEVEL 40
 #define MIN_TURF_CHROMA 24
 #define TURF_TOLERANCE 0.08
+#define MAX_JPEG_SIDE 16384
 #define MIN_TURF_SHARE 0.60 /* of the claimed rows, centre 70 % of the width */
 
 static void die(const char *msg)
 {
     fprintf(stderr, "fieldroi: %s\n", msg);
     exit(1);
+}
+
+/* Option values. atoi and atof take "abc" as 0 and stop at the first odd
+ * character; a typo must be an error, not a quietly different setting. */
+static int opt_int(const char *name, const char *text, long lo, long hi)
+{
+    char *end;
+    errno = 0;
+    long v = strtol(text, &end, 10);
+    if (end == text || *end || errno || v < lo || v > hi) {
+        fprintf(stderr, "fieldroi: %s wants a whole number from %ld to %ld, got '%s'\n", name, lo, hi, text);
+        exit(1);
+    }
+    return (int)v;
+}
+
+static double opt_score(const char *name, const char *text)
+{
+    char *end;
+    errno = 0;
+    double v = strtod(text, &end);
+    /* Written so that NaN fails too. */
+    if (end == text || *end || errno || !(v > 0.0 && v <= 1.0)) {
+        fprintf(stderr, "fieldroi: %s wants a number above 0 and at most 1, got '%s'\n", name, text);
+        exit(1);
+    }
+    return v;
+}
+
+/* The config is on stdout. Exit 0 must mean all of it got there. */
+static int config_written(void)
+{
+    if (fflush(stdout) || ferror(stdout)) {
+        fprintf(stderr, "fieldroi: the config could not be written; do not use what is there\n");
+        return 4;
+    }
+    return 0;
 }
 
 /* --- tensors ---------------------------------------------------------------- */
@@ -478,6 +528,11 @@ static uint8_t *jpeg_dc_to_ppm(const uint8_t *d, size_t n, size_t *out_len)
             ncomp = s[5];
             if ((ncomp != 1 && ncomp != 3) || e - s < 6 + 3 * ncomp || w < 8 || h < 8)
                 die("JPEG has an unsupported layout");
+            /* The planes below are sized from these two numbers. A corrupt
+             * header saying 65535x65535 would ask for 100 MB beside a live
+             * encoder; the camera's frame is 7680x2160. */
+            if (w > MAX_JPEG_SIDE || h > MAX_JPEG_SIDE)
+                die("JPEG is larger than any frame this camera makes; corrupt header?");
             for (int c = 0; c < ncomp; c++) {
                 cid[c] = s[6 + 3 * c];
                 ch[c] = s[7 + 3 * c] >> 4;
@@ -547,7 +602,14 @@ static uint8_t *jpeg_dc_to_ppm(const uint8_t *d, size_t n, size_t *out_len)
     BitR br = { d + scan, d + n, 0, 0, 0, 0 };
     int pred[3] = { 0, 0, 0 };
     long mcu = 0;
-    for (int my = 0; my < mcuy; my++)
+    for (int my = 0; my < mcuy; my++) {
+        /* A snapshot cut short still Huffman-decodes: the reader feeds zeros
+         * past the end and the rest of the picture comes out as flat garbage.
+         * The network would be shown half a field and answer anyway. Checked
+         * once a row, so a short file stops here and not after every block of
+         * a picture that is not there has been written. */
+        if (br.starved)
+            die("JPEG is truncated: the picture data ends before the last block");
         for (int mx = 0; mx < mcux; mx++, mcu++) {
             if (ri && mcu && mcu % ri == 0) {
                 /* Restart: drop the padding bits, step over the RSTn marker. */
@@ -586,12 +648,20 @@ static uint8_t *jpeg_dc_to_ppm(const uint8_t *d, size_t n, size_t *out_len)
                         plane[c][(size_t)(my * cv[c] + by) * (mcux * ch[c]) + mx * ch[c] + bx] = (uint8_t)v;
                     }
         }
-
-    /* A snapshot cut short still Huffman-decodes: the reader feeds zeros past
-     * the end and the lower part of the picture comes out as flat garbage. The
-     * network would then be shown half a field and answer anyway. */
+    }
     if (br.starved)
         die("JPEG is truncated: the picture data ends before the last block");
+    /* Running out of data is one kind of damage. The other is data that is all
+     * there but wrong: the blocks then decode to nonsense and finish early or
+     * late. An intact scan ends exactly at the end-of-image marker (fill bytes
+     * before it are allowed), so anything else here is a damaged picture. */
+    {
+        const uint8_t *q = br.p;
+        while (q + 1 < br.end && q[0] == 0xFF && q[1] == 0xFF)
+            q++;
+        if (q + 2 > br.end || q[0] != 0xFF || q[1] != 0xD9)
+            die("corrupt JPEG: the picture data does not end at the end-of-image marker");
+    }
 
     int ow = (w + 7) / 8, oh = (h + 7) / 8;
     char hdr[48];
@@ -663,9 +733,9 @@ static uint8_t *load_frame(const char *path)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: fieldroi <weights.bin> <frame.ppm> [--frame WxH] [--pad-far N]\n"
+        fprintf(stderr, "usage: fieldroi <weights.frw> <frame.jpg|frame.ppm> [--frame WxH] [--pad-far N]\n"
                         "                [--pad-near N] [--qp N] [--min-score F]\n"
-                        "                [--bands F,M,N] [--keypoints]\n");
+                        "                [--bands F,M,N] [--keypoints] [--dump-input FILE]\n");
         return 2;
     }
     int fw = 7680, fh = 2160, pad_far = 200, pad_near = 200, qp = -6, only_kpts = 0;
@@ -681,25 +751,25 @@ int main(int argc, char **argv)
             if (sscanf(argv[++i], "%dx%d", &fw, &fh) != 2)
                 die("--frame wants WxH");
         } else if (!strcmp(argv[i], "--pad-far"))
-            pad_far = atoi(argv[++i]);
+            pad_far = opt_int("--pad-far", argv[++i], 0, 65535);
         else if (!strcmp(argv[i], "--pad-near"))
-            pad_near = atoi(argv[++i]);
+            pad_near = opt_int("--pad-near", argv[++i], 0, 65535);
         else if (!strcmp(argv[i], "--qp"))
-            qp = atoi(argv[++i]);
+            qp = opt_int("--qp", argv[++i], -32, 31);
         else if (!strcmp(argv[i], "--bands")) {
             char tail;
             if (sscanf(argv[++i], "%d,%d,%d%c", &band_qp[0], &band_qp[1], &band_qp[2], &tail) != 3)
                 die("--bands wants three QP deltas: F,M,N");
             bands = 1;
         } else if (!strcmp(argv[i], "--min-score"))
-            min_score = atof(argv[++i]);
+            min_score = opt_score("--min-score", argv[++i]);
         else if (!strcmp(argv[i], "--dump-input"))
             dump_input = argv[++i];
         else
             die("unknown option");
     }
-    if (fw < 16 || fh < 16 || fw > 65535 || fh > 65535 || pad_far < 0 || pad_near < 0 || qp < -32 || qp > 31)
-        die("option out of range");
+    if (fw < 16 || fh < 16 || fw > 65535 || fh > 65535)
+        die("--frame is out of range");
     for (int b = 0; b < 3; b++)
         if (band_qp[b] < -32 || band_qp[b] > 31)
             die("--bands: a QP delta is outside -32..31");
@@ -858,11 +928,11 @@ int main(int argc, char **argv)
         printf("enable=1\npath=0\nmode=1\nframe_w=%d\nframe_h=%d\n", fw, fh);
         printf("win0=0,%d,%d,%d,%d\nwin1=0,%d,%d,%d,%d\nwin2=0,%d,%d,%d,%d\n", top, fw, cut1 - top, band_qp[0], cut1, fw,
                cut2 - cut1, band_qp[1], cut2, fw, bot - cut2, band_qp[2]);
-        return 0;
+        return config_written();
     }
     printf("# written by fieldroi: field rows %.0f..%.0f, padded %d above / %d below\n", far_y, near_y, pad_far,
            pad_near);
     printf("enable=1\npath=0\nx=0\ny=%d\nw=%d\nh=%d\nqp=%d\nmode=1\nframe_w=%d\nframe_h=%d\n", top, fw, bot - top, qp,
            fw, fh);
-    return 0;
+    return config_written();
 }

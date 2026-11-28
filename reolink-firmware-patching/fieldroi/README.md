@@ -10,14 +10,22 @@ matches the PC model on real frames, the aarch64 build under qemu gives the same
 numbers as the host build, and it reads the camera's own snapshot format
 (baseline JPEG). On the camera it takes about 80 s at `nice 19` and about 23 MB
 (EXP-ENC-07/08), and its output has been applied there by `S37_RoiQp`
-(EXP-ENC-08, EXP-ENC-10). Nothing on the camera runs it automatically yet.
+(EXP-ENC-08, EXP-ENC-10). Build 4925 carries `S38_FieldRoi`, a hook that runs
+it when recording starts; the hook is off by default and not ready to be
+switched on (it installed bands on a scene that was not a field, EXP-ENC-12).
+The tool has never been shown the camera's own snapshot of a real pitch.
 
-**Use `--bands -10,-6,-3` on the ten-window firmware (build 4923 or later).**
-That writes three full-width windows — far band on window 0, then mid, then
-near — instead of one rectangle. The grading was chosen on game footage at the
-camera's bitrate (EXP-ENC-10): far band +4.7 dB, mid field +2.2 dB, near field
-unchanged, foreground -2.6 dB. Without `--bands` the output is the original one
-rectangle, which every ROI build accepts.
+**Use `--bands -10,-6,-3` on firmware whose daemon takes `winN=` lines (build
+4924 or later; 4923 has the ten-window kernel module but its daemon rejects
+the file).** That writes three full-width windows — far band on window 0, then
+mid, then near — instead of one rectangle. The grading was chosen on game
+footage (EXP-ENC-10): far band +4.7 dB, mid field +2.2 dB, near field
+unchanged, foreground -2.6 dB. Read those as a guide to the grading, not as
+what this tool delivers: they come from an x265 stand-in for the camera's
+encoder on one 2 s clip, with bands at the field's own rows. This tool pads
+200 rows above and below, so its far band is wider (464 rows against 320 on
+that game) and takes in rows the experiment left outside. Without `--bands`
+the output is the original one rectangle, which every ROI build accepts.
 
 The output is two numbers: the field's top row and bottom row, padded, as a
 full-width rectangle. The field spans nearly the whole width at every ground, so
@@ -44,9 +52,14 @@ bash reolink-firmware-patching/verify/test_fieldroi.sh \
     field_outline_v2.frw frame.ppm ref.txt ref.jpg
 
 # 3. use: a camera snapshot in, a roi.conf out
-./fieldroi field_outline_v2.frw snapshot.jpg > roi.conf
-./fieldroi field_outline_v2.frw snapshot.jpg --bands -10,-6,-3 > roi.conf   # ten-window firmware
+./fieldroi field_outline_v2.frw snapshot.jpg > roi.conf.new
+./fieldroi field_outline_v2.frw snapshot.jpg --bands -10,-6,-3 > roi.conf.new   # build 4924 or later
 ```
+
+Write to a new file and move it over `roi.conf` only when the exit status is
+0. A refusal prints nothing, so redirecting straight into `roi.conf` would
+empty it (the daemon then rejects the empty file and leaves the encoder at
+stock, but the config that was there is gone).
 
 It exits non-zero and prints no config when the result does not look like a
 field: too few keypoints, a field under a quarter of the frame tall, a field

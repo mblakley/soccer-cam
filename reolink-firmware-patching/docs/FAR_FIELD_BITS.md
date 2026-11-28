@@ -1,10 +1,18 @@
 # Far-field detail: where the main stream's bits go
 
-**Status (2026-11-27): baseline measured on real game footage. Nothing in this
-document has been run on the camera yet.** The camera was disconnected for this
-work. Everything under "Measured" comes from archived game recordings and is
-reproducible with `verify/stream_quality.py`. Everything under "To test on the
-camera" is a plan.
+**Status (2026-11-28): the offline analysis below was written on 2026-11-27
+with the camera disconnected. The camera sessions of 2026-11-27 and 2026-11-28
+then ran most of the plan at the end of this document.** Builds 4922 to 4925
+were flashed; 4925 is on the camera. What the camera showed is recorded in
+`training/docs/EXPERIMENTS.md`, EXP-ENC-07 to EXP-ENC-12, and each passage here
+that a session answered or overturned says so in a line starting **On the
+camera**. Where this document and those entries differ, the entries are right.
+
+Everything under "Measured" comes from archived game recordings and is
+reproducible with `verify/stream_quality.py`.
+
+Still not measured anywhere: the bands on a real pitch, in a recording made by
+the camera's own encoder at a game.
 
 The complaint: the far side of the pitch is blocky. The far ball is 3 to 8
 pixels across, so detail lost there is the detail the detector and the viewer
@@ -128,7 +136,7 @@ drops to a third of its present cost:
 | mechanism | shape | field's share of bits | status |
 |---|---|---|---|
 | one ROI window on the field's rows | rectangle | ~36 % → ~60 %, about ×1.7 | proven on hardware (builds 4922 and 4923, EXP-ENC-08/09): the window moves bits |
-| ten ROI windows | staircase around the polygon | → ~80 %, about ×2.2 | handler patched (`ROIQP_MULTIWIN=1`, build 4923, `ENCODER_ROI_QP.md` section 4b); **flashed 2026-11-28 and working**: windows are independent, a bad index is refused, and where two overlap the lower index wins (EXP-ENC-09). The daemon drives one window in 4923; ten from `winN=` lines in build 4924 (flashed 2026-11-28, exercised through `roi.conf`). `fieldroi --bands -10,-6,-3` writes three depth-graded bands (EXP-ENC-10); chain run on the camera with a real game frame, not yet on a live game. Build 4925 (staged) adds `S38_FieldRoi`, which runs that chain by itself when recording starts (EXP-ENC-12) |
+| ten ROI windows | staircase around the polygon | → ~80 %, about ×2.2 | handler patched (`ROIQP_MULTIWIN=1`, build 4923, `ENCODER_ROI_QP.md` section 4b); **flashed 2026-11-28 and working**: windows are independent, a bad index is refused, and where two overlap the lower index wins (EXP-ENC-09). The daemon drives one window in 4923; ten from `winN=` lines in build 4924 (flashed 2026-11-28, exercised through `roi.conf`). `fieldroi --bands -10,-6,-3` writes three depth-graded bands (EXP-ENC-10); chain run on the camera with a real game frame, not yet on a live game. Build 4925 (flashed 2026-11-28, current on the camera) adds `S38_FieldRoi`, which runs that chain by itself when recording starts. It is off by default and should stay off: on the camera it installed bands on a scene that was not a field (EXP-ENC-12) |
 | per-block QP map | the polygon itself | slightly better than ten windows | only reachable from inside `device` |
 | privacy masks (`SetMask`) | black rectangles | masked area costs almost nothing | no flash; the camera reports the `mask` ability. Count and timing unverified. **The masked picture is gone, not degraded** |
 
@@ -140,8 +148,11 @@ seven.
 a field polygon, the far touchline's top row ranges from 110 to 543 and the near
 touchline's bottom row from 1283 to 2154. In four games the field runs to the
 bottom edge of the frame. No fixed window fits; the horizontal extent barely
-varies, so a per-game config is two numbers (top row, bottom row). How those
-two numbers reach a camera that records unattended at the field is not solved.
+varies, so a per-game config is two numbers (top row, bottom row). The camera
+finds them itself: `fieldroi` (below) reads them off a snapshot, and
+`S38_FieldRoi` in build 4925 runs it when recording starts. That hook is off by
+default because its checks are not yet enough (EXP-ENC-12); until it is fixed
+the two numbers reach the camera as a hand-written `roi.conf` on the SD card.
 
 ## Levers, in the order to try them
 
@@ -162,11 +173,17 @@ Costs, all bounded:
 - Seeking decodes up to 40 frames instead of 20.
 - The 1 Hz pulse becomes a 0.5 Hz pulse.
 
-**UNVERIFIED:** `ReolinkCamera.apply_optimal_settings` sends `gop=40`, which is
-outside the 1 to 2 range the camera reports. What the camera does with that
-(reject the whole `SetEnc`, clamp it, or ignore the field) has to be read off
-the camera. If it rejects, the bitrate and frame-rate changes in the same call
-are being lost too.
+**On the camera (EXP-ENC-07):** `gop` through the API works: `gop=1` gives a
+kernel GOP of 20 frames and `gop=2` gives 40. The camera is now left at `gop=2`;
+the June and July footage above was recorded at `gop=1`. At 5 Mbps on a TV
+scene the keyframe share fell from 23 % to 14 %, and the mean QP of the frames
+between did not move by more than the noise of that scene. Whether the freed
+bits help the far field on a game is not measured.
+
+`ReolinkCamera.apply_optimal_settings` sends `gop=40`, which is outside the 1 to
+2 range. **On the camera:** the camera rejects the whole `SetEnc` (`rspCode -13`)
+and changes nothing, so the bitrate sent in the same call is lost too. It should
+send `gop=2`. Not fixed in this branch.
 
 Going beyond 2 s would need the range lifted in `router`, the same kind of patch
 as the bitrate cap. Not located. Not worth looking for until 2x is measured.
@@ -191,17 +208,43 @@ rewrite: whether GOP can go past the API's 2 s, whether the QP floor of 25 can
 be lowered, and whether the kernel accepts a byte rate above the 20.5 Mbps the
 API refuses (which would place that ceiling in the app, not the encoder).
 
-**UNVERIFIED, all of it.** Nobody has written one of these commands on this
-camera. Two specific risks: `setroi` on the same node has an argument-width bug
-(`ENCODER_ROI_QP.md` section 4) and these may share it; and `device` may
-re-apply its own settings over ours. Read the kernel's echo in `dmesg` and
-`/proc/hdal/venc/info` after each write, exactly as for `setroi`.
+**On the camera (EXP-ENC-07 to 09): only `setevbr` has been written, and it
+works.** What that showed:
+
+- **Rate control is EVBR, not CBR**, so `setevbr` is the command that applies.
+  `setcbr`, `setvbr`, `setfixqp` and `setaq` have not been written.
+- **`FrameRate` is in thousandths of a frame per second.** 20 fps is `20000`.
+  A write with `20` was taken as 0.02 fps, which made the per-frame budget
+  effectively unlimited: the stream ran at 29.7 Mbps and QP 28, with nothing
+  dropped, for over a minute.
+- **The kernel's state is in `/proc/vencrc/info`.** `/proc/hdal/venc/info` shows
+  what the app asked for and does not change when the kernel's state does, so
+  it is not a readback for these commands.
+- `device` did not notice or re-apply its own values.
+- A `setevbr` write zeroes the max-frame-size and tolerance fields, which the
+  command cannot set. Its GOP argument changed the rate controller's own count
+  but not the keyframe cadence, so GOP cannot be taken past 2 s this way.
+- **Undoing a `setevbr`:** send `SetEnc` with a different allowed `bitRate`
+  (3072 to 10240, or 20480) and then the original one, and check that
+  `/proc/vencrc/info` shows `bitrate(gop) 41943040` again. `SetEnc` with
+  unchanged values does not re-apply rate control; a restore that relied on it
+  left the main stream at 1.2 Mbps for some minutes (EXP-ENC-09).
+
+The proven form, used to hold the stream at 1.2 Mbps for the home tests:
+`echo vdoenc setevbr 0 1 0 150000 20000 40 20 35 25 51 35 25 51 0 10 -2 50 30 32 32 32 > /proc/hdal/venc/cmd`.
+Lowering the QP floor below 25 has not been tried.
 
 ### 2. ROI window on the far band (flash)
 
 `ENCODER_ROI_QP.md`. One rectangle with a QP delta. Because the far band is
-low-detail, lowering its QP is cheap. Build `4922` is staged; see
-`builds/BUILD_LOG.md`.
+low-detail, lowering its QP is cheap.
+
+**On the camera (EXP-ENC-08 to 10):** flashed and working. Build 4922 fixed the
+one window, 4923 made ten independent, 4924 drives them from `winN=` lines in
+`roi.conf`, and 4925 (current) adds the game-start hook; `builds/BUILD_LOG.md`
+has each. With the stream held at a fixed bitrate, a window with a negative
+delta takes bits from outside it and spends them inside. Three depth-graded
+bands at −10/−6/−3 were chosen on game footage (EXP-ENC-10).
 
 The rectangle is per-field. The example config assumes the pitch at y 760 to
 1660; at Lakefront the far touchline is at y 160 to 330. The pak therefore bakes
@@ -281,17 +324,20 @@ enforced by one comparison in `device`, sizing one buffer in the kernel.**
 
 Two ways to go past it:
 
-1. **No flash: the kernel's own `setcbr`.** The debug command parses cleanly
-   (thirteen `%d` into thirteen 4-byte slots; unlike `setroi` there is no
-   overlap) and reaches the unchecked kernel setter, so a byte rate above
-   2,621,440 will be accepted. The ring stays sized for 20.5 Mbps, which is
-   about 4 s of stream at 30 Mbps instead of 6 s. Unknowns: whether `device`
-   re-applies its own value, and whether the recorder keeps up. This is the
-   first thing to try, because it answers "does more bitrate help the far
-   field" before anything is flashed:
-   `echo vdoenc setcbr 0 1 4 3276800 20 20 35 25 51 35 25 51 0 > /proc/hdal/venc/cmd`
-   (3,276,800 bytes/s is 26.2 Mbps; take StaticTime, GOP and the QP fields from
-   what `/proc/hdal/venc/info` shows at the time rather than from this line).
+1. **No flash: the kernel's own rate-control command.** The debug command
+   parses cleanly (unlike `setroi` there is no overlap) and reaches the
+   unchecked kernel setter. The ring stays sized for 20.5 Mbps, which is about
+   4 s of stream at 30 Mbps instead of 6 s.
+   **On the camera (EXP-ENC-07):** the mode is EVBR, so the command is
+   `setevbr`, not `setcbr`, and the kernel does encode past the ceiling: an
+   accidental write ran the main stream at 29.7 Mbps, QP 28, 20 fps, with no
+   dropped frames, and `device` did not put its own value back. That write was
+   uncontrolled (see lever 1b for why, and for the units and the restore step).
+   **A controlled run at a chosen rate above 20.97 Mbps has not been done**, so
+   whether more bitrate helps the far field, and whether the recorder keeps up
+   over a game, are still open. A line written for `setcbr` with `FrameRate`
+   given as 20 stood here before the session; it was wrong on both counts and
+   has been removed.
 2. **Flash: raise the provisioned value.** Change `00 28 a0 52` at file offsets
    `0x983b8` and `0x8c098` in `device` (to `00 40 a0 52` for 32768 kbps), and
    the API cap in `router` (`0x6351c`, the existing patch site) to match. Both
@@ -345,21 +391,25 @@ dome. It now reads the field's colour from the middle of the claimed field and
 requires most of the claimed rows to be that colour, and that colour not to be
 grey (EXP-ENC-11). There is no option that turns it off.
 
-**Not done, and not known:**
+**What was open on 2026-11-27, and what the camera sessions found:**
 
-| open | why it matters |
+| was open | on the camera |
 |---|---|
-| Time on the camera | 2.3 to 4.1 s single-threaded on a desktop x86. The camera's Cortex-A53 will be several times slower; qemu timing says nothing. Must be measured |
-| Memory on the camera | ~20 MB of working memory plus 45 MB of weights mapped read-only from the SD card. Free RAM while `device` runs has not been read |
-| Getting a frame | The tool reads the camera's snapshot format: three archived `cmd=Snap` files are baseline 4:2:0 JPEG, 7680x2160, and it decodes them at one-eighth scale from the DC coefficients alone (under 1 MB instead of 50; mean error under 1.4 grey levels against a full decode). Across 27 games the 1/8-scale input moves the far row by a median of 1 (worst 95) and the near row by 15 (worst 141), nearly always outward. **Not wired up:** nothing on the camera fetches the snapshot yet, and whether `cmd=Snap` is safe to call while recording is unmeasured. busybox `wget` is on the camera and `S99_NetState` already uses it against the local API |
-| When to run | Not designed. Once at recording start is the obvious choice; the camera may still be being aimed then |
-| A window that works at all | Everything here is moot until the ROI window is proven on hardware (lever 2; phase D below) |
+| Time on the camera | **75 to 82 s at `nice 19`** (EXP-ENC-07, 08, 12), against 2.3 to 4.1 s on a desktop x86. The live stream ran 19.53 fps during a run against 20.0 before and after, with no gap over 87 ms |
+| Memory on the camera | MemAvailable went from 120.7 MB to 98.0 MB during a run (EXP-ENC-07) |
+| Getting a frame | The tool reads the camera's snapshot format: `cmd=Snap` files are baseline 4:2:0 JPEG, 7680x2160, and it decodes them at one-eighth scale from the DC coefficients alone (under 1 MB instead of 50; mean error under 1.4 grey levels against a full decode). Across 27 games the 1/8-scale input moves the far row by a median of 1 (worst 95) and the near row by 15 (worst 141), nearly always outward. **Wired up:** `S38_FieldRoi` logs in to the local API with the login `S99_NetState` already holds and fetches the snapshot with busybox `wget` (0.4 s). Taking a snapshot **while recording** has still not been measured: the camera does not record at home |
+| When to run | Built as `S38_FieldRoi` (build 4925): 60 s after recording starts, then up to five looks, and the bands go in only when two looks in a row agree within 96 rows. **Off by default and not ready:** it installed bands on a TV showing a dark web page, and nothing looks again after the bands are in (EXP-ENC-12) |
+| A window that works at all | Proven (lever 2) |
+| A real pitch | **Still open.** The detector has read archived game frames on the camera, never the camera's own snapshot of a real field |
 
-## To test on the camera
+## The plan for the first camera sessions, and how it went
 
-Everything above is offline work. This is the order for the first session with
-the camera connected. Stop at the first failure; each phase leaves the camera
-in a state the next can start from.
+**This was written before the camera was connected and is kept as the record of
+what was planned. It was carried out on 2026-11-27 and 2026-11-28.** Do not
+follow it as a procedure for the camera as it is now: the camera is on build
+4925, not 4921, and several steps said to check things that turned out not to
+exist. Each phase ends with what happened; the full results are EXP-ENC-07 to
+EXP-ENC-12.
 
 **Decided 2026-11-27 (Mark: "you decide"):**
 
@@ -380,14 +430,16 @@ camera at something busy: game footage looping on a screen that fills as much
 of the frame as possible, or outdoors at foliage. If the measured bitrate is
 still under the cap, lower `bitRate` with `SetEnc` until the cap binds.
 
-Local setup already done: `camera.env` (git-ignored; IP is the `camsh.py`
-default and is confirmed in A1), the static aarch64 `fieldroi` and its weights
-in `builds/out/fieldroi/`, and paks 4922 and 4923 in the firmware folder.
+Local setup: `camera.env` (git-ignored), the static aarch64 `fieldroi` and its
+weights in `builds/out/fieldroi/`, and the paks in the firmware folder. The
+camera turned out to be at 192.168.86.22, which is neither the `camsh.py`
+default nor the address in `shared_data/config.ini`.
 
 ### A. Read-only baseline (nothing on the camera changes)
 
 1. **Find it and identify the build.** `http://<cam>/downloadfile/soccercam/build.txt`
-   must name the 4921 pak. Root shell on tcp/2323 answers (`runtime/camsh.py`).
+   names the pak the camera runs (4921 at the time; 4925 now). Root shell on
+   tcp/2323 answers (`runtime/camsh.py`).
 2. **Save the state to restore later:** `GetEnc`, `GetIsp`, and
    `cat /proc/hdal/venc/info`.
 3. **Read what the offline work could not:**
@@ -403,7 +455,14 @@ in `builds/out/fieldroi/`, and paks 4922 and 4923 in the firmware folder.
    This also confirms the live stream is the same encode path as the recorder
    (`venc/info` lists one 7680x2160 path).
 
-### B. No-flash levers (all revert on reboot or by re-sending `SetEnc`)
+**How A went (EXP-ENC-07):** done. `PATH CONFIG` read `bitrate 20971520`,
+`enc_ms 6000`, as traced. The home scene was not rate-limited (7.6 to 9.1 Mbps
+at QP 31 to 32), so later tests held the stream down with `setevbr`.
+
+### B. No-flash levers
+
+These revert on reboot. They do **not** revert by re-sending the same `SetEnc`:
+see the restore step under lever 1b.
 
 5. **Keyframe interval through the API.** `gop=1`, capture 60 s; `gop=2`,
    capture 60 s; `stream_quality.py compare`. Expect the keyframe gap to go 20
@@ -411,13 +470,19 @@ in `builds/out/fieldroi/`, and paks 4922 and 4923 in the firmware folder.
 6. **`setroi` negative control** (`ENCODER_ROI_QP.md` 7.1): on 4921 the echo
    must read `QP = 0, QPMode = 0`. The harness already shows this under qemu;
    this is the same line from the real kernel. Then disable it again.
-7. **`setcbr`, one change at a time**, starting from exactly the values
-   `venc/info` shows and reading `venc/info` and `dmesg` back after each:
-   GOP beyond 2 s; then minimum QP below 25; then byte rate above 2,621,440
-   (start at 3,276,800 = 26.2 Mbps). Capture 60 s at each setting that takes.
-   Watch `dmesg` for `size not enough, drop frame` and check whether `device`
-   puts its own values back.
+7. **Rate control, one change at a time**: GOP beyond 2 s; then minimum QP
+   below 25; then a byte rate above 2,621,440. Capture 60 s at each setting
+   that takes. Watch `dmesg` for `size not enough, drop frame` and check
+   whether `device` puts its own values back. (As planned this said `setcbr`
+   and to read `venc/info` back. Both were wrong: the mode is EVBR and the
+   kernel's state is in `/proc/vencrc/info`.)
 8. **Global AQ strength** (`setaq`, small values only) if time allows.
+
+**How B went (EXP-ENC-07):** step 5 done, `gop` works and the camera is left at
+2. Step 6 done, the bug reproduced on the real kernel. Step 7 partly: `setevbr`
+works, its GOP argument does not change the keyframe cadence, an uncontrolled
+write ran at 29.7 Mbps; the QP floor and a controlled higher rate were not
+tried. Step 8 not done.
 
 ### C. The field detector, by hand (no flash)
 
@@ -430,29 +495,47 @@ in `builds/out/fieldroi/`, and paks 4922 and 4923 in the firmware folder.
     Record seconds and peak memory. Pointed at a screen or a yard it should
     either find the grass or refuse; pointed indoors it must refuse.
 
+**How C went (EXP-ENC-07):** step 9 could not use `wget` from the PC (the
+Windows firewall); a one-shot `tcpsvd` receiver on the camera and an md5 check
+did it. Step 10 was not run as written. Step 11 done: 82 s, 120.7 to 98.0 MB,
+and it refused the room.
+
 ### D. Flash 4922 (format-string fix, daemon disabled by default)
 
 12. `verify/test_setroi_patch.sh <4922 pak> fix`, then `flash/flash_pak.py`.
-    Confirm `build.txt` names 4922, the stream still encodes, the ROI table is
-    still empty, and `roi.log` says the encoder was left untouched.
-13. **ROI readback** (7.3): `QP = -6, QPMode = 1` in `dmesg`, and a row in the
-    ROI table.
+    Confirm `build.txt` names 4922, the stream still encodes, and `roi.log`
+    says the encoder was left untouched.
+13. **ROI readback** (7.3): `QP = -6, QPMode = 1` in `dmesg`. That line is the
+    only readback: **`/proc/hdal/venc/info` never lists these windows**, with
+    or without the fix, so an empty ROI table there means nothing. (As planned,
+    steps 12, 13 and 17 said to look for rows in that table.)
 14. **ROI A/B** through `roi.conf`: off, `qp=-6`, `qp=0`, and **`qp=+10` as a
     positive control**. A positive delta makes the rectangle visibly worse even
     if the encoder is not rate-limited, so it proves the window reaches the
     hardware and settles pixels against CTUs independently of the scene.
     `roi_qp_heatmap.py` for the picture, `stream_quality.py compare` for the
     numbers. Then a strong window on the "field" rows of the test scene.
-15. **End to end:** `fieldroi snapshot.jpg > /mnt/sda/soccercam/roi.conf` and
-    watch the daemon apply it within 30 s.
+15. **End to end:** `fieldroi field_outline_v2.frw snapshot.jpg > roi.conf.new`,
+    then `mv roi.conf.new /mnt/sda/soccercam/roi.conf` if it exited 0, and
+    watch the daemon apply it within 30 s. (Never redirect straight into
+    `roi.conf`: a refusal would leave it empty.)
+
+**How D went (EXP-ENC-08):** flashed, and the window moves bits: on real
+footage at a fixed 1.2 Mbps, detail rose 3 to 13 % inside a −8 window and fell
+8 % outside. The `qp=+10` positive control of step 14 was not run.
 
 ### E. Flash 4923 (ten windows) — only if D passed
 
 16. `verify/test_setroi_patch.sh <4923 pak> multiwin`, flash, same confirmations
     as step 12.
-17. Two windows on different indexes: both rows present in the ROI table. Then
-    what the harness cannot show: overlapping windows, and which wins.
+17. Two windows on different indexes: each has its own echo in `dmesg`, and
+    each shows in the picture. Then what the harness cannot show: overlapping
+    windows, and which wins.
 18. An out-of-range index is refused and the camera keeps running.
+
+**How E went (EXP-ENC-09):** all three done. Windows are independent, a bad
+index is refused silently, and where two overlap the lower index wins. Builds
+4924 and 4925 followed (BUILD_LOG).
 
 ### After
 
@@ -493,14 +576,18 @@ the sensor, which any replacement would have to keep.
   work, most of what an app replacement would buy for the encoder is available
   today from a shell.
 
-## Not known
+## Not known (as of 2026-11-28)
 
-| question | how it gets answered |
+| question | state |
 |---|---|
-| Does `gop=2` survive a reboot and a day/night switch | step 5, then reboot |
-| Does the rate controller give the freed bits to the frames between, or to bigger keyframes | step 5 |
-| What the camera does with `gop=40` from `apply_optimal_settings` | `GetEnc` after an `apply_optimal_settings` run |
-| Whether the live RTSP stream and the recorder share one encode path | step 3: `venc/info` lists the paths and their consumers |
-| Everything in `ENCODER_ROI_QP.md` section 8 | steps 6 and 12 to 18 |
-| Whether a `setcbr` value survives, and whether more bitrate helps the far field | step 7 |
-| How long `fieldroi` takes on the camera, and whether a snapshot costs frames | steps 10 and 11 |
+| What the bands do to a recording of a real game from the camera's own encoder | **open**; needs a pitch with players. The dB figures in EXP-ENC-10 are an x265 proxy on one 2 s clip |
+| Whether `fieldroi` places the field correctly on the camera's own snapshot of a real pitch | **open** |
+| How the hook should tell a pitch from a still scene of one colour, and notice a camera moved after the bands went in | **open**; `S38_FieldRoi` stays off until then (EXP-ENC-12) |
+| Whether more bitrate helps the far field, and whether the recorder keeps up above 20.97 Mbps | **open**; needs a controlled `setevbr` run |
+| Does the rate controller give the bits `gop=2` frees to the frames between, or to bigger keyframes | **open on a game**; no difference visible on a TV scene (EXP-ENC-07) |
+| Does `gop=2` survive a day/night switch | **open**. It was still 2 after each reflash of these sessions |
+| Whether a snapshot costs frames while recording | **open**; the camera does not record at home |
+| What the camera does with `gop=40` from `apply_optimal_settings` | answered: rejects the whole `SetEnc` |
+| Whether a rate-control debug write survives | answered: `device` does not re-apply; it lasts until a real `SetEnc` change or a reboot |
+| How long `fieldroi` takes on the camera | answered: 75 to 82 s |
+| `ENCODER_ROI_QP.md` section 8 | mostly answered by EXP-ENC-08 and 09; that document marks which |

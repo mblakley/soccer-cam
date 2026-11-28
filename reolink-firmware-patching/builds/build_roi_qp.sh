@@ -4,10 +4,14 @@
 # card. Everything this build touches is inside the `rootfs` SquashFS:
 #
 #   - kflow_videoenc.ko  : 26-byte in-place format-string fix (see below)  [rootfs]
-#   - /etc/init.d/S37_RoiQp                  the daemon that applies the window
+#                          and, with ROIQP_MULTIWIN=1, twenty instructions and nine
+#                          relocation entries so setroi honours its window index
+#   - /etc/init.d/S37_RoiQp                  the daemon that applies the window(s)
 #   - /etc/init.d/S38_FieldRoi               (ROIQP_MULTIWIN=1 only) finds the field when a
 #                                            game starts and writes the bands; auto=0 baked in
 #   - /etc/soccercam_roi.conf.default        baked-in fallback config
+#   - /etc/soccercam_fieldroi.conf.default   (ROIQP_MULTIWIN=1 only) the hook's, auto=0
+#   - /etc/soccercam_build                   the build manifest: pak=, roiqp=, ... lines
 #
 # `app` is NOT touched, so this layers cleanly on top of any existing build:
 # pass a stock pak for a minimal test image, or pass your comprehensive pak as
@@ -43,13 +47,23 @@
 #
 # Full evidence: docs/ENCODER_ROI_QP.md.
 #
-# NOTHING HERE HAS BEEN RUN ON HARDWARE. The camera was offline when this was
-# written. Treat a build from this script as staged, not proven.
+# Run on hardware: builds 4922 (format string) and 4923-4925 (ROIQP_MULTIWIN=1)
+# from this script were flashed and behave as described; builds/BUILD_LOG.md has
+# each one. A change to this script is unproven again until its pak has been.
 # ---------------------------------------------------------------------------
 #
 # No sudo needed (unsquashfs -no-xattrs, mksquashfs -all-root).
 # Usage:
-#   bash build_roi_qp.sh <base.pak> <out.pak> [roi.conf]
+#   [ROIQP_MULTIWIN=1] [SOCCERCAM_COMMIT=<hash>] bash build_roi_qp.sh <base.pak> <out.pak> [roi.conf]
+#
+#   ROIQP_MULTIWIN=1   also patch the handler for ten independent windows and
+#                      install S38_FieldRoi (0, the default: one window, no hook).
+#   SOCCERCAM_COMMIT   the commit to record in the manifest. Needed when git
+#                      cannot read this checkout (a Windows worktree seen from
+#                      WSL); without it the manifest says roiqp_commit=unknown.
+#
+# Needs python3, unsquashfs/mksquashfs, and for the kernel-code gate
+# aarch64-linux-gnu-gcc and qemu-aarch64-static. A missing tool fails the build.
 # where [roi.conf] is an optional file baked in as the default window; if
 # omitted, ../runtime/roiqp/roi.conf.default is used. That default is DISABLED:
 # the rectangle is per-field, so the pak is a no-op until a roi.conf is dropped
@@ -67,9 +81,24 @@ set -euo pipefail
 BASE="${1:?usage: $0 <base.pak> <out.pak> [roi.conf]}"
 OUT="${2:?usage: $0 <base.pak> <out.pak> [roi.conf]}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+case "${ROIQP_MULTIWIN:-0}" in
+  0|1) : ;;
+  *) echo "ERROR: ROIQP_MULTIWIN must be 0 or 1, not '${ROIQP_MULTIWIN}'" >&2; exit 1 ;;
+esac
+[[ -f "$BASE" ]] || { echo "ERROR: base pak '$BASE' not found" >&2; exit 1; }
+# Absolute, because the build runs from a temporary directory; and a failed
+# build must not leave an earlier pak of the same name where the new one was
+# expected, so the old one goes first.
+BASE="$(cd "$(dirname "$BASE")" && pwd)/$(basename "$BASE")"
+[[ -d "$(dirname "$OUT")" ]] || { echo "ERROR: output directory '$(dirname "$OUT")' not found" >&2; exit 1; }
+OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
+[[ ! "$BASE" -ef "$OUT" ]] || { echo "ERROR: <out.pak> is the base pak" >&2; exit 1; }
+rm -f "$OUT"
 PAK_DIR="$(cd "$HERE/../pak" && pwd)"
 RT="$HERE/../runtime/roiqp"
 CONF_SRC="${3:-$RT/roi.conf.default}"
+[[ -f "$CONF_SRC" ]] || { echo "ERROR: missing $CONF_SRC" >&2; exit 1; }
+CONF_SRC="$(cd "$(dirname "$CONF_SRC")" && pwd)/$(basename "$CONF_SRC")"
 INIT_SRC="$RT/S37_RoiQp"
 KO_REL="lib/modules/5.10.168/hdal/kflow_videoenc/unit/kflow_videoenc.ko"
 
@@ -152,8 +181,9 @@ echo "==> 2b) ROIQP_MULTIWIN=1: make setroi honour RoiIndex (ten windows)"
 # Unlike the format string this is CODE, and it needs four relocation entries
 # moved or retargeted and five neutralised (R_AARCH64_NONE). A wrong relocation
 # is a module that fails to load, which is a camera with no encoder. Hence
-# opt-in, a separate build number, and every old word asserted before it is
-# replaced. NOT RUN ON HARDWARE.
+# opt-in, a separate build number, every old word asserted before it is
+# replaced, and gate 7c, which executes the patched handler from the finished
+# pak. Builds 4923-4925 carry it and run on the camera.
 python3 - "$KO_REL" <<'PY'
 import struct, sys
 
@@ -306,7 +336,8 @@ grep -vE '^(pak|roiqp|roiqp_default|roiqp_commit|fieldroi_hook)=' "$MAN" > "$MAN
     cat "$MAN.new"
     echo "pak=$(basename "$OUT")"
     echo "roiqp=S37+kflow_videoenc_setroi_fix${MULTIWIN_TAG}"
-    echo "roiqp_default=$(grep -E '^enable=' "$CONF_SRC" | head -1 | tr -d '\r')"
+    # The daemon takes the LAST enable= line and ignores blanks before the key.
+    echo "roiqp_default=$(sed 's/^[[:space:]]*//' "$CONF_SRC" | grep -E '^enable=' | tail -1 | tr -d '\r')"
     echo "roiqp_commit=$COMMIT"
     [[ -n "$HOOK_TAG" ]] && echo "fieldroi_hook=$HOOK_TAG"
 } > "$MAN"
@@ -403,15 +434,30 @@ else
     bash "$HERE/../verify/check_recording_default.sh" "$WORK/out.pak"
 fi
 
-mv "$WORK/out.pak" "$OUT"
+echo "==> 7c) GATE: the patched setroi handler, taken from this pak, must run correctly"
+# The asserts in steps 2 and 2b check the bytes being REPLACED. This executes the
+# bytes that replaced them: it links the module out of the finished pak and runs
+# the real handler under qemu. Without the tools it fails; it does not skip.
+if [[ "${ROIQP_MULTIWIN:-0}" == "1" ]]; then VARIANT=multiwin; else VARIANT=fix; fi
+if ! bash "$HERE/../verify/test_setroi_patch.sh" "$WORK/out.pak" "$VARIANT" > "$WORK/setroi_test.txt" 2>&1; then
+    cat "$WORK/setroi_test.txt"
+    echo "ERROR: verify/test_setroi_patch.sh $VARIANT failed; no pak written"
+    exit 1
+fi
+echo "   $(tail -1 "$WORK/setroi_test.txt")"
 
-echo "==> 8) verify CRC"
-python3 "$PAK_DIR/reolink_crc.py" compute "$OUT"
+echo "==> 8) GATE: the stored CRC must be the one the camera will compute"
+python3 "$PAK_DIR/reolink_crc.py" compute "$WORK/out.pak" | tee "$WORK/crc.txt"
+grep -qE '^match: +True$' "$WORK/crc.txt" || { echo "ERROR: CRC mismatch; no pak written"; exit 1; }
+
+mv "$WORK/out.pak" "$OUT"
 
 echo
 echo "====================================================================="
 echo " Build complete: $OUT"
 echo "  - kflow_videoenc.ko setroi format string: fixed (26 B, in place)"
+echo "  - kflow_videoenc.ko setroi window index:  $([[ -n "$MULTIWIN_TAG" ]] && echo "honoured (ten windows)" || echo "not patched (one window)")"
+echo "  - patched handler executed under qemu:    passed ($VARIANT)"
 echo "  - /etc/init.d/S37_RoiQp:                  installed"
 echo "  - /etc/init.d/S38_FieldRoi:               ${HOOK_TAG:-not installed (single-window build)}"
 echo "  - /etc/soccercam_roi.conf.default:        $(basename "$CONF_SRC")"

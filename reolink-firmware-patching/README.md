@@ -64,7 +64,7 @@ reolink-firmware-patching/
 ├── docs/
 │   ├── APP_REPLACEMENT_DESIGN.md    # design: replace app/device, keep kernel+ISP+drivers
 │   ├── BRICK_POSTMORTEM.md          # the 4917 outage, and the recovery that confirmed it
-│   ├── ENCODER_ROI_QP.md            # per-region QP bias (static analysis)
+│   ├── ENCODER_ROI_QP.md            # per-region QP bias: the analysis, the patches, what the camera showed
 │   ├── FAR_FIELD_BITS.md            # where the bits go on game footage + the levers, ranked
 │   ├── FIRMWARE_PATCH_NOTES.md      # complete reference (RE recipes + byte offsets)
 │   ├── FPS_CEILING.md               # what limits frame rate + what we achieved (read this first)
@@ -96,7 +96,7 @@ reolink-firmware-patching/
 │       ├── README.md                # how to fetch + build Helix (RPSL, gitignored)
 │       ├── compat/                  # flat-memory stubs so Helix cross-compiles
 │       └── aac_split_test.c         # validates the frame splitter vs ground-truth stsz
-├── fieldroi/                        # find the field ON the camera -> roi.conf (off-camera proven only)
+├── fieldroi/                        # find the field ON the camera -> roi.conf (runs there; not yet on a real pitch)
 │   ├── README.md
 │   ├── fieldroi.c                   # field-outline model in plain C, static aarch64
 │   └── export_weights.py            # ONNX -> flat weights file (+ reference output)
@@ -114,9 +114,12 @@ reolink-firmware-patching/
 │   │   ├── S99_NetState.template    # v1 daemon (build_netstate.sh)
 │   │   └── S99_NetState_v2.template # v2: home/away + power-on stub cleanup
 │   ├── roiqp/
-│   │   ├── S37_RoiQp                # ROI/QP init script
+│   │   ├── S37_RoiQp                # ROI/QP init script: applies roi.conf to the encoder
 │   │   ├── roi.conf.default         # baked into the pak: disabled, a no-op
-│   │   └── roi.conf.example         # region definitions (copy to the SD card)
+│   │   ├── roi.conf.example         # region definitions (copy to the SD card)
+│   │   ├── S38_FieldRoi             # game-start hook: runs fieldroi, writes roi.conf (off by default; not ready)
+│   │   ├── fieldroi.conf.default    # baked into the pak: auto=0
+│   │   └── fieldroi.conf.example    # the hook's settings (read its warning first)
 │   └── recover/
 │       └── S35_RecRecover           # boot-time recovery init script
 └── verify/                          # empirical checks
@@ -129,6 +132,8 @@ reolink-firmware-patching/
     ├── roi_qp_heatmap.py            # visualise the encoder's per-region QP
     ├── stream_quality.py            # keyframe share + per-region blockiness/detail; live capture
     ├── test_fieldroi.sh             # build fieldroi, compare with the real model, check refusals
+    ├── test_roiqp_daemon.sh         # S37_RoiQp against a model of the kernel module (a build gate)
+    ├── test_fieldroi_hook.sh        # S38_FieldRoi with scripted detections (a build gate)
     ├── test_setroi_patch.sh         # execute a pak's setroi kernel handler under qemu before flashing
     ├── setroi_harness.c             # the user-space harness that script links the module into
     └── test_recover_mp4.sh          # build + round-trip-validate the recovery binary

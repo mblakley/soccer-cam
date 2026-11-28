@@ -35,8 +35,10 @@ Build: `builds/build_soccercam_v2.sh` (driven by `/tmp` wrapper that carries cre
 
 ## "ROI/QP" firmware — 4925 CURRENT ON THE CAMERA (flashed 2026-11-28)
 
-Build: `builds/build_roi_qp.sh <4921 pak> <out>`. Layers on the current camera
-build and touches `rootfs` only.
+Build: `ROIQP_MULTIWIN=1 SOCCERCAM_COMMIT=<hash> bash builds/build_roi_qp.sh <4921 pak> <out>`
+for 4923 and later; without `ROIQP_MULTIWIN=1` the result is a one-window pak
+with no `S38_FieldRoi` (that is 4922). Every one of these layers on the 4921
+stitchcal pak and touches `rootfs` only.
 
 | File | Notes |
 |---|---|
@@ -48,14 +50,35 @@ build and touches `rootfs` only.
 
 | **`IPC_…4925…_roiqp_fieldhook.pak`** (`700e7fde…`, CRC `0xfc579394`) | **CURRENT ON THE CAMERA. Flashed 2026-11-28** (47 s upload, back up in 96 s). `build.txt` names it (`fieldroi_hook=S38(auto=0)`); the installed hook has the md5 of the source; processes up, recording disabled, clean `dmesg`; `fieldroi.log` reads `auto=0: the hook is off and roi.conf is not touched`. With `auto=1` and the manual trigger the whole chain ran on the camera (login from `S99_NetState`, two looks, bands installed in 180 s, applied by `S37_RoiQp`) — **on a scene that was not a field** (EXP-ENC-12): the hook's checks do not establish that. Left with `auto=0` and the bands off. 4924 plus `/etc/init.d/S38_FieldRoi` and `/etc/soccercam_fieldroi.conf.default` (`auto=0`): the hook that finds the field when recording starts (60 s settle wait, then two detections in a row within 96 rows, else stock; EXP-ENC-12). Checked by unpacking both: against 4924 the root filesystem differs in exactly three things, those two files and `/etc/soccercam_build` (`fieldroi_hook=S38(auto=0)`); `S37_RoiQp`, `kflow_videoenc.ko` and every other section are byte-identical. `test_setroi_patch.sh … multiwin` passes; `test_roiqp_daemon.sh` and `test_fieldroi_hook.sh` ran as build gates. The hook reads its login from the `S99_NetState` already in the root filesystem. commit `11f01c9`. |
 
+**Source after 4925, not yet in any pak (review fixes, 2026-11-28).** The next
+build from this script (4926) will differ from 4925 in more than a version
+number: `S37_RoiQp` (a last line without a newline now counts; leading zeros
+and repeated keys are rejected; every clear is checked against the kernel's
+echo and an unconfirmed clear is retried; the applied encode path is
+remembered), `S38_FieldRoi` (its own bands are turned off when it is switched
+off, rejected or at boot; only this boot's recording state counts; the trigger
+file is always used up; writes to `roi.conf` are checked; `wget` has
+timeouts), and the builder itself (gate 7c executes the patched handler from
+the finished pak under qemu; the CRC check is a gate; a stale output pak is
+removed first; `ROIQP_MULTIWIN` must be 0 or 1). Both daemon tests pass under
+dash, bash and the camera's busybox `ash` (42 and 41 checks). The revised
+builder was run end to end to a scratch pak, which was thrown away: every gate
+passed, and against 4925 the root filesystem differed in exactly `S37_RoiQp`,
+`S38_FieldRoi` and `/etc/soccercam_build`. Each new gate was also shown to
+refuse: one wrong instruction in the handler patch fails gate 7c and leaves no
+pak, not even the one that was there before. **No 4926 pak exists yet.**
+
 If WSL was not already running, start it first (`wsl true`): its boot-time
 `systemd-tmpfiles` wipes `/tmp` under the test and it stops at "LINK FAILED".
 
-Run before flashing either: `bash verify/test_setroi_patch.sh <pak> fix` (4922)
-or `… multiwin` (4923). The same script on 4921 with `stock` reproduces the
-original bug — the kernel's echo reads `QP = 0, QPMode = 0`.
+Run before flashing any of them: `bash verify/test_setroi_patch.sh <pak> fix`
+(4922) or `… multiwin` (4923, 4924, 4925). The same script on 4921 with `stock`
+reproduces the original bug — the kernel's echo reads `QP = 0, QPMode = 0`.
+Since 2026-11-28 the builder runs this test itself as gate 7c and writes no
+pak if it fails.
 
-Checked after the build by unpacking both root filesystems and diffing them:
+**4922 only**, checked after the build by unpacking both root filesystems and
+diffing them (the later builds' differences are in their rows above):
 exactly four differences from 4921 — `S37_RoiQp` added, the default config
 added, `/etc/soccercam_build` updated (`pak=`, `roiqp=` lines), and
 `kflow_videoenc.ko` differing in 18 bytes, all inside the format string, at an
@@ -63,8 +86,8 @@ unchanged size of 573152. `loader`, `fdt`, `atf`, `uboot`, `kernel`, `ai` and
 `app` are byte-identical to 4921. The home-recording gate passes.
 
 To confirm a flash took: `curl http://<cam>/downloadfile/soccercam/build.txt`
-must name the 4922 pak. Reflash 4921 to remove. Test order:
-`docs/FAR_FIELD_BITS.md`.
+must name the pak that was flashed (4925 now). Reflash 4921 to remove. What
+was tested, in order: `docs/FAR_FIELD_BITS.md`.
 
 ## "Stitchcal" firmware — comprehensive + the seam-calibration boot hook
 
@@ -85,7 +108,7 @@ computed — and `verify/check_recording_default.sh` must pass.
 
 | File | Notes |
 |---|---|
-| **`IPC_…4921…_stitchcal.pak`** (`7514d015…`, CRC `0x317cfb07`) | **CURRENT.** 4920 + **`S99_NetState` v3: periodic segment rollover.** The camera finalises an MP4 only when recording *stops* — it pre-allocates the `moov` at the front of the file and fills it on close — so an abrupt power cut loses the **entire session**, not a truncated tail. Observed 2026-08-22: a ~435 MB main stream was **absent from the card**, `df` confirming the space was never consumed; only the sub-stream survived. v3 therefore toggles recording off→`sync`→on every `ROLLOVER_SECS` **while away**, bounding the loss to one interval. Default **60 s**, retunable with a file drop at `/mnt/sda/netstate/rollover_secs` (0 disables, 15 s floor). Also **releases API sessions** (`Logout`) — see below. Builder gates the three invariants (logout present, `do_rollover` away-guarded, `sync` inside it). |
+| **`IPC_…4921…_stitchcal.pak`** (`7514d015…`, CRC `0x317cfb07`) | **The base of the ROI/QP builds above; on the camera until 2026-11-27, when 4922 replaced it.** 4920 + **`S99_NetState` v3: periodic segment rollover.** The camera finalises an MP4 only when recording *stops* — it pre-allocates the `moov` at the front of the file and fills it on close — so an abrupt power cut loses the **entire session**, not a truncated tail. Observed 2026-08-22: a ~435 MB main stream was **absent from the card**, `df` confirming the space was never consumed; only the sub-stream survived. v3 therefore toggles recording off→`sync`→on every `ROLLOVER_SECS` **while away**, bounding the loss to one interval. Default **60 s**, retunable with a file drop at `/mnt/sda/netstate/rollover_secs` (0 disables, 15 s floor). Also **releases API sessions** (`Logout`) — see below. Builder gates the three invariants (logout present, `do_rollover` away-guarded, `sync` inside it). |
 | `IPC_…4920…_stitchcal.pak` | superseded — 4919 + **idempotent hook.** Re-running S98 within one boot composed the correction onto its *own output* and silently doubled the shear (3 px → 6 px) while the log read healthy. The hook now records a signature of what it wrote and, on recognising it, composes from the saved baseline instead. Verified on camera: three consecutive runs all produce mesh crc `0bf0934f`. |
 | `IPC_…4919…_stitchcal.pak` | superseded — first build whose hook actually ran. 4918 + **wait for `/mnt/sda` before reading config** + `S36_RootShell` restored. **On-camera validated:** S98 applied a ±3 px calibration 38 s into boot, read-back ok, and the correction was visible in a snapshot. |
 | `IPC_…4918…_stitchcal.pak` | superseded, and instructive. Gates passed, flashed clean — and the hook **did nothing, silently**. `rcS` does `mount -a` then runs `S*`, but `/mnt/sda` is `/dev/hd/sda1`, mounted later by the app; S98 checked for `anchors.txt` first, found none, and could not even log it because `/` is read-only squashfs. It also dropped `S36_RootShell` (the comprehensive builder never installed one), taking tcp/2323 with it. |

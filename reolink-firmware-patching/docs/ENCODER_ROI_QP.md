@@ -40,6 +40,9 @@ short version, with the numbers in `training/docs/EXPERIMENTS.md` EXP-ENC-07/08:
 | Overlapping windows | **The lower index wins.** Index 0 = whole pitch -6 with index 1 = far band -12 behaves like pitch -6 alone; swapped, the far band gets -12. Put the most specific window on the lowest index |
 | Still open | What `qp_mode` 0 and 2 mean; whether a window survives an encode-path rebuild |
 
+*The two paragraphs below were written before the camera sessions. The table
+above is what the camera showed and supersedes them.*
+
 **Update 2026-11-27.** Still nothing run on the camera, but two things changed.
 The builder now layers on the current build (`4921`) and bakes a *disabled*
 default, so the pak is a no-op until a `roi.conf` is on the card: the daemon
@@ -381,7 +384,9 @@ ten. The kernel packs into 16 bytes what HDAL exposes as 28.
 | `qp_mode` | +0x0d | u8 | 0..3 |
 | pad | +0x0e | u16 | |
 
-**Coordinate units: UNVERIFIED.** Nothing in `kflow_videoenc.ko` scales the
+**Coordinate units: pixels of the main stream, measured on the camera
+(EXP-ENC-08).** What follows is the static analysis, which could not tell.
+Nothing in `kflow_videoenc.ko` scales the
 rectangle, and the code that programs the hardware
 (`h26XEnc_setRoiCfg`, `h26XEnc_setUsrQPMap`, `h26xEnc_setSmartRoiCfg`) is an
 **undefined external symbol** in `kdrv_h26x.ko` — it lives in a codec blob we do
@@ -507,7 +512,7 @@ So a call now changes one window and leaves the other nine as they were, and
 `NMR_VdoEnc_SetROI` is handed the live struct (its `memcpy` onto itself is a
 no-op) so the codec still gets its "ROI changed" call. Twenty instructions, same
 function size. The room comes from the handler's own "invalid path" debug print,
-which is dropped; the stack-protector call moves three words up.
+which is dropped; the stack-protector call moves up from 0x11C48 to 0x11BFC.
 
 **This is a different class of change from the format string.** It is code, and
 it needs relocation entries edited: two retargeted to `gNMRVdoEncObj`
@@ -536,8 +541,9 @@ the camera. **Answered 2026-11-28 on build 4923: the lower index wins**
 2026-11-28) it drives up to ten from `winN=` lines in `roi.conf`, refuses more
 than window 0 on a build whose manifest does not say `multiwin`, and treats a
 kernel echo that does not match what it sent as a failure. Its disable clears
-all ten, which is right on either module. Fitting several windows to the field polygon is the
-next step, after one window is proven.
+all ten, which is right on either module. Several windows are now fitted to the
+field: `fieldroi --bands` writes three full-width bands graded by depth
+(EXP-ENC-10). A staircase around the polygon's sloping sides has not been tried.
 
 ### Why this route and not the others
 
@@ -691,7 +697,12 @@ dmesg | grep 'Set ROI Index' | tail -1
 cat /proc/hdal/venc/info | sed -n '/ROI ---/,/ROW RC/p'
 ```
 
-**Expected, two independent readbacks:**
+**On the camera (EXP-ENC-08): readback (2) below does not exist.** The ROI
+table in `/proc/hdal/venc/info` stays empty for windows set through the debug
+command, patched or not. The `dmesg` echo (1) and the picture are the only
+evidence. An empty table after a flash is normal, not a failure.
+
+**Expected when this was written, two independent readbacks:**
 
 1. dmesg echoes `QP = -6, QPMode = 1` with the rect unchanged. This is the
    decisive check that the 26-byte patch works — on an unpatched module it

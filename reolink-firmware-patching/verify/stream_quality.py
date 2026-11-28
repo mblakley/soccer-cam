@@ -45,6 +45,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
+from urllib.parse import quote
 
 import av
 import numpy as np
@@ -254,9 +255,27 @@ def measure(
 
 _HEAD = "blk8   blk16  blk32  blk64  detail"
 
+# A structureless picture scores 1.00 +/- 0.02 on every grid (selftest), so a
+# blockiness excess below this is noise and is not a base to take a ratio on.
+MIN_EXCESS = 0.02
+
 
 def _fmt(v: np.ndarray) -> str:
-    return "  ".join(f"{x:5.3f}" for x in v[:-1]) + f"  {v[-1]:6.3f}"
+    cells = ["  n/a" if np.isnan(x) else f"{x:5.3f}" for x in v[:-1]]
+    return "  ".join(cells) + f"  {v[-1]:6.3f}"
+
+
+def excess_ratio(before: np.ndarray, after: np.ndarray) -> np.ndarray:
+    """after/before for one row of measure(): blockiness columns, then detail.
+
+    Blockiness is an excess over 1.0, so the excesses are compared. Where the
+    "before" excess is within noise of zero the ratio is NaN (printed n/a): a
+    quotient there is a huge number of either sign that says nothing.
+    """
+    a, b = before[:-1] - 1, after[:-1] - 1
+    blocks = np.full(a.shape, np.nan)
+    np.divide(b, a, out=blocks, where=a >= MIN_EXCESS)
+    return np.append(blocks, after[-1] / before[-1])
 
 
 def print_measure(
@@ -298,14 +317,42 @@ def load_env(path: str) -> dict[str, str]:
     return env
 
 
-def capture(source: str, out: str, seconds: float, options: dict[str, str]) -> int:
+def capture(
+    source: str, out: str, seconds: float, options: dict[str, str], shown: str
+) -> int:
     """Copy the video stream of `source` into `out` for `seconds`. No re-encode.
+
+    `source` may carry the camera's login; `shown` is the same address without
+    it, and is the only form that reaches a message. FFmpeg's own error text
+    names the URL it was given, so it is never passed on.
 
     The camera will not record on the home network (S99_NetState sees to that,
     and it should), so at home the main stream is taken live instead. It is the
     same encoder output the recorder writes: there is one 7680x2160 encode path.
     Packets are copied untouched, so sizes and keyframe flags are the encoder's.
     """
+    try:
+        return _capture(source, out, seconds, options, shown)
+    except av.error.FFmpegError as exc:
+        _discard(out)
+        reason = exc.strerror or type(exc).__name__
+        raise SystemExit(f"{shown}: {reason} (capturing to {out})") from None
+    except SystemExit:
+        _discard(out)
+        raise
+
+
+def _discard(path: str) -> None:
+    """Remove a capture that was abandoned part-way, so it is not measured."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _capture(
+    source: str, out: str, seconds: float, options: dict[str, str], shown: str
+) -> int:
     written = 0
     with av.open(source, options=options, timeout=20) as src:
         in_stream = src.streams.video[0]
@@ -329,10 +376,10 @@ def capture(source: str, out: str, seconds: float, options: dict[str, str]) -> i
                     # The camera restarts its timestamps when the encode path is
                     # rebuilt (any SetEnc), and the muxer refuses a clock that
                     # runs backwards. A clip spanning that is two streams, not
-                    # one: start again from the next keyframe rather than
-                    # stitch them into a measurement that means nothing.
+                    # one: give up and discard it rather than stitch them into
+                    # a measurement that means nothing.
                     raise SystemExit(
-                        f"{source}: timestamps went backwards after {written} packets "
+                        f"{shown}: timestamps went backwards after {written} packets "
                         "(encoder reconfigured mid-capture?); capture again"
                     )
                 pkt.pts -= base
@@ -342,7 +389,7 @@ def capture(source: str, out: str, seconds: float, options: dict[str, str]) -> i
                 dst.mux(pkt)
                 written += 1
             if t0 is None:
-                raise SystemExit(f"{source}: no keyframe arrived; nothing captured")
+                raise SystemExit(f"{shown}: no keyframe arrived; nothing captured")
     return written
 
 
@@ -387,6 +434,18 @@ def _selftest() -> int:
         "flattening blocks removes detail",
         detail(blocky) < 0.2 * detail(noise),
         f"{detail(blocky):.2f} vs {detail(noise):.2f}",
+    )
+    r = excess_ratio(
+        np.array([1.50, 0.995, 1.01, 2.0, 4.0]), np.array([1.25, 0.99, 1.30, 1.0, 2.0])
+    )
+    expect(
+        "compare: excess ratio where there was an excess, n/a where there was none",
+        bool(
+            np.allclose(r[[0, 3, 4]], [0.5, 0.0, 0.5])
+            and np.isnan(r[1])
+            and np.isnan(r[2])
+        ),
+        _fmt(r),
     )
     print("selftest:", "FAILED" if fails else "passed")
     return 1 if fails else 0
@@ -451,10 +510,12 @@ def main() -> int:
         else:
             env = load_env(args.env)
             path = f"{env['CAMERA_IP']}:554/h264Preview_01_main"
-            source = f"rtsp://{env['CAMERA_USER']}:{env['CAMERA_PASS']}@{path}"
+            user = quote(env["CAMERA_USER"], safe="")
+            password = quote(env["CAMERA_PASS"], safe="")
+            source = f"rtsp://{user}:{password}@{path}"
             shown = f"rtsp://{path}"
             options = {"rtsp_transport": "tcp"}
-        n = capture(source, args.out, args.seconds, options)
+        n = capture(source, args.out, args.seconds, options, shown)
         print(f"captured {n} packets from {shown} -> {args.out}")
         print_stats(args.out, packet_stats(args.out))
         return 0
@@ -474,7 +535,8 @@ def main() -> int:
     used, ma = measure(args.before, regions, args.frames, args.start)
     _, mb = measure(args.after, used, args.frames, args.start)
     print(
-        "\nafter / before  (blockiness: below 1 is better; detail: above 1 is better)"
+        "\nafter / before  (blockiness: below 1 is better; detail: above 1 is better;"
+        "\n n/a: the region was not blocky before, so there is no excess to compare)"
     )
     for name, *_ in used:
         print(f"  region {name}")
@@ -484,12 +546,7 @@ def main() -> int:
             ("keyframes", "key"),
             ("last frame of cycle", "tail"),
         ):
-            # Blockiness is an excess over 1.0, so compare the excess.
-            a, b = ma[name][key], mb[name][key]
-            ratio = np.append(
-                (b[:-1] - 1) / np.maximum(a[:-1] - 1, 1e-6), b[-1] / a[-1]
-            )
-            print(f"    {label:22s}{_fmt(ratio)}")
+            print(f"    {label:22s}{_fmt(excess_ratio(ma[name][key], mb[name][key]))}")
     return 0
 
 
