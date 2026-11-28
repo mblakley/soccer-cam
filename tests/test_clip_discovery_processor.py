@@ -1,0 +1,626 @@
+"""ClipDiscoveryProcessor: which recordings have their tagged moments cut, from
+which file, and that a tag becomes a clip exactly once.
+
+The moment API is a small in-memory fake that behaves like the real one where
+it matters here: a tag is "pending" until its video offset has been written.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from video_grouper.models import MatchInfo
+from video_grouper.task_processors.clip_discovery_processor import (
+    ClipDiscoveryProcessor,
+)
+from video_grouper.utils.paths import get_trimmed_video_path
+
+GROUP = "2026.07.01-10.00.00"
+SESSION = "gs-1"
+# The recording runs 10:00-11:30 camera time (America/New_York, UTC-4 in July)
+# and the trim starts 5 minutes in. A tag at 10:10 is 600 s into combined.mp4
+# and 300 s into the trimmed video.
+TAG_AT_10_10 = "2026-07-01T14:10:00+00:00"
+TAG_BEFORE_KICKOFF = "2026-07-01T14:02:00+00:00"  # 10:02, trimmed off
+TAG_NEXT_DAY = "2026-07-02T14:10:00+00:00"  # not in this recording
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():  # noqa: PT004
+    """These tests stage real files; conftest's version fakes os.path.exists."""
+    yield None
+
+
+class FakeMomentApi:
+    """Sessions by directory name, tags, and the clips created for them."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, dict] = {GROUP: {"id": SESSION}}
+        self.tags: dict[str, dict] = {}
+        self.clips: list[dict] = []
+        self.calls: list[str] = []
+        self.fail_offset_writes = 0  # this many update_tag_offset calls fail
+        self.offset_writes_stick = True  # False: tags stay listed as pending
+        self.fail_clip_creates = False
+
+    def add_tag(self, tag_id: str, tagged_at: str = TAG_AT_10_10) -> None:
+        self.tags[tag_id] = {
+            "id": tag_id,
+            "tagged_at": tagged_at,
+            "game_session_id": SESSION,
+            "video_offset_seconds": None,
+        }
+
+    async def get_game_session_by_dir(self, recording_group_dir: str):
+        self.calls.append(f"session:{recording_group_dir}")
+        return self.sessions.get(recording_group_dir)
+
+    async def get_pending_tags(self, game_session_id: str):
+        self.calls.append(f"pending:{game_session_id}")
+        return [
+            dict(t)
+            for t in self.tags.values()
+            if t["game_session_id"] == game_session_id
+            and t["video_offset_seconds"] is None
+        ]
+
+    async def update_tag_offset(self, tag_id, video_offset, trimmed_offset=None):
+        self.calls.append(f"offset:{tag_id}")
+        if self.fail_offset_writes > 0:
+            self.fail_offset_writes -= 1
+            return None  # what the client returns on an HTTP error
+        if self.offset_writes_stick:
+            self.tags[tag_id]["video_offset_seconds"] = video_offset
+            self.tags[tag_id]["trimmed_offset_seconds"] = trimmed_offset
+        return dict(self.tags[tag_id])
+
+    async def create_clip(self, **fields):
+        self.calls.append(f"clip:{fields['moment_tag_id']}")
+        if self.fail_clip_creates:
+            return None
+        clip = {"id": f"clip-{len(self.clips) + 1}", **fields}
+        self.clips.append(clip)
+        return clip
+
+    async def get_pending_highlights(self):
+        return []
+
+
+class FakeClipProcessor:
+    def __init__(self) -> None:
+        self.tasks: list = []
+
+    async def add_work(self, task) -> None:
+        self.tasks.append(task)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _stage_group(
+    storage: Path,
+    status: str | None,
+    *,
+    name: str = GROUP,
+    raw: bool = True,
+    broadcast: bool = False,
+) -> tuple[Path, Path]:
+    """A group dir as the pipeline leaves it: state.json with ``status`` and
+    one 90-minute recording, match info with a 5-minute trim start, the
+    untrimmed ``combined.mp4`` (never a clip source), the trimmed
+    ``<slug>-raw.mp4`` at the exact path the match info names and, with
+    ``broadcast``, ``<slug>.mp4`` beside it. Returns ``(raw, broadcast)``."""
+    group = storage / name
+    group.mkdir(parents=True, exist_ok=True)
+    recording = str(group / "10.00.00-11.30.00.mp4")
+    state: dict = {
+        "files": {
+            recording: {
+                "file_path": recording,
+                "start_time": "2026-07-01T10:00:00",
+                "end_time": "2026-07-01T11:30:00",
+                "status": "trimmed",
+            }
+        }
+    }
+    if status is not None:
+        state["status"] = status
+    (group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Flash\nopponent_team_name = IYSA\n"
+        "location = home\nstart_time_offset = 00:05:00\n",
+        encoding="utf-8",
+    )
+    (group / "combined.mp4").write_bytes(b"\x00" * 16)
+    info = MatchInfo.from_file(str(group / "match_info.ini"))
+    raw_path = Path(
+        get_trimmed_video_path(str(group), info, str(storage), create_dir=False)
+    )
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    if raw:
+        raw_path.write_bytes(b"\x00" * 16)
+    broadcast_path = raw_path.with_name(raw_path.name[: -len("-raw.mp4")] + ".mp4")
+    if broadcast:
+        broadcast_path.write_bytes(b"\x00" * 16)  # written after the raw: current
+    return raw_path, broadcast_path
+
+
+def _set_status(storage: Path, status: str, name: str = GROUP) -> None:
+    """Change the group's status the way the pipeline does: rewrite state.json
+    (its mtime moves, which is what makes the processor look again)."""
+    state_file = storage / name / "state.json"
+    before = os.stat(state_file).st_mtime
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    state["status"] = status
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    os.utime(state_file, (before + 5, before + 5))
+
+
+def _processor(
+    storage: Path,
+    api: FakeMomentApi,
+    *,
+    render_expected: bool = False,
+    after_upload: str = "keep",
+):
+    config = MagicMock()
+    config.app.timezone = "America/New_York"
+    config.archive.after_upload = after_upload
+    config.post_trim_processing_active.return_value = render_expected
+    clips = FakeClipProcessor()
+    processor = ClipDiscoveryProcessor(
+        storage_path=str(storage),
+        config=config,
+        api_client=api,
+        clip_processor=clips,
+    )
+    clock = FakeClock()
+    processor._clock = clock
+    return processor, clips, clock
+
+
+def _api_with_tag() -> FakeMomentApi:
+    api = FakeMomentApi()
+    api.add_tag("tag-00000001")
+    return api
+
+
+# ---------------------------------------------------------------------------
+# Status by status: is the recording ready, and which file is the source
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status",
+    [
+        None,
+        "pending",
+        "downloaded",
+        "combined",
+        "combine_failed",
+        "trim_failed",
+        "not_a_game",
+        "skipped",
+        "uploaded",  # the old code waited for this; nothing ever sets it
+    ],
+)
+async def test_a_recording_with_no_settled_trimmed_video_is_left_alone(
+    tmp_path, status
+):
+    # Even with a trimmed file on disk (left from before a re-trim): the
+    # status says the timeline is not settled, so nothing is asked or cut.
+    _stage_group(tmp_path, status)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert api.calls == []
+    assert clips.tasks == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status",
+    [
+        "trimmed",  # no post-trim processing: the trimmed video is final
+        "pipeline_queued_reprocess",
+        "ball_tracking_complete",  # default install, waiting to upload
+        "pipeline_complete",  # a pipeline that rendered no broadcast
+        "pipeline_failed",
+        "pipeline_cancelled",
+        "complete",  # default install, uploaded: its final status
+        "archived",  # left by an earlier [ARCHIVE] setting; nothing archives now
+    ],
+)
+async def test_without_a_broadcast_the_trimmed_full_field_video_is_cut(
+    tmp_path, status
+):
+    raw, _ = _stage_group(tmp_path, status)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, render_expected=False)
+
+    await processor.discover_work()
+
+    assert [t.trimmed_video_path for t in clips.tasks] == [str(raw)]
+    task = clips.tasks[0]
+    # 10:10 is 300 s into the trimmed video; 15 s either side.
+    assert (task.clip_start, task.clip_end) == (285.0, 315.0)
+    assert task.tag_id == "tag-00000001"
+    assert task.clip_id == api.clips[0]["id"]
+    assert task.clip_output_path == os.path.join(
+        str(tmp_path / GROUP), "clips", "clip_tag-0000_285s.mp4"
+    )
+    assert api.tags["tag-00000001"]["video_offset_seconds"] == 600.0
+    assert api.tags["tag-00000001"]["trimmed_offset_seconds"] == 300.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status", ["ball_tracking_complete", "pipeline_complete", "complete", "archived"]
+)
+async def test_a_finished_broadcast_is_the_source(tmp_path, status):
+    _, broadcast = _stage_group(tmp_path, status, broadcast=True)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, render_expected=True)
+
+    await processor.discover_work()
+
+    assert [t.trimmed_video_path for t in clips.tasks] == [str(broadcast)]
+    assert (clips.tasks[0].clip_start, clips.tasks[0].clip_end) == (285.0, 315.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pipeline_failed", "pipeline_cancelled"])
+async def test_a_broadcast_left_by_a_failed_render_is_not_used(tmp_path, status):
+    # The render writes <slug>.mp4 in place; after a failure or a cancel the
+    # file on disk may be partial. The trimmed full-field video is cut.
+    raw, _ = _stage_group(tmp_path, status, broadcast=True)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, render_expected=True)
+
+    await processor.discover_work()
+
+    assert [t.trimmed_video_path for t in clips.tasks] == [str(raw)]
+
+
+@pytest.mark.asyncio
+async def test_a_broadcast_older_than_the_trim_is_not_used(tmp_path):
+    raw, broadcast = _stage_group(tmp_path, "complete", broadcast=True)
+    st = os.stat(raw)
+    os.utime(broadcast, (st.st_atime, st.st_mtime - 60))
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert [t.trimmed_video_path for t in clips.tasks] == [str(raw)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["trimmed", "pipeline_queued_reprocess"])
+async def test_tags_wait_for_a_render_that_is_still_to_come(tmp_path, status):
+    """With a broadcast render on this install, a trimmed game's tags are not
+    cut from the full-field file (they would never be revisited): they wait,
+    and are cut from the broadcast when the render finishes."""
+    _, broadcast = _stage_group(tmp_path, status)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, render_expected=True)
+
+    await processor.discover_work()
+    await processor.discover_work()
+
+    assert api.calls == []  # nothing asked, so the tag is still pending
+    assert clips.tasks == []
+
+    broadcast.write_bytes(b"\x00" * 16)  # the render lands ...
+    _set_status(tmp_path, "pipeline_complete")  # ... and the status says so
+    await processor.discover_work()
+
+    assert [t.trimmed_video_path for t in clips.tasks] == [str(broadcast)]
+
+
+@pytest.mark.asyncio
+async def test_a_render_still_writing_its_file_is_not_cut_from(tmp_path):
+    # Mid-render: <slug>.mp4 exists and grows, the status is still trimmed.
+    _stage_group(tmp_path, "trimmed", broadcast=True)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, render_expected=True)
+
+    await processor.discover_work()
+
+    assert clips.tasks == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_upload", ["keep", "copy", "move", "discard"])
+async def test_an_archived_game_whose_files_are_gone_is_left_alone(
+    tmp_path, after_upload
+):
+    # Files moved off this drive (a reclaim, now or under an earlier setting).
+    _stage_group(tmp_path, "archived", raw=False)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, after_upload=after_upload)
+
+    await processor.discover_work()
+
+    assert api.calls == []
+    assert clips.tasks == []
+    # The lookup is read only: nothing recreated in the archived group.
+    assert not any(p.name.endswith("-raw.mp4") for p in (tmp_path / GROUP).rglob("*"))
+
+
+@pytest.mark.asyncio
+async def test_copy_archive_cuts_once_the_copy_is_done(tmp_path):
+    """[ARCHIVE] after_upload = copy: the archive copies the game folder file
+    by file after the upload. A clip written into ``clips/`` during that copy
+    could be copied half-written, so a ``complete`` game waits; once it is
+    ``archived`` the local files stay and its tags are cut."""
+    raw, _ = _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, after_upload="copy")
+
+    await processor.discover_work()
+    assert api.calls == []
+    assert clips.tasks == []
+
+    _set_status(tmp_path, "archived")
+    await processor.discover_work()
+
+    assert [t.trimmed_video_path for t in clips.tasks] == [str(raw)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_upload", ["move", "discard"])
+@pytest.mark.parametrize("status", ["complete", "archived"])
+async def test_a_game_leaving_this_drive_is_never_cut(tmp_path, after_upload, status):
+    """[ARCHIVE] after_upload = move / discard: a ``complete`` game is about to
+    have its files removed and an ``archived`` one with files still present is
+    part way through removal. The removal deletes exactly the files it listed,
+    so a clip written now would be left in the folder or cut from a file being
+    deleted. Nothing is asked and nothing is written."""
+    _stage_group(tmp_path, status)
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, after_upload=after_upload)
+    before = sorted(p.name for p in (tmp_path / GROUP).rglob("*"))
+
+    await processor.discover_work()
+
+    assert api.calls == []
+    assert clips.tasks == []
+    assert sorted(p.name for p in (tmp_path / GROUP).rglob("*")) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_upload", ["copy", "move", "discard"])
+async def test_the_archive_setting_does_not_hold_a_game_before_upload(
+    tmp_path, after_upload
+):
+    # Archiving starts only after the upload, so a game still waiting to
+    # upload is cut whatever the setting.
+    raw, _ = _stage_group(tmp_path, "ball_tracking_complete")
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api, after_upload=after_upload)
+
+    await processor.discover_work()
+
+    assert [t.trimmed_video_path for t in clips.tasks] == [str(raw)]
+
+
+@pytest.mark.asyncio
+async def test_combined_mp4_is_never_the_source(tmp_path):
+    _stage_group(tmp_path, "complete", raw=False)  # only combined.mp4 is left
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert (tmp_path / GROUP / "combined.mp4").is_file()
+    assert clips.tasks == []
+    assert api.tags["tag-00000001"]["video_offset_seconds"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_recording_with_no_game_session_is_skipped(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.sessions.clear()
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert api.calls == [f"session:{GROUP}"]
+    assert clips.tasks == []
+
+
+@pytest.mark.asyncio
+async def test_directories_that_are_not_recordings_are_ignored(tmp_path):
+    (tmp_path / "highlights").mkdir()
+    (tmp_path / "loose-file.txt").write_text("x", encoding="utf-8")
+    api = _api_with_tag()
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert api.calls == []
+    assert list((tmp_path / "highlights").iterdir()) == []  # no lock file left
+
+
+# ---------------------------------------------------------------------------
+# A tag that arrives after the game is finished
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_tag_that_arrives_after_the_game_is_complete_becomes_a_clip(tmp_path):
+    _, broadcast = _stage_group(tmp_path, "complete", broadcast=True)
+    api = FakeMomentApi()
+    processor, clips, clock = _processor(tmp_path, api)
+
+    await processor.discover_work()  # the game is finished; no tags yet
+    assert clips.tasks == []
+
+    api.add_tag("tag-late0001")
+    clock.now += processor.settled_recheck_seconds
+    await processor.discover_work()
+
+    assert [t.tag_id for t in clips.tasks] == ["tag-late0001"]
+    assert clips.tasks[0].trimmed_video_path == str(broadcast)
+
+
+@pytest.mark.asyncio
+async def test_a_finished_game_is_not_asked_about_on_every_poll(tmp_path):
+    """Every finished game stays on disk by default; asking about each one on
+    each poll would be two requests per game per minute, for good."""
+    _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    processor, _, clock = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    first = list(api.calls)
+    assert first == [f"session:{GROUP}", f"pending:{SESSION}"]
+
+    clock.now += processor.settled_recheck_seconds - 1
+    await processor.discover_work()
+    assert api.calls == first
+
+    clock.now += 1
+    await processor.discover_work()
+    assert api.calls == first * 2
+
+
+@pytest.mark.asyncio
+async def test_a_change_to_the_recording_is_checked_at_once(tmp_path):
+    _stage_group(tmp_path, "ball_tracking_complete")
+    api = FakeMomentApi()
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    api.add_tag("tag-00000001")
+    _set_status(tmp_path, "complete")  # the upload finished
+    await processor.discover_work()  # same clock: no recheck interval passed
+
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+# ---------------------------------------------------------------------------
+# A tag becomes a clip exactly once
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_no_duplicate_clip_on_the_next_poll(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    processor, clips, clock = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    for _ in range(3):
+        clock.now += processor.settled_recheck_seconds
+        await processor.discover_work()
+
+    assert [c["moment_tag_id"] for c in api.clips] == ["tag-00000001"]
+    assert len(clips.tasks) == 1
+    assert api.calls.count("offset:tag-00000001") == 1
+
+
+@pytest.mark.asyncio
+async def test_no_duplicate_when_the_tag_is_handed_back_as_pending(tmp_path):
+    # The offset write was accepted but the pending list still has the tag.
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.offset_writes_stick = False
+    processor, clips, clock = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    clock.now += processor.settled_recheck_seconds
+    await processor.discover_work()
+
+    assert len(api.clips) == 1
+    assert len(clips.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_clip_until_the_offset_is_saved_then_exactly_one(tmp_path):
+    """The saved offset is what takes a tag off the pending list. A clip
+    created without it would be created again on the next poll."""
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.fail_offset_writes = 1
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    assert api.clips == []
+    assert clips.tasks == []
+
+    await processor.discover_work()  # the very next poll, no interval to wait
+    await processor.discover_work()
+
+    assert len(api.clips) == 1
+    assert len(clips.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_tag_whose_clip_record_fails_is_not_cut_or_repeated(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.fail_clip_creates = True
+    processor, clips, clock = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    clock.now += processor.settled_recheck_seconds
+    await processor.discover_work()
+
+    assert clips.tasks == []
+    assert api.calls.count("clip:tag-00000001") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tagged_at", [TAG_BEFORE_KICKOFF, TAG_NEXT_DAY])
+async def test_a_tag_outside_the_trimmed_video_is_judged_once(tmp_path, tagged_at):
+    _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    api.add_tag("tag-outside1", tagged_at)
+    api.add_tag("tag-00000001")
+    processor, clips, clock = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    clock.now += processor.settled_recheck_seconds
+    await processor.discover_work()
+
+    # The tag that fits is cut; the other never gets an offset or a clip.
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+    assert api.tags["tag-outside1"]["video_offset_seconds"] is None
+    assert "offset:tag-outside1" not in api.calls
+
+
+@pytest.mark.asyncio
+async def test_one_broken_recording_does_not_stop_the_others(tmp_path):
+    _stage_group(tmp_path, "complete", name="2026.06.01-10.00.00")
+    raw, _ = _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    api.sessions["2026.06.01-10.00.00"] = {"id": "gs-broken"}
+    api.tags["tag-broken01"] = {
+        "id": "tag-broken01",
+        "tagged_at": "not a timestamp",
+        "game_session_id": "gs-broken",
+        "video_offset_seconds": None,
+    }
+    api.add_tag("tag-00000001")
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+    assert clips.tasks[0].trimmed_video_path == str(raw)
