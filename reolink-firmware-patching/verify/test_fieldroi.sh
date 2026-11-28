@@ -13,18 +13,19 @@
 #                                     scale, so rows may move; 64 rows allowed)
 #   3. aarch64 build, JPEG input   == host build, JPEG input (same arithmetic,
 #                                     so the same numbers)
-#   4. refusals: truncated weights, grey / black / noise frames, a truncated
-#      JPEG, a JPEG with damaged picture data, and the reference frame in black
-#      and white -- each must exit non-zero AND print no config. Option values
-#      that are not numbers, or that would switch a check off, are errors. A
-#      config that cannot be written is exit 4, not 0. With a fifth argument, a
-#      frame of a pitch that is not green (the blue indoor dome) must be
-#      ACCEPTED: the field's colour is read from the middle of the field, not
-#      assumed.
+#   4. refusals: truncated weights, grey / black / noise frames, flat green,
+#      blue and navy frames, a truncated JPEG, and a JPEG with damaged picture
+#      data -- each must exit non-zero AND print no config. Option values that
+#      are not numbers, or that would switch a check off, are errors. A config
+#      that cannot be written is exit 4, not 0.
+#      Acceptances: the reference frame in black and white (a pitch is a pitch
+#      without its colour; the outline follows the picture all the same), and,
+#      with a fifth argument, a frame of a pitch that is not green (the blue
+#      indoor dome).
 #
 # What this does NOT show: that the tool refuses everything that is not a
-# pitch. It does not. A flat green frame is accepted, and step 4 pins that as a
-# known gap so that whoever closes it has to come here and say so.
+# pitch. The frames here are the ones EXP-ENC-13 measured; a real scene that is
+# neither blank nor a pitch has to be tried on the tool, not assumed.
 #
 # Step 3 is the camera's real case: its build, its input format. It runs under
 # qemu-aarch64-static, which proves the numbers and says nothing about how long
@@ -138,6 +139,8 @@ for i in range(0, len(px), 3):
     mono += bytes((y, y, y))
 open("mono.ppm", "wb").write(b"P6\n%d %d\n255\n" % (w, h) + bytes(mono))
 open("lawn.ppm", "wb").write(hdr + bytes((60, 140, 60)) * (768 * 384))
+open("sky.ppm", "wb").write(hdr + bytes((110, 160, 230)) * (768 * 384))
+open("navy.ppm", "wb").write(hdr + bytes((62, 68, 90)) * (768 * 384))
 # The reference JPEG with 512 bytes of its picture data replaced, all of it
 # still there: what a bad sector does. No 0xFF among the new bytes, so no
 # marker appears and the file is not "short" -- the blocks just decode wrong.
@@ -155,7 +158,16 @@ head -c $(( $(stat -c %s w.frw) / 2 )) w.frw > half.frw
 head -c $(( $(stat -c %s frame.jpg) / 2 )) frame.jpg > half.jpg
 refuses "truncated weights" half.frw frame.ppm
 refuses "uniform grey frame" w.frw grey.ppm
+grep -q "does not follow the picture" err.txt \
+    || { echo "    FAIL: the grey frame was refused for some other reason"; exit 1; }
 refuses "black frame" w.frw black.ppm
+# The frames the tool used to accept: one colour, nothing in them. The network
+# returns its usual outline for each; only the follow check stands in the way.
+for FLAT in lawn sky navy; do
+    refuses "flat $FLAT-coloured frame" w.frw $FLAT.ppm
+    grep -q "does not follow the picture" err.txt \
+        || { echo "    FAIL: the flat $FLAT frame was refused for some other reason"; exit 1; }
+done
 refuses "noise frame" w.frw noise.ppm
 refuses "truncated JPEG" w.frw half.jpg
 grep -q "truncated" err.txt || { echo "    FAIL: the truncated JPEG was refused for some other reason"; exit 1; }
@@ -164,9 +176,15 @@ for SEED in 0 1 2 3 4 5; do
     grep -qE "corrupt JPEG|truncated" err.txt \
         || { echo "    FAIL: the damaged JPEG got past the reader and was refused later, by luck"; exit 1; }
 done
-refuses "the reference frame in black and white" w.frw mono.ppm
-grep -q "not a colour" err.txt \
-    || { echo "    FAIL: the black-and-white frame was refused for some other reason"; exit 1; }
+# A pitch with its colour taken out is still a pitch, and the bands belong in
+# the same place. (Until EXP-ENC-13 this was refused as "not a colour", and so
+# were real pitches: bleached turf, grass under a low sun.)
+./fieldroi_host w.frw mono.ppm > mono.conf 2> mono.txt \
+    || { echo "    FAIL: refused the reference frame in black and white:"; tail -2 mono.txt; exit 1; }
+MT=$(sed -n 's/^y=//p' mono.conf)
+[ $(( MT > PT ? MT - PT : PT - MT )) -le 64 ] \
+    || { echo "    FAIL: black and white moved the window's top from $PT to $MT"; exit 1; }
+echo "    ok: the reference frame in black and white is accepted, window top $MT (colour: $PT)"
 # The colour check has no off switch. The old one must be gone, not ignored:
 # asked for on a frame that IS accepted, it must be an error.
 if ./fieldroi_host w.frw frame.ppm --min-green 0 > out.conf 2> err.txt || [ -s out.conf ]; then
@@ -192,16 +210,11 @@ RC=$?
 set -e
 [ "$RC" = 4 ] || { echo "    FAIL: writing the config to a full disk exited $RC, not 4"; exit 1; }
 echo "    ok: a config that cannot be written is exit 4"
-# KNOWN GAP, pinned. A flat green frame is not a pitch and is accepted: the
-# network always answers and the colour check agrees with itself. When this
-# starts failing because someone closed the gap, turn it into a refuses line.
-if ./fieldroi_host w.frw lawn.ppm > out.conf 2> err.txt; then
-    echo "    KNOWN GAP: a flat green frame is accepted ($(grep -E '^field rows' err.txt | cut -c1-60))"
-else
-    echo "    FAIL: a flat green frame is now refused ($(tail -1 err.txt | cut -c1-80))."
-    echo "          Good -- make this a 'refuses' check and update fieldroi/README.md."
-    exit 1
-fi
+# The reference frame itself must follow comfortably, not scrape past.
+FOLLOW=$(sed -n 's/.*the far line followed \([-0-9.]*\) of the way.*/\1/p' host_jpg.txt)
+python3 -c "import sys; sys.exit(0 if float('$FOLLOW') >= 0.7 else 1)" \
+    || { echo "    FAIL: the reference frame's far line followed only '$FOLLOW' of the shift"; exit 1; }
+echo "    ok: on the reference frame the far line follows $FOLLOW of the shift"
 if [ -n "$BLUE" ]; then
     cp "$BLUE" blue.jpg
     ./fieldroi_host w.frw blue.jpg --bands -10,-6,-3 > blue.conf 2> blue.txt \
@@ -263,4 +276,3 @@ echo "    ok: malformed --bands values are refused with no config"
 
 echo
 echo "PASS: fieldroi matches the model, reads the camera's format, and refuses the frames above."
-echo "      (It does not refuse everything that is not a pitch: see KNOWN GAP in step 4.)"

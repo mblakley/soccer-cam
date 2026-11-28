@@ -49,18 +49,27 @@
  *                    be above 0 and at most 1, so it cannot be used to count
  *                    every keypoint and switch that check off)
  *
- * There is no switch that turns the field-colour check off. If the frame is
- * not a field, the answer is no config.
+ *   --keypoints      print keypoints only, no roi.conf
+ *
+ * There is no switch that turns a check off. If the frame is not a field, the
+ * answer is no config.
  *
  * Exit status: 0 a config was written, in full; 1 bad input or usage; 2 no
  * arguments; 3 REFUSED, the frame does not look like a field; 4 the config
  * could not be written (a full card). Only after 0 is stdout to be used.
  *
- * KNOWN GAP: the checks do not establish that the frame shows a pitch. A still
- * picture of one colour that is not grey (a lawn at the camera's feet, sky, a
- * painted wall, a dark blue screen) gets ten keypoints from the network and
- * agrees with its own middle, and a config comes out. See fieldroi/README.md.
- *   --keypoints      print keypoints only, no roi.conf
+ * What makes it say yes (all of them, in this order; see main):
+ *   1. at least three far and three near keypoints, and a field over a quarter
+ *      of the frame tall;
+ *   2. the claimed field is mostly one surface: 60 % of its rows are the
+ *      colour of its own middle, whatever that colour is;
+ *   3. the outline follows the picture: run again with the frame moved down,
+ *      the far line moves with it. This is the check that tells a pitch from
+ *      a blank frame, sky, a wall or a room, for which the network returns
+ *      the same tidy outline wherever the picture is put (EXP-ENC-13).
+ * What it still cannot tell: a pitch from a picture of a pitch that fills the
+ * frame, or an outline that is plausible but in the wrong place on a real
+ * pitch. S38_FieldRoi asks for two looks that agree, and looks again later.
  *
  * The far padding is generous on purpose. The model's known error is a far
  * line placed too LOW (measured up to +179 rows on a single frame), which
@@ -85,13 +94,18 @@
 #define IN_W 768
 #define IN_H 384
 #define NKPT 10
-/* The field-colour check (see main). Level and chroma are 8-bit; tolerance is a
- * distance in channel shares (r/(r+g+b), g/(r+g+b)). Calibrated in EXP-ENC-11. */
+/* The one-surface check (see main). Level is 8-bit; tolerance is a distance in
+ * channel shares (r/(r+g+b), g/(r+g+b)). Calibrated in EXP-ENC-11. Until
+ * EXP-ENC-13 the middle also had to be a colour (channel spread of 24 or more).
+ * That refused real pitches: sun-bleached artificial turf reads R 124 G 124
+ * B 113, and grass under a low sun R 109 G 116 B 95. What it was there to
+ * catch, blank and colourless frames, the follow check catches. */
 #define MIN_TURF_LEVEL 40
-#define MIN_TURF_CHROMA 24
 #define TURF_TOLERANCE 0.08
 #define MAX_JPEG_SIDE 16384
 #define MIN_TURF_SHARE 0.60 /* of the claimed rows, centre 70 % of the width */
+#define FOLLOW_SHIFT 32     /* input rows the picture is moved down for the second run */
+#define MIN_FOLLOW 0.45     /* of that shift the far line must move with it */
 
 static void die(const char *msg)
 {
@@ -155,7 +169,7 @@ static T talloc(int c, int h, int w)
  * "FRW1", u32 count, then per tensor: u32 ndim, u32 dims[4], float32 data.
  * Written by export_weights.py in the order the network consumes them. */
 
-static const uint8_t *wp, *wend;
+static const uint8_t *wstart, *wp, *wend;
 
 static const float *next_tensor(int d0, int d1, int d2, int d3)
 {
@@ -302,6 +316,7 @@ static float sigmoidf(float v)
 /* rgb: IN_H x IN_W x 3, 8-bit. kpts: x,y pairs in 768x384 pixel space. */
 static void infer(const uint8_t *rgb, float kpts[NKPT][2], float scores[NKPT])
 {
+    wp = wstart; /* the tensors are read in file order; every run starts at the first */
     const float *mean = next_tensor(3, 1, 1, 1);
     const float *std = next_tensor(3, 1, 1, 1);
     T x = talloc(3, IN_H, IN_W);
@@ -785,7 +800,7 @@ int main(int argc, char **argv)
         die("cannot map the weights file");
     if (memcmp(base, "FRW1", 4))
         die("not a fieldroi weights file");
-    wp = base + 8;
+    wstart = base + 8;
     wend = base + st.st_size;
 
     uint8_t *rgb = load_frame(argv[2]);
@@ -837,9 +852,10 @@ int main(int argc, char **argv)
     }
     /* The network always answers. Shown a uniformly grey or black frame it
      * still returns a tidy outline with ordinary scores (measured), so the
-     * scores cannot tell a field from a lens cap. Ask the picture instead: the
-     * rows it claims are pitch must actually be mostly one colour: the colour of its own middle. Centre 70 % of
-     * the width, because the pitch's corners fall away at the edges. */
+     * scores cannot tell a field from a lens cap. Ask the picture instead.
+     * First: the rows it claims are pitch must be mostly one surface, the
+     * colour of their own middle. Centre 70 % of the width, because the
+     * pitch's corners fall away at the edges. */
     {
         int ya = (int)(far_y * IN_H / fh), yb = (int)(near_y * IN_H / fh);
         ya = ya < 0 ? 0 : ya;
@@ -866,15 +882,12 @@ int main(int argc, char **argv)
                     break;
                 }
         }
-        int mx = ref[0] > ref[1] ? ref[0] : ref[1], mn = ref[0] < ref[1] ? ref[0] : ref[1];
+        int mx = ref[0] > ref[1] ? ref[0] : ref[1];
         mx = mx > ref[2] ? mx : ref[2];
-        mn = mn < ref[2] ? mn : ref[2];
         fprintf(stderr, "colour at the middle of the claimed field: R %d G %d B %d\n", ref[0], ref[1], ref[2]);
-        /* A grey, black or white frame matches its own middle perfectly, so the
-         * middle must first be a colour at all. This is what refuses a lens
-         * cap, a blank frame and the night-vision (black-and-white) picture. */
-        if (mx < MIN_TURF_LEVEL || mx - mn < MIN_TURF_CHROMA) {
-            fprintf(stderr, "fieldroi: REFUSED: the middle of the claimed field is not a colour (R %d G %d B %d)\n",
+        /* Nothing can be said about a frame this dark. */
+        if (mx < MIN_TURF_LEVEL) {
+            fprintf(stderr, "fieldroi: REFUSED: the middle of the claimed field is too dark to judge (R %d G %d B %d)\n",
                     ref[0], ref[1], ref[2]);
             return 3;
         }
@@ -898,6 +911,49 @@ int main(int argc, char **argv)
         if (frac < MIN_TURF_SHARE) {
             fprintf(stderr, "fieldroi: REFUSED: only %.0f %% of the claimed field is the colour of its middle (need %.0f %%)\n",
                     frac * 100, MIN_TURF_SHARE * 100);
+            return 3;
+        }
+    }
+    /* Does the outline come from the picture, or from the network's habits?
+     * The network always answers, and for a frame with nothing in it (a flat
+     * green or blue frame, sky, a dark screen) the answer is the outline it
+     * has seen most often -- a tidy one, with ordinary scores, and the colour
+     * check above agrees with any frame of one colour. But an outline read off
+     * the picture moves when the picture does, and a habit does not. So the
+     * same frame is run again, moved down FOLLOW_SHIFT rows, and the far line
+     * must have moved with it. Measured (EXP-ENC-13), as a share of the shift:
+     * 72 frames from 24 games, 0.53 to 1.59 (all but one ground above 0.78;
+     * the low one is a turf stadium crowded with other sports' lines); flat
+     * frames and sky, 0.00; a room, 0.09 to 0.21; a television showing a
+     * pitch across a room, 0.17 to 0.38. The line is midway between 0.38 and
+     * 0.53, which is not much room on either side. Only the far line is asked:
+     * where a pitch runs to the bottom of the frame the near line has nowhere
+     * to go. This doubles the run time, for accepted frames only. */
+    {
+        size_t row = (size_t)IN_W * 3;
+        uint8_t *moved = malloc(row * IN_H);
+        if (!moved)
+            die("out of memory");
+        for (int y = 0; y < IN_H; y++)
+            memcpy(moved + (size_t)y * row, rgb + (size_t)(y < FOLLOW_SHIFT ? 0 : y - FOLLOW_SHIFT) * row, row);
+        float kpts2[NKPT][2], scores2[NKPT];
+        infer(moved, kpts2, scores2);
+        free(moved);
+        double far2 = 1e9;
+        int n_far2 = 0;
+        for (int k = 5; k < NKPT; k++) {
+            if (scores2[k] < min_score)
+                continue;
+            n_far2++;
+            if (kpts2[k][1] < far2)
+                far2 = kpts2[k][1];
+        }
+        double follow = n_far2 >= 3 ? (far2 - far_y * IN_H / fh) / FOLLOW_SHIFT : 0.0;
+        fprintf(stderr, "picture moved down %d rows: the far line followed %.2f of the way (%d far keypoints)\n",
+                FOLLOW_SHIFT * fh / IN_H, follow, n_far2);
+        if (n_far2 < 3 || !(follow >= MIN_FOLLOW)) {
+            fprintf(stderr, "fieldroi: REFUSED: the outline does not follow the picture (%.2f of a shift, need %.2f); "
+                            "it is not read off this scene\n", follow, MIN_FOLLOW);
             return 3;
         }
     }

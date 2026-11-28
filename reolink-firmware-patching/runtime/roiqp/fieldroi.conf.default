@@ -2,4 +2,5 @@
 # is absent. Off: the hook does nothing and never touches roi.conf.
 auto=0
 settle_secs=60
+relook_secs=900
 bands=-10,-6,-3
