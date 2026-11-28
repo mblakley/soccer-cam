@@ -52,6 +52,8 @@
   dark navy web page. Outline found + one dominant colour + two looks agree = "a still scene of one
   colour", not "a pitch". The case that matters at a game: camera left still, pointing elsewhere,
   for three minutes after the settle wait, then put up. Nothing re-checks after install. NOT FIXED.
+  With a pitch on the TV it found the field and installed bands in 166 s; with the picture moved
+  after look 1 it refused the later looks and left the encoder at stock.
   Camera left with `auto=0`, bands off.
 - **Next:** (0) decide the hook's missing check (re-look after install; stronger colour line from
   the 23 archived games);
