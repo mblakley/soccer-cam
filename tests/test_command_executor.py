@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from video_grouper.api_integrations.command_executor import (
+    NOT_SUPPORTED_COMMANDS,
     SUPPORTED_COMMANDS,
     CommandExecutor,
 )
@@ -32,51 +33,59 @@ class TestCommandExecutor:
         assert not result["success"]
 
     @pytest.mark.asyncio
-    async def test_restart_command(self):
-        result = await self.executor.execute(_cmd("restart"))
-        assert result["success"]
+    @pytest.mark.parametrize(
+        "cmd_type", ["restart", "start_recording", "stop_recording", "delete_old_files"]
+    )
+    async def test_a_command_this_application_does_not_handle_is_reported_as_failed(
+        self, cmd_type
+    ):
+        # These logged a line and reported success until 2026-11-28.
+        result = await self.executor.execute(_cmd(cmd_type, {"older_than_days": 7}))
+        assert result == {
+            "success": False,
+            "message": f"{cmd_type} is not handled by this application",
+        }
 
     @pytest.mark.asyncio
-    async def test_start_recording_command(self):
-        result = await self.executor.execute(_cmd("start_recording"))
-        assert result["success"]
+    async def test_a_recognised_command_is_not_called_unknown(self):
+        # "Not handled" and "unknown" are different answers: the first is a
+        # known command that belongs elsewhere, the second was never a command.
+        recognised = await self.executor.execute(_cmd("restart"))
+        unknown = await self.executor.execute(_cmd("eject_disc"))
+        assert "not handled" in recognised["message"]
+        assert "unknown" not in recognised["message"].lower()
+        assert "unknown" in unknown["message"].lower()
 
     @pytest.mark.asyncio
-    async def test_stop_recording_command(self):
-        result = await self.executor.execute(_cmd("stop_recording"))
-        assert result["success"]
+    async def test_a_refused_command_touches_nothing(self):
+        await self.executor.execute(_cmd("delete_old_files", {"older_than_days": 0}))
+        await self.executor.execute(_cmd("restart"))
+        assert self.app.mock_calls == []
+
+    def test_no_command_is_both_supported_and_not_supported(self):
+        assert SUPPORTED_COMMANDS == {"skip_download"}
+        assert not SUPPORTED_COMMANDS & NOT_SUPPORTED_COMMANDS
 
     @pytest.mark.asyncio
-    async def test_delete_old_files(self):
-        result = await self.executor.execute(
-            _cmd("delete_old_files", {"older_than_days": 7})
+    async def test_supported_without_an_implementation_is_still_a_failure(
+        self, monkeypatch
+    ):
+        # A name added to SUPPORTED_COMMANDS without the code to run it must
+        # never fall through to a success.
+        monkeypatch.setattr(
+            "video_grouper.api_integrations.command_executor.SUPPORTED_COMMANDS",
+            {"skip_download", "reboot_router"},
         )
-        assert result["success"]
-        assert "7" in result["message"]
-
-    @pytest.mark.asyncio
-    async def test_delete_old_files_default_days(self):
-        result = await self.executor.execute(_cmd("delete_old_files", {}))
-        assert result["success"]
-        assert "30" in result["message"]
-
-    @pytest.mark.asyncio
-    async def test_delete_old_files_no_parameters(self):
-        result = await self.executor.execute(_cmd("delete_old_files"))
-        assert result["success"]
-
-    @pytest.mark.asyncio
-    async def test_all_supported_commands_succeed(self):
-        # skip_download needs its parameters; it has its own tests below.
-        for cmd_type in SUPPORTED_COMMANDS - {"skip_download"}:
-            result = await self.executor.execute(_cmd(cmd_type))
-            assert result["success"], f"Command {cmd_type!r} should succeed"
+        result = await self.executor.execute(_cmd("reboot_router"))
+        assert result["success"] is False
+        assert "not handled" in result["message"]
 
     @pytest.mark.asyncio
     async def test_result_always_has_success_and_message(self):
-        result = await self.executor.execute(_cmd("restart"))
-        assert "success" in result
-        assert "message" in result
+        for cmd_type in sorted(SUPPORTED_COMMANDS | NOT_SUPPORTED_COMMANDS):
+            result = await self.executor.execute(_cmd(cmd_type))
+            assert isinstance(result["success"], bool), cmd_type
+            assert isinstance(result["message"], str) and result["message"], cmd_type
 
     @pytest.mark.asyncio
     async def test_unknown_command_result_has_success_and_message(self):
