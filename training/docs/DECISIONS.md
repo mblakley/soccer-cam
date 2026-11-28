@@ -155,7 +155,7 @@ archive, download processor and dashboard tests).
 
 ## 2026-11-26: Product behavior for the game-day loop with team-tech-tools (Mark)
 
-**Context.** A cross-repo audit (code + a full local run of TTT `development`) found the loop
+**Context.** Reading the code of both repos and a full local run of TTT `development` found the loop
 from recording to shared reel broken at several joints. Verified on soccer-cam `main`:
 `ScheduleService.find_game_for_recording` skips any TTT game without `start_time`, and TTT never
 sets one, so the "TTT schedule is authoritative" branch of `MatchInfoService` never matches and
@@ -180,8 +180,8 @@ nowhere).
 - **Reel rendering**: the soccer-cam install of the team's camera manager — the one that recorded
   the game — renders any reel a team member builds, not only reels created by its own account
   (TTT's claim is currently creator-only).
-- Matching TTT-side decisions (guardian access, Moment Tagger, onboarding, public share links) are
-  recorded in team-tech-tools `.claude/plans/business-roadmap/ROADMAP.md`, "Decided 2026-11-26".
+- The team-tech-tools side of the same loop (guardian access, the Moment Tagger, onboarding,
+  public share links) is decided in that repository.
 
 **Implemented 2026-11-27 (clips + reels from the broadcast view).** Reels are cut by
 `highlight_reel_processor.reel_source_for`: the broadcast `<slug>.mp4`, falling back to the
@@ -2634,3 +2634,34 @@ reading it, and the dashboard showed it as `pending` indefinitely.
 
 **Files:** `video_grouper/models/directory_state.py`, `video_grouper/task_processors/state_auditor.py`,
 `tests/test_skip_download.py`, `tests/test_state_auditor_enhanced.py`.
+
+---
+
+## Decision: remote commands this application does not handle are refused by name, never acknowledged as done (2026-11-28)
+
+**Context.** `CommandExecutor` (remote commands over the device link) listed five commands as
+supported. One, `skip_download`, was implemented. The other four (`restart`, `start_recording`,
+`stop_recording`, `delete_old_files`) logged a line and returned `{"success": true}` with a message
+such as "Recording started", so the sender was told a camera had been restarted or files deleted
+when nothing had happened.
+
+**Decided.**
+- **`success` is true only when the command did what it names.** The four placeholders are removed.
+- **These four are not this application's job.** Camera control (restart, start/stop recording)
+  and on-camera file deletion are sent from the camera manager's phone straight to the camera's own
+  API on the local network, and the server is to stop queueing them for soccer-cam. This is the end
+  state, not a placeholder for a later implementation here.
+- **The four names stay recognised** (`NOT_SUPPORTED_COMMANDS`) and are answered
+  `{"success": false, "message": "<name> is not handled by this application"}`, so a server that
+  still queues one gets a clear refusal. The other option was to drop them and let them fall into
+  "Unknown command: <name>", which would read as a typo on the sender's side.
+- **`SUPPORTED_COMMANDS` is exactly what runs** (`skip_download`). A name moves there only with the
+  code that carries it out; a name listed there with no code behind it still returns a failure.
+- **Nothing else changes on the wire.** The result goes to the device link unchanged
+  (`DeviceLinkProcessor._run_command` -> `complete_command`), after the usual acknowledge.
+- **Known gap, not changed here:** `TTTDeviceLink.complete_command` logs and swallows a failed
+  PATCH. The command was already acknowledged, so the server no longer offers it, and its result is
+  lost. Fixing it needs results kept locally and resent until accepted, which is its own change.
+
+**Files:** `video_grouper/api_integrations/command_executor.py`, `tests/test_command_executor.py`,
+`tests/test_device_link_processor.py`.
