@@ -1,0 +1,53 @@
+name: Tests
+
+# Runs the unit suite on every PR targeting main and on every push to main.
+# Lint (ruff + mypy) lives in lint.yml; this is the gate that fails when a
+# test fails. Integration and e2e tests need real hardware or a live server
+# and are not run here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# A newer push to the same PR supersedes the run in progress. Pushes to main
+# are never cancelled: every commit on main gets its own result.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    # The app ships as a Windows service + tray and as a Linux/Docker
+    # process, so the suite has to pass on both.
+    name: unit tests (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      # One OS failing must not hide the other's result.
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows
+          - os: ubuntu-latest
+            label: linux
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Sync project dependencies
+        # --frozen to honor uv.lock. A bare sync installs the default dev
+        # group (pytest, pytest-xdist), which is all the unit suite needs.
+        run: uv sync --frozen
+
+      - name: pytest (not integration, not e2e)
+        run: uv run pytest -m "not integration and not e2e" -n auto
