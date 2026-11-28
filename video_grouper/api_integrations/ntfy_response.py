@@ -395,7 +395,7 @@ def create_ntfy_response_service(config) -> NtfyResponseService:
     Returns:
         NtfyResponseService instance
     """
-    topic = getattr(config, "topic", "***REMOVED***")
+    topic = getattr(config, "topic", None) or ""
     server_url = getattr(config, "server_url", "https://ntfy.sh")
     auto_respond = getattr(config, "auto_respond", False)
 
