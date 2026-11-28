@@ -14,11 +14,11 @@ soccer-cam install.
 The resolution strategy mirrors what ``ClipRequestProcessor`` has done since
 clip requests existed: TTT sends a directory string; try it as an absolute
 path first, then fall back to joining it under ``storage_path``. Once the
-dir is resolved, the source video is looked up either directly inside it or
-one level of subdirectory deep (the camera-manager's group/subgroup layout):
-:func:`find_processed_video` for the dewarped, ball-following broadcast output
-the user watches (game-clock timeline), and :func:`find_combined_video` for the
-full, untrimmed raw panorama.
+dir is resolved, a clip source is :func:`trimmed_raw_for` (the trimmed
+full-field video at the exact path the game's match info names) passed through
+:func:`ready_broadcast_for`. The ``find_*`` helpers scan the directory and one
+level of subdirectory instead; they do not check that a broadcast has finished
+rendering, and :func:`find_combined_video` returns the untrimmed panorama.
 """
 
 from __future__ import annotations
@@ -26,6 +26,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+
+from video_grouper.models import MatchInfo
+from video_grouper.utils.paths import get_trimmed_video_path
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +132,28 @@ def find_trimmed_raw_video(recording_dir: str) -> str | None:
             if hit:
                 return hit
     return None
+
+
+def trimmed_raw_for(recording_dir: str) -> str | None:
+    """The game's trimmed ``<slug>-raw.mp4`` at the exact path its match info
+    names -- the same path the trim step writes and clip discovery reads -- or
+    None when there is no match info or no file there yet.
+
+    Read only (no directory is created), and never a directory scan: a re-trim
+    after a team/opponent fix can leave an older game subdirectory beside the
+    current one, and :func:`find_trimmed_raw_video` could pick it.
+    """
+    ini = os.path.join(recording_dir, "match_info.ini")
+    info = MatchInfo.from_file(ini) if os.path.exists(ini) else None
+    if info is None:
+        return None
+    raw = get_trimmed_video_path(
+        recording_dir,
+        info,
+        os.path.dirname(os.path.abspath(recording_dir)),
+        create_dir=False,
+    )
+    return raw if os.path.isfile(raw) else None
 
 
 # Group statuses at which the broadcast render has finished.

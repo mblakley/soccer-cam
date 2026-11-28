@@ -14,9 +14,9 @@ from ..utils.config import Config
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
 from .recording_locator import (
-    find_combined_video,
-    find_processed_video,
+    ready_broadcast_for,
     resolve_recording_dir,
+    trimmed_raw_for,
 )
 from .tasks.clip.clip_request_task import ClipRequestTask
 
@@ -31,7 +31,10 @@ class ClipRequestProcessor(QueueProcessor):
 
     Flow per request:
     1. Claim it (mark in_progress) through the work source
-    2. Locate the processed video (fall back to combined.mp4) in recording_group_dir
+    2. Locate the game video in recording_group_dir (see ``_find_source_video``):
+       the finished broadcast, else the trimmed full-field video. A game with
+       no trimmed video yet is left pending, unclaimed, and picked up again
+       once it has one.
     3. Extract clips via FFmpeg
     4. Dispatch on delivery_method:
        - 'youtube': compile multi-segment, upload to YouTube
@@ -55,6 +58,9 @@ class ClipRequestProcessor(QueueProcessor):
         self.youtube_uploader = youtube_uploader
         self.ntfy_service = ntfy_service
         self.resource_manager = resource_manager
+        # Requests already reported as waiting for their game video. A pending
+        # request comes back on every poll; say it once, not once per poll.
+        self._waiting_for_video: set[str] = set()
 
     @property
     def queue_type(self) -> QueueType:
@@ -84,11 +90,13 @@ class ClipRequestProcessor(QueueProcessor):
             if not recording_dir:
                 return
 
-            # Find the source video
-            combined_path = self._find_source_video(recording_dir)
-            if not combined_path:
+            # Find the source video. Without one the request is not claimed:
+            # it stays pending and the next poll tries again.
+            source_path = self._find_source_video(recording_dir)
+            if not source_path:
                 self._notify_missing_footage(req, recording_dir)
                 return
+            self._waiting_for_video.discard(req_id)
 
             # Mark as in_progress (a request already in_progress -- ours, being
             # retried -- claims fine and processing continues).
@@ -107,7 +115,7 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.warning(f"Clip request {req_id} has no segments, skipping")
                 return
 
-            clip_paths = await self._extract_segments(combined_path, segments, req_id)
+            clip_paths = await self._extract_segments(source_path, segments, req_id)
             if not clip_paths:
                 logger.error(f"No clips extracted for request {req_id}")
                 return
@@ -359,21 +367,41 @@ class ClipRequestProcessor(QueueProcessor):
         return resolved
 
     def _find_source_video(self, recording_dir: str) -> str | None:
-        """Find the source video to clip from in the recording directory tree.
+        """The video a request's segments are cut from, or None when the game
+        has no trimmed video yet.
 
-        Prefer the processed (AutoCam) broadcast video — clip requests target the
-        game video the user watches, whose timeline is game-clock, so segment
-        offsets line up directly. Fall back to ``combined.mp4`` (the full,
-        untrimmed raw panorama) only when no processed video exists yet (e.g.
-        ball-tracking hasn't run for this recording).
+        Segment offsets are on the trimmed, game-clock timeline (the game video
+        the requester watches), so the source is always a trimmed file:
+
+        - the broadcast (ball-following) ``<slug>.mp4`` once its render has
+          finished from the current trim (``ready_broadcast_for``): a file the
+          render is still writing, or one left over from before a re-trim, is
+          never used;
+        - otherwise the trimmed full-field ``<slug>-raw.mp4``, at the exact
+          path the game's match info names. Same timeline, and the only game
+          video an install without a broadcast render ever has.
+
+        Never ``combined.mp4``: it is untrimmed, so every clip would start
+        early by the length of the trimmed-off pre-game footage. Requests fell
+        back to it until 2026-11-28. Same rule as reels
+        (``highlight_reel_processor.reel_source_for``).
         """
-        return find_processed_video(recording_dir) or find_combined_video(recording_dir)
+        raw = trimmed_raw_for(recording_dir)
+        if raw is None:
+            return None
+        return ready_broadcast_for(raw, recording_dir)
 
     def _notify_missing_footage(self, req: dict, recording_dir: str) -> None:
-        """Send notification about missing footage."""
+        """Say, once per request, that its game has no trimmed video yet."""
         req_id = req["id"]
+        if req_id in self._waiting_for_video:
+            return
+        self._waiting_for_video.add(req_id)
         logger.warning(
-            f"Source video not found for clip request {req_id} at {recording_dir}"
+            f"Clip request {req_id} is waiting: no trimmed game video in "
+            f"{recording_dir}. Clips are cut once the game has been trimmed "
+            "(match info + trim); the untrimmed combined.mp4 is never used. "
+            "The request stays pending."
         )
         if self.ntfy_service:
             try:
@@ -381,8 +409,10 @@ class ClipRequestProcessor(QueueProcessor):
                 opponent = game.get("opponent_name", "unknown")
                 asyncio.create_task(
                     self.ntfy_service.send_notification(
-                        "Clip request needs footage",
-                        f"Request for game vs {opponent} — footage not found at {recording_dir}. Drive may be disconnected.",
+                        "Clip request waiting for the game video",
+                        f"Request for game vs {opponent}: no trimmed game video "
+                        f"in {recording_dir} yet. It will be cut once the game "
+                        "has been trimmed.",
                     )
                 )
             except Exception:
