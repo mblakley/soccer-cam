@@ -204,7 +204,7 @@ a_service = Analysis(
     [SERVICE_MAIN],
     pathex=[],
     binaries=[],
-    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS,
+    datas=PHASE_MODEL_DATAS,
     hiddenimports=INTEGRATION_SOURCES + SCHEDULE_SOURCES,
     hookspath=[],
     hooksconfig={},
