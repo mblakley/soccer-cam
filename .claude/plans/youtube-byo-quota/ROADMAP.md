@@ -1,7 +1,12 @@
 # YouTube onboarding — user-owned quota with a publisher OAuth client
 
-**Status**: E1 PASSED, E1.6 DONE (2026-11-27). Auto-create adopted
-(2026-11-27) — E1.7 next, then E2.
+**Status** (updated 2026-11-28 to match the sections below): E1 PASSED, E1.6
+DONE, auto-create adopted (2026-11-27). E1.7 partly run (TOS envelope,
+disable/re-enable and out-of-projects cases not yet run). E2: 7 of 8 steps
+done; data-access verification not yet submitted. E4 built; a real full-game
+upload through it is still to do. E3 and E5–E8 have no status recorded. The
+"Product actions" at the end of this file (pre-flight `longUploadsStatus`,
+require `processed`, the no-channel state, quota wording) are in code now.
 **Goal**: Cut the per-user Google Cloud Console walkthrough down to a sign-in
 plus a one-time Terms of Service acceptance; the app creates the project and
 enables the API itself. The API quota is **always** supplied by the user's own
