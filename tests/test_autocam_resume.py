@@ -11,12 +11,19 @@ function via patches on its dependencies.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+if sys.platform != "win32":
+    pytest.skip(
+        "pywin32 is Windows-only; this module tests the Windows tray automation",
+        allow_module_level=True,
+    )
 
 from video_grouper.models.directory_state import DirectoryState
 from video_grouper.tray.autocam_automation import (

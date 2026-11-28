@@ -27,6 +27,19 @@ uv run pytest -m "not integration and not e2e" -n auto   # unit tests
 
 All three must pass before you commit. `/verify` runs them together.
 
+## What CI runs
+
+Every pull request to `main`, and every push to it, runs two workflows:
+
+| Workflow | Check names | What it does |
+|---|---|---|
+| `lint.yml` | `ruff + mypy` | `ruff check`, `ruff format --check`, `mypy video_grouper/` |
+| `tests.yml` | `unit tests (windows)`, `unit tests (linux)` | `uv run pytest -m "not integration and not e2e" -n auto` on each OS |
+
+The unit suite has to pass on Windows (the service and tray ship there) and on
+Linux (the Docker image). A failure on one OS does not cancel the other. Integration
+and e2e tests need real hardware or a live server and are not run in CI.
+
 ## Test suites and how long they take
 
 | Command | Tests | Roughly |
