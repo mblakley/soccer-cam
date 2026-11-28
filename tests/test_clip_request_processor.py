@@ -3,13 +3,18 @@
 tests/integrations/work/test_ttt_work_source.py."""
 
 import asyncio
+import json
+import os
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from video_grouper.integrations.work import CLIP
 from video_grouper.integrations.work.fake import FakeWorkSource, WorkCall
+from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_request_processor import ClipRequestProcessor
+from video_grouper.utils.paths import get_trimmed_video_path
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -74,6 +79,50 @@ def _make_request(
     }
 
 
+def _stage_recording(
+    storage_path: Path,
+    group_dir: str,
+    *,
+    raw: bool = True,
+    processed: bool = False,
+    rendered: bool = True,
+) -> tuple[Path, Path]:
+    """Stage a recording dir the way the pipeline leaves it: match info, the
+    untrimmed ``combined.mp4`` at the top (never a clip source), the trimmed
+    full-field ``<slug>-raw.mp4`` at the exact path the match info names and,
+    with ``processed``, the broadcast ``<slug>.mp4`` beside it. The group
+    status says whether that render has finished. The default is an install
+    with no broadcast render. Returns ``(raw_path, broadcast_path)``."""
+    target = storage_path / group_dir
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Flash\nopponent_team_name = IYSA\n"
+        "location = home\nstart_time_offset = 00:05:00\n"
+    )
+    info = MatchInfo.from_file(str(target / "match_info.ini"))
+    raw_path = Path(
+        get_trimmed_video_path(str(target), info, str(storage_path), create_dir=False)
+    )
+    # conftest's autouse fixture mocks os.makedirs; create the game dir here.
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    (target / "combined.mp4").write_bytes(b"\x00" * 16)
+    if raw:
+        raw_path.write_bytes(b"\x00" * 16)
+    broadcast = raw_path.with_name(raw_path.name[: -len("-raw.mp4")] + ".mp4")
+    if processed:
+        broadcast.write_bytes(b"\x00" * 16)  # written after the raw: current
+    if not raw:
+        status = "combined"
+    elif processed and rendered:
+        status = "pipeline_complete"
+    elif processed:
+        status = "trimmed"  # the render is still writing <slug>.mp4
+    else:
+        status = "complete"  # no broadcast render: uploaded as trimmed
+    (target / "state.json").write_text(json.dumps({"status": status, "files": {}}))
+    return raw_path, broadcast
+
+
 # ---------------------------------------------------------------------------
 # _resolve_recording_dir
 # ---------------------------------------------------------------------------
@@ -110,41 +159,65 @@ class TestResolveRecordingDir:
 
 
 class TestFindSourceVideo:
-    def test_direct_file(self, tmp_path):
+    """Segment offsets are on the trimmed game-clock timeline, so the source
+    is the finished broadcast, else the trimmed full-field video, and never
+    the untrimmed combined.mp4 (same rule as reels, #150)."""
+
+    def test_no_broadcast_render_uses_the_trimmed_full_field_video(self, tmp_path):
+        # The default install (pipeline off): <slug>-raw.mp4 is the game video.
+        raw, _ = _stage_recording(tmp_path, "g")
+        proc = _make_processor(tmp_path)
+        assert proc._find_source_video(str(tmp_path / "g")) == str(raw)
+
+    def test_finished_broadcast_is_preferred(self, tmp_path):
+        _, broadcast = _stage_recording(tmp_path, "g", processed=True)
+        proc = _make_processor(tmp_path)
+        assert proc._find_source_video(str(tmp_path / "g")) == str(broadcast)
+
+    def test_a_broadcast_still_rendering_is_not_used(self, tmp_path):
+        # The render writes <slug>.mp4 in place for the whole render.
+        raw, _ = _stage_recording(tmp_path, "g", processed=True, rendered=False)
+        proc = _make_processor(tmp_path)
+        assert proc._find_source_video(str(tmp_path / "g")) == str(raw)
+
+    def test_a_broadcast_older_than_the_trim_is_not_used(self, tmp_path):
+        # After a re-trim the old broadcast is on the old timeline.
+        raw, broadcast = _stage_recording(tmp_path, "g", processed=True)
+        st = os.stat(raw)
+        os.utime(broadcast, (st.st_atime, st.st_mtime - 60))
+        proc = _make_processor(tmp_path)
+        assert proc._find_source_video(str(tmp_path / "g")) == str(raw)
+
+    def test_combined_mp4_alone_is_never_used(self, tmp_path):
+        # Untrimmed: every clip would start early by the pre-game footage.
+        _stage_recording(tmp_path, "g", raw=False)
+        assert (tmp_path / "g" / "combined.mp4").is_file()
+        proc = _make_processor(tmp_path)
+        assert proc._find_source_video(str(tmp_path / "g")) is None
+
+    def test_combined_mp4_without_match_info_is_never_used(self, tmp_path):
+        # Combined, still waiting for match info: nothing is trimmed yet.
         game_dir = tmp_path / "g"
         game_dir.mkdir()
-        combined = game_dir / "combined.mp4"
-        combined.write_bytes(b"\x00")
+        (game_dir / "combined.mp4").write_bytes(b"\x00")
         proc = _make_processor(tmp_path)
-        assert proc._find_source_video(str(game_dir)) == str(combined)
+        assert proc._find_source_video(str(game_dir)) is None
 
-    def test_subdirectory(self, tmp_path):
-        game_dir = tmp_path / "g"
-        game_dir.mkdir()
-        sub = game_dir / "recording-2026.04.01"
-        sub.mkdir()
-        combined = sub / "combined.mp4"
-        combined.write_bytes(b"\x00")
+    def test_a_leftover_game_subdir_is_never_picked(self, tmp_path):
+        # A team/opponent fix re-trims into a new subdir; the old one stays.
+        raw, _ = _stage_recording(tmp_path, "g")
+        stale = tmp_path / "g" / "aaa - Flash vs Wrong (home)"
+        stale.mkdir()
+        (stale / "flash-wrong-home-raw.mp4").write_bytes(b"\x00")
+        (stale / "flash-wrong-home.mp4").write_bytes(b"\x00")
         proc = _make_processor(tmp_path)
-        assert proc._find_source_video(str(game_dir)) == str(combined)
+        assert proc._find_source_video(str(tmp_path / "g")) == str(raw)
 
-    def test_not_found(self, tmp_path):
+    def test_empty_dir(self, tmp_path):
         game_dir = tmp_path / "g"
         game_dir.mkdir()
         proc = _make_processor(tmp_path)
         assert proc._find_source_video(str(game_dir)) is None
-
-    def test_prefers_processed_over_combined(self, tmp_path):
-        """The dewarped processed video wins over the raw combined.mp4."""
-        game_dir = tmp_path / "g"
-        sub = game_dir / "2026.04.01 - Flash vs IYSA (home)"
-        sub.mkdir(parents=True)
-        (sub / "flash-iysa-home-04-01-2026-raw.mp4").write_bytes(b"\x00")
-        processed = sub / "flash-iysa-home-04-01-2026.mp4"
-        processed.write_bytes(b"\x00")
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
-        proc = _make_processor(tmp_path)
-        assert proc._find_source_video(str(game_dir)) == str(processed)
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +238,7 @@ class TestExtractSegments:
             new=AsyncMock(return_value="ok"),
         ) as mock_extract:
             paths = await proc._extract_segments(
-                "/src/combined.mp4", segments, "req12345"
+                "/src/game-raw.mp4", segments, "req12345"
             )
         assert len(paths) == 2
         assert mock_extract.await_count == 2
@@ -183,7 +256,7 @@ class TestExtractSegments:
             new=AsyncMock(return_value="ok"),
         ) as mock_extract:
             paths = await proc._extract_segments(
-                "/src/combined.mp4", segments, "req12345"
+                "/src/game-raw.mp4", segments, "req12345"
             )
         assert len(paths) == 1
         assert mock_extract.await_count == 1
@@ -205,7 +278,7 @@ class TestExtractSegments:
 
         with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=fake_extract):
             paths = await proc._extract_segments(
-                "/src/combined.mp4", segments, "req12345"
+                "/src/game-raw.mp4", segments, "req12345"
             )
         assert len(paths) == 1
 
@@ -223,7 +296,7 @@ class TestExtractSegments:
             return out
 
         with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=fake_extract):
-            await proc._extract_segments("/src/combined.mp4", segments, "req12345")
+            await proc._extract_segments("/src/game-raw.mp4", segments, "req12345")
         assert call_order == [0, 50]
 
 
@@ -236,9 +309,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_external_storage_single_segment(self, tmp_path):
         """external_storage with one segment uploads once to Drive, fulfills with the URL."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
 
@@ -277,9 +348,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_external_storage_compilation(self, tmp_path):
         """external_storage + is_compilation merges multi-segment clips to a single Drive upload."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         drive = MagicMock()
@@ -319,9 +388,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_external_storage_multi_no_compilation(self, tmp_path):
         """external_storage without is_compilation uploads N files with joined URL."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         drive = MagicMock()
@@ -352,9 +419,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_youtube_compilation(self, tmp_path):
         """delivery_method=youtube + multi-segment → compile → single YT upload → youtu.be URL."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         yt = MagicMock()
@@ -391,9 +456,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_youtube_single_segment_skips_compile(self, tmp_path):
         """YouTube with one segment uploads directly without compilation."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         yt = MagicMock()
@@ -425,9 +488,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_youtube_without_uploader_fails_cleanly(self, tmp_path):
         """delivery_method=youtube but no uploader → no fulfill, no crash."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
 
@@ -443,31 +504,90 @@ class TestProcessRequestDispatch:
         assert work.called("complete") == []
 
     @pytest.mark.asyncio
-    async def test_missing_footage_notifies(self, tmp_path):
-        """No combined.mp4 → ntfy notify, no TTT state change."""
-        (tmp_path / "game-x").mkdir()  # dir exists but no combined.mp4
+    async def test_segments_are_cut_from_the_trimmed_video(self, tmp_path):
+        """With no broadcast render, the cut is from <slug>-raw.mp4 at the
+        request's own offsets, not from the untrimmed combined.mp4."""
+        raw, _ = _stage_recording(tmp_path, "game-x")
+        drive = MagicMock()
+        drive.upload_and_share = MagicMock(return_value="https://drive.example/v/1")
+        proc = _make_processor(tmp_path, drive_uploader=drive)
+        req = _make_request(
+            recording_group_dir="game-x",
+            segments=[{"start_time": 100, "end_time": 130, "label": "goal"}],
+        )
+
+        extract = AsyncMock(return_value="ok")
+        with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=extract):
+            await proc._process_request(req)
+
+        source, start, end, _out = extract.await_args.args
+        assert source == str(raw)
+        assert (start, end) == (100, 130)
+
+    @pytest.mark.asyncio
+    async def test_segments_are_cut_from_the_finished_broadcast(self, tmp_path):
+        _, broadcast = _stage_recording(tmp_path, "game-x", processed=True)
+        drive = MagicMock()
+        drive.upload_and_share = MagicMock(return_value="https://drive.example/v/1")
+        proc = _make_processor(tmp_path, drive_uploader=drive)
+        req = _make_request(recording_group_dir="game-x")
+
+        extract = AsyncMock(return_value="ok")
+        with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=extract):
+            await proc._process_request(req)
+
+        assert extract.await_args.args[0] == str(broadcast)
+
+    @pytest.mark.asyncio
+    async def test_untrimmed_game_waits_unclaimed_and_says_so_once(self, tmp_path):
+        """Only combined.mp4 exists: nothing is cut or claimed, the request
+        stays pending, and the wait is reported once however often it is
+        polled."""
+        _stage_recording(tmp_path, "game-x", raw=False)
 
         work = FakeWorkSource()
         ntfy = MagicMock()
         ntfy.send_notification = AsyncMock()
-
         proc = _make_processor(tmp_path, work=work, ntfy_service=ntfy)
         req = _make_request(recording_group_dir="game-x")
 
-        await proc._process_request(req)
+        extract = AsyncMock(return_value="ok")
+        with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=extract):
+            await proc._process_request(req)
+            await proc._process_request(req)  # the next poll
+            await asyncio.sleep(0)  # let the background notification run
 
-        assert work.called("claim") == []
-        assert work.called("complete") == []
-        # Let the background notification task run
-        await asyncio.sleep(0)
-        ntfy.send_notification.assert_called()
+        extract.assert_not_awaited()
+        assert work.calls == []
+        ntfy.send_notification.assert_called_once()
+        title, body = ntfy.send_notification.call_args.args
+        assert "waiting" in title.lower()
+        assert "trimmed" in body
+
+    @pytest.mark.asyncio
+    async def test_a_waiting_request_is_cut_once_the_game_is_trimmed(self, tmp_path):
+        raw, _ = _stage_recording(tmp_path, "game-x", raw=False)
+
+        work = FakeWorkSource()
+        drive = MagicMock()
+        drive.upload_and_share = MagicMock(return_value="https://drive.example/v/1")
+        proc = _make_processor(tmp_path, work=work, drive_uploader=drive)
+        req = _make_request(recording_group_dir="game-x")
+
+        extract = AsyncMock(return_value="ok")
+        with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=extract):
+            await proc._process_request(req)
+            assert work.calls == []
+            raw.write_bytes(b"\x00" * 16)  # the trim finishes
+            await proc._process_request(req)
+
+        assert extract.await_args.args[0] == str(raw)
+        assert [c.verb for c in work.calls] == ["claim", "complete"]
 
     @pytest.mark.asyncio
     async def test_claim_error_stops_the_request(self, tmp_path):
         """A claim the work source refuses -> no extraction, no complete."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource(errors={"claim": RuntimeError("500 from server")})
         drive = MagicMock()
@@ -487,9 +607,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_lost_claim_skips_the_request(self, tmp_path):
         """Another worker has the request -> skip it without extracting."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         req = _make_request(recording_group_dir="game-x")
         work = FakeWorkSource(claims={req["id"]: None})
@@ -507,9 +625,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_complete_error_is_logged_not_raised(self, tmp_path):
         """A failed complete report leaves the request for retry; no crash."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource(errors={"complete": RuntimeError("502")})
         ntfy = MagicMock()
@@ -532,9 +648,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_upload_failure_no_fulfill(self, tmp_path):
         """Drive upload failure → no fulfill, request stays in_progress."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         drive = MagicMock()
@@ -556,9 +670,7 @@ class TestProcessRequestDispatch:
         self, tmp_path
     ):
         """When TTT embeds an upload.resumable_url, soccer-cam PUTs directly to Google."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         # drive_uploader should NOT be used on this path
@@ -611,9 +723,7 @@ class TestProcessRequestDispatch:
         """Resumable upload failure leaves request in_progress (no fulfill call)."""
         from video_grouper.utils.resumable_upload import ResumableUploadError
 
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         drive = MagicMock()
@@ -652,9 +762,7 @@ class TestProcessRequestDispatch:
         put the requester's footage in the wrong account."""
         import logging as _logging
 
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         drive = MagicMock()  # legacy SDK path must NOT be called
@@ -688,9 +796,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_unknown_delivery_method_no_upload(self, tmp_path):
         """Unknown delivery_method → no upload, no fulfill."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         drive = MagicMock()
@@ -717,9 +823,7 @@ class TestProcessRequestDispatch:
     @pytest.mark.asyncio
     async def test_missing_folder_id_no_upload(self, tmp_path):
         """external_storage with no google_drive_folder_id configured → no upload."""
-        game_dir = tmp_path / "game-x"
-        game_dir.mkdir()
-        (game_dir / "combined.mp4").write_bytes(b"\x00")
+        _stage_recording(tmp_path, "game-x")
 
         work = FakeWorkSource()
         drive = MagicMock()
