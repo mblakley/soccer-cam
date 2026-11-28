@@ -209,3 +209,29 @@ def test_find_trimmed_raw_video_in_game_subdir(tmp_path):
     raw.write_bytes(b"0")
     assert recording_locator.find_trimmed_raw_video(str(tmp_path)) == str(raw)
     assert recording_locator.find_trimmed_raw_video(str(game / "missing")) is None
+
+
+def test_trimmed_raw_for_is_the_exact_match_info_path_and_creates_nothing(tmp_path):
+    group = tmp_path / "2026.12.05-10.00.00"
+    group.mkdir()
+    # No match info: no trimmed video is named, whatever else is on disk.
+    (group / "combined.mp4").write_bytes(b"0")
+    assert recording_locator.trimmed_raw_for(str(group)) is None
+
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Heat\nopponent_team_name = Rivals\n"
+        "location = home\nstart_time_offset = 00:05:00\n"
+    )
+    game = group / "2026.12.05 - Heat vs Rivals (home)"
+    # Match info but no trim yet: still None, and the lookup made no directory.
+    assert recording_locator.trimmed_raw_for(str(group)) is None
+    assert not game.exists()
+
+    game.mkdir()
+    raw = game / "heat-rivals-home-12-05-2026-raw.mp4"
+    raw.write_bytes(b"0")
+    # A leftover subdir from before a team/opponent fix is never picked.
+    stale = group / "2026.12.05 - Heat vs Wrong (home)"
+    stale.mkdir()
+    (stale / "heat-wrong-home-12-05-2026-raw.mp4").write_bytes(b"0")
+    assert recording_locator.trimmed_raw_for(str(group)) == str(raw)

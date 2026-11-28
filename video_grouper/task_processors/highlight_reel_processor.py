@@ -46,6 +46,7 @@ from .queue_type import QueueType
 from .recording_locator import (
     ready_broadcast_for,
     resolve_recording_dir,
+    trimmed_raw_for,
 )
 from .tasks.clips.highlight_compilation_task import HighlightCompilationTask
 from .tasks.ttt.highlight_reel_task import HighlightReelTask
@@ -72,7 +73,7 @@ def reel_source_for(recording_dir: str, clip: dict) -> str | None:
     by the length of the trimmed-off pre-game footage. Reels were cut from it
     until 2026-11-27.
     """
-    raw = _trimmed_raw_for(recording_dir)
+    raw = trimmed_raw_for(recording_dir)
     if raw is None:
         return None
     if clip.get("video_type") in _FULL_FIELD_TYPES:
@@ -82,27 +83,6 @@ def reel_source_for(recording_dir: str, clip: dict) -> str | None:
 
 # TTT game_videos.video_type values that mean the full-field (panorama) upload.
 _FULL_FIELD_TYPES = ("full", "raw")
-
-
-def _trimmed_raw_for(recording_dir: str) -> str | None:
-    """The game's trimmed ``<slug>-raw.mp4`` at the exact path its match info
-    names -- the same path clip discovery uses -- or None. Never a directory
-    scan: a re-trim after a team/opponent fix can leave an older game
-    subdirectory beside the current one."""
-    from video_grouper.models import MatchInfo
-    from video_grouper.utils.paths import get_trimmed_video_path
-
-    ini = os.path.join(recording_dir, "match_info.ini")
-    info = MatchInfo.from_file(ini) if os.path.exists(ini) else None
-    if info is None:
-        return None
-    raw = get_trimmed_video_path(
-        recording_dir,
-        info,
-        os.path.dirname(os.path.abspath(recording_dir)),
-        create_dir=False,
-    )
-    return raw if os.path.isfile(raw) else None
 
 
 class HighlightReelProcessor(QueueProcessor):
