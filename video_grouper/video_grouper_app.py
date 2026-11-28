@@ -353,23 +353,19 @@ class SoccerCamApp:
 
                 # The integrations' shared session -- not a second client.
                 ttt_client = self.integrations.shared_ttt_client()
-                # Login with stored credentials
-                if self.config.ttt.email and self.config.ttt.password:
-                    try:
-                        ttt_client.login(
-                            self.config.ttt.email, self.config.ttt.password
-                        )
-                        logger.info("TTT API client authenticated")
-                    except Exception as e:
-                        logger.error(f"TTT login failed: {e}")
-                    else:
-                        # Auto-claim camera-manager rows for every team the
-                        # signed-in user is on. Best-effort; never blocks startup.
-                        from video_grouper.web.auth_server import (
-                            auto_claim_camera_manager,
-                        )
+                if ttt_client.has_session():
+                    # Auto-claim camera-manager rows for every team the
+                    # signed-in user is on. Best-effort; never blocks startup.
+                    from video_grouper.web.auth_server import (
+                        auto_claim_camera_manager,
+                    )
 
-                        auto_claim_camera_manager(ttt_client)
+                    auto_claim_camera_manager(ttt_client)
+                else:
+                    logger.warning(
+                        "TTT: not signed in. Use 'Sign in to Team Tech Tools' on "
+                        "the dashboard (config email/password is no longer used)."
+                    )
 
                 # Initialize plugin manager
                 try:
@@ -571,19 +567,12 @@ class SoccerCamApp:
                 if not ttt_client:
                     # The integrations' shared session -- not a second client.
                     ttt_client = self.integrations.shared_ttt_client()
-                    if self.config.ttt.email and self.config.ttt.password:
-                        try:
-                            ttt_client.login(
-                                self.config.ttt.email, self.config.ttt.password
-                            )
-                        except Exception as e:
-                            logger.error(f"TTT login failed: {e}")
-                        else:
-                            from video_grouper.web.auth_server import (
-                                auto_claim_camera_manager,
-                            )
+                    if ttt_client.has_session():
+                        from video_grouper.web.auth_server import (
+                            auto_claim_camera_manager,
+                        )
 
-                            auto_claim_camera_manager(ttt_client)
+                        auto_claim_camera_manager(ttt_client)
                     self._ttt_client = ttt_client
 
                 # Job processor is only initialized when TTT job polling is on.
