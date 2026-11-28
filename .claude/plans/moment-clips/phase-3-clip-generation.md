@@ -1,6 +1,6 @@
 # Phase SC-3 — Clip Generation Pipeline
 
-**Status**: NOT STARTED
+**Status**: DONE — shipped on `main` (see the 2026-07-03 reconciliation in [ROADMAP.md](ROADMAP.md)). The checklist below was never ticked and is kept as the original plan.
 **Depends on**: SC-1 (API client), SC-2 (timestamp matcher)
 **Goal**: Add a ClipDiscoveryProcessor and ClipProcessor to the pipeline that
 discover pending moment tags, compute video offsets, extract 30-second clips

@@ -37,11 +37,16 @@ Status 2026-11-27:
 5. [x] `IDeviceLink` — register / heartbeat (now with `DeviceHealth` via heartbeat-enhanced) /
    commands; `TTTReporter` deleted (dead parts removed with evidence); unregistered machines no
    longer switch off same-named cameras.
-   - [ ] **Automatic registration** (decided 2026-11-27): a new idempotent TTT route registers this
+   - [x] **Automatic registration** (decided 2026-11-27): a new idempotent TTT route registers this
      machine and its cameras keyed on (team, serial) and returns ids; soccer-cam calls it and fills
-     camera ids itself (no hand-typed `camera_id`).
-   - [ ] **Stitch-profile pull** (decided 2026-11-27): profiles saved in TTT's calibration tool are
-     pulled down to the device (documented before but never wired).
+     camera ids itself (no hand-typed `camera_id`). _Client side shipped in #160
+     (`device_link_processor.py` `_maybe_register_cameras`); checked 2026-11-28. The TTT route has since
+     merged, so the two `KNOWN_MISSING` entries in `tests/contracts/test_ttt_api_contract.py` and the
+     vendored schema subset are due a refresh (plan-update L13)._
+   - [x] **Stitch-profile pull** (decided 2026-11-27): profiles saved in TTT's calibration tool are
+     pulled down to the device (documented before but never wired). _Shipped in #160
+     (`_maybe_pull_stitch_profile`, hourly); checked 2026-11-28. Renders do not use the pulled file
+     unless `[PIPELINE.stitch] stitch_profile_path` points at it (plan-update L12)._
 6. [ ] `IAccount` over the device-sign-in client (#156, on hold for TTT device-auth in production);
    delete remaining dead client methods; contract test shrinks with them.
 
