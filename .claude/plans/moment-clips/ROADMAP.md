@@ -13,9 +13,12 @@ video clips and optionally compiles them into highlight reels.
 > view and off the untrimmed `combined.mp4`; #160 moved the reel and clip-request processors onto the
 > `IWorkSource` port. **Fixed 2026-11-28 (#175):** clip requests are cut from the trimmed game video
 > (the finished broadcast, else `<slug>-raw.mp4`) and no longer fall back to the untrimmed
-> `combined.mp4`; a request for a game with no trimmed video yet stays pending. Still open: moment
-> clips are cut from the full-field file, and tags on a game that has finished processing are skipped
-> (`clip_discovery_processor.py`).
+> `combined.mp4`; a request for a game with no trimmed video yet stays pending. **Fixed 2026-11-28:**
+> moment clips are cut from the finished broadcast when there is one, and tags on a game that has
+> finished processing (including ones that arrive after the upload) become clips; which status cuts
+> from which file is in `training/docs/DECISIONS.md`, "moment clips are cut for finished games".
+> Still open: if a tag's offset is saved and its clip record then fails to be created, that tag gets
+> no clip (it is logged; recovering it needs server support).
 > The "endpoints needed" table further down predates all of this and is historical.
 
 > **Reconciled 2026-07-03:** all four phases are **DONE and shipped on `main`** — the
