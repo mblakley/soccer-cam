@@ -2665,3 +2665,52 @@ when nothing had happened.
 
 **Files:** `video_grouper/api_integrations/command_executor.py`, `tests/test_command_executor.py`,
 `tests/test_device_link_processor.py`.
+
+---
+
+## Decision: moment clips are cut for finished games, from the broadcast when it is ready (2026-11-28)
+
+**Context.** `ClipDiscoveryProcessor` cut tags only for groups whose status was `trimmed` or
+`uploaded`. Nothing sets `uploaded`, and `ready_broadcast_for` only offers the broadcast for
+finished statuses, so clips were cut only while a group was exactly `trimmed`, always from the
+full-field `<slug>-raw.mp4`, and a tag that arrived after the game moved past `trimmed` (the usual
+case: people tag after the game) never became a clip. A failed tag-offset write was also ignored
+and the clip created anyway; the tag stayed pending upstream and would be cut again.
+
+**Decided.** The group's status decides; a tag is cut once, from the file it will keep:
+- **No settled trimmed video** (`pending`, `downloaded`, `combined`, `combine_failed`,
+  `trim_failed`, `not_a_game`, `skipped`, none): tags left alone, no API calls. A re-trim puts a
+  group back to `combined`, so its tags wait for the new timeline.
+- **`trimmed`, `pipeline_queued_reprocess`:** when this install renders a broadcast
+  (`post_trim_processing_active()`), wait for it, because a clip cut now would stay full-field for
+  good. Otherwise the trimmed video is final: cut from it.
+- **`ball_tracking_complete`, `pipeline_complete`:** cut from the finished, current broadcast
+  (`ready_broadcast_for`), else the trimmed full-field video.
+- **`pipeline_failed`, `pipeline_cancelled`:** cut from the trimmed full-field video. A broadcast
+  left by a failed or cancelled render may be partial and is not used. *Owner's choice, default
+  shipped:* these could instead wait for a reprocess; they are cut now so the tags are not held
+  indefinitely for a reprocess that may never be asked for.
+- **`complete`, `archived`:** as `pipeline_complete`, limited by `[ARCHIVE] after_upload`, because
+  a clip is written into the game folder (`clips/`) and the archive step copies that folder file by
+  file and, for `move` / `discard`, deletes exactly the files it listed after marking the group
+  `archived`:
+  - `keep` (default): cut.
+  - `copy`: wait while `complete` (the copy is coming), cut once `archived` (local files stay).
+  - `move` / `discard`: never cut. A clip written now would be left in a folder being removed, or
+    cut from a file being deleted.
+  - Any setting: an `archived` group whose trimmed video is gone is skipped silently.
+- **`archived` counts as a finished render** in `recording_locator._RENDER_DONE_STATUSES`. It is
+  reached only from `complete`; without it, reels, clip requests and moment clips for an archived
+  game kept on disk (`copy`) would fall back from the broadcast to the full-field file.
+- **API calls are bounded.** Finished games stay on disk by default, so each is asked for pending
+  tags when first seen, when its `state.json` changes, and otherwise every
+  `settled_recheck_seconds` (15 minutes). *Owner's choice, default shipped:* the interval.
+- **The offset write comes first.** It is what takes a tag off the pending list, so a failed write
+  means no clip and a retry next poll. Tags that cannot be placed (outside the recording, before
+  the trim start) are judged once per `state.json` version.
+- **Known gap.** If the offset write succeeds and `create_clip` then fails, the tag is no longer
+  pending and never gets a clip. It is logged as an error; recovering it needs server support
+  (listing tags that have an offset but no clip).
+
+**Files:** `video_grouper/task_processors/clip_discovery_processor.py`,
+`video_grouper/task_processors/recording_locator.py`, `tests/test_clip_discovery_processor.py`.
