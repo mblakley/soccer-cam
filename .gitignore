@@ -49,11 +49,9 @@ MANIFEST
 *.manifest
 *.spec
 # Keep our build spec files tracked (source of truth for PyInstaller config).
-# SoccerCamService.spec / SoccerCamTray.spec are auto-regenerated when
-# pyinstaller runs from a .py entry point (kept for historical compatibility);
-# SoccerCam.spec is the multi-target spec we drive the actual build from.
-!SoccerCamService.spec
-!SoccerCamTray.spec
+# SoccerCam.spec is the multi-target spec every build uses (CI, the installer
+# script, the simulator script). tests/test_pyinstaller_spec_split.py fails if
+# any other .spec file is committed.
 !video_grouper/installer/SoccerCam.spec
 
 # Installer logs
