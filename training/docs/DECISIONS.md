@@ -194,6 +194,14 @@ uploaded game video), so reel clips landed early by the length of the trimmed-of
 footage. `combined.mp4` is no longer a reel source; a reel whose recording has no trimmed video
 yet reports a blocker and waits instead.
 
+**Clip requests follow the same rule (2026-11-28, #175).** The entry above says clip requests
+"already prefer the processed video"; they did, but with no broadcast they fell back to
+`combined.mp4`, so on an install without a broadcast render every requested clip started early.
+`ClipRequestProcessor` now uses `recording_locator.trimmed_raw_for` + `ready_broadcast_for`, the
+same pair reels use: the finished broadcast, else the trimmed `<slug>-raw.mp4`, never
+`combined.mp4`. A request whose game has no trimmed video yet is left pending and unclaimed (the
+work source has no "blocked" verb for clip requests) and is cut on a later poll.
+
 ---
 
 ## 2026-08-17: Non-uniform camera warp DECLINED for image quality; the mesh READ is adopted as a calibration input
