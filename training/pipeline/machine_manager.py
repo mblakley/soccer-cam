@@ -209,13 +209,25 @@ Invoke-Command -ComputerName {hostname} -Credential $cred -ScriptBlock {{
 """
         return _run_ps1(script, timeout=timeout)
 
-    def send_ntfy(self, message: str, title: str = "Training Pipeline") -> bool:
+    def send_ntfy(
+        self,
+        message: str,
+        title: str = "Training Pipeline",
+        topic: str | None = None,
+    ) -> bool:
         """Send a push notification via NTFY."""
         import httpx
 
+        resolved_topic = (
+            topic if topic is not None else os.environ.get("SOCCER_CAM_NTFY_TOPIC", "")
+        ).strip()
+        if not resolved_topic:
+            logger.debug("NTFY topic not configured; skipping notification")
+            return False
+
         try:
             httpx.post(
-                "https://ntfy.sh/video_grouper_mblakley43431",
+                f"https://ntfy.sh/{resolved_topic}",
                 content=message.encode(),
                 headers={"Title": title},
                 timeout=10,

@@ -1,16 +1,16 @@
-# Config for simulator E2E test -- points at Docker reolink-simulator.
-# All external services (YouTube, TeamSnap, PlayMetrics, NTFY) are REAL.
-# Only the camera is simulated.
+# Config template for simulator E2E test -- points at Docker reolink-simulator.
+# Copy this file to shared_data_simulator/config.ini and fill in real test
+# credentials before running run_simulator_test.ps1 (config.ini is gitignored).
 
 [CAMERA.reolink]
 type = reolink
 device_ip = 127.0.0.1:8180
 username = admin
-password = mblakley82
+password = sim_password
 baichuan_port = 9000
 
 [STORAGE]
-path = C:\Users\markb\projects\soccer-cam\shared_data_simulator
+path = ./shared_data_simulator
 
 [RECORDING]
 min_duration = 60
@@ -42,37 +42,36 @@ token_file = youtube/token.json
 privacy_status = private
 
 [YOUTUBE.PLAYLIST_MAP]
-Hilton Heat BU13 - Guzzetta = Hilton Heat 2012s
-13B Rochester Talone = WNY Flash 2013s
+Example Team = Example Playlist
 
 [TEAMSNAP]
-enabled = true
-client_id = tg_NSujH-SzkADEw2sdfR04DID2dqKrgRwoH2vmdrPU
-client_secret = WlIUOoST_ul9ZOFmsYKSCOgqxGxoUq4661NpyGDsScg
-access_token = 1a8b6b895e73d07173236a6b16825a0f8a45097fcbb65da85b2836da45ab2719
+enabled = false
+client_id = <YOUR_TEAMSNAP_CLIENT_ID>
+client_secret = <YOUR_TEAMSNAP_CLIENT_SECRET>
+access_token = <YOUR_TEAMSNAP_ACCESS_TOKEN>
 refresh_token =
 
 [TEAMSNAP.TEAM.1]
-enabled = true
-team_id = 8200820
-team_name = Hilton Heat BU13 - Guzzetta
+enabled = false
+team_id = 0000000
+team_name = Example Team
 
 [NTFY]
-enabled = true
+enabled = false
 server_url = https://ntfy.sh
-topic = video_grouper_mblakley43431
+topic = soccer_cam_simulator_example
 response_service = true
 auto_respond = true
 
 [PLAYMETRICS]
-enabled = true
-username = mark.blakley@gmail.com
-password = FgErgqJiJ.@CQR3EeNQv
+enabled = false
+username = <YOUR_PLAYMETRICS_EMAIL>
+password = <YOUR_PLAYMETRICS_PASSWORD>
 
 [PLAYMETRICS.TEAM.1]
-enabled = true
-team_id = 213119
-team_name = 13B Rochester Talone
+enabled = false
+team_id = 000000
+team_name = Example Team
 
 [CLOUD_SYNC]
 enabled = false
@@ -83,4 +82,4 @@ enabled = true
 provider = autocam_gui
 
 [BALL_TRACKING.AUTOCAM_GUI]
-executable = C:\Users\markb\AppData\Local\Programs\Autocam\GUI.exe
+executable = C:\Program Files\Autocam\GUI.exe
