@@ -52,6 +52,15 @@ after the bands are installed. Not fixed. Candidates: look again some minutes af
 redo the detection if the field has moved; require a stronger colour (measured fields: spread 46
 to 118; needs the 23 archived games sampled before choosing a line).
 
+**With a pitch on the TV (the Lakefront clip, fullscreen):** look 1 `196..1641`, look 2
+`173..1636`, agreed, bands `0–480 / 480–992 / 992–1840` installed 166 s after the trigger and
+applied. **With the picture shifted down by a third between look 1 and look 2** (standing in for
+a camera moved mid-detection): look 1 `176..1623`, then looks 2–5 were all refused by the colour
+check and the hook gave up with the encoder at stock, 8 minutes after the trigger. So look 1 was
+never used alone, which is the point — but the path taken was "refused", not "two outlines that
+differ"; that second path has only run in the offline test. The TV's picture of the pitch sits
+right on the colour line (channel spread 23–25 against 24), so this setup cannot say more.
+
 ## EXP-ENC-11: the field-colour check reads the colour from the field — blue turf accepted (2026-11-28)
 
 **Why:** `fieldroi` refused any frame whose claimed field rows were not mostly green. The indoor
