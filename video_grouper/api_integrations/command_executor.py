@@ -1,7 +1,11 @@
 """Executes remote commands received over the device link (IDeviceLink).
 
 Commands are validated before execution. Soccer-cam only executes
-commands it understands and considers safe."""
+commands it understands and considers safe.
+
+Every result is ``{"success": bool, "message": str}`` and ``success`` is True
+only when the command actually did what it names. A command this application
+does not handle is answered ``success: False`` -- never acknowledged as done."""
 
 import asyncio
 import logging
@@ -11,12 +15,22 @@ from video_grouper.models.directory_state import SkipDownloadError, skip_downloa
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_COMMANDS = {
+# Commands this application runs.
+SUPPORTED_COMMANDS = {"skip_download"}
+
+# Command names the device link may still send that this application does
+# not handle. Camera control (restart, start/stop recording) and on-camera file
+# deletion go from the camera manager's phone straight to the camera's own API
+# on the local network; they are not this application's job. The names stay
+# recognised so a server that still queues one gets a clear refusal
+# ("<name> is not handled by this application") rather than "unknown command".
+# Until 2026-11-28 these four logged a line and reported success without doing
+# anything.
+NOT_SUPPORTED_COMMANDS = {
     "restart",
     "start_recording",
     "stop_recording",
     "delete_old_files",
-    "skip_download",
 }
 
 
@@ -34,52 +48,25 @@ class CommandExecutor:
         """Execute a command and return the result.
 
         Returns:
-            dict with success: bool, message: str
+            dict with success: bool, message: str. ``success`` is False for a
+            command this application does not run (recognised or not).
         """
         cmd_type = command.type
         params = command.parameters
 
+        if cmd_type in NOT_SUPPORTED_COMMANDS:
+            return _not_supported(cmd_type)
         if cmd_type not in SUPPORTED_COMMANDS:
             return {"success": False, "message": f"Unknown command: {cmd_type}"}
 
         try:
-            if cmd_type == "restart":
-                return await self._restart_camera(params)
-            elif cmd_type == "start_recording":
-                return await self._start_recording(params)
-            elif cmd_type == "stop_recording":
-                return await self._stop_recording(params)
-            elif cmd_type == "delete_old_files":
-                return await self._delete_old_files(params)
-            elif cmd_type == "skip_download":
+            if cmd_type == "skip_download":
                 return await self._skip_download(params, command.camera)
         except Exception as e:
             logger.error("Command execution failed [%s]: %s", cmd_type, e)
             return {"success": False, "message": str(e)}
-
-    async def _restart_camera(self, params: dict) -> dict:
-        """Restart the camera via its API."""
-        # Access camera through the app's camera manager
-        # This is a placeholder — actual implementation depends on camera API
-        logger.info("Executing restart command")
-        return {"success": True, "message": "Restart command sent to camera"}
-
-    async def _start_recording(self, params: dict) -> dict:
-        """Start recording on the camera."""
-        logger.info("Executing start_recording command")
-        return {"success": True, "message": "Recording started"}
-
-    async def _stop_recording(self, params: dict) -> dict:
-        """Stop recording on the camera."""
-        logger.info("Executing stop_recording command")
-        return {"success": True, "message": "Recording stopped"}
-
-    async def _delete_old_files(self, params: dict) -> dict:
-        """Delete old recording files based on retention policy."""
-        days = params.get("older_than_days", 30)
-        logger.info("Executing delete_old_files (older than %d days)", days)
-        # Placeholder — actual deletion would scan the download directory
-        return {"success": True, "message": f"Cleaned files older than {days} days"}
+        # Listed as supported with no code above to run it: still not a success.
+        return _not_supported(cmd_type)
 
     async def _skip_download(self, params: dict, camera: str | None = None) -> dict:
         """Give up on a download that keeps failing, for a person in TTT.
@@ -129,6 +116,17 @@ class CommandExecutor:
         else:
             message = f"{result.file_name} in {result.group} was already skipped"
         return {"success": True, "message": message, "changed": result.changed}
+
+
+def _not_supported(cmd_type: str) -> dict:
+    """The failed result for a command this application does not handle."""
+    logger.warning(
+        "Remote command %s refused: not handled by this application", cmd_type
+    )
+    return {
+        "success": False,
+        "message": f"{cmd_type} is not handled by this application",
+    }
 
 
 def _one_line(text: str, limit: int) -> str:
