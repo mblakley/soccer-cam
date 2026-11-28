@@ -1,6 +1,6 @@
 # Phase SC-2 — Timestamp Matching
 
-**Status**: NOT STARTED
+**Status**: DONE — shipped on `main` (see the 2026-07-03 reconciliation in [ROADMAP.md](ROADMAP.md)). The checklist below was never ticked and is kept as the original plan.
 **Depends on**: SC-1 (for type definitions, not runtime)
 **Goal**: Build the algorithm that converts a wall-clock tag timestamp into a
 video offset within the trimmed game video.

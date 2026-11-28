@@ -47,22 +47,10 @@ _PIPELINE_QUESTIONS = (
     "never built in TTT (planned after the core loop, decided 2026-11-27), and dead "
     "here: TTTQuestionService, the only caller, is never instantiated"
 )
-_DEVICE_AUTH = (
-    "added in mblakley/team-tech-tools#173 (soccer-cam device sign-in), not yet on "
-    "development; refresh the subset once it merges"
-)
-
 KNOWN_MISSING: dict[tuple[str, str], str] = {
-    ("POST", "/api/device-auth/token"): _DEVICE_AUTH,
-    ("POST", "/api/device-auth/refresh"): _DEVICE_AUTH,
     ("POST", "/api/pipeline-questions"): _PIPELINE_QUESTIONS,
     ("GET", "/api/pipeline-questions/{}"): _PIPELINE_QUESTIONS,
     ("PATCH", "/api/pipeline-questions/{}/respond"): _PIPELINE_QUESTIONS,
-    ("POST", "/api/internal/device-link/register"): (
-        "device self-registration (decided 2026-11-27): the route is in a TTT PR "
-        "stacked on #175; remove this entry when the vendored subset is refreshed "
-        "after it merges"
-    ),
 }
 
 # (METHOD, normalized path, body key) -> why TTT does not accept the key.
