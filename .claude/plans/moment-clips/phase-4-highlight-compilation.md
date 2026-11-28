@@ -1,6 +1,6 @@
 # Phase SC-4 — Highlight Compilation & Delivery
 
-**Status**: NOT STARTED
+**Status**: DONE — shipped on `main` (see the 2026-07-03 reconciliation in [ROADMAP.md](ROADMAP.md)). The checklist below was never ticked and is kept as the original plan.
 **Depends on**: SC-3 (clip generation pipeline must be working)
 **Goal**: Extend the clip pipeline to compile per-player highlight reels from
 individual clips, upload them to Supabase Storage and YouTube, and send NTFY
