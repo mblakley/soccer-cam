@@ -9,8 +9,8 @@ Last updated: 2026-04-09 (Priorities 1–7); sections 4.5 and "Player Analytics"
 > (robocopy at `training/pipeline/machine_manager.py:190-194`, `Copy-Item` still at `:156,179`); 3.1
 > `hdd_lock.py` and 4.3 confidence backfill not built; 1.3 Reolink tiling superseded by the full-frame
 > detector. Still open: 4.5 (game-phase audit) and the Player Analytics checkboxes. This file covers
-> training only; the installable product is tracked in `.claude/plans/` (start with
-> `.claude/plans/plan-update/ROADMAP.md`).
+> training only; work on the installable product is recorded in `DECISIONS.md` and the feature plans
+> under `.claude/plans/`.
 
 ## Current State
 
