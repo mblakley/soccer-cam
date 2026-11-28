@@ -114,10 +114,13 @@ Write-Host "[4/7] Setting up shared_data_simulator/..." -ForegroundColor Yellow
 
 $SimConfigExamplePath = Join-Path $SharedDataSim "config.ini.example"
 if (-not (Test-Path $SimConfigPath)) {
-    if (Test-Path $SimConfigExamplePath) {
-        Copy-Item $SimConfigExamplePath $SimConfigPath
+    if (-not (Test-Path $SimConfigExamplePath)) {
+        throw "Missing $SimConfigExamplePath"
     }
-    throw "Created shared_data_simulator\config.ini from config.ini.example — fill in test credentials before running."
+    # The template works as-is against the Docker simulator: its camera password matches
+    # the docker-compose default and every external integration is disabled.
+    Copy-Item $SimConfigExamplePath $SimConfigPath
+    Write-Host "Created shared_data_simulator\config.ini from config.ini.example" -ForegroundColor Yellow
 }
 
 # Create subdirectories
