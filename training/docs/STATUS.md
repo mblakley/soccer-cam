@@ -1,31 +1,6 @@
 # Current Status
 
-*Last updated: 2026-11-28 — plan update of the installable product: `main` is not releasable until PR #165 lands (see the entry below); far-field bits: build 4925 on the camera (bands + game-start hook, hook off by default); reviewed, and the source is now ahead of the camera*
-
-## 2026-11-28 — plan update (installable product): `main` is not releasable; five blockers listed; plan docs reconciled
-
-Docs only, no code changed. The full list with file:line evidence is
-`.claude/plans/plan-update/ROADMAP.md`; this entry is the pointer.
-
-- **A service built from `main` exits at startup.** The build does not collect the integration
-  port implementations (`hiddenimports=[]` in `video_grouper/installer/VideoGrouper.spec`), so
-  `build_port` raises `LookupError`; it also does not bundle `web/static`. Both are fixed in
-  PR #165, which is open and mergeable. The latest release, v0.5.14, predates both, so installed
-  users are not affected yet.
-- **Nothing in CI would have caught it.** No workflow runs pytest or starts the built service,
-  and the spec test checks the root specs rather than the one that ships.
-- **Three features misreport or produce the wrong output:** four remote commands return success
-  without acting (`command_executor.py:60-82`); moment clips are never cut from the broadcast view
-  and tags on a finished game are skipped (`clip_discovery_processor.py:68`); clip requests fall
-  back to the untrimmed `combined.mp4` (`clip_request_processor.py:370`).
-- **Also listed there, lower priority:** seam correction drops audio; device sign-in (PR #156)
-  conflicts with `main`; unsigned installer; compiled loader not shipped; calibration toolkit not
-  in the installer or Docker image; LAN bind has no login; contract test's `KNOWN_MISSING` is stale.
-- **Plan docs brought up to date:** `ttt-integration-ports/PLAN.md` (registration and
-  stitch-profile pull were shipped in #160), `youtube-byo-quota/ROADMAP.md` status line,
-  `moment-clips/` phase statuses, and dated notes on `training/docs/ROADMAP.md`,
-  `training/ROADMAP.md` and `TODO.md`.
-- **Next:** Mark picks which blockers to fix; nothing was started.
+*Last updated: 2026-11-28 — far-field bits: build 4925 on the camera (bands + game-start hook, hook off by default); reviewed, and the source is now ahead of the camera*
 
 ## 2026-11-28 — FAR-FIELD BITS: build 4925 is on the camera; ten windows and field bands work; the game-start hook is built but NOT ready (off)
 

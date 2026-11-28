@@ -42,11 +42,11 @@ Status 2026-11-27:
      camera ids itself (no hand-typed `camera_id`). _Client side shipped in #160
      (`device_link_processor.py` `_maybe_register_cameras`); checked 2026-11-28. The TTT route has since
      merged, so the two `KNOWN_MISSING` entries in `tests/contracts/test_ttt_api_contract.py` and the
-     vendored schema subset are due a refresh (plan-update L13)._
+     vendored schema subset are due a refresh._
    - [x] **Stitch-profile pull** (decided 2026-11-27): profiles saved in TTT's calibration tool are
      pulled down to the device (documented before but never wired). _Shipped in #160
      (`_maybe_pull_stitch_profile`, hourly); checked 2026-11-28. Renders do not use the pulled file
-     unless `[PIPELINE.stitch] stitch_profile_path` points at it (plan-update L12)._
+     unless `[PIPELINE.stitch] stitch_profile_path` points at it._
 6. [ ] `IAccount` over the device-sign-in client (#156, on hold for TTT device-auth in production);
    delete remaining dead client methods; contract test shrinks with them.
 
