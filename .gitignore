@@ -218,6 +218,7 @@ certs/
 # Simulator runtime state (matches /shared_data/* convention)
 /shared_data_simulator/*
 !/shared_data_simulator/.gitkeep
+!/shared_data_simulator/config.ini.example
 
 # Stray test/demo media outputs at repo root
 /*.mp4

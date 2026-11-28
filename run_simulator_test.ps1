@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Start a real E2E test: Docker camera simulator + installed Windows service + tray.
 
@@ -111,6 +111,17 @@ try {
 # Step 4: Set up shared_data_simulator directory
 # ---------------------------------------------------------------
 Write-Host "[4/7] Setting up shared_data_simulator/..." -ForegroundColor Yellow
+
+$SimConfigExamplePath = Join-Path $SharedDataSim "config.ini.example"
+if (-not (Test-Path $SimConfigPath)) {
+    if (-not (Test-Path $SimConfigExamplePath)) {
+        throw "Missing $SimConfigExamplePath"
+    }
+    # The template works as-is against the Docker simulator: its camera password matches
+    # the docker-compose default and every external integration is disabled.
+    Copy-Item $SimConfigExamplePath $SimConfigPath
+    Write-Host "Created shared_data_simulator\config.ini from config.ini.example" -ForegroundColor Yellow
+}
 
 # Create subdirectories
 New-Item -ItemType Directory -Path (Join-Path $SharedDataSim "youtube") -Force | Out-Null
