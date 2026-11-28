@@ -4,11 +4,18 @@ import datetime
 import logging
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+if sys.platform != "win32":
+    pytest.skip(
+        "pywin32 is Windows-only; this module tests the Windows tray automation",
+        allow_module_level=True,
+    )
 
 from video_grouper.tray.autocam_automation import (
     _execute_autocam_gui_automation,

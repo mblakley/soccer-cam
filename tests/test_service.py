@@ -2,6 +2,14 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip(
+        "pywin32 is Windows-only; this module tests the Windows service wrapper",
+        allow_module_level=True,
+    )
+
 # Add the project root to the Python path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
