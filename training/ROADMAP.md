@@ -1,5 +1,8 @@
 # Ball Detection Training Roadmap
 
+> **Superseded (noted 2026-11-28).** This is the v2 training plan, last edited 2026-04-25. The live
+> record is `training/docs/STATUS.md`, `DECISIONS.md` and `training/docs/ROADMAP.md`. Kept for history.
+
 ## Current Plan (v2 Training)
 
 ### Active Now
