@@ -22,10 +22,17 @@ real output on completion. The new ``_mp4_has_moov_atom`` is a direct
 box-walk, no PyAV.
 """
 
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+if sys.platform != "win32":
+    pytest.skip(
+        "pywin32 is Windows-only; this module tests the Windows tray automation",
+        allow_module_level=True,
+    )
 
 from video_grouper.tray.autocam_automation import (
     _autocam_still_writing,

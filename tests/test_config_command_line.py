@@ -92,12 +92,17 @@ class TestMainFunction:
     @patch("video_grouper.__main__.load_application_config")
     @patch("video_grouper.__main__.parse_arguments")
     async def test_main_with_custom_config(
-        self, mock_parse_args, mock_load_config, mock_app_class, mock_config
+        self,
+        mock_parse_args,
+        mock_load_config,
+        mock_app_class,
+        mock_config,
+        tmp_path,
     ):
         """Test main function with custom config path."""
         # Setup mocks
         mock_args = MagicMock()
-        mock_args.config = "C:/custom/config.ini"  # Use Windows-style path
+        mock_args.config = str(tmp_path / "config.ini")  # absolute on any OS
         mock_parse_args.return_value = mock_args
 
         mock_load_config.return_value = mock_config
@@ -115,7 +120,7 @@ class TestMainFunction:
 
         # Verify calls
         mock_parse_args.assert_called_once()
-        custom_path = Path("C:/custom/config.ini")
+        custom_path = tmp_path / "config.ini"
         mock_load_config.assert_called_once_with(custom_path)
         # Phase 1: __main__ now passes config_path through so the auth
         # server's /config editor knows where to write back to.
