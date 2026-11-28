@@ -216,6 +216,27 @@ async def test_executor_result_is_reported(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_command_this_application_does_not_handle_is_completed_as_failed(
+    tmp_path,
+):
+    # The real executor, end to end: the refusal reaches complete_command as
+    # a failed result, word for word, and nothing is reported as done.
+    from video_grouper.api_integrations.command_executor import CommandExecutor
+
+    link = FakeDeviceLink.replying(commands=[DeviceCommand("c1", "restart")])
+    executor = CommandExecutor(MagicMock())
+    await _processor(tmp_path, link, command_executor=executor).discover_work()
+    assert link.command_calls == [
+        ("ack", "c1"),
+        (
+            "complete",
+            "c1",
+            {"success": False, "message": "restart is not handled by this application"},
+        ),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_no_commands_no_command_calls(tmp_path):
     link = FakeDeviceLink.replying(camera_enabled={"front": True})
     executor = _executor()
