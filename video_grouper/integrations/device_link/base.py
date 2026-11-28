@@ -23,7 +23,7 @@ from video_grouper.integrations.registry import Provider
 
 @dataclass(frozen=True)
 class DeviceCommand:
-    """A remote command for this install (``type`` e.g. ``"restart"``)."""
+    """A remote command for this install (``type`` e.g. ``"skip_download"``)."""
 
     id: str
     type: str
