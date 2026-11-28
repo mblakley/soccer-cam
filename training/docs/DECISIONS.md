@@ -79,6 +79,80 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-11-27: A person can skip a download that keeps failing (`skipped` file status) (Mark)
+
+**Context.** Since the 2026-08-06 watermark decision (shipped as PR #141), a recording the camera
+keeps listing but that never downloads -- corrupt on the SD card, say -- stays `download_failed`.
+The downloader only marks a file `abandoned` when the camera confirms it is gone, which is right
+("when in doubt, keep footage"), so this file is retried by the StateAuditor every pass and holds
+its camera's watermark, and with it the archiving of every later game, indefinitely. The only
+way out was editing `state.json` by hand. Mark: "we should also allow marking a download as
+'skip' if it continuously fails, using the soccer-cam or TTT UI."
+
+**Decided:**
+- **`skipped` is a terminal file status that only a person sets.** It records a deliberate
+  decision to give up on footage, so it is never set automatically -- that is what `abandoned`
+  is for, and #141's rule for it is unchanged. The file entry records `skipped_at`, `skipped_by`
+  (`"dashboard"`, or the TTT user later) and an optional `skip_reason`, and sets `skip=True`.
+- **It is settled everywhere #141 asks "settled?"**: in `SETTLED_FILE_STATUSES` (so the
+  watermark passes it, and with it the archive guard); `skip=True` keeps the StateAuditor and the
+  poller's discovery/reconcile passes from re-queuing it; the DownloadProcessor refuses a skipped
+  file still in its queue and its retry-exhaustion hook never overwrites one. The rest of the
+  group combines without it (`is_ready_for_combining` already ignores `skip` files). The status
+  sets moved from `camera_poller.py` to `models/directory_state.py` (unchanged contents, split
+  into `DOWNLOADED_FILE_STATUSES` + `GAVE_UP_FILE_STATUSES`) so the download processor and the
+  dashboard can share them without importing the poller.
+- **One core function, two callers.** `video_grouper.models.directory_state.skip_download(
+  storage_path, group_dir, file_path, by, reason=None) -> SkipResult` validates and writes under
+  the state file's `FileLock`, and raises `SkipDownloadError` (a `ValueError`) on an unknown
+  group/file, a missing `by`, a file that already downloaded (nothing to give up), one that is
+  downloading right now, or a group already past download. Re-skipping is a no-op that keeps the
+  first record. The dashboard's `POST /downloads/skip` calls it; the TTT command will call the
+  same function. `list_stuck_downloads(storage_path)` is the matching read.
+- **A skip wins over a stale in-memory copy.** `DirectoryState` saves rewrite the whole file map,
+  and the download processor holds one for the length of a download, so a skip made meanwhile
+  was silently reverted by the next sibling save. Saves now read under the lock and adopt any
+  on-disk `skipped` entry. Nothing un-skips a file today; a future "un-skip" must clear the
+  on-disk entry itself.
+- **Repeated failure is recorded on the file** so the dashboard can show it without logs:
+  `failed_attempts` (+1 per exhausted retry round, i.e. per `on_item_permanently_failed`, and only
+  when the file is `download_failed` -- a round that never tried a download, such as low disk,
+  is not a failing download and must not offer a Skip), `error_message` + `last_failed_at` (per
+  failed attempt).
+- **A skipped file is out of the game video, even with bytes on disk** (added 2026-11-28 after
+  review). A download that stopped short leaves its partial file behind, and combine and corrupt
+  recovery pick inputs from the folder, so both leave out `skipped_file_names(group)`; and the
+  group's first file -- video time 0 for parent event-tap anchors -- is the first one not
+  skipped. A skip that lands while the downloader is probing the camera is caught right after it
+  marks the file `downloading` (that save adopts the skip); one after that is refused. A skip
+  reason is capped at 200 characters by `skip_download` itself, not only by the form.
+- **The error is the camera's reason, not "Download failed for <name>".** `download_file` keeps
+  returning a bare bool for its callers; `Camera.last_download_error` carries why (HTTP status,
+  short read, timeout, disk full, the Baichuan error...), cleared at the start of each download
+  and set on every failure path in `dahua.py` and `reolink.py`/`reolink_download.py`. Reolink's
+  helpers run in a worker thread on their own loop and return bool/None, so they leave notes in a
+  `ContextVar` collector the camera reads after the call, rather than changing every helper's
+  signature. With no reason set the processor stores "the camera reported a failure with no
+  reason". A person deciding to give up footage for good should see the cause, not the file name
+  repeated back.
+- **Dashboard UX:** a "Downloads that keep failing" section lists files that are
+  `download_failed` (or `pending` after a failed round) in groups still downloading, with
+  camera, group, recording time, rounds, last error. Skip is two steps -- a confirmation page
+  that says what is given up (and takes the reason), then Confirm skip -- because the dashboard
+  reloads every 10 s and would reset an in-table confirm control. Result messages travel as an
+  unguessable token, not as text in the URL.
+
+**Trade-off:** a skip is one-way from the UI. That is intended -- it is the person's statement
+that the footage is gone -- and the confirmation page says so before they commit.
+
+**Files:** `video_grouper/models/directory_state.py`, `video_grouper/models/recording_file.py`,
+`video_grouper/task_processors/download_processor.py`, `video_grouper/task_processors/camera_poller.py`,
+`video_grouper/web/auth_server.py`, `video_grouper/web/static/soccer-cam.css`,
+`video_grouper/web/preview.py`, `tests/test_skip_download.py` (+ cases in the poller, auditor,
+archive, download processor and dashboard tests).
+
+---
+
 ## 2026-11-26: Product behavior for the game-day loop with team-tech-tools (Mark)
 
 **Context.** A cross-repo audit (code + a full local run of TTT `development`) found the loop
@@ -2493,3 +2567,62 @@ the normal onboarding process. It should be possible to skip the camera setup st
   it. It is unreachable while it is out at a game. During those hours the camera poller logs
   "unable to connect" at INFO, not as an error, and the device link backs off after a failed probe
   (5 min, doubling to 1 h; #160).
+
+## Decision: a stuck download can be skipped from TTT; skip commands are addressed to one install (2026-11-28)
+
+A download that keeps failing holds its camera's watermark, and with it the archiving of every
+later game, until a person gives up on it. The local dashboard could already skip one (#161); a
+camera manager away from the install could not.
+
+- **Same decision, same function.** TTT queues a camera command `skip_download` (`parameters`:
+  `machine_id`, `group_dir`, `file_name`, `reason`, `requested_by`). The `CommandExecutor` runs the
+  dashboard's own `directory_state.skip_download`, recorded as `TTT: <requested_by>`, and completes
+  the command with `success`, a message a person can read (the refusal, when it is refused), and
+  whether anything changed. No second code path decides what may be skipped.
+- **Installs report their stuck list.** Each device-link tick reads `list_stuck_downloads` and
+  sends it through `IDeviceLink.report_stuck_downloads` (TTT: `PUT
+  /api/internal/device-link/stuck-downloads`, which replaces this machine's whole list; `[]` clears
+  it) when the list changed, and at least hourly regardless, so TTT can tell a current list from an
+  install gone quiet. Only when the link has an account (the camera-registration gate): a TTT-off
+  install reads and sends nothing. Entries go out under the camera's TTT id; one whose camera TTT
+  doesn't know is left out, and new camera ids trigger a resend.
+- **Skip commands are addressed by `machine_id`.** Several installs can share one TTT camera (it
+  is identified by serial and joined by possession, entry above), and a camera command is polled
+  by every install that has that camera. A file in `2026.07.01-10.00.00` on one install means
+  nothing on another. So a command whose `parameters` carry a `machine_id` that isn't this install's
+  is neither acknowledged nor run here: it stays pending for its install. Commands without a
+  `machine_id` behave as before.
+
+## Decision: a group whose every file was skipped settles as `skipped` (2026-11-28)
+
+**Context.** The 2026-11-27 skip decision lets a person give up on a download that keeps failing.
+The rest of the group combines without that file. But when every file in a group was skipped,
+`is_ready_for_combining()` is False (nothing to combine), so the group never left the download
+phase. It no longer held the camera watermark, since skipped files are settled. Nothing settled
+the group itself, though: the StateAuditor looked at it on every pass, `list_stuck_downloads` kept
+reading it, and the dashboard showed it as `pending` indefinitely.
+
+**Decided.**
+- **New settled group status `skipped`** (`SKIPPED_GROUP_STATUS`), added to
+  `SETTLED_GROUP_STATUSES`. It means exactly "this group has files and a person skipped every one
+  of them": nothing to combine, trim, upload or archive.
+- **Not `not_a_game`.** That status records a person's or the duration check's verdict that the
+  recording was no match. An all-skipped group may well have been a real game whose footage was
+  lost. Reusing `not_a_game` would misreport that on the dashboard and in any later sync.
+- **Set in both places a group can end up all-skipped.** `skip_download` sets it in the same
+  locked write as the last skip. The StateAuditor sets it for a group already in that state on
+  disk (skipped before this change). `DirectoryState` saves keep an on-disk `skipped` group over a
+  stale in-memory download-phase status, the same rule as a skipped file entry.
+- **Derived, so reversible by data, not by a person.** If a file that is not skipped joins the
+  group later (the poller appending a segment within the 5 s gap), the auditor puts the group
+  back to `pending` and the normal download/combine flow resumes. No files are skipped or
+  un-skipped by this, and nothing is deleted. A skipped group stays on local disk, because the
+  archive step only takes `complete` groups.
+- **Where it is honoured:** the auditor stops queuing downloads (settled set) and never queues a
+  combine (`is_ready_for_combining` is False). The watermark already passed its files. The
+  dashboard's game list shows the raw status, `skipped`, next to the file count, like
+  `not_a_game` and `archived`. The stuck-downloads list leaves settled groups out. Reprocess does
+  not roll `skipped` back, because it is not one of its terminal statuses.
+
+**Files:** `video_grouper/models/directory_state.py`, `video_grouper/task_processors/state_auditor.py`,
+`tests/test_skip_download.py`, `tests/test_state_auditor_enhanced.py`.

@@ -1,6 +1,6 @@
 # Phase SC-1 — API Client
 
-**Status**: NOT STARTED
+**Status**: DONE — shipped on `main` (see the 2026-07-03 reconciliation in [ROADMAP.md](ROADMAP.md)). The checklist below was never ticked and is kept as the original plan.
 **Depends on**: team-tech-tools API endpoints (see ROADMAP.md cross-repo deps)
 **Goal**: Create an HTTP client for the team-tech-tools REST API and a thin
 Supabase Storage upload helper. Soccer-cam does NOT connect to the database

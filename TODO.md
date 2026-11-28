@@ -1,5 +1,10 @@
 # Ball Tracking TODO List
 
+> **Stale (noted 2026-11-28).** A March–April 2026 scratch list from the FP16 labeling run; nothing under
+> "Currently Running" is running, and it cites files that no longer exist. Use `training/docs/STATUS.md`
+> for current work. The one idea here that is still open (person detection for player clustering) is in
+> `training/docs/ROADMAP.md` under "Player Analytics".
+
 ## Currently Running
 - [ ] **FP16 batch labeling** — Running on all 9 games with FP16 model (conf=0.25)
   - Background task ID: bysoyntpt
