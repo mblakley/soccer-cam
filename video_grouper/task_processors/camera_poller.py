@@ -226,6 +226,9 @@ class CameraPoller(PollingProcessor):
     ):
         super().__init__(storage_path, config, poll_interval)
         self.camera = camera
+        # When this install last reached the camera, from its recorded
+        # connection history (None if there is none).
+        camera.seed_last_reachable()
         self.download_processor = download_processor
         self._last_processed_time = None
         self._last_poll_found_files = True
@@ -256,10 +259,14 @@ class CameraPoller(PollingProcessor):
                     "CAMERA_POLLER: Camera %s disabled on this machine, skipping",
                     self.camera.name,
                 )
+                # Another computer polls it now; this one claims nothing.
+                self.camera.forget_poll()
                 return
 
-            # Check if camera is available
+            # Check if camera is available. The result is also what this
+            # install reports about reaching the camera (no extra camera call).
             is_available = await self.camera.check_availability()
+            self.camera.record_poll(is_available)
             if not is_available:
                 self._unplug_notified = False
                 self._clear_cleanup_state()

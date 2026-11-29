@@ -4,6 +4,7 @@ registered; camera status + commands only with a camera id; camera state only
 with a machine id), and every call fails on its own without raising."""
 
 import logging
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +12,7 @@ import pytest
 
 from video_grouper.api_integrations.ttt_api import TTTApiClient
 from video_grouper.integrations.device_link import (
+    CameraContact,
     DeviceCamera,
     DeviceCommand,
     HeartbeatReply,
@@ -160,20 +162,50 @@ async def test_empty_health_falls_back_to_the_plain_heartbeat():
     client.send_heartbeat.assert_called_once_with("svc-1", "online")
 
 
+REACHED_AT = datetime(2026, 11, 28, 15, 12, tzinfo=UTC)
+REACHABLE = CameraContact(reachable=True, last_contact_at=REACHED_AT)
+AWAY = CameraContact(reachable=False, last_contact_at=REACHED_AT)
+NEVER = CameraContact(reachable=False, last_contact_at=None)
+
+
 @pytest.mark.asyncio
-async def test_camera_status_online_and_commands_for_the_camera_id():
+async def test_commands_for_the_camera_id_with_no_contact_claim():
+    """No contact known (not polled here, or not yet): the camera is not
+    reported at all -- never the old unconditional "online"."""
     link, client = _link(camera_id="cam-9")
     await link.heartbeat()
-    client.update_camera_status.assert_called_once_with(
-        camera_id="cam-9", status="online"
-    )
+    client.update_camera_status.assert_not_called()
     client.get_pending_commands.assert_called_once_with("cam-9")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("contact", "status"),
+    [(REACHABLE, "online"), (AWAY, "offline"), (NEVER, "offline")],
+)
+async def test_reports_what_the_poller_found(contact, status):
+    link, client = _link(camera_id="cam-9")
+    await link.heartbeat(contacts={"front": contact})
+    # the configured id (no name) is this install's only camera
+    client.update_camera_status.assert_called_once_with(
+        camera_id="cam-9",
+        status=status,
+        reachable=contact.reachable,
+        last_contact_at=contact.last_contact_at,
+    )
+
+
+@pytest.mark.asyncio
+async def test_unnamed_camera_id_is_not_guessed_among_several_cameras():
+    link, client = _link(camera_id="cam-9")
+    await link.heartbeat(contacts={"front": REACHABLE, "back": AWAY})
+    client.update_camera_status.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_no_camera_id_no_camera_calls():
     link, client = _link(camera_id="")
-    assert await link.heartbeat() == HeartbeatReply()
+    assert await link.heartbeat(contacts={"front": REACHABLE}) == HeartbeatReply()
     client.update_camera_status.assert_not_called()
     client.get_pending_commands.assert_not_called()
 
@@ -181,9 +213,12 @@ async def test_no_camera_id_no_camera_calls():
 @pytest.mark.asyncio
 async def test_configured_camera_id_is_the_fallback_until_registration():
     link, client = _link(camera_id="cam-typed")
-    await link.heartbeat()
+    await link.heartbeat(contacts={"front": AWAY})
     client.update_camera_status.assert_called_once_with(
-        camera_id="cam-typed", status="online"
+        camera_id="cam-typed",
+        status="offline",
+        reachable=False,
+        last_contact_at=REACHED_AT,
     )
 
 
@@ -217,9 +252,12 @@ async def test_registers_machine_and_cameras_and_heartbeats_each():
             "mac_address": "AA:BB:CC:00:11:22",
         }
     ]
-    await link.heartbeat()
+    await link.heartbeat(contacts={"front": REACHABLE, "no-serial": AWAY})
     client.update_camera_status.assert_called_once_with(
-        camera_id="c-1", status="online"
+        camera_id="c-1",
+        status="online",
+        reachable=True,
+        last_contact_at=REACHED_AT,
     )  # the registered id replaces the hand-typed one
     client.get_pending_commands.assert_called_once_with("c-1")
 
@@ -350,10 +388,10 @@ async def test_each_heartbeat_call_fails_on_its_own(caplog):
     link, _ = _link(client, machine_id="me")
     await link.register(CAPS)
     with caplog.at_level(logging.WARNING):
-        reply = await link.heartbeat()
+        reply = await link.heartbeat(contacts={"front": REACHABLE})
     assert reply.camera_enabled == {"front": True}
     assert [c.id for c in reply.commands] == ["c1"]
-    assert "Heartbeat failed: status down" in caplog.text
+    assert "camera status report failed: status down" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -363,7 +401,7 @@ async def test_lookup_failures_mean_no_news_and_no_commands(caplog):
     client.get_pending_commands.side_effect = RuntimeError("down")
     link, _ = _link(client, machine_id="me")
     with caplog.at_level(logging.WARNING):
-        assert await link.heartbeat() == HeartbeatReply()
+        assert await link.heartbeat(contacts={"front": AWAY}) == HeartbeatReply()
     assert "Failed to sync camera enabled state" in caplog.text
     assert "Failed to poll commands" in caplog.text
     client.update_camera_status.assert_called_once()
@@ -460,7 +498,7 @@ async def test_an_expired_token_is_refreshed_and_the_service_registers(expired_t
 @pytest.mark.asyncio
 async def test_signed_out_heartbeat_sends_nothing_and_reports_no_news():
     link, client = _link(_client(signed_in=False), machine_id="me")
-    assert await link.heartbeat() == HeartbeatReply()
+    assert await link.heartbeat(contacts={"front": REACHABLE}) == HeartbeatReply()
     client.update_camera_status.assert_not_called()
     client.list_machine_cameras.assert_not_called()
     client.get_pending_commands.assert_not_called()

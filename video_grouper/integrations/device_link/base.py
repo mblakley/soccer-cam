@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from video_grouper.integrations.registry import Provider
@@ -69,6 +70,19 @@ class DeviceHealth:
 
 
 @dataclass(frozen=True)
+class CameraContact:
+    """Whether this install could reach one of its cameras, as its camera
+    poller last found it (no extra call to the camera). Away from this
+    install's network -- at a game, on its battery -- a camera is unreachable
+    and that is normal, so this is reported as a fact, not as a fault."""
+
+    reachable: bool  # the latest poll reached the camera
+    last_contact_at: (
+        datetime | None
+    )  # when this install last reached it (UTC); None: never
+
+
+@dataclass(frozen=True)
 class StuckDownload:
     """A download that keeps failing and holds up its camera's watermark, as
     ``directory_state.list_stuck_downloads`` finds it. A person elsewhere can
@@ -105,8 +119,15 @@ class IDeviceLink(Provider, ABC):
         link's id for each camera by name ({} when it can't say right now)."""
 
     @abstractmethod
-    async def heartbeat(self, health: DeviceHealth | None = None) -> HeartbeatReply:
-        """Check in ("online"); the reply carries camera state and commands."""
+    async def heartbeat(
+        self,
+        health: DeviceHealth | None = None,
+        contacts: dict[str, CameraContact] | None = None,
+    ) -> HeartbeatReply:
+        """Check in; the reply carries camera state and commands. ``contacts``
+        is, by camera name, what this install knows about reaching each camera
+        it polls; a camera missing from it (not polled here, or not polled yet
+        since start-up) is reported without a claim either way."""
 
     @abstractmethod
     async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
