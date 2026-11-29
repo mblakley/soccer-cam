@@ -4,6 +4,79 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-ENC-14: the main stream above the 20.97 Mbps cap — clean to 35 Mbps, the recorder keeps up at 30, the QP floor moves (2026-11-29)
+
+**Hypothesis:** the 20.97 Mbps ceiling is enforced only in the camera's app (EXP-ENC-06), so the
+kernel's own rate-control command can run the main stream above it, at a chosen rate, with nothing
+dropped, and the recorder will write it.
+
+**Setup:** build 4928, nothing flashed for this. `setevbr` through `/proc/hdal/venc/cmd`, with
+`FrameRate=20000` (thousandths) and the byte rate varied:
+`vdoenc setevbr 0 1 0 <ByteRate> 20000 40 20 35 <MinQP> 51 35 <MinQP> 51 0 10 -2 50 30 <StillQP> <StillQP> <StillQP>`.
+The television was off, so the scene was the still room, which needs 2.7 Mbps at the stock
+settings. Demand was forced instead by lowering the minimum and "still" QP from 25 and 32 to 8
+(to 4 for the last run), so that at every rate asked the byte rate, not the QP floor, was the
+limit. Each run: write the command, wait 12 s, copy 120 s of the live main stream over RTSP
+(`verify/stream_quality.py`), count packets, read slice QPs, count `size not enough` in `dmesg`.
+
+**Result 1 — the rate asked is the rate delivered, up to 35 Mbps:**
+
+| asked | delivered | frames in 120 s | longest gap | gaps over 150 ms | mean P QP | kernel drop messages |
+|---|---|---|---|---|---|---|
+| stock rate control | 2.73 Mbps | 2401 | 84 ms | 0 | 28 | 0 |
+| 20.97 Mbps | 20.97 | 2400 | 131 ms | 0 | 17.8 | 0 |
+| 26.21 Mbps | 26.21 | 2400 | 133 ms | 0 | 16.5 | 0 |
+| 30.00 Mbps | 29.99 | 2399 | 151 ms | 1 | 15.7 | 0 |
+| 35.00 Mbps | 34.99 | 2400 | 170 ms | 6 | 15.2 | 0 |
+| 40.00 Mbps | 39.90 | 2394 | 197 ms | 43 | 14.2 | 0 |
+| 50.00 Mbps | 33.88 | 1601 (13.3 fps) | 2084 ms | 95 | 12.7 | 0 |
+
+Up to 35 Mbps every frame arrives. At 40 six frames in 2400 are missing and delivery is uneven;
+at 50 a third of the frames are gone and keyframes arrive irregularly. The kernel logged no
+`size not enough, drop frame` at any rate, so the losses at 40 and 50 are not the output ring
+overflowing as EXP-ENC-06 expected, or not logged as that. Where they happen (the streaming server,
+the 100 Mbit link, the CPU) was not found. This is the live-stream path; the recorder was tried
+at 30 only.
+
+**Result 2 — the QP floor moves.** With `MinQP` 8 the stream ran at QP 13 to 18, against a stock
+floor of 25. The table in `/proc/vencrc/info` shows the new limits (`8/35/51`).
+
+**Result 3 — the recorder keeps up at 30 Mbps.** With the rate at 30 Mbps the camera was made to
+record at home for two minutes (the override helper in `camsh.py`, then `SetRecV20`). The file grew
+by 75 MB every 20 s. The finished main-stream file: 455.7 MB, **30.03 Mbps, 20.00 fps, 2422 frames
+in 121.1 s, longest gap 51 ms, a keyframe every 40 frames, audio present, decodes without an
+error.** Starting and stopping the recording did not touch the rate control: the row in
+`/proc/vencrc/info` read the same before, during and after. No kernel drop messages.
+
+**Result 4 — what the command leaves changed, and how to undo it.** After a `setevbr` write the
+rate-control row differs from the app's in more than the fields the command names: the mode reads
+`EVBR(m)` instead of `EVBR(s)`, the still-QP offset `(-4)` becomes `(0)`, `bt` goes from 2 to 0 and
+the maximum frame size from 3145728 to 0. None of that caused anything visible in these runs.
+Undo, as in EXP-ENC-09: `SetEnc` with `bitRate=10240`, then `bitRate=20480`; the row then read
+`EVBR(s) … 41943040 25/35/51 25/35/51 … 32/32/32(-4) … 2 3145728`, the app's own values.
+
+**Conclusion:** the hypothesis holds to 35 Mbps on the live stream and to 30 Mbps through the
+recorder. More bitrate is available with no patch to the camera's app: a root-filesystem script
+that issues this command when recording starts (and re-issues it when the app rebuilds the encode
+path) would do it. The app patch that raises the provisioned rate (lever 4, route 2 in
+`FAR_FIELD_BITS.md`) is not needed to get there. At 30 Mbps a recording takes 13.5 GB an hour
+against 9.4 today.
+
+**Limits, all real:**
+- The scene was a still room forced to demand bits with a QP floor of 8. A game does not look
+  like that: there the stream sits at QP 34 to 35 at the cap, and what 30 Mbps does to the far side
+  of a pitch was not measured. The rule of thumb (bitrate doubles per 6 QP) says about 3 QP.
+- Two minutes per rate, one recording of two minutes. Nothing here shows an hour.
+- The recorder was tried at 30 Mbps only; whether it keeps up at 35 is not known.
+- The camera did not roll segments during the recording (the recording daemon yields while the
+  override is held), so rollover at the higher rate is untested.
+- Whether the app re-applies its own rate control during a game (a day/night switch, a stream
+  reconfiguration) is not known; the ROI daemon had to re-apply every five minutes for that reason.
+- No picture comparison: the television was off.
+
+**Camera left:** rate control back to the app's values and verified, recording off, the override
+released, and the two test clips removed by the camera's own recording daemon when it resumed.
+
 ## EXP-ENC-13: telling a pitch from a blank scene — the outline must follow the picture; the colour rule was refusing real pitches (2026-11-28)
 
 **Why:** EXP-ENC-12 left the detector accepting any still scene of one colour (a dark web page on
