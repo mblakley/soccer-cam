@@ -10,9 +10,10 @@ matches the PC model on real frames, the aarch64 build under qemu gives the same
 numbers as the host build, and it reads the camera's own snapshot format
 (baseline JPEG). It accepts all 72 frames tried from 24 recorded games and
 refuses blank frames, sky, a room and a television across a room (EXP-ENC-13).
-On the camera a refused frame takes about 80 s at `nice 19` and an accepted one
-about twice that, because the last check runs the network a second time; it
-uses about 23 MB (EXP-ENC-07/08/13). Its output has been applied there by
+On the camera a frame refused by the first two checks takes about 80 s at
+`nice 19`; one that reaches the third check, accepted or not, takes about 160 s,
+because that check runs the network a second time. It uses about 23 MB
+(EXP-ENC-07/08/13). Its output has been applied there by
 `S37_RoiQp` (EXP-ENC-08, EXP-ENC-10). Builds from 4925 carry `S38_FieldRoi`, a
 hook that runs it when recording starts and keeps checking while the recording
 runs; the hook is off by default. The tool has never been shown the camera's
@@ -81,7 +82,7 @@ None of them has an off switch.
    180 rows, and the far line must move at least 0.45 of the way with it. An
    outline read off the scene does (0.53 to 1.59 on game frames); the outline
    the network returns out of habit for a blank frame does not move at all,
-   and for a room or a television across a room it moves 0.09 to 0.38
+   and for a room or a television across a room it moves 0.00 to 0.39
    (EXP-ENC-13). This is the check that says "this is a pitch".
 
 Until EXP-ENC-13 there was no third check and the middle had to be "a colour".
