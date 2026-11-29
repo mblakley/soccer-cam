@@ -25,6 +25,7 @@ fi
   echo "Stranded work in $cwd (branch '$branch'):"
   [ -n "$dirty" ] && printf 'Uncommitted:\n%s\n' "$dirty"
   [ -n "$unpushed" ] && echo "$unpushed"
-  echo "Commit and push it (worktree branch), or tell Mark explicitly why it is being left."
+  echo "Commit and push it (worktree branch), or tell the user explicitly why it is being left."
+  echo "Never push a branch or commit that predates the 2026-11-28 history rewrite; re-clone or reset first."
 } >&2
 exit 2

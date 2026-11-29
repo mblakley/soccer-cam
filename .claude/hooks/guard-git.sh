@@ -32,12 +32,12 @@ is_protected() { for b in $PROTECTED_BRANCHES; do [ "$1" = "$b" ] && return 0; d
 
 if printf '%s' "$cmd" | grep -Eq 'git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+commit([[:space:]]|$)'; then
   if is_protected "$branch"; then
-    block "commit on protected branch '$branch'. Create a worktree + short-lived branch off origin/<base> (see .claude/rules/branching.md)."
+    block "commit on protected branch '$branch'. Create a worktree + short-lived branch off origin/<base> (see /deliver in CLAUDE.md)."
   fi
   if [ "$REQUIRE_WORKTREE" = "1" ]; then
     gd=$(git -C "$dir" rev-parse --git-dir 2>/dev/null); cd_common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null)
     if [ -n "$gd" ] && [ "$gd" = "$cd_common" ]; then
-      block "commit in the primary checkout ($dir). Worktree-first: git worktree add -b <branch> .claude/worktrees/<name> origin/<base>."
+      block "commit in the primary checkout ($dir). Worktree-first: git worktree add -b <branch> ../soccer-cam-<name> origin/<base>."
     fi
   fi
 fi
