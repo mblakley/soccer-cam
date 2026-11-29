@@ -4,7 +4,10 @@ Each tick (every ``link.heartbeat_interval`` seconds): ``register`` this
 install's capabilities when it offers to take processing jobs (the link makes
 that idempotent), ``heartbeat``, remember which cameras the reply says this
 install should poll, then run each command the reply carries -- acknowledge,
-execute, report the result. Last, report the downloads that keep failing here
+execute, report the result. A command is run only once its acknowledgement got
+through; a result that did not get through is kept on disk
+(``UNSENT_RESULTS_FILE``) and sent again every tick until the other end takes
+or refuses it, up to ``UNSENT_RESULT_MAX_AGE``. Last, report the downloads that keep failing here
 (``directory_state.list_stuck_downloads``) when that list changed, and hourly
 regardless, so a person elsewhere sees a current list and can skip one. The
 camera pollers ask :meth:`is_camera_enabled` before every poll.
@@ -18,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import Callable
 from typing import Any
@@ -32,10 +36,18 @@ from ..integrations.device_link import (
     StuckDownload,
 )
 from ..models.directory_state import list_stuck_downloads
+from ..utils.atomic_json import read_json, write_json
 from ..utils.config import Config
 from .base_polling_processor import PollingProcessor
 
 logger = logging.getLogger(__name__)
+
+# Command results the device link could not deliver, kept under the storage
+# root until the other end takes them.
+UNSENT_RESULTS_FILE = "device_link_unsent_results.json"
+# A result still undelivered after this long is given up (logged as an error):
+# the command it answers is long stale on the other end by then.
+UNSENT_RESULT_MAX_AGE = 7 * 24 * 3600
 
 
 def job_capabilities(config: Config) -> dict[str, Any]:
@@ -90,6 +102,11 @@ class DeviceLinkProcessor(PollingProcessor):
         self._stuck_sent_at = 0.0
         # After a report the link could not deliver, wait this long (monotonic).
         self._stuck_retry_at = 0.0
+        # Command results the other end has not taken yet, by command id:
+        # {"result": ..., "first_failed": time.time()}. Kept on disk so a
+        # restart does not lose them; sent again every tick until taken.
+        self._unsent_path = os.path.join(storage_path, UNSENT_RESULTS_FILE)
+        self._unsent: dict[str, dict[str, Any]] = self._load_unsent()
 
     def _health(self) -> DeviceHealth:
         """This install's health for the heartbeat (blocking: psutil samples)."""
@@ -225,6 +242,7 @@ class DeviceLinkProcessor(PollingProcessor):
         reply = await self._step("heartbeat", self._heartbeat())
         if reply is not None:
             self._apply_camera_state(reply)
+            await self._step("unsent command results", self._resend_results())
             for command in reply.commands:
                 await self._step(f"command {command.id}", self._run_command(command))
         await self._step("stuck downloads report", self._maybe_report_stuck_downloads())
@@ -265,12 +283,98 @@ class DeviceLinkProcessor(PollingProcessor):
         self._camera_enabled = dict(new_state)
 
     async def _run_command(self, command: DeviceCommand) -> None:
-        await self.link.acknowledge_command(command.id)
-        if self.command_executor is not None:
-            result = await self.command_executor.execute(command)
-        else:
+        ack = await self.link.acknowledge_command(command.id)
+        if ack != "delivered":
+            # Not acknowledged, so not run. On "retry" the other end still has
+            # it pending and offers it again on a later heartbeat; on
+            # "refused" it does not know it, and nobody would get the result.
+            logger.warning(
+                "DEVICE_LINK: command %s (%s) not acknowledged (%s); not run",
+                command.id,
+                command.type,
+                ack,
+            )
+            return
+        if self.command_executor is None:
             result = {"success": False, "message": "Command executor not available"}
-        await self.link.complete_command(command.id, result)
+        else:
+            try:
+                result = await self.command_executor.execute(command)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                # Acknowledged commands are not offered again, so a failure
+                # must still be reported or the other end waits forever.
+                logger.exception("DEVICE_LINK: command %s raised", command.id)
+                result = {
+                    "success": False,
+                    "message": f"{command.type} failed: {type(e).__name__}: {e}"[:500],
+                }
+        await self._send_result(command.id, result)
+
+    async def _send_result(self, command_id: str, result: dict[str, Any]) -> None:
+        outcome = await self.link.complete_command(command_id, result)
+        if outcome == "retry":
+            logger.warning(
+                "DEVICE_LINK: result of command %s not delivered; kept to send again",
+                command_id,
+            )
+            self._unsent[command_id] = {"result": result, "first_failed": time.time()}
+            self._save_unsent()
+        elif outcome == "refused":
+            logger.error(
+                "DEVICE_LINK: result of command %s refused by the other end; dropped: %s",
+                command_id,
+                result,
+            )
+
+    async def _resend_results(self) -> None:
+        """Send again every result the other end has not taken yet."""
+        if not self._unsent:
+            return
+        changed = False
+        for command_id, entry in list(self._unsent.items()):
+            outcome = await self.link.complete_command(command_id, entry["result"])
+            if outcome == "delivered":
+                logger.info(
+                    "DEVICE_LINK: delivered the result of command %s", command_id
+                )
+            elif outcome == "refused":
+                logger.error(
+                    "DEVICE_LINK: result of command %s refused by the other end; "
+                    "dropped: %s",
+                    command_id,
+                    entry["result"],
+                )
+            elif time.time() - entry["first_failed"] > UNSENT_RESULT_MAX_AGE:
+                logger.error(
+                    "DEVICE_LINK: result of command %s undelivered for over %d days; "
+                    "given up: %s",
+                    command_id,
+                    UNSENT_RESULT_MAX_AGE // 86400,
+                    entry["result"],
+                )
+            else:
+                continue  # still "retry": keep it for the next tick
+            del self._unsent[command_id]
+            changed = True
+        if changed:
+            self._save_unsent()
+
+    def _load_unsent(self) -> dict[str, dict[str, Any]]:
+        data = read_json(self._unsent_path, default={})
+        if not isinstance(data, dict):
+            return {}
+        return {
+            str(k): v
+            for k, v in data.items()
+            if isinstance(v, dict)
+            and isinstance(v.get("result"), dict)
+            and isinstance(v.get("first_failed"), int | float)
+        }
+
+    def _save_unsent(self) -> None:
+        write_json(self._unsent_path, self._unsent)
 
 
 def _text(value: Any) -> str | None:

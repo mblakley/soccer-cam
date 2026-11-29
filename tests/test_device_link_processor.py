@@ -5,7 +5,9 @@ tests/integrations/device_link/test_ttt_device_link.py."""
 
 from __future__ import annotations
 
+import json
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -199,9 +201,11 @@ async def test_each_command_is_acknowledged_executed_then_completed(tmp_path):
 
     async def ack(command_id):
         order.append(("ack", command_id))
+        return "delivered"
 
     async def complete(command_id, result):
         order.append(("complete", command_id, result))
+        return "delivered"
 
     link.acknowledge_command = ack  # type: ignore[method-assign]
     link.complete_command = complete  # type: ignore[method-assign]
@@ -329,6 +333,170 @@ async def test_a_raising_command_does_not_skip_the_next(tmp_path):
     processor = _processor(tmp_path, link, command_executor=executor)
     await processor.discover_work()
     assert ("complete", "k-2", {"success": True, "message": "ok"}) in link.command_calls
+
+
+# ---------------------------------------------------------------------------
+# Command reports: an outcome the other end did not get is not lost
+# ---------------------------------------------------------------------------
+
+
+def _one_command_then_quiet(command_id="c1"):
+    """A link whose first heartbeat carries one command and later ones none
+    (an acknowledged command is not offered again)."""
+    return FakeDeviceLink(
+        [
+            HeartbeatReply(commands=[DeviceCommand(command_id, "skip_download")]),
+            HeartbeatReply(),
+        ]
+    )
+
+
+def _completes(link):
+    return [c for c in link.command_calls if c[0] == "complete"]
+
+
+OK = {"success": True, "message": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_an_undelivered_result_is_sent_again_on_the_next_tick(tmp_path):
+    from video_grouper.task_processors.device_link_processor import (
+        UNSENT_RESULTS_FILE,
+    )
+
+    link = _one_command_then_quiet()
+    link.command_outcomes["complete_command"] = ["retry", "delivered"]
+    processor = _processor(tmp_path, link, command_executor=_executor(OK))
+
+    await processor.discover_work()
+    assert _completes(link) == [("complete", "c1", OK)]
+    assert "c1" in json.loads((tmp_path / UNSENT_RESULTS_FILE).read_text())
+
+    await processor.discover_work()
+    assert _completes(link) == [("complete", "c1", OK)] * 2
+    assert json.loads((tmp_path / UNSENT_RESULTS_FILE).read_text()) == {}
+
+    await processor.discover_work()  # delivered: not sent a third time
+    assert len(_completes(link)) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_undelivered_result_survives_a_restart(tmp_path):
+    link = _one_command_then_quiet()
+    link.command_outcomes["complete_command"] = ["retry"]
+    executor = _executor(OK)
+    await _processor(tmp_path, link, command_executor=executor).discover_work()
+
+    restarted = FakeDeviceLink()  # a new process: no command offered again
+    await _processor(tmp_path, restarted, command_executor=executor).discover_work()
+    assert _completes(restarted) == [("complete", "c1", OK)]
+    executor.execute.assert_awaited_once()  # the command itself is not re-run
+
+
+@pytest.mark.asyncio
+async def test_a_refused_result_is_dropped_not_resent(tmp_path, caplog):
+    link = _one_command_then_quiet()
+    link.command_outcomes["complete_command"] = ["refused"]
+    processor = _processor(tmp_path, link, command_executor=_executor(OK))
+    with caplog.at_level(logging.ERROR):
+        await processor.discover_work()
+        await processor.discover_work()
+    assert len(_completes(link)) == 1
+    assert "refused by the other end" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_resent_result_the_other_end_refuses_is_dropped(tmp_path):
+    link = _one_command_then_quiet()
+    link.command_outcomes["complete_command"] = ["retry", "refused"]
+    processor = _processor(tmp_path, link, command_executor=_executor(OK))
+    for _ in range(3):
+        await processor.discover_work()
+    assert len(_completes(link)) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_undelivered_result_is_given_up_after_the_max_age(tmp_path, caplog):
+    from video_grouper.task_processors.device_link_processor import (
+        UNSENT_RESULT_MAX_AGE,
+        UNSENT_RESULTS_FILE,
+    )
+
+    stale = time.time() - UNSENT_RESULT_MAX_AGE - 60
+    (tmp_path / UNSENT_RESULTS_FILE).write_text(
+        json.dumps({"old": {"result": OK, "first_failed": stale}})
+    )
+    link = FakeDeviceLink()
+    link.command_outcomes["complete_command"] = ["retry"]
+    processor = _processor(tmp_path, link)
+    with caplog.at_level(logging.ERROR):
+        await processor.discover_work()
+        await processor.discover_work()
+    assert _completes(link) == [
+        ("complete", "old", OK)
+    ]  # tried once more, then dropped
+    assert "given up" in caplog.text
+    assert json.loads((tmp_path / UNSENT_RESULTS_FILE).read_text()) == {}
+
+
+@pytest.mark.asyncio
+async def test_results_are_not_resent_while_the_heartbeat_fails(tmp_path):
+    from video_grouper.task_processors.device_link_processor import (
+        UNSENT_RESULTS_FILE,
+    )
+
+    (tmp_path / UNSENT_RESULTS_FILE).write_text(
+        json.dumps({"c1": {"result": OK, "first_failed": time.time()}})
+    )
+    link = FakeDeviceLink(errors={"heartbeat": RuntimeError("down")})
+    await _processor(tmp_path, link).discover_work()
+    assert _completes(link) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["retry", "refused"])
+async def test_a_command_whose_acknowledgement_did_not_get_through_is_not_run(
+    tmp_path, outcome
+):
+    link = _one_command_then_quiet()
+    link.command_outcomes["acknowledge_command"] = [outcome]
+    executor = _executor(OK)
+    await _processor(tmp_path, link, command_executor=executor).discover_work()
+    executor.execute.assert_not_called()
+    assert _completes(link) == []
+
+
+@pytest.mark.asyncio
+async def test_a_command_offered_again_after_a_failed_acknowledgement_runs_once(
+    tmp_path,
+):
+    command = DeviceCommand("c1", "skip_download")
+    link = FakeDeviceLink(
+        [
+            HeartbeatReply(commands=[command]),
+            HeartbeatReply(commands=[command]),
+            HeartbeatReply(),
+        ]
+    )
+    link.command_outcomes["acknowledge_command"] = ["retry"]
+    executor = _executor(OK)
+    processor = _processor(tmp_path, link, command_executor=executor)
+    for _ in range(3):
+        await processor.discover_work()
+    executor.execute.assert_awaited_once()
+    assert _completes(link) == [("complete", "c1", OK)]
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_raises_is_still_reported_as_failed(tmp_path):
+    link = _one_command_then_quiet()
+    executor = MagicMock()
+    executor.execute = AsyncMock(side_effect=RuntimeError("disk gone"))
+    await _processor(tmp_path, link, command_executor=executor).discover_work()
+    [(_, command_id, result)] = _completes(link)
+    assert command_id == "c1"
+    assert result["success"] is False
+    assert "RuntimeError: disk gone" in result["message"]
 
 
 @pytest.mark.asyncio
