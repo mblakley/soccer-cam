@@ -2757,16 +2757,42 @@ Options, not yet weighed:
 
 ## Findings to resolve (2026-11-29)
 
-Recorded while fixing the related defects; nothing changed for these yet.
+Recorded while fixing the related defects. Unchecked items are still open.
 
 - [ ] `ReolinkCamera.apply_optimal_settings` has **no production caller**. Only tests reach it;
       `grep -rn apply_optimal_settings video_grouper/` finds only the three definitions. Its `gop`
-      value and refusal reporting were fixed in #187, so it is ready to wire into onboarding if
-      wanted.
-- [ ] On the camera, once it is back on the network: run `apply_optimal_settings()`, confirm
-      `GetEnc` reads back `gop` 2 and the requested bitrate, and record the raw `SetEnc` reply to a
-      refused value. The shape of that refusal (`code: 1` + `error.rspCode`, or `code: 0` +
-      `value.rspCode`) is unverified; `reolink_rejection` handles both.
+      value and refusal reporting were fixed in #187, and its bitrate choice in #193.
+- [ ] **`apply_optimal_settings` changes network and recording settings in the same call as the
+      encoder, with no way to apply only one part.** One call sets the recording schedule
+      (`SetRecV20`, 24/7), NTP and the timezone (`SetNtp`, `SetTime`), US DST, switches DHCP to a
+      static IP (`SetLocalLink`), and rewrites the ISP and image settings, as well as `SetEnc`.
+      That made it unsafe to run on a live camera just to check the encoder. *Open question for the
+      owner:* split it so each part (recording, time, network, encoder, image) can be applied and
+      checked alone, before wiring it into onboarding.
+- [x] **Checked on the camera (2026-11-29, Duo 3 on custom firmware, encoder settings only,
+      approved by the owner).** Each `SetEnc` sent the camera's own current `Enc` with one
+      `mainStream` field changed, and was read back with `GetEnc`:
+
+      | Sent | Raw reply | Read back |
+      |---|---|---|
+      | `gop=3` | `[{"cmd": "SetEnc", "code": 1, "error": {"detail": "set config failed", "rspCode": -13}}]` | unchanged |
+      | `bitRate=12288` | `[{"cmd": "SetEnc", "code": 1, "error": {"detail": "param error", "rspCode": -4}}]` | unchanged |
+      | `bitRate=10240` | `[{"cmd": "SetEnc", "code": 0, "value": {"rspCode": 200}}]` | 10240, gop 2 |
+      | baseline, `bitRate=20480` | `[{"cmd": "SetEnc", "code": 0, "value": {"rspCode": 200}}]` | full `Enc` identical to the saved baseline |
+
+      - **A refusal is `code: 1` with `error.rspCode` and `error.detail`.** So the code before #187
+        did mark it failed, just with no reason; `reolink_rejection` now reports both. An
+        out-of-range `gop` gives -13 "set config failed"; an unlisted `bitRate` gives -4 "param
+        error". Neither changes anything.
+      - `GetEnc` with `action=1` lists the limits in `range.Enc[0].mainStream`: `gop {min 1, max 2}`
+        (seconds); `bitRate [3072, 4096, 5120, 6144, 7168, 8192, 9216, 10240, 20480]`; `frameRate
+        [20, 18, 16, 15, 12, 10, 8, 6, 4]`; and `default {bitRate 10240, frameRate 20, gop 2}`.
+      - The bitrate list depends on the firmware. On **stock firmware** it ends at 12288. On
+        **custom firmware** (this camera) it ends at 20480 and has no 12288. So the old "raise to
+        12288" would have been refused with -4 and lost the whole `SetEnc` on custom firmware.
+        Fixed in #193: the method uses the largest listed bitrate, which lets it use whatever
+        the firmware offers.
+      - Not run: `apply_optimal_settings()` as a whole, for the reason in the item above.
 - [ ] `ProcessingConfig.seam_realign_enabled` and `seam_realign_profile_path`
       (`video_grouper/utils/config.py`) are **read nowhere** in `video_grouper/`. Seam correction
       is configured by `stitch_correct.stitch_profile_path` or the saved profile (#188). Remove
