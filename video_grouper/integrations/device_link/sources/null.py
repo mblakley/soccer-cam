@@ -9,6 +9,7 @@ from video_grouper.integrations.registry import NULL_PRIORITY, provides
 
 from ..base import (
     CameraContact,
+    CommandReport,
     DeviceCamera,
     DeviceHealth,
     HeartbeatReply,
@@ -46,11 +47,14 @@ class NullDeviceLink(IDeviceLink):
     async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
         return {}
 
-    async def acknowledge_command(self, command_id: str) -> None:
-        return None
+    # No commands ever arrive here; a report has nobody to go to.
+    async def acknowledge_command(self, command_id: str) -> CommandReport:
+        return "refused"
 
-    async def complete_command(self, command_id: str, result: dict[str, Any]) -> None:
-        return None
+    async def complete_command(
+        self, command_id: str, result: dict[str, Any]
+    ) -> CommandReport:
+        return "refused"
 
     async def report_stuck_downloads(self, downloads: list[StuckDownload]) -> bool:
         return False  # nobody to tell

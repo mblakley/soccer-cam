@@ -22,8 +22,9 @@ async def test_every_verb_is_a_no_op_and_the_reply_says_nothing():
     reply = await link.heartbeat()
     assert reply == HeartbeatReply()
     assert reply.camera_enabled is None and reply.commands == []
-    assert await link.acknowledge_command("cmd-1") is None
-    assert await link.complete_command("cmd-1", {"success": True}) is None
+    # No commands arrive with nobody on the other end; a report has nowhere to go.
+    assert await link.acknowledge_command("cmd-1") == "refused"
+    assert await link.complete_command("cmd-1", {"success": True}) == "refused"
 
 
 def test_default_heartbeat_cadence():
