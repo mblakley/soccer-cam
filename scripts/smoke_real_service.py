@@ -687,7 +687,7 @@ def drive_moment_tagger_ui() -> int:
                 ),
             )
 
-            page.goto(f"{FRONTEND_BASE}/tools?signin=1", wait_until="domcontentloaded")
+            page.goto(f"{FRONTEND_BASE}/sign-in", wait_until="domcontentloaded")
             page.wait_for_timeout(800)
             page.locator(
                 'button:has-text("Dev"), button:has-text("dev login")'
