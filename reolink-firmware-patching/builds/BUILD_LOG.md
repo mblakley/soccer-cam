@@ -56,9 +56,11 @@ stitchcal pak and touches `rootfs` only.
 
 | `IPC_…4930…_roiqp_fieldhook.pak` (`e66bc199…`, CRC `0x44501f01`) | **Built 2026-11-29, NOT flashed.** The same layer on base 4929: identical to 4928 except `S36_RootShell` listens on 192.168.0.3 only (`rootshell=recovery(192.168.0.3:2323)`) and the manifest says so. This is the one to flash before the camera goes somewhere its network is shared; with it nothing can be written to the card remotely. Whether the shell really binds that address at boot, and only there, has not been seen on hardware. |
 
-**Where 4926's commit lives.** `81f42aa` is not on `main` (pull requests are
-squash-merged); it is on the branch `firmware/field-hook-recheck`, which is kept
-for that reason. Do not delete that branch.
+**Where the commits baked into these builds live.** Pull requests are
+squash-merged, so the commit a pak records is not on `main`. `81f42aa` (build
+4926) is on the branch `firmware/field-hook-recheck`; `a7f0d3f` (builds 4927 to
+4930) is on `firmware/one-builder`. Both branches are kept for that reason. Do
+not delete them.
 
 **The detector is not in the pak.** It lives on the SD card: `/mnt/sda/soccercam/bin/fieldroi` (md5 `dbe026cf…`, built from `fieldroi/fieldroi.c` at the same commit), `field_outline_v2.frw` (md5 `5756d056…`) and `fieldroi.md5`, the checksums the hook checks them against. To replace one: push it, then rewrite `fieldroi.md5` from the copies it came from. On the camera the new binary accepted a Lakefront game frame (rows 191..1417, follow 1.13, as on the PC) and a Hilton turf frame (158 s at `nice 19`, follow 0.53, lowest MemAvailable 92 MB).
 
