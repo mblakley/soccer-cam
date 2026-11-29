@@ -494,3 +494,42 @@ def test_the_dashboard_link_opens_the_camera_step_to_add(tmp_path):
     from video_grouper.web.auth_server import _render_cameras_section
 
     assert 'href="/setup/camera?add=1"' in _render_cameras_section({"cameras": []})
+
+
+def test_testing_a_camera_ends_its_session(client, monkeypatch):
+    """The camera holds only a few API sessions, an abandoned one for an hour:
+    the setup "Test" must log out whatever the result."""
+    import socket
+
+    from video_grouper.cameras.reolink import ReolinkCamera
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: _Conn())
+    calls: list[str] = []
+
+    async def available(self):
+        calls.append("check")
+        return True
+
+    async def close(self):
+        calls.append("close")
+
+    monkeypatch.setattr(ReolinkCamera, "check_availability", available)
+    monkeypatch.setattr(ReolinkCamera, "close", close)
+    resp = client.post(
+        "/setup/camera/test",
+        data={
+            "camera_type": "reolink",
+            "camera_ip": "192.168.1.50",
+            "camera_username": "admin",
+            "camera_password": "pw",
+        },
+    )
+    assert resp.json()["ok"] is True
+    assert calls == ["check", "close"]
