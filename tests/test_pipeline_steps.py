@@ -96,6 +96,65 @@ async def test_stitch_passthrough_when_no_profile(tmp_path):
     assert manifest.get("input_path") == str(tmp_path / "game.mp4")
 
 
+def _stitch_profile(dx: int) -> dict:
+    return {
+        "source_width": 7680,
+        "source_height": 2160,
+        "seam_x": 3840,
+        "dx_anchors": [[0, dx], [2160, 0]],
+        "metadata": {"created_utc": "2026-11-27T10:00:00+00:00"},
+    }
+
+
+async def _run_stitch(tmp_path, monkeypatch, config: dict) -> list[str]:
+    """Run stitch_correct with the encode stubbed; return the profiles it used."""
+    from video_grouper.pipeline.steps import stitch_correct
+
+    used: list[str] = []
+
+    def fake_correct(in_path: str, out_path: str, profile_path: str) -> bool:
+        used.append(profile_path)
+        return True
+
+    monkeypatch.setattr(stitch_correct, "_correct_video", fake_correct)
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
+    )
+    assert await create_step("stitch_correct", config).run(manifest, _ctx(tmp_path))
+    return used
+
+
+@pytest.mark.asyncio
+async def test_stitch_uses_a_profile_pulled_from_the_account_by_default(
+    tmp_path, monkeypatch
+):
+    """The device link installs a pulled profile; renders use it unconfigured."""
+    from video_grouper.utils.stitch_remap import (
+        install_pulled_profile,
+        local_profile_path,
+    )
+
+    saved = local_profile_path(tmp_path)  # tmp_path is the storage root
+    assert install_pulled_profile(saved, _stitch_profile(-10)) == "written"
+
+    assert await _run_stitch(tmp_path, monkeypatch, {}) == [str(saved)]
+    # The preset's empty string means "not set by hand" too.
+    used = await _run_stitch(tmp_path, monkeypatch, {"stitch_profile_path": ""})
+    assert used == [str(saved)]
+
+
+@pytest.mark.asyncio
+async def test_a_hand_set_stitch_profile_wins_over_the_saved_one(tmp_path, monkeypatch):
+    from video_grouper.utils.stitch_remap import local_profile_path
+
+    local_profile_path(tmp_path).write_text(json.dumps(_stitch_profile(-10)))
+    mine = tmp_path / "my_calibration.json"
+    mine.write_text(json.dumps(_stitch_profile(-7)))
+
+    used = await _run_stitch(tmp_path, monkeypatch, {"stitch_profile_path": str(mine)})
+    assert used == [str(mine)]
+
+
 @pytest.mark.asyncio
 async def test_detect_step_local_path(tmp_path, monkeypatch):
     captured = {}
