@@ -55,11 +55,14 @@ OPTIMAL_MAIN_GOP = 2
 
 # The main-stream bitrate is only ever a value the camera itself lists:
 # GetEnc's ``range.Enc[*].mainStream.bitRate``. Any other value is refused
-# with rspCode -4 "param error" and the whole SetEnc is lost (seen on the
-# camera 2026-11-29: 12288 is refused by firmware that lists 3072-10240 and
-# 20480). The highest listed value is used, matching the setup guidance of
-# picking the highest bitrate the camera offers: 12288 on stock firmware,
-# 20480 with the raised cap.
+# with rspCode -4 "param error" and the whole SetEnc is lost. The list
+# depends on the firmware:
+#   - stock firmware: the list ends at 12288;
+#   - custom firmware: on the Duo 3 checked 2026-11-29 the list is 3072-10240
+#     and then 20480, and 12288 is refused.
+# Picking the largest listed value is what lets this use whatever the firmware
+# offers, matching the setup guidance of choosing the highest bitrate the
+# camera lists.
 MIN_GOOD_MAIN_BITRATE = 12288  # below this the result carries a note
 
 

@@ -251,10 +251,10 @@ def _reolink_error(cmd):
 
 
 # Main-stream bitrate lists as GetEnc (action=1) gives them in ``range``.
-# CAMERA_RATES is the Duo 3's reply on 2026-11-29 (raised-cap firmware);
-# STOCK_RATES ends at stock firmware's 12288 cap.
-CAMERA_RATES = [3072, 4096, 5120, 6144, 7168, 8192, 9216, 10240, 20480]
-STOCK_RATES = [1024, 2048, 3072, 4096, 5120, 6144, 7168, 8192, 10240, 12288]
+# Stock firmware: the list ends at 12288. Custom firmware: the Duo 3's own
+# reply on 2026-11-29, where the list ends at 20480 and has no 12288.
+CUSTOM_FIRMWARE_RATES = [3072, 4096, 5120, 6144, 7168, 8192, 9216, 10240, 20480]
+STOCK_FIRMWARE_RATES = [1024, 2048, 3072, 4096, 5120, 6144, 7168, 8192, 10240, 12288]
 
 
 def _get_enc(main_stream, rates=None):
@@ -396,7 +396,7 @@ class TestReolinkApplySettings:
                 "SetTime": _reolink_ok("SetTime"),
                 "GetEnc": _get_enc(
                     {"vType": "h265", "bitRate": 4096, "frameRate": 15},
-                    STOCK_RATES,
+                    STOCK_FIRMWARE_RATES,
                 ),
                 "SetEnc": _reolink_ok("SetEnc"),
                 "GetTime": _reolink_ok(
@@ -461,7 +461,7 @@ class TestReolinkApplySettings:
                         "gop": 2,
                         "profile": "High",
                     },
-                    STOCK_RATES,
+                    STOCK_FIRMWARE_RATES,
                 ),
             },
         )
@@ -470,7 +470,7 @@ class TestReolinkApplySettings:
         assert enc["applied_value"] == "No changes needed"
 
     @staticmethod
-    def _enc_responses(set_enc_response, rates=CAMERA_RATES, bit_rate=6144):
+    def _enc_responses(set_enc_response, rates=CUSTOM_FIRMWARE_RATES, bit_rate=6144):
         return {
             "GetEnc": _get_enc(
                 {"bitRate": bit_rate, "frameRate": 20, "gop": 1, "profile": "High"},
@@ -527,10 +527,12 @@ class TestReolinkApplySettings:
         assert "bitrate 6144->20480kbps" in enc["error"]  # what was attempted
 
     @pytest.mark.asyncio
-    async def test_bitrate_is_the_highest_the_camera_lists(self, tmp_path):
-        """12288 is not on every camera's list: the Duo 3 with the raised cap
-        lists 3072-10240 and 20480 and refuses 12288 with rspCode -4."""
-        for rates, want in ((CAMERA_RATES, 20480), (STOCK_RATES, 12288)):
+    async def test_bitrate_is_the_highest_the_firmware_lists(self, tmp_path):
+        """Stock firmware lists up to 12288; custom firmware on the Duo 3 lists
+        3072-10240 and 20480 and refuses 12288 with rspCode -4. The largest
+        listed value is used either way."""
+        cases = ((STOCK_FIRMWARE_RATES, 12288), (CUSTOM_FIRMWARE_RATES, 20480))
+        for rates, want in cases:
             cam = _reolink_camera(
                 tmp_path, self._enc_responses(_reolink_ok("SetEnc"), rates)
             )
