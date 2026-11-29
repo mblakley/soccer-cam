@@ -7,6 +7,7 @@ from typing import Any
 
 from .base import (
     CameraContact,
+    CommandReport,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
@@ -44,6 +45,9 @@ class FakeDeviceLink(IDeviceLink):
         self.heartbeats = 0
         # ("ack", id) / ("complete", id, result), in call order
         self.command_calls: list[tuple[Any, ...]] = []
+        # Outcomes the next acknowledge_command / complete_command calls
+        # return, in order, by verb; once used up, "delivered".
+        self.command_outcomes: dict[str, list[CommandReport]] = {}
         # Every stuck-download list it was given; False: refuse them (as a
         # link that could not deliver them would).
         self.stuck_reports: list[list[StuckDownload]] = []
@@ -100,13 +104,21 @@ class FakeDeviceLink(IDeviceLink):
         self._maybe_raise("stitch_profiles")
         return dict(self.profiles)
 
-    async def acknowledge_command(self, command_id: str) -> None:
+    def _outcome(self, verb: str) -> CommandReport:
+        queued = self.command_outcomes.get(verb)
+        return queued.pop(0) if queued else "delivered"
+
+    async def acknowledge_command(self, command_id: str) -> CommandReport:
         self.command_calls.append(("ack", command_id))
         self._maybe_raise("acknowledge_command")
+        return self._outcome("acknowledge_command")
 
-    async def complete_command(self, command_id: str, result: dict[str, Any]) -> None:
+    async def complete_command(
+        self, command_id: str, result: dict[str, Any]
+    ) -> CommandReport:
         self.command_calls.append(("complete", command_id, result))
         self._maybe_raise("complete_command")
+        return self._outcome("complete_command")
 
     async def report_stuck_downloads(self, downloads: list[StuckDownload]) -> bool:
         self.stuck_reports.append(list(downloads))
