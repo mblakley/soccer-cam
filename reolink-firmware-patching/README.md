@@ -9,6 +9,9 @@ files from Reolink's portal yourself (see "Acquiring stock firmware" below).
 
 ## What the patches enable
 
+Stock against custom, row by row, with how far each difference has got and where
+the evidence is: `docs/STOCK_VS_CUSTOM.md`.
+
 | Feature | Stock | Patched | Method |
 |---|---|---|---|
 | HTTP download speed | broken / 1 Mbps throttle | **~86 Mbps** | `builds/build_http_unlock.sh` |
@@ -81,6 +84,7 @@ reolink-firmware-patching/
 │   ├── FAR_FIELD_BITS.md            # where the bits go on game footage + the levers, ranked
 │   ├── FIRMWARE_PATCH_NOTES.md      # complete reference (RE recipes + byte offsets)
 │   ├── FPS_CEILING.md               # what limits frame rate + what we achieved (read this first)
+│   ├── STOCK_VS_CUSTOM.md           # what custom firmware gives you over stock, and what it costs
 │   ├── FPS_STAGE_EVIDENCE.md        # per-stage readings behind FPS_CEILING.md
 │   ├── ISF_PARAM_MAP.md             # the ISF ioctl protocol + param id map
 │   ├── PATCHING_GUIDE.md            # step-by-step stock -> flashed -> verified
