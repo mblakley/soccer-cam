@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -840,50 +840,21 @@ class TestReolinkConnectionState:
 
 
 class TestCameraContact:
-    def test_no_history_is_never_reached(self, tmp_path):
-        """A restart with no connection history invents no contact time."""
+    def test_not_polled_since_start_up_claims_nothing(self, tmp_path):
+        """Even with a connection history (restored as is_connected), nothing
+        is claimed about reaching the camera until a poll has checked it."""
         camera = ReolinkCamera(config=_make_config(), storage_path=str(tmp_path))
-        camera.seed_last_reachable()
+        camera._is_connected = True
         assert camera.reachable is None
-        assert camera.last_reachable_at is None
 
-    def test_seed_is_the_newest_connected_event(self, tmp_path):
+    def test_polls_record_reachability(self, tmp_path):
         camera = ReolinkCamera(config=_make_config(), storage_path=str(tmp_path))
-        camera._connection_events = [
-            {"event_datetime": "2024-01-01T12:00:00-05:00", "event_type": "connected"},
-            {
-                "event_datetime": "2024-01-01T14:00:00-05:00",
-                "event_type": "disconnected",
-            },
-            {"event_datetime": "2024-01-03T09:30:00-05:00", "event_type": "connected"},
-            # A stale open period: the 12-hour horizon get_connected_timeframes
-            # computes is not a time the camera was reached, so it is not used.
-        ]
-        camera.seed_last_reachable()
-        assert camera.last_reachable_at == datetime(2024, 1, 3, 14, 30, tzinfo=UTC)
-        assert camera.reachable is None  # not polled yet since start-up
-
-    def test_disconnect_events_alone_give_no_contact(self, tmp_path):
-        camera = ReolinkCamera(config=_make_config(), storage_path=str(tmp_path))
-        camera._connection_events = [
-            {
-                "event_datetime": "2024-01-01T14:00:00-05:00",
-                "event_type": "disconnected",
-            },
-            {"event_datetime": "garbage", "event_type": "connected"},
-        ]
-        camera.seed_last_reachable()
-        assert camera.last_reachable_at is None
-
-    def test_polls_record_reachability_and_last_contact(self, tmp_path):
-        camera = ReolinkCamera(config=_make_config(), storage_path=str(tmp_path))
-        reached = datetime(2026, 11, 28, 20, 0, tzinfo=UTC)
-        camera.record_poll(True, now=reached)
-        assert (camera.reachable, camera.last_reachable_at) == (True, reached)
-        camera.record_poll(False, now=datetime(2026, 11, 29, 9, 0, tzinfo=UTC))
-        assert (camera.reachable, camera.last_reachable_at) == (False, reached)
+        camera.record_poll(True)
+        assert camera.reachable is True
+        camera.record_poll(False)
+        assert camera.reachable is False
         camera.forget_poll()
-        assert (camera.reachable, camera.last_reachable_at) == (None, reached)
+        assert camera.reachable is None
 
 
 # ── Datetime conversion helpers ───────────────────────────────────────

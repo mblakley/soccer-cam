@@ -8,8 +8,8 @@ register(capabilities) register_service(machine_name, capabilities), once
 heartbeat(health,      enhanced_heartbeat(service_id, health) if registered
           contacts)    (send_heartbeat(service_id, "online")  + signed in;
                         when there is no health to send)
-                       update_camera_status(camera_id, reachable,
-                         last_contact_at)     if camera_id and this install
+                       update_camera_status(camera_id, reachable)
+                                              if camera_id and this install
                                               polls that camera (contacts)
                        list_machine_cameras() -> camera_enabled
                                                               if machine_id
@@ -266,12 +266,11 @@ class TTTDeviceLink(IDeviceLink):
             camera_id=camera_id,
             status="online" if contact.reachable else "offline",
             reachable=contact.reachable,
-            last_contact_at=contact.last_contact_at,
         )
 
     async def _camera_heartbeat(self, contacts: dict[str, CameraContact]) -> None:
         """Report each camera this install polls: reachable on the latest
-        poll or not, and when it was last reached. A camera with no contact
+        poll or not (TTT times it). A camera with no contact
         here (polled by another computer, or not polled yet since start-up)
         is not reported at all, so nothing is claimed about it. The camera id
         configured without a name (``""``) is this install's only camera."""

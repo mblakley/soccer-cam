@@ -15,7 +15,6 @@ import secrets
 import ssl
 import threading
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -980,11 +979,10 @@ class TTTApiClient:
         firmware_version: str | None = None,
         error_message: str | None = None,
         reachable: bool | None = None,
-        last_contact_at: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Report a camera to TTT: whether this install reached it on its
-        latest poll (``reachable``) and when it last did (``last_contact_at``,
-        None: never). ``reachable=None`` makes no claim about contact.
+        latest poll (``reachable``; None makes no claim about contact). No
+        timestamp is sent: TTT times the report by its own clock.
 
         PATCH {api_base_url}/api/internal/device-link/camera-status
         """
@@ -993,11 +991,6 @@ class TTTApiClient:
             "camera_id": camera_id,
             "status": status,
             "reachable": reachable,
-            "last_contact_at": (
-                last_contact_at.astimezone(UTC).isoformat()
-                if last_contact_at is not None
-                else None
-            ),
         }
         if firmware_version:
             data["firmware_version"] = firmware_version

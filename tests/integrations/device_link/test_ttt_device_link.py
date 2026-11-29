@@ -4,7 +4,6 @@ registered; camera status + commands only with a camera id; camera state only
 with a machine id), and every call fails on its own without raising."""
 
 import logging
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -162,10 +161,8 @@ async def test_empty_health_falls_back_to_the_plain_heartbeat():
     client.send_heartbeat.assert_called_once_with("svc-1", "online")
 
 
-REACHED_AT = datetime(2026, 11, 28, 15, 12, tzinfo=UTC)
-REACHABLE = CameraContact(reachable=True, last_contact_at=REACHED_AT)
-AWAY = CameraContact(reachable=False, last_contact_at=REACHED_AT)
-NEVER = CameraContact(reachable=False, last_contact_at=None)
+REACHABLE = CameraContact(reachable=True)
+AWAY = CameraContact(reachable=False)
 
 
 @pytest.mark.asyncio
@@ -181,17 +178,14 @@ async def test_commands_for_the_camera_id_with_no_contact_claim():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("contact", "status"),
-    [(REACHABLE, "online"), (AWAY, "offline"), (NEVER, "offline")],
+    [(REACHABLE, "online"), (AWAY, "offline")],
 )
 async def test_reports_what_the_poller_found(contact, status):
     link, client = _link(camera_id="cam-9")
     await link.heartbeat(contacts={"front": contact})
-    # the configured id (no name) is this install's only camera
+    # the configured id (no name) is this install's only camera; no timestamp
     client.update_camera_status.assert_called_once_with(
-        camera_id="cam-9",
-        status=status,
-        reachable=contact.reachable,
-        last_contact_at=contact.last_contact_at,
+        camera_id="cam-9", status=status, reachable=contact.reachable
     )
 
 
@@ -215,10 +209,7 @@ async def test_configured_camera_id_is_the_fallback_until_registration():
     link, client = _link(camera_id="cam-typed")
     await link.heartbeat(contacts={"front": AWAY})
     client.update_camera_status.assert_called_once_with(
-        camera_id="cam-typed",
-        status="offline",
-        reachable=False,
-        last_contact_at=REACHED_AT,
+        camera_id="cam-typed", status="offline", reachable=False
     )
 
 
@@ -254,10 +245,7 @@ async def test_registers_machine_and_cameras_and_heartbeats_each():
     ]
     await link.heartbeat(contacts={"front": REACHABLE, "no-serial": AWAY})
     client.update_camera_status.assert_called_once_with(
-        camera_id="c-1",
-        status="online",
-        reachable=True,
-        last_contact_at=REACHED_AT,
+        camera_id="c-1", status="online", reachable=True
     )  # the registered id replaces the hand-typed one
     client.get_pending_commands.assert_called_once_with("c-1")
 

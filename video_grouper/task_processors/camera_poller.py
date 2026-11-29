@@ -226,9 +226,6 @@ class CameraPoller(PollingProcessor):
     ):
         super().__init__(storage_path, config, poll_interval)
         self.camera = camera
-        # When this install last reached the camera, from its recorded
-        # connection history (None if there is none).
-        camera.seed_last_reachable()
         self.download_processor = download_processor
         self._last_processed_time = None
         self._last_poll_found_files = True

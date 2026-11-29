@@ -2078,7 +2078,6 @@ async def test_each_poll_records_whether_the_camera_was_reached(
     camera call."""
     mock_camera.check_availability.return_value = available
     poller = _make_poller(temp_storage, mock_config, mock_camera)
-    mock_camera.seed_last_reachable.assert_called_once_with()
     await poller.discover_work()
     mock_camera.check_availability.assert_called_once()
     mock_camera.record_poll.assert_called_once_with(available)
