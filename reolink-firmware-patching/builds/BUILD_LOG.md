@@ -48,6 +48,20 @@ second command and no separate base pak.
 `00f028e` (builds 4931 and 4932) is on the branch `firmware/full-custom-build`,
 which is kept for that reason.
 
+**Time zone, 2026-11-29.** The camera was on UTC-8 with daylight saving off,
+not Eastern, so every recording name on the card up to this date is three
+hours behind Eastern standard time. It was not a flash that did it: recording
+names against file times give -8.00 h on 2026-08-22, on 2026-11-28, on build
+4928 before the 4931 flash and on 4931 after it, and nothing in `builds/`,
+`runtime/` or `flash/` touches the time settings (`flash_pak.py` sends
+`restoreCfg: 0`; the encoder settings also came through the flash unchanged).
+A comment written into the recording daemon on 2026-06-30 describes the UTC
+day turning over at about 20:00 local, which is Eastern daylight time, so the
+change happened between then and 2026-08-22. The camera was unresponsive and
+on a bench from 2026-08-16 (`docs/BRICK_POSTMORTEM.md`); whether its recovery
+reset the settings was not established. Set to Eastern with daylight saving
+on 2026-11-29 through the camera's normal settings.
+
 ## "ROI/QP" firmware — superseded by the full build above (4928 was on the camera until 4931)
 
 Build: `ROIQP_MULTIWIN=1 SOCCERCAM_COMMIT=<hash> bash builds/build_roi_qp.sh <4921 pak> <out>`

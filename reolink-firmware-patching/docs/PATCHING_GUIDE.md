@@ -509,6 +509,7 @@ What to know about the higher rate:
 | `build_*.sh` aborts with "router[0xXXXXXX] mismatch" | Stock pak is a different firmware version | Re-download `v3.0.0.4867_2505072124` exactly |
 | Web UI rejects the patched pak | CRC mismatch (rare — would mean pak_repack.py bug) | Re-run the builder; if persistent, file an issue |
 | Camera reboots but settings reverted | "Reset Configuration" was checked during upgrade | Just re-set encoder settings via web UI |
+| Recordings are named hours away from when they were made | The camera's time zone is wrong. Recording files and day folders are named in the camera's local time. A flash keeps the time zone (checked across builds 4928 and 4931: same offset before and after, and `flash/flash_pak.py` asks the camera to keep its settings); a configuration reset or a recovery of a camera that would not start does not | Set the time zone and daylight saving in the camera's settings (System, Date and Time), then check the next recording's name |
 | `netstate/log` shows `api_login failed` | Wrong admin password baked into the daemon | Re-build with the correct password |
 | Daemon log shows `init -> away` while you ARE at home | Wrong home MAC baked in | Either re-build with the correct MAC, or write the right MAC to `/mnt/sda/netstate/home_macs.txt` (no re-flash needed) |
 | Daemon never logs anything | SD card not present (logs go to tmpfs) | Insert SD card; logs will start persisting on next boot |
