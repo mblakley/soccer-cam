@@ -182,9 +182,9 @@ class MockTTTApiClient:
     # ------------------------------------------------------------------
 
     def get_pending_highlights(
-        self, camera_id: str | None = None
+        self, camera_id: str | None = None, machine_id: str | None = None
     ) -> list[dict[str, Any]]:
-        # camera_id is accepted but ignored (mirrors v1 TTT behavior).
+        # camera_id and machine_id are accepted but ignored: one install holds everything.
         return [r for r in self._highlights if r.get("status") == "pending"]
 
     def get_highlight_game_clips(self, reel_id: str) -> list[dict[str, Any]]:
@@ -199,7 +199,9 @@ class MockTTTApiClient:
                 return dict(r)
         return {"id": reel_id, "status": "pending"}
 
-    def claim_highlight(self, reel_id: str, camera_id: str) -> dict[str, Any] | None:
+    def claim_highlight(
+        self, reel_id: str, camera_id: str, machine_id: str | None = None
+    ) -> dict[str, Any] | None:
         """Return updated reel on success; return None if already claimed (409)."""
         for r in self._highlights:
             if r["id"] == reel_id:
@@ -436,7 +438,11 @@ class MockTTTApiClient:
     # ------------------------------------------------------------------
 
     def register_recordings(
-        self, camera_id: str, team_id: str, files: list[dict]
+        self,
+        camera_id: str,
+        team_id: str,
+        files: list[dict],
+        machine_id: str | None = None,
     ) -> list[dict[str, Any]]:
         logger.debug(
             "Mock register_recordings for camera %s: %d file(s)", camera_id, len(files)
