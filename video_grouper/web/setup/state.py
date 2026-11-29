@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,14 @@ class WizardState:
     # skipped (no camera to hand yet). A skipped step writes no camera; one is
     # added later from the dashboard, which re-enters the wizard here.
     camera_skipped: bool = False
+    # The camera's identity, read at the camera-settings step, so setup can
+    # recognise a camera it already has (a rescan after an address change
+    # updates that camera instead of adding another).
+    camera_serial: str = ""
+    camera_mac: str = ""
+    # The camera-settings step's outcome, one {"group", "status", "summary"}
+    # per group, for the summary page. Empty: not run (or not a Reolink).
+    camera_settings: list[dict] = field(default_factory=list)
 
     @property
     def is_complete(self) -> bool:

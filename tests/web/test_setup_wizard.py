@@ -533,3 +533,199 @@ def test_testing_a_camera_ends_its_session(client, monkeypatch):
     )
     assert resp.json()["ok"] is True
     assert calls == ["check", "close"]
+
+
+# ── Camera settings step: setup configures a Reolink through its API ──
+
+
+def _results(statuses):
+    from video_grouper.cameras.reolink_setup import GroupResult
+
+    net_values = {
+        "type": "Static",
+        "ip": "192.168.1.60",
+        "mask": "255.255.255.0",
+        "gateway": "192.168.1.1",
+        "dns1": "192.168.1.1",
+        "mac": "ec:71:db:44:56:12",
+    }
+    return [
+        GroupResult(
+            g,
+            statuses.get(g, "would apply"),
+            f"{g} summary",
+            before={"mac": "ec:71:db:44:56:12"} if g == "network" else {},
+            after=net_values if g == "network" else {},
+            detail="camera refused: code 1, rspCode -4"
+            if statuses.get(g) == "refused"
+            else "",
+        )
+        for g in ("encoder", "recording", "time", "image", "network")
+    ]
+
+
+@pytest.fixture
+def fake_reolink(monkeypatch):
+    """configure_reolink and the camera's identity, without a camera."""
+    import video_grouper.cameras.reolink_setup as setup
+    from video_grouper.cameras.reolink import ReolinkCamera
+
+    calls: list[dict] = []
+    plan = {"statuses": {}}
+
+    async def configure(camera, *, apply, groups=setup.GROUP_ORDER, firmware=None):
+        calls.append({"apply": apply, "groups": tuple(groups), "ip": camera.device_ip})
+        statuses = plan["statuses"] if not apply else dict.fromkeys(groups, "applied")
+        return [r for r in _results(statuses) if r.group in groups]
+
+    async def info(self):
+        return {"serial_number": "SN-777"}
+
+    async def close(self):
+        return None
+
+    monkeypatch.setattr(setup, "configure_reolink", configure)
+    monkeypatch.setattr(ReolinkCamera, "get_device_info", info)
+    monkeypatch.setattr(ReolinkCamera, "close", close)
+    return calls, plan
+
+
+def _to_camera_step(client, camera_type="reolink", name="field"):
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": "/data/games"})
+    return client.post(
+        "/setup/camera",
+        data={
+            "camera_type": camera_type,
+            "camera_name": name,
+            "camera_ip": "192.168.1.60",
+            "camera_username": "admin",
+            "camera_password": "pw",
+        },
+        follow_redirects=False,
+    )
+
+
+def test_a_reolink_goes_on_to_the_camera_settings_step(client):
+    resp = _to_camera_step(client)
+    assert resp.headers["location"] == "/setup/camera/configure"
+
+
+def test_a_dahua_skips_the_camera_settings_step(client):
+    resp = _to_camera_step(client, camera_type="dahua")
+    assert resp.headers["location"] == "/setup/ttt"
+
+
+def test_the_plan_shows_each_group_and_writes_nothing(client, fake_reolink):
+    calls, _ = fake_reolink
+    _to_camera_step(client)
+    page = client.get("/setup/camera/configure").text
+    assert calls == [
+        {
+            "apply": False,
+            "groups": ("encoder", "recording", "time", "image", "network"),
+            "ip": "192.168.1.60",
+        }
+    ]
+    for label in ("Video quality", "Recording", "Clock", "Picture", "Network address"):
+        assert label in page
+    assert "Will set" in page
+    assert ">Apply</button>" in page
+    # the address to be fixed is shown for confirmation
+    for value in ("192.168.1.60", "255.255.255.0", "192.168.1.1"):
+        assert value in page
+    assert 'name="image" value="1" checked' in page
+
+
+def test_applying_reports_each_group_and_feeds_the_summary(
+    client, fake_reolink, config_path
+):
+    calls, _ = fake_reolink
+    _to_camera_step(client)
+    client.get("/setup/camera/configure")
+    page = client.post("/setup/camera/configure", data={"image": "1"}).text
+    assert calls[-1]["apply"] is True
+    assert "image" in calls[-1]["groups"]
+    assert page.count(">Done<") == 5
+    assert 'href="/setup/ttt">Continue' in page
+
+    summary = client.get("/setup/summary").text
+    assert "Camera settings" in summary and "Video quality: done" in summary
+
+    client.post("/setup/youtube/skip")
+    client.post("/setup/finish")
+    cam = load_config(config_path).cameras[0]
+    assert (cam.serial, cam.mac) == ("SN-777", "ec:71:db:44:56:12")
+
+
+def test_leaving_the_picture_profile_unticked_skips_that_group(client, fake_reolink):
+    calls, _ = fake_reolink
+    _to_camera_step(client)
+    client.get("/setup/camera/configure")
+    client.post("/setup/camera/configure", data={})
+    assert "image" not in calls[-1]["groups"]
+
+
+def test_a_refusal_shows_the_cameras_reason_and_offers_to_try_again(
+    client, fake_reolink, monkeypatch
+):
+    import video_grouper.cameras.reolink_setup as setup
+
+    _to_camera_step(client)
+
+    async def configure(camera, *, apply, groups=setup.GROUP_ORDER, firmware=None):
+        return _results({"encoder": "refused"} if apply else {})
+
+    monkeypatch.setattr(setup, "configure_reolink", configure)
+    page = client.post("/setup/camera/configure", data={"image": "1"}).text
+    assert "Refused" in page and "rspCode -4" in page
+    assert 'href="/setup/camera/configure">Try again' in page
+
+
+def test_an_unreachable_camera_can_be_retried_or_left_for_later(client, fake_reolink):
+    _, plan = fake_reolink
+    plan["statuses"] = dict.fromkeys(
+        ("encoder", "recording", "time", "image", "network"), "unreachable"
+    )
+    _to_camera_step(client)
+    page = client.get("/setup/camera/configure").text
+    assert "Could not reach the camera" in page
+    assert 'href="/setup/camera/configure">Try again' in page
+    assert 'href="/setup/ttt">Continue' in page
+    assert ">Apply</button>" not in page
+
+
+def test_a_camera_setup_already_knows_is_updated_not_added(
+    client, fake_reolink, config_path
+):
+    from video_grouper.utils.config import (
+        CameraConfig,
+        Config,
+        StorageConfig,
+        save_config,
+    )
+
+    save_config(
+        Config(
+            storage=StorageConfig(path="/data/games"),
+            cameras=[
+                CameraConfig(
+                    name="field",
+                    type="reolink",
+                    device_ip="192.168.1.20",
+                    username="admin",
+                    password="pw",
+                    serial="SN-777",
+                )
+            ],
+        ),
+        config_path,
+    )
+    _to_camera_step(client, name="camera2")  # e.g. from the dashboard's "Add a camera"
+    page = client.get("/setup/camera/configure").text
+    assert "This is your camera" in page and "field" in page
+    client.post("/setup/camera/configure", data={"image": "1"})
+    client.post("/setup/youtube/skip")
+    client.post("/setup/finish")
+    cams = load_config(config_path).cameras
+    assert [(c.name, c.device_ip) for c in cams] == [("field", "192.168.1.60")]
