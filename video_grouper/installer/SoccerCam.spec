@@ -224,12 +224,20 @@ INTEGRATION_SOURCES = collect_submodules("video_grouper.integrations")
 # schedule source.
 SCHEDULE_SOURCES = collect_submodules("video_grouper.schedule")
 
+# The model loader's compiled module (build_native_loader.py builds it in place
+# before this spec runs). secure_loader imports it inside a try, falling back to
+# pure Python, so name it here; the build workflow fails if it is not bundled.
+NATIVE_LOADER = ["video_grouper.ball_tracking._secure_loader_native"]
+
 a_service = Analysis(
     [SERVICE_MAIN],
     pathex=[],
     binaries=[],
     datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS + STITCH_TOOLKIT_DATAS,
-    hiddenimports=INTEGRATION_SOURCES + SCHEDULE_SOURCES + STITCH_TOOLKIT_STDLIB,
+    hiddenimports=INTEGRATION_SOURCES
+    + SCHEDULE_SOURCES
+    + STITCH_TOOLKIT_STDLIB
+    + NATIVE_LOADER,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

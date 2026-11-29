@@ -1,9 +1,12 @@
 name: Build Native Secure Loader
 
 # Compiles video_grouper/ball_tracking/_secure_loader_native.pyx into a
-# native extension on each target platform. Release builds consume these
-# artifacts before bundling with PyInstaller. Dev/test workflows fall
-# back to the pure-Python implementations and don't need this job.
+# native extension on each target platform and checks it loads. The
+# shipped builds compile it themselves: build-windows-service.yml before
+# PyInstaller (and fails if the bundle lacks it) and video_grouper/Dockerfile
+# in its builder stage (the image build fails if it does not import). The
+# artifacts uploaded here are not consumed by those builds. Dev/test runs
+# fall back to the pure-Python implementations and don't need this job.
 
 on:
   push:
