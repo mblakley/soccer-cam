@@ -96,11 +96,28 @@ To confirm a flash took: `curl http://<cam>/downloadfile/soccercam/build.txt`
 must name the pak that was flashed (4925 now). Reflash 4921 to remove. What
 was tested, in order: `docs/FAR_FIELD_BITS.md`.
 
-## "Stitchcal" firmware — comprehensive + the seam-calibration boot hook
+## The recommended firmware — everything, with seam calibration (was "Stitchcal")
 
-Build: `builds/build_stitchcal.sh`. Everything the comprehensive pak carries,
-plus `/usr/bin/lut2d_ioctl` (static aarch64: `get` / `set` / `compose`),
-`/etc/init.d/S98_StitchCal`, and `/etc/init.d/S36_RootShell`.
+Build: `builds/build_soccercam.sh` (called `build_stitchcal.sh` until
+2026-11-29; the paks below were built under that name). Everything the
+comprehensive pak carries, plus `/usr/bin/lut2d_ioctl` (static aarch64: `get` /
+`set` / `compose`), `/etc/init.d/S98_StitchCal`, and `S99_NetState` v3.
+
+**The root shell is opt-in from 2026-11-29.** Every pak in the table below has
+`/etc/init.d/S36_RootShell` listening on every interface with no login, because
+the builder installed it unconditionally. It now installs none unless
+`SOCCERCAM_ROOTSHELL=recovery` (192.168.0.3 only) or `=lan` (every interface)
+is given, and the manifest says which (`rootshell=`).
+
+Checked without hardware, 2026-11-29: built with the 4921 pak's own arguments
+and `SOCCERCAM_ROOTSHELL=lan`, the result matches 4921 section for section and
+file for file except three: `S36_RootShell` (the address is now a line the
+builder sets), `/etc/soccercam_build`, and `recover_mp4` (same source and
+compiler; the Helix AAC source is fetched at build time, here revision
+`0c7c67a` of 2026-11-16, and what 4921 used was not recorded). With the
+variable unset the pak has no `S36_RootShell` and no init script that starts
+`tcpsvd`, and is byte-identical to the `none` build. Any other value is refused
+before anything is written. Both closing gates pass in every mode.
 
 The point of baking it once is that **a calibration is then a file drop, not a
 reflash**: `/mnt/sda/stitchcal/anchors.txt` is a few hundred bytes and the hook

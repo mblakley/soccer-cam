@@ -20,7 +20,7 @@ so calibration works from an installed copy as well as from a source checkout. A
 an import to them means adding the file to both lists.
 
 Design: `../docs/STITCH_CALIBRATION.md`. Boot hook: `../runtime/stitchcal/S98_StitchCal`,
-baked by `../builds/build_stitchcal.sh`.
+baked by `../builds/build_soccercam.sh` (called `build_stitchcal.sh` until 2026-11-29).
 
 ## Why write the mesh rather than the camera model
 
@@ -290,4 +290,4 @@ And one thing the design could not have known, found only by flashing:
    check, *then* wait — found no `anchors.txt`, and exited. It could not even say
    so: `/` is read-only squashfs, so the log write failed too, and the hook left
    no trace whatsoever. `S98_StitchCal` now waits for the mount **before** it
-   reads any configuration, and `build_stitchcal.sh` gates on that ordering.
+   reads any configuration, and `build_soccercam.sh` gates on that ordering.

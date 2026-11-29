@@ -15,7 +15,7 @@ After completing the steps below, your camera will:
   on any other network** (or with no network at all). Useful for taking
   the camera between home and a portable router at a soccer field.
 
-The **comprehensive** soccer-cam build (Step 4, option C) additionally:
+It also:
 
 - **Never truncates the last segment when the card fills.** Stock keeps only
   ~500 MiB free, which is smaller than one 8K main-stream segment (~780 MB),
@@ -28,6 +28,15 @@ The **comprehensive** soccer-cam build (Step 4, option C) additionally:
   moov index, so stock discards it. The recovery rebuilds the index in place
   — full video plus best-effort audio — so it becomes a normal, downloadable
   recording. It **never deletes** a clip it can't fully fix.
+- **Closes and reopens the recording every minute while away**, so a power
+  cut costs the last minute rather than the whole game.
+- **Re-applies a seam calibration at boot**, if you have made one. It is a
+  small file on the SD card (`docs/STITCH_CALIBRATION.md`); with none, nothing
+  changes.
+
+It does **not** install a remote shell unless you ask for one, and it does
+leave two things you should know about before putting the camera on a shared
+network. Both are in Step 4.
 
 ## Verified-against firmware
 
@@ -69,7 +78,7 @@ sudo apt update
 sudo apt install -y squashfs-tools python3 git
 ```
 
-For the **comprehensive build** (Step 4, option C) you also need the aarch64
+You also need the aarch64
 cross-compiler, and — to run the recovery self-test — qemu + ffmpeg:
 
 ```bash
@@ -153,78 +162,121 @@ This file is in `.gitignore` and will not be committed.
 
 ## Step 4 — Build the patched .pak
 
-Pick the tier you want. Each carries the patches of the tiers above it.
+There is one builder to use: `builds/build_soccercam.sh`. It makes one pak with
+everything in it.
 
-### Option A — HTTP unlock + bitrate cap (simplest)
+- Recordings download over HTTP at wire speed.
+- The main stream can be set to 20480 kbps.
+- The camera records away from home and not at home, by itself.
+- A full card no longer truncates the last segment of a game.
+- While recording, the file is closed and reopened every minute, so a power cut
+  costs a minute and not the game.
+- A recording cut off by a power cut is rebuilt at the next boot, video and
+  (best effort) audio.
+- Seam calibration: a small file on the SD card that the camera re-applies at
+  every boot. With no such file it does nothing (`docs/STITCH_CALIBRATION.md`).
+
+It needs the cross-compiler and the Helix source from the Prerequisites section.
 
 ```bash
-sudo bash builds/build_bitrate_cap.sh \
+bash builds/build_soccercam.sh \
     /path/to/stock.pak \
-    /path/to/output_patched.pak \
-    20480
-```
-
-### Option B — + auto-toggle recording by network
-
-```bash
-sudo bash builds/build_netstate.sh \
-    /path/to/stock.pak \
-    /path/to/output_patched.pak \
+    /path/to/IPC_NT15NA416MP.4900_2505072124.Reolink-Duo-3-PoE.16MP.REOLINK_soccercam.pak \
     20480 \
     admin \
     YOUR_CAMERA_PASSWORD \
-    aa:bb:cc:dd:ee:ff           # your home gateway MAC
+    20 \
+    aa:bb:cc:dd:ee:ff
 ```
+
 Argument order:
 ```
-build_netstate.sh <stock.pak> <output.pak> <kbps> <admin-user> <admin-password> <home-mac> [more-home-macs...]
+build_soccercam.sh <stock.pak> <output.pak> <kbps> <admin-user> <admin-password> <reserve-gb> <home-mac> [more-home-macs...]
 ```
 
-### Option C — comprehensive soccer-cam build (recommended)
+- `<output.pak>` must keep the Reolink file-name pattern shown, or the camera
+  refuses the upload.
+- `<reserve-gb>` is the free space the camera keeps on the card, in GiB. Use
+  16, 20 or 32.
+- `<home-mac>` is the MAC address of your home router. The camera does not
+  record on a network whose gateway has one of these addresses.
+- No `sudo` is needed.
 
-Everything in Option B **plus** the full-card truncation fix, home power-on
-stub cleanup, and boot-time power-cut recovery (video + best-effort audio).
-Requires the cross-compiler (and, for audio, the Helix source) from the
-Prerequisites section.
+The build ends with two checks and writes no usable pak unless both pass: the
+boot chain is byte-identical to stock, and the pak does not record at home. You
+should also see **"match: True"** on the CRC line.
+
+### Three things to know before you flash it
+
+**The pak contains your camera's admin name and password in plain text.** The
+recording daemon needs a login. Never share a pak you built, and treat the
+camera's SD card and network accordingly.
+
+**Recordings can be downloaded by anyone on the camera's network, with no
+login.** That is how the download unlock works: files on the SD card are served
+at `http://<camera>/downloadfile/<path>`. There is no directory listing, so a
+caller has to know a file's path, but the paths follow the date and time. Do not
+put the camera on a network you do not trust. At a field, the camera's network
+is your travel router's Wi-Fi, so give that a real password.
+
+**There is no remote shell unless you ask for one.** Builds made before
+2026-11-29 with `build_stitchcal.sh` (this builder's old name) always included
+a root shell on port 2323 with no login. It is now a build-time choice:
+
+| `SOCCERCAM_ROOTSHELL=` | what you get |
+|---|---|
+| `none` (default) | no shell |
+| `recovery` | a shell that listens only on `192.168.0.3`, the address the camera keeps when its main application fails to start. It cannot be reached on a healthy camera. On a camera that will not come up, it is a way back in over a direct cable (`docs/BRICK_POSTMORTEM.md`) |
+| `lan` | the old behaviour: a root shell with no login on every interface. For a camera you are developing on, on a network you control. `runtime/camsh.py` needs this |
 
 ```bash
-bash builds/build_soccercam_comprehensive.sh \
-    /path/to/stock.pak \
-    /path/to/soccercam_comprehensive.pak \
-    20480 \
-    admin \
-    YOUR_CAMERA_PASSWORD \
-    20 \                        # free-space reserve, GiB (must fit a movz immediate: 16/20/32)
-    aa:bb:cc:dd:ee:ff           # your home gateway MAC
+SOCCERCAM_ROOTSHELL=recovery bash builds/build_soccercam.sh ...
 ```
-Argument order:
-```
-build_soccercam_comprehensive.sh <stock.pak> <output.pak> <kbps> <admin-user> <admin-password> <reserve-gb> <home-mac> [more-home-macs...]
-```
-(`build_soccercam_v2.sh` takes the **same arguments** but skips the power-cut
-recovery binary — use it if you want the card-full truncation fix without the
-cross-compiler / Helix dependency.)
 
-### What the builder does (Options B/C)
+With `none`, a camera whose application will not start can only be recovered by
+serial cable or by whatever the camera's own recovery offers. With `lan`, anyone
+who can reach the camera can run anything on it and read the login baked into
+the pak. The builder says which one it built in its closing lines, and the
+camera reports it at `http://<camera>/downloadfile/soccercam/build.txt`
+(`rootshell=`).
+
+### The earlier builders
+
+`build_soccercam.sh` was built up in steps, and each step is still there as its
+own script. They work, but they are not alternatives to choose between; each
+does strictly less, and the first two leave the camera recording at home.
+
+| script | what it builds |
+|---|---|
+| `build_http_unlock.sh` | the download unlock only |
+| `build_bitrate_cap.sh` | + the 20480 kbps bitrate cap |
+| `build_netstate.sh` | + the first home/away recording daemon |
+| `build_soccercam_v2.sh` | + the free-space reserve and home stub cleanup |
+| `build_soccercam_comprehensive.sh` | + power-cut recovery. Everything `build_soccercam.sh` does except rollover and seam calibration, and without its two closing checks |
+
+Experimental builders (`build_fps_cap.sh`, `build_fps_demo.sh`,
+`build_tge_retime.sh`, `build_roi_qp.sh`) are described in the README and in
+`builds/BUILD_LOG.md`. `build_roi_qp.sh` is a layer: it takes a pak made by
+`build_soccercam.sh` and adds to it.
+
+### What the builder does
 
 1. Extract the `app` and `rootfs` squashfs sections from the stock .pak.
 2. Patch the HTTP `/downloadfile/` location config in the `device` binary
-   (in `app`) to remove the speed throttle.
+   (in `app`) so files are served directly and unthrottled.
 3. Patch the bitrate cap immediate in the `router` binary (in `app`).
-4. **(v2/comprehensive)** Patch the free-space reserve constant in
-   `libStorageFileManager.so` (500 MiB → your `<reserve-gb>`) and install
-   `S99_NetState` **v2** (with stub cleanup). The raised reserve is the whole
-   truncation fix — the camera's own recycler then keeps that much free.
-5. **(comprehensive)** Cross-compile `recover_mp4` (static aarch64, Helix AAC
-   linked if present) into `/usr/bin`, install `S35_RecRecover` boot script.
-6. Otherwise install the v1 `S99_NetState` daemon (Option B).
-7. Repack both squashfs sections and the .pak, recomputing the Reolink CRC.
+4. Patch the free-space reserve constant in `libStorageFileManager.so`
+   (500 MiB → your `<reserve-gb>`).
+5. Install `S99_NetState` v3: home/away recording, home stub cleanup, and
+   segment rollover while away.
+6. Cross-compile `recover_mp4` (static aarch64, Helix AAC linked) into
+   `/usr/bin` and install the `S35_RecRecover` boot script.
+7. Cross-compile `lut2d_ioctl` and install the `S98_StitchCal` boot hook.
+8. Install the root shell, only if `SOCCERCAM_ROOTSHELL` asked for one.
+9. Write the build manifest, repack both squashfs sections and the .pak,
+   recompute the Reolink CRC, and run the two closing checks.
 
-You should see **"match: True"** on the CRC verification at the end. If you
-don't, stop — something modified the stock .pak header layout and the camera
-will reject the flash.
-
-### (Comprehensive) Prove the recovery binary before flashing
+### Prove the recovery binary before flashing
 
 ```bash
 bash verify/test_recover_mp4.sh /path/to/a_good_recording.mp4
@@ -282,15 +334,19 @@ curl -s -X POST -H "Content-Type: application/json" \
   | python3 -c 'import json,sys; ms=json.load(sys.stdin)[0]["range"]["Enc"][0]["mainStream"]; print("bitRate options:", ms["bitRate"])'
 # expect to see 20480 as the last entry
 
-# 3. Verify HTTP unlock works (try fetching a small file from /mnt/sda)
-curl -I -u admin:<PASSWORD> "http://<CAMERA_IP>/downloadfile/test"
+# 3. Which build is this? (No login is needed for /downloadfile/ -- see Step 4.)
+curl -s "http://<CAMERA_IP>/downloadfile/soccercam/build.txt"
+# expect pak=<the file you flashed> and rootshell=<what you chose>
+
+# 4. Verify HTTP unlock works (try fetching a small file from /mnt/sda)
+curl -I "http://<CAMERA_IP>/downloadfile/test"
 # expect HTTP 200 or 404 (file-not-found is fine — proves the path isn't 'internal')-throttled
 ```
 
-If you flashed `build_netstate.sh`, also verify the daemon ran:
+Also verify the recording daemon ran:
 ```bash
 # Wait 90 seconds after boot for the daemon to make its first decision, then:
-curl -u admin:<PASSWORD> "http://<CAMERA_IP>/downloadfile/netstate/log"
+curl -s "http://<CAMERA_IP>/downloadfile/netstate/log"
 # expect lines like:
 #   [<time>] state change: init -> home  (gw=<your-gw-ip> mac=aa:bb:cc:dd:ee:ff)
 #   [<time>]   recording DISABLED (home, master enable=0)
@@ -335,7 +391,7 @@ The patched builds modify only the `app` and (for netstate/soccer-cam)
 untouched, so the camera always comes back up to a known web-UI-flashable
 state. There is no scenario in this tooling that requires UART recovery.
 
-## (Comprehensive) Verify the card-full + power-cut fixes
+## Verify the card-full + power-cut fixes
 
 These run on the camera, so verify them after a real game (or a deliberate
 power-cut test). All paths are readable over the HTTP unlock.
@@ -357,7 +413,7 @@ firmware would discard — is rebuilt in place and appears as a normal,
 downloadable recording, a couple seconds shorter than the cut point.
 
 If you want to confirm the recovery binary itself *before* flashing, run the
-self-test in Step 4, option C against any good recording.
+self-test in Step 4 against any good recording.
 
 ## Updating the netstate config without re-flashing
 
@@ -387,8 +443,10 @@ or temporarily disable the daemon's behavior, all without re-flashing.
 | `netstate/log` shows `api_login failed` | Wrong admin password baked into the daemon | Re-build with the correct password |
 | Daemon log shows `init -> away` while you ARE at home | Wrong home MAC baked in | Either re-build with the correct MAC, or write the right MAC to `/mnt/sda/netstate/home_macs.txt` (no re-flash needed) |
 | Daemon never logs anything | SD card not present (logs go to tmpfs) | Insert SD card; logs will start persisting on next boot |
-| `build_soccercam_comprehensive.sh`: "need aarch64-linux-gnu-gcc" | Cross-compiler not installed | `sudo apt install -y gcc-aarch64-linux-gnu` |
-| Comprehensive build says "Helix AAC source absent -> VIDEO-ONLY" | Helix not fetched | Clone it per `recover/helix/README.md` (or accept video-only recovery) |
+| `build_soccercam.sh`: "need aarch64-linux-gnu-gcc" | Cross-compiler not installed | `sudo apt install -y gcc-aarch64-linux-gnu` |
+| Builder stops with "Helix AAC source absent" | Helix not fetched | Clone it per `recover/helix/README.md`, or re-run with `ALLOW_NO_AUDIO=1` to accept video-only recovery |
+| Builder: "SOCCERCAM_ROOTSHELL must be none, recovery or lan" | The variable is set to something else | Unset it for no shell, or use one of the three values (Step 4) |
+| `runtime/camsh.py` cannot connect to port 2323 | The pak was built without a shell, which is the default | Rebuild with `SOCCERCAM_ROOTSHELL=lan` if you need it for development |
 | Builder: "`<N>` bytes not single-movz encodable" | Reserve GiB isn't a clean `movz` immediate | Use 16, 20, or 32 GiB |
 | Builder: "reserve site mismatch" | Stock pak is a different firmware version | Re-download `v3.0.0.4867_2505072124` exactly |
 | `recover/log` shows "unrecoverable" / "no video samples" | Clip cut before the first keyframe, or not a main-stream recording | Nothing to recover; the file is left in place (never deleted) |

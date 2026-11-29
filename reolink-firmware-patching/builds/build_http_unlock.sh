@@ -1,4 +1,12 @@
 #!/bin/bash
+# ---------------------------------------------------------------------------
+# AN EARLIER, NARROWER BUILDER. The recommended one is build_soccercam.sh, which
+# takes the same kind of arguments and makes one pak with everything in it.
+# This one is kept because it is the smallest thing that shows its own patch,
+# and it still works. What it builds:
+#   the download unlock only; the camera records wherever it has power, home
+#   included.
+# ---------------------------------------------------------------------------
 # Build a patched .pak that unlocks the HTTP `/downloadfile/` path.
 #
 # What it does (in the `device` ELF inside the `app` SquashFS):
@@ -31,6 +39,7 @@
 # Dependencies (WSL Ubuntu):
 #   sudo apt install squashfs-tools
 set -euo pipefail
+echo "NOTE: build_http_unlock.sh is an earlier, narrower builder; the recommended one is build_soccercam.sh." >&2
 
 STOCK="${1:?usage: $0 <stock.pak> <output.pak>}"
 OUT="${2:?usage: $0 <stock.pak> <output.pak>}"
