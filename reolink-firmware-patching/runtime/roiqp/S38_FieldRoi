@@ -78,6 +78,14 @@ CONF=$DIR/fieldroi.conf
 ROI_CONF=$DIR/roi.conf
 TRIGGER=$DIR/fieldroi.now
 LOG=$DIR/fieldroi.log
+# The snapshot and the detector's scratch files live in memory, not on the card.
+# On this firmware everything under /mnt/sda is served over HTTP with no login
+# (the download unlock), so a snapshot kept in $DIR was the camera's current
+# picture at a fixed address for anyone on the same network. The snapshot is
+# also deleted as soon as the detector has read it. The log stays on the card:
+# it has to survive the power cut that ends most games, and it holds row
+# numbers, not pictures.
+TMPWORK=${FIELDROI_WORK:-/tmp/fieldroi}
 LOG_MAX_BYTES=262144
 MARK="# written by S38_FieldRoi"
 
@@ -282,16 +290,22 @@ agree() { [ "$(abs_diff "$1" "$3")" -le $AGREE_ROWS ] && [ "$(abs_diff "$2" "$4"
 # when the detector accepted the frame; otherwise 1, with LOOK_WHY.
 look() {
     FAR=""; NEAR=""
-    if ! snapshot "$DIR/hook_snap.jpg"; then
+    mkdir -p "$TMPWORK" 2>/dev/null
+    rm -f "$TMPWORK/snap.jpg" "$TMPWORK/roi.new" "$TMPWORK/fieldroi.err"
+    if ! snapshot "$TMPWORK/snap.jpg"; then
+        rm -f "$TMPWORK/snap.jpg"
         LOOK_WHY="no snapshot ($SNAP_WHY)"
         return 1
     fi
-    if ! run_detector "$DIR/hook_snap.jpg" "$DIR/hook_roi.new" "$DIR/hook_fieldroi.err"; then
-        LOOK_WHY="refused ($(tail -1 "$DIR/hook_fieldroi.err" 2>/dev/null | cut -c1-120))"
+    run_detector "$TMPWORK/snap.jpg" "$TMPWORK/roi.new" "$TMPWORK/fieldroi.err"
+    DRC=$?
+    rm -f "$TMPWORK/snap.jpg"
+    if [ $DRC -ne 0 ]; then
+        LOOK_WHY="refused ($(tail -1 "$TMPWORK/fieldroi.err" 2>/dev/null | cut -c1-120))"
         return 1
     fi
-    ROWS=$(sed -n 's/^field rows \([0-9]*\)\.\.\([0-9]*\) .*/\1 \2/p' "$DIR/hook_fieldroi.err" | head -1)
-    if [ -z "$ROWS" ] || ! grep -q '^win0=' "$DIR/hook_roi.new"; then
+    ROWS=$(sed -n 's/^field rows \([0-9]*\)\.\.\([0-9]*\) .*/\1 \2/p' "$TMPWORK/fieldroi.err" | head -1)
+    if [ -z "$ROWS" ] || ! grep -q '^win0=' "$TMPWORK/roi.new"; then
         LOOK_WHY="the detector exited 0 without rows or bands; ignored"
         return 1
     fi
@@ -354,7 +368,7 @@ session() {
             log "look $N: field rows $FAR..$NEAR, agrees with the look before ($PREV_FAR..$PREV_NEAR)"
             if {
                 echo "$MARK $(date '+%F %T'): two looks in a row agreed"
-                cat "$DIR/hook_roi.new"
+                cat "$TMPWORK/roi.new"
             } 2>/dev/null >"$ROI_CONF.new" && mv "$ROI_CONF.new" "$ROI_CONF" 2>/dev/null; then
                 BANDS=1; INST_FAR=$FAR; INST_NEAR=$NEAR
                 log "bands installed: $(grep '^win' "$ROI_CONF" | tr '\n' ' ')"
@@ -513,6 +527,11 @@ run() {
     # Whatever this script installed last time belongs to another ground.
     # Whether the hook is on or off now makes no difference to that.
     drop_own_bands "boot"
+    # Builds before 4927 kept these on the card, where they were served to
+    # anyone on the network. Each is named in full; nothing here is a pattern.
+    rm -f "$DIR/hook_snap.jpg"
+    rm -f "$DIR/hook_roi.new"
+    rm -f "$DIR/hook_fieldroi.err"
     while :; do
         tick
         pause $POLL_INTERVAL

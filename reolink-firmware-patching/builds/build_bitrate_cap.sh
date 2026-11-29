@@ -1,4 +1,12 @@
 #!/bin/bash
+# ---------------------------------------------------------------------------
+# AN EARLIER, NARROWER BUILDER. The recommended one is build_soccercam.sh, which
+# takes the same kind of arguments and makes one pak with everything in it.
+# This one is kept because it is the smallest thing that shows its own patch,
+# and it still works. What it builds:
+#   download unlock and bitrate cap only; the camera records wherever it has
+#   power, home included.
+# ---------------------------------------------------------------------------
 # Build a patched .pak that raises the main-stream max bitrate from the stock
 # 12288 kbps (12 Mbps) cap. Also carries the HTTP /downloadfile/ unlock from
 # build_http_unlock.sh (they modify different files and compose cleanly).
@@ -33,6 +41,7 @@
 #   Must fit ARM64's 16-bit MOVZ immediate (LSL #0), so must be < 65536.
 #   For cleanliness, use a value that's a multiple of 32.
 set -euo pipefail
+echo "NOTE: build_bitrate_cap.sh is an earlier, narrower builder; the recommended one is build_soccercam.sh." >&2
 
 STOCK="${1:?usage: $0 <stock.pak> <output.pak> <kbps>}"
 OUT="${2:?usage: $0 <stock.pak> <output.pak> <kbps>}"

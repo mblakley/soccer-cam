@@ -1,6 +1,38 @@
 # Current Status
 
-*Last updated: 2026-11-28 — far-field bits: build 4926 on the camera; the detector now tells a pitch from a blank scene and the hook keeps looking; hook still off, switching it on is Mark's call*
+*Last updated: 2026-11-29 — camera firmware: one recommended builder, no remote shell unless asked for; the camera itself still runs 4926 until the next flash*
+
+## 2026-11-29 — CAMERA FIRMWARE: one builder, the root shell is opt-in, the hook's snapshot leaves the SD card
+
+- **One recommended builder: `reolink-firmware-patching/builds/build_soccercam.sh`** (Mark: seam
+  calibration should be part of the custom firmware, not a separate build). It is the old
+  `build_stitchcal.sh`, renamed: download unlock, bitrate cap, free-space reserve, home/away
+  recording with rollover, power-cut recovery, seam calibration, and the two closing checks (boot
+  chain identical to stock; must not record at home). The narrower builders are kept and marked
+  as the steps it was built from. `docs/PATCHING_GUIDE.md` now has one path.
+- **No remote shell unless asked for.** Until now that builder always installed a root shell on
+  tcp/2323 with no login on every interface; the camera's builds 4921–4926 all have it. Now:
+  `SOCCERCAM_ROOTSHELL=none` (default), `recovery` (listens on 192.168.0.3 only, the address the
+  camera keeps when its application will not start) or `lan` (the old behaviour, for a camera
+  under development; `camsh.py` needs it). Anything else is refused.
+- **The hook's snapshot is no longer on the SD card.** `S38_FieldRoi` kept its latest snapshot in
+  `/mnt/sda/soccercam/`, which the download unlock serves to anyone on the network with no login.
+  It now works in `/tmp`, deletes the snapshot as soon as the detector has read it, and removes
+  the old copies at boot. Its log stays on the card (row numbers, no pictures).
+- **Checked without hardware:** built with the 4921 pak's own arguments and the `lan` shell, the
+  new builder's output matches 4921 file for file except the shell script, the manifest and
+  `recover_mp4` (same source and compiler; the fetched Helix revision differs or was never
+  recorded). Default build: no shell script, nothing that starts `tcpsvd`. Both closing checks
+  pass in every mode. Hook test: 68 checks.
+- **Needs a flash to confirm:** that a shell-free build leaves 2323 closed on the camera; that the
+  `recovery` shell really binds 192.168.0.3 at boot (and only there); that `/tmp` on the camera
+  has room for a snapshot; that the rebuilt `recover_mp4` recovers a real recording
+  (`verify/test_recover_mp4.sh` on a file from the card, before the flash).
+- **Known and NOT changed here (Mark has not decided):** every recommended build serves the SD
+  card's files, recordings included, without a login; and bakes the camera's admin name and
+  password into the pak in plain text. Both are now stated in the guide. Also: the firmware rule
+  "never patch the `device` binary" and the download unlock, which is such a patch, disagree.
+- **Camera:** still build 4926 as left on 2026-11-28 (hook off, bands off, not recording).
 
 ## 2026-11-28 (evening) — FAR-FIELD BITS: build 4926 is on the camera; the hook's two gaps are closed; it is OFF until Mark switches it on
 

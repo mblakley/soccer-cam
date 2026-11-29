@@ -1,5 +1,14 @@
 # Reolink Duo 3 PoE — Firmware Patch Notes
 
+> **To build firmware today, do not start here.** Follow
+> `reolink-firmware-patching/docs/PATCHING_GUIDE.md`, which uses the one
+> recommended builder, `reolink-firmware-patching/builds/build_soccercam.sh`.
+> This document is the record of how the firmware container and the broken
+> download path were worked out, and the script names in it
+> (`build_nginx_patch_v2.sh` and the like) are from that investigation. One
+> consequence of the fix it describes still holds on every build: files on the
+> SD card are served without a login (section "Tradeoffs of v2").
+
 End-to-end record of reverse-engineering the firmware container, identifying
 the broken HTTP download path, and shipping two working patches for the
 Reolink Duo 3 PoE running stock firmware **v3.0.0.4867_2505072124** (May 2025
