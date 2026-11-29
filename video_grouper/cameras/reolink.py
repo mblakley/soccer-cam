@@ -53,6 +53,33 @@ OUTDOOR_IMAGE = {"saturation": 150, "contrast": 140, "bright": 118, "sharpen": 1
 # bits for the frames between (reolink-firmware-patching/docs/FAR_FIELD_BITS.md).
 OPTIMAL_MAIN_GOP = 2
 
+# The main-stream bitrate is only ever a value the camera itself lists:
+# GetEnc's ``range.Enc[*].mainStream.bitRate``. Any other value is refused
+# with rspCode -4 "param error" and the whole SetEnc is lost. The list
+# depends on the firmware:
+#   - stock firmware: the list ends at 12288;
+#   - custom firmware: on the Duo 3 checked 2026-11-29 the list is 3072-10240
+#     and then 20480, and 12288 is refused.
+# Picking the largest listed value is what lets this use whatever the firmware
+# offers, matching the setup guidance of choosing the highest bitrate the
+# camera lists.
+MIN_GOOD_MAIN_BITRATE = 12288  # below this the result carries a note
+
+
+def listed_main_bitrates(get_enc_entry: dict) -> list[int]:
+    """The main-stream bitrates (kbps) a GetEnc ``action=1`` reply lists, or
+    ``[]`` when the reply carries no usable range."""
+    ranges = (get_enc_entry.get("range") or {}).get("Enc")
+    if isinstance(ranges, dict):
+        ranges = [ranges]
+    if not isinstance(ranges, list):
+        return []
+    for entry in ranges:
+        rates = ((entry or {}).get("mainStream") or {}).get("bitRate")
+        if isinstance(rates, list):
+            return [int(r) for r in rates if isinstance(r, int | float) and r > 0]
+    return []
+
 
 def reolink_rejection(data: list[dict] | None) -> str:
     """Why the camera did not accept a command, or ``""`` when it did.
@@ -1153,7 +1180,8 @@ class ReolinkCamera(Camera):
             )
 
             # 3. Encoding: read-modify-write for optimal soccer recording
-            # Target: 20fps, at least 12288kbps, gop=OPTIMAL_MAIN_GOP s, High
+            # Target: 20fps, the highest bitrate the camera lists (GetEnc's
+            # range, read with action=1), gop=OPTIMAL_MAIN_GOP s, High
             # profile. All of it goes in ONE SetEnc, and the camera refuses the
             # whole call if any field is out of range, so a refusal is reported
             # with the camera's own reason rather than read as applied.
@@ -1176,9 +1204,20 @@ class ReolinkCamera(Camera):
                 if current_fps < 20:
                     main["frameRate"] = 20
                     changes.append(f"FPS {current_fps}->20")
-                if current_bitrate < 12288:
-                    main["bitRate"] = 12288
-                    changes.append(f"bitrate {current_bitrate}->12288kbps")
+                offered = listed_main_bitrates(data[0])
+                notes = []
+                if not offered:
+                    notes.append("camera lists no bitrates; bitrate left unchanged")
+                else:
+                    best = max(offered)
+                    if current_bitrate != best:
+                        main["bitRate"] = best
+                        changes.append(f"bitrate {current_bitrate}->{best}kbps")
+                    if best < MIN_GOOD_MAIN_BITRATE:
+                        notes.append(
+                            f"camera's highest bitrate {best}kbps is below "
+                            f"{MIN_GOOD_MAIN_BITRATE}kbps"
+                        )
                 if current_gop != OPTIMAL_MAIN_GOP:
                     main["gop"] = OPTIMAL_MAIN_GOP
                     changes.append(f"GOP {current_gop}->{OPTIMAL_MAIN_GOP}s")
@@ -1201,7 +1240,9 @@ class ReolinkCamera(Camera):
                             current_value="",
                             # On a refusal nothing changed: report what was
                             # attempted, never as applied.
-                            applied_value="" if why else ", ".join(changes),
+                            applied_value=""
+                            if why
+                            else "; ".join([", ".join(changes), *notes]),
                             error=(
                                 f"SetEnc {why}; nothing changed (attempted: "
                                 f"{', '.join(changes)})"
@@ -1216,7 +1257,7 @@ class ReolinkCamera(Camera):
                             setting="encoding",
                             success=True,
                             current_value="",
-                            applied_value="No changes needed",
+                            applied_value="; ".join(["No changes needed", *notes]),
                             error="",
                         )
                     )
