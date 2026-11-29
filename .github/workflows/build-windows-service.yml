@@ -41,6 +41,17 @@ jobs:
       run: |
         uv sync --extra dev --extra tray --extra service
 
+    # The model loader's licence and artifact checks have a compiled
+    # implementation (video_grouper/ball_tracking/_secure_loader_native.pyx);
+    # without it the service runs the pure-Python fallback. Build it in place
+    # so PyInstaller bundles it, and fail here if the package cannot load it.
+    - name: Compile the native model loader
+      run: |
+        uv run python build_native_loader.py build_ext --inplace
+        if ($LASTEXITCODE -ne 0) { throw "native loader build failed" }
+        uv run python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'secure_loader did not load the compiled module'; print('native loader:', s._native.__file__)"
+        if ($LASTEXITCODE -ne 0) { throw "the compiled native loader does not import" }
+
     - name: Extract version information
       id: version
       run: |
@@ -109,6 +120,16 @@ jobs:
         uv run pyinstaller --noconfirm `
           --distpath=video_grouper/dist --workpath=video_grouper/build `
           video_grouper/installer/SoccerCam.spec
+
+    - name: Check the native model loader is in the bundle
+      shell: pwsh
+      run: |
+        $dir = "video_grouper\dist\SoccerCam\_internal\video_grouper\ball_tracking"
+        $found = Get-ChildItem -Path $dir -Filter "_secure_loader_native*.pyd" -ErrorAction SilentlyContinue
+        if (-not $found) {
+          throw "the bundle has no compiled model loader under $dir; releases would run the pure-Python fallback"
+        }
+        Write-Host "bundled: $($found.FullName) ($($found.Length) bytes)"
 
     # Start the BUILT service (the frozen exe, not the source tree) the way the
     # installer does -- registered with the Service Control Manager -- and check
