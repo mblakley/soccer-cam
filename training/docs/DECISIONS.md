@@ -2724,13 +2724,27 @@ camera (7680×2160 HEVC, 20 fps, 20 Mbps, AAC 16 kHz):
 
 - Per 10 frames, decode took 2.6 s and RGB conversion plus the seam shift 2.0 s (about 0.46 s per
   frame together). That is slow, but not the bottleneck.
-- The libx265 encode ran at **0.09–0.26 fps** as reported by x265 itself, with its 16-thread pool
-  (4 frame threads, WPP): 35–111 s of wall clock per 10 frames across three runs. The PC was loaded
-  with other heavy jobs during every measurement, so an idle machine will be faster, though not by
-  the factor that matters.
-- At that rate 78 s of footage (1576 frames) takes about 2–5 hours, and a 90-minute game (~108,000
-  frames) takes days. The step is first in the `homegrown` preset, so it blocks everything after it.
-  Since 2026-11-29 it also runs by default whenever the install has a saved stitch profile.
+- On a **loaded** PC (other heavy jobs running), the libx265 encode ran at **0.09–0.26 fps** as
+  reported by x265 itself, with its 16-thread pool (4 frame threads, WPP): 35–111 s of wall clock per
+  10 frames across three runs.
+- On the **same PC with nothing else heavy running**, the whole step ran a 3 s cut of the same
+  recording (72 frames) in 149 s; x265 reported **0.49 fps** (72 frames in 147 s).
+- So 78 s of footage (1576 frames) takes about 1 hour quiet and 2–5 hours loaded. A 90-minute game
+  (~108,000 frames) takes **about 61 hours** even at 0.49 fps. The step is first in the `homegrown`
+  preset, so it blocks everything after it. Since 2026-11-29 it also runs by default whenever the
+  install has a saved stitch profile.
+
+**Audio checked on a real recording (2026-11-29, `main` at b32e90d).** The 3 s stream-copy cut went
+through `stitch_correct` and then a two-variant `frame_fanout` render. Probed afterwards, every
+output keeps the source's frames, duration and audio track (#186), and all 49 audio packets in each
+output are byte-identical to the source's:
+
+```
+clip3s.mp4          | video hevc 7680x2160 frames=72 dur=3.619s | audio aac 16000Hz ch=1 dur=3.136s
+clip3s.stitched.mp4 | video hevc 7680x2160 frames=72 dur=3.621s | audio aac 16000Hz ch=1 dur=3.136s
+render_a.mp4        | video h264 1920x1080 frames=72 dur=3.621s | audio aac 16000Hz ch=1 dur=3.136s
+render_b.mp4        | video h264 1920x1080 frames=72 dur=3.621s | audio aac 16000Hz ch=1 dur=3.136s
+```
 
 Options, not yet weighed:
 
