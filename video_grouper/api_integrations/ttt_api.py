@@ -545,21 +545,28 @@ class TTTApiClient:
     # ------------------------------------------------------------------
 
     def get_pending_highlights(
-        self, camera_id: str | None = None
+        self, camera_id: str | None = None, machine_id: str | None = None
     ) -> list[dict[str, Any]]:
         """List the current user's highlight reels with status=pending.
 
-        GET {api_base_url}/api/highlights?status=pending[&camera_id=<id>]
+        GET {api_base_url}/api/highlights?status=pending[&camera_id=<id>][&machine_id=<id>]
 
-        ``camera_id`` is this install's identity from ``config.ttt.camera_id``.
-        Sent as a query param so TTT can scope the response to reels this
-        install is positioned to fulfill. v1 TTT accepts-and-ignores it.
+        ``machine_id`` is this install's own id (``utils.machine_id``). With it, TTT
+        lists only the reels this install renders: those cut from a recording it
+        registered, i.e. whose footage it downloaded. ``camera_id`` is still sent for
+        older servers, which ignore it.
         """
         url = f"{self.api_base_url}/api/highlights"
         params: dict[str, str] = {"status": "pending"}
         if camera_id:
             params["camera_id"] = camera_id
-        logger.debug("Fetching pending highlight reels (camera_id=%s)", camera_id)
+        if machine_id:
+            params["machine_id"] = machine_id
+        logger.debug(
+            "Fetching pending highlight reels (camera_id=%s, machine_id=%s)",
+            camera_id,
+            machine_id,
+        )
         return self._request("GET", url, params=params)
 
     def get_highlight_game_clips(self, reel_id: str) -> list[dict[str, Any]]:
@@ -605,18 +612,23 @@ class TTTApiClient:
         logger.debug("Fetching highlight reel %s", reel_id)
         return self._request("GET", url)
 
-    def claim_highlight(self, reel_id: str, camera_id: str) -> dict[str, Any] | None:
+    def claim_highlight(
+        self, reel_id: str, camera_id: str, machine_id: str | None = None
+    ) -> dict[str, Any] | None:
         """Atomically transition a highlight reel from pending → generating.
 
         POST {api_base_url}/api/highlights/{reel_id}/claim
-        body: {"camera_id": <camera_id>}
+        body: {"camera_id": <camera_id>, "machine_id": <this install's id or null>}
+
+        With ``machine_id``, TTT lets this install claim only a reel cut from a
+        recording it registered (404 otherwise).
 
         Returns the updated reel dict on 200.
         Returns None on 409 (reel already claimed by another camera-manager or
         no longer pending) — callers should check for None and skip rendering.
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}/claim"
-        body = {"camera_id": camera_id}
+        body = {"camera_id": camera_id, "machine_id": machine_id}
         logger.debug("Claiming highlight reel %s", reel_id)
         try:
             return self._request("POST", url, json=body)
@@ -1024,11 +1036,18 @@ class TTTApiClient:
     # ------------------------------------------------------------------
 
     def register_recordings(
-        self, camera_id: str, team_id: str, files: list[dict]
+        self,
+        camera_id: str,
+        team_id: str,
+        files: list[dict],
+        machine_id: str | None = None,
     ) -> list[dict] | None:
         """Register newly discovered recording files with TTT.
 
-        POST {api_base_url}/api/internal/device-link/recordings?camera_id={camera_id}&team_id={team_id}
+        POST {api_base_url}/api/internal/device-link/recordings?camera_id={camera_id}&team_id={team_id}[&machine_id={machine_id}]
+
+        ``machine_id`` is this install's own id: the install that downloaded
+        the files holds the footage, so TTT gives it the reels cut from them.
 
         files is a list of dicts with optional keys:
         file_name, file_group, file_size_bytes, duration_seconds,
@@ -1036,6 +1055,8 @@ class TTTApiClient:
         """
         url = f"{self.api_base_url}/api/internal/device-link/recordings"
         params = {"camera_id": camera_id, "team_id": team_id}
+        if machine_id:
+            params["machine_id"] = machine_id
         logger.debug("Registering %d recording(s) for camera %s", len(files), camera_id)
         return self._request("POST", url, params=params, json=files)
 
