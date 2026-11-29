@@ -16,6 +16,11 @@ arithmetically from an [M]/[R] fact, **[I]** inferred with reasoning given.
 
 ---
 
+> **Where the calibration page runs.** The interactive tool at `/stitch` works from a source
+> checkout, the Windows installer build and the Docker image alike: the installer and the image
+> carry the six `vpe/` modules the page imports and `runtime/camsh.py` (see `vpe/README.md`).
+> Reaching it from a phone still needs `[TTT].auth_server_bind` set to the machine's LAN address.
+
 ## Why this document lives here
 
 `reolink-firmware-patching/docs/`, not `training/docs/`.

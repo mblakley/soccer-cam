@@ -185,6 +185,30 @@ WEB_STATIC_DATAS = [
     )
 ]
 
+# The seam-calibration page (``/stitch``) imports a toolkit that lives outside
+# the package, in ``reolink-firmware-patching/``; ``web/stitch_calibration.py``
+# finds it by path (a source checkout, or ``<bundle root>/vpe`` when frozen).
+# Only the modules the page imports travel, with the one runtime helper
+# ``stitch_apply`` loads from ``<bundle root>/runtime`` -- not the firmware
+# images, builds, device scripts or analysis tools beside them. Their
+# third-party imports (numpy, cv2) are already in the service. The standard
+# library modules they use that nothing else imports are named in
+# ``hiddenimports`` below. Docker copies the same files (video_grouper/Dockerfile);
+# tests/test_pyinstaller_spec_split.py keeps the lists honest.
+_FIRMWARE_DIR = os.path.join(PROJECT_ROOT, "reolink-firmware-patching")
+STITCH_TOOLKIT_DATAS = [
+    (os.path.join(_FIRMWARE_DIR, "vpe", name), "vpe")
+    for name in (
+        "lut2d.py",
+        "seam_echo.py",
+        "seam_layers.py",
+        "seam_metric.py",
+        "seam_vertical.py",
+        "stitch_apply.py",
+    )
+] + [(os.path.join(_FIRMWARE_DIR, "runtime", "camsh.py"), "runtime")]
+STITCH_TOOLKIT_STDLIB = ["http.server", "socketserver", "urllib.request"]
+
 # Integration ports pick their implementation by scanning each port's
 # ``sources`` package at runtime (integrations/registry.py, pkgutil). Nothing
 # imports those modules statically, so PyInstaller's import graph never sees
@@ -204,8 +228,8 @@ a_service = Analysis(
     [SERVICE_MAIN],
     pathex=[],
     binaries=[],
-    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS,
-    hiddenimports=INTEGRATION_SOURCES + SCHEDULE_SOURCES,
+    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS + STITCH_TOOLKIT_DATAS,
+    hiddenimports=INTEGRATION_SOURCES + SCHEDULE_SOURCES + STITCH_TOOLKIT_STDLIB,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
