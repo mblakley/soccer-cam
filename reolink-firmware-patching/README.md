@@ -117,9 +117,9 @@ reolink-firmware-patching/
 │   │   ├── S37_RoiQp                # ROI/QP init script: applies roi.conf to the encoder
 │   │   ├── roi.conf.default         # baked into the pak: disabled, a no-op
 │   │   ├── roi.conf.example         # region definitions (copy to the SD card)
-│   │   ├── S38_FieldRoi             # game-start hook: runs fieldroi, writes roi.conf (off by default; not ready)
+│   │   ├── S38_FieldRoi             # game-start hook: runs fieldroi, writes roi.conf, keeps checking (off by default)
 │   │   ├── fieldroi.conf.default    # baked into the pak: auto=0
-│   │   └── fieldroi.conf.example    # the hook's settings (read its warning first)
+│   │   └── fieldroi.conf.example    # the hook's settings; copying it to the card turns the hook on
 │   └── recover/
 │       └── S35_RecRecover           # boot-time recovery init script
 └── verify/                          # empirical checks

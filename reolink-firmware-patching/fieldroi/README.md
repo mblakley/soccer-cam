@@ -8,12 +8,16 @@ built static for the camera. Why it exists and how well the model does:
 **Status (2026-11-28): runs on the camera; not yet used on a live game.** It
 matches the PC model on real frames, the aarch64 build under qemu gives the same
 numbers as the host build, and it reads the camera's own snapshot format
-(baseline JPEG). On the camera it takes about 80 s at `nice 19` and about 23 MB
-(EXP-ENC-07/08), and its output has been applied there by `S37_RoiQp`
-(EXP-ENC-08, EXP-ENC-10). Build 4925 carries `S38_FieldRoi`, a hook that runs
-it when recording starts; the hook is off by default and not ready to be
-switched on (it installed bands on a scene that was not a field, EXP-ENC-12).
-The tool has never been shown the camera's own snapshot of a real pitch.
+(baseline JPEG). It accepts all 72 frames tried from 24 recorded games and
+refuses blank frames, sky, a room and a television across a room (EXP-ENC-13).
+On the camera a frame refused by the first two checks takes about 80 s at
+`nice 19`; one that reaches the third check, accepted or not, takes about 160 s,
+because that check runs the network a second time. It uses about 23 MB
+(EXP-ENC-07/08/13). Its output has been applied there by
+`S37_RoiQp` (EXP-ENC-08, EXP-ENC-10). Builds from 4925 carry `S38_FieldRoi`, a
+hook that runs it when recording starts and keeps checking while the recording
+runs; the hook is off by default. The tool has never been shown the camera's
+own snapshot of a real pitch.
 
 **Use `--bands -10,-6,-3` on firmware whose daemon takes `winN=` lines (build
 4924 or later; 4923 has the ten-window kernel module but its daemon rejects
@@ -62,23 +66,36 @@ empty it (the daemon then rejects the empty file and leaves the encoder at
 stock, but the config that was there is gone).
 
 It exits non-zero and prints no config when the result does not look like a
-field: too few keypoints, a field under a quarter of the frame tall, a field
-whose middle is grey, black or white, claimed field rows that are mostly not the
-colour of that middle, or a snapshot that was cut short.
+field. The network always answers, even for a black frame, with a tidy outline
+and ordinary scores, so its answer is checked against the picture three ways.
+None of them has an off switch.
 
-**The field-colour check is adaptive and has no off switch.** The network always
-answers, even for a black frame, so the picture is asked too. The field's colour
-is the per-channel median of a patch in the middle of the claimed field (not one
-pixel: the halfway line, a logo or a player may be there). That colour must be a
-colour (not grey: this is what refuses a lens cap and night vision), and at
-least 60 % of the claimed rows must match it, compared by channel share so sun
-and shadow count as one surface. Green grass and the blue indoor dome both pass
-(EXP-ENC-11).
+1. **Enough of an outline:** at least three far and three near keypoints, and a
+   field over a quarter of the frame tall.
+2. **One surface:** the field's colour is the per-channel median of a patch in
+   the middle of the claimed field (not one pixel: the halfway line, a logo or
+   a player may be there), and at least 60 % of the claimed rows must match it,
+   compared by channel share so sun and shadow count as one surface. Whatever
+   the colour is: green grass, the blue indoor dome and grey sun-bleached turf
+   all pass. Only a middle too dark to judge is refused.
+3. **The outline follows the picture:** the frame is run again moved down by
+   180 rows, and the far line must move at least 0.45 of the way with it. An
+   outline read off the scene does (0.53 to 1.59 on game frames); the outline
+   the network returns out of habit for a blank frame does not move at all,
+   and for a room or a television across a room it moves 0.00 to 0.39
+   (EXP-ENC-13). This is the check that says "this is a pitch".
+
+Until EXP-ENC-13 there was no third check and the middle had to be "a colour".
+That let through any still scene of one colour and refused real pitches whose
+turf is grey in the sun.
 
 **What it does not do:** it cannot tell that an outline is in the wrong place
-when the surroundings are the field's colour too, which is the normal case
-outdoors (grass beyond the touchline, trees). It also accepts a television
-showing a pitch. It is a guard against "this is not a field at all", no more.
+on a real pitch (the model's own error; see the padding below), and it would
+accept a picture of a pitch that fills the frame. The margins around 0.45 are
+narrow, and no outdoor scene that is neither blank nor a pitch has been tried.
+
+A snapshot that was cut short, or whose picture data is damaged, is refused
+before any of this.
 
 A JPEG is read at one-eighth scale from its DC coefficients, which is what
 keeps a 7680x2160 snapshot inside the camera's memory. `--dump-input FILE`

@@ -1,10 +1,69 @@
 # Current Status
 
-*Last updated: 2026-11-28 — far-field bits: build 4925 on the camera (bands + game-start hook, hook off by default); reviewed, and the source is now ahead of the camera*
+*Last updated: 2026-11-28 — far-field bits: build 4926 on the camera; the detector now tells a pitch from a blank scene and the hook keeps looking; hook still off, switching it on is Mark's call*
+
+## 2026-11-28 (evening) — FAR-FIELD BITS: build 4926 is on the camera; the hook's two gaps are closed; it is OFF until Mark switches it on
+
+- **Build 4926 flashed (Mark: "get this camera running the latest") and is what the camera runs.** It
+  carries every review fix that 4925 lacked, plus the two below. `build.txt` names it, both daemons
+  have the md5 of the source and are running, clean `dmesg`, not recording, encoder at its normal
+  rate. Record: `reolink-firmware-patching/builds/BUILD_LOG.md`, EXP-ENC-13.
+- **The detector's false accept is closed (EXP-ENC-13).** A third check: the frame is run again
+  moved down 180 rows, and the far line must move with it. Real pitches do (0.53–1.59 of the
+  shift on 72 frames from all 24 recorded 2026 games); a blank frame, sky, a room or a TV across
+  a room do not (0.00–0.38). The line is 0.45. **72 of 72 game frames accepted, 10 of 10
+  non-pitches refused.**
+- **"Require a stronger colour" was the wrong fix, and the colour rule already in force was
+  refusing real pitches**: sun-bleached artificial turf (all three frames from the Hilton stadium)
+  and grass under a low sun. The "middle must be a colour" requirement is removed; the
+  one-surface check stays. The 46–118 "measured spread" in EXP-ENC-12 came from five games and
+  did not hold on 24.
+- **The hook keeps looking while the recording runs.** 180 s after bands go in, then every 900 s
+  (`relook_secs`). Field where the bands are: nothing changes. Field elsewhere: new bands as soon
+  as one more look agrees (the old ones stay until then). A look that tells nothing: once is
+  ignored, twice running takes the bands off. With no bands it tries again every 300 s, so a
+  camera put up late still gets them. It also refuses a detector that does not match the
+  checksums beside it (`bin/fieldroi.md5`) and kills one that hangs. 65 offline checks, also
+  under the camera's own shell.
+- **On the camera:**
+  - new detector on the card (md5 `dbe026cf…`): accepts a Lakefront game frame (same rows and
+    follow as on the PC) and a Hilton turf frame (158 s, follow 0.53, 92 MB still available);
+  - the hook, manual trigger, looking at the TV showing a dark navy web page — the scene 4925
+    installed bands for: five looks, all refused (0.00–0.07), encoder left at stock;
+  - with the pitch clip on the TV, where 4925 installed bands in 166 s: refused (0.34–0.39);
+  - **the margin is thin.** The same web page scored 0.34–0.38 in a second session. Highest
+    non-pitch seen: 0.39. Line: 0.45. Weakest real pitch: 0.53 (Hilton turf; everywhere else
+    0.78+). One look near the line means little; the hook rests on two agreeing looks plus the
+    re-looks. Widening the margin is the next piece of detector work;
+  - the window daemon: a `roi.conf` with no final newline applies all three bands, a leading zero
+    is rejected and the daemon survives, every clear is confirmed by the kernel's echo.
+- **Not shown on hardware: the hook's yes.** Nothing the camera can see at home is accepted any
+  more, so installing bands and the re-look have run only in the offline tests (and the install
+  step, unchanged, on 4925). An accepted frame now takes two passes of the network, about 160 s.
+- **Camera left:** build 4926, hook off (no `fieldroi.conf`; the baked default is `auto=0`), bands
+  off, not recording, encoder 20480 kbps / `gop=2` with rate control at 20.97 Mbps. Still at
+  192.168.86.22. The TV clip is stopped.
+- **Mark's call — switching the hook on for a game:** copy
+  `runtime/roiqp/fieldroi.conf.example` to `/mnt/sda/soccercam/fieldroi.conf` (it has `auto=1`).
+  What that risks is in the file's header. Still unmeasured: the detector on the camera's own
+  snapshot of a real pitch; a snapshot taken while the camera records (it does not record at
+  home); what the bands do to a real recording.
+- **Found by reading, not fixed, outside this work:** in `S99_NetState` v3, when a rollover
+  cannot turn recording back on after five tries it sets `NEXT_POLL=0` "to re-assert", but
+  `check_state` only acts when the state changes and `LAST_STATE` is still `away`, so nothing is
+  re-sent until the next rollover (60 s by default). One line (`LAST_STATE=""`) would fix it; it
+  lives in the base build and touches recording, so it wants its own change and a test at a field.
+- **Next:** (0) Mark: hook on or off for the next game; (1) a real pitch — the dome is the winter
+  option; (2) fix `apply_optimal_settings` (`gop=40` is rejected whole; send 2);
+  (3) a controlled run above 20.97 Mbps.
+
 
 ## 2026-11-28 — FAR-FIELD BITS: build 4925 is on the camera; ten windows and field bands work; the game-start hook is built but NOT ready (off)
 
-Three builds were flashed this day, 4923, then 4924, then 4925. **The camera runs 4925.** The
+*Superseded the same evening by the section above: the camera now runs 4926, which carries the
+fixes this section lists as "source ahead of the camera".*
+
+Three builds were flashed in this part of the day, 4923, then 4924, then 4925. The
 bullets are in the order things happened.
 
 - **Build 4923 flashed (Mark's go-ahead); superseded the same day.** Pre-flight 20/20, `build.txt`
