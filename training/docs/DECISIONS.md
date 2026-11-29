@@ -2797,3 +2797,37 @@ Recorded while fixing the related defects. Unchecked items are still open.
       (`video_grouper/utils/config.py`) are **read nowhere** in `video_grouper/`. Seam correction
       is configured by `stitch_correct.stitch_profile_path` or the saved profile (#188). Remove
       the fields through a config migration, or give them a meaning.
+
+## Decision: a command report that does not get through is kept and sent again, never dropped (2026-11-29)
+
+**Context.** `TTTDeviceLink.acknowledge_command` and `complete_command` caught every failure, logged
+a warning and returned nothing, so the caller could not tell. A command was run even when its
+acknowledgement failed. A result whose PATCH failed was lost: the command had already been
+acknowledged, so the server stopped offering it, and the person who sent it never learned the
+outcome. This was recorded as a known gap on 2026-11-28 ("remote commands this application does
+not handle are refused by name"). A command whose executor raised was not reported at all.
+
+**Decided.**
+- **The port says whether a report got through.** `acknowledge_command` and `complete_command`
+  return a `CommandReport`: `"delivered"`, `"retry"` (it did not get through now) or `"refused"`
+  (the other end will never take it). They still never raise. The TTT link maps an HTTP 400, 404,
+  409, 410 or 422 to `"refused"`, and every other failure (no answer, 5xx, 401, 429) to `"retry"`.
+- **A command runs only once its acknowledgement is delivered.** On `"retry"` the server still
+  holds it as pending and offers it again on a later heartbeat, so it runs once, not twice.
+- **An undelivered result is kept and sent again.** On `"retry"` it is written to
+  `<storage>/device_link_unsent_results.json`, so a restart does not lose it. It is sent again on
+  every tick whose heartbeat succeeds, until the other end takes it, refuses it (logged as an
+  error), or it is 7 days old (`UNSENT_RESULT_MAX_AGE`; given up and logged as an error). The
+  command itself is never re-run to get a result.
+- **A command that raises is reported as failed** (`"<type> failed: <error>"`), not left
+  acknowledged with no result.
+
+**Known gap.** If an acknowledgement reaches the server but its reply is lost, this install treats
+it as `"retry"` and does not run the command, while the server no longer offers it. That needs the
+server to re-offer acknowledged commands with no result, which is its own change.
+
+**Files:** `video_grouper/integrations/device_link/{base,fake}.py`,
+`video_grouper/integrations/device_link/sources/{ttt,null}.py`,
+`video_grouper/task_processors/device_link_processor.py`, `tests/test_device_link_processor.py`,
+`tests/integrations/device_link/test_ttt_device_link.py`,
+`tests/integrations/device_link/test_null_device_link.py`.

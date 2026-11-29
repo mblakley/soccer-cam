@@ -50,6 +50,7 @@ from video_grouper.integrations.registry import provides
 
 from ..base import (
     CameraContact,
+    CommandReport,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
@@ -68,6 +69,29 @@ _MAX_STUCK_DOWNLOADS = 500
 _MAX_GROUP_DIR = 128
 _MAX_FILE_NAME = 255
 _MAX_ERROR = 500
+
+# HTTP answers to a command report that mean the server will never take it
+# (the command is unknown, gone, or already settled, or the report is
+# malformed). Anything else (no answer, a server error, auth) may get through
+# later, so it is "retry".
+_REFUSED_STATUSES = frozenset({400, 404, 409, 410, 422})
+
+
+def _report_failed(verb: str, command_id: str, error: Exception) -> CommandReport:
+    status = getattr(error, "status_code", None)
+    if status in _REFUSED_STATUSES:
+        logger.error(
+            "TTT: server refused to %s command %s (HTTP %s): %s",
+            verb,
+            command_id,
+            status,
+            error,
+        )
+        return "refused"
+    logger.warning(
+        "TTT: could not %s command %s, will try again: %s", verb, command_id, error
+    )
+    return "retry"
 
 
 def _iso_or_none(value: str | None) -> str | None:
@@ -382,19 +406,23 @@ class TTTDeviceLink(IDeviceLink):
                 profiles[name] = profile
         return profiles
 
-    async def acknowledge_command(self, command_id: str) -> None:
+    async def acknowledge_command(self, command_id: str) -> CommandReport:
         try:
             await asyncio.to_thread(self._client.acknowledge_command, command_id)
-            logger.debug("TTT: Acknowledged command %s", command_id)
         except Exception as e:
-            logger.warning("TTT: Failed to acknowledge command: %s", e)
+            return _report_failed("acknowledge", command_id, e)
+        logger.debug("TTT: Acknowledged command %s", command_id)
+        return "delivered"
 
-    async def complete_command(self, command_id: str, result: dict[str, Any]) -> None:
+    async def complete_command(
+        self, command_id: str, result: dict[str, Any]
+    ) -> CommandReport:
         try:
             await asyncio.to_thread(self._client.complete_command, command_id, result)
-            logger.debug("TTT: Completed command %s", command_id)
         except Exception as e:
-            logger.warning("TTT: Failed to complete command: %s", e)
+            return _report_failed("complete", command_id, e)
+        logger.debug("TTT: Completed command %s", command_id)
+        return "delivered"
 
     # ------------------------------------------------------------------
     # stuck downloads

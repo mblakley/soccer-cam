@@ -412,16 +412,53 @@ async def test_acknowledge_and_complete_map_to_the_client():
 
 
 @pytest.mark.asyncio
-async def test_command_reports_never_raise(caplog):
+async def test_delivered_command_reports_say_so():
+    link, _ = _link()
+    assert await link.acknowledge_command("c1") == "delivered"
+    assert await link.complete_command("c1", {"success": True}) == "delivered"
+
+
+@pytest.mark.asyncio
+async def test_a_command_report_that_fails_never_raises_and_says_retry(caplog):
     client = _client()
     client.acknowledge_command.side_effect = RuntimeError("down")
     client.complete_command.side_effect = RuntimeError("down")
     link, _ = _link(client)
     with caplog.at_level(logging.WARNING):
-        await link.acknowledge_command("c1")
-        await link.complete_command("c1", {"success": False, "message": "x"})
-    assert "Failed to acknowledge command" in caplog.text
-    assert "Failed to complete command" in caplog.text
+        assert await link.acknowledge_command("c1") == "retry"
+        assert (
+            await link.complete_command("c1", {"success": False, "message": "x"})
+            == "retry"
+        )
+    assert "could not acknowledge command c1, will try again" in caplog.text
+    assert "could not complete command c1, will try again" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (400, "refused"),
+        (404, "refused"),
+        (409, "refused"),
+        (410, "refused"),
+        (422, "refused"),
+        (401, "retry"),
+        (429, "retry"),
+        (500, "retry"),
+        (503, "retry"),
+    ],
+)
+async def test_a_command_report_the_server_answers_with_an_error(status, outcome):
+    from video_grouper.api_integrations.ttt_api import TTTApiError
+
+    client = _client()
+    error = TTTApiError(f"HTTP {status}", status_code=status)
+    client.acknowledge_command.side_effect = error
+    client.complete_command.side_effect = error
+    link, _ = _link(client)
+    assert await link.acknowledge_command("c1") == outcome
+    assert await link.complete_command("c1", {"success": True}) == outcome
 
 
 @pytest.mark.asyncio

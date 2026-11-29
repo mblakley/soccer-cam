@@ -9,16 +9,26 @@ computer remotely. The app also reports the downloads that keep failing here
 (``report_stuck_downloads``), so a person elsewhere can give up on one.
 
 Best-effort throughout: no method raises, and with nobody on the other end the
-reply says nothing (every camera stays enabled, no commands).
+reply says nothing (every camera stays enabled, no commands). A command report
+says whether it got through (``CommandReport``), so a result the other end did
+not receive can be sent again instead of being lost.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from video_grouper.integrations.registry import Provider
+
+# What became of a command report (an acknowledgement or a result):
+#   "delivered": the other end has it.
+#   "retry":     it did not get through now (network, server error, signed
+#                out); send it again later.
+#   "refused":   the other end will never take it (e.g. it no longer knows the
+#                command); sending it again is pointless.
+CommandReport = Literal["delivered", "retry", "refused"]
 
 
 @dataclass(frozen=True)
@@ -133,12 +143,16 @@ class IDeviceLink(Provider, ABC):
         web calibration tool), by camera name; cameras without one are absent."""
 
     @abstractmethod
-    async def acknowledge_command(self, command_id: str) -> None:
-        """Tell the other end a command was received (before it runs)."""
+    async def acknowledge_command(self, command_id: str) -> CommandReport:
+        """Tell the other end a command was received (before it runs). The
+        caller runs the command only once this is ``"delivered"``."""
 
     @abstractmethod
-    async def complete_command(self, command_id: str, result: dict[str, Any]) -> None:
-        """Report a command's result (``{"success": bool, "message": str}``)."""
+    async def complete_command(
+        self, command_id: str, result: dict[str, Any]
+    ) -> CommandReport:
+        """Report a command's result (``{"success": bool, "message": str}``).
+        On ``"retry"`` the caller keeps the result and sends it again."""
 
     @abstractmethod
     async def report_stuck_downloads(self, downloads: list[StuckDownload]) -> bool:
