@@ -3002,11 +3002,19 @@ A full re-read of every group, compared with the baseline, shows exactly those f
 else. `GetEnc`, `GetRecV20`, `GetNtp` and `GetLocalLink` were unchanged; the clock's own ticking
 fields were ignored in the comparison.
 
-**Finding: the camera's clock was three hours off.** Before the run it was set to UTC−8 with daylight
-saving off, and read 14:57 when local (US Eastern) time was 17:57. Recordings made on that setting
-are stamped three hours off, and soccer-cam matches recording times to games. After the run it reads
-local time to within seconds. The time zone most likely came from the firmware flash (a factory
-default); that is not checked. If a flash resets it, setup's camera step has to be run again after
-every flash, or the build has to keep the camera's time zone.
+**Setup corrected a camera whose clock had been three hours off.** Before the run it was set to
+UTC−8 with daylight saving off, and read 14:57 when local (US Eastern) time was 17:57. After the run
+it reads local time to within seconds. This matters because soccer-cam matches recording times to
+games.
+- **Not caused by flashing:** a flash keeps the camera's settings, including the time zone and the
+  encoder (`reolink-firmware-patching`).
+- **Since at least 2026-08-22:** the offset between each recording's local-time file name and its
+  UTC file timestamp shows the camera on UTC−8 from then on. The likely cause is the recovery after
+  the camera was unresponsive in mid-August; this is not confirmed. Setup does not need re-running
+  after a normal flash; a configuration reset or recovery does not keep the time zone.
+
+**Finding for the owner.** Recordings made between that change and 2026-11-29 are named three hours
+behind Eastern standard time (four hours during daylight saving). Anything that matched them to
+games by file name in that window may be off. No matching code was changed for this.
 
 **Still not exercised on a camera:** always-on recording on stock firmware, and the network group.
