@@ -291,3 +291,92 @@ class TestChangePassword:
         result = await change_password("192.168.1.100", "admin", "old", "bad")
 
         assert result is False
+
+
+# ── Every login is paired with a logout ─────────────────────────────
+#
+# The camera allows only a few API sessions and holds an abandoned one for
+# its whole lease (an hour), so a probe that did not log out could lock
+# setup out after a few clicks of "Test".
+
+
+def _logged_out(mock_client, token="abc123"):
+    urls = [c.args[0] for c in mock_client.post.call_args_list]
+    return any(f"cmd=Logout&token={token}" in u for u in urls)
+
+
+class TestDiscoveryLogsOut:
+    @pytest.mark.asyncio
+    @patch("video_grouper.cameras.discovery.httpx.AsyncClient")
+    async def test_probe_logs_out_after_success(self, mock_client_cls):
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = [
+            _login_response(),
+            _success_response("GetDevInfo", _dev_info_value()),
+            _success_response("Logout", {"rspCode": 200}),
+        ]
+        mock_client_cls.return_value.__aenter__.return_value = mock_client
+        assert await probe_reolink("192.168.1.100", "admin", "pw") is not None
+        assert _logged_out(mock_client)
+
+    @pytest.mark.asyncio
+    @patch("video_grouper.cameras.discovery.httpx.AsyncClient")
+    async def test_probe_logs_out_when_the_call_after_login_fails(
+        self, mock_client_cls
+    ):
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = [
+            _login_response(),
+            _error_response("GetDevInfo"),
+            _success_response("Logout", {"rspCode": 200}),
+        ]
+        mock_client_cls.return_value.__aenter__.return_value = mock_client
+        assert await probe_reolink("192.168.1.100", "admin", "pw") is None
+        assert _logged_out(mock_client)
+
+    @pytest.mark.asyncio
+    @patch("video_grouper.cameras.discovery.httpx.AsyncClient")
+    async def test_no_logout_without_a_login(self, mock_client_cls):
+        mock_client = AsyncMock()
+        mock_client.post.return_value = _login_failure_response()
+        mock_client_cls.return_value.__aenter__.return_value = mock_client
+        assert await probe_reolink("192.168.1.100", "admin", "bad") is None
+        assert mock_client.post.await_count == 1  # the login only
+
+    @pytest.mark.asyncio
+    @patch("video_grouper.cameras.discovery.httpx.AsyncClient")
+    async def test_configure_always_record_logs_out(self, mock_client_cls):
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = [
+            _login_response(),
+            _success_response("SetRecV20", {"rspCode": 200}),
+            _success_response("Logout", {"rspCode": 200}),
+        ]
+        mock_client_cls.return_value.__aenter__.return_value = mock_client
+        assert await configure_always_record("192.168.1.100", "admin", "pw")
+        assert _logged_out(mock_client)
+
+    @pytest.mark.asyncio
+    @patch("video_grouper.cameras.discovery.httpx.AsyncClient")
+    async def test_change_password_logs_out(self, mock_client_cls):
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = [
+            _login_response(),
+            _success_response("ModifyUser", {"rspCode": 200}),
+            _success_response("Logout", {"rspCode": 200}),
+        ]
+        mock_client_cls.return_value.__aenter__.return_value = mock_client
+        assert await change_password("192.168.1.100", "admin", "old", "new")
+        assert _logged_out(mock_client)
+
+    @pytest.mark.asyncio
+    @patch("video_grouper.cameras.discovery.httpx.AsyncClient")
+    async def test_a_failed_logout_does_not_change_the_result(self, mock_client_cls):
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = [
+            _login_response(),
+            _success_response("GetDevInfo", _dev_info_value()),
+            httpx.ConnectError("gone"),
+        ]
+        mock_client_cls.return_value.__aenter__.return_value = mock_client
+        assert await probe_reolink("192.168.1.100", "admin", "pw") is not None

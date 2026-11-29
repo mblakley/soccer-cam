@@ -267,6 +267,18 @@ async def _login(
     return data[0]["value"]["Token"]["name"]
 
 
+async def _logout(client: httpx.AsyncClient, ip: str, token: str) -> None:
+    """End a session :func:`_login` opened. The camera allows only a few
+    sessions and holds an abandoned one for its whole lease (an hour), so a
+    probe that did not log out could lock setup out after a few tries. Best
+    effort: a failed logout is not an error."""
+    url = f"http://{ip}/cgi-bin/api.cgi?cmd=Logout&token={token}"
+    try:
+        await client.post(url, json=[{"cmd": "Logout", "action": 0, "param": {}}])
+    except Exception as e:
+        logger.debug("Reolink logout from %s failed: %s", ip, e)
+
+
 async def probe_reolink(
     ip: str, username: str, password: str
 ) -> DiscoveredCamera | None:
@@ -283,33 +295,36 @@ async def probe_reolink(
             if token is None:
                 return None
 
-            # Get device info
-            url = f"http://{ip}/cgi-bin/api.cgi?cmd=GetDevInfo&token={token}"
-            payload = [
-                {
-                    "cmd": "GetDevInfo",
-                    "action": 0,
-                    "param": {"DevInfo": {"channel": 0}},
-                }
-            ]
-            response = await client.post(url, json=payload)
-            if response.status_code != 200:
-                return None
+            try:
+                # Get device info
+                url = f"http://{ip}/cgi-bin/api.cgi?cmd=GetDevInfo&token={token}"
+                payload = [
+                    {
+                        "cmd": "GetDevInfo",
+                        "action": 0,
+                        "param": {"DevInfo": {"channel": 0}},
+                    }
+                ]
+                response = await client.post(url, json=payload)
+                if response.status_code != 200:
+                    return None
 
-            data = response.json()
-            if not data or data[0].get("code") != 0:
-                return None
+                data = response.json()
+                if not data or data[0].get("code") != 0:
+                    return None
 
-            info = data[0]["value"]["DevInfo"]
-            return DiscoveredCamera(
-                ip=ip,
-                name=info.get("name", ""),
-                model=info.get("model", ""),
-                mac=info.get("mac", ""),
-                firmware=info.get("firmVer", ""),
-                serial=info.get("serial", ""),
-                manufacturer="Reolink",
-            )
+                info = data[0]["value"]["DevInfo"]
+                return DiscoveredCamera(
+                    ip=ip,
+                    name=info.get("name", ""),
+                    model=info.get("model", ""),
+                    mac=info.get("mac", ""),
+                    firmware=info.get("firmVer", ""),
+                    serial=info.get("serial", ""),
+                    manufacturer="Reolink",
+                )
+            finally:
+                await _logout(client, ip, token)
     except (httpx.ConnectError, httpx.RequestError) as e:
         logger.debug(f"Could not connect to {ip}: {e}")
         return None
@@ -602,47 +617,50 @@ async def configure_always_record(
                 )
                 return False
 
-            url = f"http://{ip}/cgi-bin/api.cgi?cmd=SetRecV20&token={token}"
-            payload = [
-                {
-                    "cmd": "SetRecV20",
-                    "action": 0,
-                    "param": {
-                        "Rec": {
-                            "enable": 1,
-                            "schedule": {
-                                "channel": channel,
-                                "table": {"TIMING": "1" * 168},
-                            },
-                        }
-                    },
-                }
-            ]
-            response = await client.post(url, json=payload)
-            if response.status_code != 200:
-                logger.error(
-                    "CONFIGURE RECORDING FAILED: SetRecV20 returned HTTP %d "
-                    "for camera at %s. The camera may use an unsupported API version.",
-                    response.status_code,
-                    ip,
-                )
-                return False
+            try:
+                url = f"http://{ip}/cgi-bin/api.cgi?cmd=SetRecV20&token={token}"
+                payload = [
+                    {
+                        "cmd": "SetRecV20",
+                        "action": 0,
+                        "param": {
+                            "Rec": {
+                                "enable": 1,
+                                "schedule": {
+                                    "channel": channel,
+                                    "table": {"TIMING": "1" * 168},
+                                },
+                            }
+                        },
+                    }
+                ]
+                response = await client.post(url, json=payload)
+                if response.status_code != 200:
+                    logger.error(
+                        "CONFIGURE RECORDING FAILED: SetRecV20 returned HTTP %d "
+                        "for camera at %s. The camera may use an unsupported API version.",
+                        response.status_code,
+                        ip,
+                    )
+                    return False
 
-            data = response.json()
-            if not data or data[0].get("code") != 0:
-                error_detail = ""
-                if data:
-                    error_detail = data[0].get("error", {}).get("detail", "")
-                logger.error(
-                    "CONFIGURE RECORDING FAILED: SetRecV20 rejected by camera at %s. "
-                    "Response: %s. The camera may use an unsupported API version.",
-                    ip,
-                    error_detail or data,
-                )
-                return False
+                data = response.json()
+                if not data or data[0].get("code") != 0:
+                    error_detail = ""
+                    if data:
+                        error_detail = data[0].get("error", {}).get("detail", "")
+                    logger.error(
+                        "CONFIGURE RECORDING FAILED: SetRecV20 rejected by camera at %s. "
+                        "Response: %s. The camera may use an unsupported API version.",
+                        ip,
+                        error_detail or data,
+                    )
+                    return False
 
-            logger.info("Configured always-on recording on %s", ip)
-            return True
+                logger.info("Configured always-on recording on %s", ip)
+                return True
+            finally:
+                await _logout(client, ip, token)
     except Exception as e:
         logger.error(
             "CONFIGURE RECORDING FAILED: Unexpected error for camera at %s: %s",
@@ -664,25 +682,28 @@ async def change_password(
             if token is None:
                 return False
 
-            url = f"http://{ip}/cgi-bin/api.cgi?cmd=ModifyUser&token={token}"
-            payload = [
-                {
-                    "cmd": "ModifyUser",
-                    "action": 0,
-                    "param": {
-                        "User": {
-                            "userName": current_user,
-                            "password": new_pass,
-                        }
-                    },
-                }
-            ]
-            response = await client.post(url, json=payload)
-            if response.status_code != 200:
-                return False
+            try:
+                url = f"http://{ip}/cgi-bin/api.cgi?cmd=ModifyUser&token={token}"
+                payload = [
+                    {
+                        "cmd": "ModifyUser",
+                        "action": 0,
+                        "param": {
+                            "User": {
+                                "userName": current_user,
+                                "password": new_pass,
+                            }
+                        },
+                    }
+                ]
+                response = await client.post(url, json=payload)
+                if response.status_code != 200:
+                    return False
 
-            data = response.json()
-            return bool(data and data[0].get("code") == 0)
+                data = response.json()
+                return bool(data and data[0].get("code") == 0)
+            finally:
+                await _logout(client, ip, token)
     except Exception as e:
         logger.error(f"Error changing password on {ip}: {e}")
         return False
