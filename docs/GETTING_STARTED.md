@@ -52,12 +52,19 @@ For detailed hardware assembly instructions, see [HARDWARE_SETUP.md](HARDWARE_SE
 
 ### Camera Configuration (One-Time)
 
-Connect to the camera's web interface (usually `http://<camera-ip>`) and configure:
+**Reolink:** soccer-cam's setup configures the camera for you, through the camera's own settings, right after you pick it. It shows what it will set, you press **Apply**, and it shows what the camera reports for each setting afterwards:
 
-1. **Static IP address** -- pick an IP on your home network (e.g., `192.168.1.100`) and set it as static. Write this down -- you'll need it for soccer-cam's config.
-2. **Auto-record on power** -- the camera should start recording as soon as it powers on.
-3. **Highest quality settings** -- maximum bit rate and FPS (typically 25fps).
-4. **Disable AI features** -- turn off motion detection, face detection, etc. These reduce frame rate.
+1. **Video quality** -- the highest bitrate and frame rate the camera offers, a keyframe every 2 seconds, High profile.
+2. **Recording** -- on stock firmware, always on: the camera then records whenever it has power, whatever the network, and overwrites the oldest recording when the card is full. On [custom firmware](../reolink-firmware-patching/docs/STOCK_VS_CUSTOM.md) the camera records by itself whenever it is not on your home network and does not record at home, so setup leaves recording alone.
+3. **Clock** -- the camera keeps its time from the internet, in your computer's time zone, with daylight saving.
+4. **Picture** -- an outdoor-field picture profile (you can untick it).
+5. **Network address** -- the address the camera has now is kept as a fixed address. Setup shows the address, mask, gateway and DNS first. Afterwards, **reserve that address for the camera in your router** (or keep it outside the range the router hands out), so the router never gives it to another device.
+
+At a game: power the camera off, carry it to the field, set it up, and power it on. It records.
+
+**Dahua:** connect to the camera's web interface (usually `http://<camera-ip>`) and set a static IP address (write it down for soccer-cam's config), auto-record on power-on, and the highest bit rate and frame rate.
+
+On either make, **disable AI features** (motion detection, face detection, etc.) if they reduce the frame rate.
 
 ---
 
