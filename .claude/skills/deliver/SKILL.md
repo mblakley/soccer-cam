@@ -6,8 +6,8 @@ argument-hint: "<one-line change description or roadmap item>"
 
 # /deliver — one change, start to merged and running
 
-Deliver `$ARGUMENTS` through every step, in order. "Done" means **merged to `main` with CI green
-and verified where it actually runs** — not "code written". Report evidence at each gate. When a
+Deliver `$ARGUMENTS` through every step, in order. "Done" means **merged via PR on green CI,
+verified where it runs, docs updated in the same PR, nothing stranded** — not "code written". Report evidence at each gate. When a
 gate fails, fix the root cause; never skip or weaken it.
 
 ## 1. Start clean
@@ -29,20 +29,20 @@ gate fails, fix the root cause; never skip or weaken it.
 ## 3. Implement with tests
 - Unit tests alongside the code (`tests/`, `@pytest.mark.asyncio` on async tests; mock all I/O).
 - Video work uses PyAV, not subprocess ffmpeg. Config schema changes go through the legacy-config
-  migration path in `video_grouper/utils/config.py` (PR #142 makes this a versioned migration list).
+  migration path in `video_grouper/utils/config.py` (a versioned migration list in `video_grouper/utils/config_migrations.py`).
   Web UI uses `chrome.py` + `soccer-cam.css` only.
-- TTT calls: a new `/api/internal/*` path must exist in team-tech-tools' `openapi.json`.
+- TTT calls: every call must exist in the TTT API; `tests/contracts/test_ttt_api_contract.py` checks it.
 - Commit in logical steps on the branch (hooks block commits on `main`).
 
 ## 4. Local gates — all must pass before pushing
 ```bash
 uv run ruff check && uv run ruff format --check && uv run mypy video_grouper/
-uv run pytest -m "not integration and not e2e"        # ~8 min
+uv run pytest -m "not integration and not e2e" -n auto   # a few minutes
 uv run pytest tests/web/test_design_system.py          # if web UI changed
 uv run pytest -m integration                           # if processors/state/IO changed
 ```
 Paste the pass/fail summary lines. A gate that "was already red" still gets fixed or raised to
-Mark — never pushed past.
+the owner — never pushed past.
 
 ## 5. Review
 - `/code-review` on the branch diff; fix what it confirms.
@@ -51,19 +51,19 @@ Mark — never pushed past.
 
 ## 6. Docs in the same PR
 - `training/docs/STATUS.md` (dated), and DECISIONS/EXPERIMENTS when a choice or test result is
-  involved; `docs/` user docs when behavior users see changes. No RE/third-party internals in the
-  repo — those go to the F: archive.
+  involved; `docs/` user docs when behavior users see changes. Follow the Public repository rule in
+  CLAUDE.md.
 
 ## 7. PR → green CI → merge
 - `git fetch origin && git rebase origin/main`; push (`--force-with-lease` after a rebase).
 - `gh pr create --base main`: what/why, how verified (gate output), how it was verified where it
   runs. End the body with the attribution line from the session reminder.
-- `gh pr checks <n> --watch` — must be green. Then `gh pr merge <n> --squash --delete-branch`.
+- `gh pr checks <n> --watch` — must be green. Then `gh pr merge <n> --squash` (keep the branch).
 
 ## 8. Verify where it runs, then clean up
 - Server code: `git pull` on `DESKTOP-5L867J8` (never edit code there), restart the affected
   service/process, and show it producing output. Installer/tray: test as a customer would.
   Camera: read back on the camera.
-- `git worktree remove ../soccer-cam-<name>`; nothing uncommitted or unpushed anywhere you touched.
+- `git worktree remove ../soccer-cam-<name>` (leave the branch); nothing uncommitted or unpushed anywhere you touched.
 - Report: change, PR link, gates + CI evidence, where-it-runs evidence, anything deferred and where
   it's recorded.

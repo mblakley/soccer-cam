@@ -26,8 +26,8 @@ changes, and the root `C:/Users/markb/projects/CLAUDE.md` universal rules. Quote
   directly in task code; no C: temp; never open live SQLite DBs; game IDs match the naming convention.
 - **Firmware** (`rules/firmware.md`): builds via `builds/` scripts with both gates; `device` untouched.
 - **Web UI**: no page-level `<style>` tokens; uses `chrome.py` + `soccer-cam.css`.
-- **TTT client**: any new `/api/internal/*` path exists in team-tech-tools `openapi.json`.
-- **OSS hygiene**: no secrets, credentials, model names/types, RE material, or TTT strategy in the repo.
+- **TTT client**: every call exists in the TTT API (`tests/contracts/test_ttt_api_contract.py`).
+- **Public repository** (CLAUDE.md): no secrets or credentials; changes described by what they do; no private planning, other repositories' tracker references, or business matters; no reverse-engineering material beyond what the repo documents; no push of pre-2026-11-28 history.
 - **Tests**: new behavior has unit tests; async tests carry `@pytest.mark.asyncio`.
 - **Docs**: STATUS/DECISIONS/EXPERIMENTS updated (dated) when the change warrants it.
 

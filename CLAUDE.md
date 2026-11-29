@@ -182,7 +182,7 @@ Pydantic models in `video_grouper/utils/config.py`. Loaded from INI file (defaul
 
 - **TeamSnap** (`api_integrations/teamsnap.py`): OAuth 2.0, fetches game schedules
 - **PlayMetrics** (`api_integrations/playmetrics.py`): pure-HTTP client (Firebase auth → PlayMetrics REST API); no browser
-- **TTT** (`api_integrations/ttt_api.py`, `ttt_reporter.py`, `moment_api_client.py`): team-tech-tools worker API under `/api/internal/*`. A path added here must exist in TTT's `openapi.json`
+- **TTT** (`api_integrations/ttt_api.py`, `moment_api_client.py`, and the ports under `integrations/`): the TTT service API. Every call the client makes must exist in that API; `tests/contracts/test_ttt_api_contract.py` checks it
 - **NTFY** (`api_integrations/ntfy.py`): Push notifications with image attachments
 - **YouTube** (`utils/youtube_upload.py`): Google OAuth 2.0 upload
 - **Dahua Camera** (`cameras/dahua.py`): HTTP/Digest auth for file listing and download
@@ -195,14 +195,11 @@ Pydantic models in `video_grouper/utils/config.py`. Loaded from INI file (defaul
 
 ## Verification
 
-Always verify changes before committing (the same gates CI runs in `.github/workflows/lint.yml`):
+Always verify changes before committing. CI runs the same gates: `lint.yml` (ruff, mypy), `tests.yml` (unit tests on Windows and Linux), and `build-windows-service.yml` (builds the installer and smoke-tests the installed service):
 1. `uv run ruff check` — must pass with no errors
 2. `uv run ruff format --check` — must show no reformatting needed
-<<<<<<< HEAD
-3. `uv run pytest -m "not integration and not e2e" -n auto` — all unit tests must pass
-=======
 3. `uv run mypy video_grouper/` — must pass
-4. `uv run pytest -m "not integration and not e2e"` — all unit tests must pass (~8 min)
+4. `uv run pytest -m "not integration and not e2e" -n auto` — all unit tests must pass (a few minutes)
 5. UI work: `uv run pytest tests/web/test_design_system.py`
 
 Use `/verify` to run all checks at once.
@@ -237,10 +234,20 @@ fresh worktree off `origin/main` → plan → implement with tests → local gat
 where it runs → remove worktree. Research/experiments follow `training/docs/` conventions instead,
 on their own branch, and are never deleted.
 
-**Definition of Done:** merged to `main` via PR with CI green; local gates passed before push; tests
-added with the change; review findings fixed; docs updated in the same PR (STATUS/DECISIONS/
-EXPERIMENTS as applicable); verified where it actually runs (server `git pull` + process producing
-output, camera, or installer as a customer would); nothing uncommitted or unpushed left behind.
+**Definition of Done:** merged via PR on green CI; verified where it runs (server `git pull` + process
+producing output, camera, or installer as a customer would); docs updated in the same PR (STATUS/
+DECISIONS/EXPERIMENTS as applicable); nothing stranded (nothing uncommitted or unpushed). Merge with
+`gh pr merge <n> --squash` and keep the branch.
+
+**Public repository.** Describe every change by what it does. No private planning, no references to
+other repositories' internal trackers or item numbers, no business matters (pricing, plans,
+strategy, release-readiness reviews of other products), and no reverse-engineering material beyond
+what the repository already documents. This project is always in a released state; there is no
+"launch" here.
+
+**History.** History was rewritten on 2026-11-28. Any clone or worktree created before then must be
+re-cloned or hard-reset to the rewritten remote before use, and no branch or commit from before that
+date may be pushed.
 
 Hooks enforce part of this (`.claude/hooks/`): `guard-git.sh` blocks commits on `main` or in the
 primary checkout and pushes to `main`; `format-edited-file.sh` runs ruff on each edited `.py`;
