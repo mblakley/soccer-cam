@@ -4,6 +4,91 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-ENC-13: telling a pitch from a blank scene — the outline must follow the picture; the colour rule was refusing real pitches (2026-11-28)
+
+**Why:** EXP-ENC-12 left the detector accepting any still scene of one colour (a dark web page on
+the camera; flat green and sky in a port of the code), which is why the game-start hook stayed off.
+The two fixes on the table were "require a stronger colour" and "look again after installing".
+
+**Hypothesis:** an outline the network reads off the picture moves when the picture is moved; an
+outline it produces out of habit, for a frame with nothing in it, does not.
+
+**Method:** three frames (10 %, 50 % and 90 % of the way through) from each of the 24 Reolink games
+of 2026 on the NAS, all 7680×2160, saved as JPEG: 72 frames, 23 outdoor grounds and the blue dome.
+Negatives: flat green, sky-blue and navy frames, a sky gradient with noise, three of the camera's
+own snapshots of the room, and two of the camera looking at a television showing a pitch. Each
+through `fieldroi`; then again with the 768×384 network input moved down 32 rows (180 frame rows,
+top row repeated) and the far line's movement divided by 32 ("follow").
+
+**Result 1 — follow separates them, with a thin margin at one ground:**
+
+| | follow |
+|---|---|
+| 69 frames from 23 games | 0.78 – 1.59 (median 1.08) |
+| 3 frames from the 2026-06-08 game at Hilton (turf stadium, the pitch crossed by football lines and numbers) | 0.53, 0.60, 0.65 |
+| television showing a pitch, across a room | 0.17, 0.38 (offline); 0.34, 0.34, 0.39 (on the camera, below) |
+| the room, television dark or showing a web page | 0.09, 0.12, 0.21 (offline); 0.00–0.07 and 0.34, 0.38 (on the camera) |
+| flat green, sky-blue, navy; sky gradient | 0.00 |
+
+Moving the input 64 rows instead separates worse (the dome falls to 0.56–0.62). The near line does
+not follow where the pitch runs to the bottom of the frame (down to −0.35), so only the far line is
+asked.
+
+**Result 2 — a stronger colour line would have been wrong, and the existing one already was.** The
+colour at the middle of the claimed field has a channel spread as low as 8 on real pitches. The
+five-game sample behind "measured fields' spread 46 to 118" (EXP-ENC-12) was not representative.
+The rule then in force (spread ≥ 24, "the middle must be a colour") refused 4 of the 72 real
+frames: all three from the Hilton turf (R 124 G 124 B 113 in full sun: bleached artificial turf is
+grey) and one of grass under a low sun with lens flare (R 109 G 116 B 95). At that ground the
+detector would never have said yes.
+
+**Result 3 — with the follow check in and the colour requirement out:** 72 of 72 game frames
+accepted, 10 of 10 negatives refused (9 by the follow check, the noise frame by its keypoints).
+Lowest share of the claimed field matching its own middle: 0.72 (the dome; the line is 0.60).
+Run with the real binary, not a port.
+
+**Result 4 — the detector's answer drifts over a game.** Between the three frames of one game the
+far or near edge moved by more than 96 rows in 2 of 24 games (near edge by 240 rows in one, far
+edge by 98 in another), and by 59–83 rows in five more. Whether the camera was touched or the
+detector drifted with the light is not known. Across the 72 frames the far edge is at rows 124–567
+and the near edge at 1293–2022.
+
+**Changes made:**
+- `fieldroi`: a third check, "the outline follows the picture" (`MIN_FOLLOW 0.45`, midway between
+  0.38 and 0.53), run only on frames that passed the others, so an accepted frame now costs two
+  passes of the network. The "must be a colour" requirement is removed; "60 % of the claimed field
+  is the colour of its own middle" and "not too dark" stay. A pitch in black and white is now
+  accepted, in the same place.
+- `S38_FieldRoi`: it keeps looking while the recording runs — 180 s after bands go in, then every
+  `relook_secs` (900). Field where the bands are: nothing changes. Field elsewhere: the old bands
+  stay until one more look agrees, then are replaced in one step (Result 4 is why they stay). A
+  look that tells nothing: once is ignored, twice running takes the bands off and starts over.
+  With no bands it tries again every 300 s. It also refuses to run a detector whose files do not
+  match the checksums beside them, and kills one that has not answered in 600 s.
+
+**On the camera (build 4926, flashed the same evening):** the new binary on the card gives the PC's
+answers: a Lakefront frame, rows 191..1417, follow 1.13; a Hilton turf frame, follow 0.53, in
+158 s at `nice 19` with 92 MB still available (two passes of the network; a frame refused by an
+earlier check stops after one, about 80 s).
+The hook, switched on and triggered by hand, was looking at the television showing a dark navy web
+page — the scene 4925 installed bands for in EXP-ENC-12. Five looks, three minutes apart, each
+refused by the follow check (0.00, 0.05, 0.07, 0.05, 0.03); encoder left at stock after 14 min
+45 s. A second session: three looks with the Lakefront clip fullscreen on the same television
+(4925: bands in 166 s) were refused at 0.34, 0.34 and 0.39, and then, the clip stopped, two more
+looks at the web page were refused at 0.38 and 0.34. So both of yesterday's false accepts are
+refused on the hardware, **but the same web page scored 0.00–0.07 in one session and 0.34–0.38
+in the next** (the page sat a little differently on the screen), and the highest non-pitch seen
+is now 0.39, on the camera, against a line of 0.45 and a weakest real pitch of 0.53. What did
+not run on hardware is the hook saying yes: at home nothing the camera sees is accepted now.
+
+**Limits:** the negatives are few and none is an outdoor scene that is neither blank nor a pitch (a
+car park, a hillside, the camera lying in the grass looking along it); the margin on either side of
+0.45 is under 0.1 (0.06 below, 0.08 above), and one scene moved by 0.3 between sessions, so a
+single look near the line means little — the hook's two agreeing looks and its re-looks are what
+it rests on, and a wider margin (a second shift, or several averaged) is the obvious next thing
+to try; the frames are decoded from recordings, not the camera's own snapshots; one
+model, one camera. The threshold was chosen on the same frames it is reported on.
+
 ## EXP-ENC-12: how steady is the detector on a fixed camera — within 30 rows look to look (2026-11-28)
 
 **Why:** the game-start hook (`S38_FieldRoi`) accepts a field only when two detections in a row
@@ -48,7 +133,8 @@ three checks together — outline found, one dominant colour, two looks agree �
 scene dominated by one colour", not "a pitch". Harmless at home; at a game it matters in one
 case: the camera sits still pointing somewhere else (on the ground, at the sky) for the three
 minutes after the settle wait, gets bands for that, and is put up afterwards. Nothing re-checks
-after the bands are installed. Not fixed. Candidates: look again some minutes after installing and
+after the bands are installed. Not fixed. [Fixed the same day, differently from either candidate
+below where colour is concerned: EXP-ENC-13.] Candidates: look again some minutes after installing and
 redo the detection if the field has moved; require a stronger colour (measured fields: spread 46
 to 118; needs the 23 archived games sampled before choosing a line).
 

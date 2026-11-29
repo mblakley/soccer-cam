@@ -136,7 +136,7 @@ drops to a third of its present cost:
 | mechanism | shape | field's share of bits | status |
 |---|---|---|---|
 | one ROI window on the field's rows | rectangle | ~36 % → ~60 %, about ×1.7 | proven on hardware (builds 4922 and 4923, EXP-ENC-08/09): the window moves bits |
-| ten ROI windows | staircase around the polygon | → ~80 %, about ×2.2 | handler patched (`ROIQP_MULTIWIN=1`, build 4923, `ENCODER_ROI_QP.md` section 4b); **flashed 2026-11-28 and working**: windows are independent, a bad index is refused, and where two overlap the lower index wins (EXP-ENC-09). The daemon drives one window in 4923; ten from `winN=` lines in build 4924 (flashed 2026-11-28, exercised through `roi.conf`). `fieldroi --bands -10,-6,-3` writes three depth-graded bands (EXP-ENC-10); chain run on the camera with a real game frame, not yet on a live game. Build 4925 (flashed 2026-11-28, current on the camera) adds `S38_FieldRoi`, which runs that chain by itself when recording starts. It is off by default and should stay off: on the camera it installed bands on a scene that was not a field (EXP-ENC-12) |
+| ten ROI windows | staircase around the polygon | → ~80 %, about ×2.2 | handler patched (`ROIQP_MULTIWIN=1`, build 4923, `ENCODER_ROI_QP.md` section 4b); **flashed 2026-11-28 and working**: windows are independent, a bad index is refused, and where two overlap the lower index wins (EXP-ENC-09). The daemon drives one window in 4923; ten from `winN=` lines in build 4924 (flashed 2026-11-28, exercised through `roi.conf`). `fieldroi --bands -10,-6,-3` writes three depth-graded bands (EXP-ENC-10); chain run on the camera with a real game frame, not yet on a live game. Build 4925 added `S38_FieldRoi`, which runs that chain by itself when recording starts; on the camera it installed bands on a scene that was not a field (EXP-ENC-12). Build 4926 (flashed 2026-11-28, current on the camera) closes that: the detector must see its outline follow the picture, and the hook keeps looking while the recording runs (EXP-ENC-13). Off by default; not yet run at a real pitch |
 | per-block QP map | the polygon itself | slightly better than ten windows | only reachable from inside `device` |
 | privacy masks (`SetMask`) | black rectangles | masked area costs almost nothing | no flash; the camera reports the `mask` ability. Count and timing unverified. **The masked picture is gone, not degraded** |
 
@@ -150,9 +150,10 @@ touchline's bottom row from 1283 to 2154. In four games the field runs to the
 bottom edge of the frame. No fixed window fits; the horizontal extent barely
 varies, so a per-game config is two numbers (top row, bottom row). The camera
 finds them itself: `fieldroi` (below) reads them off a snapshot, and
-`S38_FieldRoi` in build 4925 runs it when recording starts. That hook is off by
-default because its checks are not yet enough (EXP-ENC-12); until it is fixed
-the two numbers reach the camera as a hand-written `roi.conf` on the SD card.
+`S38_FieldRoi` runs it when recording starts and keeps checking while the
+recording runs (build 4926, EXP-ENC-13). The hook is off by default; with it
+off the two numbers reach the camera as a hand-written `roi.conf` on the SD
+card.
 
 ## Levers, in the order to try them
 
@@ -241,7 +242,7 @@ low-detail, lowering its QP is cheap.
 
 **On the camera (EXP-ENC-08 to 10):** flashed and working. Build 4922 fixed the
 one window, 4923 made ten independent, 4924 drives them from `winN=` lines in
-`roi.conf`, and 4925 (current) adds the game-start hook; `builds/BUILD_LOG.md`
+`roi.conf`, 4925 adds the game-start hook and 4926 (current) makes it safe to leave running; `builds/BUILD_LOG.md`
 has each. With the stream held at a fixed bitrate, a window with a negative
 delta takes bits from outside it and spends them inside. Three depth-graded
 bands at −10/−6/−3 were chosen on game footage (EXP-ENC-10).
@@ -398,7 +399,7 @@ grey (EXP-ENC-11). There is no option that turns it off.
 | Time on the camera | **75 to 82 s at `nice 19`** (EXP-ENC-07, 08, 12), against 2.3 to 4.1 s on a desktop x86. The live stream ran 19.53 fps during a run against 20.0 before and after, with no gap over 87 ms |
 | Memory on the camera | MemAvailable went from 120.7 MB to 98.0 MB during a run (EXP-ENC-07) |
 | Getting a frame | The tool reads the camera's snapshot format: `cmd=Snap` files are baseline 4:2:0 JPEG, 7680x2160, and it decodes them at one-eighth scale from the DC coefficients alone (under 1 MB instead of 50; mean error under 1.4 grey levels against a full decode). Across 27 games the 1/8-scale input moves the far row by a median of 1 (worst 95) and the near row by 15 (worst 141), nearly always outward. **Wired up:** `S38_FieldRoi` logs in to the local API with the login `S99_NetState` already holds and fetches the snapshot with busybox `wget` (0.4 s). Taking a snapshot **while recording** has still not been measured: the camera does not record at home |
-| When to run | Built as `S38_FieldRoi` (build 4925): 60 s after recording starts, then up to five looks, and the bands go in only when two looks in a row agree within 96 rows. **Off by default and not ready:** it installed bands on a TV showing a dark web page, and nothing looks again after the bands are in (EXP-ENC-12) |
+| When to run | Built as `S38_FieldRoi`: 60 s after recording starts, then up to five looks, and the bands go in only when two looks in a row agree within 96 rows. Build 4925's version installed bands on a TV showing a dark web page and never looked again (EXP-ENC-12). Build 4926's detector refuses that scene, and the hook looks again 180 s after installing and every 15 minutes after, replacing bands when the field has moved and retrying when it has none (EXP-ENC-13). **Off by default**; not yet run at a real pitch |
 | A window that works at all | Proven (lever 2) |
 | A real pitch | **Still open.** The detector has read archived game frames on the camera, never the camera's own snapshot of a real field |
 
@@ -582,7 +583,7 @@ the sensor, which any replacement would have to keep.
 |---|---|
 | What the bands do to a recording of a real game from the camera's own encoder | **open**; needs a pitch with players. The dB figures in EXP-ENC-10 are an x265 proxy on one 2 s clip |
 | Whether `fieldroi` places the field correctly on the camera's own snapshot of a real pitch | **open** |
-| How the hook should tell a pitch from a still scene of one colour, and notice a camera moved after the bands went in | **open**; `S38_FieldRoi` stays off until then (EXP-ENC-12) |
+| How the hook should tell a pitch from a still scene of one colour, and notice a camera moved after the bands went in | answered in build 4926: the outline must follow the picture, and the hook keeps looking (EXP-ENC-13). **Open:** whether that holds at a real pitch, and for outdoor scenes that are neither blank nor a pitch |
 | Whether more bitrate helps the far field, and whether the recorder keeps up above 20.97 Mbps | **open**; needs a controlled `setevbr` run |
 | Does the rate controller give the bits `gop=2` frees to the frames between, or to bigger keyframes | **open on a game**; no difference visible on a TV scene (EXP-ENC-07) |
 | Does `gop=2` survive a day/night switch | **open**. It was still 2 after each reflash of these sessions |

@@ -7,7 +7,8 @@
 # The hook is sourced with FIELDROI_SOURCE_ONLY=1. Its two touch points with the
 # camera are replaced: snapshot() succeeds or fails as scripted, and
 # run_detector() plays back a list of answers ("far near", or "refuse"). Waiting
-# is instant and counted. The recording state is read by the hook's own code
+# is instant and counted, and the hook's clock is that count, so "three minutes
+# later" is a line in this file. The recording state is read by the hook's own code
 # from a stand-in for S99_NetState's log, and every roi.conf it writes is parsed
 # by S37_RoiQp's own parser.
 
@@ -31,6 +32,8 @@ SLEPT=0
 LOOKS=0
 ANSWERS=""      # one answer per look: "far:near", "refuse", or "nosnap"
 STOP_AFTER=""   # seconds of waiting after which recording stops
+clock() { echo "$SLEPT"; }
+later() { SLEPT=$((SLEPT + $1)); }   # time passes between two passes of the daemon
 pause() {
     SLEPT=$((SLEPT + $1))
     if [ -n "$STOP_AFTER" ] && [ $SLEPT -ge "$STOP_AFTER" ]; then
@@ -45,6 +48,8 @@ next_answer() {
 }
 snapshot() {
     LOOKS=$((LOOKS + 1))
+    # Were bands in force when this look was taken? One digit per look.
+    if grep -q '^enable=1' "$ROI_CONF" 2>/dev/null; then BANDS_AT="${BANDS_AT}1"; else BANDS_AT="${BANDS_AT}0"; fi
     next_answer
     if [ "$ANSWER" = nosnap ]; then SNAP_WHY="scripted failure"; return 1; fi
     echo jpeg >"$1"
@@ -92,11 +97,13 @@ boot() {  # boot <recording on|off> <settings lines...>  -- a fresh start
     rm -f "$CONF" "$ROI_CONF" "$LOG" "$TRIGGER" "$FIELDROI_NETSTATE_LOG"
     [ $# -gt 0 ] && printf '%s\n' "$@" >"$CONF"
     # A real script, so that "is it executable" is true on every filesystem.
-    printf '#!/bin/sh\nexit 0\n' >"$BIN"; chmod 755 "$BIN"; : >"$WEIGHTS"
+    printf '#!/bin/sh\nexit 0\n' >"$BIN"; chmod 755 "$BIN"; echo weights >"$WEIGHTS"
+    ( cd "$FIELDROI_DIR/bin" && md5sum fieldroi field_outline_v2.frw >fieldroi.md5 )
     printf 'USER="admin"\nPASS="x"\n' >"$FIELDROI_NETSTATE_INIT"
     if [ "$REC" = on ]; then echo "[t] state -> away: recording ENABLED (TIMING all-on)" >"$FIELDROI_NETSTATE_LOG"
     else echo "[t] state -> home: recording DISABLED" >"$FIELDROI_NETSTATE_LOG"; fi
     STATE=off; WARNED=""; SLEPT=0; LOOKS=0; ANSWERS=""; STOP_AFTER=""
+    BANDS=0; NEXT_LOOK=0; UNCONFIRMED=0; CHECKED=""; CHECKED_BAD=""; BANDS_AT=""
 }
 go() { tick >/dev/null; }
 
@@ -158,6 +165,19 @@ rm -f "$BIN"
 go
 go
 check "auto=1 with no detector on the card: logged once, nothing written" "$LOOKS $(roi) $(logged 'are missing')" "0 none 1"
+boot on auto=1
+rm -f "$SUMS"
+go
+check "a detector with no checksums beside it is not run" "$LOOKS $(logged 'are missing')" "0 1"
+boot on auto=1
+echo "a flipped bit" >>"$WEIGHTS"
+ANSWERS="200:1400 200:1400"
+go
+go
+check "weights that do not match their checksum: not run, said once" "$LOOKS $(roi) $(logged 'does not match fieldroi.md5')" "0 none 1"
+( cd "$FIELDROI_DIR/bin" && md5sum fieldroi field_outline_v2.frw >fieldroi.md5 )
+go
+check "  and run again once the files and the checksums agree" "$LOOKS $(roi)" "2 on far=200"
 boot on auto=1 bands=-10,-6
 go
 go
@@ -203,6 +223,112 @@ STOP_AFTER=20
 ANSWERS="200:1400 200:1400"
 go
 check "recording that stops during the settle wait: no look is taken" "$LOOKS $(roi)" "0 off"
+
+boot on auto=1
+STOP_AFTER=70   # the settle wait is 60 s; the pause after the first refusal passes 70
+ANSWERS="refuse 200:1400 200:1400"
+go
+check "recording that stops between looks: no further look is taken" "$LOOKS $(roi)" "1 off"
+
+echo "looking again while the recording runs"
+boot on auto=1
+ANSWERS="200:1400 210:1405 205:1400 198:1410"
+go
+later 179
+go
+check "nothing is looked at before the first re-look is due" "$LOOKS" 2
+later 1
+go
+check "three minutes after the bands went in it looks again; the field is where it was" \
+    "$LOOKS $(roi) $(logged 're-look: field rows 205..1400, still where')" "3 on far=210 1"
+later 899
+go
+check "then not again until relook_secs (900) has passed" "$LOOKS" 3
+later 1
+go
+check "  and then it does" "$LOOKS $(roi)" "4 on far=210"
+
+boot on auto=1
+# The camera lay on the grass for the first two looks and was put up afterwards.
+ANSWERS="900:2100 905:2098 204:1398 210:1405"
+go
+check "(bands installed for the wrong view)" "$(roi)" "on far=905"
+later 180
+go
+check "the re-look sees the field somewhere else: new bands, from that look and one more that agrees" \
+    "$LOOKS $(roi) $(logged 'the field has moved in the picture')" "4 on far=210 2"
+check "  the old bands stayed in until that one more look, and were replaced in one step" "$BANDS_AT" "0011"
+
+boot on auto=1
+ANSWERS="200:1400 200:1400 500:1700 800:2000 805:2003"
+go
+later 180
+go
+check "the look that was to settle it disagrees too: the old bands come off, and it goes on looking" \
+    "$LOOKS $BANDS_AT $(roi)" "5 00110 on far=805"
+boot on auto=1
+ANSWERS="200:1400 200:1400 500:1700 refuse refuse refuse refuse refuse"
+go
+later 180
+go
+check "  and if nothing agrees after that, the encoder is at stock" "$LOOKS $BANDS_AT $(roi)" "8 00110000 off"
+
+boot on auto=1
+ANSWERS="200:1400 200:1400 refuse 203:1398"
+go
+later 180
+go
+check "one re-look that is refused costs nothing: the bands stay" "$LOOKS $(roi) $(logged 'the bands stay for now')" "3 on far=200 1"
+later 299
+go
+check "  it looks again five minutes later, not sooner" "$LOOKS" 3
+later 1
+go
+check "  and that look confirms them" "$LOOKS $(roi) $(logged 'still where the bands were installed')" "4 on far=200 1"
+
+boot on auto=1
+ANSWERS="200:1400 200:1400 refuse nosnap refuse refuse refuse refuse refuse"
+go
+later 180
+go
+later 300
+go
+check "two re-looks in a row that tell nothing: bands off, and detection starts over" \
+    "$(roi) $(logged 'two in a row that could not confirm') $(logged 'no two looks in a row agreed')" "off 1 1"
+ANSWERS="200:1400 204:1396"
+later 300
+go
+check "  and it keeps trying every five minutes, so the bands come back" "$(roi)" "on far=204"
+
+boot on auto=1
+ANSWERS="refuse refuse refuse refuse refuse 200:1400 204:1400"
+go
+check "(the camera was not up yet: gave up, encoder at stock)" "$LOOKS $(roi)" "5 off"
+later 299
+go
+check "a detection that gave up is not retried before five minutes" "$LOOKS" 5
+later 1
+go
+check "  and then it is, so a camera put up late still gets bands" "$LOOKS $(roi)" "7 on far=204"
+
+boot on auto=1 relook_secs=0
+ANSWERS="200:1400 200:1400 900:2100"
+go
+later 100000
+go
+check "relook_secs=0: it never looks again" "$LOOKS $(roi)" "2 on far=200"
+boot on auto=1 relook_secs=30
+go
+check "relook_secs shorter than a detection takes is rejected" "$LOOKS $(logged 'REJECTED.*relook_secs')" "0 1"
+
+boot on auto=1
+ANSWERS="200:1400 200:1400 200:1400"
+go
+echo "[t] state -> home: recording DISABLED" >>"$FIELDROI_NETSTATE_LOG"
+go
+later 5000
+go
+check "after recording stops nothing more is looked at" "$LOOKS $(roi)" "2 off"
 
 echo "not recording, and the manual trigger"
 boot off auto=1
