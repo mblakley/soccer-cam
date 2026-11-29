@@ -2,6 +2,20 @@
 
 *Last updated: 2026-11-29 — camera firmware: one recommended builder, no remote shell unless asked for; build 4928 on the camera (development shell); 4930 (recovery shell) built and waiting*
 
+## 2026-11-29 — DEVICE LINK: the heartbeat reports whether each camera was reached
+
+- **Before:** every heartbeat sent `camera-status "online"` for every camera without contacting
+  it, so an unplugged camera was reported online.
+- **Now:** for each camera this install polls, the heartbeat sends `status` and `reachable`. Both
+  are the result of the camera poller's own availability check, so there is no extra camera call
+  and no extra API session.
+- **No timestamp is sent.** The receiving end times each report by its own clock, because this
+  computer's clock can be wrong.
+- **A camera this install doesn't poll gets no report at all.** That covers a camera polled by
+  another computer, and one not yet polled since start-up.
+- **Unreachable is not a fault.** Away from home, at a game, the camera runs on its battery with no
+  network.
+
 ## 2026-11-29 — CAMERA FIRMWARE: one builder, the root shell is opt-in, the hook's snapshot leaves the SD card
 
 - **One recommended builder: `reolink-firmware-patching/builds/build_soccercam.sh`** (Mark: seam
