@@ -50,12 +50,26 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
         if self.loop:
             self.loop.call_soon_threadsafe(self.loop.stop)
 
+    def _log_started_event(self) -> None:
+        """Write the "service started" Application event-log entry.
+
+        The entry is informational only. Windows can refuse the write
+        (``RegisterEventSource`` returns access denied while the event log
+        service is still settling right after the service is installed), and
+        an exception escaping ``SvcDoRun`` stops the whole service before it
+        does any work, so a refused write is swallowed.
+        """
+        try:
+            servicemanager.LogMsg(
+                servicemanager.EVENTLOG_INFORMATION_TYPE,
+                servicemanager.PYS_SERVICE_STARTED,
+                (self._svc_name_, ""),
+            )
+        except Exception:
+            pass
+
     def SvcDoRun(self):
-        servicemanager.LogMsg(
-            servicemanager.EVENTLOG_INFORMATION_TYPE,
-            servicemanager.PYS_SERVICE_STARTED,
-            (self._svc_name_, ""),
-        )
+        self._log_started_event()
         # Report RUNNING immediately so SCM doesn't time out during the
         # slow Python import + config load phase. The asyncio loop is
         # spun up in self.main() afterward. Without this, `sc start`

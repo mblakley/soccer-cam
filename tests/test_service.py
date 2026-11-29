@@ -59,6 +59,21 @@ class TestSoccerCamService:
         assert service.running is True
         service.main.assert_called_once()
 
+    def test_svc_do_run_survives_event_log_refusal(self):
+        """A refused event-log write must not stop the service before it works."""
+        service = SoccerCamService(args=())
+        service.ReportServiceStatus = MagicMock()
+        service.main = MagicMock()
+        mock_servicemanager.LogMsg.side_effect = OSError(
+            5, "RegisterEventSource/ReportEvent", "Access is denied."
+        )
+        try:
+            service.SvcDoRun()
+        finally:
+            mock_servicemanager.LogMsg.side_effect = None
+        assert service.running is True
+        service.main.assert_called_once()
+
 
 class TestResolveStorageCwd:
     """Service CWD must follow [STORAGE] path, not config-file location.
