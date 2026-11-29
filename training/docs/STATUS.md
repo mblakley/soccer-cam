@@ -1,6 +1,24 @@
 # Current Status
 
-*Last updated: 2026-11-29 — camera firmware: one recommended builder, no remote shell unless asked for; build 4928 on the camera (development shell); 4930 (recovery shell) built and waiting*
+*Last updated: 2026-11-29 — camera firmware: one recommended builder, no remote shell unless asked for; build 4928 on the camera (development shell); 4930 (recovery shell) built and waiting; the main stream ran cleanly above the cap, to 35 Mbps (EXP-ENC-14)*
+
+## 2026-11-29 (later) — BITRATE: the main stream runs above the cap with no app patch; clean to 35 Mbps
+
+- **Controlled run above 20.97 Mbps (EXP-ENC-14, Mark's go-ahead, nothing flashed).** The kernel's
+  `setevbr` command delivered exactly the rate asked at 26.2, 30 and 35 Mbps: full 20 fps, every
+  frame, no kernel drop messages. At 40 Mbps frames start to go missing on the live stream; at 50
+  it collapses to 13 fps.
+- **The recorder keeps up at 30 Mbps.** A two-minute recording at home (bounded, under the
+  override helper, Mark's explicit OK): 30.03 Mbps, 20.00 fps, no gaps, decodes cleanly. Starting
+  and stopping recording does not reset the rate control.
+- **The QP floor moves** (stock 25; ran at 13–18 with it set to 8).
+- **So the risky app patch is not needed to get more bitrate.** The next step is a root-filesystem
+  script that issues the command when recording starts. Not built; needs Mark's go and a flash.
+- **Not shown:** anything on a game (the scene was a still room forced to demand bits); more than
+  two minutes; the recorder above 30; segment rollover at the higher rate; whether the app puts
+  its own rate control back mid-game.
+- **Camera left:** build 4928, rate control back to the app's own values and verified, not
+  recording, override released, test clips removed by the recording daemon.
 
 ## 2026-11-29 — DEVICE LINK: the heartbeat reports whether each camera was reached
 
