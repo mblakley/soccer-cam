@@ -14,10 +14,9 @@ calibration page writes it, and the device link installs a profile pulled from
 a web calibration tool there hourly (:func:`install_pulled_profile`: the newer
 calibration wins; a local one is never deleted).
 
-Neither takes effect on renders by itself: the pipeline's ``stitch_correct``
-step reads only its own ``stitch_profile_path`` setting, which must point at
-that file. Readers call `load_profile` on that path — there is no
-per-recording sidecar.
+The pipeline's ``stitch_correct`` step uses that file by default; a
+``stitch_profile_path`` the user sets by hand takes precedence over it. Readers
+call `load_profile` on the chosen path — there is no per-recording sidecar.
 """
 
 from __future__ import annotations

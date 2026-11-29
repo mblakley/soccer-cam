@@ -1275,8 +1275,8 @@ def build_router(config_path: Path, storage_path: Path | None = None) -> APIRout
         body_text = json.dumps(profile, indent=2)
         # Two writes, on purpose. The first is the install's profile file
         # (`local_profile_path`; the device link installs profiles pulled from
-        # TTT at the same file, newer wins). It takes effect on renders when the
-        # pipeline's `stitch_correct.stitch_profile_path` points at it. The second is an append-only history keyed by deployment, so if the
+        # TTT at the same file, newer wins). Renders use it by default
+        # (unless `stitch_correct.stitch_profile_path` is set by hand). The second is an append-only history keyed by deployment, so if the
         # seam turns out to differ per tripod placement the evidence is already
         # collected instead of having been overwritten one calibration at a
         # time.
