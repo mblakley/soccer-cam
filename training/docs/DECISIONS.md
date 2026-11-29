@@ -41,7 +41,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 - **Gates (G1):** ceiling + product VIEWPORT capture vs AutoCam (frozen GT v1). Argmax =
   directional color only. Every size-conditioned number cites its instrument's RULER RATIO.
 - **Noise protocol:** event-level sign test (gap=64) + exact sign-flip permutation (dual
-  rule, referee @ 4a0d63e) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
+  rule, referee @ 4a0d63e (now 566cfd0)) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
   re-measure @SPC-18k via power_sim before any powered-null claim.
 - **Eval instruments:** SPC-18k (primary) / SPC-134 (stress) / FAIR-6k^ (static-distractor
   robustness + #19 certification) / IRON-18k* (golden-hour stress, non-decisive) /
@@ -768,7 +768,7 @@ its first live read — miss-events have different length/correlation structure 
 flip-events, and the permutation's nominal α holds only under the exchangeability it
 assumes. Today's referee is calibrated for THIS instrument class only.
 
-**Referee FINAL (v3, FROZEN @ ac1f42c — hash prints in every output):** the Δ-bootstrap
+**Referee FINAL (v3, FROZEN @ ac1f42c (now 7292355) — hash prints in every output):** the Δ-bootstrap
 magnitude branch was MEASURED anti-conservative on a 500-split single-arm null
 (α@95≈0.10 at 7 events; α@99 still ≈0.07 — stricter percentiles insufficient) → replaced
 with an EXACT paired per-event sign-flip PERMUTATION test (α nominal by construction at any
@@ -1691,8 +1691,8 @@ S3 verify-loop + human-verify catches.
 
 **Decision (Mark, 2026-07-02): the default is `phase_detection`.** This was already the shipped state
 on `main` — `[PROCESSING] game_start_method = phase_detection` has been the default since S1
-(`e6a342d`), refined by `fb61a75` (60s backup, decoupled from the NTFY 240s), `6385671` (gate =
-`ko_trustworthy`, not `ok`), `99801b8` / `9ef524d` (truncated-start), `3811224` (parent event-tap
+(`6c4ea0d`), refined by `aa43d93` (60s backup, decoupled from the NTFY 240s), `13d979d` (gate =
+`ko_trustworthy`, not `ok`), `2cad6ce` / `2449790` (truncated-start), `bbe1830` (parent event-tap
 anchors). Reolink-only; Dahua and any rejected / low-confidence fit fall back to the NTFY walk, so
 behavior is never worse than NTFY. This entry records the decision as made and supersedes the
 "suspended, stays NTFY" note in PHASE_DETECTION_INTEGRATION.md (2026-06-18). Verified 2026-07-02: 131

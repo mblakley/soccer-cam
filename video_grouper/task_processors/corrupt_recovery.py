@@ -209,7 +209,7 @@ async def recover_pipeline_input(
     )
 
     # Repair (combine): re-combine with the corrupt region cut at its last clean
-    # keyframe — the proven _combine_copy degrade path. e6a339f's audio-align keeps
+    # keyframe — the proven _combine_copy degrade path. 379d951's audio-align keeps
     # A/V synced across the cut.
     camera_name, camera_type = _camera_metadata(group_dir)
     combined_path = get_combined_video_path(group_dir, storage_path)

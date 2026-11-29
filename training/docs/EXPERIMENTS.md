@@ -525,7 +525,7 @@ remain ~2.2 h slow).
 
 **Design:** mg_ctrl / mg_geo (gray3geo) / mg_norm (per-camera scale-norm) trained on
 the same 21-game multi-geometry store (label-identical twins); referee =
-compose_verdict (final rule set @ 4a0d63e, hierarchy per (i)/(j)/(k)); instruments
+compose_verdict (final rule set @ 4a0d63e (now 566cfd0), hierarchy per (i)/(j)/(k)); instruments
 SPC-18k / SPC-134 / FAIR-6k^ / IRON-18k* (stress), each reported WITH its measured
 ruler ratio per (m).2; viewport tier = Pittsford-human 640 GT views (500 div-sampled
 + 140 blind ext-div) + AutoCam reference.
@@ -1437,7 +1437,7 @@ virtually every ball regardless.
 literal — the isometric field-plane warp NORMALIZES apparent ball size before the detector sees it. So a
 FIXED σ is correct and **dynamic-σ is not just unhelpful, it is counterproductive** (it would paint
 oversized targets on near balls that aren't actually bigger). Flavor A is DEAD. The `--dynamic-sigma`
-code (fb01b64) is kept default-off with a "dominated — see EXP-BALL-49" note (not reverted: preserves
+code (ae0d1dc) is kept default-off with a "dominated — see EXP-BALL-49" note (not reverted: preserves
 the machinery + the documented negative result).
 
 **Evidence-motivated replacement (running — `sigma_exp` task):** the ball is ~6px but fixed σ=4 paints a
@@ -1813,7 +1813,7 @@ Metrics — RENDERING containment (reference ball inside our planned viewport re
 ball-in-view (human override subset); RAW selection coverage + localization (FOV-independent
 tracking quality: how often we select a REAL ball, not coasted, and how close it sits to the ball).
 
-**Baseline (champion config, current code `55112a7`, full 80k-frame aim):**
+**Baseline (champion config, current code `b8244e2`, full 80k-frame aim):**
 RENDERING containment **0.689**, GT-in-view **0.830**, RAW selection coverage **0.421**
 (up from old-code 05-27's ~0.32), localization **median 319px** (48% <300px, 62% <500px). So when
 we select, the track sits on the ball; ~58% of stride-4 frames have no confident ball and coast.
@@ -2233,7 +2233,7 @@ Built two layers (code tags: bridge v1 + 31b):
    eval-dump sweeps must re-tune (their spans never contain a flight, so bridge/cone effects are
    invisible there — EXP-BALL-31's gains came from rate-band shaping alone).
 
-**Code:** `d763f1e` (cone), `6b1b9e0` (physical transitions). Data: this table from the server inline
+**Code:** `7add9a0` (cone), `5bdb89c` (physical transitions). Data: this table from the server inline
 A/B (Chili fullgame dump + consolidated labels).
 
 ## EXP-BALL-31: aerial bridge v0 — flight-consistent miss re-entry lifts held-out FAR +0.07..+0.20 (2026-07-06)
@@ -2266,7 +2266,7 @@ leaving the candidate ceiling untouched; it directly addresses the human-adjudic
 (parking through flights). Next: direction-aware bridge (launch velocity cone, not just rate), then the
 full candidate × ball-state Viterbi (§3b) with out-of-frame ballistic coast.
 
-**Code:** `e19e49a` (reranker bridge + kill_test `--bridge-w`/`--pnone-scales`).
+**Code:** `894c28e` (reranker bridge + kill_test `--bridge-w`/`--pnone-scales`).
 
 ## EXP-BALL-30: track-audit adjudication — labels vindicated; "teleports" are AERIAL balls the tracker fumbles (2026-07-06)
 
@@ -2302,7 +2302,7 @@ his fresh click and the track position, per signal type.
    loop (label → consolidate → rebuild → retrain) is the mechanism to keep filling them.
 
 **Data:** `D:/training_data/far_label/*__diverge/labels.json`; supervision rebuilt (Chili gold 386,
-Lakefront 302, Pittsford 417+). **Code:** `fa2462a`, `1b87634`.
+Lakefront 302, Pittsford 417+). **Code:** `72180b2`, `96239d4`.
 
 ## EXP-BALL-29: selector v2 at 8-game scale — far GO bar cleared once two train/eval feature mismatches were fixed (2026-07-06)
 
@@ -2350,7 +2350,7 @@ at ~26k frames / 942 gold / 333 none, the listwise selector should transfer.
 marathon lands.
 
 **Data:** `G:\ballresearch\selector\v2_train.log` (+ `v2_train_run1_stridebug.log`); supervision
-`sel_labels_*_full.json` (8 games). **Code:** commits `c20284c`, `feed7d5`.
+`sel_labels_*_full.json` (8 games). **Code:** commits `116c645`, `297c363`.
 
 ## EXP-BALL-28: soft in-field prior (± airborne dome) — NO effect on the tracker (2026-07-04)
 
@@ -2425,7 +2425,7 @@ negatives ever entered `crops_reolink`** (exactly 1 orphan `*hardmine*` .npy exi
 crash). CORRECTION to EXP-BALL-18/19/22: the "hard-neg" gains (near argmax 0.244→0.378→0.467, Spc
 far ceiling →0.958) were produced by **+8 training epochs per round** (hn2 additionally trained with
 the +1,526 human crops appended by the dict-aware `build_human_crops`, store 76,875→78,401). Miner
-fixed (`load_index`/`save_index`, both forms, round-trip-tested; commit 84d469d).
+fixed (`load_index`/`save_index`, both forms, round-trip-tested; commit 71b76dc).
 
 **Epochs-only control (accidental but clean): `hm_reolink_hn2ep8`** = hn2 + 8 more epochs on the
 UNCHANGED store (tonight's first chain ran with the still-broken miner). Held-out Spencerport vs hn2:
@@ -2871,12 +2871,12 @@ need a signal the whistle+curve doesn't carry; left as-is.
 
 ## EXP-PHASE-14: untrimmed-KO — opt-in localize + full-field BAND anchor (resolves 13) (2026-06-30)
 
-**Goal:** push combined-video KO past ff04e6d's whistle-clear anchor without the trust-precision
+**Goal:** push combined-video KO past 2144046's whistle-clear anchor without the trust-precision
 collapse EXP-PHASE-13 hit when it tried the full-field anchor. Measured on the now-**16-game**
 combined cache (`phase_cache_comb\`, `_combval.py --localize`), two-front gate = trimmed stays reolink
 53/63 AND combined KO improves with few confident-wrong trims.
 
-**Two changes vs ff04e6d (both load-bearing):**
+**Two changes vs 2144046 (both load-bearing):**
 1. **Opt-in `localize`** — `fuse_phases(signals, *, localize=False)`; the trimmed CLI + fixtures fuse
    with the default (never call `locate_game_block`), `detect_phases` (production, combined) passes
    `localize=True`. This makes the 53/63 guarantee **structural** (localization CANNOT touch trimmed),
@@ -2888,10 +2888,10 @@ combined cache (`phase_cache_comb\`, `_combval.py --localize`), two-front gate =
    (06.06 warm-up ~3.0× busy read as "full" → +323s, ok=True). **The UPPER bound (1.8) is the fix:** it
    rejects that crowd (06.06-Lakefront-Sullivan warm-up 2.2-3.0× excluded, real KO 1.33× kept → -1s).
 
-**Result (combined, 14 scoreable non-truncated reolink):** KO≤10s **9/14** (ff04e6d baseline 8/13);
+**Result (combined, 14 scoreable non-truncated reolink):** KO≤10s **9/14** (2144046 baseline 8/13);
 **05.31-Spencerport -83s→-1s** (warm-up whistles at 0.44× busy dropped, kickoff at 0.56× kept — this
-removed a ff04e6d DANGEROUS). Trust: **7/9 trusted-KOs correct**; the 2 wrong-trusted shrank from
-ff04e6d's -83/-154s to **-40s (06.04) / -42s (06.10)** — small enough that the S3 NTFY screenshot
+removed a 2144046 DANGEROUS). Trust: **7/9 trusted-KOs correct**; the 2 wrong-trusted shrank from
+2144046's -83/-154s to **-40s (06.04) / -42s (06.10)** — small enough that the S3 NTFY screenshot
 verify-loop catches them.
 
 **Failed levers this session (reverted / not baked):**
@@ -2909,7 +2909,7 @@ verify-loop catches them.
   wrong 06.04 (anchor 7:57 vs sym 8:43) but ALSO the correct 05.31-Spencerport (its 2H is -104s, so sym
   is 104s off) — no clean separation. Not baked.
 
-**Honest bottom line:** combined KO **9/14 (64%)** vs trimmed **53/63 (84%)** — a real +1 over ff04e6d
+**Honest bottom line:** combined KO **9/14 (64%)** vs trimmed **53/63 (84%)** — a real +1 over 2144046
 with smaller dangerous errors and a cleaner (structural) safety guarantee, but still short of the
 trimmed bar. The 5 misses are each genuinely hard from audio + player-curve alone: no-whistle video
 (03.21 — correctly untrusted), warm-up whistle over a populated field with no bench dip (05.30-Fair
@@ -2928,7 +2928,7 @@ two dip types here).
 **Goal:** get KO reliable on the untrimmed combined video (the production regime) toward the trimmed
 53/63 bar. Iterated against CACHED combined signals (`G:\ballresearch\phase_cache_comb\`); two-front
 gate = trimmed scorecard stays reolink 53/63 (END 12/12) AND combined KO improves.
-**What works (committed b7af1a1 -> 1d3bc1d -> ff04e6d):**
+**What works (committed 0f2ae65 -> 15abe14 -> 2144046):**
 - `locate_game_block` wraps the validated fusion (renamed `_fuse_core`): on a combined video it anchors
   to the KICKOFF WHISTLE (first blast not followed by a sustained field-clear -- warm-up whistles
   precede the teams lining up), slices signals to the game block, fuses, offsets back. Trimmed uploads
@@ -2952,7 +2952,7 @@ follows it (05.30 -261s, the whistle-clear heuristic's weak spot). Full 18-game 
 pending the signal cache (`_cacheall` on the box, ~10 games left).
 
 **More attempts (Mark's hints: "one clear anchor per game, work forward/back" + "combine factors:
-whistle + players + static ball + timing") -- net-negative, reverted to ff04e6d:**
+whistle + players + static ball + timing") -- net-negative, reverted to 2144046:**
 - *Opt-in `localize` flag* (fuse_phases localize=False default; detect_phases -> True): CLEAN idea --
   makes the trimmed 53/63 guarantee STRUCTURAL (localization never runs on trimmed) instead of relying
   on a no-op. Worth keeping if this line is resumed.
@@ -2964,7 +2964,7 @@ whistle + players + static ball + timing") -- net-negative, reverted to ff04e6d:
   (06.06 +323, 05.31 +72, both ok=True), so trust precision collapsed (whistle-clear: 3/3 -> full-
   field: 2/7). No trust rule (require ok / require localized / not-far) recovered precision because the
   wrong localizations look valid. The accuracy gain is not worth the safety loss.
-**Conclusion:** the whistle-clear localization (ff04e6d) is the precise sweet spot -- conservative
+**Conclusion:** the whistle-clear localization (2144046) is the precise sweet spot -- conservative
 (localizes few games, but correctly -> precise trust), which is what a safe auto-trim needs. Reliably
 LOCALIZING the game block on an untrimmed combined video is the hard open problem; player-count-based
 anchors (onset, full-field) improve accuracy but over-localize. **Honest bottom line: combined KO is
@@ -3202,7 +3202,7 @@ gap (EXP-PHASE-01) still need ball-in-play, and dahua KO/2H still lack a whistle
 centre + (most) players on the field, then motion — to fix KO/2H, which were grabbing wrong restarts.
 **Method:** interactive review (Mark verified each off-boundary on YouTube against the trimmed-raw
 upload = the YouTube video, so YT time = trimmed-file time directly). Corrected GT where wrong, then
-two detector passes (commits 5026ec5, 6461a53): KO/2H = a CENTER ball-restart corroborated by a
+two detector passes (commits 586c7ff, 08bf0e1): KO/2H = a CENTER ball-restart corroborated by a
 kickoff whistle (tight to the ball ≤3s, OR part of the 2H "ready" multi-blast, OR no-whistle for
 wind-masked games) AND a near-full field (relative threshold ~0.6×median in-play count, since YOLO
 under-counts at distance so absolute counts can't separate one-team from both-team restarts). KO =
