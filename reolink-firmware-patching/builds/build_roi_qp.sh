@@ -9,8 +9,12 @@
 #   - /etc/init.d/S37_RoiQp                  the daemon that applies the window(s)
 #   - /etc/init.d/S38_FieldRoi               (ROIQP_MULTIWIN=1 only) finds the field when a
 #                                            game starts and writes the bands; auto=0 baked in
+#   - /etc/init.d/S39_Bitrate                (only on a base with S99_NetState) runs the
+#                                            main stream above the camera's own limit
+#                                            while it records; 35 Mbps baked in
 #   - /etc/soccercam_roi.conf.default        baked-in fallback config
 #   - /etc/soccercam_fieldroi.conf.default   (ROIQP_MULTIWIN=1 only) the hook's, auto=0
+#   - /etc/soccercam_bitrate.conf.default    (with S39_Bitrate) its settings
 #   - /etc/soccercam_build                   the build manifest: pak=, roiqp=, ... lines
 #
 # `app` is NOT touched, so this layers cleanly on top of any existing build:
@@ -111,7 +115,9 @@ esac
 
 HOOK_SRC="$RT/S38_FieldRoi"
 HOOK_CONF_SRC="$RT/fieldroi.conf.default"
-for x in "$INIT_SRC" "$CONF_SRC" "$HOOK_SRC" "$HOOK_CONF_SRC"; do
+RATE_SRC="$HERE/../runtime/bitrate/S39_Bitrate"
+RATE_CONF_SRC="$HERE/../runtime/bitrate/bitrate.conf.default"
+for x in "$INIT_SRC" "$CONF_SRC" "$HOOK_SRC" "$HOOK_CONF_SRC" "$RATE_SRC" "$RATE_CONF_SRC"; do
     [[ -f "$x" ]] || { echo "ERROR: missing $x"; exit 1; }
 done
 
@@ -308,6 +314,12 @@ if ! sh "$HERE/../verify/test_fieldroi_hook.sh" > "$WORK/hook_test.txt" 2>&1; th
     exit 1
 fi
 echo "   $(tail -1 "$WORK/hook_test.txt")"
+if ! sh "$HERE/../verify/test_bitrate_daemon.sh" > "$WORK/rate_test.txt" 2>&1; then
+    cat "$WORK/rate_test.txt"
+    echo "ERROR: verify/test_bitrate_daemon.sh failed; not building a pak around this daemon"
+    exit 1
+fi
+echo "   $(tail -1 "$WORK/rate_test.txt")"
 
 echo "==> 3) install S37_RoiQp + default config"
 install -m 0755 "$INIT_SRC" rootfs_unpacked/etc/init.d/S37_RoiQp
@@ -322,6 +334,22 @@ if [[ "${ROIQP_MULTIWIN:-0}" == "1" ]]; then
     echo "   /etc/init.d/S38_FieldRoi + /etc/soccercam_fieldroi.conf.default (auto=0)"
 fi
 echo "   /etc/init.d/S37_RoiQp + /etc/soccercam_roi.conf.default"
+# S39_Bitrate raises the rate only while S99_NetState says the camera is
+# recording, and reads that from S99_NetState's log. On a base without that
+# daemon it could never act, so it is left out rather than installed inert.
+RATE_TAG="not installed (no S99_NetState in the base)"
+if [[ -f rootfs_unpacked/etc/init.d/S99_NetState ]]; then
+    RATE_MBPS="$(sed -n 's/^mbps=//p' "$RATE_CONF_SRC")"
+    RATE_MINQP="$(sed -n 's/^min_qp=//p' "$RATE_CONF_SRC")"
+    [[ "$RATE_MBPS" =~ ^[0-9]+$ && "$RATE_MINQP" =~ ^[0-9]+$ ]] \
+        || { echo "ERROR: $RATE_CONF_SRC must set mbps= and min_qp="; exit 1; }
+    install -m 0755 "$RATE_SRC" rootfs_unpacked/etc/init.d/S39_Bitrate
+    install -m 0644 "$RATE_CONF_SRC" rootfs_unpacked/etc/soccercam_bitrate.conf.default
+    RATE_TAG="S39(mbps=$RATE_MBPS,min_qp=$RATE_MINQP)"
+    echo "   /etc/init.d/S39_Bitrate + /etc/soccercam_bitrate.conf.default ($RATE_MBPS Mbps while recording)"
+else
+    echo "   S39_Bitrate: $RATE_TAG"
+fi
 
 echo "==> 3b) record this layer in the build manifest (/etc/soccercam_build)"
 # Every pak reports the same stock version string, so build.txt is the only way
@@ -331,7 +359,7 @@ echo "==> 3b) record this layer in the build manifest (/etc/soccercam_build)"
 COMMIT="${SOCCERCAM_COMMIT:-$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
 MAN=rootfs_unpacked/etc/soccercam_build
 touch "$MAN"
-grep -vE '^(pak|roiqp|roiqp_default|roiqp_commit|fieldroi_hook)=' "$MAN" > "$MAN.new" || true
+grep -vE '^(pak|roiqp|roiqp_default|roiqp_commit|fieldroi_hook|bitrate)=' "$MAN" > "$MAN.new" || true
 {
     cat "$MAN.new"
     echo "pak=$(basename "$OUT")"
@@ -340,6 +368,7 @@ grep -vE '^(pak|roiqp|roiqp_default|roiqp_commit|fieldroi_hook)=' "$MAN" > "$MAN
     echo "roiqp_default=$(sed 's/^[[:space:]]*//' "$CONF_SRC" | grep -E '^enable=' | tail -1 | tr -d '\r')"
     echo "roiqp_commit=$COMMIT"
     [[ -n "$HOOK_TAG" ]] && echo "fieldroi_hook=$HOOK_TAG"
+    echo "bitrate=$RATE_TAG"
 } > "$MAN"
 rm -f "$MAN.new"
 chmod 644 "$MAN"
@@ -460,6 +489,7 @@ echo "  - kflow_videoenc.ko setroi window index:  $([[ -n "$MULTIWIN_TAG" ]] && 
 echo "  - patched handler executed under qemu:    passed ($VARIANT)"
 echo "  - /etc/init.d/S37_RoiQp:                  installed"
 echo "  - /etc/init.d/S38_FieldRoi:               ${HOOK_TAG:-not installed (single-window build)}"
+echo "  - /etc/init.d/S39_Bitrate:                $RATE_TAG"
 echo "  - /etc/soccercam_roi.conf.default:        $(basename "$CONF_SRC")"
 echo "  - loader/fdt/atf/uboot/kernel/ai/app:     byte-identical to base"
 echo "  - /etc/soccercam_build:                   pak= and roiqp= lines updated"
