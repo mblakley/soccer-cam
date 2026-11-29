@@ -110,6 +110,96 @@ jobs:
           --distpath=video_grouper/dist --workpath=video_grouper/build `
           video_grouper/installer/SoccerCam.spec
 
+    # Start the BUILT service (the frozen exe, not the source tree) the way the
+    # installer does -- registered with the Service Control Manager -- and check
+    # that it serves its dashboard. Unit tests run from source, so they cannot
+    # see what PyInstaller left out of the bundle; two such omissions (the web
+    # UI's static files, the integration port implementations) shipped in
+    # builds nobody started. Needs no camera, credentials or network: the
+    # config is the default one, with the update check pointed at a dead local
+    # port and auto_update off so the run can never fetch or install a release.
+    # What this does not cover: the installer itself, the tray, a real camera,
+    # or a graceful service stop (the service is stopped through the SCM, but
+    # nothing here asserts on how it shuts down).
+    - name: Smoke-test the built service
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        $exe = Join-Path $PWD "video_grouper\dist\SoccerCam\SoccerCamService.exe"
+        $root = Join-Path $env:RUNNER_TEMP "smoke"
+        $data = Join-Path $root "data"
+        $cfg = Join-Path $data "config.ini"
+        $base = "http://127.0.0.1:8765"
+        $ok = $false
+        try {
+          if (-not (Test-Path $exe)) { throw "built service not found: $exe" }
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+
+          # The service finds its config through HKLM\Software\SoccerCam\StoragePath,
+          # the same key the installer writes.
+          uv run python -c "import sys, configparser; from pathlib import Path; from video_grouper.utils.config import create_default_config; p = Path(sys.argv[1]); create_default_config(p, sys.argv[2]); c = configparser.ConfigParser(); c.read(p, encoding='utf-8'); c['APP']['auto_update'] = 'false'; c['APP']['update_api_url'] = 'http://127.0.0.1:9/releases'; c.write(p.open('w', encoding='utf-8'))" $cfg (Join-Path $data "storage")
+          if ($LASTEXITCODE -ne 0) { throw "could not write the smoke-test config" }
+          New-Item -Path "HKLM:\Software\SoccerCam" -Force | Out-Null
+          Set-ItemProperty -Path "HKLM:\Software\SoccerCam" -Name StoragePath -Value $data
+
+          & $exe --startup manual install
+          if ($LASTEXITCODE -ne 0) { throw "service install failed with exit code $LASTEXITCODE" }
+          Start-Service SoccerCamService
+
+          # The dashboard starts after the Python imports and config load.
+          $deadline = (Get-Date).AddSeconds(120)
+          $css = $null
+          while ((Get-Date) -lt $deadline) {
+            if ((Get-Service SoccerCamService).Status -ne "Running") {
+              throw "service stopped before the dashboard answered"
+            }
+            try {
+              $css = Invoke-WebRequest -Uri "$base/static/soccer-cam.css" -TimeoutSec 5
+              break
+            } catch { Start-Sleep -Seconds 2 }
+          }
+          if (-not $css) { throw "dashboard did not answer on $base within 120s" }
+
+          # The stylesheet served is the stylesheet in the checkout.
+          $served = [System.Text.Encoding]::UTF8.GetBytes($css.Content)
+          $source = [System.IO.File]::ReadAllBytes((Join-Path $PWD "video_grouper\web\static\soccer-cam.css"))
+          if ($css.StatusCode -ne 200 -or $css.Headers["Content-Type"] -notmatch "text/css") {
+            throw "stylesheet: status $($css.StatusCode), type $($css.Headers['Content-Type'])"
+          }
+          if ($served.Length -ne $source.Length) {
+            throw "stylesheet served is $($served.Length) bytes, source is $($source.Length)"
+          }
+
+          # A fresh install bounces "/" to the setup wizard; every page links the sheet.
+          foreach ($path in "/", "/config") {
+            $page = Invoke-WebRequest -Uri "$base$path" -TimeoutSec 20
+            if ($page.StatusCode -ne 200 -or $page.Content -notmatch "/static/soccer-cam.css") {
+              throw "GET $path -> $($page.StatusCode), no stylesheet link"
+            }
+            Write-Host "GET $path -> 200"
+          }
+          Write-Host "GET /static/soccer-cam.css -> 200, $($source.Length) bytes, matches the source"
+          $ok = $true
+        } finally {
+          if (-not $ok) {
+            Write-Host "::group::service state"
+            sc.exe query SoccerCamService
+            Write-Host "::endgroup::"
+            Get-ChildItem -Path $root -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "::group::$($_.FullName)"
+              Get-Content $_.FullName -Tail 200
+              Write-Host "::endgroup::"
+            }
+            Write-Host "::group::recent Application event log errors"
+            Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2 } -MaxEvents 15 -ErrorAction SilentlyContinue |
+              Format-List TimeCreated, ProviderName, Message
+            Write-Host "::endgroup::"
+          }
+          Stop-Service SoccerCamService -Force -ErrorAction SilentlyContinue
+          if (Test-Path $exe) { & $exe remove 2>&1 | Out-Null }
+          Remove-Item -Path "HKLM:\Software\SoccerCam" -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
     # NSIS is not on the windows-2025 runner image. It used to come from the
     # Chocolatey community feed, which Chocolatey itself says not to rely on
     # for organizational builds; on 2026-11-28 the feed answered 503, choco

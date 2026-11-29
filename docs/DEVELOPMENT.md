@@ -40,6 +40,24 @@ The unit suite has to pass on Windows (the service and tray ship there) and on
 Linux (the Docker image). A failure on one OS does not cancel the other. Integration
 and e2e tests need real hardware or a live server and are not run in CI.
 
+`build-windows-service.yml` builds the installer from
+`video_grouper/installer/SoccerCam.spec` on every PR and push to `main`. Right
+after the PyInstaller step, the job **smoke-tests the built service**: it
+registers the frozen `SoccerCamService.exe` with the Service Control Manager,
+starts it against a default config (update check off, no camera, no
+credentials, no network), waits for the dashboard on `127.0.0.1:8765`, checks
+that `/`, `/config` and `/static/soccer-cam.css` answer 200 and that the served
+stylesheet matches the checkout, then stops and removes the service. On failure
+it prints the service state, the service logs and recent Application event-log
+errors. This catches what unit tests cannot: things PyInstaller left out of the
+bundle. It does not cover the installer, the tray, a real camera, or how the
+service shuts down.
+
+To reproduce locally, build with `uv run pyinstaller --noconfirm
+--distpath=video_grouper/dist --workpath=video_grouper/build
+video_grouper/installer/SoccerCam.spec`, then run the steps in that workflow
+step from an elevated PowerShell.
+
 ## Test suites and how long they take
 
 | Command | Tests | Roughly |
