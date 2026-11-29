@@ -70,7 +70,6 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
 
     def SvcDoRun(self):
         self._log_started_event()
-        raise RuntimeError("negative control")
         # Report RUNNING immediately so SCM doesn't time out during the
         # slow Python import + config load phase. The asyncio loop is
         # spun up in self.main() afterward. Without this, `sc start`
