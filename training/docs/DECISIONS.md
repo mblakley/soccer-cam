@@ -2898,8 +2898,8 @@ logged out at the end. One group failing does not stop the next.
   `overwrite` 1, so a full card does not stop recording. Only the timed row is written; motion and
   detection rows stay as they were. The result's summary is the read-back schedule ("Records N of
   168 hours a week"), so a stock-firmware owner can see whether it took. **Skipped on custom
-  firmware whose daemon switches recording** (`netstate=`). Off at home is expected there and not a
-  fault.
+  firmware whose daemon switches recording** (`netstate=`). Not recording at home is expected there
+  and is not a fault.
 - **Time** (`GetNtp`/`SetNtp`, `GetTime`/`SetTime`): the camera's own NTP (pool.ntp.org, unless
   the owner set a server). `timeZone` is the **standard** offset. The DST rule is this computer's
   own zone, read from its transitions, because the API takes only numbers: month, week of month
@@ -2927,13 +2927,13 @@ taken from that camera's own replies (`GetRecV20`'s stock initial values: enable
 all off, motion and detection rows on). It will be checked for real the next time a camera is on
 stock firmware, or by a first outside user. The read-back summary is there for that.
 
-**Constraint from the custom firmware.** Its home/away detection relies on the camera's own
-traffic to its gateway (time sync, DNS, cloud access) to keep the gateway's neighbour entry
-current. Setup must not turn any of that off on custom firmware without checking with that work.
-The time group turns NTP on, which helps. Advice for owners until a fix is in the custom build: if
-the camera travels powered, check at the field that it is recording (the status light, or the
-recording switch on the camera's page). If in doubt, power-cycle it there: a camera that boots at
-the field with no home router in reach records.
+**How recording works, by firmware.** Stock firmware: setup turns on always-on recording (enabled,
+the full timed schedule), and the camera then records whenever it has power, whatever the network.
+Custom firmware: the camera itself records whenever it is not on the home network and does not
+record at home; setup leaves recording alone. The supported sequence at a game is: power off,
+carry to the field, set up, power on, and it records. As a plain caution, setup does not turn off
+the camera's own traffic to its gateway (time sync, DNS, cloud access) on custom firmware: that
+traffic is what its home detection sees.
 
 **Files:** `video_grouper/cameras/reolink_setup.py`, `video_grouper/cameras/reolink.py` (time
 fixes), `video_grouper/tray/main.py`, `tests/test_reolink_setup.py`, `tests/test_camera_config.py`.
