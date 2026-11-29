@@ -11,6 +11,8 @@ Each guard exists because the thing it checks once shipped broken:
 
 * the service must carry ``video_grouper/web/static`` or the dashboard never
   starts ("Directory ... web/static does not exist");
+* the seam-calibration page loads a toolkit from outside the package, and
+  answered 503 to everything on an install that did not carry it;
 * modules the runtime finds by scanning a package (``pkgutil``) are never
   imported statically, so PyInstaller's import graph cannot see them and the spec
   has to collect them by name, or the frozen service exits at startup.
@@ -18,6 +20,7 @@ Each guard exists because the thing it checks once shipped broken:
 
 from __future__ import annotations
 
+import ast
 import builtins
 import io
 import re
@@ -227,3 +230,74 @@ def test_service_spec_retains_inference_stack(build, module):
 def test_both_bundles_exclude_heavy_ml_libs(build, module):
     assert module in build.service.kwargs["excludes"]
     assert module in build.tray.kwargs["excludes"]
+
+
+# -- the seam-calibration toolkit ---------------------------------------------
+
+_FIRMWARE = _ROOT / "reolink-firmware-patching"
+# What ``web/stitch_calibration.py`` imports from ``vpe`` (``load_toolkit``) plus
+# the local modules those pull in, by bundle-relative destination.
+_TOOLKIT_MODULES = {
+    "lut2d",
+    "seam_echo",
+    "seam_layers",
+    "seam_metric",
+    "seam_vertical",
+    "stitch_apply",
+}
+
+
+def _bundled_toolkit(build) -> dict[str, Path]:
+    """``dest dir -> {file name: source}`` for toolkit files in the service datas."""
+    out: dict[str, Path] = {}
+    for src, dest in build.service.datas:
+        if Path(src).is_relative_to(_FIRMWARE):
+            out[f"{dest}/{Path(src).name}".replace("\\", "/")] = Path(src)
+    return out
+
+
+def test_service_bundle_ships_the_seam_calibration_toolkit(build):
+    """``/stitch`` finds its toolkit at ``<bundle root>/vpe``; without these files
+    an installed service reports "calibration needs a source checkout"."""
+    bundled = _bundled_toolkit(build)
+    expected = {f"vpe/{name}.py" for name in _TOOLKIT_MODULES} | {"runtime/camsh.py"}
+    assert set(bundled) == expected, sorted(set(bundled) ^ expected)
+    assert all(path.is_file() for path in bundled.values())
+
+
+def test_seam_calibration_bundle_is_closed_under_local_imports(build):
+    """Every sibling module a bundled file imports must be bundled too, so a new
+    ``import foo`` in the toolkit cannot silently break an installed service."""
+    bundled = {Path(p).stem for p in _bundled_toolkit(build)}
+    local = {p.stem for d in ("vpe", "runtime") for p in (_FIRMWARE / d).glob("*.py")}
+    for path in _bundled_toolkit(build).values():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = {a.name.split(".")[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = {node.module.split(".")[0]}
+            else:
+                continue
+            missing = (names & local) - bundled
+            assert not missing, f"{path.name} imports {sorted(missing)}, not bundled"
+        # ``importlib.import_module("camsh")`` is invisible to the walk above.
+    assert "camsh" in bundled
+
+
+def test_toolkit_stdlib_modules_are_named_for_pyinstaller(build):
+    """The toolkit is loaded as data, so PyInstaller never reads its imports; the
+    standard-library modules only it uses must be listed by hand."""
+    hidden = set(build.service.kwargs["hiddenimports"])
+    assert {"http.server", "socketserver", "urllib.request"} <= hidden
+
+
+def test_dockerfile_copies_the_same_toolkit_files(build):
+    """The image lays the files out beside ``video_grouper/`` the way a source
+    checkout does, which is the first place ``_vpe_dir`` looks."""
+    text = (_PACKAGE / "Dockerfile").read_text(encoding="utf-8")
+    copied = set(
+        re.findall(r"reolink-firmware-patching/((?:vpe|runtime)/\w+\.py)", text)
+    )
+    bundled = set(_bundled_toolkit(build))
+    assert copied == bundled, sorted(copied ^ bundled)

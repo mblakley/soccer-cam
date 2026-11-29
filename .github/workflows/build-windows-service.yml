@@ -178,6 +178,26 @@ jobs:
             }
             Write-Host "GET $path -> 200"
           }
+          # The seam-calibration page needs a toolkit that lives outside the
+          # package. The page lists any module that failed to import in a
+          # banner, and an install without the toolkit answers 503 to every
+          # endpoint that uses it. POST /stitch/measure needs no camera (state-changing
+          # requests must carry an Origin that matches the server, hence the header): with
+          # the toolkit it reaches "no measured snapshot yet" (409).
+          $page = Invoke-WebRequest -Uri "$base/stitch" -TimeoutSec 20
+          if ($page.StatusCode -ne 200 -or $page.Content -match "Calibration toolkit unavailable") {
+            throw "GET /stitch -> $($page.StatusCode), toolkit unavailable: $($page.Content -replace '(?s).*Calibration toolkit unavailable(.{0,600}).*', '$1')"
+          }
+          Write-Host "GET /stitch -> 200, toolkit loaded"
+          $status = 0
+          try {
+            $resp = Invoke-WebRequest -Uri "$base/stitch/measure" -Method Post -Headers @{ Origin = $base } -ContentType "application/json" -Body '{"dx_anchors": [[0, 0]]}' -TimeoutSec 20
+            $status = [int]$resp.StatusCode
+          } catch {
+            if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode } else { throw }
+          }
+          if ($status -ne 409) { throw "POST /stitch/measure -> $status, expected 409 (toolkit loaded, no snapshot yet); 503 means the toolkit is not bundled" }
+          Write-Host "POST /stitch/measure -> 409 (toolkit imported, no snapshot yet)"
           Write-Host "GET /static/soccer-cam.css -> 200, $($source.Length) bytes, matches the source"
           $ok = $true
         } finally {
