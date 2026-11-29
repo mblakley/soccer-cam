@@ -924,9 +924,10 @@ int main(int argc, char **argv)
      * must have moved with it. Measured (EXP-ENC-13), as a share of the shift:
      * 72 frames from 24 games, 0.53 to 1.59 (all but one ground above 0.78;
      * the low one is a turf stadium crowded with other sports' lines); flat
-     * frames and sky, 0.00; a room, 0.09 to 0.21; a television showing a
-     * pitch across a room, 0.17 to 0.38. The line is midway between 0.38 and
-     * 0.53, which is not much room on either side. Only the far line is asked:
+     * frames and sky, 0.00; a room with a television in it, showing a pitch
+     * or not, 0.00 to 0.39 (the same scene moved by 0.3 between two sessions
+     * on the camera). The line is midway between those and 0.53, which is
+     * not much room on either side: one look near it means little. Only the far line is asked:
      * where a pitch runs to the bottom of the frame the near line has nowhere
      * to go. This doubles the run time, for accepted frames only. */
     {
