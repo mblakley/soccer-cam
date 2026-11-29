@@ -113,7 +113,7 @@ async def test_pending_asks_only_for_the_requested_kinds():
 async def test_pending_reels_are_scoped_to_this_camera(camera_id, sent):
     source, client = _source(camera_id=camera_id)
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with(sent)
+    client.get_pending_highlights.assert_called_once_with(sent, None)
 
 
 @pytest.mark.asyncio
@@ -204,7 +204,7 @@ async def test_claim_reel_sends_camera_id_and_passes_a_lost_race_through(
     source, client = _source(camera_id=camera_id)
     client.claim_highlight.return_value = None  # 409
     assert await source.claim(_item(HIGHLIGHT_REEL)) is None
-    client.claim_highlight.assert_called_once_with("w-1", sent)
+    client.claim_highlight.assert_called_once_with("w-1", sent, None)
 
 
 @pytest.mark.asyncio
@@ -485,15 +485,15 @@ async def test_pending_reels_ask_once_per_registered_camera_and_dedupe():
     source, client = _self_registered_source(
         _registered(("front", "c-1"), ("back", "c-2"))
     )
-    client.get_pending_highlights.side_effect = lambda cam: {
+    client.get_pending_highlights.side_effect = lambda cam, machine: {
         "c-1": [{"id": "r1"}, {"id": "r2"}],
         "c-2": [{"id": "r2"}, {"id": "r3"}],
     }[cam]
     items = await source.pending([HIGHLIGHT_REEL])
     assert [i.id for i in items] == ["r1", "r2", "r3"]
     assert sorted(c.args for c in client.get_pending_highlights.call_args_list) == [
-        ("c-1",),
-        ("c-2",),
+        ("c-1", None),
+        ("c-2", None),
     ]
 
 
@@ -501,9 +501,9 @@ async def test_pending_reels_ask_once_per_registered_camera_and_dedupe():
 async def test_claim_and_blocker_use_the_only_registered_camera():
     source, client = _self_registered_source(_registered(("front", "c-1")))
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with("c-1")
+    client.get_pending_highlights.assert_called_once_with("c-1", None)
     await source.claim(_item(HIGHLIGHT_REEL))
-    client.claim_highlight.assert_called_once_with("w-1", "c-1")
+    client.claim_highlight.assert_called_once_with("w-1", "c-1", None)
     await source.blocked(_item(HIGHLIGHT_REEL), "missing")
     client.report_blocker.assert_called_once_with("w-1", "c-1", "missing")
 
@@ -521,7 +521,7 @@ async def test_with_several_cameras_the_one_that_recorded_the_clips_claims():
     await source.blocked(_item(HIGHLIGHT_REEL), "missing")
     client.report_blocker.assert_called_once_with("w-1", "c-2", "missing")
     await source.claim(_item(HIGHLIGHT_REEL))
-    client.claim_highlight.assert_called_once_with("w-1", "c-2")
+    client.claim_highlight.assert_called_once_with("w-1", "c-2", None)
 
 
 @pytest.mark.asyncio
@@ -532,4 +532,38 @@ async def test_with_several_cameras_and_no_clue_the_configured_id_is_used():
     client.get_highlight_game_clips.return_value = [{"id": "k1"}]  # no camera
     await source.details(_item(HIGHLIGHT_REEL))
     await source.claim(_item(HIGHLIGHT_REEL))
-    client.claim_highlight.assert_called_once_with("w-1", "typed")
+    client.claim_highlight.assert_called_once_with("w-1", "typed", None)
+
+
+# ---------------------------------------------------------------------------
+# This install's id: TTT lists and lets claim only reels whose footage it holds
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_listing_and_claiming_reels_send_this_installs_id():
+    client = _client()
+    source = TTTWorkSource(
+        client, SimpleNamespace(camera_id="cam-xyz"), machine_id="m-1"
+    )
+    await source.pending([HIGHLIGHT_REEL])
+    client.get_pending_highlights.assert_called_once_with("cam-xyz", "m-1")
+    client.claim_highlight.return_value = {"id": "w-1"}
+    await source.claim(_item(HIGHLIGHT_REEL))
+    client.claim_highlight.assert_called_once_with("w-1", "cam-xyz", "m-1")
+
+
+def test_the_installs_id_is_read_once_from_storage(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(path):
+        calls.append(path)
+        return "m-stored"
+
+    monkeypatch.setattr("video_grouper.utils.machine_id.get_or_create_machine_id", fake)
+    source = TTTWorkSource(_client(), None, storage_path=str(tmp_path))
+    assert source._machine() == "m-stored"
+    assert source._machine() == "m-stored"
+    assert calls == [str(tmp_path)]
+    # Nowhere to keep an id: none is sent, and the server treats the install as before.
+    assert TTTWorkSource(_client(), None)._machine() is None

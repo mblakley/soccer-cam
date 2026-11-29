@@ -2937,3 +2937,37 @@ traffic is what its home detection sees.
 
 **Files:** `video_grouper/cameras/reolink_setup.py`, `video_grouper/cameras/reolink.py` (time
 fixes), `video_grouper/tray/main.py`, `tests/test_reolink_setup.py`, `tests/test_camera_config.py`.
+
+## Decision: the setup wizard configures a Reolink camera right after it is picked (2026-11-29)
+
+**Context.** The owner's direction: configure the camera through its API right after it is
+selected, applying everything it can configure, and keep the screen simple. The engine is
+`reolink_setup` (decision of the same date above).
+
+**Decided.**
+- **A new step, `/setup/camera/configure`, between Camera and Team Tech Tools, for Reolink only.**
+  Dahua goes straight on, as before.
+  - `GET` reads the camera (`configure_reolink(apply=False)`, which writes nothing) and shows one
+    card per group: what it will set, or that it is already set, left alone, needs the owner, or
+    got no answer.
+  - The network card shows the address, mask, gateway and DNS to be fixed, and tells the owner to
+    reserve that address in the router.
+  - The picture profile has one tick box, on by default. Nothing else is optional.
+  - `POST` (Apply) runs the groups and shows what the camera reports for each.
+  - **Try again** re-reads the camera first; **Skip** and **Continue** go on to the next step.
+  - The outcome is listed on the summary page.
+- **Setup remembers the camera** by the serial it reports (`GetDevInfo`) and the MAC from
+  `GetLocalLink`, both written to `[CAMERA.<name>]` (`serial`, new `mac`). When the camera being set
+  up matches a configured one by either, setup says "This is your camera ..." and updates that
+  camera (new address, same name) instead of adding another. That covers a rescan after an address
+  change, or "Add a camera" for one already configured.
+- **Results stay open-ended.** A group the page does not know is still shown, under its own name.
+
+**Not exercised on a camera.** The page was checked in the browser at desktop and phone widths from
+the preview harness (`setup-camera-settings*.html`). Running it against a real camera waits for the
+on-camera check, which needs the owner's approval.
+
+**Files:** `video_grouper/web/setup/router.py`, `video_grouper/web/setup/state.py`,
+`video_grouper/utils/config.py` (`CameraConfig.mac`), `video_grouper/cameras/reolink_setup.py`
+(network summary wording), `video_grouper/web/preview.py`, `docs/GETTING_STARTED.md`,
+`tests/web/test_setup_wizard.py`.

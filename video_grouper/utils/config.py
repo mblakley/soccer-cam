@@ -65,6 +65,9 @@ class CameraConfig(BaseModel):
     http_port: int = 80
     enabled: bool = True
     serial: str = ""
+    # The camera's network MAC, as it reports it; with ``serial``, how setup
+    # recognises this camera again after its address changes.
+    mac: str = ""
     # Reolink download protocol selection. "auto" probes HTTP first and
     # falls back to Baichuan; "http" requires patched-firmware HTTP and
     # fails the download rather than falling back; "baichuan" skips the

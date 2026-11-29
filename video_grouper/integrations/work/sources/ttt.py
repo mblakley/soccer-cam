@@ -37,6 +37,11 @@ this install's cameras at self-registration, else ``[TTT] camera_id``):
   ``details`` saw one of ours among them; otherwise the install's only camera
   id, else ``[TTT] camera_id`` (with several registered cameras and no
   configured id the camera isn't knowable there, and none is sent).
+
+Listing and claiming reels also send this install's own id
+(``utils.machine_id``), as registering recordings does: the install that
+downloaded a recording holds its footage, and the server hands that install
+the reels cut from it. Servers that don't know the parameter ignore it.
 """
 
 from __future__ import annotations
@@ -60,15 +65,28 @@ from ..base import (
 
 logger = logging.getLogger(__name__)
 
+_UNSET = object()
+
 
 @provides(IWorkSource)
 class TTTWorkSource(IWorkSource):
     name = "ttt"
     priority = 10
 
-    def __init__(self, client: Any, ttt_config: Any = None, cameras: Any = None):
+    def __init__(
+        self,
+        client: Any,
+        ttt_config: Any = None,
+        cameras: Any = None,
+        storage_path: str | None = None,
+        machine_id: Any = _UNSET,
+    ):
         self._client = client
         self._ttt_config = ttt_config
+        self._storage_path = storage_path
+        # This install's id (looked up once): sent when listing and claiming
+        # reels, so TTT hands this install only reels whose footage it holds.
+        self._machine_id = machine_id
         if cameras is None:
             from video_grouper.integrations.ttt_cameras import TTTCameraIds
 
@@ -83,10 +101,20 @@ class TTTWorkSource(IWorkSource):
         if not context.ttt_enabled():
             return None
         return cls(
-            context.ttt_client(), context.config.ttt, cameras=context.ttt_cameras()
+            context.ttt_client(),
+            context.config.ttt,
+            cameras=context.ttt_cameras(),
+            storage_path=context.storage_path,
         )
 
     # -- helpers -------------------------------------------------------------
+
+    def _machine(self) -> str | None:
+        if self._machine_id is _UNSET:
+            from video_grouper.utils.machine_id import machine_id_or_none
+
+            self._machine_id = machine_id_or_none(self._storage_path)
+        return self._machine_id
 
     def _camera_ids(self) -> list[str]:
         """Every TTT camera id this install has, sorted, without repeats."""
@@ -106,12 +134,13 @@ class TTTWorkSource(IWorkSource):
 
     def _pending_reels(self) -> list[dict[str, Any]]:
         camera_ids = self._camera_ids()
+        machine_id = self._machine()
         if not camera_ids:
-            return self._client.get_pending_highlights(None) or []
+            return self._client.get_pending_highlights(None, machine_id) or []
         rows: list[dict[str, Any]] = []
         seen: set[Any] = set()
         for camera_id in camera_ids:
-            for row in self._client.get_pending_highlights(camera_id) or []:
+            for row in self._client.get_pending_highlights(camera_id, machine_id) or []:
                 if row.get("id") in seen:
                     continue
                 seen.add(row.get("id"))
@@ -196,7 +225,10 @@ class TTTWorkSource(IWorkSource):
         if item.kind == HIGHLIGHT_REEL:
             # None on 409: another camera-manager has it.
             return await asyncio.to_thread(
-                self._client.claim_highlight, item.id, self._camera_for(item) or ""
+                self._client.claim_highlight,
+                item.id,
+                self._camera_for(item) or "",
+                self._machine(),
             )
         if item.kind == PROCESS_RECORDING:
             result = await asyncio.to_thread(self._client.claim_job, item.id)

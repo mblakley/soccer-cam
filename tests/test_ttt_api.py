@@ -168,6 +168,35 @@ class TestTTTApiClient(unittest.TestCase):
         result = self.client.get_pending_clip_requests()
         self.assertEqual(result, data)
 
+    def test_reel_calls_send_this_installs_machine_id(self):
+        """The install that downloaded a recording holds its footage: TTT lists
+        and lets claim only the reels cut from it, so the install says who it is."""
+        self.client._http.request = Mock(return_value=_mock_response(200, []))
+        self.client.get_pending_highlights("cam-1", "m-1")
+        params = self.client._http.request.call_args[1]["params"]
+        self.assertEqual(
+            params, {"status": "pending", "camera_id": "cam-1", "machine_id": "m-1"}
+        )
+
+        self.client._http.request = Mock(return_value=_mock_response(200, {"id": "r"}))
+        self.client.claim_highlight("r", "cam-1", "m-1")
+        body = self.client._http.request.call_args[1]["json"]
+        self.assertEqual(body, {"camera_id": "cam-1", "machine_id": "m-1"})
+
+        self.client._http.request = Mock(return_value=_mock_response(200, []))
+        self.client.register_recordings("cam-1", "team-1", [], "m-1")
+        params = self.client._http.request.call_args[1]["params"]
+        self.assertEqual(
+            params, {"camera_id": "cam-1", "team_id": "team-1", "machine_id": "m-1"}
+        )
+
+    def test_reel_calls_without_a_machine_id_send_none(self):
+        self.client._http.request = Mock(return_value=_mock_response(200, []))
+        self.client.get_pending_highlights("cam-1")
+        self.assertNotIn("machine_id", self.client._http.request.call_args[1]["params"])
+        self.client.register_recordings("cam-1", "team-1", [])
+        self.assertNotIn("machine_id", self.client._http.request.call_args[1]["params"])
+
     def test_start_clip_request(self):
         data = {"id": "cr1", "status": "in_progress"}
         self.client._http.request = Mock(return_value=_mock_response(200, data))
