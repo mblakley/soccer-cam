@@ -45,6 +45,39 @@ RUN uv sync --frozen --no-dev
 # onnxruntime, opencv, av, numpy, pillow).
 RUN find /app/.venv -name "*.so*" -type f -exec strip --strip-unneeded {} + 2>/dev/null || true
 
+# ─── Native model loader ──────────────────────────────────────────────
+# Compiles the model loader's native module (licence and encrypted-model
+# checks; without it the service runs the pure-Python fallback). Its own stage
+# so the compiler toolchain stays out of the builder: with binutils present the
+# builder's strip step above really runs, and it breaks numpy's bundled
+# OpenBLAS ("ELF load command address/offset not page-aligned"). Build tools are
+# pinned to the uv.lock versions; only the .so reaches the runtime stage.
+FROM ${CUDA_BASE} AS native
+
+ARG PYTHON_VERSION
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        software-properties-common ca-certificates curl && \
+    add-apt-repository -y ppa:deadsnakes/ppa && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        python${PYTHON_VERSION} python${PYTHON_VERSION}-venv \
+        python${PYTHON_VERSION}-dev build-essential && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh && \
+    ln -sf /root/.local/bin/uv /usr/local/bin/uv
+
+WORKDIR /app
+COPY build_native_loader.py ./
+COPY video_grouper/ball_tracking/_secure_loader_native.pyx ./video_grouper/ball_tracking/
+RUN uv venv /tmp/native-build --python /usr/bin/python${PYTHON_VERSION} && \
+    uv pip install --python /tmp/native-build "cython==3.2.4" "setuptools==80.9.0" && \
+    /tmp/native-build/bin/python build_native_loader.py build_ext --inplace && \
+    ls video_grouper/ball_tracking/_secure_loader_native*.so
+
 # ─── Runtime ──────────────────────────────────────────────────────────
 FROM ${CUDA_BASE} AS runtime
 
@@ -77,6 +110,7 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 COPY video_grouper/ /app/video_grouper/
+COPY --from=native /app/video_grouper/ball_tracking/_secure_loader_native*.so /app/video_grouper/ball_tracking/
 
 # The seam-calibration page (/stitch) loads its toolkit by path from
 # /app/reolink-firmware-patching (web/stitch_calibration.py). Only the modules it
@@ -91,6 +125,9 @@ COPY reolink-firmware-patching/vpe/lut2d.py \
 COPY reolink-firmware-patching/runtime/camsh.py /app/reolink-firmware-patching/runtime/
 
 ENV PATH="/app/.venv/bin:${PATH}"
+
+# Fail the image build if the service would fall back to the Python loader.
+RUN python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'compiled model loader missing from the image'; print('native loader:', s._native.__file__)"
 
 RUN printf '"""Version information for Soccer-Cam."""\nVERSION = "%s"\nBUILD_NUMBER = "%s"\nFULL_VERSION = f"{VERSION}+{BUILD_NUMBER}"\n__version__ = VERSION\n__version_full__ = FULL_VERSION\n' \
         "${VERSION}" "${BUILD_NUMBER}" > /app/video_grouper/version.py

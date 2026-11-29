@@ -65,6 +65,7 @@ class MockHttpxClient:
     def __init__(self, responses: dict):
         self._responses = responses
         self._calls: list[tuple[str, str]] = []  # (method, url)
+        self.posted: list = []  # every POST json body, in order
 
     async def get(self, url, **kwargs):
         self._calls.append(("GET", url))
@@ -76,6 +77,7 @@ class MockHttpxClient:
     async def post(self, url, **kwargs):
         self._calls.append(("POST", url))
         json_body = kwargs.get("json", [])
+        self.posted.append(json_body)
         cmd = ""
         if json_body and isinstance(json_body, list):
             cmd = json_body[0].get("cmd", "")
@@ -449,7 +451,7 @@ class TestReolinkApplySettings:
                                 "vType": "h265",
                                 "bitRate": 12288,
                                 "frameRate": 20,
-                                "gop": 40,
+                                "gop": 2,
                                 "profile": "High",
                             }
                         }
@@ -460,6 +462,100 @@ class TestReolinkApplySettings:
         results = await cam.apply_optimal_settings()
         enc = next(r for r in results if r["setting"] == "encoding")
         assert "No changes needed" in enc["applied_value"]
+
+    @staticmethod
+    def _enc_responses(set_enc_response):
+        return {
+            "GetEnc": _reolink_ok(
+                "GetEnc",
+                {
+                    "Enc": {
+                        "mainStream": {
+                            "bitRate": 6144,
+                            "frameRate": 20,
+                            "gop": 1,
+                            "profile": "High",
+                        }
+                    }
+                },
+            ),
+            "SetEnc": set_enc_response,
+        }
+
+    @pytest.mark.asyncio
+    async def test_sends_gop_inside_the_cameras_1_to_2_range(self, tmp_path):
+        """gop is seconds (1 or 2); 40 makes the camera refuse the whole SetEnc."""
+        from video_grouper.cameras.reolink import OPTIMAL_MAIN_GOP
+
+        cam = _reolink_camera(tmp_path, self._enc_responses(_reolink_ok("SetEnc")))
+        results = await cam.apply_optimal_settings()
+
+        set_enc = [b for b in cam._client.posted if b[0]["cmd"] == "SetEnc"]
+        assert len(set_enc) == 1
+        main = set_enc[0][0]["param"]["Enc"]["mainStream"]
+        assert main["gop"] == OPTIMAL_MAIN_GOP == 2
+        assert 1 <= main["gop"] <= 2
+        # The bitrate rides in the same call, so it is only applied if gop is valid.
+        assert main["bitRate"] == 12288
+        enc = next(r for r in results if r["setting"] == "encoding")
+        assert enc["success"] is True
+        assert "GOP 1->2s" in enc["applied_value"]
+
+    @pytest.mark.asyncio
+    async def test_refused_set_enc_is_reported_with_the_cameras_reason(self, tmp_path):
+        refused = MockResponse(
+            json_data=[
+                {
+                    "cmd": "SetEnc",
+                    "code": 1,
+                    "error": {"detail": "set config failed", "rspCode": -13},
+                }
+            ]
+        )
+        cam = _reolink_camera(tmp_path, self._enc_responses(refused))
+        results = await cam.apply_optimal_settings()
+
+        enc = next(r for r in results if r["setting"] == "encoding")
+        assert enc["success"] is False
+        assert enc["applied_value"] == ""  # nothing was applied
+        assert "rspCode -13" in enc["error"]
+        assert "set config failed" in enc["error"]
+        assert "nothing changed" in enc["error"]
+        assert "bitrate 6144->12288kbps" in enc["error"]  # what was attempted
+
+    @pytest.mark.asyncio
+    async def test_refusal_carried_in_value_with_code_zero_is_not_success(
+        self, tmp_path
+    ):
+        refused = _reolink_ok("SetEnc", {"rspCode": -13})
+        cam = _reolink_camera(tmp_path, self._enc_responses(refused))
+        results = await cam.apply_optimal_settings()
+
+        enc = next(r for r in results if r["setting"] == "encoding")
+        assert enc["success"] is False
+        assert "rspCode -13" in enc["error"]
+
+
+@pytest.mark.parametrize(
+    ("data", "refused"),
+    [
+        ([{"cmd": "SetEnc", "code": 0, "value": {"rspCode": 200}}], False),
+        ([{"cmd": "SetEnc", "code": 0, "value": {}}], False),
+        ([{"cmd": "SetEnc", "code": 0}], False),
+        ([{"cmd": "SetEnc", "code": 0, "value": {"rspCode": -13}}], True),
+        (
+            [{"cmd": "SetEnc", "code": 1, "error": {"rspCode": -13, "detail": "x"}}],
+            True,
+        ),
+        ([{"cmd": "SetEnc", "code": 1}], True),
+        (None, True),
+        ([], True),
+    ],
+)
+def test_reolink_rejection_reads_every_refusal_shape(data, refused):
+    from video_grouper.cameras.reolink import reolink_rejection
+
+    assert bool(reolink_rejection(data)) is refused
 
 
 class TestReolinkPasswordChange:
@@ -519,7 +615,7 @@ class TestPartialFailure:
                             "mainStream": {
                                 "bitRate": 12288,
                                 "frameRate": 20,
-                                "gop": 40,
+                                "gop": 2,
                                 "profile": "High",
                             }
                         }

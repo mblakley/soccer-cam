@@ -99,6 +99,12 @@ if ((Test-Path $MODEL_PATH) -and ((Get-Item $MODEL_PATH).Length -gt 1MB)) {
     Write-Warning "  person model missing/pointer; phase detection will degrade (ok=false)."
 }
 
+# Compile the model loader's native module so PyInstaller bundles it; without
+# it the installed service runs the pure-Python fallback.
+Write-Host "Compiling the native model loader..."
+uv run python build_native_loader.py build_ext --inplace
+if ($LASTEXITCODE -ne 0) { throw "native loader build failed" }
+
 $MERGED_SPEC = Join-Path $SCRIPT_DIR "video_grouper\installer\SoccerCam.spec"
 Write-Host "Building service + tray executables (merged spec)..."
 uv run pyinstaller --noconfirm --distpath=$DIST_DIR --workpath=$BUILD_DIR $MERGED_SPEC

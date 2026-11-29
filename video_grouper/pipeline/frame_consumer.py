@@ -43,6 +43,10 @@ class FrameSourceInfo:
     height: int
     average_rate: Any  # av Fraction
     time_base: Any  # av Fraction
+    # The source's audio stream (av AudioStream), or None when it has none. A
+    # consumer that writes a video adds an output stream from it as a template
+    # and copies the packets it receives through ``consume_audio``.
+    audio: Any = None
 
 
 class FrameConsumer(ABC, Generic[ConfigT]):  # noqa: UP046 - explicit Generic[ConfigT] keeps the module-level TypeVar shared with subclasses
@@ -78,6 +82,13 @@ class FrameConsumer(ABC, Generic[ConfigT]):  # noqa: UP046 - explicit Generic[Co
         ``frame_pts`` is the source frame's presentation timestamp, which av
         leaves ``None`` on frames without one; consumers pass it straight back
         onto their output frame's ``pts`` (which also accepts ``None``).
+        """
+
+    def consume_audio(self, packet: Any) -> None:  # noqa: B027 - optional hook
+        """Receive one undecoded source audio packet (av Packet), in demux order.
+
+        The packet is shared by every consumer, so a consumer that muxes it
+        must mux a copy (muxing takes the packet's data). Default: ignore it.
         """
 
     @abstractmethod

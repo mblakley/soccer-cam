@@ -45,6 +45,39 @@ OUTDOOR_ISP = {
 }
 OUTDOOR_IMAGE = {"saturation": 150, "contrast": 140, "bright": 118, "sharpen": 145}
 
+# Main-stream keyframe interval. The API's ``gop`` is in seconds (a multiple of
+# the frame rate), and GetEnc gives its range as 1 to 2: gop=1 is a keyframe every
+# 20 frames at 20 fps, gop=2 every 40. A value outside the range makes the camera
+# refuse the WHOLE SetEnc (rspCode -13 "set config failed"), so the bitrate and
+# frame rate sent with it are lost too. 2 s halves the keyframes and frees their
+# bits for the frames between (reolink-firmware-patching/docs/FAR_FIELD_BITS.md).
+OPTIMAL_MAIN_GOP = 2
+
+
+def reolink_rejection(data: list[dict] | None) -> str:
+    """Why the camera did not accept a command, or ``""`` when it did.
+
+    Covers both ways a refusal can come back: a nonzero ``code`` with an
+    ``error`` object, and ``code`` 0 whose ``value.rspCode`` is not a success
+    (200). The text carries the camera's own ``rspCode`` and ``detail``.
+    """
+    if not data:
+        return "no response from the camera"
+    entry = data[0]
+    error = entry.get("error") or {}
+    value = entry.get("value")
+    rsp_code = error.get("rspCode")
+    if rsp_code is None and isinstance(value, dict):
+        rsp_code = value.get("rspCode")
+    if entry.get("code") == 0 and rsp_code in (None, 0, 200):
+        return ""
+    parts = [f"code {entry.get('code')}"]
+    if rsp_code is not None:
+        parts.append(f"rspCode {rsp_code}")
+    if error.get("detail"):
+        parts.append(f'"{error["detail"]}"')
+    return "camera refused: " + ", ".join(parts)
+
 
 class ReolinkCamera(Camera):
     """ReoLink camera implementation using the ReoLink HTTP JSON API."""
@@ -145,6 +178,13 @@ class ReolinkCamera(Camera):
             return None
 
         return data
+
+    def _refusal(self, cmd: str, data: list[dict] | None) -> str:
+        """:func:`reolink_rejection` for ``cmd``'s response, logged when refused."""
+        why = reolink_rejection(data)
+        if why:
+            logger.warning("Reolink %s at %s: %s", cmd, self.device_ip, why)
+        return why
 
     @staticmethod
     def _datetime_to_reolink(dt: datetime) -> dict[str, int]:
@@ -1057,14 +1097,14 @@ class ReolinkCamera(Camera):
                 },
                 log_name="apply_settings_rec",
             )
-            ok = data is not None and data[0].get("code") == 0
+            why = self._refusal("SetRecV20", data)
             results.append(
                 ConfigResult(
                     setting="recording",
-                    success=ok,
+                    success=not why,
                     current_value="",
                     applied_value="Always on (24/7)",
-                    error="" if ok else "SetRecV20 failed",
+                    error=f"SetRecV20 {why}" if why else "",
                 )
             )
 
@@ -1082,10 +1122,12 @@ class ReolinkCamera(Camera):
                 },
                 log_name="apply_settings_ntp",
             )
-            ntp_ok = data is not None and data[0].get("code") == 0
+            errors = []
+            why = self._refusal("SetNtp", data)
+            if why:
+                errors.append(f"SetNtp {why}")
 
             # Set timezone via SetTime (auto-detect from system clock)
-            tz_ok = True
             tz_note = ""
             tz_offset = self._get_reolink_tz_offset()
             if tz_offset is not None:
@@ -1095,22 +1137,26 @@ class ReolinkCamera(Camera):
                     {"Time": {"timeZone": tz_offset}},
                     log_name="apply_settings_tz",
                 )
-                tz_ok = data is not None and data[0].get("code") == 0
+                why = self._refusal("SetTime", data)
+                if why:
+                    errors.append(f"SetTime {why}")
                 tz_note = f", tz offset={tz_offset}s"
 
-            ok = ntp_ok and tz_ok
             results.append(
                 ConfigResult(
                     setting="ntp",
-                    success=ok,
+                    success=not errors,
                     current_value="",
                     applied_value=f"Enabled, pool.ntp.org{tz_note}",
-                    error="" if ok else "SetNtp/SetTime failed",
+                    error="; ".join(errors),
                 )
             )
 
             # 3. Encoding: read-modify-write for optimal soccer recording
-            # Target: 20fps, 8192kbps, GOP=40 (2x FPS), High profile
+            # Target: 20fps, at least 12288kbps, gop=OPTIMAL_MAIN_GOP s, High
+            # profile. All of it goes in ONE SetEnc, and the camera refuses the
+            # whole call if any field is out of range, so a refusal is reported
+            # with the camera's own reason rather than read as applied.
             data = await self._api_call(
                 client,
                 "GetEnc",
@@ -1133,9 +1179,9 @@ class ReolinkCamera(Camera):
                 if current_bitrate < 12288:
                     main["bitRate"] = 12288
                     changes.append(f"bitrate {current_bitrate}->12288kbps")
-                if current_gop != 40:
-                    main["gop"] = 40
-                    changes.append(f"GOP {current_gop}->40")
+                if current_gop != OPTIMAL_MAIN_GOP:
+                    main["gop"] = OPTIMAL_MAIN_GOP
+                    changes.append(f"GOP {current_gop}->{OPTIMAL_MAIN_GOP}s")
                 if current_profile != "High":
                     main["profile"] = "High"
                     changes.append(f"profile {current_profile}->High")
@@ -1147,14 +1193,21 @@ class ReolinkCamera(Camera):
                         {"Enc": enc},
                         log_name="apply_settings_set_enc",
                     )
-                    ok = data is not None and data[0].get("code") == 0
+                    why = self._refusal("SetEnc", data)
                     results.append(
                         ConfigResult(
                             setting="encoding",
-                            success=ok,
+                            success=not why,
                             current_value="",
-                            applied_value=", ".join(changes),
-                            error="" if ok else "SetEnc failed",
+                            # On a refusal nothing changed: report what was
+                            # attempted, never as applied.
+                            applied_value="" if why else ", ".join(changes),
+                            error=(
+                                f"SetEnc {why}; nothing changed (attempted: "
+                                f"{', '.join(changes)})"
+                                if why
+                                else ""
+                            ),
                         )
                     )
                 else:
@@ -1212,14 +1265,14 @@ class ReolinkCamera(Camera):
                 time_param,
                 log_name="apply_settings_dst",
             )
-            ok = data is not None and data[0].get("code") == 0
+            why = self._refusal("SetTime", data)
             results.append(
                 ConfigResult(
                     setting="dst",
-                    success=ok,
+                    success=not why,
                     current_value="",
                     applied_value="US DST (Mar 2nd Sun -> Nov 1st Sun)",
-                    error="" if ok else "SetTime DST failed",
+                    error=f"SetTime DST {why}" if why else "",
                 )
             )
 
@@ -1249,14 +1302,14 @@ class ReolinkCamera(Camera):
                         {"LocalLink": link},
                         log_name="apply_settings_set_net",
                     )
-                    ok = data is not None and data[0].get("code") == 0
+                    why = self._refusal("SetLocalLink", data)
                     results.append(
                         ConfigResult(
                             setting="network",
-                            success=ok,
+                            success=not why,
                             current_value="DHCP",
                             applied_value=f"Static IP {ip_parts}",
-                            error="" if ok else "SetLocalLink failed",
+                            error=f"SetLocalLink {why}" if why else "",
                         )
                     )
                 else:
@@ -1282,7 +1335,7 @@ class ReolinkCamera(Camera):
 
             # 6. Image quality: WDR + outdoor color profile (read-modify-write).
             # Tuned + measured (see OUTDOOR_ISP/OUTDOOR_IMAGE and DECISIONS.md).
-            isp_ok = img_ok = False
+            image_errors = []
             data = await self._api_call(
                 client,
                 "GetIsp",
@@ -1296,7 +1349,11 @@ class ReolinkCamera(Camera):
                 data = await self._api_call(
                     client, "SetIsp", {"Isp": isp}, log_name="apply_settings_set_isp"
                 )
-                isp_ok = data is not None and data[0].get("code") == 0
+                why = self._refusal("SetIsp", data)
+                if why:
+                    image_errors.append(f"SetIsp {why}")
+            else:
+                image_errors.append("Failed to read current ISP settings")
             data = await self._api_call(
                 client,
                 "GetImage",
@@ -1313,19 +1370,22 @@ class ReolinkCamera(Camera):
                     {"Image": image},
                     log_name="apply_settings_set_image",
                 )
-                img_ok = data is not None and data[0].get("code") == 0
-            ok = isp_ok and img_ok
+                why = self._refusal("SetImage", data)
+                if why:
+                    image_errors.append(f"SetImage {why}")
+            else:
+                image_errors.append("Failed to read current image settings")
             results.append(
                 ConfigResult(
                     setting="image",
-                    success=ok,
+                    success=not image_errors,
                     current_value="",
                     applied_value=(
                         f"WDR on, color profile (sat{OUTDOOR_IMAGE['saturation']}/"
                         f"con{OUTDOOR_IMAGE['contrast']}/bri{OUTDOOR_IMAGE['bright']}/"
                         f"sharpen{OUTDOOR_IMAGE['sharpen']})"
                     ),
-                    error="" if ok else "SetIsp/SetImage failed",
+                    error="; ".join(image_errors),
                 )
             )
         finally:

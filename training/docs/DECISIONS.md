@@ -2714,3 +2714,46 @@ and the clip created anyway; the tag stayed pending upstream and would be cut ag
 
 **Files:** `video_grouper/task_processors/clip_discovery_processor.py`,
 `video_grouper/task_processors/recording_locator.py`, `tests/test_clip_discovery_processor.py`.
+
+## Open question: seam correction is too slow at 8K for a whole game (2026-11-29)
+
+**Not decided; for the owner.** `stitch_correct` decodes every frame, shifts the right half, and
+re-encodes the whole panorama with the source's codec, which is libx265 for the Reolink's 7680×2160
+HEVC (`video_grouper/pipeline/steps/stitch_correct.py`). Measured on a real 78 s recording from the
+camera (7680×2160 HEVC, 20 fps, 20 Mbps, AAC 16 kHz):
+
+- Per 10 frames, decode took 2.6 s and RGB conversion plus the seam shift 2.0 s (about 0.46 s per
+  frame together). That is slow, but not the bottleneck.
+- The libx265 encode ran at **0.09–0.26 fps** as reported by x265 itself, with its 16-thread pool
+  (4 frame threads, WPP): 35–111 s of wall clock per 10 frames across three runs. The PC was loaded
+  with other heavy jobs during every measurement, so an idle machine will be faster, though not by
+  the factor that matters.
+- At that rate 78 s of footage (1576 frames) takes about 2–5 hours, and a 90-minute game (~108,000
+  frames) takes days. The step is first in the `homegrown` preset, so it blocks everything after it.
+  Since 2026-11-29 it also runs by default whenever the install has a saved stitch profile.
+
+Options, not yet weighed:
+
+- [ ] A hardware encoder (NVENC / Quick Sync / AMF HEVC) where one is present.
+- [ ] A faster libx265 preset (`ultrafast` / `superfast`) with a quality check, since
+      `_output_stream_spec` keeps the source bitrate.
+- [ ] Correct only what later steps need: apply the shift per frame inside detection and render
+      (`stitch_remap.apply_shift_to_frame_rgb`) instead of writing a corrected copy, so the only
+      encode is the render's own 1080p output.
+
+## Findings to resolve (2026-11-29)
+
+Recorded while fixing the related defects; nothing changed for these yet.
+
+- [ ] `ReolinkCamera.apply_optimal_settings` has **no production caller**. Only tests reach it;
+      `grep -rn apply_optimal_settings video_grouper/` finds only the three definitions. Its `gop`
+      value and refusal reporting were fixed in #187, so it is ready to wire into onboarding if
+      wanted.
+- [ ] On the camera, once it is back on the network: run `apply_optimal_settings()`, confirm
+      `GetEnc` reads back `gop` 2 and the requested bitrate, and record the raw `SetEnc` reply to a
+      refused value. The shape of that refusal (`code: 1` + `error.rspCode`, or `code: 0` +
+      `value.rspCode`) is unverified; `reolink_rejection` handles both.
+- [ ] `ProcessingConfig.seam_realign_enabled` and `seam_realign_profile_path`
+      (`video_grouper/utils/config.py`) are **read nowhere** in `video_grouper/`. Seam correction
+      is configured by `stitch_correct.stitch_profile_path` or the saved profile (#188). Remove
+      the fields through a config migration, or give them a meaning.

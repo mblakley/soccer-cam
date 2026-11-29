@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from av.video.frame import VideoFrame
 
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -91,14 +94,22 @@ class FrameFanoutStep(PipelineStep[FanoutStepConfig]):
 
         with av.open(in_path) as in_container:
             iv = in_container.streams.video[0]
-            source = FrameSourceInfo(iv.width, iv.height, iv.average_rate, iv.time_base)
+            ia = next(iter(in_container.streams.audio), None)
+            source = FrameSourceInfo(
+                iv.width, iv.height, iv.average_rate, iv.time_base, audio=ia
+            )
             for c in self._consumers:
                 c.open(source, ctx, manifest)
             frame_idx = 0
-            for packet in in_container.demux(iv):
-                if packet.dts is None:
+            for packet in in_container.demux((iv, ia) if ia else (iv,)):
+                if packet.stream is not iv:
+                    if packet.dts is not None:
+                        for c in self._consumers:
+                            c.consume_audio(packet)
                     continue
-                for frame in packet.decode():
+                # Decoding the end-of-stream packet (dts None) flushes the
+                # decoder's buffered frames, so it is not skipped.
+                for frame in cast("list[VideoFrame]", packet.decode()):
                     rgb = frame.to_ndarray(format="rgb24")
                     for c in self._consumers:
                         c.consume(rgb, frame.pts, frame_idx)
