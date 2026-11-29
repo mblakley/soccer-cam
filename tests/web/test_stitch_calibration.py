@@ -892,6 +892,54 @@ def test_without_the_toolkit_the_page_still_loads_and_says_why(client):
     assert client.post("/stitch/snap").status_code == 503
 
 
+def test_the_toolkit_resolves_in_a_frozen_bundle_layout(tmp_path, monkeypatch):
+    """An installed build has no ``reolink-firmware-patching`` beside the package;
+    the files sit at ``<bundle root>/vpe`` and ``<bundle root>/runtime``
+    (SoccerCam.spec), and the whole toolkit must import from there."""
+    firmware = VPE_DIR.parent
+    bundle = tmp_path / "_internal"
+    (bundle / "vpe").mkdir(parents=True)
+    (bundle / "runtime").mkdir()
+    for name in (
+        "lut2d",
+        "seam_echo",
+        "seam_layers",
+        "seam_metric",
+        "seam_vertical",
+        "stitch_apply",
+    ):
+        (bundle / "vpe" / f"{name}.py").write_bytes(
+            (firmware / "vpe" / f"{name}.py").read_bytes()
+        )
+    (bundle / "runtime" / "camsh.py").write_bytes(
+        (firmware / "runtime" / "camsh.py").read_bytes()
+    )
+    # No source-checkout candidate: the module "lives" where a frozen one does.
+    monkeypatch.setattr(
+        sc, "__file__", str(bundle / "video_grouper" / "web" / "stitch_calibration.py")
+    )
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sc, "_toolkit_cache", {})
+    for name in (
+        "lut2d",
+        "seam_echo",
+        "seam_layers",
+        "seam_metric",
+        "seam_vertical",
+        "stitch_apply",
+        "camsh",
+    ):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+
+    assert sc._vpe_dir() == (bundle / "vpe").resolve()
+    toolkit = sc.load_toolkit()
+    assert toolkit["errors"] == []
+    for key in ("metric", "vertical", "echo", "camera", "layers"):
+        assert Path(toolkit[key].__file__).is_relative_to(bundle), key
+    assert Path(sys.modules["camsh"].__file__).is_relative_to(bundle)
+
+
 def test_a_non_reolink_camera_is_refused_with_a_reason(tmp_path, calls):
     config_path = tmp_path / "config.ini"
     config_path.write_text(

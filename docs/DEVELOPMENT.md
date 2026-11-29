@@ -151,3 +151,21 @@ changing the test.
 uv run python run.py                    # orchestrator + web UI on :8765
 uv run python -m video_grouper.tray     # Windows tray icon
 ```
+
+## The seam-calibration toolkit ships with the app
+
+The `/stitch` page imports a few modules from `reolink-firmware-patching/vpe/`
+and one helper from `reolink-firmware-patching/runtime/`. They are not part of
+the `video_grouper` package, so each build carries them explicitly:
+
+- the Windows installer, through `STITCH_TOOLKIT_DATAS` in
+  `video_grouper/installer/SoccerCam.spec` (laid out at `<bundle>/vpe` and
+  `<bundle>/runtime`);
+- the Docker image, through the `COPY reolink-firmware-patching/...` lines in
+  `video_grouper/Dockerfile` (laid out at `/app/reolink-firmware-patching/`).
+
+If the page starts importing another toolkit file, add it in both places;
+`tests/test_pyinstaller_spec_split.py` fails when the two lists drift or a
+bundled file imports one that is not bundled. The Windows build job also
+requests `/stitch` from the built service, and the Docker job imports the
+toolkit inside the image.
