@@ -341,11 +341,11 @@ async def test_a_schedule_the_camera_does_not_keep_is_reported_from_its_read_bac
 @pytest.mark.asyncio
 async def test_custom_firmware_that_switches_recording_is_left_alone(tmp_path):
     fake = FakeReolink()
-    fake.rec["enable"] = 0  # off at home, on purpose
+    fake.rec["enable"] = 0  # not recording at home, on purpose
     cam, client = _camera(fake, tmp_path)
     r = await configure_recording(cam, client, CUSTOM_NETSTATE, apply=True)
     assert r.status == "skipped" and r.ok
-    assert "off at home is expected" in r.summary
+    assert "Not recording while it is here is expected" in r.summary
     assert not any(c.startswith("SetRec") or c == "GetRecV20" for c, _ in fake.sent)
 
 

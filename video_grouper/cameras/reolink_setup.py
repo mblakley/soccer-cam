@@ -16,7 +16,8 @@ afterwards, so the owner sees whether a setting took. ``apply=False`` runs the
 same reads and decisions without writing, for the confirmation screen.
 
 Firmware matters for two groups (see :class:`~.reolink.ReolinkFirmware`):
-custom firmware whose daemon switches recording on at the field and off at home
+custom firmware records by itself whenever it is not on the home network and
+not at home
 owns the recording schedule, so the recording group leaves it alone; and on
 custom firmware the encoder is never changed while the camera is recording
 (a change rebuilds the encode path and restarts the stream).
@@ -266,8 +267,9 @@ async def configure_recording(
         return GroupResult(
             "recording",
             "skipped",
-            "Recording is switched by the camera's custom firmware: on at the field, "
-            "off at home. Setup leaves it alone, and off at home is expected.",
+            "The camera's custom firmware records whenever it is not on the home "
+            "network and does not record at home, so setup leaves recording alone. "
+            "Not recording while it is here is expected.",
         )
     ch = camera.channel
     rec = (await _read(camera, client, "GetRecV20", {"channel": ch}))["value"]["Rec"]
@@ -674,7 +676,7 @@ async def set_recording(camera: ReolinkCamera, enabled: bool) -> tuple[bool, str
         if firmware.manages_recording:
             return False, (
                 "This camera's custom firmware switches recording itself "
-                "(on at the field, off at home), so it is not changed here."
+                "(whenever it is not on the home network), so it is not changed here."
             )
         ok = await (camera.start_recording() if enabled else camera.stop_recording())
         verb = "resume" if enabled else "pause"
