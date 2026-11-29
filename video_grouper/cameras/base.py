@@ -89,6 +89,25 @@ class Camera(ABC):
         """Check if the camera is available."""
         pass
 
+    # ── Contact, as the camera poller observes it ─────────────────────
+    #
+    # Set by CameraPoller from its own availability check, so reporting
+    # contact costs the camera no extra API session. Only the fact is kept,
+    # no timestamp: the receiver times reports by its own clock, since this
+    # computer's clock can be wrong.
+
+    #: Whether the latest poll reached the camera. None until this install has
+    #: polled it since start-up, and while this install doesn't poll it.
+    reachable: bool | None = None
+
+    def record_poll(self, reachable: bool) -> None:
+        """What the poller's availability check found just now."""
+        self.reachable = reachable
+
+    def forget_poll(self) -> None:
+        """This install stopped polling the camera: claim nothing about it."""
+        self.reachable = None
+
     @abstractmethod
     async def get_file_list(
         self, start_time: datetime = None, end_time: datetime = None
