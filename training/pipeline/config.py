@@ -111,8 +111,10 @@ class QAConfig:
 
 @dataclass(frozen=True)
 class NtfyConfig:
-    topic: str = "***REMOVED***"
-    enabled: bool = True
+    topic: str = field(
+        default_factory=lambda: os.environ.get("SOCCER_CAM_NTFY_TOPIC", "")
+    )
+    enabled: bool = False
 
 
 @dataclass(frozen=True)

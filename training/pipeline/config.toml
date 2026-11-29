@@ -78,5 +78,6 @@ gap_budget = 20               # max filmstrips for trajectory gap checking (Phas
 min_trajectory_length = 5     # min frames to consider a trajectory for gap analysis
 
 [ntfy]
-topic = "***REMOVED***"
-enabled = true
+# Set SOCCER_CAM_NTFY_TOPIC env var or override locally
+topic = ""
+enabled = false

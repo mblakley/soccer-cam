@@ -156,8 +156,16 @@ def trimmed_raw_for(recording_dir: str) -> str | None:
     return raw if os.path.isfile(raw) else None
 
 
-# Group statuses at which the broadcast render has finished.
-_RENDER_DONE_STATUSES = ("pipeline_complete", "ball_tracking_complete", "complete")
+# Group statuses at which the broadcast render has finished. ``archived`` is
+# only ever reached from ``complete``; with ``[ARCHIVE] after_upload = copy``
+# the local files stay, so an archived game keeps its broadcast as the source
+# rather than falling back to the full-field file.
+_RENDER_DONE_STATUSES = (
+    "pipeline_complete",
+    "ball_tracking_complete",
+    "complete",
+    "archived",
+)
 
 
 def _render_finished(group_dir: str) -> bool:

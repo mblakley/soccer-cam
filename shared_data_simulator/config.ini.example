@@ -1,0 +1,85 @@
+# Config template for simulator E2E test -- points at Docker reolink-simulator.
+# Copy this file to shared_data_simulator/config.ini and fill in real test
+# credentials before running run_simulator_test.ps1 (config.ini is gitignored).
+
+[CAMERA.reolink]
+type = reolink
+device_ip = 127.0.0.1:8180
+username = admin
+password = sim_password
+baichuan_port = 9000
+
+[STORAGE]
+path = ./shared_data_simulator
+
+[RECORDING]
+min_duration = 60
+max_duration = 3600
+
+[PROCESSING]
+max_concurrent_downloads = 1
+max_concurrent_conversions = 1
+retry_attempts = 3
+retry_delay = 60
+
+[LOGGING]
+level = INFO
+log_file = logs\video_grouper.log
+max_log_size = 10485760
+backup_count = 5
+
+[APP]
+check_interval_seconds = 30
+timezone = America/New_York
+max_lookback_hours = 5800
+max_files_per_poll = 50
+recording_end_date = 2025-07-23
+
+[YOUTUBE]
+enabled = true
+credentials_file = youtube/client_secret.json
+token_file = youtube/token.json
+privacy_status = private
+
+[YOUTUBE.PLAYLIST_MAP]
+Example Team = Example Playlist
+
+[TEAMSNAP]
+enabled = false
+client_id = <YOUR_TEAMSNAP_CLIENT_ID>
+client_secret = <YOUR_TEAMSNAP_CLIENT_SECRET>
+access_token = <YOUR_TEAMSNAP_ACCESS_TOKEN>
+refresh_token =
+
+[TEAMSNAP.TEAM.1]
+enabled = false
+team_id = 0000000
+team_name = Example Team
+
+[NTFY]
+enabled = false
+server_url = https://ntfy.sh
+topic = soccer_cam_simulator_example
+response_service = true
+auto_respond = true
+
+[PLAYMETRICS]
+enabled = false
+username = <YOUR_PLAYMETRICS_EMAIL>
+password = <YOUR_PLAYMETRICS_PASSWORD>
+
+[PLAYMETRICS.TEAM.1]
+enabled = false
+team_id = 000000
+team_name = Example Team
+
+[CLOUD_SYNC]
+enabled = false
+provider = google
+
+[BALL_TRACKING]
+enabled = true
+provider = autocam_gui
+
+[BALL_TRACKING.AUTOCAM_GUI]
+executable = C:\Program Files\Autocam\GUI.exe

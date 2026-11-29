@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Start a real E2E test: Docker camera simulator + installed Windows service + tray.
 
@@ -40,13 +40,12 @@ try {
     & uv sync --extra dev --extra tray --extra service
     if ($LASTEXITCODE -ne 0) { throw "uv sync failed" }
 
-    & uv run pyinstaller --noconfirm SoccerCamService.spec
-    if ($LASTEXITCODE -ne 0) { throw "PyInstaller (service) failed" }
+    # The same spec CI and build-installer.ps1 build: one dist\SoccerCam\ with
+    # both executables and a shared _internal\.
+    & uv run pyinstaller --noconfirm --distpath=video_grouper/dist --workpath=video_grouper/build video_grouper/installer/SoccerCam.spec
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
-    & uv run pyinstaller --noconfirm SoccerCamTray.spec
-    if ($LASTEXITCODE -ne 0) { throw "PyInstaller (tray) failed" }
-
-    Write-Host "  Built dist\SoccerCamService.exe and dist\SoccerCamTray.exe" -ForegroundColor Green
+    Write-Host "  Built video_grouper\dist\SoccerCam\" -ForegroundColor Green
 } finally {
     Pop-Location
 }
@@ -112,6 +111,17 @@ try {
 # ---------------------------------------------------------------
 Write-Host "[4/7] Setting up shared_data_simulator/..." -ForegroundColor Yellow
 
+$SimConfigExamplePath = Join-Path $SharedDataSim "config.ini.example"
+if (-not (Test-Path $SimConfigPath)) {
+    if (-not (Test-Path $SimConfigExamplePath)) {
+        throw "Missing $SimConfigExamplePath"
+    }
+    # The template works as-is against the Docker simulator: its camera password matches
+    # the docker-compose default and every external integration is disabled.
+    Copy-Item $SimConfigExamplePath $SimConfigPath
+    Write-Host "Created shared_data_simulator\config.ini from config.ini.example" -ForegroundColor Yellow
+}
+
 # Create subdirectories
 New-Item -ItemType Directory -Path (Join-Path $SharedDataSim "youtube") -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $SharedDataSim "logs") -Force | Out-Null
@@ -153,8 +163,9 @@ $lockFile = Join-Path $SharedDataSim "tray_agent.lock"
 if (Test-Path $lockFile) { Remove-Item $lockFile -Force }
 
 # Deploy
-Copy-Item (Join-Path $ProjectRoot "dist\SoccerCamService.exe") $InstallDir -Force
-Copy-Item (Join-Path $ProjectRoot "dist\SoccerCamTray.exe") $InstallDir -Force
+# Both executables share one _internal\, so the whole bundle is copied.
+& robocopy (Join-Path $ProjectRoot "video_grouper\dist\SoccerCam") $InstallDir /E /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
 Write-Host "  Executables deployed" -ForegroundColor Green
 
 # ---------------------------------------------------------------

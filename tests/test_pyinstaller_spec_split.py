@@ -1,58 +1,229 @@
-"""Guard the tray/service PyInstaller exclude split.
+"""Guard the PyInstaller spec that actually ships.
 
-The tray bundle drives only the autocam (GUI) step and must stay light, so it
-EXCLUDES the inference stack (onnxruntime / cv2 / av). The service bundle runs
-detect/render in Session 0 and must RETAIN them. These string checks fail loud
-if either spec's excludes regress (the alternative — building both bundles — is
-far too slow for unit tests).
+The release workflow (``.github/workflows/build-windows-service.yml``) and
+``build-installer.ps1`` both build ``video_grouper/installer/SoccerCam.spec``;
+the installer packages its ``dist/SoccerCam/`` output. These tests run that spec
+file against a recording stand-in for PyInstaller (a real build takes minutes)
+and assert on what it would bundle, so they fail on the file the installer
+ships rather than on a copy of it.
+
+Each guard exists because the thing it checks once shipped broken:
+
+* the service must carry ``video_grouper/web/static`` or the dashboard never
+  starts ("Directory ... web/static does not exist");
+* modules the runtime finds by scanning a package (``pkgutil``) are never
+  imported statically, so PyInstaller's import graph cannot see them and the spec
+  has to collect them by name, or the frozen service exits at startup.
 """
 
 from __future__ import annotations
 
+import builtins
+import io
 import re
+import sys
+import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
+_PACKAGE = _ROOT / "video_grouper"
+SPEC = _PACKAGE / "installer" / "SoccerCam.spec"
+
 _INFERENCE_STACK = ("onnxruntime", "cv2", "av")
+_HEAVY_ML_LIBS = ("torch", "torchvision", "ultralytics", "scipy")
+
+# Every place the runtime discovers modules by scanning a package. Adding one
+# means the spec must collect what it finds: extend ``test_*_collected`` below
+# and ``SoccerCam.spec``, then add the file here.
+_DISCOVERY_SITES = {
+    "video_grouper/integrations/registry.py",
+    "video_grouper/schedule/base.py",
+}
 
 
-def _excludes(spec_path: Path) -> str:
-    """Return the full contents of the `excludes=[...]` list.
+def _module_names(package_dir: Path) -> set[str]:
+    """Dotted names of ``package_dir`` and every module beneath it, from disk."""
+    base = package_dir.relative_to(_ROOT).parts
+    names = set()
+    for path in package_dir.rglob("*.py"):
+        parts = (*base, *path.relative_to(package_dir).parts)
+        parts = parts[:-1] if path.name == "__init__.py" else parts
+        names.add(".".join(p.removesuffix(".py") for p in parts))
+    return names
 
-    Captures across newlines so a multi-line list (PyInstaller may reformat it)
-    can't make these checks silently false-pass / false-fail.
+
+@pytest.fixture(scope="module")
+def build():
+    """Run SoccerCam.spec against a recording PyInstaller; return what it asked for."""
+    analyses: list[SimpleNamespace] = []
+    calls: dict[str, list] = {"EXE": [], "COLLECT": []}
+
+    def analysis(scripts, **kwargs):
+        record = SimpleNamespace(
+            scripts=scripts, binaries=[], datas=kwargs.get("datas", []), kwargs=kwargs
+        )
+        record.pure = []
+        analyses.append(record)
+        return record
+
+    def recorder(kind):
+        def record(*args, **kwargs):
+            calls[kind].append((args, kwargs))
+            return SimpleNamespace(args=args, kwargs=kwargs)
+
+        return record
+
+    def collect_submodules(package):
+        return sorted(_module_names(_ROOT.joinpath(*package.split("."))))
+
+    real_open = builtins.open
+
+    def open_without_writing(file, mode="r", *args, **kwargs):
+        # The spec writes two version-resource files into video_grouper/build.
+        if any(flag in mode for flag in "wax"):
+            return io.StringIO()
+        return real_open(file, mode, *args, **kwargs)
+
+    hooks = types.ModuleType("PyInstaller.utils.hooks")
+    hooks.collect_submodules = collect_submodules
+    saved = {
+        name: sys.modules.get(name)
+        for name in ("PyInstaller", "PyInstaller.utils", "PyInstaller.utils.hooks")
+    }
+    sys.modules["PyInstaller"] = types.ModuleType("PyInstaller")
+    sys.modules["PyInstaller.utils"] = types.ModuleType("PyInstaller.utils")
+    sys.modules["PyInstaller.utils.hooks"] = hooks
+    try:
+        scope = {
+            "__builtins__": {**vars(builtins), "open": open_without_writing},
+            "__file__": str(SPEC),
+            "SPEC": str(SPEC),
+            "Analysis": analysis,
+            "PYZ": recorder("PYZ"),
+            "EXE": recorder("EXE"),
+            "COLLECT": recorder("COLLECT"),
+            "MERGE": lambda *a, **k: None,
+        }
+        calls["PYZ"] = []
+        exec(compile(SPEC.read_text(encoding="utf-8"), str(SPEC), "exec"), scope)
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+    assert len(analyses) == 2, "SoccerCam.spec should analyse the service and the tray"
+    service, tray = analyses
+    return SimpleNamespace(service=service, tray=tray, calls=calls)
+
+
+def test_the_build_paths_all_use_the_shipping_spec():
+    """CI and the local installer build must name the spec these tests read."""
+    workflow = (_ROOT / ".github/workflows/build-windows-service.yml").read_text(
+        encoding="utf-8"
+    )
+    script = (_ROOT / "build-installer.ps1").read_text(encoding="utf-8")
+    assert "video_grouper/installer/SoccerCam.spec" in workflow
+    assert "video_grouper\\installer\\SoccerCam.spec" in script
+
+
+def test_no_other_spec_files_exist():
+    """A spec nothing builds drifts: the root-level per-target specs did, and
+    the guards that read them kept passing while the shipping spec broke."""
+    stray = sorted(
+        str(p.relative_to(_ROOT))
+        for p in [*_ROOT.glob("*.spec"), *(_PACKAGE / "installer").glob("*.spec")]
+        if p != SPEC
+    )
+    assert not stray, f"specs that nothing builds: {stray}"
+
+
+def test_entry_points_and_bundle_name_match_the_installer(build):
+    (service_main,) = build.service.scripts
+    (tray_main,) = build.tray.scripts
+    assert Path(service_main) == _PACKAGE / "service" / "main.py"
+    assert Path(tray_main) == _PACKAGE / "tray" / "main.py"
+    exe_names = {kwargs["name"] for _, kwargs in build.calls["EXE"]}
+    assert exe_names == {"SoccerCamService", "SoccerCamTray"}
+    (collect,) = build.calls["COLLECT"]
+    assert collect[1]["name"] == "SoccerCam"
+    nsi = (_PACKAGE / "installer" / "installer.nsi").read_text(encoding="utf-8")
+    assert r'File /r "..\dist\SoccerCam\*"' in nsi
+
+
+def test_service_bundle_ships_web_static_dir(build):
+    """The service serves the web UI, which mounts ``video_grouper/web/static``.
+
+    PyInstaller bundles only Python modules unless told otherwise, so a build
+    without this ``datas`` entry installs a service whose dashboard never
+    starts. Unit tests run from source, where the directory always exists.
     """
-    text = spec_path.read_text(encoding="utf-8")
-    m = re.search(r"excludes\s*=\s*\[(.*?)\]", text, re.DOTALL)
-    if not m:
-        raise AssertionError(f"no excludes=[...] found in {spec_path}")
-    return m.group(1)
+    from video_grouper.web import chrome
+
+    assert (
+        chrome.STATIC_DIR.is_dir() and (chrome.STATIC_DIR / "soccer-cam.css").is_file()
+    )
+    datas = {(Path(src), Path(dest)) for src, dest in build.service.datas}
+    assert (chrome.STATIC_DIR, Path("video_grouper/web/static")) in datas, datas
 
 
-@pytest.mark.parametrize("module", _INFERENCE_STACK)
-def test_tray_spec_excludes_inference_stack(module):
-    excludes = _excludes(_ROOT / "SoccerCamTray.spec")
-    assert f"'{module}'" in excludes, (
-        f"SoccerCamTray.spec must exclude {module!r} (tray drives only the "
-        f"autocam GUI step); excludes: {excludes}"
+def test_discovery_sites_are_known():
+    """If new code scans a package for modules, the spec has to collect them."""
+    found = {
+        path.relative_to(_ROOT).as_posix()
+        for path in _PACKAGE.rglob("*.py")
+        if "dist" not in path.relative_to(_PACKAGE).parts[:1]
+        and "build" not in path.relative_to(_PACKAGE).parts[:1]
+        and re.search(
+            r"pkgutil\.(iter_modules|walk_packages)", path.read_text(encoding="utf-8")
+        )
+    }
+    assert found == _DISCOVERY_SITES, (
+        "a module is now discovered by scanning a package at runtime (or one "
+        "stopped); make sure SoccerCam.spec collects what it finds and update "
+        f"_DISCOVERY_SITES. found={sorted(found)}"
     )
 
 
+def test_integration_port_sources_collected(build):
+    """Ports pick their implementation by scanning ``<port>/sources`` at runtime
+    (``integrations/registry.py``); nothing imports those modules statically."""
+    wanted = {
+        name
+        for sources in (_PACKAGE / "integrations").glob("*/sources")
+        for name in _module_names(sources)
+    }
+    assert any(name.endswith(".sources.ttt") for name in wanted)
+    missing = wanted - set(build.service.kwargs["hiddenimports"])
+    assert not missing, f"service bundle would not contain {sorted(missing)}"
+
+
+def test_schedule_sources_collected(build):
+    """Schedule sources are found by scanning ``schedule/sources``
+    (``schedule/base.py``); only the TTT one is also imported statically."""
+    wanted = _module_names(_PACKAGE / "schedule" / "sources")
+    assert "video_grouper.schedule.sources.calendar" in wanted
+    missing = wanted - set(build.service.kwargs["hiddenimports"])
+    assert not missing, f"service bundle would not contain {sorted(missing)}"
+
+
 @pytest.mark.parametrize("module", _INFERENCE_STACK)
-def test_service_spec_retains_inference_stack(module):
-    excludes = _excludes(_ROOT / "SoccerCamService.spec")
-    assert f"'{module}'" not in excludes, (
-        f"SoccerCamService.spec must NOT exclude {module!r} (service runs "
-        f"detect/render in Session 0); excludes: {excludes}"
-    )
+def test_tray_spec_excludes_inference_stack(build, module):
+    """The tray drives only the autocam GUI step and must stay light."""
+    assert module in build.tray.kwargs["excludes"]
 
 
-def test_both_specs_still_exclude_heavy_ml_libs():
-    """Both bundles keep the existing torch/scipy excludes — the split adds to
-    the tray's excludes, it doesn't remove anything from either."""
-    for spec in ("SoccerCamTray.spec", "SoccerCamService.spec"):
-        excludes = _excludes(_ROOT / spec)
-        for module in ("torch", "torchvision", "ultralytics", "scipy"):
-            assert f"'{module}'" in excludes, f"{spec} dropped {module!r}: {excludes}"
+@pytest.mark.parametrize("module", _INFERENCE_STACK)
+def test_service_spec_retains_inference_stack(build, module):
+    """The service runs detect/render in Session 0."""
+    assert module not in build.service.kwargs["excludes"]
+
+
+@pytest.mark.parametrize("module", _HEAVY_ML_LIBS)
+def test_both_bundles_exclude_heavy_ml_libs(build, module):
+    assert module in build.service.kwargs["excludes"]
+    assert module in build.tray.kwargs["excludes"]
