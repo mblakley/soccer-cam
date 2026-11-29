@@ -187,8 +187,8 @@ def setup_db_state() -> dict:
 
 
 def authenticate_browser(page) -> None:
-    """Use the dev-login button on /tools to seed the auth state."""
-    page.goto(f"{FRONTEND_BASE}/tools?signin=1", wait_until="domcontentloaded")
+    """Use the dev-login button on the sign-in page to seed the auth state."""
+    page.goto(f"{FRONTEND_BASE}/sign-in", wait_until="domcontentloaded")
     page.wait_for_timeout(800)
     # Find the dev login button — it shows when VITE_DEV_MODE=true is built.
     btn = page.locator('button:has-text("Dev"), button:has-text("dev login")').first
