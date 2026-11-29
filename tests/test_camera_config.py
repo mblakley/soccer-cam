@@ -440,7 +440,7 @@ class TestReolinkApplySettings:
 
         dst = next(r for r in results if r["setting"] == "dst")
         assert dst["success"] is True
-        assert "DST" in dst["applied_value"]
+        assert "Daylight saving" in dst["applied_value"]
 
         net = next(r for r in results if r["setting"] == "network")
         assert net["success"] is True
