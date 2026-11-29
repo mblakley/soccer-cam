@@ -73,7 +73,7 @@ bullets are in the order things happened.
   and back to 20480, then check `/proc/vencrc/info` reads `bitrate(gop) 41943040`.
 - **Reviewed before merge (four independent reviews, 2026-11-28). THE SOURCE IS NOW AHEAD OF THE
   CAMERA.** No review found a reason not to merge; they found defects, fixed in source and covered
-  by tests, that the camera's build 4925 (built at `11f01c9`) still has:
+  by tests, that the camera's build 4925 (built at `43fef8e`) still has:
   - `S37_RoiQp` on 4925: a `roi.conf` whose last line has no newline loses that line in silence
     (a last `winN=` is not applied; a last `enable=0` is not obeyed); a number with a leading
     zero (`0890`) stops the daemon dead with its windows still on; a clear the kernel did not
@@ -203,7 +203,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   ±35% wavy expectation field. **Recommended next: correlate the measured sampling bow against the
   cached Phase 2 per-position ratio field (`F:\archive\geodet_phase2`) — zero GPU, zero clicks.**
 - Encoder-side benefit (more pixels on the far ball before quantisation) is the one surviving
-  mechanism, but `firmware/encoder-roi-qp-per-game` (`ca8b88e`) targets it directly with no
+  mechanism, but `firmware/encoder-roi-qp-per-game` (`e35cf8d`) targets it directly with no
   geometry change. Prefer it. No camera writes were made; camera access was read-only.
 
 ## 2026-07-24 (overnight) — VIRTUAL OPERATOR arc OPENED; geodet MERGED to main; W1 scoreboard is the first artifact
@@ -216,8 +216,8 @@ bullet, and the 2026-11-28 section above is the current state.*
   framing (consumes task #19 ray-geometry) → W5 operator-imitation parameter fit. Parallel GPU
   lane: task #21 Dahua-refresh (may TRAIN, may NOT promote before the W1 table lands on the
   current champion — no-straddle rule). Plan: `~/.claude/plans/kickoff-the-virtual-glowing-pancake.md`.
-- **git:** `feat/geometry-conditioned-detector` MERGED to main (`ca5e178`) under the hard gate:
-  referee hashes `4a0d63e` (compose_verdict rule-set) + `ac1f42c` (statistical referee v3) both
+- **git:** `feat/geometry-conditioned-detector` MERGED to main (`b0ac393`) under the hard gate:
+  referee hashes `4a0d63e (now 566cfd0)` (compose_verdict rule-set) + `ac1f42c (now 7292355)` (statistical referee v3) both
   reachable from main and still cited in DECISIONS; CURRENT STATE and CLAUDE.md rule 8 intact;
   ruff + mypy + 1756 unit tests green. Conflict stance recorded in the merge commit. Closed
   branches (geodet, `exp/detector-diff-encoding`, `experiment/wind-noise-reduction`) are never
@@ -371,7 +371,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   clipped crop resized to 1920×1080 IS the stretch. Inherited verbatim from the render branch (the
   byte-parity proof holds; the defect predates the port and every prior clip Mark reviewed sat in
   untruncated mid-field windows).
-- Fix (bb6bbd8): pano az/el footprint from the SOURCE BORDER under the leveling rotation (∪
+- Fix (7ca318d): pano az/el footprint from the SOURCE BORDER under the leveling rotation (∪
   polygon), and `crop_box` SHIFTS windows to fit instead of truncating — the camera stops at the
   source edge (broadcast behavior; the extreme corner shows the honest black source edge instead of
   a ×3 smear). Numeric re-check: **0.0% truncated frames**; regression test added; suite 1545.
@@ -406,7 +406,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 - Server venv note: onnxruntime → onnxruntime-directml 1.24.4 (uv pip, ad-hoc — declare properly
   when the runtime deps are formalized); `create_session` provider chain is CUDA → DML → CPU.
 
-## 2026-07-10 — PRODUCTION renderer shipped + parity-PROVEN (aab7633)
+## 2026-07-10 — PRODUCTION renderer shipped + parity-PROVEN (9906725)
 
 - Per Mark's directive the dumb-renderer architecture is now product code on `feat/ball-selector`,
   not eval scaffolding: `camera_planner` moved to `video_grouper/inference/` (training shim
@@ -494,7 +494,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 - **Selector v2 trained at 8-game scale** (`kill_test_selector` now takes fullgame dirs; held-out guard
   refuses Spencerport 05.31 / Irondequoit 06.15 in training pairs). First run was poisoned by TWO
   train/eval feature mismatches — stride (cont_* per-step vs per-frame) and size_ratio (train lacks
-  sizes, eval has them). Both fixed (`feed7d5`, stride-invariant meters-per-frame + per-feature
+  sizes, eval has them). Both fixed (`297c363`, stride-invariant meters-per-frame + per-feature
   knockouts) — see EXP-BALL-29.
 - **Result: far argmax +0.18/+0.45 over raw on Spc/Iron — GO bar met on far, both games.** Score family
   = main carrier; geometry venue-overfit verdict reversed at 8-game scale. **NEAR is the open problem**
@@ -508,9 +508,9 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 - Mark: **A (full-game candidate marathon) → B (Dahua joint retrain)**; he labels top-down (set
   priorities live: P1=Iron-0615 set first; 90 cross-set duplicate frames auto-deduped by copying
   labels in; strips being regenerated as LOSSLESS PNG — JPEG 4:2:0 smeared small balls; PNG serve +
-  builder default committed to MAIN 854f0a4 and deployed).
+  builder default committed to MAIN 68960e3 and deployed).
 - **`selector_candidate_marathon` RUNNING** (task; waits for the PNG regen to free the decoder, then
-  15 games, labeled-first order): `training/cli/dump_game_candidates.py` (fccde2e) — active-play
+  15 games, labeled-first order): `training/cli/dump_game_candidates.py` (cd7864a) — active-play
   stride-8 grid aligned 0-mod-8 (exact reference-model-grid intersection), resumable 1500-frame chunks →
   `G:allresearch\selectorullgame\<game_id>\{meta.json, part_*.pkl}`, detector = hn2 (frozen
   champion). **ETA ~5-10 h/game ⇒ 3-6 days; ntfy every 3 games + completion.** Consumers when done:
@@ -530,17 +530,17 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   not the path). Arc-fit gravity feature slotted for the aerial ball-state phase.
 
 - **Detector: `hm_reolink_hn2` is the champion; the warm-restart fine-tune lever is CLOSED**
-  (EXP-BALL-25/26/27): hn1/hn2 "mining" never ran (index-format crash — fixed, 84d469d); their gains
+  (EXP-BALL-25/26/27): hn1/hn2 "mining" never ran (index-format crash — fixed, 71b76dc); their gains
   were +epochs; epochs have peaked (control degraded); TRUE mined round helped vs its control but
   8-ep and 2-ep variants both land under hn2. Mined crops (+2,391, vision-gated) stay in the store
   for the next FULL training run (Dahua joint build).
 - **Labeling UX (Mark's asks):** (1) his single ball click (or not_visible) implies all other
   candidates negative — listwise; manual `D` = MOVING decoys only. (2) `inject_set_candidates`
-  (d7cebbc) overlays OUR detector's top-K into set manifests' `context` (UI already renders dots;
+  (e941524) overlays OUR detector's top-K into set manifests' `context` (UI already renders dots;
   blue=top-5) — RUNNING over the 15 priority sets (task `selector_inject_sets`, ETA ~10:30).
   Labeling priorities for Mark: held-out Spencerport sets first (seg10/hard/seg3 + spc_hard_review +
   spc_tracker_uncertain1), then the 7 training-game `__hard` sets + heat_0527_c + heat_0615_lowconf.
-- **Static-distractor mining (Mark's idea) VALIDATED** (`mine_static_distractors`, 9fdb7a1): on OUR
+- **Static-distractor mining (Mark's idea) VALIDATED** (`mine_static_distractors`, cb6fde2): on OUR
   held-out Spc dump — **13 label-confirmed static distractor objects, top one in 98% of frames**
   (1,717 dets) — a large share of the rank-11+ burial, confirmed by existing clicks alone. AutoCam's
   own det stream has ~none (its precision IS the selection gap, localized). Tiered output; static
@@ -569,7 +569,7 @@ density head + ball-state machine + uncertainty-aware viewport; success bar unch
 flat at every threshold = saturated raw scores. Full numbers in EXPERIMENTS.md EXP-BALL-22.
 Also fixed 3 stale unit tests on the branch (Reolink image-setting count, field_detect fake signature).
 
-**Phase 0c decode migration COMMITTED (338bd91):** `build_heatmap_crops` + `mine_hard_negatives` now
+**Phase 0c decode migration COMMITTED (7475c67):** `build_heatmap_crops` + `mine_hard_negatives` now
 stream label windows via `iter_frames_from_segments` (non-combined bases = one synthetic segment);
 `build_human_crops`/`build_far_label_queue` switched dict → streaming. ruff + 1501 unit tests green.
 STILL TO VERIFY server-side: rebuild one game's crops (Fairport) and compare vs the old store —
@@ -582,7 +582,7 @@ exact, 0 count mismatches, worst |dxy| 0.0000 px / |dscore| 0.00000 (`eval_valid
 path end-to-end on real 8K data (de-risks the 0c crop-builder refactor — its Fairport rebuild-compare
 is still queued as the formal check).
 
-**Phase 1 KILL-TEST HARNESS BUILT + CHAIN RUNNING (311f93b; task `selector_kill_chain`, no time
+**Phase 1 KILL-TEST HARNESS BUILT + CHAIN RUNNING (0ed39a1; task `selector_kill_chain`, no time
 limit).** New: `world_model/selector_features.py` (14 context dims, knockout families),
 `models/selector_net.py` (listwise softmax over K+1, pooled none-logit, temperature-calibrated, lazy
 torch), `cli/build_selector_labels.py` (selection-level reference-label training: reference_model_track snapped onto OUR
@@ -602,7 +602,7 @@ pan-center semantics are RIGHT for main-dir processed videos. **REMAINING:** the
 Spencerport `bu14---...-05-31-2026.mp4` + `.jsonl`, `match_info.ini start_time_offset`) — audit after
 0a frees the Spencerport segments. Do NOT trust Spencerport viewport math until that passes.
 
-**Phase 2a DONE + DEPLOYED (7d5951f; annotation checkout 8984e3b, restarted, live-verified).**
+**Phase 2a DONE + DEPLOYED (89dcfb8; annotation checkout 8ff6b85, restarted, live-verified).**
 LABEL-INVENTORY CORRECTION: the branch's far-label.html was stale — the DEPLOYED UI (PR #99, main)
 already had `obscured` (click position) + a `not_game_ball` button. Actual D: data across 27 sets:
 ball 2,676 · not_visible 469 · out_of_play 82 · **obscured 54** · not_game_ball **0** (null-coord
@@ -616,7 +616,7 @@ per frame, no auto-advance; `action:"none"` rows still surface in F-nav). Server
 subdir render 3/3 at OFFSET 0 (sidecar already on the combined axis; the +1162 trim belongs only to
 the YouTube upload the far-labels were made on). All T3 viewport math unblocked.
 
-**v1 integration pre-built while the chain runs (770f38b, 2d77385):** `rerank`/`track_ball` accept
+**v1 integration pre-built while the chain runs (b85f8b2, c16c616):** `rerank`/`track_ball` accept
 per-frame `miss_costs` (the learned `-log P(none)` hookup — near-excursion fix) and kickoff identity
 `anchors={frame:(x,y)}` (in-radius candidates only, miss forbidden, bidirectional propagation;
 unreachable anchor = no-op). Both unit-tested.
@@ -709,7 +709,7 @@ a WinRM session does NOT): `reference_label_chain_reolink` (build→train→auto
 (early-stops training at a val-recall plateau — no new best for 6 epochs, ≥12 — which drops the chain
 through to the eval). Logs are **UTF-16BE** (`Get-Content -Encoding BigEndianUnicode`); heartbeats
 `chain_reolink.status` / `watch_reolink.status`. Box worktree `G:\ballresearch\reference-label\repo_hg`
-(HEAD 7e10727 for build/train; `eval_detector.py` alone bumped to 0155dc4). venv `G:\v4bench\wt\.venv`.
+(HEAD ae5b5e7 for build/train; `eval_detector.py` alone bumped to 6488c0f). venv `G:\v4bench\wt\.venv`.
 Branch `feat/homegrown-ball-detector`. (One stale eval-waiter from the original overnight run had to
 be killed — it fired an early eval on the epoch-5 ckpt and was contending for VRAM.)
 
@@ -762,7 +762,7 @@ round (`reference_label_hn2`, both-game sweep). Detector artifact now = `runs/hm
 
 ## Game-phase detection — untrimmed-KO opt-in localize + PRODUCTION-SAFE (2026-06-30, latest)
 
-Committed on `feat/phase-detection-game-start`: `3923ad5` (detector) + `bae8a1f` (S1 guard docs);
+Committed on `feat/phase-detection-game-start`: `cbe97ff` (detector) + `5462628` (S1 guard docs);
 NOT pushed. See EXPERIMENTS.md **EXP-PHASE-14** and `~/.claude/plans/untrimmed-ko-handoff.md` (final
 state) for the full write-up.
 
@@ -774,7 +774,7 @@ Default `PHASE_HT_MODE=dipfirst` (revert with `=committed`). The opt-in-localize
 `fuse_phases(..., localize=False)` default (trimmed CLI + fixtures never localize); `detect_phases`
 passes `localize=True`.
 
-**Combined-video (untrimmed = production regime) KO: 9/14 within-10s** (ff04e6d was 8/13). Fix =
+**Combined-video (untrimmed = production regime) KO: 9/14 within-10s** (2144046 was 8/13). Fix =
 full-field BAND anchor `[0.55,1.8]×busy` + not-cleared (the UPPER bound rejects dense warm-up crowds
 that over-localized before). 05.31-Spencerport −83→−1s (removed a confident-wrong trim).
 
@@ -794,7 +794,7 @@ levers (curve-onset, loosened-clear bench-dip, ball-refine, symmetric-trust) —
 The 5 combined misses are genuinely signal-limited; 3 correctly untrusted (→NTFY), 2 early/trim-safe.
 
 **DECISION (Mark) — RESOLVED 2026-07-02:** flip the game-start default TO phase-detection. Shipped on `main`
-(`game_start_method = phase_detection`, commit `e6a342d`): Reolink-first, Dahua→NTFY fallback, `ko_trustworthy`
+(`game_start_method = phase_detection`, commit `6c4ea0d`): Reolink-first, Dahua→NTFY fallback, `ko_trustworthy`
 gate, 60s trim backup. Accepted the 64% display accuracy + human-verify (safety bar met; the gap is display-quality,
 caught by the S3 verify loop, not trim-safety). See cross-repo plan `~/.claude/plans/idempotent-sniffing-blanket.md`
 §10 (decision) + §14 (verification, 131 tests green). Post-trim display continues to use phases regardless.
@@ -809,7 +809,7 @@ attention-whistle; the detector's 44:23 was right); West Seneca END → end-trun
 has explicit `truncated_start`/`truncated_end` booleans (see DECISIONS 2026-06-30); `trunc_flag.py`
 is in the repo; phase_eval scores truncated games **per-boundary** (valid boundaries still count).
 
-**Detector — signature-driven kickoff (commits 5026ec5, 6461a53):** KO/2H now = a CENTER static-
+**Detector — signature-driven kickoff (commits 586c7ff, 08bf0e1):** KO/2H now = a CENTER static-
 ball restart + a kickoff whistle (tight to the ball, or part of the 2H "ready" multi, or no-whistle
 for wind-masked) + a near-full field (relative count) — applied throughout the video. Fixed the
 "grabbed a one-team restart / a positioning whistle / a later restart" misses.
@@ -1362,7 +1362,7 @@ focus below is still the architecture — the reference-label curve is its data-
   reference's operating input width raise far argmax? (Conflicting RE notes on that width; resolve against
   the F: archive RE doc before trusting either.)
 - All five experiments CPU-only; the data-scaling **curve (N=8) was confirmed byte-undisturbed** throughout.
-  Committed EXP-BALL-08..12 to EXPERIMENTS.md (`7b17f52`→`fef63c5`), branch not pushed.
+  Committed EXP-BALL-08..12 to EXPERIMENTS.md (`c7d64db`→`8bb567e`), branch not pushed.
 
 ### 2026-06-24 — Rebuilt 6/15 FAR set `heat_0615_gaps1` GAME-WIDE from complete dets — Mark's 51 labels preserved
 - **`heat_0615_gaps1` was only the early game** (53 frames, built from a *partial* detection snapshot at

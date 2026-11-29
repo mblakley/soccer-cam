@@ -100,7 +100,7 @@ finally:
 
 ## Results
 
-### 2026-11-28 — Reolink Duo 3 PoE, run from `main` at `a0801f2`
+### 2026-11-28 — Reolink Duo 3 PoE, run from `main` at `4f90e6b`
 
 Run by the firmware session with Mark's go-ahead. The camera was at
 192.168.86.22, not the .200 in `config.ini`, so the address was overridden in
