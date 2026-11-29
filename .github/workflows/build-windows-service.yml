@@ -181,7 +181,8 @@ jobs:
           # The seam-calibration page needs a toolkit that lives outside the
           # package. The page lists any module that failed to import in a
           # banner, and an install without the toolkit answers 503 to every
-          # endpoint that uses it. POST /stitch/measure needs no camera: with
+          # endpoint that uses it. POST /stitch/measure needs no camera (state-changing
+          # requests must carry an Origin that matches the server, hence the header): with
           # the toolkit it reaches "no measured snapshot yet" (409).
           $page = Invoke-WebRequest -Uri "$base/stitch" -TimeoutSec 20
           if ($page.StatusCode -ne 200 -or $page.Content -match "Calibration toolkit unavailable") {
@@ -190,7 +191,7 @@ jobs:
           Write-Host "GET /stitch -> 200, toolkit loaded"
           $status = 0
           try {
-            $resp = Invoke-WebRequest -Uri "$base/stitch/measure" -Method Post -ContentType "application/json" -Body '{"dx_anchors": [[0, 0]]}' -TimeoutSec 20
+            $resp = Invoke-WebRequest -Uri "$base/stitch/measure" -Method Post -Headers @{ Origin = $base } -ContentType "application/json" -Body '{"dx_anchors": [[0, 0]]}' -TimeoutSec 20
             $status = [int]$resp.StatusCode
           } catch {
             if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode } else { throw }
