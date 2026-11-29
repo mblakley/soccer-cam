@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from .base import (
+    CameraContact,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
@@ -36,6 +37,7 @@ class FakeDeviceLink(IDeviceLink):
         self.errors = dict(errors or {})
         self.registered: list[dict[str, Any]] = []
         self.health_reports: list[DeviceHealth | None] = []
+        self.contact_reports: list[dict[str, CameraContact] | None] = []
         self.registered_cameras: list[list[DeviceCamera]] = []
         self.camera_ids: dict[str, str] = {}
         self.profiles: dict[str, dict[str, Any]] = {}
@@ -81,9 +83,14 @@ class FakeDeviceLink(IDeviceLink):
             if c.name in self.camera_ids
         }
 
-    async def heartbeat(self, health: DeviceHealth | None = None) -> HeartbeatReply:
+    async def heartbeat(
+        self,
+        health: DeviceHealth | None = None,
+        contacts: dict[str, CameraContact] | None = None,
+    ) -> HeartbeatReply:
         self.heartbeats += 1
         self.health_reports.append(health)
+        self.contact_reports.append(contacts)
         self._maybe_raise("heartbeat")
         if not self.replies:
             return HeartbeatReply()

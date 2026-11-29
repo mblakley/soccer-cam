@@ -8,6 +8,7 @@ from typing import Any
 from video_grouper.integrations.registry import NULL_PRIORITY, provides
 
 from ..base import (
+    CameraContact,
     DeviceCamera,
     DeviceHealth,
     HeartbeatReply,
@@ -35,7 +36,11 @@ class NullDeviceLink(IDeviceLink):
     async def register_cameras(self, cameras: list[DeviceCamera]) -> dict[str, str]:
         return {}
 
-    async def heartbeat(self, health: DeviceHealth | None = None) -> HeartbeatReply:
+    async def heartbeat(
+        self,
+        health: DeviceHealth | None = None,
+        contacts: dict[str, CameraContact] | None = None,
+    ) -> HeartbeatReply:
         return HeartbeatReply()
 
     async def stitch_profiles(self) -> dict[str, dict[str, Any]]:

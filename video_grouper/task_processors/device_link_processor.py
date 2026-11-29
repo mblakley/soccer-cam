@@ -20,9 +20,11 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from ..integrations.device_link import (
+    CameraContact,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
@@ -229,7 +231,26 @@ class DeviceLinkProcessor(PollingProcessor):
         await self._step("stuck downloads report", self._maybe_report_stuck_downloads())
 
     async def _heartbeat(self) -> HeartbeatReply:
-        return await self.link.heartbeat(await asyncio.to_thread(self._health))
+        health = await asyncio.to_thread(self._health)
+        return await self.link.heartbeat(health, self._camera_contacts())
+
+    def _camera_contacts(self) -> dict[str, CameraContact]:
+        """By camera name, whether this install reached each camera on its
+        latest poll and when it last did. A camera this install doesn't poll,
+        or hasn't polled yet since start-up, is left out."""
+        if self.cameras is None:
+            return {}
+        contacts: dict[str, CameraContact] = {}
+        for camera in self.cameras():
+            reachable = getattr(camera, "reachable", None)
+            if not isinstance(reachable, bool):
+                continue
+            last = getattr(camera, "last_reachable_at", None)
+            contacts[camera.name] = CameraContact(
+                reachable=reachable,
+                last_contact_at=last if isinstance(last, datetime) else None,
+            )
+        return contacts
 
     async def _step(self, name: str, coro: Any) -> Any:
         try:

@@ -6,11 +6,17 @@ tests/integrations/device_link/test_ttt_device_link.py."""
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from video_grouper.integrations.device_link import DeviceCommand, HeartbeatReply
+from video_grouper.integrations.device_link import (
+    CameraContact,
+    DeviceCommand,
+    HeartbeatReply,
+)
 from video_grouper.integrations.device_link.fake import FakeDeviceLink
 from video_grouper.task_processors.device_link_processor import (
     DeviceLinkProcessor,
@@ -51,6 +57,32 @@ async def test_heartbeats_every_tick(tmp_path):
     await processor.discover_work()
     await processor.discover_work()
     assert link.heartbeats == 2
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_carries_what_the_pollers_found(tmp_path):
+    reached = datetime(2026, 11, 28, 20, 0, tzinfo=UTC)
+    cameras = [
+        SimpleNamespace(name="front", reachable=True, last_reachable_at=reached),
+        SimpleNamespace(name="back", reachable=False, last_reachable_at=None),
+        # not polled here (or not yet since start-up): left out
+        SimpleNamespace(name="side", reachable=None, last_reachable_at=reached),
+    ]
+    link = FakeDeviceLink()
+    await _processor(tmp_path, link, cameras=lambda: cameras).discover_work()
+    assert link.contact_reports == [
+        {
+            "front": CameraContact(reachable=True, last_contact_at=reached),
+            "back": CameraContact(reachable=False, last_contact_at=None),
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_no_cameras_no_contacts(tmp_path):
+    link = FakeDeviceLink()
+    await _processor(tmp_path, link).discover_work()
+    assert link.contact_reports == [{}]
 
 
 @pytest.mark.asyncio

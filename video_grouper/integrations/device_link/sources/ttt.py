@@ -5,11 +5,12 @@ port                   TTT client call(s)
 =====================  ===================================================
 register(capabilities) register_service(machine_name, capabilities), once
                        it returns an id; only while signed in
-heartbeat(health)      enhanced_heartbeat(service_id, health) if registered
-                       (send_heartbeat(service_id, "online")  + signed in;
+heartbeat(health,      enhanced_heartbeat(service_id, health) if registered
+          contacts)    (send_heartbeat(service_id, "online")  + signed in;
                         when there is no health to send)
-                       update_camera_status(camera_id, "online")
-                                                              if camera_id
+                       update_camera_status(camera_id, reachable,
+                         last_contact_at)     if camera_id and this install
+                                              polls that camera (contacts)
                        list_machine_cameras() -> camera_enabled
                                                               if machine_id
                        get_pending_commands(camera_id) -> commands
@@ -48,6 +49,7 @@ from typing import Any
 from video_grouper.integrations.registry import provides
 
 from ..base import (
+    CameraContact,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
@@ -224,11 +226,15 @@ class TTTDeviceLink(IDeviceLink):
     # heartbeat
     # ------------------------------------------------------------------
 
-    async def heartbeat(self, health: DeviceHealth | None = None) -> HeartbeatReply:
+    async def heartbeat(
+        self,
+        health: DeviceHealth | None = None,
+        contacts: dict[str, CameraContact] | None = None,
+    ) -> HeartbeatReply:
         if not await self._signed_in():
             return HeartbeatReply()  # no news: keep the last camera state
         await self._service_heartbeat(health)
-        await self._camera_heartbeat()
+        await self._camera_heartbeat(contacts or {})
         camera_enabled = await self._camera_enabled_state()
         commands = await self._pending_commands()
         return HeartbeatReply(camera_enabled=camera_enabled, commands=commands)
@@ -253,18 +259,35 @@ class TTTDeviceLink(IDeviceLink):
         except Exception as exc:
             logger.debug("TTT_JOBS: heartbeat failed: %s", exc)
 
-    def _update_camera_status_sync(self, camera_id: str, status: str) -> None:
-        self._client.update_camera_status(camera_id=camera_id, status=status)
+    def _update_camera_status_sync(
+        self, camera_id: str, contact: CameraContact
+    ) -> None:
+        self._client.update_camera_status(
+            camera_id=camera_id,
+            status="online" if contact.reachable else "offline",
+            reachable=contact.reachable,
+            last_contact_at=contact.last_contact_at,
+        )
 
-    async def _camera_heartbeat(self) -> None:
-        for camera_id in self._cameras.all_ids().values():
+    async def _camera_heartbeat(self, contacts: dict[str, CameraContact]) -> None:
+        """Report each camera this install polls: reachable on the latest
+        poll or not, and when it was last reached. A camera with no contact
+        here (polled by another computer, or not polled yet since start-up)
+        is not reported at all, so nothing is claimed about it. The camera id
+        configured without a name (``""``) is this install's only camera."""
+        for name, camera_id in self._cameras.all_ids().items():
+            contact = contacts.get(name)
+            if contact is None and name == "" and len(contacts) == 1:
+                contact = next(iter(contacts.values()))
+            if contact is None:
+                continue
             try:
                 await asyncio.to_thread(
-                    self._update_camera_status_sync, camera_id, "online"
+                    self._update_camera_status_sync, camera_id, contact
                 )
-                logger.debug("TTT: Heartbeat sent for camera %s", camera_id)
+                logger.debug("TTT: camera %s contact reported", camera_id)
             except Exception as e:
-                logger.warning("TTT: Heartbeat failed: %s", e)
+                logger.warning("TTT: camera status report failed: %s", e)
 
     async def _camera_enabled_state(self) -> dict[str, bool] | None:
         """Camera name -> enabled on this machine; None when unknown."""

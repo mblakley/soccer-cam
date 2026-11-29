@@ -1,6 +1,6 @@
 import errno
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, TypedDict
 
 import httpx
@@ -88,6 +88,54 @@ class Camera(ABC):
     async def check_availability(self) -> bool:
         """Check if the camera is available."""
         pass
+
+    # ── Contact, as the camera poller observes it ─────────────────────
+    #
+    # Set by CameraPoller from its own availability check, so reporting
+    # contact costs the camera no extra API session.
+
+    #: Whether the latest poll reached the camera. None until this install has
+    #: polled it since start-up, and while this install doesn't poll it.
+    reachable: bool | None = None
+    #: When this install last reached the camera (aware UTC). None: never, as
+    #: far as this install knows.
+    last_reachable_at: datetime | None = None
+
+    def seed_last_reachable(self) -> None:
+        """Recover ``last_reachable_at`` after a restart from the recorded
+        connection history: the newest "connected" event, each of which is a
+        check that reached the camera. That can be earlier than the true last
+        contact, never later. ``get_connected_timeframes`` is not used: it
+        closes a stale open period at a computed horizon, which is not a time
+        the camera was reached. No history leaves it None; nothing is
+        invented."""
+        latest: datetime | None = None
+        for event in getattr(self, "_connection_events", None) or []:
+            try:
+                if event.get("event_type") != "connected":
+                    continue
+                point = datetime.fromisoformat(str(event["event_datetime"]))
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+            if point.tzinfo is None:
+                point = point.replace(tzinfo=UTC)
+            point = point.astimezone(UTC)
+            if latest is None or point > latest:
+                latest = point
+        if latest is not None and (
+            self.last_reachable_at is None or latest > self.last_reachable_at
+        ):
+            self.last_reachable_at = latest
+
+    def record_poll(self, reachable: bool, now: datetime | None = None) -> None:
+        """What the poller's availability check found just now."""
+        self.reachable = reachable
+        if reachable:
+            self.last_reachable_at = now or datetime.now(UTC)
+
+    def forget_poll(self) -> None:
+        """This install stopped polling the camera: claim nothing about it."""
+        self.reachable = None
 
     @abstractmethod
     async def get_file_list(

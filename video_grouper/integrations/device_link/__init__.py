@@ -1,6 +1,7 @@
 """IDeviceLink port. See :mod:`video_grouper.integrations.device_link.base`."""
 
 from .base import (
+    CameraContact,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
@@ -10,6 +11,7 @@ from .base import (
 )
 
 __all__ = [
+    "CameraContact",
     "DeviceCamera",
     "DeviceCommand",
     "DeviceHealth",
