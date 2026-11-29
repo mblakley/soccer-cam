@@ -2971,3 +2971,50 @@ on-camera check, which needs the owner's approval.
 `video_grouper/utils/config.py` (`CameraConfig.mac`), `video_grouper/cameras/reolink_setup.py`
 (network summary wording), `video_grouper/web/preview.py`, `docs/GETTING_STARTED.md`,
 `tests/web/test_setup_wizard.py`.
+
+## Checked on the camera: setup's camera configuration on custom firmware (2026-11-29)
+
+Not a new decision: the results of running `reolink_setup` (the two setup decisions above) against
+the owner's Reolink Duo 3 on custom firmware build 4931 (`netstate=v3`). The camera was at home and
+not recording. The run used `main` at 6e462e3, with the owner's approval. Every session was logged
+out.
+
+**Reads (nothing written).**
+- `detect_firmware`: custom, from the build manifest; `manages_recording` true.
+- Encoder, idle at home: `bitRate` 20480, `frameRate` 20, `gop` 2, High. That is already the camera's
+  maximum, so the encoder group is "already set" and writes nothing. This build encodes at a higher
+  rate by itself while it records. The setup summary says so rather than "correcting" the reported
+  20480.
+- Recording at home: `enable` 0, timed row 168/168, `overwrite` 1: the daemon's own state.
+- Network plan: keep the current address fixed. The guards passed (the `static` block equals the live
+  lease). **Not run.**
+
+**Applied** (the owner chose to keep the result; the baseline is kept for reference):
+
+| Group | Result | Read back |
+|---|---|---|
+| encoder | already set | unchanged |
+| recording | skipped (custom firmware switches it) | `GetRecV20` unchanged: the daemon's state was left alone |
+| time | applied | `timeZone` 28800 → 18000; `Dst.enable` 0 → 1; end rule October/last → November/first (US); NTP was already on |
+| image | applied | `backLight` Off → DynamicRangeControl, `drc` 128 → 150, `dayNight` Auto → Color; saturation/contrast/bright/sharpen 128 → 150/140/118/145 |
+
+A full re-read of every group, compared with the baseline, shows exactly those fields and nothing
+else. `GetEnc`, `GetRecV20`, `GetNtp` and `GetLocalLink` were unchanged; the clock's own ticking
+fields were ignored in the comparison.
+
+**Setup corrected a camera whose clock had been three hours off.** Before the run it was set to
+UTC−8 with daylight saving off, and read 14:57 when local (US Eastern) time was 17:57. After the run
+it reads local time to within seconds. This matters because soccer-cam matches recording times to
+games.
+- **Not caused by flashing:** a flash keeps the camera's settings, including the time zone and the
+  encoder (`reolink-firmware-patching`).
+- **Since at least 2026-08-22:** the offset between each recording's local-time file name and its
+  UTC file timestamp shows the camera on UTC−8 from then on. The likely cause is the recovery after
+  the camera was unresponsive in mid-August; this is not confirmed. Setup does not need re-running
+  after a normal flash; a configuration reset or recovery does not keep the time zone.
+
+**Finding for the owner.** Recordings made between that change and 2026-11-29 are named three hours
+behind Eastern standard time (four hours during daylight saving). Anything that matched them to
+games by file name in that window may be off. No matching code was changed for this.
+
+**Still not exercised on a camera:** always-on recording on stock firmware, and the network group.
