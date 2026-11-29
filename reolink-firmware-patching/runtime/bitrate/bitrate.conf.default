@@ -1,0 +1,4 @@
+# Baked-in settings for S39_Bitrate, used when /mnt/sda/soccercam/bitrate.conf
+# is absent. See bitrate.conf.example for what the keys mean.
+mbps=35
+min_qp=25
