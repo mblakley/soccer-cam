@@ -7,6 +7,9 @@
 # Input: hook JSON on stdin (.tool_input.command, .cwd).
 
 PROTECTED_BRANCHES="main"
+# Root commit of the history as rewritten on 2026-11-28. Every branch built on the current
+# remote descends from it; a checkout that does not (or that also has an older root) is stale.
+REWRITTEN_ROOT="235d5d348a2a04612d0100cae53271b5b4c4703d"
 REQUIRE_WORKTREE=1
 
 input=$(cat)
@@ -43,6 +46,14 @@ if printf '%s' "$cmd" | grep -Eq 'git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[
 fi
 
 if printf '%s' "$cmd" | grep -Eq 'git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push([[:space:]]|$)'; then
+  # Never push history that is not built on the rewritten history (this includes
+  # --force-with-lease, and a merge of current main into an old branch, which has two roots).
+  if [ "$(git -C "$dir" rev-parse --is-shallow-repository 2>/dev/null)" != "true" ]      && git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+    roots=$(git -C "$dir" rev-list --max-parents=0 HEAD 2>/dev/null)
+    if [ "$roots" != "$REWRITTEN_ROOT" ]; then
+      block "this checkout predates the 2026-11-28 history rewrite; re-clone or hard-reset onto the current remote branch before pushing; do not merge the old and new histories."
+    fi
+  fi
   # Rebasing a PR branch onto current base needs a force-push: allow --force-with-lease on
   # feature branches (checked against protected targets below); refuse the unguarded forms.
   if printf '%s' "$cmd" | grep -Eq '[[:space:]](-f|--force)([[:space:]]|$)|[[:space:]]\+[^[:space:]]+'; then
