@@ -658,6 +658,8 @@ class SystemTrayIcon(QSystemTrayIcon):
                 else:
                     self.showMessage("Recording", "Failed to resume recording")
 
+            # Ends the camera session (Logout): the camera holds few at once.
+            loop.run_until_complete(cam.close())
             loop.close()
         except Exception as e:
             logger.error(f"Error toggling recording: {e}")

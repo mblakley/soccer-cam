@@ -1360,6 +1360,10 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
                 "ok": False,
                 "message": f"Connect failed: {exc}",
             }
+        finally:
+            # Ends the camera session (Reolink Logout): each test would
+            # otherwise hold one of the camera's few sessions for an hour.
+            await cam.close()
         if ok:
             return {"ok": True, "message": f"Connected to {camera_type} at {ip}."}
         return {
