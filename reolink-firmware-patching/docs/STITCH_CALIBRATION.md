@@ -180,6 +180,11 @@ The brief is right that there is no `base64` — but **`xxd -r -p` works**, veri
 Filesystem **[M]**: `/` is **squashfs, read-only**. `/mnt/app` read-only (`romblock7`).
 `/mnt/para` writable, 960 KB free. `/mnt/sda` is the SD card, **238 GB free**.
 
+*Since 2026-11-29 the shell is a build-time choice and is off by default
+(`SOCCERCAM_ROOTSHELL` in `builds/build_soccercam.sh`). Everything in this document that reads the
+camera over port 2323 needs a pak built with `SOCCERCAM_ROOTSHELL=lan`. A calibration itself does
+not: it is a file on the SD card.*
+
 Shell **[M]**: `/etc/init.d/S36_RootShell` runs `tcpsvd -vE 0.0.0.0 2323 /bin/sh`. There is no login,
 no banner, and no prompt — **one command set per TCP connection, stdin read to EOF, then exit**. Any
 client must be written for that model, not as an interactive session.
@@ -570,6 +575,10 @@ It also settles where things live. `/mnt/para` has 960 KB free **[M]** and holds
 already this project's normal practice (`S35_RecRecover`, `S36_RootShell`, `S99_NetState`), and the
 pattern to copy is `S99_NetState`: **fixed script in firmware, mutable config on the SD card** **[M]**.
 Bake it once; every calibration thereafter is a file drop, no reflash.
+
+The hook is not a separate firmware. `builds/build_soccercam.sh`, the project's one recommended
+builder, installs it along with everything else (it was called `build_stitchcal.sh` until
+2026-11-29).
 
 `S98` runs after the app is up (`S15_NvtAppInit`) and before `S99_NetState` starts recording
 decisions — the mesh must be live before the first frame is recorded.

@@ -1,4 +1,13 @@
 #!/bin/bash
+# ---------------------------------------------------------------------------
+# AN EARLIER, NARROWER BUILDER. The recommended one is build_soccercam.sh, which
+# takes the same kind of arguments and makes one pak with everything in it.
+# This one is kept because it is the smallest thing that shows its own patch,
+# and it still works. What it builds:
+#   bitrate cap, download unlock, free-space reserve and home/away recording;
+#   no power-cut recovery, no seam calibration, no rollover, and none of
+#   build_soccercam.sh's closing checks.
+# ---------------------------------------------------------------------------
 # Build the soccer-cam v2 patched .pak. Layers on STOCK:
 #   - HTTP /downloadfile/ unlock              (device, app)               [carried from v1]
 #   - Main-stream max bitrate -> <kbps>       (router, app)               [carried from v1]
@@ -20,6 +29,7 @@
 # Example:
 #   bash build_soccercam_v2.sh stock.pak duo3_v2.pak 20480 admin <PW> 20 <home_router_mac>
 set -euo pipefail
+echo "NOTE: build_soccercam_v2.sh is an earlier, narrower builder; the recommended one is build_soccercam.sh." >&2
 
 STOCK="${1:?usage: see header}"
 OUT="${2:?usage}"

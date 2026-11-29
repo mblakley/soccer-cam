@@ -33,7 +33,7 @@ Contents (layered on stock 4867):
 
 Build: `builds/build_soccercam_v2.sh` (driven by `/tmp` wrapper that carries creds/MAC from 4896).
 
-## "ROI/QP" firmware — 4926 CURRENT ON THE CAMERA (flashed 2026-11-28)
+## "ROI/QP" firmware — 4928 CURRENT ON THE CAMERA (flashed 2026-11-29)
 
 Build: `ROIQP_MULTIWIN=1 SOCCERCAM_COMMIT=<hash> bash builds/build_roi_qp.sh <4921 pak> <out>`
 for 4923 and later; without `ROIQP_MULTIWIN=1` the result is a one-window pak
@@ -50,11 +50,17 @@ stitchcal pak and touches `rootfs` only.
 
 | `IPC_…4925…_roiqp_fieldhook.pak` (`700e7fde…`, CRC `0xfc579394`) | **Superseded by 4926 the same day. Flashed 2026-11-28** (47 s upload, back up in 96 s). `build.txt` names it (`fieldroi_hook=S38(auto=0)`); the installed hook has the md5 of the source; processes up, recording disabled, clean `dmesg`; `fieldroi.log` reads `auto=0: the hook is off and roi.conf is not touched`. With `auto=1` and the manual trigger the whole chain ran on the camera (login from `S99_NetState`, two looks, bands installed in 180 s, applied by `S37_RoiQp`) — **on a scene that was not a field** (EXP-ENC-12): the hook's checks do not establish that. Left with `auto=0` and the bands off. 4924 plus `/etc/init.d/S38_FieldRoi` and `/etc/soccercam_fieldroi.conf.default` (`auto=0`): the hook that finds the field when recording starts (60 s settle wait, then two detections in a row within 96 rows, else stock; EXP-ENC-12). Checked by unpacking both: against 4924 the root filesystem differs in exactly three things, those two files and `/etc/soccercam_build` (`fieldroi_hook=S38(auto=0)`); `S37_RoiQp`, `kflow_videoenc.ko` and every other section are byte-identical. `test_setroi_patch.sh … multiwin` passes; `test_roiqp_daemon.sh` and `test_fieldroi_hook.sh` ran as build gates. The hook reads its login from the `S99_NetState` already in the root filesystem. commit `11f01c9 (now 43fef8e)`. |
 
-| **`IPC_…4926…_roiqp_fieldhook.pak`** (`23378b79…`, CRC `0x53113de0`) | **CURRENT ON THE CAMERA. Flashed 2026-11-28** (48 s upload, back up in 96 s). `build.txt` names it (`roiqp_commit=470b23d (now 81f42aa)`, `fieldroi_hook=S38(auto=0)`); the installed `S37_RoiQp` and `S38_FieldRoi` have the md5 of the source; both running; `device`, `router`, `recorder` up; recording disabled; clean `dmesg`; rate control at 41943040. 4925 with the review fixes listed below and a hook that keeps looking while the recording runs (EXP-ENC-13). Checked by unpacking both: against 4925 the root filesystem differs in exactly four files, the two daemons, `/etc/soccercam_fieldroi.conf.default` (gains `relook_secs=900`) and `/etc/soccercam_build`; the kernel module and every other section are byte-identical. The first pak made by the builder with its new gates: the patched handler taken from the finished pak ran under qemu (`multiwin: passed`) and the CRC gate matched. Both daemon tests passed as build gates (42 and 65 checks) and again under the camera's own busybox `ash`, with the scripts taken out of this pak. **On the camera:** a three-band `roi.conf` with no newline after its last line applied all three bands (three matching kernel echoes) after seven confirmed clears; `win0=0,0890,…` was `REJECTED` as malformed, all ten windows were cleared and confirmed, and the daemon was still running; a repeated key was `REJECTED`; `enable=0` left the encoder untouched. The hook, switched on and triggered by hand while the camera looked at a television showing a dark web page (the scene 4925 installed bands for), took five looks, refused each (`the outline does not follow the picture`, 0.00 to 0.07 of a shift) and left the encoder at stock; with a pitch clip on the television it refused again (0.34 to 0.39), and in that second session the web page itself scored 0.34 to 0.38, against a line of 0.45. Its installing and re-looking paths have not run on hardware: nothing the camera sees at home is accepted any more. Left with the hook off and the bands off. |
+| `IPC_…4926…_roiqp_fieldhook.pak` (`23378b79…`, CRC `0x53113de0`) | **Superseded by 4928 on 2026-11-29. Flashed 2026-11-28** (48 s upload, back up in 96 s). `build.txt` names it (`roiqp_commit=470b23d (now 81f42aa)`, `fieldroi_hook=S38(auto=0)`); the installed `S37_RoiQp` and `S38_FieldRoi` have the md5 of the source; both running; `device`, `router`, `recorder` up; recording disabled; clean `dmesg`; rate control at 41943040. 4925 with the review fixes listed below and a hook that keeps looking while the recording runs (EXP-ENC-13). Checked by unpacking both: against 4925 the root filesystem differs in exactly four files, the two daemons, `/etc/soccercam_fieldroi.conf.default` (gains `relook_secs=900`) and `/etc/soccercam_build`; the kernel module and every other section are byte-identical. The first pak made by the builder with its new gates: the patched handler taken from the finished pak ran under qemu (`multiwin: passed`) and the CRC gate matched. Both daemon tests passed as build gates (42 and 65 checks) and again under the camera's own busybox `ash`, with the scripts taken out of this pak. **On the camera:** a three-band `roi.conf` with no newline after its last line applied all three bands (three matching kernel echoes) after seven confirmed clears; `win0=0,0890,…` was `REJECTED` as malformed, all ten windows were cleared and confirmed, and the daemon was still running; a repeated key was `REJECTED`; `enable=0` left the encoder untouched. The hook, switched on and triggered by hand while the camera looked at a television showing a dark web page (the scene 4925 installed bands for), took five looks, refused each (`the outline does not follow the picture`, 0.00 to 0.07 of a shift) and left the encoder at stock; with a pitch clip on the television it refused again (0.34 to 0.39), and in that second session the web page itself scored 0.34 to 0.38, against a line of 0.45. Its installing and re-looking paths have not run on hardware: nothing the camera sees at home is accepted any more. Left with the hook off and the bands off. |
 
-**Where 4926's commit lives.** `81f42aa` is not on `main` (pull requests are
-squash-merged); it is on the branch `firmware/field-hook-recheck`, which is kept
-for that reason. Do not delete that branch.
+| **`IPC_…4928…_roiqp_fieldhook_lan.pak`** (`fff3851e…`, CRC `0x2c1a4a76`) | **CURRENT ON THE CAMERA. Flashed 2026-11-29** (back up in 88 s). The first pak whose base came from `build_soccercam.sh`: this ROI/QP layer on base 4927 (below), built at `a7f0d3f` with `SOCCERCAM_ROOTSHELL=lan`. `build.txt` names it and reads `variant=soccercam`, `rootshell=lan(0.0.0.0:2323)`; the installed `S37_RoiQp` and `S38_FieldRoi` have the md5 of the source; both running; `device`, `router`, `recorder` up; recording disabled; clean `dmesg`; rate control at 41943040; seam-calibration hook ran (`no anchors.txt`, mesh left at factory); no stub recording was left by the boot. Against 4926 the root filesystem differs in exactly four files: `S36_RootShell` (the address is a line the builder sets), `S38_FieldRoi`, `/etc/soccercam_build` and `recover_mp4`; `app` is byte-identical. Before the flash: both daemon tests under the camera's own busybox `ash` with the scripts taken out of this pak (42 and 68 checks), and `verify/test_recover_mp4.sh` on a recording fetched from this camera's card (clean orphan byte-exact, audio PCM bit-identical, power-cut orphan recovered). **On the camera:** the hook, triggered by hand, kept its snapshot in `/tmp/fieldroi/` (0.8 MB of a 5 MB tmpfs), wrote nothing to the card but its log, refused the room five times (0.24, 0.16, 0.12, 0.04, 0.06) and left the encoder at stock, with no snapshot left afterwards; at boot it removed the three working files 4926 had left on the card, and the old snapshot's address returns 404. Left with the hook off and the bands off. |
+
+| `IPC_…4930…_roiqp_fieldhook.pak` (`e66bc199…`, CRC `0x44501f01`) | **Built 2026-11-29, NOT flashed.** The same layer on base 4929: identical to 4928 except `S36_RootShell` listens on 192.168.0.3 only (`rootshell=recovery(192.168.0.3:2323)`) and the manifest says so. This is the one to flash before the camera goes somewhere its network is shared; with it nothing can be written to the card remotely. Whether the shell really binds that address at boot, and only there, has not been seen on hardware. |
+
+**Where the commits baked into these builds live.** Pull requests are
+squash-merged, so the commit a pak records is not on `main`. `81f42aa` (build
+4926) is on the branch `firmware/field-hook-recheck`; `a7f0d3f` (builds 4927 to
+4930) is on `firmware/one-builder`. Both branches are kept for that reason. Do
+not delete them.
 
 **The detector is not in the pak.** It lives on the SD card: `/mnt/sda/soccercam/bin/fieldroi` (md5 `dbe026cf…`, built from `fieldroi/fieldroi.c` at the same commit), `field_outline_v2.frw` (md5 `5756d056…`) and `fieldroi.md5`, the checksums the hook checks them against. To replace one: push it, then rewrite `fieldroi.md5` from the copies it came from. On the camera the new binary accepted a Lakefront game frame (rows 191..1417, follow 1.13, as on the PC) and a Hilton turf frame (158 s at `nice 19`, follow 0.53, lowest MemAvailable 92 MB).
 
@@ -96,11 +102,33 @@ To confirm a flash took: `curl http://<cam>/downloadfile/soccercam/build.txt`
 must name the pak that was flashed (4925 now). Reflash 4921 to remove. What
 was tested, in order: `docs/FAR_FIELD_BITS.md`.
 
-## "Stitchcal" firmware — comprehensive + the seam-calibration boot hook
+## The recommended firmware — everything, with seam calibration (was "Stitchcal")
 
-Build: `builds/build_stitchcal.sh`. Everything the comprehensive pak carries,
-plus `/usr/bin/lut2d_ioctl` (static aarch64: `get` / `set` / `compose`),
-`/etc/init.d/S98_StitchCal`, and `/etc/init.d/S36_RootShell`.
+Build: `builds/build_soccercam.sh` (called `build_stitchcal.sh` until
+2026-11-29; the paks below were built under that name). Everything the
+comprehensive pak carries, plus `/usr/bin/lut2d_ioctl` (static aarch64: `get` /
+`set` / `compose`), `/etc/init.d/S98_StitchCal`, and `S99_NetState` v3.
+
+**The root shell is opt-in from 2026-11-29.** Every pak in the table below has
+`/etc/init.d/S36_RootShell` listening on every interface with no login, because
+the builder installed it unconditionally. It now installs none unless
+`SOCCERCAM_ROOTSHELL=recovery` (192.168.0.3 only) or `=lan` (every interface)
+is given, and the manifest says which (`rootshell=`).
+
+| File | Notes |
+|---|---|
+| `IPC_…4927…_soccercam_lan.pak` (CRC `0xd22c04fd`) | **The base under 4928; not flashed by itself.** `build_soccercam.sh` at `a7f0d3f`, the 4921 pak's own arguments (20480 kbps, 20 GiB reserve, 60 s rollover, the same login and home MACs), `SOCCERCAM_ROOTSHELL=lan`, Helix AAC source at revision `0c7c67a`. Both closing gates passed. |
+| `IPC_…4929…_soccercam.pak` (CRC `0xdbf56e7d`) | **The base under 4930; not flashed.** The same with `SOCCERCAM_ROOTSHELL=recovery`. |
+
+Checked without hardware, 2026-11-29: built with the 4921 pak's own arguments
+and `SOCCERCAM_ROOTSHELL=lan`, the result matches 4921 section for section and
+file for file except three: `S36_RootShell` (the address is now a line the
+builder sets), `/etc/soccercam_build`, and `recover_mp4` (same source and
+compiler; the Helix AAC source is fetched at build time, here revision
+`0c7c67a` of 2026-11-16, and what 4921 used was not recorded). With the
+variable unset the pak has no `S36_RootShell` and no init script that starts
+`tcpsvd`, and is byte-identical to the `none` build. Any other value is refused
+before anything is written. Both closing gates pass in every mode.
 
 The point of baking it once is that **a calibration is then a file drop, not a
 reflash**: `/mnt/sda/stitchcal/anchors.txt` is a few hundred bytes and the hook

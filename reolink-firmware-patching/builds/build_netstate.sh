@@ -1,4 +1,12 @@
 #!/bin/bash
+# ---------------------------------------------------------------------------
+# AN EARLIER, NARROWER BUILDER. The recommended one is build_soccercam.sh, which
+# takes the same kind of arguments and makes one pak with everything in it.
+# This one is kept because it is the smallest thing that shows its own patch,
+# and it still works. What it builds:
+#   download unlock, bitrate cap and the first home/away recording daemon;
+#   superseded twice over.
+# ---------------------------------------------------------------------------
 # Build a patched .pak that:
 #   - Carries the daily-driver patches (HTTP /downloadfile/ unlock + bitrate cap)
 #   - Installs an /etc/init.d/S99_NetState script that toggles scheduled
@@ -25,6 +33,7 @@
 #   ip route | awk '$1=="default" {print "gateway:", $3}'
 #   arp -n  # find that gateway IP's MAC (or `arp -a` on Windows/macOS)
 set -euo pipefail
+echo "NOTE: build_netstate.sh is an earlier, narrower builder; the recommended one is build_soccercam.sh." >&2
 
 STOCK="${1:?usage: $0 <stock.pak> <output.pak> <kbps> <user> <pass> <home_mac> [more_macs...]}"
 OUT="${2:?usage}"

@@ -1,6 +1,53 @@
 # Current Status
 
-*Last updated: 2026-11-28 — far-field bits: build 4926 on the camera; the detector now tells a pitch from a blank scene and the hook keeps looking; hook still off, switching it on is Mark's call*
+*Last updated: 2026-11-29 — camera firmware: one recommended builder, no remote shell unless asked for; build 4928 on the camera (development shell); 4930 (recovery shell) built and waiting*
+
+## 2026-11-29 — CAMERA FIRMWARE: one builder, the root shell is opt-in, the hook's snapshot leaves the SD card
+
+- **One recommended builder: `reolink-firmware-patching/builds/build_soccercam.sh`** (Mark: seam
+  calibration should be part of the custom firmware, not a separate build). It is the old
+  `build_stitchcal.sh`, renamed: download unlock, bitrate cap, free-space reserve, home/away
+  recording with rollover, power-cut recovery, seam calibration, and the two closing checks (boot
+  chain identical to stock; must not record at home). The narrower builders are kept and marked
+  as the steps it was built from. `docs/PATCHING_GUIDE.md` now has one path.
+- **No remote shell unless asked for.** Until now that builder always installed a root shell on
+  tcp/2323 with no login on every interface; the camera's builds 4921–4926 all have it. Now:
+  `SOCCERCAM_ROOTSHELL=none` (default), `recovery` (listens on 192.168.0.3 only, the address the
+  camera keeps when its application will not start) or `lan` (the old behaviour, for a camera
+  under development; `camsh.py` needs it). Anything else is refused.
+- **The hook's snapshot is no longer on the SD card.** `S38_FieldRoi` kept its latest snapshot in
+  `/mnt/sda/soccercam/`, which the download unlock serves to anyone on the network with no login.
+  It now works in `/tmp`, deletes the snapshot as soon as the detector has read it, and removes
+  the old copies at boot. Its log stays on the card (row numbers, no pictures).
+- **Checked without hardware:** built with the 4921 pak's own arguments and the `lan` shell, the
+  new builder's output matches 4921 file for file except the shell script, the manifest and
+  `recover_mp4` (same source and compiler; the fetched Helix revision differs or was never
+  recorded). Default build: no shell script, nothing that starts `tcpsvd`. Both closing checks
+  pass in every mode. Hook test: 68 checks.
+- **Build 4928 flashed (Mark's go-ahead) and is what the camera runs:** the new builder's base plus
+  the ROI/QP layer, development shell. `build.txt` says `variant=soccercam`,
+  `rootshell=lan(0.0.0.0:2323)`; daemons match the source; seam-calibration hook ran with nothing
+  to apply; not recording; rate control normal. Before the flash the rebuilt `recover_mp4` passed
+  `verify/test_recover_mp4.sh` on a recording from this camera (byte-exact, audio bit-identical),
+  and both daemons passed under the camera's own shell. On the camera the hook kept its snapshot
+  in `/tmp` (0.8 MB of 5 MB), left nothing on the card and nothing behind, refused the room five
+  times and left the encoder at stock. My earlier test files, two of them pictures of the room,
+  are removed from the card.
+- **`/tmp` on the camera is 5 MB.** Snapshots at home are 0.8–1.4 MB; a detailed outdoor scene may
+  be several times that. One that does not fit is a failed look, which leaves the encoder at
+  stock. Not yet seen at a pitch.
+- **Build 4930 is built and not flashed:** the same with the recovery-only shell. Flashing it
+  closes the open root shell; the cost is that nothing can be written to the card remotely, so
+  the hook could only be switched on by pulling the card or reflashing. Mark's call.
+- **Still needs hardware:** that a recovery-shell or shell-free build leaves 2323 closed on the
+  LAN, and that the recovery shell answers on 192.168.0.3 when the application is down.
+- **Known and NOT changed here (Mark has not decided):** every recommended build serves the SD
+  card's files, recordings included, without a login; and bakes the camera's admin name and
+  password into the pak in plain text. Both are now stated in the guide. Also: the firmware rule
+  "never patch the `device` binary" and the download unlock, which is such a patch, disagree.
+- **Camera left:** build 4928, hook off, bands off, not recording, encoder 20480 kbps / `gop=2`.
+  On the card since 2026-11-28 there is a one-minute recording nobody asked for: the camera had
+  power and no network, which it treats as away.
 
 ## 2026-11-28 (evening) — FAR-FIELD BITS: build 4926 is on the camera; the hook's two gaps are closed; it is OFF until Mark switches it on
 

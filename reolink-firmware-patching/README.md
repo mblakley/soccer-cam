@@ -21,14 +21,27 @@ files from Reolink's portal yourself (see "Acquiring stock firmware" below).
 | Delivered frame rate @ 7680×2160 | 19.86 fps | **21.18 fps** (capture 25 + aux-stream inputs starved to 640×192) | `builds/build_fps_demo.sh` |
 | Shutter / exposure mode | AE only | full Auto / LowNoise / Anti-Smearing / Manual | runtime API only — `runtime/set_exposure.sh` |
 
-The `build_*.sh` scripts each carry the patches above them in this list,
-so you can pick the highest-tier build for your needs:
+**Use `builds/build_soccercam.sh`.** It makes one pak with everything in the
+table down to power-cut recovery, plus segment rollover (a power cut costs a
+minute, not the game) and seam calibration (a file on the SD card, re-applied
+at boot; `docs/STITCH_CALIBRATION.md`). It ends with two checks that refuse the
+pak if they fail: the boot chain is byte-identical to stock, and the pak does
+not record at home. It installs no remote shell unless
+`SOCCERCAM_ROOTSHELL=recovery` or `=lan` asks for one. Step by step:
+`docs/PATCHING_GUIDE.md`.
+
+Before flashing anything built here, know two things. The pak holds your
+camera's admin login in plain text, so never share one. And the download unlock
+serves the SD card's files to anyone on the camera's network without a login.
+
+The other `build_*.sh` scripts are the steps that builder was assembled from.
+Each carries the patches above it in this list and does strictly less:
 
 - **`build_http_unlock.sh`** = HTTP unlock only.
-- **`build_bitrate_cap.sh`** = HTTP unlock + bitrate cap. **Recommended for most users.**
+- **`build_bitrate_cap.sh`** = HTTP unlock + bitrate cap. The camera records at home.
 - **`build_netstate.sh`** = HTTP unlock + bitrate cap + auto-toggle daemon.
 - **`build_soccercam_v2.sh`** = the above **+ netstate v2 (stub cleanup) + free-space reserve**. Fixes the full-card mid-game truncation (the raised reserve makes the camera's own recycler keep a full segment's headroom free).
-- **`build_soccercam_comprehensive.sh`** = `v2` **+ boot-time power-cut recovery** (`recover_mp4` + `S35_RecRecover`, video + best-effort AAC audio). **Recommended for the soccer-cam use case.** Audio recovery needs the Helix AAC source fetched locally (see `recover/helix/README.md`); without it the build falls back to video-only recovery automatically.
+- **`build_soccercam_comprehensive.sh`** = `v2` **+ boot-time power-cut recovery** (`recover_mp4` + `S35_RecRecover`, video + best-effort AAC audio). Superseded by `build_soccercam.sh`, which adds rollover, seam calibration and the two closing checks. Audio recovery needs the Helix AAC source fetched locally (see `recover/helix/README.md`); without it the build falls back to video-only recovery automatically.
 - **`build_fps_cap.sh`** = HTTP unlock + bitrate cap + fps dropdown lift. Available for experimentation; daily-driver use is **not** recommended on its own. Lifting the dropdown alone makes recorded fps *worse*, not better: at a 30 fps setting the camera delivers a measured **16.67 fps**, against 19.92 fps at the stock 20 setting. The main stream is throughput-bound at roughly 330 Mpix/s and over-committing it costs ~16%.
 - **`build_fps_demo.sh`** = capture-fps + advertised-list + aux-stream geometry patches, and the builder behind the current best measured result: **21.18 fps at 7680×2160**, 23.40 at 4096×1152. It refuses aux geometries needing more than a 16× ISE downscale, and asserts the boot chain is SHA-256 identical to the base pak before writing the CRC. Read `docs/FPS_CEILING.md` before using it.
 - **`build_tge_retime.sh`** = SoC timing-generator retime (capture past 25 fps). **Built and verified but never flashed** — capture is not the binding stage, so the gain cannot surface until the ISP is freed. It also lacks the boot-chain assertion; back-fill that first. See `docs/FPS_CEILING.md` O3.
@@ -87,6 +100,7 @@ reolink-firmware-patching/
 │   ├── build_roi_qp.sh              # per-region QP bias
 │   ├── build_soccercam_v2.sh        # + free-space reserve + netstate v2 (stub cleanup)
 │   ├── build_soccercam_comprehensive.sh  # + power-cut recovery (video+audio)
+│   ├── build_soccercam.sh           # THE ONE TO USE: all of the above + rollover + seam calibration
 │   └── BUILD_LOG.md                 # artifact tracker (sha256 / CRC / contents)
 ├── flash/                           # flash a built pak without the web UI
 │   └── flash_pak.py                 # chunked HTTP upload + local CRC pre-check

@@ -20,6 +20,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 FIELDROI_SOURCE_ONLY=1
 FIELDROI_DIR="$WORK/card"
+FIELDROI_WORK="$WORK/mem"
 FIELDROI_DEFAULT="$HERE/../runtime/roiqp/fieldroi.conf.default"
 FIELDROI_NETSTATE_LOG="$WORK/netstate.log"
 FIELDROI_NETSTATE_INIT="$WORK/S99_NetState"
@@ -53,6 +54,7 @@ snapshot() {
     next_answer
     if [ "$ANSWER" = nosnap ]; then SNAP_WHY="scripted failure"; return 1; fi
     echo jpeg >"$1"
+    SNAP_PATHS="$SNAP_PATHS $1"
 }
 run_detector() {
     if [ "$ANSWER" = refuse ]; then
@@ -103,7 +105,8 @@ boot() {  # boot <recording on|off> <settings lines...>  -- a fresh start
     if [ "$REC" = on ]; then echo "[t] state -> away: recording ENABLED (TIMING all-on)" >"$FIELDROI_NETSTATE_LOG"
     else echo "[t] state -> home: recording DISABLED" >"$FIELDROI_NETSTATE_LOG"; fi
     STATE=off; WARNED=""; SLEPT=0; LOOKS=0; ANSWERS=""; STOP_AFTER=""
-    BANDS=0; NEXT_LOOK=0; UNCONFIRMED=0; CHECKED=""; CHECKED_BAD=""; BANDS_AT=""
+    BANDS=0; NEXT_LOOK=0; UNCONFIRMED=0; CHECKED=""; CHECKED_BAD=""; BANDS_AT=""; SNAP_PATHS=""
+    rm -rf "$FIELDROI_WORK"
 }
 go() { tick >/dev/null; }
 
@@ -123,6 +126,13 @@ ANSWERS="200:1400 212:1391"
 go
 check "waits the default 60 s before the first look" "$SLEPT" 60
 check "two looks that agree install the bands of the second" "$LOOKS $(roi)" "2 on far=212"
+# Everything under the card's directory is served over HTTP with no login.
+check "the snapshots were written outside the card's directory" \
+    "$(for P in $SNAP_PATHS; do case "$P" in "$FIELDROI_DIR"/*) echo card ;; *) echo mem ;; esac; done | sort -u | tr '\n' ' ')" "mem "
+check "  and none is left behind, there or on the card" \
+    "$(find "$FIELDROI_WORK" "$FIELDROI_DIR" -name '*.jpg' | wc -l | tr -d ' ')" 0
+check "  the card holds the settings' effects and the log, nothing else" \
+    "$(ls "$FIELDROI_DIR" | tr '\n' ' ')" "bin fieldroi.conf fieldroi.log roi.conf "
 check "  and the file says who wrote it" "$(head -1 "$ROI_CONF" | cut -c1-25)" "# written by S38_FieldRoi"
 LOOKS=0; SLEPT=0
 go
