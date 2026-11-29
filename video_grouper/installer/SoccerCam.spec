@@ -177,7 +177,7 @@ else:
 # (``video_grouper/web/static``), and the FastAPI app mounts the directory at
 # startup: without it the dashboard, wizard and sign-in server refuse to start
 # ("Directory ... web/static does not exist"). Every build from the shared
-# stylesheet's introduction (7fb26c6) until this line shipped without it.
+# stylesheet's introduction (def6b6d) until this line shipped without it.
 WEB_STATIC_DATAS = [
     (
         os.path.join(PROJECT_ROOT, "video_grouper", "web", "static"),
@@ -194,12 +194,18 @@ from PyInstaller.utils.hooks import collect_submodules  # noqa: E402
 
 INTEGRATION_SOURCES = collect_submodules("video_grouper.integrations")
 
+# Schedule sources are found the same way (schedule/base.py scans
+# ``schedule/sources``); only the TTT one is also imported statically, so the
+# installed service would otherwise have no calendar, TeamSnap or PlayMetrics
+# schedule source.
+SCHEDULE_SOURCES = collect_submodules("video_grouper.schedule")
+
 a_service = Analysis(
     [SERVICE_MAIN],
     pathex=[],
     binaries=[],
     datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS,
-    hiddenimports=INTEGRATION_SOURCES,
+    hiddenimports=INTEGRATION_SOURCES + SCHEDULE_SOURCES,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

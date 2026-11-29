@@ -17,7 +17,7 @@ services:
     environment:
       - CAMERA_TYPE=reolink
       - USERNAME=admin
-      - PASSWORD=***REMOVED***
+      - PASSWORD=${SIMULATOR_CAMERA_PASSWORD:-sim_password}
       - DEVICE_NAME=SoccerCam
       - CLIPS_DIR=/clips
       - PYTHONUNBUFFERED=1

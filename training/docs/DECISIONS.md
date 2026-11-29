@@ -41,7 +41,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 - **Gates (G1):** ceiling + product VIEWPORT capture vs AutoCam (frozen GT v1). Argmax =
   directional color only. Every size-conditioned number cites its instrument's RULER RATIO.
 - **Noise protocol:** event-level sign test (gap=64) + exact sign-flip permutation (dual
-  rule, referee @ 4a0d63e) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
+  rule, referee @ 4a0d63e (now 566cfd0)) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
   re-measure @SPC-18k via power_sim before any powered-null claim.
 - **Eval instruments:** SPC-18k (primary) / SPC-134 (stress) / FAIR-6k^ (static-distractor
   robustness + #19 certification) / IRON-18k* (golden-hour stress, non-decisive) /
@@ -155,7 +155,7 @@ archive, download processor and dashboard tests).
 
 ## 2026-11-26: Product behavior for the game-day loop with team-tech-tools (Mark)
 
-**Context.** A cross-repo audit (code + a full local run of TTT `development`) found the loop
+**Context.** Reading the code of both repos and a full local run of TTT `development` found the loop
 from recording to shared reel broken at several joints. Verified on soccer-cam `main`:
 `ScheduleService.find_game_for_recording` skips any TTT game without `start_time`, and TTT never
 sets one, so the "TTT schedule is authoritative" branch of `MatchInfoService` never matches and
@@ -180,8 +180,8 @@ nowhere).
 - **Reel rendering**: the soccer-cam install of the team's camera manager — the one that recorded
   the game — renders any reel a team member builds, not only reels created by its own account
   (TTT's claim is currently creator-only).
-- Matching TTT-side decisions (guardian access, Moment Tagger, onboarding, public share links) are
-  recorded in team-tech-tools `.claude/plans/business-roadmap/ROADMAP.md`, "Decided 2026-11-26".
+- The team-tech-tools side of the same loop (guardian access, the Moment Tagger, onboarding,
+  public share links) is decided in that repository.
 
 **Implemented 2026-11-27 (clips + reels from the broadcast view).** Reels are cut by
 `highlight_reel_processor.reel_source_for`: the broadcast `<slug>.mp4`, falling back to the
@@ -768,7 +768,7 @@ its first live read — miss-events have different length/correlation structure 
 flip-events, and the permutation's nominal α holds only under the exchangeability it
 assumes. Today's referee is calibrated for THIS instrument class only.
 
-**Referee FINAL (v3, FROZEN @ ac1f42c — hash prints in every output):** the Δ-bootstrap
+**Referee FINAL (v3, FROZEN @ ac1f42c (now 7292355) — hash prints in every output):** the Δ-bootstrap
 magnitude branch was MEASURED anti-conservative on a 500-split single-arm null
 (α@95≈0.10 at 7 events; α@99 still ≈0.07 — stricter percentiles insufficient) → replaced
 with an EXACT paired per-event sign-flip PERMUTATION test (α nominal by construction at any
@@ -1691,8 +1691,8 @@ S3 verify-loop + human-verify catches.
 
 **Decision (Mark, 2026-07-02): the default is `phase_detection`.** This was already the shipped state
 on `main` — `[PROCESSING] game_start_method = phase_detection` has been the default since S1
-(`e6a342d`), refined by `fb61a75` (60s backup, decoupled from the NTFY 240s), `6385671` (gate =
-`ko_trustworthy`, not `ok`), `99801b8` / `9ef524d` (truncated-start), `3811224` (parent event-tap
+(`6c4ea0d`), refined by `aa43d93` (60s backup, decoupled from the NTFY 240s), `13d979d` (gate =
+`ko_trustworthy`, not `ok`), `2cad6ce` / `2449790` (truncated-start), `bbe1830` (parent event-tap
 anchors). Reolink-only; Dahua and any rejected / low-confidence fit fall back to the NTFY walk, so
 behavior is never worse than NTFY. This entry records the decision as made and supersedes the
 "suspended, stays NTFY" note in PHASE_DETECTION_INTEGRATION.md (2026-06-18). Verified 2026-07-02: 131
@@ -2634,3 +2634,83 @@ reading it, and the dashboard showed it as `pending` indefinitely.
 
 **Files:** `video_grouper/models/directory_state.py`, `video_grouper/task_processors/state_auditor.py`,
 `tests/test_skip_download.py`, `tests/test_state_auditor_enhanced.py`.
+
+---
+
+## Decision: remote commands this application does not handle are refused by name, never acknowledged as done (2026-11-28)
+
+**Context.** `CommandExecutor` (remote commands over the device link) listed five commands as
+supported. One, `skip_download`, was implemented. The other four (`restart`, `start_recording`,
+`stop_recording`, `delete_old_files`) logged a line and returned `{"success": true}` with a message
+such as "Recording started", so the sender was told a camera had been restarted or files deleted
+when nothing had happened.
+
+**Decided.**
+- **`success` is true only when the command did what it names.** The four placeholders are removed.
+- **These four are not this application's job.** Camera control (restart, start/stop recording)
+  and on-camera file deletion are sent from the camera manager's phone straight to the camera's own
+  API on the local network, and the server is to stop queueing them for soccer-cam. This is the end
+  state, not a placeholder for a later implementation here.
+- **The four names stay recognised** (`NOT_SUPPORTED_COMMANDS`) and are answered
+  `{"success": false, "message": "<name> is not handled by this application"}`, so a server that
+  still queues one gets a clear refusal. The other option was to drop them and let them fall into
+  "Unknown command: <name>", which would read as a typo on the sender's side.
+- **`SUPPORTED_COMMANDS` is exactly what runs** (`skip_download`). A name moves there only with the
+  code that carries it out; a name listed there with no code behind it still returns a failure.
+- **Nothing else changes on the wire.** The result goes to the device link unchanged
+  (`DeviceLinkProcessor._run_command` -> `complete_command`), after the usual acknowledge.
+- **Known gap, not changed here:** `TTTDeviceLink.complete_command` logs and swallows a failed
+  PATCH. The command was already acknowledged, so the server no longer offers it, and its result is
+  lost. Fixing it needs results kept locally and resent until accepted, which is its own change.
+
+**Files:** `video_grouper/api_integrations/command_executor.py`, `tests/test_command_executor.py`,
+`tests/test_device_link_processor.py`.
+
+---
+
+## Decision: moment clips are cut for finished games, from the broadcast when it is ready (2026-11-28)
+
+**Context.** `ClipDiscoveryProcessor` cut tags only for groups whose status was `trimmed` or
+`uploaded`. Nothing sets `uploaded`, and `ready_broadcast_for` only offers the broadcast for
+finished statuses, so clips were cut only while a group was exactly `trimmed`, always from the
+full-field `<slug>-raw.mp4`, and a tag that arrived after the game moved past `trimmed` (the usual
+case: people tag after the game) never became a clip. A failed tag-offset write was also ignored
+and the clip created anyway; the tag stayed pending upstream and would be cut again.
+
+**Decided.** The group's status decides; a tag is cut once, from the file it will keep:
+- **No settled trimmed video** (`pending`, `downloaded`, `combined`, `combine_failed`,
+  `trim_failed`, `not_a_game`, `skipped`, none): tags left alone, no API calls. A re-trim puts a
+  group back to `combined`, so its tags wait for the new timeline.
+- **`trimmed`, `pipeline_queued_reprocess`:** when this install renders a broadcast
+  (`post_trim_processing_active()`), wait for it, because a clip cut now would stay full-field for
+  good. Otherwise the trimmed video is final: cut from it.
+- **`ball_tracking_complete`, `pipeline_complete`:** cut from the finished, current broadcast
+  (`ready_broadcast_for`), else the trimmed full-field video.
+- **`pipeline_failed`, `pipeline_cancelled`:** cut from the trimmed full-field video. A broadcast
+  left by a failed or cancelled render may be partial and is not used. *Owner's choice, default
+  shipped:* these could instead wait for a reprocess; they are cut now so the tags are not held
+  indefinitely for a reprocess that may never be asked for.
+- **`complete`, `archived`:** as `pipeline_complete`, limited by `[ARCHIVE] after_upload`, because
+  a clip is written into the game folder (`clips/`) and the archive step copies that folder file by
+  file and, for `move` / `discard`, deletes exactly the files it listed after marking the group
+  `archived`:
+  - `keep` (default): cut.
+  - `copy`: wait while `complete` (the copy is coming), cut once `archived` (local files stay).
+  - `move` / `discard`: never cut. A clip written now would be left in a folder being removed, or
+    cut from a file being deleted.
+  - Any setting: an `archived` group whose trimmed video is gone is skipped silently.
+- **`archived` counts as a finished render** in `recording_locator._RENDER_DONE_STATUSES`. It is
+  reached only from `complete`; without it, reels, clip requests and moment clips for an archived
+  game kept on disk (`copy`) would fall back from the broadcast to the full-field file.
+- **API calls are bounded.** Finished games stay on disk by default, so each is asked for pending
+  tags when first seen, when its `state.json` changes, and otherwise every
+  `settled_recheck_seconds` (15 minutes). *Owner's choice, default shipped:* the interval.
+- **The offset write comes first.** It is what takes a tag off the pending list, so a failed write
+  means no clip and a retry next poll. Tags that cannot be placed (outside the recording, before
+  the trim start) are judged once per `state.json` version.
+- **Known gap.** If the offset write succeeds and `create_clip` then fails, the tag is no longer
+  pending and never gets a clip. It is logged as an error; recovering it needs server support
+  (listing tags that have an offset but no clip).
+
+**Files:** `video_grouper/task_processors/clip_discovery_processor.py`,
+`video_grouper/task_processors/recording_locator.py`, `tests/test_clip_discovery_processor.py`.
