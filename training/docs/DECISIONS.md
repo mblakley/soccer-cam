@@ -2769,7 +2769,7 @@ Recorded while fixing the related defects. Unchecked items are still open.
       That made it unsafe to run on a live camera just to check the encoder. *Open question for the
       owner:* split it so each part (recording, time, network, encoder, image) can be applied and
       checked alone, before wiring it into onboarding.
-- [x] **Checked on the camera (2026-11-29, Duo 3 on raised-cap firmware, encoder settings only,
+- [x] **Checked on the camera (2026-11-29, Duo 3 on custom firmware, encoder settings only,
       approved by the owner).** Each `SetEnc` sent the camera's own current `Enc` with one
       `mainStream` field changed, and was read back with `GetEnc`:
 
@@ -2787,8 +2787,11 @@ Recorded while fixing the related defects. Unchecked items are still open.
       - `GetEnc` with `action=1` lists the limits in `range.Enc[0].mainStream`: `gop {min 1, max 2}`
         (seconds); `bitRate [3072, 4096, 5120, 6144, 7168, 8192, 9216, 10240, 20480]`; `frameRate
         [20, 18, 16, 15, 12, 10, 8, 6, 4]`; and `default {bitRate 10240, frameRate 20, gop 2}`.
-      - 12288 is not on that list, so the old "raise to 12288" would have been refused with -4 and
-        lost the whole `SetEnc`. Fixed in #193: the method uses the highest listed bitrate.
+      - The bitrate list depends on the firmware. On **stock firmware** it ends at 12288. On
+        **custom firmware** (this camera) it ends at 20480 and has no 12288. So the old "raise to
+        12288" would have been refused with -4 and lost the whole `SetEnc` on custom firmware.
+        Fixed in #193: the method uses the largest listed bitrate, which lets it use whatever
+        the firmware offers.
       - Not run: `apply_optimal_settings()` as a whole, for the reason in the item above.
 - [ ] `ProcessingConfig.seam_realign_enabled` and `seam_realign_profile_path`
       (`video_grouper/utils/config.py`) are **read nowhere** in `video_grouper/`. Seam correction
