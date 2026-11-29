@@ -11,7 +11,12 @@ import string
 from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 
 from video_grouper.pipeline.presets import apply_preset
 from video_grouper.utils.config import (
@@ -816,6 +821,113 @@ def _redirect_with_cookie(target: str, token: str) -> RedirectResponse:
 # ---------------------------------------------------------------------------
 
 
+# ── Camera settings step (Reolink): what setup will set, Apply, the result ──
+
+# Owner-facing names for the setting groups. A group not listed here (a later
+# addition) is shown under its own name rather than dropped.
+_GROUP_LABELS = {
+    "encoder": "Video quality",
+    "recording": "Recording",
+    "time": "Clock",
+    "image": "Picture",
+    "network": "Network address",
+}
+
+# status -> (badge text, badge modifier, panel modifier)
+_STATUS_LOOK = {
+    "would apply": ("Will set", "", "panel--accent"),
+    "already set": ("Already set", "badge--on", "panel--ok"),
+    "applied": ("Done", "badge--on", "panel--ok"),
+    "skipped": ("Left as is", "", ""),
+    "needs owner": ("Needs you", "badge--warn", "panel--warn"),
+    "refused": ("Refused", "badge--bad", "panel--bad"),
+    "not applied": ("Did not take", "badge--bad", "panel--bad"),
+    "unreachable": ("No answer", "badge--bad", "panel--bad"),
+}
+
+
+def _settings_card(result, *, plan: bool) -> str:
+    """One setting group as a panel: name, status, what it sets, and why not."""
+    label = _GROUP_LABELS.get(result.group, result.group.title())
+    text, badge, panel = _STATUS_LOOK.get(result.status, (result.status, "", ""))
+    parts = [
+        f'<section class="panel {panel}">',
+        '<div class="row row--between">',
+        f"<h2>{html.escape(label)}</h2>",
+        f'<span class="badge {badge}">{html.escape(text)}</span>',
+        "</div>",
+        f"<p>{html.escape(result.summary)}</p>",
+    ]
+    if result.group == "network" and result.status in ("would apply", "applied"):
+        values = result.after
+        rows = "".join(
+            f'<span class="k">{k}</span><span class="v">{html.escape(str(values.get(key) or ""))}</span>'
+            for k, key in (
+                ("Address", "ip"),
+                ("Mask", "mask"),
+                ("Gateway", "gateway"),
+                ("DNS", "dns1"),
+            )
+        )
+        parts.append(f'<div class="kv">{rows}</div>')
+    if result.detail:
+        parts.append(f'<p class="hint">{html.escape(result.detail)}</p>')
+    if plan and result.group == "image" and result.status == "would apply":
+        parts.append(
+            '<label class="row"><input type="checkbox" name="image" value="1" checked> '
+            "Use this picture profile</label>"
+        )
+    parts.append("</section>")
+    return "".join(parts)
+
+
+def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
+    """The camera-settings step: the plan (``plan=True``) with Apply, or the
+    outcome of applying it. ``known_as`` names the configured camera this one
+    turned out to be."""
+    # After Apply the page's own lede ("What the camera reports now.") says it.
+    lines = (
+        [
+            '<p class="muted">Setup reads the camera and sets what it can. Anything '
+            "already right is left as it is.</p>"
+        ]
+        if plan
+        else []
+    )
+    if known_as:
+        lines.append(
+            '<div class="banner banner--ok">This is your camera '
+            f"<strong>{html.escape(known_as)}</strong>; setup updates it rather than "
+            "adding another.</div>"
+        )
+    if results and all(r.status == "unreachable" for r in results):
+        lines.append(
+            '<div class="banner banner--bad">Could not reach the camera. Check it is '
+            "powered and on this network, then try again, or carry on and set it up "
+            "later from the dashboard.</div>"
+        )
+    lines.extend(_settings_card(r, plan=plan) for r in results)
+    to_apply = plan and any(r.status == "would apply" for r in results)
+    retry = (not plan) and any(not r.ok for r in results)
+    buttons = ['<a class="btn-ghost btn" href="/setup/camera">Back</a>']
+    # Trying again re-reads the camera first, so the owner sees what is there now.
+    if retry or (plan and results and all(r.status == "unreachable" for r in results)):
+        buttons.append(
+            '<a class="btn btn-secondary" href="/setup/camera/configure">Try again</a>'
+        )
+    if to_apply:
+        buttons.append('<a class="btn-ghost btn" href="/setup/ttt">Skip</a>')
+        buttons.append('<button class="btn" type="submit">Apply</button>')
+    else:
+        buttons.append('<a class="btn" href="/setup/ttt">Continue</a>')
+    lines.append(f'<div class="row">{"".join(buttons)}</div>')
+    return (
+        '<form method="post" action="/setup/camera/configure">'
+        + "".join(lines)
+        + "</form>"
+    )
+
+
 def _camera_body(state) -> str:
     """Return the camera step's form markup for a wizard state.
 
@@ -1394,7 +1506,122 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         state.camera_username = camera_username.strip() or "admin"
         state.camera_password = camera_password
         state.camera_skipped = False
-        return _redirect_with_cookie("/setup/ttt", token)
+        state.camera_settings = []
+        # A Reolink is configured through its own API next; other makes go on.
+        nxt = "/setup/camera/configure" if camera_type == "reolink" else "/setup/ttt"
+        return _redirect_with_cookie(nxt, token)
+
+    def _reolink_for(state):
+        from video_grouper.cameras.reolink import ReolinkCamera
+
+        return ReolinkCamera(
+            CameraConfig(
+                name=state.camera_name,
+                type="reolink",
+                device_ip=state.camera_ip,
+                username=state.camera_username,
+                password=state.camera_password,
+            ),
+            storage_path=str(config_path.parent),
+        )
+
+    def _recognise(state, serial: str, mac: str) -> str:
+        """The configured camera with this serial or MAC, by name, or ""."""
+        if not config_path.exists() or not (serial or mac):
+            return ""
+        try:
+            cameras = load_config(config_path).cameras
+        except Exception:
+            return ""
+        for cam in cameras:
+            if (serial and cam.serial == serial) or (
+                mac and cam.mac.lower() == mac.lower()
+            ):
+                return cam.name
+        return ""
+
+    def _settings_step(state):
+        """None (go on to the next step) unless this is a Reolink to configure."""
+        if (
+            state.camera_skipped
+            or state.camera_type != "reolink"
+            or not state.camera_ip
+        ):
+            return None
+        return state
+
+    @router.get("/camera/configure", response_class=HTMLResponse)
+    async def camera_configure_get(request: Request) -> Response:
+        """Read the camera and show what setup would set (writes nothing)."""
+        from video_grouper.cameras.reolink_setup import configure_reolink
+
+        token = request.cookies.get(cookie_name())
+        state = get(token)
+        if state is None:
+            return RedirectResponse(url="/setup/welcome", status_code=303)
+        if _settings_step(state) is None:
+            return RedirectResponse(url="/setup/ttt", status_code=303)
+
+        cam = _reolink_for(state)
+        try:
+            results = await configure_reolink(cam, apply=False)
+            try:
+                info = await cam.get_device_info()
+            except Exception:
+                info = {}
+        finally:
+            await cam.close()
+        network = next((r for r in results if r.group == "network"), None)
+        state.camera_serial = str(
+            (info or {}).get("serial_number") or state.camera_serial
+        )
+        state.camera_mac = str(
+            (network.before.get("mac") if network else "") or state.camera_mac
+        )
+        known_as = _recognise(state, state.camera_serial, state.camera_mac)
+        if known_as:
+            state.camera_name = known_as
+        return HTMLResponse(
+            _page(
+                "camera",
+                "Camera settings",
+                "Set the camera up for recording games.",
+                _camera_settings_body(results, plan=True, known_as=known_as),
+            )
+        )
+
+    @router.post("/camera/configure", response_class=HTMLResponse)
+    async def camera_configure_post(
+        request: Request, image: str = Form("")
+    ) -> Response:
+        """Apply the settings, then show what the camera reports for each."""
+        from video_grouper.cameras.reolink_setup import GROUP_ORDER, configure_reolink
+
+        token = request.cookies.get(cookie_name())
+        state = get(token)
+        if state is None:
+            return RedirectResponse(url="/setup/welcome", status_code=303)
+        if _settings_step(state) is None:
+            return RedirectResponse(url="/setup/ttt", status_code=303)
+
+        groups = tuple(g for g in GROUP_ORDER if g != "image" or image)
+        cam = _reolink_for(state)
+        try:
+            results = await configure_reolink(cam, apply=True, groups=groups)
+        finally:
+            await cam.close()
+        state.camera_settings = [
+            {"group": r.group, "status": r.status, "summary": r.summary}
+            for r in results
+        ]
+        return HTMLResponse(
+            _page(
+                "camera",
+                "Camera settings",
+                "What the camera reports now.",
+                _camera_settings_body(results, plan=False),
+            )
+        )
 
     @router.post("/camera/skip")
     def camera_skip(request: Request) -> RedirectResponse:
@@ -1542,10 +1769,19 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             else f"<dt>Camera</dt><dd>{html.escape(state.camera_type)} <code>{html.escape(state.camera_name)}</code> "
             f"@ <code>{html.escape(state.camera_ip)}</code> (user <code>{html.escape(state.camera_username)}</code>)</dd>"
         )
+        settings_line = ""
+        if state.camera_settings and not state.camera_skipped:
+            items = "; ".join(
+                f"{_GROUP_LABELS.get(s['group'], s['group'].title())}: "
+                f"{_STATUS_LOOK.get(s['status'], (s['status'],))[0].lower()}"
+                for s in state.camera_settings
+            )
+            settings_line = f"<dt>Camera settings</dt><dd>{html.escape(items)}</dd>"
         body = (
             '<div class="summary"><dl>'
             f"<dt>Storage path</dt><dd><code>{html.escape(state.storage_path)}</code></dd>"
             f"{camera_line}"
+            f"{settings_line}"
             f"{yt_line}"
             "</dl></div>"
             f'<form method="post" action="/setup/finish">'
@@ -1626,7 +1862,13 @@ def _upsert_camera(cameras: list[dict], state) -> list[dict]:
         device_ip=state.camera_ip,
         username=state.camera_username,
         password=state.camera_password,
+        serial=getattr(state, "camera_serial", ""),
+        mac=getattr(state, "camera_mac", ""),
     ).model_dump()
+    # An identity this run did not read must not wipe one already on file.
+    for key in ("serial", "mac"):
+        if not entry[key]:
+            del entry[key]
 
     merged = [dict(c) for c in cameras]
     for existing in merged:
