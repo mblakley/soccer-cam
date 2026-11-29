@@ -50,3 +50,15 @@ def get_or_create_machine_id(storage_path: str) -> str:
     id_file.parent.mkdir(parents=True, exist_ok=True)
     id_file.write_text(machine_id)
     return machine_id
+
+
+def machine_id_or_none(storage_path: str | None) -> str | None:
+    """This install's id, or None when there is nowhere to keep one or it can't
+    be read. Callers that report to TTT send it so TTT knows which install
+    holds which footage."""
+    if not storage_path:
+        return None
+    try:
+        return get_or_create_machine_id(storage_path)
+    except Exception:
+        return None
