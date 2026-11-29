@@ -7,6 +7,8 @@ on:
     branches: [ main ]
     paths:
       - 'video_grouper/**'
+      - 'reolink-firmware-patching/vpe/**'
+      - 'reolink-firmware-patching/runtime/camsh.py'
       - 'docker-compose.yaml'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -15,6 +17,8 @@ on:
     branches: [ main ]
     paths:
       - 'video_grouper/**'
+      - 'reolink-firmware-patching/vpe/**'
+      - 'reolink-firmware-patching/runtime/camsh.py'
       - 'docker-compose.yaml'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -72,3 +76,10 @@ jobs:
         build-args: |
           VERSION=${{ env.VERSION }}
           BUILD_NUMBER=${{ env.BUILD_NUMBER }}
+
+    # The seam-calibration page (/stitch) loads its toolkit by path. Importing it
+    # in the image we just built proves the files were copied and numpy / cv2 are
+    # installed; it does not start a camera or the app.
+    - name: Check the image carries the seam-calibration toolkit
+      run: |
+        docker run --rm --entrypoint python           "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"           -c "from video_grouper.web import stitch_calibration as s; t = s.load_toolkit(); assert not t['errors'], t['errors']; print('toolkit ok:', s._vpe_dir())"

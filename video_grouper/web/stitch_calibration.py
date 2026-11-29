@@ -148,8 +148,12 @@ def _vpe_dir() -> Path | None:
 
     It lives outside the installed package (``reolink-firmware-patching/`` is
     firmware territory and is excluded from mypy and from the wheel), so it is
-    found by path rather than imported as a module. Two layouts: a source
-    checkout, and a PyInstaller bundle that carried the directory in as data.
+    found by path rather than imported as a module. Three layouts: a source
+    checkout, the Docker image (``/app/reolink-firmware-patching``, the same
+    relative position), and a PyInstaller bundle that carried the modules in as
+    data under ``<bundle root>/vpe`` (with ``stitch_apply``'s one helper beside
+    it in ``<bundle root>/runtime``). ``SoccerCam.spec`` and the Dockerfile name
+    the files; ``tests/test_pyinstaller_spec_split.py`` checks they agree.
     """
     here = Path(__file__).resolve()
     candidates = [
@@ -189,7 +193,7 @@ def load_toolkit() -> dict[str, Any]:
     if vpe is None:
         out["errors"].append(
             "the seam-calibration toolkit (reolink-firmware-patching/vpe) is not "
-            "on this install -- calibration needs a source checkout"
+            "on this install -- reinstall Soccer-Cam, or run from a source checkout"
         )
         _toolkit_cache.update(out)
         return out
