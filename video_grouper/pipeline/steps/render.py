@@ -691,6 +691,13 @@ class RenderFrameConsumer(FrameConsumer[RenderConsumerConfig]):
         st.codec_context.bit_rate = br
         st.options = {"maxrate": cfg.render_video_bitrate, "bufsize": str(br * 2)}
         self._stream = st
+        # The source audio is stream-copied into every rendered variant, the
+        # same way _render_video carries it, so no render comes out silent.
+        self._audio: AudioStream | None = (
+            self._oc.add_stream_from_template(source.audio)
+            if source.audio is not None
+            else None
+        )
         self._warper = _make_warper(
             self._geom, cfg, source.width, source.height, self._ow, self._oh
         )
@@ -730,6 +737,25 @@ class RenderFrameConsumer(FrameConsumer[RenderConsumerConfig]):
         new_frame.pts = frame_pts
         for v_packet in self._stream.encode(new_frame):
             self._oc.mux(v_packet)
+
+    def consume_audio(self, packet) -> None:
+        import av
+
+        if self._audio is None:
+            return
+        # Every variant receives the same packet, and muxing takes its data, so
+        # each variant muxes its own copy. Allocate it with its own buffer and
+        # copy in: av.Packet(bytes) only borrows the bytes object, which can be
+        # freed while the muxer still holds the packet for interleaving.
+        copy = av.Packet(packet.size)
+        copy.update(packet)
+        copy.pts = packet.pts
+        copy.dts = packet.dts
+        copy.duration = packet.duration
+        copy.time_base = packet.time_base
+        copy.is_keyframe = packet.is_keyframe
+        copy.stream = self._audio
+        self._oc.mux(copy)
 
     def close(self, manifest) -> None:
         for v_packet in self._stream.encode():
