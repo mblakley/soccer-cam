@@ -337,8 +337,13 @@ Two ways to go past it:
    **A controlled run was done on 2026-11-29 (EXP-ENC-14):** the rate asked is
    the rate delivered at 26.2, 30 and 35 Mbps with every frame present; 40
    loses frames and 50 collapses. The recorder wrote a clean two-minute file
-   at 30 Mbps. Still open: a game (the test scene was a still room), longer
-   than two minutes, and whether more bitrate helps the far field. A line written for `setcbr` with `FrameRate`
+   at 30 Mbps. **Built in on 2026-11-29 (build 4931, EXP-ENC-15):**
+   `S39_Bitrate` issues the command while the camera records, 35 Mbps by
+   default, and sets it again when the application puts its own rate back
+   (seen once in 88 minutes). Recordings are complete to 45 Mbps; over 88
+   minutes with rollover 35 lost no more frames than the camera's own rate and
+   40 to 45 about three times as many. Still open: a game (the test scene was
+   a still room), and whether more bitrate helps the far field. A line written for `setcbr` with `FrameRate`
    given as 20 stood here before the session; it was wrong on both counts and
    has been removed.
 2. **Flash: raise the provisioned value.** Change `00 28 a0 52` at file offsets
@@ -587,7 +592,7 @@ the sensor, which any replacement would have to keep.
 | Whether `fieldroi` places the field correctly on the camera's own snapshot of a real pitch | **open** |
 | How the hook should tell a pitch from a still scene of one colour, and notice a camera moved after the bands went in | answered in build 4926: the outline must follow the picture, and the hook keeps looking (EXP-ENC-13). **Open:** whether that holds at a real pitch, and for outdoor scenes that are neither blank nor a pitch |
 | Whether more bitrate helps the far field | **open**; needs a game |
-| Whether the stream and the recorder keep up above 20.97 Mbps | answered for two minutes: clean to 35 Mbps live, 30 Mbps recorded (EXP-ENC-14). **Open** over a game |
+| Whether the stream and the recorder keep up above 20.97 Mbps | answered on a still room: recorded as asked to 45 Mbps, 88 minutes with rollover, default set to 35 (EXP-ENC-15); the live view is clean to 35 (EXP-ENC-14). **Open** over a game |
 | Does the rate controller give the bits `gop=2` frees to the frames between, or to bigger keyframes | **open on a game**; no difference visible on a TV scene (EXP-ENC-07) |
 | Does `gop=2` survive a day/night switch | **open**. It was still 2 after each reflash of these sessions |
 | Whether a snapshot costs frames while recording | **open**; the camera does not record at home |

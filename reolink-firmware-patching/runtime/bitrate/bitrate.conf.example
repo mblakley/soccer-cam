@@ -12,12 +12,13 @@
 #                     at most 20480 kbps
 #            21..45   set this rate when recording starts, put the camera's own
 #                     rate back when it stops
-#          35 is the default: over 34 minutes of recording it lost 2 frames of
-#          41,397, which is no more than the camera loses at its own rate.
-#          40 and 45 lost a single frame every two to three minutes
-#          (EXP-ENC-15). An hour of recording is about 0.45 GB per Mbps:
-#          9.4 GB at the stock limit, 15.8 GB at 35. The live view loses
-#          frames above about 35 Mbps; the recording does not.
+#          35 is the default. No rate records for long with no frame missing,
+#          the camera's own included; at 30 and 35 the loss was no higher than
+#          the camera's own (5 single frames in 38 minutes at 35), at 40 and
+#          45 about three times higher (EXP-ENC-15). An hour of recording is
+#          about 0.45 GB per Mbps: 9.4 GB at the stock limit, 15.8 GB at 35.
+#          The live view loses frames above about 35 Mbps; the recording does
+#          not.
 #
 # min_qp   8..25. The lowest quantiser the encoder may use. 25 is what the
 #          camera uses. Lower lets the encoder spend more on a region that has
