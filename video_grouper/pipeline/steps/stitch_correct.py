@@ -4,8 +4,9 @@ Reads the panoramic ``input_path``, applies
 :func:`video_grouper.utils.stitch_remap.apply_shift_to_frame_rgb` per frame
 using the configured calibration profile, writes a corrected mp4 alongside, and
 rebinds ``input_path`` so downstream steps consume the corrected video. The
-re-encode mirrors the source stream's codec, bitrate, pixel format, frame rate
-and colour metadata — see ``_output_stream_spec``.
+video re-encode (unavoidable: the pixels change) mirrors the source stream's
+codec, bitrate, pixel format, frame rate and colour metadata — see
+``_output_stream_spec``. The audio track is stream-copied unchanged.
 
 Pass-through (no work, no error) when the profile path isn't configured or the
 file isn't loadable — stitch correction is an opt-in calibration.
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     # Type-only: av is imported lazily inside the helpers below so this module
     # stays importable where av isn't installed.
     from av.container import OutputContainer
+    from av.video.frame import VideoFrame
     from av.video.stream import VideoStream
 
 logger = logging.getLogger(__name__)
@@ -226,19 +228,39 @@ def _correct_video(input_path: str, output_path: str, profile_path: str) -> bool
                 in_video, container_bit_rate=in_container.bit_rate
             )
 
+            # The audio track is copied packet for packet, never re-encoded: the
+            # correction only moves pixels, and downstream steps find the
+            # game's start and end by listening for whistles in this audio.
+            in_audio = next(iter(in_container.streams.audio), None)
+
             with av.open(output_path, mode="w") as out_container:
                 out_video = _add_output_stream(out_container, spec)
+                out_audio = (
+                    out_container.add_stream_from_template(in_audio)
+                    if in_audio is not None
+                    else None
+                )
 
-                for frame in in_container.decode(in_video):
-                    rgb = frame.to_ndarray(format="rgb24")
-                    corrected = apply_shift_to_frame_rgb(rgb, dx_lookup, seam_x)
-                    new_frame = av.VideoFrame.from_ndarray(corrected, format="rgb24")
-                    new_frame.pts = frame.pts
-                    for packet in out_video.encode(new_frame):
+                demux_streams = (in_video, in_audio) if in_audio else (in_video,)
+                for packet in in_container.demux(demux_streams):
+                    if packet.stream is in_video:
+                        # Decoding the end-of-stream packet (dts None) flushes
+                        # the decoder's buffered frames, so it is not skipped.
+                        for frame in cast("list[VideoFrame]", packet.decode()):
+                            rgb = frame.to_ndarray(format="rgb24")
+                            corrected = apply_shift_to_frame_rgb(rgb, dx_lookup, seam_x)
+                            new_frame = av.VideoFrame.from_ndarray(
+                                corrected, format="rgb24"
+                            )
+                            new_frame.pts = frame.pts
+                            for v_packet in out_video.encode(new_frame):
+                                out_container.mux(v_packet)
+                    elif out_audio is not None and packet.dts is not None:
+                        packet.stream = out_audio
                         out_container.mux(packet)
 
-                for packet in out_video.encode():
-                    out_container.mux(packet)
+                for v_packet in out_video.encode():
+                    out_container.mux(v_packet)
         return True
     except Exception:
         logger.exception("stitch_correct: encoding failed for %s", input_path)
