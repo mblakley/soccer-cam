@@ -10,7 +10,9 @@ After completing the steps below, your camera will:
 
 - Serve recordings over HTTP at LAN wire-speed (~86 Mbps) instead of the
   stock ~1 Mbps throttle.
-- Allow main-stream bitrate up to 20 Mbps (stock cap is 12 Mbps).
+- Allow main-stream bitrate up to 20 Mbps (stock cap is 12 Mbps), and
+  **record at 35 Mbps**: the camera raises the rate itself when it starts
+  recording and puts its own back when it stops.
 - Auto-toggle recording: **idle on your home network, record continuously
   on any other network** (or with no network at all). Useful for taking
   the camera between home and a portable router at a soccer field.
@@ -33,6 +35,11 @@ It also:
 - **Re-applies a seam calibration at boot**, if you have made one. It is a
   small file on the SD card (`docs/STITCH_CALIBRATION.md`); with none, nothing
   changes.
+- **Can spend more of the bitrate on part of the picture** (ten regions, each
+  with its own quality offset), and can place three such bands over the pitch
+  by itself. Both do nothing until you switch them on with a file on the SD
+  card (`docs/ENCODER_ROI_QP.md`); the automatic placement has not yet been
+  run at a real pitch.
 
 It does **not** install a remote shell unless you ask for one, and it does
 leave two things you should know about before putting the camera on a shared
@@ -78,12 +85,14 @@ sudo apt update
 sudo apt install -y squashfs-tools python3 git
 ```
 
-You also need the aarch64
-cross-compiler, and — to run the recovery self-test — qemu + ffmpeg:
+You also need the aarch64 cross-compiler and qemu (the build runs the patched
+encoder code under it before it will write a pak), and — to run the recovery
+self-test — ffmpeg:
 
 ```bash
 sudo apt install -y gcc-aarch64-linux-gnu     # cross-compiles recover_mp4
-sudo apt install -y qemu-user-static ffmpeg    # only for verify/test_recover_mp4.sh
+sudo apt install -y qemu-user-static          # the build's check of the patched encoder code
+sudo apt install -y ffmpeg                    # only for verify/test_recover_mp4.sh
 ```
 
 Audio recovery uses the Helix AAC decoder, which is third-party RPSL source we
@@ -175,8 +184,13 @@ everything in it.
   (best effort) audio.
 - Seam calibration: a small file on the SD card that the camera re-applies at
   every boot. With no such file it does nothing (`docs/STITCH_CALIBRATION.md`).
+- While recording, the main stream runs at 35 Mbps instead of the 20480 kbps
+  the camera's settings stop at. See "Changing the recording bitrate" below.
+- Picture regions and the automatic field bands, both off until you switch
+  them on.
 
-It needs the cross-compiler and the Helix source from the Prerequisites section.
+It needs the cross-compiler, qemu and the Helix source from the Prerequisites
+section.
 
 ```bash
 bash builds/build_soccercam.sh \
@@ -202,9 +216,11 @@ build_soccercam.sh <stock.pak> <output.pak> <kbps> <admin-user> <admin-password>
   record on a network whose gateway has one of these addresses.
 - No `sudo` is needed.
 
-The build ends with two checks and writes no usable pak unless both pass: the
-boot chain is byte-identical to stock, and the pak does not record at home. You
-should also see **"match: True"** on the CRC line.
+The build runs its checks as it goes and writes no pak unless every one
+passes: the tests of each script it installs, the patched encoder code run
+under qemu, the boot chain byte-identical to stock, the pak does not record at
+home, and the checksum is the one the camera will compute (**"match: True"**).
+It takes a few minutes.
 
 ### Three things to know before you flash it
 
@@ -256,8 +272,9 @@ does strictly less, and the first two leave the camera recording at home.
 
 Experimental builders (`build_fps_cap.sh`, `build_fps_demo.sh`,
 `build_tge_retime.sh`, `build_roi_qp.sh`) are described in the README and in
-`builds/BUILD_LOG.md`. `build_roi_qp.sh` is a layer: it takes a pak made by
-`build_soccercam.sh` and adds to it.
+`builds/BUILD_LOG.md`. `build_roi_qp.sh` is the encoder layer (picture
+regions, field bands, recording bitrate). `build_soccercam.sh` runs it as its
+last step; you do not run it yourself.
 
 ### What the builder does
 
@@ -274,7 +291,12 @@ Experimental builders (`build_fps_cap.sh`, `build_fps_demo.sh`,
 7. Cross-compile `lut2d_ioctl` and install the `S98_StitchCal` boot hook.
 8. Install the root shell, only if `SOCCERCAM_ROOTSHELL` asked for one.
 9. Write the build manifest, repack both squashfs sections and the .pak,
-   recompute the Reolink CRC, and run the two closing checks.
+   recompute the Reolink CRC, and check the boot chain and that the pak does
+   not record at home.
+10. Run `build_roi_qp.sh` on the result: patch the encoder's region command in
+    `kflow_videoenc.ko`, install `S37_RoiQp`, `S38_FieldRoi` and `S39_Bitrate`
+    with their defaults (regions none, field bands off, 35 Mbps while
+    recording), run their tests and the patched code, and write the final pak.
 
 ### Prove the recovery binary before flashing
 
@@ -336,7 +358,8 @@ curl -s -X POST -H "Content-Type: application/json" \
 
 # 3. Which build is this? (No login is needed for /downloadfile/ -- see Step 4.)
 curl -s "http://<CAMERA_IP>/downloadfile/soccercam/build.txt"
-# expect pak=<the file you flashed> and rootshell=<what you chose>
+# expect pak=<the file you flashed>, rootshell=<what you chose> and
+# bitrate=S39(mbps=35,min_qp=25)
 
 # 4. Verify HTTP unlock works (try fetching a small file from /mnt/sda)
 curl -I "http://<CAMERA_IP>/downloadfile/test"
@@ -426,12 +449,58 @@ the microSD card and editing it on a PC (any method that places files under
 
 | file | purpose |
 |---|---|
-| `/mnt/sda/netstate/home_macs.txt` | Override the baked-in MAC list. One MAC per line, lowercase. |
+| `/mnt/sda/netstate/home_macs.txt` | More home routers, **added to** the ones baked in at build time. One MAC per line; `#` starts a comment; a line that is not a MAC address is ignored. (Before build 4931 this file replaced the baked-in list.) |
 | `/mnt/sda/netstate/override` | Presence (any content) makes the daemon yield. You then control recording state via UI/API as normal. Delete the file to re-engage the daemon. |
 | `/mnt/sda/netstate/log` | Decision log (auto-rotates at 256 KB). Read via the HTTP unlock. |
 
-This means you can change networks, add a second known-home network,
-or temporarily disable the daemon's behavior, all without re-flashing.
+This means you can add a second known-home network or temporarily disable the
+daemon's behavior without re-flashing.
+
+### If you replace your home router
+
+The camera knows "home" by the router's MAC address, so a new router looks like
+a field and the camera will record at home. Put the new router's MAC address
+(Step 1) on a line in `/mnt/sda/netstate/home_macs.txt`. The daemon reads the
+file every 30 seconds; no reboot and no rebuild. The old router's address stays
+in the firmware, which only matters if you take that router to a field.
+
+## Changing the recording bitrate without re-flashing
+
+While the camera records, `S39_Bitrate` runs the main stream at 35 Mbps. When
+recording stops it puts the camera's own rate back. To change that, put a file
+at `/mnt/sda/soccercam/bitrate.conf` (start from
+`runtime/bitrate/bitrate.conf.example`):
+
+```
+mbps=35
+min_qp=25
+```
+
+- `mbps`: `0` leaves the stream at the camera's own setting (at most 20480
+  kbps). `21` to `45` is the rate while recording.
+- `min_qp`: `8` to `25`. Leave it at 25 unless you are using the picture
+  regions.
+
+It is re-read every 20 seconds. A file with a mistake in it is rejected whole
+and the stream stays at the camera's own rate; the reason is in
+`/mnt/sda/soccercam/bitrate.log`, which also records every rate the script set
+and what the encoder reported back.
+
+What to know about the higher rate:
+
+- **35 is a ceiling, not a promise.** The encoder stops spending when the
+  picture is as good as its quality floor allows. On a still scene the file is
+  far smaller.
+- **Space.** 15.8 GB an hour at 35 Mbps, against 9.4 at 20480 kbps.
+- **Missing frames.** At any rate, including the camera's own, a recording now
+  and then lacks a single frame. At 30 and 35 Mbps that was no more frequent
+  than in the one sample at the camera's own rate; at 40 and 45 about three
+  times as frequent (`training/docs/EXPERIMENTS.md`, EXP-ENC-15). That is why
+  the default is 35.
+- **Live view** starts to lose frames above about 35 Mbps. The recording does
+  not.
+- **It has not been run on a game yet.** The measurements are of a still room
+  made to demand the full rate.
 
 ## Troubleshooting
 
