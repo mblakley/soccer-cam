@@ -1075,3 +1075,208 @@ class TestReolinkDownloadFailureReason:
         ):
             assert await camera.download_file("Rec/x.mp4", str(tmp_path / "x")) is False
         assert camera.last_download_error == "ConnectionResetError"
+
+
+# ── Sessions, debug-log redaction, firmware detection ────────────────
+
+
+def _camera_with(client, tmp_path):
+    return ReolinkCamera(_make_config(), str(tmp_path), client=client)
+
+
+def _get(status, text=""):
+    resp = MagicMock()
+    resp.status_code = status
+    resp.text = text
+    return resp
+
+
+# What build_soccercam.sh writes to /etc/soccercam_build (served as build.txt).
+_CUSTOM_MANIFEST = """variant=soccercam
+pak=IPC_566SD664M16MP.4928_roiqp_fieldhook_lan.pak
+base=v3.0.0.4867_2505072124
+kbps=20480
+netstate=v3
+rootshell=lan(0.0.0.0:2323)
+roiqp=S37+kflow_videoenc_setroi_fix+multiwin
+commit=a7f0d3f
+"""
+
+
+def _get_enc_with_rates(rates):
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = [
+        {
+            "cmd": "GetEnc",
+            "code": 0,
+            "value": {"Enc": {"mainStream": {"bitRate": rates[-1]}}},
+            "range": {"Enc": [{"mainStream": {"bitRate": rates}}]},
+        }
+    ]
+    return resp
+
+
+class TestReolinkSessions:
+    @pytest.mark.asyncio
+    async def test_close_logs_out_a_held_session(self, tmp_path):
+        client = AsyncMock()
+        client.post.return_value = _success_response("Logout", {"rspCode": 200})
+        cam = _camera_with(client, tmp_path)
+        cam._token, cam._token_expiry = "abc123", 9e18
+        await cam.close()
+        url = client.post.call_args.args[0]
+        assert "cmd=Logout&token=abc123" in url
+        assert cam._token is None
+
+    @pytest.mark.asyncio
+    async def test_close_without_a_session_sends_nothing(self, tmp_path):
+        client = AsyncMock()
+        await _camera_with(client, tmp_path).close()
+        client.post.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_token_the_camera_rejects_is_replaced_once(self, tmp_path):
+        rejected = MagicMock()
+        rejected.status_code = 200
+        rejected.json.return_value = [
+            {
+                "cmd": "GetEnc",
+                "code": 1,
+                "error": {"detail": "please login first", "rspCode": -6},
+            }
+        ]
+        client = AsyncMock()
+        client.post.side_effect = [
+            rejected,
+            _login_response(),
+            _success_response("GetEnc", {"Enc": {}}),
+        ]
+        cam = _camera_with(client, tmp_path)
+        cam._token, cam._token_expiry = "stale", 9e18
+        data = await cam._api_call(client, "GetEnc", {"channel": 0})
+        assert data[0]["code"] == 0
+        assert "cmd=Login" in client.post.call_args_list[1].args[0]
+
+    @pytest.mark.asyncio
+    async def test_a_second_rejection_is_returned_not_retried_forever(self, tmp_path):
+        rejected = MagicMock()
+        rejected.status_code = 200
+        rejected.json.return_value = [
+            {"cmd": "GetEnc", "code": 1, "error": {"rspCode": -6}}
+        ]
+        client = AsyncMock()
+        client.post.side_effect = [rejected, _login_response(), rejected]
+        cam = _camera_with(client, tmp_path)
+        cam._token, cam._token_expiry = "stale", 9e18
+        data = await cam._api_call(client, "GetEnc", {"channel": 0})
+        assert data[0]["error"]["rspCode"] == -6
+        assert client.post.await_count == 3
+
+
+class TestDebugLogRedaction:
+    def test_passwords_are_redacted(self):
+        from video_grouper.cameras.reolink import redact_passwords
+
+        body = '[{"cmd": "Login", "param": {"User": {"userName": "admin", "password": "s3cr\\"et"}}}]'
+        out = redact_passwords(body)
+        assert "s3cr" not in out
+        assert '"password": "***"' in out
+        assert '"userName": "admin"' in out
+
+    @pytest.mark.asyncio
+    async def test_the_login_request_log_holds_no_password(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("LOG_LEVEL", "debug")
+        # conftest's autouse mock_file_system stubs os.makedirs
+        (tmp_path / "camera_http_logs").mkdir()
+        cam = ReolinkCamera(_make_config(), str(tmp_path))
+        cam.password = "topsecret"
+        request = httpx.Request(
+            "POST",
+            "http://192.168.1.200/cgi-bin/api.cgi?cmd=Login&token=null",
+            json=[
+                {
+                    "cmd": "Login",
+                    "param": {"User": {"userName": "admin", "password": "topsecret"}},
+                }
+            ],
+        )
+        response = httpx.Response(200, json=[{"code": 0}], request=request)
+        await cam._log_http_call("login", request, response)
+        logged = "".join(
+            p.read_text() for p in (tmp_path / "camera_http_logs").iterdir()
+        )
+        assert "topsecret" not in logged
+        assert '"password": "***"' in logged or '"password":"***"' in logged
+
+
+class TestReolinkFirmwareDetection:
+    def test_manifest_lines_are_parsed(self):
+        from video_grouper.cameras.reolink import parse_build_manifest
+
+        m = parse_build_manifest(_CUSTOM_MANIFEST)
+        assert m["variant"] == "soccercam"
+        assert m["netstate"] == "v3"
+        assert m["rootshell"] == "lan(0.0.0.0:2323)"
+        # older builds wrote "key: value"
+        assert (
+            parse_build_manifest("build: fps_demo\ncapture_fps: 20")["build"]
+            == "fps_demo"
+        )
+
+    @pytest.mark.parametrize(
+        ("rates", "kind"),
+        [
+            ([3072, 10240, 20480], "custom"),
+            ([1024, 8192, 12288], "stock"),
+            ([1024, 16384], "unknown"),
+            ([], "unknown"),
+        ],
+    )
+    def test_kind_from_the_bitrate_list(self, rates, kind):
+        from video_grouper.cameras.reolink import firmware_from_bitrates
+
+        assert firmware_from_bitrates(rates) == kind
+
+    @pytest.mark.asyncio
+    async def test_a_manifest_means_custom_firmware_with_no_login(self, tmp_path):
+        client = AsyncMock()
+        client.get.return_value = _get(200, _CUSTOM_MANIFEST)
+        fw = await _camera_with(client, tmp_path).detect_firmware()
+        assert fw.kind == "custom" and fw.source == "manifest"
+        assert fw.manages_recording is True  # netstate= present
+        assert "soccercam/build.txt" in client.get.call_args.args[0]
+        client.post.assert_not_called()  # no login needed
+
+    @pytest.mark.asyncio
+    async def test_a_custom_manifest_without_netstate_does_not_manage_recording(
+        self, tmp_path
+    ):
+        client = AsyncMock()
+        client.get.return_value = _get(200, "variant=comprehensive\npak=x.pak\n")
+        fw = await _camera_with(client, tmp_path).detect_firmware()
+        assert fw.kind == "custom" and fw.manages_recording is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("rates", "kind"),
+        [([3072, 10240, 20480], "custom"), ([1024, 8192, 12288], "stock")],
+    )
+    async def test_without_a_manifest_the_bitrate_list_decides(
+        self, tmp_path, rates, kind
+    ):
+        client = AsyncMock()
+        client.get.return_value = _get(404)
+        client.post.side_effect = [_login_response(), _get_enc_with_rates(rates)]
+        fw = await _camera_with(client, tmp_path).detect_firmware()
+        assert (fw.kind, fw.source) == (kind, "bitrate list")
+        assert fw.manages_recording is False
+
+    @pytest.mark.asyncio
+    async def test_a_camera_that_cannot_be_asked_is_unknown(self, tmp_path):
+        client = AsyncMock()
+        client.get.side_effect = httpx.ConnectError("no route")
+        client.post.side_effect = httpx.ConnectError("no route")
+        fw = await _camera_with(client, tmp_path).detect_firmware()
+        assert fw.kind == "unknown"
+        assert "not reachable" in fw.source

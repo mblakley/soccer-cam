@@ -1,7 +1,9 @@
 import json
 import logging
 import os
+import re
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -106,6 +108,95 @@ def reolink_rejection(data: list[dict] | None) -> str:
     return "camera refused: " + ", ".join(parts)
 
 
+_PASSWORD_FIELD = re.compile(r'("password"\s*:\s*)"(?:[^"\\]|\\.)*"')
+
+
+def redact_passwords(body: str) -> str:
+    """``body`` with the value of every JSON ``"password"`` field replaced, so
+    the debug HTTP logs never hold the camera login (Login, ModifyUser)."""
+    return _PASSWORD_FIELD.sub(r'\1"***"', body)
+
+
+# ── Firmware: stock or custom ─────────────────────────────────────────
+#
+# Every build reports the same stock version string, so the firmware is told
+# apart by what it serves. Custom firmware writes a build manifest of
+# ``key=value`` lines (``variant=``, ``pak=``, ``netstate=``, ``rootshell=``,
+# ``roiqp=`` ...) that is readable with no login at BUILD_MANIFEST_PATH; stock
+# firmware answers 404 there. Builds older than the manifest are told apart by
+# the main-stream bitrate list instead: stock firmware's ends at 12288, custom
+# firmware's at 20480 (reolink-firmware-patching/docs/FIRMWARE_PATCH_NOTES.md).
+BUILD_MANIFEST_PATH = "/downloadfile/soccercam/build.txt"
+STOCK_FIRMWARE_MAX_BITRATE = 12288
+CUSTOM_FIRMWARE_MAX_BITRATE = 20480
+
+
+@dataclass(frozen=True)
+class ReolinkFirmware:
+    """What a Reolink camera runs: ``kind`` is "stock", "custom" or "unknown"
+    (could not tell); ``manifest`` holds a custom build's manifest lines."""
+
+    kind: str
+    manifest: dict[str, str] = field(default_factory=dict)
+    source: str = ""  # how it was told: "manifest", "bitrate list", or why not
+
+    @property
+    def manages_recording(self) -> bool:
+        """True when the camera's own daemon switches recording on and off
+        (custom firmware whose manifest has a ``netstate=`` line), so nothing
+        else may set the recording schedule."""
+        return self.kind == "custom" and bool(self.manifest.get("netstate"))
+
+
+def parse_build_manifest(text: str) -> dict[str, str]:
+    """The ``key=value`` lines of a build manifest (older builds wrote
+    ``key: value``); anything else is ignored."""
+    manifest: dict[str, str] = {}
+    for line in text.splitlines():
+        for sep in ("=", ":"):
+            key, found, value = line.partition(sep)
+            if found and key.strip() and " " not in key.strip():
+                manifest[key.strip()] = value.strip()
+                break
+    return manifest
+
+
+def firmware_from_bitrates(rates: list[int]) -> str:
+    """ "custom", "stock" or "unknown" from the main-stream bitrate list."""
+    if not rates:
+        return "unknown"
+    top = max(rates)
+    if top >= CUSTOM_FIRMWARE_MAX_BITRATE:
+        return "custom"
+    if top <= STOCK_FIRMWARE_MAX_BITRATE:
+        return "stock"
+    return "unknown"
+
+
+async def fetch_build_manifest(
+    ip: str, client: httpx.AsyncClient | None = None
+) -> dict[str, str] | None:
+    """The camera's build manifest, ``{}`` when it has none (HTTP 404: stock
+    firmware, or a custom build older than the manifest), or ``None`` when
+    the camera could not be asked (no answer, another status)."""
+    url = f"http://{ip}{BUILD_MANIFEST_PATH}"
+    own = client is None
+    http = client or httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0))
+    try:
+        response = await http.get(url)
+    except httpx.HTTPError as e:
+        logger.debug("Reolink build manifest at %s not reachable: %s", ip, e)
+        return None
+    finally:
+        if own:
+            await http.aclose()
+    if response.status_code == 404:
+        return {}
+    if response.status_code != 200:
+        return None
+    return parse_build_manifest(response.text)
+
+
 class ReolinkCamera(Camera):
     """ReoLink camera implementation using the ReoLink HTTP JSON API."""
 
@@ -186,25 +277,60 @@ class ReolinkCamera(Camera):
         action: int = 0,
         log_name: str = "",
     ) -> list[dict] | None:
-        """Make an authenticated API call. Returns the JSON response array or None."""
-        if not await self._ensure_token(client):
-            return None
+        """Make an authenticated API call. Returns the JSON response array or None.
 
-        url = self._api_url(cmd)
-        payload = [{"cmd": cmd, "action": action, "param": param}]
-        response = await client.post(url, json=payload)
-        await self._log_http_call(log_name or cmd, response.request, response)
+        A token the camera no longer accepts (rspCode -6 "please login first":
+        it was logged out, or the camera rebooted) is replaced by one fresh
+        login and the call is made once more.
+        """
+        for attempt in (1, 2):
+            if not await self._ensure_token(client):
+                return None
 
-        if response.status_code != 200:
-            logger.error(f"API call {cmd} failed with status {response.status_code}")
-            return None
+            url = self._api_url(cmd)
+            payload = [{"cmd": cmd, "action": action, "param": param}]
+            response = await client.post(url, json=payload)
+            await self._log_http_call(log_name or cmd, response.request, response)
 
-        data = response.json()
-        if not data:
-            logger.error(f"API call {cmd} returned empty response")
-            return None
+            if response.status_code != 200:
+                logger.error(
+                    f"API call {cmd} failed with status {response.status_code}"
+                )
+                return None
 
-        return data
+            data = response.json()
+            if not data:
+                logger.error(f"API call {cmd} returned empty response")
+                return None
+
+            error = data[0].get("error") if isinstance(data[0], dict) else None
+            if attempt == 1 and isinstance(error, dict) and error.get("rspCode") == -6:
+                logger.info(
+                    "Reolink %s: token no longer accepted; logging in again", cmd
+                )
+                self._token = None
+                self._token_expiry = 0
+                continue
+            return data
+        return None
+
+    async def _logout(self, client: httpx.AsyncClient) -> None:
+        """End this instance's API session on the camera, if it has one.
+
+        The camera allows only a few sessions at once and holds an abandoned
+        one for its whole lease (an hour), so every login must be paired with
+        a logout. Best effort: a camera that does not answer is not an error.
+        """
+        token = self._token
+        if not token:
+            return
+        self._token = None
+        self._token_expiry = 0
+        url = f"http://{self.device_ip}/cgi-bin/api.cgi?cmd=Logout&token={token}"
+        try:
+            await client.post(url, json=[{"cmd": "Logout", "action": 0, "param": {}}])
+        except Exception as e:
+            logger.debug("Reolink logout from %s failed: %s", self.device_ip, e)
 
     def _refusal(self, cmd: str, data: list[dict] | None) -> str:
         """:func:`reolink_rejection` for ``cmd``'s response, logged when refused."""
@@ -462,7 +588,9 @@ class ReolinkCamera(Camera):
                 await f.write(f"  {key}: {value}\n")
             if request.content:
                 await f.write("\nBody:\n")
-                await f.write(request.content.decode("utf-8", errors="ignore"))
+                await f.write(
+                    redact_passwords(request.content.decode("utf-8", errors="ignore"))
+                )
 
         res_filename = os.path.join(self._log_dir, f"{timestamp}_{name}_response.log")
         async with aiofiles.open(res_filename, "w") as f:
@@ -1104,6 +1232,46 @@ class ReolinkCamera(Camera):
 
         return results
 
+    async def detect_firmware(self) -> ReolinkFirmware:
+        """Whether this camera runs stock or custom firmware.
+
+        The build manifest first (no login); without one, the main-stream
+        bitrate list from ``GetEnc`` (logs in: call :meth:`close` afterwards
+        so the session is ended).
+        """
+        client, close_client = self._get_client()
+        try:
+            manifest = await fetch_build_manifest(self.device_ip, client)
+            if manifest and {"pak", "variant", "build"} & manifest.keys():
+                return ReolinkFirmware("custom", manifest, "manifest")
+            try:
+                data = await self._api_call(
+                    client,
+                    "GetEnc",
+                    {"channel": self.channel},
+                    action=1,
+                    log_name="detect_firmware_get_enc",
+                )
+            except httpx.HTTPError as e:
+                return ReolinkFirmware("unknown", {}, f"camera not reachable: {e}")
+            rates = (
+                listed_main_bitrates(data[0])
+                if data and data[0].get("code") == 0
+                else []
+            )
+            kind = firmware_from_bitrates(rates)
+            if kind != "unknown":
+                return ReolinkFirmware(kind, {}, "bitrate list")
+            why = (
+                "no answer for the build manifest"
+                if manifest is None
+                else "no build manifest and no bitrate list"
+            )
+            return ReolinkFirmware("unknown", {}, why)
+        finally:
+            if close_client:
+                await client.aclose()
+
     async def apply_optimal_settings(self, timezone: str = "") -> list[ConfigResult]:
         results: list[ConfigResult] = []
         client, close_client = self._get_client()
@@ -1463,6 +1631,13 @@ class ReolinkCamera(Camera):
 
     async def close(self):
         logger.info("Closing ReolinkCamera resources")
+        if self._token:
+            client, close_client = self._get_client()
+            try:
+                await self._logout(client)
+            finally:
+                if close_client:
+                    await client.aclose()
         if self._client:
             try:
                 await self._client.aclose()

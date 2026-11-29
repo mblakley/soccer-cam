@@ -2831,3 +2831,43 @@ server to re-offer acknowledged commands with no result, which is its own change
 `video_grouper/task_processors/device_link_processor.py`, `tests/test_device_link_processor.py`,
 `tests/integrations/device_link/test_ttt_device_link.py`,
 `tests/integrations/device_link/test_null_device_link.py`.
+
+## Decision: every Reolink login is paired with a logout; firmware is detected, not assumed (2026-11-29)
+
+**Context.** Setup is to configure the camera through its API right after it is selected, applying
+everything it can, and that differs between stock and custom firmware. Two prerequisites were
+missing:
+- **Sessions leaked.** Nothing in `video_grouper` sent `Logout`. Each setup "Test" (`probe_reolink`,
+  `ReolinkCamera.check_availability`), each tray pause/resume, and each service restart left a
+  session open. Per the custom-firmware work, the camera allows five sessions and holds an
+  abandoned one for its lease (an hour), so a few clicks could lock setup out of the camera.
+- **The firmware could not be told apart.** Every build reports the same stock version string.
+
+**Decided.**
+- **Logout everywhere a session is opened and not kept.** `ReolinkCamera.close()` logs out the
+  session it holds; setup's camera test and the tray call it. The `discovery.py` helpers
+  (`probe_reolink`, `configure_always_record`, `change_password`) log out in a `finally`. A failed
+  logout is not an error.
+- **A rejected token is replaced once.** `_api_call` logs in again and retries once on rspCode -6
+  ("please login first": logged out, or the camera rebooted). Before, the instance kept sending the
+  dead token until its lease ran out.
+- **Firmware detection** (`ReolinkCamera.detect_firmware`, `ReolinkFirmware`):
+  - First, `GET /downloadfile/soccercam/build.txt` with no login. Custom firmware serves its build
+    manifest there (`key=value` lines: `variant=`, `pak=`, `netstate=`, ...) and stock answers 404.
+  - Without a manifest, the main-stream bitrate list from `GetEnc`: it ends at 20480 on custom
+    firmware and 12288 on stock firmware.
+  - Otherwise "unknown".
+  - `manages_recording` is true for custom firmware with a `netstate=` line. Its daemon switches
+    recording on at the field and off at home, so setup must not set the recording schedule there.
+- **No password in the debug HTTP logs.** With `LOG_LEVEL=debug`, `_log_http_call` wrote every
+  request body to `<storage>/camera_http_logs/`, so `Login` and `ModifyUser` put the camera
+  password on disk in plain text. Password fields are now replaced with `***`. Files written before
+  this change may still hold it: delete `<storage>/camera_http_logs/` (they are debug output only).
+
+**Not verified on a camera.** The manifest path and the -6 retry were not exercised against the
+camera for this change. The bitrate lists and the refusal shapes are the ones recorded on
+2026-11-29.
+
+**Files:** `video_grouper/cameras/reolink.py`, `video_grouper/cameras/discovery.py`,
+`video_grouper/web/setup/router.py`, `video_grouper/tray/main.py`, `tests/test_reolink_camera.py`,
+`tests/test_camera_discovery.py`, `tests/web/test_setup_wizard.py`.
