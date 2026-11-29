@@ -250,6 +250,24 @@ def _reolink_error(cmd):
     return MockResponse(json_data=[{"cmd": cmd, "code": 1}])
 
 
+# Main-stream bitrate lists as GetEnc (action=1) gives them in ``range``.
+# Stock firmware: the list ends at 12288. Custom firmware: the Duo 3's own
+# reply on 2026-11-29, where the list ends at 20480 and has no 12288.
+CUSTOM_FIRMWARE_RATES = [3072, 4096, 5120, 6144, 7168, 8192, 9216, 10240, 20480]
+STOCK_FIRMWARE_RATES = [1024, 2048, 3072, 4096, 5120, 6144, 7168, 8192, 10240, 12288]
+
+
+def _get_enc(main_stream, rates=None):
+    """A GetEnc action=1 reply: the current Enc plus, when ``rates`` is given,
+    the range block that lists the allowed main-stream bitrates."""
+    entry = {"cmd": "GetEnc", "code": 0, "value": {"Enc": {"mainStream": main_stream}}}
+    if rates is not None:
+        entry["range"] = {
+            "Enc": [{"mainStream": {"bitRate": rates, "gop": {"min": 1, "max": 2}}}]
+        }
+    return MockResponse(json_data=[entry])
+
+
 class TestReolinkGetSettings:
     @pytest.mark.asyncio
     async def test_reads_all_settings(self, tmp_path):
@@ -376,17 +394,9 @@ class TestReolinkApplySettings:
                 "SetRecV20": _reolink_ok("SetRecV20"),
                 "SetNtp": _reolink_ok("SetNtp"),
                 "SetTime": _reolink_ok("SetTime"),
-                "GetEnc": _reolink_ok(
-                    "GetEnc",
-                    {
-                        "Enc": {
-                            "mainStream": {
-                                "vType": "h265",
-                                "bitRate": 4096,
-                                "frameRate": 15,
-                            }
-                        }
-                    },
+                "GetEnc": _get_enc(
+                    {"vType": "h265", "bitRate": 4096, "frameRate": 15},
+                    STOCK_FIRMWARE_RATES,
                 ),
                 "SetEnc": _reolink_ok("SetEnc"),
                 "GetTime": _reolink_ok(
@@ -426,7 +436,7 @@ class TestReolinkApplySettings:
 
         enc = next(r for r in results if r["setting"] == "encoding")
         assert "FPS" in enc["applied_value"]
-        assert "bitrate" in enc["applied_value"]
+        assert "bitrate 4096->12288kbps" in enc["applied_value"]
 
         dst = next(r for r in results if r["setting"] == "dst")
         assert dst["success"] is True
@@ -443,44 +453,37 @@ class TestReolinkApplySettings:
             {
                 "SetRecV20": _reolink_ok("SetRecV20"),
                 "SetNtp": _reolink_ok("SetNtp"),
-                "GetEnc": _reolink_ok(
-                    "GetEnc",
+                "GetEnc": _get_enc(
                     {
-                        "Enc": {
-                            "mainStream": {
-                                "vType": "h265",
-                                "bitRate": 12288,
-                                "frameRate": 20,
-                                "gop": 2,
-                                "profile": "High",
-                            }
-                        }
+                        "vType": "h265",
+                        "bitRate": 12288,
+                        "frameRate": 20,
+                        "gop": 2,
+                        "profile": "High",
                     },
+                    STOCK_FIRMWARE_RATES,
                 ),
             },
         )
         results = await cam.apply_optimal_settings()
         enc = next(r for r in results if r["setting"] == "encoding")
-        assert "No changes needed" in enc["applied_value"]
+        assert enc["applied_value"] == "No changes needed"
 
     @staticmethod
-    def _enc_responses(set_enc_response):
+    def _enc_responses(set_enc_response, rates=CUSTOM_FIRMWARE_RATES, bit_rate=6144):
         return {
-            "GetEnc": _reolink_ok(
-                "GetEnc",
-                {
-                    "Enc": {
-                        "mainStream": {
-                            "bitRate": 6144,
-                            "frameRate": 20,
-                            "gop": 1,
-                            "profile": "High",
-                        }
-                    }
-                },
+            "GetEnc": _get_enc(
+                {"bitRate": bit_rate, "frameRate": 20, "gop": 1, "profile": "High"},
+                rates,
             ),
             "SetEnc": set_enc_response,
         }
+
+    @staticmethod
+    def _sent_main(cam):
+        set_enc = [b for b in cam._client.posted if b[0]["cmd"] == "SetEnc"]
+        assert len(set_enc) == 1
+        return set_enc[0][0]["param"]["Enc"]["mainStream"]
 
     @pytest.mark.asyncio
     async def test_sends_gop_inside_the_cameras_1_to_2_range(self, tmp_path):
@@ -496,7 +499,7 @@ class TestReolinkApplySettings:
         assert main["gop"] == OPTIMAL_MAIN_GOP == 2
         assert 1 <= main["gop"] <= 2
         # The bitrate rides in the same call, so it is only applied if gop is valid.
-        assert main["bitRate"] == 12288
+        assert main["bitRate"] == 20480  # this camera's highest listed value
         enc = next(r for r in results if r["setting"] == "encoding")
         assert enc["success"] is True
         assert "GOP 1->2s" in enc["applied_value"]
@@ -521,7 +524,73 @@ class TestReolinkApplySettings:
         assert "rspCode -13" in enc["error"]
         assert "set config failed" in enc["error"]
         assert "nothing changed" in enc["error"]
-        assert "bitrate 6144->12288kbps" in enc["error"]  # what was attempted
+        assert "bitrate 6144->20480kbps" in enc["error"]  # what was attempted
+
+    @pytest.mark.asyncio
+    async def test_bitrate_is_the_highest_the_firmware_lists(self, tmp_path):
+        """Stock firmware lists up to 12288; custom firmware on the Duo 3 lists
+        3072-10240 and 20480 and refuses 12288 with rspCode -4. The largest
+        listed value is used either way."""
+        cases = ((STOCK_FIRMWARE_RATES, 12288), (CUSTOM_FIRMWARE_RATES, 20480))
+        for rates, want in cases:
+            cam = _reolink_camera(
+                tmp_path, self._enc_responses(_reolink_ok("SetEnc"), rates)
+            )
+            await cam.apply_optimal_settings()
+            assert self._sent_main(cam)["bitRate"] == want
+
+    @pytest.mark.asyncio
+    async def test_already_at_the_highest_listed_bitrate_is_left_alone(self, tmp_path):
+        cam = _reolink_camera(
+            tmp_path, self._enc_responses(_reolink_ok("SetEnc"), bit_rate=20480)
+        )
+        results = await cam.apply_optimal_settings()
+        assert self._sent_main(cam)["bitRate"] == 20480  # only gop changes
+        enc = next(r for r in results if r["setting"] == "encoding")
+        assert "bitrate" not in enc["applied_value"]
+
+    @pytest.mark.asyncio
+    async def test_a_short_list_uses_its_top_and_notes_it_is_low(self, tmp_path):
+        cam = _reolink_camera(
+            tmp_path,
+            self._enc_responses(_reolink_ok("SetEnc"), [2048, 4096, 8192], 2048),
+        )
+        results = await cam.apply_optimal_settings()
+        assert self._sent_main(cam)["bitRate"] == 8192
+        enc = next(r for r in results if r["setting"] == "encoding")
+        assert enc["success"] is True
+        assert "highest bitrate 8192kbps is below 12288kbps" in enc["applied_value"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("rates", [None, []])
+    async def test_no_listed_bitrates_leaves_the_bitrate_alone(self, tmp_path, rates):
+        cam = _reolink_camera(
+            tmp_path, self._enc_responses(_reolink_ok("SetEnc"), rates)
+        )
+        results = await cam.apply_optimal_settings()
+        assert self._sent_main(cam)["bitRate"] == 6144  # unchanged
+        enc = next(r for r in results if r["setting"] == "encoding")
+        assert (
+            "camera lists no bitrates; bitrate left unchanged" in (enc["applied_value"])
+        )
+
+    @pytest.mark.asyncio
+    async def test_an_unlisted_bitrate_refusal_is_reported(self, tmp_path):
+        # The camera's own reply to bitRate=12288, recorded 2026-11-29.
+        refused = MockResponse(
+            json_data=[
+                {
+                    "cmd": "SetEnc",
+                    "code": 1,
+                    "error": {"detail": "param error", "rspCode": -4},
+                }
+            ]
+        )
+        cam = _reolink_camera(tmp_path, self._enc_responses(refused))
+        results = await cam.apply_optimal_settings()
+        enc = next(r for r in results if r["setting"] == "encoding")
+        assert enc["success"] is False
+        assert 'rspCode -4, "param error"' in enc["error"]
 
     @pytest.mark.asyncio
     async def test_refusal_carried_in_value_with_code_zero_is_not_success(
