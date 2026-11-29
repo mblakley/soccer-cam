@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 from video_grouper.integrations.registry import Provider
@@ -74,12 +73,11 @@ class CameraContact:
     """Whether this install could reach one of its cameras, as its camera
     poller last found it (no extra call to the camera). Away from this
     install's network -- at a game, on its battery -- a camera is unreachable
-    and that is normal, so this is reported as a fact, not as a fault."""
+    and that is normal, so this is reported as a fact, not as a fault. No
+    timestamp is sent: the other end times reports by its own clock, since
+    this computer's clock can be wrong."""
 
     reachable: bool  # the latest poll reached the camera
-    last_contact_at: (
-        datetime | None
-    )  # when this install last reached it (UTC); None: never
 
 
 @dataclass(frozen=True)

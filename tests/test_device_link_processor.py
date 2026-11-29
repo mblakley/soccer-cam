@@ -6,7 +6,6 @@ tests/integrations/device_link/test_ttt_device_link.py."""
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -61,19 +60,18 @@ async def test_heartbeats_every_tick(tmp_path):
 
 @pytest.mark.asyncio
 async def test_heartbeat_carries_what_the_pollers_found(tmp_path):
-    reached = datetime(2026, 11, 28, 20, 0, tzinfo=UTC)
     cameras = [
-        SimpleNamespace(name="front", reachable=True, last_reachable_at=reached),
-        SimpleNamespace(name="back", reachable=False, last_reachable_at=None),
+        SimpleNamespace(name="front", reachable=True),
+        SimpleNamespace(name="back", reachable=False),
         # not polled here (or not yet since start-up): left out
-        SimpleNamespace(name="side", reachable=None, last_reachable_at=reached),
+        SimpleNamespace(name="side", reachable=None),
     ]
     link = FakeDeviceLink()
     await _processor(tmp_path, link, cameras=lambda: cameras).discover_work()
     assert link.contact_reports == [
         {
-            "front": CameraContact(reachable=True, last_contact_at=reached),
-            "back": CameraContact(reachable=False, last_contact_at=None),
+            "front": CameraContact(reachable=True),
+            "back": CameraContact(reachable=False),
         }
     ]
 
