@@ -978,13 +978,20 @@ class TTTApiClient:
         status: str,
         firmware_version: str | None = None,
         error_message: str | None = None,
+        reachable: bool | None = None,
     ) -> dict[str, Any] | None:
-        """Report camera status to TTT.
+        """Report a camera to TTT: whether this install reached it on its
+        latest poll (``reachable``; None makes no claim about contact). No
+        timestamp is sent: TTT times the report by its own clock.
 
         PATCH {api_base_url}/api/internal/device-link/camera-status
         """
         url = f"{self.api_base_url}/api/internal/device-link/camera-status"
-        data: dict[str, Any] = {"camera_id": camera_id, "status": status}
+        data: dict[str, Any] = {
+            "camera_id": camera_id,
+            "status": status,
+            "reachable": reachable,
+        }
         if firmware_version:
             data["firmware_version"] = firmware_version
         if error_message:

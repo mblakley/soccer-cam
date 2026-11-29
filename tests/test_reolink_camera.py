@@ -836,6 +836,27 @@ class TestReolinkConnectionState:
         assert timeframes[0][1].hour == 14
 
 
+# ── Contact as the poller observes it (Camera base) ───────────────────
+
+
+class TestCameraContact:
+    def test_not_polled_since_start_up_claims_nothing(self, tmp_path):
+        """Even with a connection history (restored as is_connected), nothing
+        is claimed about reaching the camera until a poll has checked it."""
+        camera = ReolinkCamera(config=_make_config(), storage_path=str(tmp_path))
+        camera._is_connected = True
+        assert camera.reachable is None
+
+    def test_polls_record_reachability(self, tmp_path):
+        camera = ReolinkCamera(config=_make_config(), storage_path=str(tmp_path))
+        camera.record_poll(True)
+        assert camera.reachable is True
+        camera.record_poll(False)
+        assert camera.reachable is False
+        camera.forget_poll()
+        assert camera.reachable is None
+
+
 # ── Datetime conversion helpers ───────────────────────────────────────
 
 

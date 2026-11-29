@@ -2064,6 +2064,23 @@ async def test_camera_disabled_on_this_machine_is_not_polled(
     )
     await poller.discover_work()
     mock_camera.check_availability.assert_not_called()
+    # Another computer polls it: this install claims nothing about reaching it.
+    mock_camera.forget_poll.assert_called_once_with()
+    mock_camera.record_poll.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", [True, False])
+async def test_each_poll_records_whether_the_camera_was_reached(
+    temp_storage, mock_config, mock_camera, available
+):
+    """The poll's own availability check is the contact report: no extra
+    camera call."""
+    mock_camera.check_availability.return_value = available
+    poller = _make_poller(temp_storage, mock_config, mock_camera)
+    await poller.discover_work()
+    mock_camera.check_availability.assert_called_once()
+    mock_camera.record_poll.assert_called_once_with(available)
 
 
 @pytest.mark.asyncio
