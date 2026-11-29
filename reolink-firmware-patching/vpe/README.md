@@ -12,6 +12,13 @@ place where an *exactly specified* geometric mapping can be imposed.
 | `seam_metric.py` | measure the seam: SCR (px) and detrended \|ln SSR\|, plus the acceptance gate |
 | `stitch_apply.py` | apply a calibration in the only correct order (scalars, then mesh) |
 
+The seam-calibration page in the app (`/stitch`) imports `lut2d.py`, `seam_echo.py`,
+`seam_layers.py`, `seam_metric.py`, `seam_vertical.py` and `stitch_apply.py` from here,
+plus `../runtime/camsh.py`. Those seven files are the ones the Windows installer and the
+Docker image carry (`video_grouper/installer/SoccerCam.spec`, `video_grouper/Dockerfile`),
+so calibration works from an installed copy as well as from a source checkout. Adding
+an import to them means adding the file to both lists.
+
 Design: `../docs/STITCH_CALIBRATION.md`. Boot hook: `../runtime/stitchcal/S98_StitchCal`,
 baked by `../builds/build_stitchcal.sh`.
 
