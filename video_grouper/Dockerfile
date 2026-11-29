@@ -78,6 +78,18 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY video_grouper/ /app/video_grouper/
 
+# The seam-calibration page (/stitch) loads its toolkit by path from
+# /app/reolink-firmware-patching (web/stitch_calibration.py). Only the modules it
+# imports go in, matching video_grouper/installer/SoccerCam.spec.
+COPY reolink-firmware-patching/vpe/lut2d.py \
+     reolink-firmware-patching/vpe/seam_echo.py \
+     reolink-firmware-patching/vpe/seam_layers.py \
+     reolink-firmware-patching/vpe/seam_metric.py \
+     reolink-firmware-patching/vpe/seam_vertical.py \
+     reolink-firmware-patching/vpe/stitch_apply.py \
+     /app/reolink-firmware-patching/vpe/
+COPY reolink-firmware-patching/runtime/camsh.py /app/reolink-firmware-patching/runtime/
+
 ENV PATH="/app/.venv/bin:${PATH}"
 
 RUN printf '"""Version information for Soccer-Cam."""\nVERSION = "%s"\nBUILD_NUMBER = "%s"\nFULL_VERSION = f"{VERSION}+{BUILD_NUMBER}"\n__version__ = VERSION\n__version_full__ = FULL_VERSION\n' \
