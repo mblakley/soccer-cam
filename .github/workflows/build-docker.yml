@@ -13,6 +13,7 @@ on:
       - 'pyproject.toml'
       - 'uv.lock'
       - 'Dockerfile'
+      - 'build_native_loader.py'
   pull_request:
     branches: [ main ]
     paths:
@@ -23,6 +24,7 @@ on:
       - 'pyproject.toml'
       - 'uv.lock'
       - 'Dockerfile'
+      - 'build_native_loader.py'
 
 jobs:
   build:

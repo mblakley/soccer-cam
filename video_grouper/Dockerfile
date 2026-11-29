@@ -24,7 +24,8 @@ RUN apt-get update && \
     add-apt-repository -y ppa:deadsnakes/ppa && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-        python${PYTHON_VERSION} python${PYTHON_VERSION}-venv && \
+        python${PYTHON_VERSION} python${PYTHON_VERSION}-venv \
+        python${PYTHON_VERSION}-dev build-essential && \
     rm -rf /var/lib/apt/lists/* && \
     ln -sf /usr/bin/python${PYTHON_VERSION} /usr/local/bin/python
 
@@ -40,6 +41,16 @@ COPY video_grouper/ ./video_grouper/
 # Build a self-contained .venv with only runtime deps (no dev/tray/service extras).
 # --frozen requires uv.lock to match pyproject.toml.
 RUN uv sync --frozen --no-dev
+
+# Compile the model loader's native module (licence and artifact checks;
+# without it the service runs the pure-Python fallback). The build tools go in
+# a throwaway venv, pinned to the versions in uv.lock, so the runtime .venv
+# stays runtime-only. Only the compiled .so is copied into the runtime stage.
+COPY build_native_loader.py ./
+RUN uv venv /tmp/native-build --python ${PYTHON_VERSION} && \
+    uv pip install --python /tmp/native-build "cython==3.2.4" "setuptools==80.9.0" && \
+    /tmp/native-build/bin/python build_native_loader.py build_ext --inplace && \
+    ls video_grouper/ball_tracking/_secure_loader_native*.so
 
 # Strip debug symbols from compiled extensions (~100-200 MB savings on
 # onnxruntime, opencv, av, numpy, pillow).
@@ -77,6 +88,7 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 COPY video_grouper/ /app/video_grouper/
+COPY --from=builder /app/video_grouper/ball_tracking/_secure_loader_native*.so /app/video_grouper/ball_tracking/
 
 # The seam-calibration page (/stitch) loads its toolkit by path from
 # /app/reolink-firmware-patching (web/stitch_calibration.py). Only the modules it
@@ -91,6 +103,9 @@ COPY reolink-firmware-patching/vpe/lut2d.py \
 COPY reolink-firmware-patching/runtime/camsh.py /app/reolink-firmware-patching/runtime/
 
 ENV PATH="/app/.venv/bin:${PATH}"
+
+# Fail the image build if the service would fall back to the Python loader.
+RUN python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'compiled model loader missing from the image'; print('native loader:', s._native.__file__)"
 
 RUN printf '"""Version information for Soccer-Cam."""\nVERSION = "%s"\nBUILD_NUMBER = "%s"\nFULL_VERSION = f"{VERSION}+{BUILD_NUMBER}"\n__version__ = VERSION\n__version_full__ = FULL_VERSION\n' \
         "${VERSION}" "${BUILD_NUMBER}" > /app/video_grouper/version.py

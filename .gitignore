@@ -17,6 +17,8 @@ video_grouper/utils/_ttt_config.py
 # documented security model.
 
 # Byte-compiled / optimized / DLL files
+# Cython output of build_native_loader.py (the .pyd/.so is ignored below)
+video_grouper/ball_tracking/_secure_loader_native.c
 __pycache__/
 *.py[cod]
 *$py.class
