@@ -334,9 +334,11 @@ Two ways to go past it:
    accidental write ran the main stream at 29.7 Mbps, QP 28, 20 fps, with no
    dropped frames, and `device` did not put its own value back. That write was
    uncontrolled (see lever 1b for why, and for the units and the restore step).
-   **A controlled run at a chosen rate above 20.97 Mbps has not been done**, so
-   whether more bitrate helps the far field, and whether the recorder keeps up
-   over a game, are still open. A line written for `setcbr` with `FrameRate`
+   **A controlled run was done on 2026-11-29 (EXP-ENC-14):** the rate asked is
+   the rate delivered at 26.2, 30 and 35 Mbps with every frame present; 40
+   loses frames and 50 collapses. The recorder wrote a clean two-minute file
+   at 30 Mbps. Still open: a game (the test scene was a still room), longer
+   than two minutes, and whether more bitrate helps the far field. A line written for `setcbr` with `FrameRate`
    given as 20 stood here before the session; it was wrong on both counts and
    has been removed.
 2. **Flash: raise the provisioned value.** Change `00 28 a0 52` at file offsets
@@ -584,7 +586,8 @@ the sensor, which any replacement would have to keep.
 | What the bands do to a recording of a real game from the camera's own encoder | **open**; needs a pitch with players. The dB figures in EXP-ENC-10 are an x265 proxy on one 2 s clip |
 | Whether `fieldroi` places the field correctly on the camera's own snapshot of a real pitch | **open** |
 | How the hook should tell a pitch from a still scene of one colour, and notice a camera moved after the bands went in | answered in build 4926: the outline must follow the picture, and the hook keeps looking (EXP-ENC-13). **Open:** whether that holds at a real pitch, and for outdoor scenes that are neither blank nor a pitch |
-| Whether more bitrate helps the far field, and whether the recorder keeps up above 20.97 Mbps | **open**; needs a controlled `setevbr` run |
+| Whether more bitrate helps the far field | **open**; needs a game |
+| Whether the stream and the recorder keep up above 20.97 Mbps | answered for two minutes: clean to 35 Mbps live, 30 Mbps recorded (EXP-ENC-14). **Open** over a game |
 | Does the rate controller give the bits `gop=2` frees to the frames between, or to bigger keyframes | **open on a game**; no difference visible on a TV scene (EXP-ENC-07) |
 | Does `gop=2` survive a day/night switch | **open**. It was still 2 after each reflash of these sessions |
 | Whether a snapshot costs frames while recording | **open**; the camera does not record at home |
