@@ -51,7 +51,8 @@ PRESETS: dict[str, list[_PresetStep]] = {
         (
             "stitch_correct",
             "stitch_correct",
-            # Opt-in seam calibration; user points this at their profile.
+            # Empty: the install's saved profile (<storage>/stitch_profile.json)
+            # is used when there is one. Set a path to use another calibration.
             {"stitch_profile_path": ""},
         ),
         (
