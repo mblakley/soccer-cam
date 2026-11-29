@@ -1,4 +1,13 @@
 #!/bin/bash
+# ---------------------------------------------------------------------------
+# AN EARLIER, NARROWER BUILDER. The recommended one is build_soccercam.sh, which
+# takes the same kind of arguments and makes one pak with everything in it.
+# This one is kept because it is the smallest thing that shows its own patch,
+# and it still works. What it builds:
+#   everything build_soccercam.sh does except seam calibration and segment
+#   rollover, and WITHOUT the two checks that builder ends with (boot chain
+#   identical to stock; must not record at home).
+# ---------------------------------------------------------------------------
 # Comprehensive soccer-cam firmware. Layers on STOCK, everything in one pak:
 #   - HTTP /downloadfile/ unlock                       (device, app)
 #   - Main-stream bitrate cap -> <kbps>                (router, app)
@@ -13,6 +22,7 @@
 # NOTE: <out.pak> MUST be named to the Reolink pattern or the camera rejects it on upload:
 #   IPC_NT15NA416MP.<build>_2505072124.Reolink-Duo-3-PoE.16MP.REOLINK_soccercam_comprehensive.pak
 set -euo pipefail
+echo "NOTE: build_soccercam_comprehensive.sh is an earlier, narrower builder; the recommended one is build_soccercam.sh." >&2
 STOCK="${1:?}"; OUT="${2:?}"; KBPS="${3:?}"; USER="${4:?}"; PASS="${5:?}"; RES_GB="${6:?}"; shift 6
 HOME_MACS="$*"; [[ -n "$HOME_MACS" ]] || { echo "ERROR: home MAC required"; exit 1; }
 case "$(basename "$OUT")" in

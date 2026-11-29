@@ -1,11 +1,46 @@
 #!/bin/bash
-# Comprehensive soccer-cam firmware + stitch-seam calibration boot hook.
+# THE soccer-cam firmware builder. One pak, layered on STOCK, with everything
+# the project recommends running:
 #
-# Everything build_soccercam_comprehensive.sh installs, plus:
-#   - /usr/bin/lut2d_ioctl            (static aarch64; get / set / compose)   (rootfs)
-#   - /etc/init.d/S98_StitchCal       (re-apply the seam correction at boot)  (rootfs)
-#   - /etc/init.d/S36_RootShell       (tcp/2323 recovery channel)              (rootfs)
-#   - /etc/init.d/S99_NetState  v3    (periodic segment rollover while away)   (rootfs)
+#   - HTTP /downloadfile/ unlock                       (device, app)
+#   - Main-stream bitrate cap -> <kbps>                (router, app)
+#   - Free-space reserve 500MiB -> <reserve_gb> GiB    (libStorageFileManager, app)
+#   - /etc/init.d/S99_NetState  v3    home/away recording, stub cleanup, and
+#                                     periodic segment rollover while away      (rootfs)
+#   - /usr/bin/recover_mp4 + /etc/init.d/S35_RecRecover   power-cut recovery   (rootfs)
+#   - /usr/bin/lut2d_ioctl + /etc/init.d/S98_StitchCal    seam calibration: a
+#                                     file drop on the SD card, re-applied at
+#                                     every boot; a no-op until one exists     (rootfs)
+#   - /etc/soccercam_build            what this pak is, readable over HTTP     (rootfs)
+#
+# It was build_stitchcal.sh until 2026-11-29. Seam calibration is not a separate
+# firmware: it is one of the things this one does. The narrower builders beside
+# it (build_soccercam_comprehensive.sh, build_soccercam_v2.sh, build_netstate.sh,
+# build_bitrate_cap.sh, build_http_unlock.sh) are the steps this was built up
+# from; they still work and are kept for that, not as alternatives to choose
+# between.
+#
+# NO ROOT SHELL UNLESS YOU ASK FOR ONE. Until 2026-11-29 this builder always
+# installed /etc/init.d/S36_RootShell: /bin/sh on tcp/2323, no login, on every
+# interface. Anyone on the camera's network could run anything as root, and on
+# this firmware that includes reading the camera's admin name and password out
+# of S99_NetState. It is now opt-in:
+#
+#   SOCCERCAM_ROOTSHELL=none      (default) no shell is installed
+#   SOCCERCAM_ROOTSHELL=recovery  the shell listens on 192.168.0.3 only. That is
+#                                 the address the camera boots on and KEEPS when
+#                                 its main application fails to start (the
+#                                 application is what asks for a network
+#                                 address; docs/BRICK_POSTMORTEM.md). On a
+#                                 healthy camera the address is gone moments
+#                                 after boot and the shell cannot be reached;
+#                                 on a bricked one it is a way back in over a
+#                                 direct cable.
+#   SOCCERCAM_ROOTSHELL=lan       the old behaviour, every interface. For a
+#                                 camera under development, on a network you
+#                                 control. runtime/camsh.py needs this.
+#
+# Any other value is an error. The manifest records the choice (rootshell=).
 #
 # WHY v3. The camera finalises an MP4 only when recording STOPS, so a power cut
 # mid-session loses the entire session -- not a truncated tail, the whole file
@@ -39,14 +74,25 @@
 # No sudo needed (unsquashfs -no-xattrs, mksquashfs -all-root).
 #
 # Usage:
-#   bash build_stitchcal.sh <stock.pak> <out.pak> <kbps> <user> <pass> <reserve_gb> <home_mac> [more_macs...]
+#   [SOCCERCAM_ROOTSHELL=none|recovery|lan] [ROLLOVER_SECS=60] [SOCCERCAM_COMMIT=<hash>] \
+#   bash build_soccercam.sh <stock.pak> <out.pak> <kbps> <user> <pass> <reserve_gb> <home_mac> [more_macs...]
+#
+# <user> and <pass> are the camera login S99_NetState uses to switch recording.
+# They are baked into the pak in plain text: never share a pak you built.
 #
 # NOTE: <out.pak> MUST match the Reolink filename pattern or Local Upgrade
 # rejects it regardless of contents:
-#   IPC_NT15NA416MP.<build>_2505072124.Reolink-Duo-3-PoE.16MP.REOLINK_stitchcal.pak
+#   IPC_NT15NA416MP.<build>_2505072124.Reolink-Duo-3-PoE.16MP.REOLINK_soccercam.pak
 set -euo pipefail
 STOCK="${1:?}"; OUT="${2:?}"; KBPS="${3:?}"; USER="${4:?}"; PASS="${5:?}"; RES_GB="${6:?}"; shift 6
 HOME_MACS="$*"; [[ -n "$HOME_MACS" ]] || { echo "ERROR: home MAC required"; exit 1; }
+ROOTSHELL="${SOCCERCAM_ROOTSHELL:-none}"
+case "$ROOTSHELL" in
+  none)     ROOTSHELL_BIND="" ;;
+  recovery) ROOTSHELL_BIND="192.168.0.3" ;;
+  lan)      ROOTSHELL_BIND="0.0.0.0" ;;
+  *) echo "ERROR: SOCCERCAM_ROOTSHELL must be none, recovery or lan, not '$ROOTSHELL'" >&2; exit 1 ;;
+esac
 case "$(basename "$OUT")" in
   IPC_NT15NA416MP.*_*.Reolink-Duo-3-PoE.16MP.REOLINK*.pak) : ;;
   *) echo "WARNING: output name '$(basename "$OUT")' does NOT match the Reolink pattern;" >&2
@@ -232,21 +278,39 @@ grep -q 'APPLIED_SIG' <<<"$SC_CODE" \
   || { echo "ERROR: S98_StitchCal is not idempotent -- a re-run would double-apply"; exit 1; }
 echo "   lut2d_ioctl + S98_StitchCal installed"
 
-echo "==> 6d) install S36_RootShell (recovery channel)"
-install -m 0755 "$RS_SH" rootfs_unpacked/etc/init.d/S36_RootShell
-# The 2026-08-16 investigation builds asserted the netstate override at boot and
-# the camera recorded at home for hours. check_recording_default.sh catches that
-# at step 11; this is the same check one layer earlier, on the file we just
-# wrote, so the failure is attributed to the right script.
-if grep -qE '^[^#]*(touch|>|cp|echo).*netstate/override' rootfs_unpacked/etc/init.d/S36_RootShell; then
-  echo "ERROR: S36_RootShell asserts the netstate override"; exit 1
+echo "==> 6d) root shell: SOCCERCAM_ROOTSHELL=$ROOTSHELL"
+# A stock rootfs has no such script; make sure of it rather than assume it, so
+# that "none" means none whatever base this is ever pointed at.
+rm -f rootfs_unpacked/etc/init.d/S36_RootShell
+if [[ "$ROOTSHELL" == "none" ]]; then
+  if grep -rlE '^[^#]*tcpsvd' rootfs_unpacked/etc/init.d 2>/dev/null | grep -q .; then
+    echo "ERROR: an init script in the base starts tcpsvd; refusing to call this pak shell-free:"
+    grep -rlE '^[^#]*tcpsvd' rootfs_unpacked/etc/init.d
+    exit 1
+  fi
+  echo "   no root shell installed"
+else
+  # The address is a line in the script, rewritten here and then read back.
+  grep -qE '^BIND="192\.168\.0\.3"$' "$RS_SH" \
+    || { echo "ERROR: $RS_SH no longer carries the BIND line this step rewrites"; exit 1; }
+  sed "s/^BIND=\"192\\.168\\.0\\.3\"\$/BIND=\"$ROOTSHELL_BIND\"/" "$RS_SH" > rootfs_unpacked/etc/init.d/S36_RootShell
+  chmod 755 rootfs_unpacked/etc/init.d/S36_RootShell
+  grep -qxF "BIND=\"$ROOTSHELL_BIND\"" rootfs_unpacked/etc/init.d/S36_RootShell \
+    || { echo "ERROR: S36_RootShell did not take the address $ROOTSHELL_BIND"; exit 1; }
+  # The 2026-08-16 investigation builds asserted the netstate override at boot and
+  # the camera recorded at home for hours. check_recording_default.sh catches that
+  # at step 11; this is the same check one layer earlier, on the file we just
+  # wrote, so the failure is attributed to the right script.
+  if grep -qE '^[^#]*(touch|>|cp|echo).*netstate/override' rootfs_unpacked/etc/init.d/S36_RootShell; then
+    echo "ERROR: S36_RootShell asserts the netstate override"; exit 1
+  fi
+  echo "   S36_RootShell installed: /bin/sh on $ROOTSHELL_BIND:2323, NO LOGIN"
 fi
-echo "   S36_RootShell installed (tcp/2323, one command set per connection)"
 
 echo "==> 6c) bake build manifest (/etc/soccercam_build)"
 COMMIT="${SOCCERCAM_COMMIT:-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
 cat > rootfs_unpacked/etc/soccercam_build <<EOF
-variant=stitchcal
+variant=soccercam
 pak=$(basename "$OUT")
 base=v3.0.0.4867_2505072124
 kbps=$KBPS
@@ -256,7 +320,7 @@ rollover_secs=$ROLLOVER_SECS
 recover=yes
 audio=$AUDIO
 stitchcal=S98+lut2d_ioctl
-rootshell=S36
+rootshell=$ROOTSHELL${ROOTSHELL_BIND:+($ROOTSHELL_BIND:2323)}
 commit=$COMMIT
 EOF
 chmod 644 rootfs_unpacked/etc/soccercam_build
@@ -288,8 +352,29 @@ echo "==> 11) GATE: this pak must not record at home"
 bash "$ROOT/verify/check_recording_default.sh" "$OUT"
 
 echo "==================================================================="
-echo " STITCHCAL: comprehensive + S98_StitchCal + /usr/bin/lut2d_ioctl"
+echo " SOCCERCAM: download unlock, bitrate cap, free-space reserve, home/away"
+echo " recording with rollover, power-cut recovery, seam calibration."
 echo " Boot chain verified identical to stock; recording defaults to off at home."
+echo
+case "$ROOTSHELL" in
+  none)
+    echo " ROOT SHELL: none. Nothing listens on tcp/2323."
+    echo "   Recovery from a camera that will not start is then by UART or by"
+    echo "   reflashing; SOCCERCAM_ROOTSHELL=recovery keeps a way in over a cable." ;;
+  recovery)
+    echo " ROOT SHELL: /bin/sh, NO LOGIN, on 192.168.0.3:2323 only."
+    echo "   Reachable only while the camera sits on its boot address, i.e. when"
+    echo "   its application has not started. Unreachable on a healthy camera." ;;
+  lan)
+    echo " ********************************************************************"
+    echo " ROOT SHELL: /bin/sh, NO LOGIN, on EVERY interface, tcp/2323."
+    echo "   Anyone who can reach this camera can run anything on it as root and"
+    echo "   read the admin login baked into this pak. Development use, on a"
+    echo "   network you control. Do not take this build to a shared network."
+    echo " ********************************************************************" ;;
+esac
+echo
+echo " This pak contains the camera login you passed, in plain text. Do not share it."
 echo
 echo " S99_NetState v3: segments roll every ${ROLLOVER_SECS}s while AWAY, so an abrupt"
 echo " power cut costs one interval instead of the whole session. Retune with a"

@@ -1,5 +1,8 @@
 #!/bin/sh
-# S36_RootShell -- recovery channel. One command set per TCP connection:
+# S36_RootShell -- root shell on tcp/2323. NOT INSTALLED BY DEFAULT: the builder
+# puts it in only for SOCCERCAM_ROOTSHELL=recovery or =lan (builds/build_soccercam.sh).
+#
+# One command set per TCP connection:
 # /bin/sh reads stdin to EOF, executes, exits. There is no login, no banner and
 # no prompt, so any client must be written for that model rather than as an
 # interactive session (see runtime/camsh.py, which is the only sanctioned way to
@@ -15,5 +18,15 @@
 # that flag at boot makes S99_NetState yield permanently and the camera records
 # at home; enabling recording is an explicit operator action, never a build
 # default. See verify/check_recording_default.sh.
-tcpsvd -vE 0.0.0.0 2323 /bin/sh >/dev/null 2>&1 &
+#
+# WHERE IT LISTENS. The builder rewrites the next line and checks that it did.
+#   192.168.0.3  the address S25_Net gives eth0 at boot. The camera's main
+#                application replaces it within seconds on a healthy boot, and
+#                the listener is then unreachable; if the application never
+#                starts, the address stays and this is the way back in, over a
+#                direct cable from a host on 192.168.0.0/24. Recovery only.
+#   0.0.0.0      every interface, for a camera under development.
+# There is no login either way.
+BIND="192.168.0.3"
+tcpsvd -vE "$BIND" 2323 /bin/sh >/dev/null 2>&1 &
 exit 0
