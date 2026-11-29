@@ -4,7 +4,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import aiofiles
@@ -997,14 +997,15 @@ class ReolinkCamera(Camera):
         """Get Reolink timezone offset from the local system clock.
 
         Reolink uses positive values for west of UTC (inverted sign):
-        US Eastern (UTC-5) = 18000, US Central (UTC-6) = 21600, etc.
-        Uses stdlib only -- no pytz/tzlocal dependency needed.
+        US Eastern (UTC-5) = 18000, US Central (UTC-6) = 21600, etc. It is the
+        STANDARD offset: daylight saving is the camera's separate Dst setting,
+        so folding the current DST shift in here put the camera an hour out
+        for half the year.
         """
+        from .reolink_setup import local_time_rules, reolink_time_zone
+
         try:
-            offset = datetime.now(UTC).astimezone().utcoffset()
-            if offset is None:
-                return None
-            return -int(offset.total_seconds())
+            return reolink_time_zone(local_time_rules()[0])
         except Exception:
             return None
 
@@ -1452,22 +1453,11 @@ class ReolinkCamera(Camera):
             if data and data[0].get("code") == 0:
                 time_param = data[0].get("value", {})
 
-            time_param["Dst"] = {
-                "enable": 1,
-                "offset": 1,
-                "startMon": 3,
-                "startWeek": 2,
-                "startWeekday": 0,
-                "startHour": 2,
-                "startMin": 0,
-                "startSec": 0,
-                "endMon": 11,
-                "endWeek": 1,
-                "endWeekday": 0,
-                "endHour": 2,
-                "endMin": 0,
-                "endSec": 0,
-            }
+            # This computer's own zone rules, not hard-coded US ones.
+            from .reolink_setup import local_time_rules
+
+            dst_rule = local_time_rules()[1]
+            time_param["Dst"] = {"enable": 1, **dst_rule} if dst_rule else {"enable": 0}
             data = await self._api_call(
                 client,
                 "SetTime",
@@ -1480,7 +1470,7 @@ class ReolinkCamera(Camera):
                     setting="dst",
                     success=not why,
                     current_value="",
-                    applied_value="US DST (Mar 2nd Sun -> Nov 1st Sun)",
+                    applied_value="Daylight saving from this computer's time zone",
                     error=f"SetTime DST {why}" if why else "",
                 )
             )

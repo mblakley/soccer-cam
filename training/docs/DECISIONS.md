@@ -2871,3 +2871,69 @@ camera for this change. The bitrate lists and the refusal shapes are the ones re
 **Files:** `video_grouper/cameras/reolink.py`, `video_grouper/cameras/discovery.py`,
 `video_grouper/web/setup/router.py`, `video_grouper/tray/main.py`, `tests/test_reolink_camera.py`,
 `tests/test_camera_discovery.py`, `tests/web/test_setup_wizard.py`.
+
+## Decision: setup configures the camera through its own API, one group at a time (2026-11-29)
+
+**Context.** The owner's direction: setup configures the camera through its API right after it is
+selected, applying everything it can configure, using the camera's own API functions.
+`apply_optimal_settings` did all of it in one call, with no way to apply or report one part. It
+also had no caller, set the timezone an hour off for half the year, and hard-coded US
+daylight-saving rules.
+
+**Decided.** `video_grouper/cameras/reolink_setup.py` has one function per group. Each reads the
+current values, writes only what differs, reads them back, and returns a `GroupResult`: applied /
+already set / would apply / skipped / refused (the camera's rspCode and detail) / not applied
+(read-back differs) / needs owner / unreachable. `apply=False` makes the same decisions without
+writing, for setup's confirmation screen. `configure_reolink()` runs them in order, in one login,
+logged out at the end. One group failing does not stop the next.
+
+- **Encoder** (`GetEnc`/`SetEnc`): the camera's own maxima from its range reply. That is the
+  highest listed bitrate (12288 on stock firmware, 20480 on custom firmware), the highest frame
+  rate, the longest keyframe interval (`gop` max, 2 s), and High profile when listed. The rest of
+  `Enc` is sent back as read.
+  - On custom firmware it is never changed while the camera records, because a change restarts
+    the stream; it is skipped with a reason.
+  - On custom firmware the result also says that a later build may encode above the reported rate.
+- **Recording** (`GetRecV20`/`SetRecV20`): always on. `enable` 1, the timed row all 168 hours, and
+  `overwrite` 1, so a full card does not stop recording. Only the timed row is written; motion and
+  detection rows stay as they were. The result's summary is the read-back schedule ("Records N of
+  168 hours a week"), so a stock-firmware owner can see whether it took. **Skipped on custom
+  firmware whose daemon switches recording** (`netstate=`). Off at home is expected there and not a
+  fault.
+- **Time** (`GetNtp`/`SetNtp`, `GetTime`/`SetTime`): the camera's own NTP (pool.ntp.org, unless
+  the owner set a server). `timeZone` is the **standard** offset. The DST rule is this computer's
+  own zone, read from its transitions, because the API takes only numbers: month, week of month
+  with 5 = the last, weekday with 0 = Sunday, and hour. The same fix is applied to the old
+  `apply_optimal_settings`.
+- **Image** (`GetIsp`/`SetIsp`, `GetImage`/`SetImage`): the outdoor-field profile
+  (`OUTDOOR_ISP`/`OUTDOOR_IMAGE`). On by default, shown, and can be skipped in setup.
+- **Network** (`GetLocalLink`/`SetLocalLink`): the camera's current address, made fixed. The
+  camera only ever joins the home network, and at the field it is on no network at all.
+  - The values written are the camera's own, as `GetLocalLink` reports them.
+  - It writes only when the reported address is the one setup is talking to and the gateway is on
+    that subnet; otherwise it is "needs owner" and nothing is written.
+  - On this camera, read on 2026-11-29 while on DHCP, the `static` block held the live lease.
+  - DNS stays what the camera reports (the router), else the gateway.
+  - The owner is told to reserve the address in the router, with the camera's MAC.
+  - After the write, setup waits up to 60 s for the camera to answer. A lost reply is judged by the
+    read-back. A camera that does not come back is reported "unreachable" with recovery steps.
+- **The tray's Pause/Resume Recording** goes through `set_recording()`. It is refused, with the
+  reason, when the custom firmware switches recording, and logs out afterwards.
+
+**Not exercised on a camera.** No group has written to a camera yet. Always-on recording on stock
+firmware in particular has **not been run on a stock-firmware camera**. The only camera to hand
+runs custom firmware, so the stock path is built from the API facts and tested with fixtures
+taken from that camera's own replies (`GetRecV20`'s stock initial values: enabled, the timed row
+all off, motion and detection rows on). It will be checked for real the next time a camera is on
+stock firmware, or by a first outside user. The read-back summary is there for that.
+
+**Constraint from the custom firmware.** Its home/away detection relies on the camera's own
+traffic to its gateway (time sync, DNS, cloud access) to keep the gateway's neighbour entry
+current. Setup must not turn any of that off on custom firmware without checking with that work.
+The time group turns NTP on, which helps. Advice for owners until a fix is in the custom build: if
+the camera travels powered, check at the field that it is recording (the status light, or the
+recording switch on the camera's page). If in doubt, power-cycle it there: a camera that boots at
+the field with no home router in reach records.
+
+**Files:** `video_grouper/cameras/reolink_setup.py`, `video_grouper/cameras/reolink.py` (time
+fixes), `video_grouper/tray/main.py`, `tests/test_reolink_setup.py`, `tests/test_camera_config.py`.

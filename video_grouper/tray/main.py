@@ -636,31 +636,22 @@ class SystemTrayIcon(QSystemTrayIcon):
                 self.showMessage("Recording", "No Reolink camera configured")
                 return
 
+            from video_grouper.cameras.reolink_setup import set_recording
+
             cam = ReolinkCamera(cam_config, config.storage.path)
             loop = asyncio.new_event_loop()
-
-            if self._recording_enabled:
-                # Pause: set TIMING to all zeros
-                success = loop.run_until_complete(cam.stop_recording())
-                if success:
-                    self._recording_enabled = False
-                    self.recording_action.setText("Resume Recording")
-                    self.showMessage("Recording", "Recording paused")
-                else:
-                    self.showMessage("Recording", "Failed to pause recording")
-            else:
-                # Resume: set TIMING to all ones
-                success = loop.run_until_complete(cam.start_recording())
-                if success:
-                    self._recording_enabled = True
-                    self.recording_action.setText("Pause Recording")
-                    self.showMessage("Recording", "Recording resumed")
-                else:
-                    self.showMessage("Recording", "Failed to resume recording")
-
-            # Ends the camera session (Logout): the camera holds few at once.
-            loop.run_until_complete(cam.close())
+            # Pause/resume flips the camera's master recording switch -- unless
+            # the camera's own firmware switches recording, then it is refused.
+            # set_recording logs out of the camera whatever the outcome.
+            enable = not self._recording_enabled
+            success, message = loop.run_until_complete(set_recording(cam, enable))
             loop.close()
+            if success:
+                self._recording_enabled = enable
+                self.recording_action.setText(
+                    "Pause Recording" if enable else "Resume Recording"
+                )
+            self.showMessage("Recording", message)
         except Exception as e:
             logger.error(f"Error toggling recording: {e}")
             self.showMessage(
