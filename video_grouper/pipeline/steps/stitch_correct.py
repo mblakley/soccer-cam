@@ -2,14 +2,19 @@
 
 Reads the panoramic ``input_path``, applies
 :func:`video_grouper.utils.stitch_remap.apply_shift_to_frame_rgb` per frame
-using the configured calibration profile, writes a corrected mp4 alongside, and
+using the calibration profile, writes a corrected mp4 alongside, and
 rebinds ``input_path`` so downstream steps consume the corrected video. The
 video re-encode (unavoidable: the pixels change) mirrors the source stream's
 codec, bitrate, pixel format, frame rate and colour metadata — see
 ``_output_stream_spec``. The audio track is stream-copied unchanged.
 
-Pass-through (no work, no error) when the profile path isn't configured or the
-file isn't loadable — stitch correction is an opt-in calibration.
+The profile is the hand-set ``stitch_profile_path`` when there is one, and
+otherwise the install's saved ``<storage>/stitch_profile.json`` (written by the
+local calibration page, or installed from the user's online account by the
+device link) — see :meth:`StitchCorrectStep.resolve_profile_path`.
+
+Pass-through (no work, no error) when there is no profile anywhere or the file
+isn't loadable: an install that was never calibrated renders uncorrected.
 """
 
 from __future__ import annotations
@@ -59,6 +64,8 @@ _FALLBACK_FPS = 20.0
 
 
 class StitchCorrectStepConfig(BaseModel):
+    # Set by hand to use a specific calibration; it then wins over the saved
+    # one. Left empty, the step uses the install's saved profile.
     stitch_profile_path: str | None = None
 
 
@@ -280,13 +287,38 @@ class StitchCorrectStep(PipelineStep[StitchCorrectStepConfig]):
     requires = ("av",)
     resources = ("ram_heavy",)
 
+    def resolve_profile_path(self, ctx: StepContext) -> str | None:
+        """The calibration this run uses, in order of precedence:
+
+        1. ``stitch_profile_path`` when the user set one by hand: an explicit
+           setting always wins, even when the install also has a saved profile.
+        2. The install's saved profile, ``<storage>/stitch_profile.json``
+           (:func:`~video_grouper.utils.stitch_remap.local_profile_path`): the
+           file the local calibration page writes and the device link installs
+           a profile pulled from the user's online account into (newer wins).
+        3. None: no calibration anywhere, so the step passes through.
+        """
+        from video_grouper.utils.stitch_remap import local_profile_path
+
+        if self.config.stitch_profile_path:
+            return self.config.stitch_profile_path
+        saved = local_profile_path(ctx.storage_path)
+        return str(saved) if saved.is_file() else None
+
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:
-        profile_path = self.config.stitch_profile_path
+        profile_path = self.resolve_profile_path(ctx)
         if not profile_path:
             logger.info(
-                "stitch_correct: no stitch_profile_path configured; passing through"
+                "stitch_correct: no stitch_profile_path set and no saved profile "
+                "in %s; passing through",
+                ctx.storage_path,
             )
             return True
+        logger.info(
+            "stitch_correct: using %s profile %s",
+            "configured" if self.config.stitch_profile_path else "the install's saved",
+            profile_path,
+        )
 
         # input_path is the immutable source the runner binds before run().
         in_path = Path(cast(str, manifest.get("input_path")))
