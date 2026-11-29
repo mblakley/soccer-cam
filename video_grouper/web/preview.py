@@ -81,6 +81,66 @@ def _sample_config() -> Config:
     return Config(**sections)
 
 
+def _camera_settings_samples():
+    """A stock-firmware camera's plan, then the outcome with one refusal."""
+    from video_grouper.cameras.reolink_setup import RESERVE_ADVICE, GroupResult
+
+    advice = RESERVE_ADVICE.format(ip="192.168.1.50", mac="ec:71:db:44:56:12")
+    net = {
+        "type": "Static",
+        "ip": "192.168.1.50",
+        "mask": "255.255.255.0",
+        "gateway": "192.168.1.1",
+        "dns1": "192.168.1.1",
+    }
+    plan = [
+        GroupResult(
+            "encoder",
+            "would apply",
+            "12288 kbps, 20 fps, keyframe every 2 s, High profile.",
+        ),
+        GroupResult(
+            "recording",
+            "would apply",
+            "Records 168 of 168 hours a week, overwriting the oldest when the card is full.",
+        ),
+        GroupResult(
+            "time",
+            "already set",
+            "Clock set from pool.ntp.org; UTC-5 standard time, daylight saving on.",
+        ),
+        GroupResult(
+            "image",
+            "would apply",
+            "Outdoor-field profile: wide dynamic range on, colour always, saturation "
+            "150, contrast 140, brightness 118, sharpness 145.",
+        ),
+        GroupResult(
+            "network",
+            "would apply",
+            f"Keep 192.168.1.50 as this camera's fixed address. {advice}",
+            after=net,
+        ),
+    ]
+    done = [
+        GroupResult("encoder", "applied", plan[0].summary),
+        GroupResult(
+            "recording",
+            "applied",
+            "Records 168 of 168 hours a week, overwriting the oldest when the card is full.",
+        ),
+        GroupResult("time", "already set", plan[2].summary),
+        GroupResult(
+            "image",
+            "refused",
+            plan[3].summary,
+            detail='SetImage camera refused: code 1, rspCode -4, "param error"',
+        ),
+        GroupResult("network", "applied", plan[4].summary, after=net),
+    ]
+    return plan, done
+
+
 def render_all() -> dict[str, str]:
     """Return ``{filename: html}``: every served page, plus notable states
     and the four tally swatches. See ``_GROUPS`` for which is which."""
@@ -165,6 +225,22 @@ def render_all() -> dict[str, str]:
     )
     pages["setup-camera-found.html"] = found
 
+    # The camera-settings step, as a plan and after Apply. The results are what
+    # reolink_setup returns; only the camera is left out.
+    plan, done = _camera_settings_samples()
+    pages["setup-camera-settings.html"] = setup_router._page(
+        "camera",
+        "Camera settings",
+        "Set the camera up for recording games.",
+        setup_router._camera_settings_body(plan, plan=True),
+    )
+    pages["setup-camera-settings-done.html"] = setup_router._page(
+        "camera",
+        "Camera settings",
+        "What the camera reports now.",
+        setup_router._camera_settings_body(done, plan=False),
+    )
+
     # Tally states, so all four are reviewable side by side.
     for state in ("idle", "armed", "recording", "error"):
         pages[f"tally-{state}.html"] = chrome.page(
@@ -200,6 +276,12 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ("config-error.html", "Settings — validation failed", ""),
             ("sign-in-failed.html", "Sign-in failed", ""),
             ("setup-camera-found.html", "Camera step — cameras found", ""),
+            ("setup-camera-settings.html", "Camera settings — what setup will set", ""),
+            (
+                "setup-camera-settings-done.html",
+                "Camera settings — after Apply, one refused",
+                "",
+            ),
             ("skip-download.html", "Skip a failing download — confirm", ""),
         ],
     ),

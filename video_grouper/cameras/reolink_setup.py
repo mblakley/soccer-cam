@@ -576,10 +576,8 @@ async def configure_network(
     dns = dict(link.get("dns") or {})
     dns.update({"auto": 0, "dns1": dns.get("dns1") or before["gateway"]})
     target = {**before, "type": "Static", "dns1": dns["dns1"]}
-    summary = (
-        f"Keep {host} as a fixed address (mask {before['mask']}, gateway "
-        f"{before['gateway']}, DNS {dns['dns1']}). {advice}"
-    )
+    # The address, mask, gateway and DNS are shown beside this as values.
+    summary = f"Keep {host} as this camera's fixed address. {advice}"
     if not apply:
         return GroupResult("network", "would apply", summary, before, target)
 

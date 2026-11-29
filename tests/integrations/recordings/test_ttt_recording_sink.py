@@ -68,8 +68,8 @@ async def test_registers_files_and_keeps_ttts_id(tmp_path):
     client = _client()
     await TTTRecordingSink(client, "cam-1").recording_found(str(group), [_file()])
 
-    camera, team, rows = client.register_recordings.call_args.args
-    assert (camera, team) == ("cam-1", "team-1")
+    camera, team, rows, machine = client.register_recordings.call_args.args
+    assert (camera, team, machine) == ("cam-1", "team-1", None)
     assert rows[0]["file_name"] == "a.mp4"
     assert rows[0]["file_group"] == group.name
     assert rows[0]["file_size_bytes"] == 123
@@ -316,3 +316,14 @@ async def test_an_expired_token_is_refreshed_and_phases_are_written(expired_ttt)
     (patch,) = expired_ttt.calls("PATCH", "/api/internal/game-sessions/sess-1/phases")
     assert json.loads(patch.content)["phase_kickoff_offset"] == 12.0
     assert expired_ttt.refreshes == 1
+
+
+@pytest.mark.asyncio
+async def test_registers_files_under_this_installs_id(tmp_path):
+    """The install that downloads a recording holds its footage; TTT gives it the
+    reels cut from it."""
+    group = _group(tmp_path)
+    client = _client()
+    sink = TTTRecordingSink(client, "cam-1", machine_id="m-1")
+    await sink.recording_found(str(group), [_file()])
+    assert client.register_recordings.call_args.args[3] == "m-1"

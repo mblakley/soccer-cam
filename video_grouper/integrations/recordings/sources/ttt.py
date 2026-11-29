@@ -27,6 +27,8 @@ from ..base import IRecordingSink, StepReport
 
 logger = logging.getLogger(__name__)
 
+_UNSET = object()
+
 # phase boundary -> TTT game_sessions offset column (seconds into the trimmed video)
 _OFFSET_COLUMNS = {
     "kickoff": "phase_kickoff_offset",
@@ -85,8 +87,19 @@ class TTTRecordingSink(IRecordingSink):
     name = "ttt"
     priority = 10
 
-    def __init__(self, client: Any, camera_id: str | None = None, cameras: Any = None):
+    def __init__(
+        self,
+        client: Any,
+        camera_id: str | None = None,
+        cameras: Any = None,
+        storage_path: str | None = None,
+        machine_id: Any = _UNSET,
+    ):
         self._client = client
+        self._storage_path = storage_path
+        # This install's id (looked up once): the install that downloads a
+        # recording holds its footage, so TTT gives it the reels cut from it.
+        self._machine_id = machine_id
         if cameras is None:
             from video_grouper.integrations.ttt_cameras import TTTCameraIds
 
@@ -101,7 +114,11 @@ class TTTRecordingSink(IRecordingSink):
     def from_context(cls, context) -> TTTRecordingSink | None:
         if not context.ttt_enabled():
             return None
-        return cls(context.ttt_client(), cameras=context.ttt_cameras())
+        return cls(
+            context.ttt_client(),
+            cameras=context.ttt_cameras(),
+            storage_path=context.storage_path,
+        )
 
     # -- helpers -------------------------------------------------------------
 
@@ -112,6 +129,13 @@ class TTTRecordingSink(IRecordingSink):
             return bool(await asyncio.to_thread(self._client.ensure_signed_in))
         except Exception:
             return False
+
+    def _machine(self) -> str | None:
+        if self._machine_id is _UNSET:
+            from video_grouper.utils.machine_id import machine_id_or_none
+
+            self._machine_id = machine_id_or_none(self._storage_path)
+        return self._machine_id
 
     def _team_id_sync(self) -> str | None:
         if self._team_id:
@@ -168,7 +192,11 @@ class TTTRecordingSink(IRecordingSink):
             if not team_id:
                 return
             registered = await asyncio.to_thread(
-                self._client.register_recordings, camera_id, team_id, rows
+                self._client.register_recordings,
+                camera_id,
+                team_id,
+                rows,
+                self._machine(),
             )
             ttt_id = registered[0].get("id") if registered else None
             if ttt_id:
