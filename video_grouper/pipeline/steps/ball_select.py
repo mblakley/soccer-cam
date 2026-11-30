@@ -77,6 +77,11 @@ class BallSelectStepConfig(BaseModel):
     # Dense-trajectory upsampling: interpolate between selected samples, but blank
     # gaps longer than this many source frames (play discontinuities).
     select_max_gap_frames: int = 24
+    # Pass the detector's per-candidate blob size to the selector features and
+    # tracker. OFF: the current selector was trained with size unknown (0), and
+    # feeding real sizes measurably lowered ball containment on the labelled
+    # games. Turn on only with a selector validated on sized candidates.
+    select_use_blob_size: bool = False
 
 
 # ball_detect writes candidates/2; candidates/1 artifacts from older runs
@@ -84,14 +89,15 @@ class BallSelectStepConfig(BaseModel):
 _ACCEPTED_SCHEMAS = ("candidates/2", "candidates/1")
 
 
-def _rows_to_candidates(rows: list) -> list[Candidate]:
+def _rows_to_candidates(rows: list, use_size: bool = False) -> list[Candidate]:
     """Artifact rows -> Candidates. candidates/2 rows are (x, y, score, size_px);
-    legacy candidates/1 rows are (x, y, score) -> size_px stays None (the
-    tracker's size-continuity term simply stays dormant for those artifacts)."""
+    legacy candidates/1 rows are (x, y, score). ``size_px`` is passed on only
+    when ``use_size`` is set; otherwise it stays None, which is how the selector
+    was trained and validated (its size feature reads 0 = unknown)."""
     out = []
     for row in rows:
         x, y, s = row[0], row[1], row[2]
-        sz = float(row[3]) if len(row) > 3 and row[3] else None
+        sz = float(row[3]) if use_size and len(row) > 3 and row[3] else None
         out.append(Candidate(x=float(x), y=float(y), score=float(s), size_px=sz))
     return out
 
@@ -127,7 +133,7 @@ def _run_selection(
     ef = sorted(by_g)
     if not ef:
         raise RuntimeError("select: candidates artifact has no frames")
-    frames = [_rows_to_candidates(by_g[g]) for g in ef]
+    frames = [_rows_to_candidates(by_g[g], cfg.select_use_blob_size) for g in ef]
     gaps = [1] + [ef[i] - ef[i - 1] for i in range(1, len(ef))]
 
     net = load_selector(selector if selector is not None else cfg.select_model_path)

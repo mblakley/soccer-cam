@@ -362,10 +362,11 @@ def test_blob_diameter_synthetic():
 def test_rows_to_candidates_both_schemas():
     from video_grouper.pipeline.steps.ball_select import _rows_to_candidates
 
-    out = _rows_to_candidates(
-        [[10.0, 20.0, 0.9], [11.0, 21.0, 0.8, 7.5], [12.0, 22.0, 0.7, 0]]
-    )
+    rows = [[10.0, 20.0, 0.9], [11.0, 21.0, 0.8, 7.5], [12.0, 22.0, 0.7, 0]]
+    out = _rows_to_candidates(rows, use_size=True)
     assert out[0].size_px is None  # candidates/1 row
     assert out[1].size_px == 7.5  # candidates/2 row
     assert out[2].size_px is None  # size 0 = unmeasured -> None
     assert out[1].x == 11.0 and out[1].score == 0.8
+    # default: sizes are not passed on (the selector was validated without them)
+    assert all(c.size_px is None for c in _rows_to_candidates(rows))
