@@ -295,6 +295,16 @@ class HighlightReelProcessor(QueueProcessor):
                 )
                 return
             claimed = True
+            # A re-render of a reel that already has a video: the server keeps that video
+            # until a new one is reported, and says so with ``upload_new_video``. Its id must
+            # not be reported back as if it were the new cut. Without the flag (older
+            # servers) nothing changes.
+            superseded_yt_id = (
+                claim_result.get("youtube_video_id")
+                if isinstance(claim_result, dict)
+                and claim_result.get("upload_new_video")
+                else None
+            )
             logger.info(
                 "HIGHLIGHT_REEL: claimed reel %s (%d clips)",
                 reel_id,
@@ -360,6 +370,16 @@ class HighlightReelProcessor(QueueProcessor):
                     " proceeding with upload: %s",
                     reel_id,
                     exc,
+                )
+                existing_yt_id = None
+
+            # The reel's video from before this re-render is not this run's upload.
+            if existing_yt_id and existing_yt_id == superseded_yt_id:
+                logger.info(
+                    "HIGHLIGHT_REEL: reel %s is a re-render; uploading a new cut instead of"
+                    " reusing %s",
+                    reel_id,
+                    existing_yt_id,
                 )
                 existing_yt_id = None
 
