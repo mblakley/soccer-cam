@@ -1,6 +1,20 @@
 # Current Status
 
-*Last updated: 2026-11-29 — camera firmware: one command builds the full custom build; build 4931 on the camera (development shell), recording at 35 Mbps when away; 4932 (recovery shell) built and waiting (EXP-ENC-15)*
+*Last updated: 2026-11-30 — camera firmware: build 4932 on the camera (the full custom build, no network shell), recording at 35 Mbps when away (EXP-ENC-15)*
+
+## 2026-11-30 — FIRMWARE: build 4932 on the camera (no network shell)
+
+- **What changed:** the camera was re-flashed from 4931 to 4932. The two are the same build
+  (`00f028e`); 4932 has no root shell on the network, only the recovery one on 192.168.0.3.
+- **Seen on the camera, over its web port:** `build.txt` names 4932 with
+  `rootshell=recovery(192.168.0.3:2323)`; port 2323 refuses a connection; the three encoder
+  daemons logged a start; the recording daemon logged `home: recording DISABLED`; encoder,
+  image, recording and time settings identical to before the flash.
+- **Not checked:** anything that needs a shell (rate-control table, process list, the recovery
+  shell itself). `runtime/camsh.py` no longer reaches this camera; shell-side work needs a
+  `lan` build flashed first.
+- **Camera left:** build 4932, at home, not recording.
+- **Still not shown:** anything on a game (see the entry below).
 
 ## 2026-11-29 (evening) — FIRMWARE: the full custom build, one command; 35 Mbps while recording; build 4931 on the camera
 
