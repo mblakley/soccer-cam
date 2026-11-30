@@ -314,3 +314,37 @@ async def test_select_without_any_selector_is_an_error(tmp_path):
     manifest = _select_setup(tmp_path)  # artifact names no model
     with pytest.raises(RuntimeError, match="no selector available"):
         await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.parametrize("use_size", [False, True])
+def test_blob_size_reaches_the_selector_only_when_enabled(
+    tmp_path, monkeypatch, use_size
+):
+    """The selector was validated with size unknown: by default the candidates/2
+    sizes must not reach its features (or the tracker)."""
+    from video_grouper.pipeline.steps import ball_select
+
+    seen = []
+    real = ball_select.build_features
+
+    def spy(frames, geom, **kw):
+        seen.extend(c.size_px for fr in frames for c in fr)
+        return real(frames, geom, **kw)
+
+    monkeypatch.setattr(ball_select, "build_features", spy)
+    det = tmp_path / "detections.json"
+    _write_candidates(det, schema="candidates/2")
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": POLY}))
+    net = tmp_path / "sel.npz"
+    _write_selector_npz(net, len(FEATURE_NAMES))
+    cfg = BallSelectStepConfig(
+        select_model_path=str(net), select_use_blob_size=use_size
+    )
+    _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+    assert seen
+    if use_size:
+        assert all(s is not None for s in seen)
+    else:
+        assert all(s is None for s in seen)
+    assert BallSelectStepConfig().select_use_blob_size is False
