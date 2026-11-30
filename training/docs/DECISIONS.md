@@ -3018,3 +3018,43 @@ behind Eastern standard time (four hours during daylight saving). Anything that 
 games by file name in that window may be off. No matching code was changed for this.
 
 **Still not exercised on a camera:** always-on recording on stock firmware, and the network group.
+
+## Decision: soccer-cam finds the camera again when its address changes, by serial (2026-11-30)
+
+**Context.** A real owner plugs the camera into the home router (through its PoE injector), and the
+router gives it an address by DHCP. The router may give it a different address after a power cycle
+or when the lease changes. soccer-cam reached the camera only by the address stored in
+`[CAMERA.<name>] device_ip`. `ReolinkCamera` and `DahuaCamera` use `self.device_ip` for every API
+call and download, and discovery ran only in the setup wizard. So a moved camera was "not
+available" on every poll until setup was run again. Setup's habit of fixing the address (since
+2026-04, "so it doesn't change on reboot") worked around this at a cost. A fixed address inside the
+router's range collides with another device unless the owner reserves it, and owners do not. The
+camera also cannot be reached on any other network, and on custom firmware without a network shell
+the only undo is reaching the camera to switch it back.
+
+**Decided.** `video_grouper/cameras/relocate.py`, driven by `CameraPoller`:
+- **When:** a camera has missed 3 polls in a row, and at most once every 10 minutes.
+- **How:**
+  1. Sweep the directly attached networks with the existing setup scan, no login. The sweep covers
+     the /24 around each of this computer's own addresses, so a large subnet is never swept whole.
+  2. Narrow before any login. With a known MAC, this computer's neighbour (ARP) table says which
+     swept address has it, and only that address is logged into. Without one (older installs), at
+     most 3 cameras of the same make are tried.
+  3. Log in with the stored login, read the serial, and log out. Logins go over the camera's HTTP
+     API, the same transport every other call to the camera uses. Addresses tried are logged; the
+     login never is.
+  4. The camera whose serial matches is this camera. Any other is logged out of and left alone.
+- **No serial, no search:** it never guesses.
+- **On a match:** the shared camera object (used by polling and downloads) moves to the new
+  address at once, its old API session dropped. The address is written to `config.ini`; the
+  service's config watch then restarts it, deferred while a download is in flight, so every part
+  uses the new address.
+- **Identity:** the serial and MAC come from `[CAMERA.<name>]` (written by setup since #199) or,
+  for a camera set up earlier, from `<storage>/camera_identity.json`. The poller fills that file the
+  first time it reaches the camera, so an existing install learns them without a restart.
+- **Checked on the camera (2026-11-30, read-only):** a test config storing a wrong address
+  (192.168.86.99) found the camera at 192.168.86.22 in about 5 s. It sent one login, to that one
+  address only (MAC match), and wrote the address back. No camera setting was changed.
+
+**Files:** `video_grouper/cameras/relocate.py`, `video_grouper/task_processors/camera_poller.py`,
+`video_grouper/video_grouper_app.py`, `tests/test_camera_relocate.py`.

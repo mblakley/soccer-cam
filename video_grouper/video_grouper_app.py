@@ -261,6 +261,8 @@ class SoccerCamApp:
                 download_processor=dl_proc,
                 poll_interval=self.poll_interval,
             )
+            # A camera found at a new address is saved here (cameras/relocate).
+            poller.config_path = self.config_path
             self.camera_pollers[cam_name] = poller
 
         # Backward compat: expose first camera's processors as singular attributes
