@@ -86,13 +86,17 @@ async def _run(tmp_path, already):
         uploader_cls.return_value.get_or_create_playlist = lambda *a, **k: "PLID"
         task = YoutubeUploadTask(group_dir=str(group))
         ok = await task.execute(youtube_config=cfg, storage_path=str(storage))
-    _run.last_ids = (task.youtube_video_id, task.raw_youtube_video_id)
-    return ok, uploaded, DirectoryState(str(group), str(storage)).get_uploaded_videos()
+    return (
+        ok,
+        uploaded,
+        DirectoryState(str(group), str(storage)).get_uploaded_videos(),
+        (task.youtube_video_id, task.raw_youtube_video_id),
+    )
 
 
 @pytest.mark.asyncio
 async def test_first_run_uploads_both_and_records_ids(tmp_path):
-    ok, uploaded, recorded = await _run(tmp_path, already=None)
+    ok, uploaded, recorded, _ = await _run(tmp_path, already=None)
     assert ok is True
     assert sorted(uploaded) == ["g-raw.mp4", "g.mp4"]
     assert recorded["processed"] == "NEWID-g.mp4"
@@ -102,7 +106,7 @@ async def test_first_run_uploads_both_and_records_ids(tmp_path):
 @pytest.mark.asyncio
 async def test_retry_skips_the_processed_video_already_on_youtube(tmp_path):
     """The exact 2026-08-03 case: processed landed, raw failed on quota."""
-    ok, uploaded, _ = await _run(tmp_path, already={"processed": "ALREADY"})
+    ok, uploaded, _, _ = await _run(tmp_path, already={"processed": "ALREADY"})
     assert uploaded == ["g-raw.mp4"], (
         "processed video was re-uploaded despite already being on YouTube -- "
         "that is a duplicate video and 1/6th of the daily quota"
@@ -112,7 +116,7 @@ async def test_retry_skips_the_processed_video_already_on_youtube(tmp_path):
 
 @pytest.mark.asyncio
 async def test_retry_with_both_recorded_uploads_nothing(tmp_path):
-    ok, uploaded, _ = await _run(tmp_path, already={"processed": "A", "raw": "B"})
+    ok, uploaded, _, _ = await _run(tmp_path, already={"processed": "A", "raw": "B"})
     assert uploaded == []
     assert ok is True
 
@@ -121,15 +125,15 @@ async def test_retry_with_both_recorded_uploads_nothing(tmp_path):
 async def test_the_task_exposes_both_video_ids_for_reporting(tmp_path):
     """Both videos of the recording are reported, so the task carries both ids:
     the processed (ball-following) one and the full-field one."""
-    ok, _, _ = await _run(tmp_path, already=None)
+    ok, _, _, ids = await _run(tmp_path, already=None)
     assert ok is True
-    assert _run.last_ids == ("NEWID-g.mp4", "NEWID-g-raw.mp4")
+    assert ids == ("NEWID-g.mp4", "NEWID-g-raw.mp4")
 
 
 @pytest.mark.asyncio
 async def test_ids_already_on_youtube_are_still_exposed(tmp_path):
     """A retry that skips videos already uploaded still reports both."""
-    ok, uploaded, _ = await _run(tmp_path, already={"processed": "A", "raw": "B"})
+    ok, uploaded, _, ids = await _run(tmp_path, already={"processed": "A", "raw": "B"})
     assert ok is True
     assert uploaded == []
-    assert _run.last_ids == ("A", "B")
+    assert ids == ("A", "B")
