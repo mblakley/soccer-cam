@@ -252,7 +252,9 @@ class CameraPoller(PollingProcessor):
         self.config_path: Path | None = None
         self._failed_polls = 0
         self._next_search_at = 0.0
+        self._searches = 0  # fruitless searches in a row: sets the backoff
         self._identity_known = False
+        self._next_identity_at = 0.0
 
     async def discover_work(self) -> None:
         """
@@ -281,11 +283,17 @@ class CameraPoller(PollingProcessor):
                 await self._maybe_find_camera_again()
                 return
             self._failed_polls = 0
-            if not self._identity_known:
-                from video_grouper.cameras.relocate import learn_identity
+            self._searches = 0
+            if not self._identity_known and time.monotonic() >= self._next_identity_at:
+                from video_grouper.cameras import relocate
 
                 self._identity_known = bool(
-                    await learn_identity(self.camera, self.storage_path)
+                    await relocate.learn_identity(self.camera, self.storage_path)
+                )
+                # A camera that gives no serial is asked again hourly, not
+                # on every poll.
+                self._next_identity_at = (
+                    time.monotonic() + relocate.IDENTITY_RETRY_SECONDS
                 )
 
             await self._sync_files_from_camera()
@@ -317,7 +325,6 @@ class CameraPoller(PollingProcessor):
             or now < self._next_search_at
         ):
             return
-        self._next_search_at = now + relocate.SEARCH_INTERVAL_SECONDS
         cam_config = getattr(self.camera, "config", None)
         if cam_config is None:
             return
@@ -337,9 +344,22 @@ class CameraPoller(PollingProcessor):
             cam_config.device_ip,
             self._failed_polls,
         )
+        # The wait to the next search doubles after each one that finds
+        # nothing (10, 20, 40, then 60 minutes), so a camera that is just
+        # switched off is not swept for every few minutes all week.
+        wait = min(
+            relocate.SEARCH_INTERVAL_SECONDS * (2**self._searches),
+            relocate.SEARCH_INTERVAL_MAX_SECONDS,
+        )
+        self._next_search_at = now + wait
+        attempt = self._searches
+        self._searches += 1
         try:
             ip = await relocate.find_camera(
-                cam_config, serial, relocate.known_mac(cam_config, self.storage_path)
+                cam_config,
+                serial,
+                relocate.known_mac(cam_config, self.storage_path),
+                attempt=attempt,
             )
         except Exception as e:
             logger.warning(
@@ -354,6 +374,7 @@ class CameraPoller(PollingProcessor):
         old = cam_config.device_ip
         relocate.move_camera(self.camera, ip)
         self._failed_polls = 0
+        self._searches = 0
         logger.warning(
             "CAMERA_POLLER: found %s at %s (it was at %s); using the new address",
             self.camera.name,

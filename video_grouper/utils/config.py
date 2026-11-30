@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import configparser
 import logging
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -998,8 +999,12 @@ def save_config(config: Config, config_path: Path):
             if section_items:
                 parser[alias] = section_items
 
-    with config_path.open("w", encoding="utf-8") as f:
+    # Written to a temporary file beside it and moved into place, so a crash or
+    # a concurrent reader never sees a half-written config.
+    tmp = config_path.with_name(config_path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
         parser.write(f)
+    os.replace(tmp, config_path)
 
 
 def create_default_config(config_path: Path, storage_path: str) -> Config:
