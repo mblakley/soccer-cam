@@ -64,6 +64,103 @@ class PlannerConfig:
     deadball_hfov_deg: float = 52.0
     # no input at all (outside the track span): hold bearing, ease to widest
     missing_hfov_deg: float = 58.0
+    # soft dead zone: half-width as a fraction of the view width (vertical uses
+    # the 16:9 view height). Pan error inside it is attenuated smoothly
+    # (e - dz*tanh(e/dz)), so small ball motion barely moves the camera while a
+    # large error is followed at the full gain minus a constant offset.
+    # 0 = off (the pre-existing behaviour, bit-identical).
+    deadzone_frac: float = 0.0
+
+
+@dataclass(frozen=True)
+class RefineConfig:
+    """Offline refinement of a planned path (the whole ball path is known in
+    advance, so smoothing can look at future poses as well as past ones).
+
+    All values are in seconds / degrees so they do not depend on the frame
+    rate. Every stage is off at its default; ``RefineConfig()`` returns the
+    input unchanged.
+    """
+
+    # zero-phase Gaussian smoothing of pan, tilt and zoom (sigma, seconds)
+    smooth_s: float = 0.0
+    # pan/tilt speed cap (deg/s) and acceleration cap (deg/s^2): a second-order
+    # follower that eases in (acceleration cap) and out (proportional approach)
+    # toward the pose ``ease_lookahead_s`` ahead, so it starts moving early
+    # instead of lagging. 0 = off.
+    max_pan_degps: float = 0.0
+    max_pan_accel_degps2: float = 0.0
+    ease_lookahead_s: float = 0.5
+
+
+def _gaussian_zero_phase(x: np.ndarray, sigma_frames: float) -> np.ndarray:
+    """Symmetric (zero-lag) Gaussian smoothing with edge reflection."""
+    if sigma_frames <= 0 or len(x) < 2:
+        return x.copy()
+    r = max(1, int(round(3.0 * sigma_frames)))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma_frames) ** 2)
+    k /= k.sum()
+    pad = min(r, len(x) - 1)
+    xp = np.pad(x, (pad, pad), mode="reflect")
+    if pad < r:  # very short input: edge-extend the remainder
+        xp = np.pad(xp, (r - pad, r - pad), mode="edge")
+    return np.convolve(xp, k, mode="valid")
+
+
+def _eased_follow(
+    ref: np.ndarray, vmax: float, amax: float, lookahead: int
+) -> np.ndarray:
+    """Second-order follower of ``ref`` (per-frame units): velocity capped at
+    ``vmax``, velocity change per frame capped at ``amax`` (ease in), desired
+    velocity proportional to the remaining distance to ``ref[t + lookahead]``
+    (ease out). ``vmax``/``amax`` <= 0 disable their cap."""
+    n = len(ref)
+    out = np.empty(n)
+    if n == 0:
+        return out
+    L = max(1, int(lookahead))
+    x, v = float(ref[0]), 0.0
+    for t in range(n):
+        tgt = float(ref[min(t + L, n - 1)])
+        v_des = (tgt - x) / L
+        if vmax > 0:
+            v_des = float(np.clip(v_des, -vmax, vmax))
+        dv = v_des - v
+        if amax > 0:
+            dv = float(np.clip(dv, -amax, amax))
+        v += dv
+        x += v
+        out[t] = x
+    return out
+
+
+def refine_camera_path(
+    plan: list[tuple[float, float, float]],
+    *,
+    src_w: int,
+    fps: float,
+    config: RefineConfig | None = None,
+) -> list[tuple[float, float, float]]:
+    """Offline refinement of a :func:`plan_camera` output: zero-phase smoothing,
+    then (optionally) a speed/acceleration-capped eased follower on pan and tilt.
+    Zoom gets the smoothing only."""
+    cfg = config or RefineConfig()
+    if not plan:
+        return []
+    if fps <= 0:
+        raise ValueError(f"refine_camera_path: non-positive fps {fps}")
+    arr = np.asarray(plan, float)
+    cx, cy, hf = arr[:, 0], arr[:, 1], arr[:, 2]
+    sig = cfg.smooth_s * fps
+    cx, cy, hf = (_gaussian_zero_phase(c, sig) for c in (cx, cy, hf))
+    if cfg.max_pan_degps > 0 or cfg.max_pan_accel_degps2 > 0:
+        px_per_deg = src_w / 180.0
+        vmax = cfg.max_pan_degps * px_per_deg / fps
+        amax = cfg.max_pan_accel_degps2 * px_per_deg / fps**2
+        look = int(round(cfg.ease_lookahead_s * fps))
+        cx = _eased_follow(cx, vmax, amax, look)
+        cy = _eased_follow(cy, vmax, amax, look)
+    return [(float(a), float(b), float(c)) for a, b, c in zip(cx, cy, hf, strict=True)]
 
 
 def plan_camera(
@@ -142,8 +239,14 @@ def plan_camera(
             a_pan = cfg.pan_smoothing_min + resp * (
                 cfg.pan_smoothing_max - cfg.pan_smoothing_min
             )
-            cx += a_pan * (tx - cx)
-            cy += cfg.pitch_smoothing * (ty - cy)
+            ex, ey = tx - cx, ty - cy
+            if cfg.deadzone_frac > 0:
+                dzx = cfg.deadzone_frac * view_w_px
+                dzy = dzx * (1080.0 / 1920.0)
+                ex -= dzx * float(np.tanh(ex / dzx))
+                ey -= dzy * float(np.tanh(ey / dzy))
+            cx += a_pan * ex
+            cy += cfg.pitch_smoothing * ey
         else:
             # no information at all: hold bearing, ease to the widest view. Reset
             # the velocity/prev state: upsample_track emits None across a wide
