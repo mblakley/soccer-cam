@@ -4,6 +4,28 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-03 RESULT: the far-hold (dcB) on the fixed chain — right direction, not decisive; stays off (2026-11-30)
+
+dcB vs plain selection, both on the fixed chain (no sizes; plain reproduces far 0.842 exactly),
+planned with the shipped planner (fzp10), 7 labeled games, events pooled:
+
+| band | plain | dcB | delta | w/l | p | 95% CI |
+|---|---|---|---|---|---|---|
+| far (460) | 0.848 | 0.866 | +0.017 | 28/19 | 0.24 | [-0.002, +0.037] |
+| mid (362) | 0.931 | 0.936 | +0.006 | 10/9 | 1.0 | [-0.011, +0.023] |
+| near (209) | 0.791 | 0.771 | -0.019 | 3/9 | 0.15 | [-0.045, +0.006] |
+
+With the old causal planner: far +0.019 (32/19, p=0.09), mid +0.008, near -0.011. Per game the
+EXP-OP-31 headroom pattern repeats: spc +0.046, fair 05.30 +0.032, chili +0.023 (games with
+room), lakefront -0.020 (already near ceiling). **Verdict by the pre-registered rule: not
+decisive on far, so it stays off by default** (the port remains available as config:
+`select_pnone_far_scale=2.0`, `select_pnone_depr_far_deg=7`, `select_pnone_depr_near_deg=16`).
+EXP-OP-33's p=0.049 was on 6 games with the July planner and no upper90; with one more game
+and today's chain the effect is about the same size but no longer clears p<0.05. More
+labeled far-headroom games would settle it; the near dip is worth watching.
+
+---
+
 ## EXP-CAM-03/04/05 PRE-REGISTRATION: far-hold on the fixed chain; player-group safety net; zoom from player spread (2026-11-30, before any numbers)
 
 All on the fixed selection chain (sizes dropped, the ball_select default since b05ece3),
