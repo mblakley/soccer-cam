@@ -171,9 +171,13 @@ def _run_selection(
     output_json_path: str,
     cfg: BallSelectStepConfig,
     selector: str | BinaryIO | None = None,
+    diag: dict | None = None,
 ) -> int:
     """Select the ball per frame. ``selector`` (a path or an open .npz file)
-    defaults to ``cfg.select_model_path``."""
+    defaults to ``cfg.select_model_path``. ``diag`` (evaluation only), when
+    given, receives ``picked``: ``{source frame: selector probability of the
+    candidate the tracker chose}`` for the frames the tracker held a real
+    candidate (frames it coasted or bridged are absent)."""
     with open(detections_path, encoding="utf-8") as f:
         art = json.load(f)
     if art.get("schema") not in _ACCEPTED_SCHEMAS:
@@ -234,6 +238,14 @@ def _run_selection(
         miss_costs=miss_costs,
         config=rr_cfg,
     )
+    if diag is not None:
+        picked = {}
+        for i, (x, y) in sel.items():
+            fr = frames[i]
+            if fr:
+                j = int(np.argmin([(c.x - x) ** 2 + (c.y - y) ** 2 for c in fr]))
+                picked[int(ef[i])] = float(probs[i, j])
+        diag["picked"] = picked
     sel = bridge_aerial_gaps(sel, geom, frame_gaps=gaps, config=rr_cfg)
     track = kalman_smooth(sel, geom)
 

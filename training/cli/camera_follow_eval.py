@@ -77,6 +77,21 @@ ARMS: dict[str, tuple[dict, dict]] = {
     ),
 }
 
+# Idea 2/3 arms: name -> (PlannerConfig overrides, RefineConfig kwargs, extras).
+# extras: "group" = GroupBlendConfig kwargs (player-group safety net);
+# "spread" = margin multiplier on the group's 10-90% x extent for the zoom.
+# They need --players (and the trajectory's .picked.json sidecar).
+_NOPARK = {"park_s": 1e6}
+GROUP_ARMS: dict[str, tuple[dict, dict, dict]] = {
+    "grp": ({}, {}, {"group": {}}),
+    "grp_p30": ({}, {}, {"group": {"min_prob": 0.30}}),
+    "grp_nopark": ({}, {}, {"group": _NOPARK}),
+    "keep90": ({"keep_ball_frac": 0.9}, {}, {}),
+    "wide10": ({"zoom_scale": 0.99}, {}, {}),
+    "spread": ({"keep_ball_frac": 0.9}, {}, {"spread": 1.4}),
+    "grp_spread": ({"keep_ball_frac": 0.9}, {}, {"group": {}, "spread": 1.4}),
+}
+
 
 def plan_arm(
     name: str,
@@ -86,23 +101,53 @@ def plan_arm(
     src_h: int,
     fps: float,
     depth01: list | None,
+    picked: dict | None = None,
+    group: tuple | None = None,
 ) -> list[tuple[float, float, float]]:
     from video_grouper.inference.camera_planner import (
+        GroupBlendConfig,
         PlannerConfig,
         RefineConfig,
+        blend_with_group,
         plan_camera,
         refine_camera_path,
     )
 
-    if name not in ARMS:
-        _fail(f"unknown arm {name!r} (known: {', '.join(ARMS)})")
-    pc, rc = ARMS[name]
+    if name in ARMS:
+        pc, rc = ARMS[name]
+        extras: dict = {}
+    elif name in GROUP_ARMS:
+        pc, rc, extras = GROUP_ARMS[name]
+    else:
+        _fail(f"unknown arm {name!r} (known: {', '.join([*ARMS, *GROUP_ARMS])})")
+    aim, keep, spread = traj, None, None
+    if extras and group is None:
+        _fail(f"arm {name} needs --players")
+    if "group" in extras:
+        if picked is None:
+            _fail(f"arm {name} needs the trajectory's .picked.json sidecar")
+        aim, _w = blend_with_group(
+            traj,
+            picked,
+            group[0],
+            src_w=src_w,
+            fps=fps,
+            config=GroupBlendConfig(**extras["group"]),
+        )
+        keep = traj
+    if "spread" in extras:
+        k = extras["spread"]
+        spread = [
+            None if e is None else (e[1] - e[0]) * k * 180.0 / src_w for e in group[1]
+        ]
     plan = plan_camera(
-        traj,
+        aim,
         src_w=src_w,
         src_h=src_h,
         depth01=depth01,
         config=replace(PlannerConfig(), fps=fps, **pc),
+        spread_hfov=spread,
+        keep_xy=keep,
     )
     if rc:
         plan = refine_camera_path(plan, src_w=src_w, fps=fps, config=RefineConfig(**rc))
@@ -312,7 +357,14 @@ def cmd_trajectory(args: argparse.Namespace) -> None:
         cpath, ppath = Path(td) / "candidates.json", Path(td) / "polygon.json"
         cpath.write_text(json.dumps(art))
         ppath.write_text(json.dumps({"polygon": gj["field_polygon"]}))
-        n = _run_selection(str(cpath), str(ppath), args.out, cfg, args.selector)
+        diag: dict = {}
+        n = _run_selection(
+            str(cpath), str(ppath), args.out, cfg, args.selector, diag=diag
+        )
+    side = Path(args.out).with_suffix(".picked.json")
+    side.write_text(
+        json.dumps({str(g): round(p, 4) for g, p in diag["picked"].items()})
+    )
     print(f"trajectory {fg.name}: {len(ef)} dump frames -> {n} populated -> {args.out}")
 
 
@@ -326,7 +378,9 @@ def cmd_score(args: argparse.Namespace) -> None:
     gd = Path(args.game_dir)
     gj = _load_game(gd)
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
-    fps = float(args.fps or gj.get("fps") or 20.0)
+    fps = float(args.fps or gj.get("fps") or gj["segments"][0].get("fps") or 0)
+    if fps <= 0:
+        _fail(f"{gd}: no fps in game.json (top level or segments[0]); pass --fps")
     raw = json.loads(Path(args.trajectory).read_text(encoding="utf-8"))
     traj = [tuple(p) if p is not None else None for p in raw]
     if sum(p is not None for p in traj) < 2:
@@ -344,6 +398,27 @@ def cmd_score(args: argparse.Namespace) -> None:
         if not balls:
             _fail(f"{args.ball_labels}: no ball labels map onto this game")
         bands = gt_bands(balls, gj["field_polygon"])
+    picked = None
+    side = Path(args.trajectory).with_suffix(".picked.json")
+    if side.exists():
+        picked = {
+            int(g): float(p)
+            for g, p in json.loads(side.read_text(encoding="utf-8")).items()
+        }
+    group = None
+    if args.players:
+        from video_grouper.inference.camera_planner import player_groups
+
+        pj = json.loads(Path(args.players).read_text(encoding="utf-8"))
+        if pj.get("schema") != "players/1":
+            _fail(f"{args.players}: not a players/1 artifact")
+        group = player_groups(
+            {int(g): b for g, b in pj["frames"].items()},
+            gj["field_polygon"],
+            len(traj),
+        )
+        n_g = sum(c is not None for c in group[0])
+        print(f"player groups: {n_g}/{len(traj)} frames covered")
     arms = args.arms or list(ARMS)
     if args.base not in arms:
         arms = [args.base, *arms]
@@ -351,7 +426,16 @@ def cmd_score(args: argparse.Namespace) -> None:
     hits: dict = {}
     plans: dict = {}
     for a in arms:
-        plan = plan_arm(a, traj, src_w=src_w, src_h=src_h, fps=fps, depth01=depth01)
+        plan = plan_arm(
+            a,
+            traj,
+            src_w=src_w,
+            src_h=src_h,
+            fps=fps,
+            depth01=depth01,
+            picked=picked,
+            group=group,
+        )
         plans[a] = plan
         report["arms"][a] = {"motion": motion_metrics(plan, traj, src_w=src_w, fps=fps)}
         if balls:
@@ -462,6 +546,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--base", default="base")
     s.add_argument("--fps", type=float, default=None)
     s.add_argument("--save-plans", default=None, help="dir for campath artifacts")
+    s.add_argument("--players", default=None, help="players/1 artifact (idea 2/3 arms)")
     s.add_argument("--out", required=True, help="report JSON")
     s.set_defaults(fn=cmd_score)
     p = sub.add_parser("pool", help="pool score reports across games")
