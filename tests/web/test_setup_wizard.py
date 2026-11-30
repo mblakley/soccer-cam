@@ -635,6 +635,7 @@ def test_the_plan_shows_each_group_and_writes_nothing(client, fake_reolink):
     for value in ("192.168.1.60", "255.255.255.0", "192.168.1.1"):
         assert value in page
     assert 'name="image" value="1" checked' in page
+    assert 'name="image_offered" value="1"' in page
     # the address change is an opt-in, off unless ticked
     assert 'name="network" value="1">' in page
     assert 'name="network" value="1" checked' not in page
@@ -671,7 +672,7 @@ def test_leaving_the_picture_profile_unticked_skips_that_group(client, fake_reol
     calls, _ = fake_reolink
     _to_camera_step(client)
     client.get("/setup/camera/configure")
-    client.post("/setup/camera/configure", data={})
+    client.post("/setup/camera/configure", data={"image_offered": "1"})
     assert "image" not in [c for c in calls if c["apply"]][-1]["groups"]
 
 
@@ -784,3 +785,16 @@ def test_an_address_that_is_already_fixed_is_reported_as_it_is(client, fake_reol
     page = client.post("/setup/camera/configure", data={"image": "1"}).text
     assert "Already set" in page
     assert "keeps the address your router gives it" not in page
+
+
+def test_a_picture_already_set_still_gets_its_card_after_apply(client, fake_reolink):
+    """No tick box is offered for a picture that is already set; Apply must
+    still read it back and show it (found running the wizard on a camera)."""
+    calls, plan = fake_reolink
+    plan["statuses"] = {"image": "already set"}
+    _to_camera_step(client)
+    page = client.get("/setup/camera/configure").text
+    assert 'name="image_offered"' not in page
+    page = client.post("/setup/camera/configure", data={}).text
+    assert "image" in [c for c in calls if c["apply"]][-1]["groups"]
+    assert "Picture" in page
