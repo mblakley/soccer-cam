@@ -79,6 +79,27 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-11-30: The camera path is planned offline (look-ahead smoothing), not causally
+
+The whole ball path exists before the camera is planned, so the planner may use the future.
+Chosen over a causal re-tune (EXP-OP-21 found no centering headroom in the base gains) and
+over a speed/acceleration cap (decisively worse near-ball centering, EXP-CAM-01): follow at
+twice the calibrated gain, then a zero-phase Gaussian (1 s) over pan, tilt and zoom. Win
+measured as smoothness at equal containment (pan acceleration p95 -75%, reversals -44%, no
+band worse on 7 labeled games), because EXP-OP-24 showed far losses are tracking, not
+framing, so no planner change can win capture. Known cost: off-centre framing on short
+excursions; revisit the window length with capture@600 guarded. Reverting is a config
+change (`plan_follow_gain_scale=1`, `plan_smooth_s=0`).
+
+**Owner approval (Mark, 2026-11-30):** after reviewing the before/after clips (spc g10393 and
+g58582) he chose to make it the default **for now**, with the setting kept adjustable
+(`[PIPELINE.plan_camera]` `plan_follow_gain_scale` / `plan_smooth_s` in config.ini, documented
+in `config.ini.dist`). His review also found that neither camera follows the ball well in
+those clips; that is a tracking problem, not a planner one (EXP-CAM-07). The shorter-window
+follow-up ran as EXP-CAM-06 (null).
+
+---
+
 ## 2026-11-27: A person can skip a download that keeps failing (`skipped` file status) (Mark)
 
 **Context.** Since the 2026-08-06 watermark decision (shipped as PR #141), a recording the camera

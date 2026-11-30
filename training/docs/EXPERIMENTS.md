@@ -4,6 +4,252 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-07: why the camera loses the ball — on labeled frames it is the detector and the selector, almost never the planner (2026-11-30)
+
+Prompted by the owner's review of the EXP-CAM-01 clips ("neither follows the ball well").
+Every human-labeled ball frame of the 7 games, fixed chain, shipped planner (fzp10). Framing:
+**centred** = ball in the inner half of the view, **off-centre** = in frame but outside that,
+**out** = not in the picture. Cause, for frames that are not centred: track within 150 px of
+the ball -> planner; else a detector candidate within 30 px of the ball at the nearest
+dump frame -> selector picked something else; else -> detector missed it; no track at all ->
+no estimate.
+
+| | all (3832) | far (2640) | mid (801) | near (391) |
+|---|---|---|---|---|
+| centred | 71.9% | 69.8% | 82.5% | 64.5% |
+| not centred, detector missed the ball | 12.5% | 12.9% | 5.6% | 23.8% |
+| not centred, selector picked the wrong object | 11.9% | 12.2% | 11.6% | 10.7% |
+| not centred, no track at all | 3.4% | 4.9% | 0% | 0% |
+| not centred, planner (track was on the ball) | 0.3% | 0.2% | 0.2% | 1.0% |
+
+Of the 28% not centred, 18.3% is fully out of frame. The old causal planner gives the same
+picture (71.7% centred, 0 planner-caused frames). **The planner is not the problem; the
+track is.** The split between the two fixable causes is about even: half the misses are a ball
+the detector never saw (worst for near balls: 24% of near frames), half a ball it saw that
+the selector did not choose (track jumps to a player, the corner, a linesman). Caveat: label
+sets lean toward hard moments (several were built from far/failure queues), so these shares
+are worse than a whole-game average (event-mean containment is about 0.84). In the two review
+windows: spc g10393 has 111 labeled frames, 34 not centred (17 detector, 16 selector,
+1 planner); spc g58582 has 5, all out (the track jump).
+
+---
+
+## EXP-CAM-06 RESULT: shorter windows trade back a little centering but are not smooth enough; fzp10 stays (2026-11-30)
+
+Fixed chain (no sizes). Against the old planner, all 8 games:
+
+| arm | acc_p95 change | reversals/min change | spc reversals | capture@600 near (7 games) |
+|---|---|---|---|---|
+| fzp06 (0.6 s) | -45 to -58% | -11 to -27% | 13.96 -> 12.39 (-11%) | -0.008 (5/5) |
+| fzp075 (0.75 s) | -54 to -69% | -21 to -36% | 13.96 -> 11.05 (-21%) | -0.016 (4/7) |
+| fzp10 (1.0 s) | -68 to -79% | -34 to -46% | 13.96 -> 9.27 (-34%) | -0.021 (6/11) |
+
+Containment, all three: no band worse than the old planner (fzp06 mid +0.006 p=0.039).
+**Verdict:** neither shorter window passes rule 1 (reversals -25% on every game; spc fails
+both), so fzp10 stays the default. The near-centering cost scales with the window as expected,
+but none of these differences is decisive. Note: on the fixed chain the old planner's own
+acc_p95 is lower (spc 38.9 vs 55.5 with sizes): the size-fed selector also made the track
+jumpier.
+
+---
+
+## EXP-CAM-06 PRE-REGISTRATION: a shorter smoothing window (2026-11-30, before numbers)
+
+fzp10's cost is off-centre framing on short excursions (capture@600 near -0.021 vs the old
+planner). Arms: `fzp075` and `fzp06` (same fast follow, sigma 0.75 s / 0.6 s); `fzp05` was
+already scored in EXP-CAM-01 (it failed the reversal criterion on 7 of 8 games). Fixed chain,
+same 8 / 7 games. **A shorter window replaces fzp10 as the default if** it still passes
+EXP-CAM-01's rules 1-3 against the old planner, AND its pooled capture@600 near is higher
+than fzp10's, AND its containment is no worse than fzp10's in any band (point estimate
+>= -0.005, no decisive loss). If both pass, the longer window (smoother); if neither, fzp10
+stays.
+
+---
+
+## EXP-CAM-03 RESULT: the far-hold (dcB) on the fixed chain — right direction, not decisive; stays off (2026-11-30)
+
+dcB vs plain selection, both on the fixed chain (no sizes; plain reproduces far 0.842 exactly),
+planned with the shipped planner (fzp10), 7 labeled games, events pooled:
+
+| band | plain | dcB | delta | w/l | p | 95% CI |
+|---|---|---|---|---|---|---|
+| far (460) | 0.848 | 0.866 | +0.017 | 28/19 | 0.24 | [-0.002, +0.037] |
+| mid (362) | 0.931 | 0.936 | +0.006 | 10/9 | 1.0 | [-0.011, +0.023] |
+| near (209) | 0.791 | 0.771 | -0.019 | 3/9 | 0.15 | [-0.045, +0.006] |
+
+With the old causal planner: far +0.019 (32/19, p=0.09), mid +0.008, near -0.011. Per game the
+EXP-OP-31 headroom pattern repeats: spc +0.046, fair 05.30 +0.032, chili +0.023 (games with
+room), lakefront -0.020 (already near ceiling). **Verdict by the pre-registered rule: not
+decisive on far, so it stays off by default** (the port remains available as config:
+`select_pnone_far_scale=2.0`, `select_pnone_depr_far_deg=7`, `select_pnone_depr_near_deg=16`).
+EXP-OP-33's p=0.049 was on 6 games with the July planner and no upper90; with one more game
+and today's chain the effect is about the same size but no longer clears p<0.05. More
+labeled far-headroom games would settle it; the near dip is worth watching.
+
+---
+
+## EXP-CAM-03/04/05 PRE-REGISTRATION: far-hold on the fixed chain; player-group safety net; zoom from player spread (2026-11-30, before any numbers)
+
+All on the fixed selection chain (sizes dropped, the ball_select default since b05ece3),
+7 labeled games, containment of the labeled ball per depth band, events pooled. Same
+statistics as EXP-CAM-01 (event sign test, event-bootstrap 95% CI). "Decisive" = sign test
+p < 0.05 or a CI that excludes 0.
+
+**EXP-CAM-03, dcB far-hold re-measure.** dcB (`select_pnone_far_scale=2.0`, full hold at
+depression <= 7 deg, none at >= 16 deg) was adopted on the research branch on EXP-OP-33's
+6-game evidence (far +0.023 vs A0, p=0.049; mid +0.005) but never reached main. Arm: dcB
+trajectories vs plain, both planned with the shipped planner (fzp10). **Ships as the ball_select
+default if:** far delta > 0 and decisive, and no band has a decisive loss. Otherwise it stays
+off and the null is recorded.
+
+**EXP-CAM-04, player-group safety net** (`blend_with_group`; players = person detector on
+keyframes, 3 tiles). Arms vs `fzp10`: `grp` (defaults: rise 0.5 s, decay half-life 1.5 s,
+"tracked" = a selector pick within 0.25 s, a still object > 15% of the frame width from the
+group for 3 s counts as doubtful), `grp_p30` (also doubtful when the pick's selector
+probability < 0.30), `grp_nopark` (no parked-object rule). **Wins if:** any band improves
+decisively and no band has a decisive loss or a point estimate below -0.01. Also reported,
+not a criterion: recovery on base-lost events (event containment 0 under fzp10), and the
+EXP-OP-31 corner-flag window (spc g60496-60576) viewed side by side.
+
+**EXP-CAM-05, zoom from player spread.** Arms vs `fzp10`: `spread` (view width = 1.4x the
+group's 10-90% x extent, widened so the ball stays inside 90% of the half-width), `keep90`
+(the widening alone), `wide10` (uniformly 10% wider: the width control, since containment
+rewards widening, EXP-OP-21). **Wins only if** its containment gain is decisive AND exceeds
+the width control's at a mean view width no larger than the control's, and capture@600 has
+no decisive loss. A gain explained by width alone is a null.
+
+---
+
+## EXP-CAM-02: feeding observed blob sizes to selector_v7 makes ball selection worse in every band (2026-11-30)
+
+**Found while reproducing the banked numbers for EXP-CAM-01.** `ball_select` now reads
+`candidates/2` rows `(x, y, score, size_px)` and passes `size_px` to the selector's
+`size_ratio` feature. The July research replays (`plan_camera_path.replay_champion_chain`)
+built candidates with `size_px=None`, so every banked A0/dcB number was measured with
+`size_ratio = 0`.
+
+**Identity gate:** the shipped `_run_selection` on the cached hn4 spc dump, with sizes dropped,
+gives far containment 0.768 over 91 events, exactly EXP-OP-31's A0. With sizes it gives 0.805
+by event mean but 0.702 by frame (vs 0.753), and near collapses (0.531 -> 0.329).
+
+**Pooled, 7 labeled games** (spc, fair, chili, pitmust 05.07, fair 05.30, lakefront 06.07
+home, upper90 held-out; same shipped planner; containment of the labeled ball, event mean):
+
+| band | sizes dropped | sizes fed | delta | events w/l | p (sign) | 95% CI |
+|---|---|---|---|---|---|---|
+| far (460) | 0.842 | 0.819 | -0.024 | 29/47 | 0.051 | [-0.051, +0.002] |
+| mid (362) | 0.919 | 0.891 | -0.029 | 11/23 | 0.058 | [-0.054, -0.004] |
+| near (209) | 0.781 | 0.735 | -0.046 | 7/21 | 0.013 | [-0.090, -0.005] |
+
+Worst games: spc near 0.531 -> 0.329, lakefront far 0.967 -> 0.895, chili mid 0.876 -> 0.807.
+**Action:** the ball_select branch now drops sizes by default (`select_use_blob_size=False`,
+fix/select-accepts-candidates-v2 b05ece3) until a selector is re-validated with them.
+Reproduce: `camera_follow_eval trajectory` with and without `--drop-size`.
+
+---
+
+## EXP-CAM-01 RESULTS: offline smoothing (fzp10) wins on smoothness at equal containment; shipped as the plan_camera default (2026-11-30)
+
+**Chain:** cached hn4 dumps -> shipped `_run_selection` (selector_v7 .npz) -> arms. Fps per
+game from `segments[0].fps` (the Dahua game pit runs at 25.1 fps, not 20).
+
+**Motion (no ground truth), base -> fzp10, all 8 games:** pan acceleration p95 drops 75%
+(spc 55.5 -> 13.9 deg/s^2, pit 78.3 -> 10.4), direction reversals per minute drop 44%
+(spc 19.7 -> 11.0, pit 29.1 -> 10.5), jerk p95 drops 97%, lag 0.15 s -> between -0.10 and
++0.15 s. Pass on every game. zp05 failed rule 1 on spc reversals (-24.8%, threshold 25%);
+fzp05, dz10, fzp05cap failed rule 1; fdz10zp05 and fdz10zp05cap passed with smaller cuts.
+
+**Containment, pooled over 7 labeled games (events), fzp10 - base:**
+
+| chain | far | mid | near |
+|---|---|---|---|
+| sizes fed (as branched) | +0.005 (27/9, p=0.004) | +0.011 (10/3) | +0.003 (6/5) |
+| sizes dropped (the fixed chain) | +0.006 (17/9) | +0.011 (12/2, p=0.013) | +0.009 (8/5) |
+
+No band worse on either chain. **capture@600** (a centering proxy, not a pass criterion): near
+-0.021 (6/11, CI [-0.050, +0.007]) on the fixed chain, far and mid flat; the two speed-cap arms
+are decisively worse on near (-0.036, CI excludes 0), which rules them out.
+
+**What the camera does differently (pan traces vs the ball track, spc).** The shipped camera
+has no frame-level jitter; its acceleration comes from whip pans when the ball (or a track
+jump) moves far quickly: it trails up to 40 deg and then swings at about 85 deg/s. fzp10
+starts those moves early (the future is known) and spreads them out. Its cost: on short
+excursions it stops up to about 15 deg short of the ball's extreme, so the ball sits off
+centre (still inside the ~42 deg view). That is the capture@600 near dip.
+
+**Visual gate (rule 4):** stacked before/after renders of two 20 s spc windows (g10393, where
+fzp10 loses the most labeled frames vs base; g58582, the largest pan disagreement), looked at
+frame by frame. No moment where the ball leaves the picture under fzp10 and not under the
+shipped camera. In the g58582 track jump the shipped camera whips onto the corner / sky and a
+linesman close-up while fzp10 stays on the players. PASS, with the off-centre cost above.
+
+**Decision:** fzp10 ships as the plan_camera default (`plan_follow_gain_scale=2.0`,
+`plan_smooth_s=1.0`; set 1.0 / 0 for the old planner). The audit's other planner claims,
+checked: `PlannerConfig.fps` was never read (all constants per-frame, so the Dahua game
+plans 25% faster in time); the "better global tuning from EXP-OP-21" (pan 0.07, zoom 0.99)
+failed its human-GT gate in July and was rightly never applied; main already carries
+0.12 / 0.90. **Next:** a smaller window (0.5-0.75 s) with the fast follow may keep most of the
+smoothness with less off-centring; pre-register with capture@600 as a guarded metric.
+Artifacts: `G:\pipeline_work\test\camfollow\clips\spc_{lose,pan}_{base,fzp10}.mp4`.
+
+---
+
+## EXP-CAM-01 PRE-REGISTRATION: offline camera-path smoothing — smoother motion at equal containment (2026-11-30, written before any arm was scored)
+
+**Question.** `plan_camera` is a causal, error-adaptive average with a velocity lead, but the
+whole ball path is known before the camera is planned. Does an offline path (look at future
+poses as well as past ones) give visibly smoother camera motion without losing the ball?
+
+**What the record already says (read before designing).** EXP-OP-24 (research branch
+`feat/operator-w1-scoreboard`): of 505 far frames where the ball was outside the view, 0 were
+framing misses; every one was the track being off the ball. EXP-OP-04: a perfect-lead oracle
+and a zero-phase smoother priced at about zero on capture. EXP-OP-21: re-tuning the base
+follow found no real centering headroom. **So this experiment cannot win on capture or
+containment; it can only win on smoothness at equal containment.**
+
+**Chain.** Cached hn4 candidate dumps (stride 4) -> the shipped selection
+(`ball_select._run_selection`, selector_v7 exported .npz, no far-hold) -> `trajectory.json` ->
+arms below. Instrument: `training/cli/camera_follow_eval.py` (new).
+Games: Reolink with human ball labels: spc, fair, chili, pitmust, fair0530, lakefront (and
+upper90 if its labels align); pit (2024 Dahua, no ball labels) is scored on motion only.
+
+**Arms** (`camera_follow_eval.ARMS`; pan gains, not tuned on any result):
+- `base`: shipped planner.
+- `zp05`: shipped planner, then a zero-phase Gaussian (sigma 0.5 s) on pan, tilt and zoom.
+- `fzp05` / `fzp10`: twice the follow gains (pan 0.08-0.24, tilt 0.10), then zero-phase
+  sigma 0.5 s / 1.0 s. The faster follow removes lag; the symmetric window removes jitter
+  without adding lag back.
+- `dz10`: soft dead zone, half-width 10% of the view width (error - dz*tanh(error/dz)).
+- `fdz10zp05`: dead zone + fast follow + zero-phase 0.5 s.
+- `fzp05cap` / `fdz10zp05cap`: as above, plus an eased follower with a pan speed cap of
+  25 deg/s and an acceleration cap of 25 deg/s^2, aiming 0.5 s ahead.
+
+**Metrics.** Motion (no ground truth, `training/world_model/camera_motion.py`, on frames with
+a track): 95th percentile of |pan acceleration| (`acc_p95`, deg/s^2), pan direction reversals
+per minute above 1 deg/s (`rev/min`), jerk p95, velocity spread, idle ratio, zoom-rate p95,
+and lag (cross-correlation of camera and ball pan velocity). Containment: is the labeled ball
+inside the planned 16:9 view, per depth band (expected ball diameter far < 8 px, mid 8-15,
+near > 15), events = labeled frames clustered with gap 64, event-mean (the EXP-OP-31/33
+convention), pooled over games.
+
+**Win rule (all must hold, decided before looking):**
+1. Smoother: `acc_p95` AND `rev/min` each down by at least 25% vs `base` on every game.
+2. No containment harm in any band, pooled: event-mean delta >= -0.01 and no decisive loss
+   (event sign test p < 0.05 with losses > wins, or the 95% event-bootstrap CI entirely
+   below 0).
+3. Lag no worse than `base` + 0.1 s.
+4. A stacked before/after render of the hardest stretch, looked at frame by frame, shows no
+   new moment where the ball leaves the picture.
+
+If several arms pass: the largest `acc_p95` reduction; if close (within 5 points), the
+simpler arm. If none pass: an honest null, nothing ships.
+
+**Identity gate first:** the shipped chain on these dumps must reproduce the banked research
+A0 far containment (spc 0.768, fair 0.150, EXP-OP-31) or the difference must be explained,
+before any arm counts.
+
+---
+
 ## EXP-ENC-15: how high the recorder can go, and for how long — 35 Mbps is the default; no rate was free of missing frames (2026-11-29)
 
 **Question:** EXP-ENC-14 recorded two minutes at 30 Mbps. What is the highest rate the camera can

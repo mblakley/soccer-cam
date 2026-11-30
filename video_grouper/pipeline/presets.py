@@ -117,6 +117,9 @@ PRESETS: dict[str, list[_PresetStep]] = {
                 "plan_lead_frames": 8.0,
                 "plan_deadball_hfov_deg": 52.0,
                 "plan_missing_hfov_deg": 58.0,
+                # offline path: faster follow + zero-phase smoothing (EXP-CAM-01)
+                "plan_follow_gain_scale": 2.0,
+                "plan_smooth_s": 1.0,
             },
         ),
         (

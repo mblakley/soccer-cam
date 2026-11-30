@@ -98,6 +98,12 @@ def main() -> None:
     ap.add_argument(
         "--end-g", type=int, default=None, help="limit the dump to global frames < this"
     )
+    ap.add_argument(
+        "--frames-file",
+        default=None,
+        help="JSON list of global frames to dump instead of the stride grid "
+        "(e.g. windows around labeled frames); the decoder seeks between them",
+    )
     ap.add_argument("--no-hwaccel", action="store_true")
     ap.add_argument(
         "--stabilize",
@@ -139,6 +145,10 @@ def main() -> None:
         lo = args.start_g if args.start_g is not None else -(10**12)
         hi = args.end_g if args.end_g is not None else 10**12
         grid = [g for g in grid if lo <= g < hi]  # window for fast per-clip iteration
+    if args.frames_file:
+        grid = sorted({int(g) for g in json.loads(Path(args.frames_file).read_text())})
+        if not grid:
+            raise SystemExit(f"{args.frames_file}: empty frame list")
     spans = chunk_spans(grid, args.chunk)
     print(
         f"{gd.name}: {len(grid)} frames (stride {args.stride}, "
