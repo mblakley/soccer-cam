@@ -47,7 +47,13 @@ logger = logging.getLogger(__name__)
 FAILED_POLLS_BEFORE_SEARCH = 3
 # Without a known MAC, the most same-make cameras logged into per search.
 MAX_LOGIN_CANDIDATES = 3
+# The wait between searches starts here and doubles after each search that
+# finds nothing, up to SEARCH_INTERVAL_MAX_SECONDS: a camera that is simply
+# switched off between games is not swept for every few minutes all week.
 SEARCH_INTERVAL_SECONDS = 600
+SEARCH_INTERVAL_MAX_SECONDS = 3600
+# How often to try again to read a camera's identity when it gave none.
+IDENTITY_RETRY_SECONDS = 3600
 IDENTITY_FILE = "camera_identity.json"
 
 
@@ -130,13 +136,33 @@ async def learn_identity(camera: Any, storage_path: str) -> str:
     serial = str((info or {}).get("serial_number") or "")
     if not serial:
         return ""
-    mac = str((info or {}).get("mac_address") or "")
+    mac = normalise_mac(str((info or {}).get("mac_address") or ""))
+    expected_mac = normalise_mac(str(getattr(cam_config, "mac", "") or ""))
+    if expected_mac and mac and mac != expected_mac:
+        # Whatever answers at the stored address is not the camera set up
+        # under this name; do not record its identity as this camera's.
+        logger.warning(
+            "CAMERA: the device at %s's address has MAC %s, not %s; not recording it",
+            camera.name,
+            mac,
+            expected_mac,
+        )
+        return ""
 
     def add(data: dict) -> None:
         data[camera.name] = {"serial": serial, "mac": mac}
 
-    update_json(_identity_path(storage_path), add, default={})
-    logger.info("CAMERA: recorded the identity of %s (serial %s)", camera.name, serial)
+    try:
+        update_json(_identity_path(storage_path), add, default={})
+    except Exception as e:
+        # Polling and downloads must go on whether or not this can be saved.
+        logger.warning(
+            "CAMERA: could not record the identity of %s: %s", camera.name, e
+        )
+    else:
+        logger.info(
+            "CAMERA: recorded the identity of %s (serial %s)", camera.name, serial
+        )
     return serial
 
 
@@ -152,24 +178,32 @@ async def find_camera(
     discover: Discover | None = None,
     identify: Identify | None = None,
     neighbours: Callable[[], dict[str, str]] = neighbour_macs,
+    attempt: int = 0,
 ) -> str | None:
     """The address on the attached networks of the camera with ``serial``, or
-    ``None``. With a known ``mac`` only the address holding it is logged into;
-    without one, at most :data:`MAX_LOGIN_CANDIDATES` cameras of the same make."""
+    ``None``. With a known ``mac`` only the address holding it is logged into
+    (none, when no address has it); without one, or when this computer's
+    neighbour table cannot be read, at most :data:`MAX_LOGIN_CANDIDATES`
+    cameras, those of the same make first. ``attempt`` (the search count)
+    rotates which ones, so a camera further down the list is tried in time."""
     from . import discovery
 
     discover = discover or discovery.discover_cameras
     identify = identify or discovery.identify_camera
     current = str(cam_config.device_ip).split(":")[0]
     make = str(cam_config.type).lower()
-    candidates = [
-        d.ip
+    found_devices = [
+        d
         for d in await discover(3.0)
         if d.ip != current and (not d.vendor or d.vendor.lower() == make)
     ]
+    # Devices that said they are this make first, then those that did not say.
+    candidates = [d.ip for d in found_devices if d.vendor] + [
+        d.ip for d in found_devices if not d.vendor
+    ]
     mac = normalise_mac(mac)
-    if mac:
-        table = neighbours()
+    table = neighbours() if mac else {}
+    if mac and table:
         candidates = [ip for ip in candidates if table.get(ip) == mac]
         if not candidates:
             logger.info(
@@ -177,8 +211,9 @@ async def find_camera(
             )
             return None
         candidates = candidates[:1]
-    else:
-        candidates = candidates[:MAX_LOGIN_CANDIDATES]
+    elif len(candidates) > MAX_LOGIN_CANDIDATES:
+        start = (attempt * MAX_LOGIN_CANDIDATES) % len(candidates)
+        candidates = (candidates[start:] + candidates[:start])[:MAX_LOGIN_CANDIDATES]
     logger.info(
         "CAMERA: looking for %s; trying %s",
         cam_config.name,
@@ -194,9 +229,16 @@ async def find_camera(
     return None
 
 
+def with_port(old_address: str, ip: str) -> str:
+    """``ip`` with the ``:port`` the old address carried, if it had one."""
+    _, sep, port = str(old_address).partition(":")
+    return f"{ip}:{port}" if sep and port else ip
+
+
 def move_camera(camera: Any, ip: str) -> None:
-    """Point a camera object at a new address. Any API session it held was for
-    the old address, so it is dropped."""
+    """Point a camera object at a new address (keeping any ``:port`` it had).
+    Any API session it held was for the old address, so it is dropped."""
+    ip = with_port(getattr(camera, "device_ip", ""), ip)
     camera.device_ip = ip
     cam_config = getattr(camera, "config", None)
     if cam_config is not None:
@@ -214,6 +256,7 @@ def save_camera_address(config_path: Path, camera_name: str, ip: str) -> bool:
     config = load_config(config_path)
     for cam in config.cameras:
         if cam.name == camera_name:
+            ip = with_port(cam.device_ip, ip)
             if cam.device_ip == ip:
                 return False
             cam.device_ip = ip

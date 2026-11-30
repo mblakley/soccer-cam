@@ -384,3 +384,154 @@ Interface: 192.168.86.50 --- 0x5
         "192.168.86.22": "ec:71:db:44:56:12",
     }
     assert relocate.parse_neighbours(linux) == {"192.168.86.22": "ec:71:db:44:56:12"}
+
+
+# ── review fixes ─────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_device_whose_mac_contradicts_the_setup_mac_is_not_recorded(tmp_path):
+    cfg = _cam_config(serial="").model_copy(update={"mac": "ec:71:db:44:56:12"})
+    camera = SimpleNamespace(
+        name="field",
+        config=cfg,
+        get_device_info=AsyncMock(
+            return_value={"serial_number": "SN-B", "mac_address": "aa:aa:aa:aa:aa:aa"}
+        ),
+    )
+    assert await relocate.learn_identity(camera, str(tmp_path)) == ""
+    assert not (tmp_path / relocate.IDENTITY_FILE).exists()
+
+
+@pytest.mark.asyncio
+async def test_an_identity_that_cannot_be_saved_does_not_stop_anything(
+    tmp_path, monkeypatch
+):
+    camera = SimpleNamespace(
+        name="field",
+        config=_cam_config(serial=""),
+        get_device_info=AsyncMock(return_value={"serial_number": "SN-1"}),
+    )
+
+    def broken(*a, **k):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(relocate, "update_json", broken)
+    assert await relocate.learn_identity(camera, str(tmp_path)) == "SN-1"
+
+
+@pytest.mark.asyncio
+async def test_a_camera_that_gives_no_serial_is_not_asked_every_poll(
+    tmp_path, monkeypatch
+):
+    poller, camera, _ = _poller(tmp_path, serial="")
+    camera.check_availability.return_value = True
+    camera.get_device_info = AsyncMock(return_value={"serial_number": ""})
+    monkeypatch.setattr(poller, "_sync_files_from_camera", AsyncMock())
+    monkeypatch.setattr(poller, "_should_reconcile", lambda: False)
+    monkeypatch.setattr(poller, "_check_downloads_complete", AsyncMock())
+    for _ in range(5):
+        await poller.discover_work()
+    camera.get_device_info.assert_awaited_once()  # then hourly
+
+
+@pytest.mark.asyncio
+async def test_searches_back_off_while_the_camera_stays_away(tmp_path, monkeypatch):
+    import video_grouper.task_processors.camera_poller as cp
+
+    poller, _, _ = _poller(tmp_path)
+    find = AsyncMock(return_value=None)
+    monkeypatch.setattr(relocate, "find_camera", find)
+    clock = [1000.0]
+    monkeypatch.setattr(cp.time, "monotonic", lambda: clock[0])
+
+    starts = []
+    for _ in range(3 * 60 * 24):  # three days of one-minute polls
+        before = find.await_count
+        await poller.discover_work()
+        if find.await_count > before:
+            starts.append(clock[0])
+        clock[0] += 60
+    gaps = [round((b - a) / 60) for a, b in zip(starts, starts[1:], strict=False)]
+    assert gaps[:4] == [10, 20, 40, 60]
+    assert set(gaps[3:]) == {60}  # never more often than hourly after that
+
+
+@pytest.mark.asyncio
+async def test_without_a_mac_later_searches_try_the_rest_and_known_makes_go_first():
+    devices = [DiscoveredDevice(ip=f"192.168.1.{i}", vendor="") for i in (10, 11)] + [
+        DiscoveredDevice(ip=f"192.168.1.{i}", vendor="Reolink")
+        for i in (30, 31, 32, 33)
+    ]
+    tried = []
+    for attempt in range(2):
+        discover, identify, probed = _network(*devices, serials={})
+        await relocate.find_camera(
+            _cam_config(), "SN-1", discover=discover, identify=identify, attempt=attempt
+        )
+        tried.append(probed)
+    assert tried[0] == ["192.168.1.30", "192.168.1.31", "192.168.1.32"]
+    assert tried[1] == ["192.168.1.33", "192.168.1.10", "192.168.1.11"]
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_neighbour_table_falls_back_to_the_capped_probe():
+    discover, identify, probed = _network(
+        DiscoveredDevice(ip="192.168.1.55", vendor="Reolink"),
+        serials={"192.168.1.55": "SN-1"},
+    )
+    ip = await relocate.find_camera(
+        _cam_config(),
+        "SN-1",
+        "ec:71:db:44:56:12",
+        discover=discover,
+        identify=identify,
+        neighbours=dict,  # nothing could be read
+    )
+    assert ip == "192.168.1.55" and probed == ["192.168.1.55"]
+
+
+def test_a_stored_port_is_kept_when_the_camera_moves(tmp_path):
+    cfg = _cam_config(ip="192.168.1.20:8080")
+    camera = SimpleNamespace(device_ip=cfg.device_ip, config=cfg)
+    relocate.move_camera(camera, "192.168.1.55")
+    assert camera.device_ip == cfg.device_ip == "192.168.1.55:8080"
+    path = tmp_path / "config.ini"
+    save_config(
+        Config(
+            storage=StorageConfig(path=str(tmp_path)),
+            cameras=[_cam_config(ip="192.168.1.20:8080")],
+        ),
+        path,
+    )
+    relocate.save_camera_address(path, "field", "192.168.1.55")
+    assert load_config(path).cameras[0].device_ip == "192.168.1.55:8080"
+
+
+def test_the_config_is_written_whole_and_atomically(tmp_path, monkeypatch):
+    import os as _os
+
+    path = tmp_path / "config.ini"
+    save_config(
+        Config(storage=StorageConfig(path=str(tmp_path)), cameras=[_cam_config()]), path
+    )
+    replaced = []
+    real = _os.replace
+    monkeypatch.setattr(
+        "video_grouper.utils.config.os.replace",
+        lambda a, b: (replaced.append((str(a), str(b))), real(a, b)),
+    )
+    relocate.save_camera_address(path, "field", "192.168.1.55")
+    assert replaced == [(str(path) + ".tmp", str(path))]
+    assert not (tmp_path / "config.ini.tmp").exists()
+
+
+def test_a_config_restart_waits_for_an_upload_too():
+    from video_grouper.video_grouper_app import SoccerCamApp as _App
+
+    app = _App.__new__(_App)
+    app.download_processors = {"field": SimpleNamespace(_in_progress_item=None)}
+    app.upload_processor = SimpleNamespace(_in_progress_item=None)
+    assert app._has_active_transfer() is False
+    app.upload_processor._in_progress_item = object()
+    assert app._has_active_transfer() is True

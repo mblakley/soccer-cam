@@ -3033,13 +3033,17 @@ camera also cannot be reached on any other network, and on custom firmware witho
 the only undo is reaching the camera to switch it back.
 
 **Decided.** `video_grouper/cameras/relocate.py`, driven by `CameraPoller`:
-- **When:** a camera has missed 3 polls in a row, and at most once every 10 minutes.
+- **When:** a camera has missed 3 polls in a row. The wait between searches is 10, 20, 40, then
+  60 minutes while nothing is found, so a camera simply switched off between games is not swept
+  for every few minutes all week.
 - **How:**
   1. Sweep the directly attached networks with the existing setup scan, no login. The sweep covers
      the /24 around each of this computer's own addresses, so a large subnet is never swept whole.
   2. Narrow before any login. With a known MAC, this computer's neighbour (ARP) table says which
-     swept address has it, and only that address is logged into. Without one (older installs), at
-     most 3 cameras of the same make are tried.
+     swept address has it, and only that address is logged into. If no address has it, nothing
+     is logged into. Without a MAC (older installs), or when the neighbour table cannot be read at
+     all, at most 3 cameras are tried, those reporting the same make first. Later searches rotate
+     to the rest.
   3. Log in with the stored login, read the serial, and log out. Logins go over the camera's HTTP
      API, the same transport every other call to the camera uses. Addresses tried are logged; the
      login never is.
@@ -3047,11 +3051,22 @@ the only undo is reaching the camera to switch it back.
 - **No serial, no search:** it never guesses.
 - **On a match:** the shared camera object (used by polling and downloads) moves to the new
   address at once, its old API session dropped. The address is written to `config.ini`; the
-  service's config watch then restarts it, deferred while a download is in flight, so every part
-  uses the new address.
+  service's config watch then restarts it, so every part uses the new address. `save_config`
+  now writes to `config.ini.tmp` and moves it into place, so no reader sees a partial file. The
+  restart now waits for an upload in progress as well as a download (`_has_active_transfer`).
+- **A stored `:port` is kept** when the address moves.
 - **Identity:** the serial and MAC come from `[CAMERA.<name>]` (written by setup since #199) or,
-  for a camera set up earlier, from `<storage>/camera_identity.json`. The poller fills that file the
-  first time it reaches the camera, so an existing install learns them without a restart.
+  for a camera set up earlier, from `<storage>/camera_identity.json`. That file is in the storage
+  folder beside soccer-cam's other state, holds only names, serials and MACs (no login), and is
+  written atomically. The poller fills it the first time it reaches the camera, so an existing
+  install learns them without a restart.
+  - A camera that gives no serial is asked again hourly, not every poll.
+  - A device whose MAC contradicts the one setup recorded is not recorded as this camera.
+  - Failing to save the file never stops polling or downloads.
+  - **Known limit:** for an install set up before setup recorded the serial, the identity is
+    learned from whatever answers at the stored address on first contact. A camera replaced under
+    the same name keeps the old learned identity until its section is rewritten by setup (which
+    stores the serial, and that wins).
 - **Checked on the camera (2026-11-30, read-only):** a test config storing a wrong address
   (192.168.86.99) found the camera at 192.168.86.22 in about 5 s. It sent one login, to that one
   address only (MAC match), and wrote the address back. No camera setting was changed.
