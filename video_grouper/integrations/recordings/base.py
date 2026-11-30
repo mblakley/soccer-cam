@@ -47,9 +47,16 @@ class IRecordingSink(Provider, ABC):
 
     @abstractmethod
     async def published(
-        self, group_dir: str, video_url: str, recorded_at: datetime
+        self,
+        group_dir: str,
+        video_url: str | None,
+        recorded_at: datetime,
+        full_field_video_url: str | None = None,
     ) -> None:
-        """The finished game video is online at ``video_url``."""
+        """The game's videos are online: ``video_url`` is the processed (ball-
+        following) video and ``full_field_video_url`` the trimmed full-field
+        video. Either may be None (a recording that wasn't processed has only
+        the full-field video), never both."""
 
     @abstractmethod
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
