@@ -39,7 +39,7 @@
 # hardware: 5 leaked logins exhaust the pool; with Logout, 12/12 succeed.
 #
 # Runtime overrides (on the writable SD card):
-#   /mnt/sda/netstate/home_macs.txt  - one MAC per line, replaces baked-in list
+#   /mnt/sda/netstate/home_macs.txt  - one MAC per line, ADDED to the baked-in list
 #   /mnt/sda/netstate/override       - presence => daemon yields, you control rec
 #   /mnt/sda/netstate/no_stub_clean  - presence => disable home-stub cleanup
 #   /mnt/sda/netstate/rollover_secs  - segment length in seconds; 0 disables
@@ -147,16 +147,25 @@ clean_home_stubs() {
                 N=$((N+1))
             fi
         done
-        rmdir "$D" 2>/dev/null && log "    rmdir emptied dir $D"
+        # The day's folder is LEFT IN PLACE, empty. Until 2026-11-29 it was
+        # removed here, and the camera's recorder does not make it again: it
+        # then wrote nothing at all, with recording switched on and no error
+        # anywhere, until the folder existed again or the camera rebooted
+        # (EXP-ENC-15). An empty folder costs nothing.
     done
     log "  clean: deleted $N of $CAND candidate stub(s) (boot_epoch $BOOT_EPOCH)"
 }
 
+# The home routers: the address(es) baked in at build time, PLUS any listed in
+# home_macs.txt on the card (one per line, '#' comments). Until 2026-11-29 the
+# file replaced the baked list, so an empty or damaged file meant "no home at
+# all" and the camera recorded at home. Now it can only add: a new router, a
+# second access point, a mesh. Lines that are not a MAC address are ignored.
 home_macs() {
+    echo "$HOME_MACS_DEFAULT" | tr ' ' '\n'
     if [ -r "$HOME_MACS_FILE" ]; then
-        sed 's/#.*//; s/[[:space:]]//g' "$HOME_MACS_FILE" | grep -v '^$'
-    else
-        echo "$HOME_MACS_DEFAULT" | tr ' ' '\n'
+        sed 's/#.*//; s/[[:space:]]//g' "$HOME_MACS_FILE" | tr 'A-Z' 'a-z' \
+            | grep -E '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
     fi
 }
 

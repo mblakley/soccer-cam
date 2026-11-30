@@ -261,8 +261,9 @@ After flashing:
   the unlocked HTTP path: `curl -u admin:PASS http://CAMERA_IP/downloadfile/netstate/log`
 - Override the daemon temporarily by creating an empty
   `/mnt/sda/netstate/override` file — daemon yields, you control via UI/API.
-- Update the home-MAC list without re-flashing by writing to
-  `/mnt/sda/netstate/home_macs.txt` (one MAC per line). There is **no
+- Add home routers without re-flashing by writing to
+  `/mnt/sda/netstate/home_macs.txt` (one MAC per line; added to the ones
+  baked in at build time). There is **no
   arbitrary-file web UI** on these cameras and **no shell** — `S25_Net` calls
   `telnetd`, but this firmware's busybox is built without that applet, so port
   23 never opens. Write these files by pulling the microSD card and editing it

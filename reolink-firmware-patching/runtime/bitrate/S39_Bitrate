@@ -1,0 +1,244 @@
+#!/bin/sh
+# /etc/init.d/S39_Bitrate
+# Run the main stream above the camera's own bitrate limit while it records.
+#
+# The camera's application refuses a main-stream bitrate above 20480 kbps. The
+# refusal is in the application; the encoder has no such limit (EXP-ENC-06).
+# The kernel's own rate-control command
+#
+#     echo vdoenc setevbr <PathId> <Enable> <StaticTime> <ByteRate> <FrameRate*1000> <GOP> <KeyPPeriod> \
+#          <InitIQp> <MinIQp> <MaxIQp> <InitPQp> <MinPQp> <MaxPQp> <IPWeight> <KeyPWeight> <MotionAQ> \
+#          <StillFrameCnd> <MotionRatioThd> <StillIQp> <StillKeyPQp> <StillPQp>  > /proc/hdal/venc/cmd
+#
+# sets the rate directly, and /proc/vencrc/info shows what the encoder is then
+# doing. Measured on the camera (EXP-ENC-14, EXP-ENC-15): the rate asked is the
+# rate recorded up to 45 Mbps. Over a long recording with the one-minute
+# rollover, 30 and 35 Mbps lost no more frames than the camera loses at its own
+# rate; 40 and 45 lost a single frame every two to three minutes. Hence the
+# default of 35 and the limit of 45.
+#
+# What this script does, every POLL_INTERVAL seconds:
+#   - While the camera is recording and the configured rate is not the one the
+#     encoder is running at, it writes the command and reads the result back.
+#     The application rebuilds the encoder whenever the stream is reconfigured
+#     (and the rate with it), so this is a standing check, not a one-off.
+#   - When recording stops, it puts back the rate the application had set.
+#   - If the encoder does not take the rate, it says so in the log and stops
+#     trying for that recording. It never touches recording itself: the worst
+#     it can do is leave the stream at the application's own rate.
+#
+# Settings (SD card, re-read every pass):
+#   /mnt/sda/soccercam/bitrate.conf        see bitrate.conf.example
+#   /etc/soccercam_bitrate.conf.default    used when that file is absent
+#   /mnt/sda/soccercam/bitrate.log         what was asked for and what was read back
+#
+# The BITRATE_* overrides exist for verify/test_bitrate_daemon.sh; nothing on the
+# camera sets them.
+DIR=${BITRATE_DIR:-/mnt/sda/soccercam}
+CONF=$DIR/bitrate.conf
+DEFAULT=${BITRATE_DEFAULT:-/etc/soccercam_bitrate.conf.default}
+RC_INFO=${BITRATE_RC_INFO:-/proc/vencrc/info}
+CMD=${BITRATE_CMD:-/proc/hdal/venc/cmd}
+NETSTATE_LOG=${BITRATE_NETSTATE_LOG:-/mnt/sda/netstate/log}
+LOG=$DIR/bitrate.log
+LOG_MAX_BYTES=262144
+
+POLL_INTERVAL=20
+SD_WAIT=180
+MAX_FAILS=3
+# The encoder takes a new rate at its next frame: on the camera the table showed
+# the old value for up to 0.15 s after the write (2026-11-29). So the read-back
+# waits a second first, and looks this many times before calling it a failure.
+READBACK_TRIES=5
+# The highest rate tested over a long recording (EXP-ENC-15). Above it, 47.5
+# and 50 Mbps lost frames even in two-minute recordings.
+MAX_MBPS=45
+
+log() {
+    MSG="[$(date '+%F %T')] $*"
+    echo "$MSG"
+    mkdir -p "$DIR" 2>/dev/null || return 0
+    if [ -f "$LOG" ] && [ "$(wc -c <"$LOG" 2>/dev/null)" -gt $LOG_MAX_BYTES ]; then
+        mv "$LOG" "$LOG.old" 2>/dev/null
+    fi
+    echo "$MSG" >>"$LOG" 2>/dev/null
+}
+
+# --- settings ---------------------------------------------------------------
+# mbps     0 = leave the stream at the application's own rate
+#          21..MAX_MBPS = megabits per second while recording
+# min_qp   8..25. The lowest quantiser the encoder may use. Stock is 25.
+# Any malformed line, unknown key, repeated key or out-of-range value rejects
+# the whole file, and the script then does nothing.
+REASON=""
+load_conf() {
+    B_MBPS=0; B_MINQP=25
+    REASON=""
+    F="$CONF"
+    [ -f "$F" ] || F="$DEFAULT"
+    [ -f "$F" ] || { REASON="no settings file"; return 1; }
+    if [ "$(wc -c <"$F" 2>/dev/null)" -gt 4096 ]; then
+        REASON="settings larger than 4096 bytes"
+        return 1
+    fi
+    SEEN=""
+    while IFS= read -r RAW || [ -n "$RAW" ]; do
+        LINE=$(printf '%s\n' "$RAW" | tr -d '\r' | sed 's/^[ \t]*//; s/[ \t]*$//')
+        [ -z "$LINE" ] && continue
+        case "$LINE" in \#*) continue ;; esac
+        if ! printf '%s\n' "$LINE" | grep -qE '^[a-z_]+=(0|[1-9][0-9]?)$'; then
+            REASON="malformed line: $LINE"
+            return 1
+        fi
+        K=${LINE%%=*}
+        V=${LINE#*=}
+        case " $SEEN " in *" $K "*) REASON="key given twice: $K"; return 1 ;; esac
+        SEEN="$SEEN $K"
+        case "$K" in
+            mbps)
+                if [ "$V" -ne 0 ] && { [ "$V" -lt 21 ] || [ "$V" -gt $MAX_MBPS ]; }; then
+                    REASON="mbps must be 0 or 21..$MAX_MBPS: $V"; return 1
+                fi
+                B_MBPS=$V ;;
+            min_qp)
+                if [ "$V" -lt 8 ] || [ "$V" -gt 25 ]; then REASON="min_qp must be 8..25: $V"; return 1; fi
+                B_MINQP=$V ;;
+            *)  REASON="unknown key: $K"; return 1 ;;
+        esac
+    done <"$F"
+    return 0
+}
+
+# --- what the camera is doing ---------------------------------------------
+# The same reading as S38_FieldRoi: S99_NetState's last "state ->" line since
+# it last started. on, off, or unknown (nothing yet this boot).
+recording_now() {
+    BOOT_LINE=$(grep -n 'netstate daemon' "$NETSTATE_LOG" 2>/dev/null | tail -1 | cut -d: -f1)
+    LAST=$(tail -n +$((${BOOT_LINE:-0} + 1)) "$NETSTATE_LOG" 2>/dev/null | grep 'state -> ' | tail -1)
+    case "$LAST" in
+        *"state -> away: recording ENABLED"*) echo on ;;
+        *"state -> "*) echo off ;;
+        *) echo unknown ;;
+    esac
+}
+
+# --- the touch points with the kernel (the test stands in for all three) ----
+read_rc() { cat "$RC_INFO" 2>/dev/null; }
+send_cmd() { printf '%s\n' "$1" >"$CMD" 2>/dev/null; }
+pause() { sleep 1; }
+
+# rc_now  -- sets R_GOP R_KP R_FPS R_BITS from the main stream's row, e.g.
+#   "  0  EVBR(s)   40/20( 53)     20/1        41943040   25/35/51 ..."
+# R_BITS is the row's "bitrate(gop)": bits per keyframe interval.
+# The kernel ends the table's first lines with CR LF and starts the next ones
+# with a stray CR, so the row for stream 0 arrives as "\r  0  EVBR...": the CRs
+# are dropped before anything is matched.
+rc_now() {
+    ROW=$(read_rc | tr -d '\r' | sed -n 's/^ *0  *[A-Za-z]*([a-z]) *\([0-9][0-9]*\)\/\([0-9][0-9]*\)([ 0-9]*) *\([0-9][0-9]*\)\/1  *\([0-9][0-9]*\) .*/\1 \2 \3 \4/p' | head -1)
+    [ -n "$ROW" ] || return 1
+    # shellcheck disable=SC2086
+    set -- $ROW
+    R_GOP=$1; R_KP=$2; R_FPS=$3; R_BITS=$4
+    [ "$R_GOP" -gt 0 ] && [ "$R_FPS" -gt 0 ]
+}
+
+# set_rate <bits per second> <min qp>  -- write, wait, read back. Succeeds only
+# if the row then shows that many bits per keyframe interval.
+set_rate() {
+    BYTES=$(($1 / 8))
+    WANT_BITS=$(($1 * R_GOP / R_FPS))
+    C="vdoenc setevbr 0 1 0 $BYTES $((R_FPS * 1000)) $R_GOP $R_KP 35 $2 51 35 $2 51 0 10 -2 50 30 32 32 32"
+    if ! send_cmd "$C"; then
+        log "ERROR: write to $CMD failed"
+        return 1
+    fi
+    TRY=0
+    while [ $TRY -lt $READBACK_TRIES ]; do
+        pause
+        rc_now || { log "ERROR: cannot read $RC_INFO back"; return 1; }
+        [ "$R_BITS" = "$WANT_BITS" ] && return 0
+        TRY=$((TRY + 1))
+    done
+    log "ERROR: asked for $WANT_BITS bits per keyframe interval, the encoder shows $R_BITS"
+    return 1
+}
+
+# One pass of the daemon.
+OURS=0          # 1 while the rate in the encoder is one this script set
+APP_BPS=0       # the rate the application had set, to put back afterwards
+FAILS=0
+WARNED=""
+GAVE_UP=0
+LAST_MINQP=""   # the quantiser floor last set, so a change to it alone is applied
+LAST_WANT=0     # the rate last set, to tell "the settings changed" from "the encoder did"
+tick() {
+    if ! load_conf; then
+        [ "$WARNED" = "conf:$REASON" ] || log "settings REJECTED ($REASON); the stream is left at the application's rate"
+        WARNED="conf:$REASON"
+        B_MBPS=0
+    elif [ "$B_MBPS" -eq 0 ]; then
+        [ "$WARNED" = "off" ] || log "mbps=0: the stream is left at the application's rate"
+        WARNED="off"
+    else
+        [ "$WARNED" = "on:$B_MBPS:$B_MINQP" ] || log "while recording: $B_MBPS Mbps, quantiser floor $B_MINQP"
+        WARNED="on:$B_MBPS:$B_MINQP"
+    fi
+
+    NOW=$(recording_now)
+    if [ "$NOW" = on ] && [ "$B_MBPS" -gt 0 ]; then
+        [ $GAVE_UP -eq 1 ] && return
+        rc_now || { log "cannot read the encoder's rate from $RC_INFO; nothing done"; return; }
+        WANT=$((B_MBPS * 1000000))
+        [ "$R_BITS" = "$((WANT * R_GOP / R_FPS))" ] && [ $OURS -eq 1 ] && [ "$LAST_MINQP" = "$B_MINQP" ] && return
+        if [ $OURS -eq 0 ]; then
+            APP_BPS=$((R_BITS * R_FPS / R_GOP))
+        elif [ "$R_BITS" != "$((LAST_WANT * R_GOP / R_FPS))" ]; then
+            log "the encoder's rate changed under us (now $((R_BITS * R_FPS / R_GOP)) bps): setting it again"
+        fi
+        if set_rate "$WANT" "$B_MINQP"; then
+            log "recording at $B_MBPS Mbps (the application's rate was $APP_BPS bps); read back $R_BITS bits per ${R_GOP}-frame interval"
+            OURS=1; FAILS=0; LAST_MINQP=$B_MINQP; LAST_WANT=$WANT
+        else
+            FAILS=$((FAILS + 1))
+            if [ $FAILS -ge $MAX_FAILS ]; then
+                log "giving up after $FAILS tries; this recording stays at whatever rate the encoder has"
+                GAVE_UP=1
+            fi
+        fi
+        return
+    fi
+
+    # Not recording, or switched off. Put back what the application had.
+    [ "$NOW" = on ] || GAVE_UP=0
+    FAILS=0
+    if [ $OURS -eq 1 ] && [ "$NOW" != unknown ]; then
+        if rc_now && set_rate "$APP_BPS" 25; then
+            log "back to the application's rate, $APP_BPS bps"
+        else
+            log "could not put the application's rate back; it returns when the application next reconfigures the stream, or at reboot"
+        fi
+        OURS=0
+    fi
+}
+
+run() {
+    I=0
+    while ! grep -q ' /mnt/sda ' /proc/mounts 2>/dev/null && [ $I -lt $SD_WAIT ]; do
+        sleep 1
+        I=$((I + 1))
+    done
+    log "===== bitrate daemon start (waited ${I}s for the SD card) ====="
+    while :; do
+        tick
+        sleep $POLL_INTERVAL
+    done
+}
+
+# verify/test_bitrate_daemon.sh sources this file for its functions.
+if [ -n "${BITRATE_SOURCE_ONLY:-}" ]; then
+    return 0
+fi
+
+( run ) &
+disown 2>/dev/null
+exit 0
