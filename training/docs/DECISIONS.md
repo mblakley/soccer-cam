@@ -3081,3 +3081,30 @@ the only undo is reaching the camera to switch it back.
 **Files:** `video_grouper/cameras/relocate.py`, `video_grouper/task_processors/camera_poller.py`,
 `video_grouper/video_grouper_app.py`, `video_grouper/utils/config.py`,
 `tests/test_camera_relocate.py`.
+
+## Decision: setup leaves the camera's address as the router gives it; a fixed address is an opt-in (2026-11-30)
+
+**Supersedes** the network part of "setup configures the camera through its own API, one group at
+a time" (2026-11-29), which made the current address fixed by default.
+
+**Context.** A real owner plugs the camera into the home router through its PoE injector, and it
+takes an address by DHCP. A fixed address set by setup has costs. Unless the owner also reserves it
+in the router, which owners do not, the router can give it to another device. The camera then
+cannot be reached on any other network. On custom firmware without a network shell, the only way
+back is to reach the camera and switch it to DHCP. The reason for fixing it, keeping soccer-cam
+able to reach the camera, is now met by finding the camera again by serial when its address changes
+(decision of 2026-11-30 above).
+
+**Decided.**
+- **The network group no longer runs unless the owner ticks "Keep this address fixed
+  (advanced)".** It is off by default, with the reservation and the other-networks costs explained
+  beside it.
+- **Unticked, the results show** "The camera keeps the address your router gives it. If the router
+  gives it a new one, soccer-cam finds the camera again by itself."
+- **Apply is offered whenever the camera answered,** so a camera that is already set up still gets
+  its per-group read-back.
+- **Docs:** `docs/GETTING_STARTED.md` and `docs/HARDWARE_SETUP.md` now say to leave the camera on
+  DHCP.
+
+**Files:** `video_grouper/web/setup/router.py`, `video_grouper/web/preview.py`,
+`docs/GETTING_STARTED.md`, `docs/HARDWARE_SETUP.md`, `tests/web/test_setup_wizard.py`.

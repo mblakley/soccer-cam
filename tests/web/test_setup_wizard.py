@@ -635,6 +635,10 @@ def test_the_plan_shows_each_group_and_writes_nothing(client, fake_reolink):
     for value in ("192.168.1.60", "255.255.255.0", "192.168.1.1"):
         assert value in page
     assert 'name="image" value="1" checked' in page
+    # the address change is an opt-in, off unless ticked
+    assert 'name="network" value="1">' in page
+    assert 'name="network" value="1" checked' not in page
+    assert "Optional" in page and "reserve this address" in page
 
 
 def test_applying_reports_each_group_and_feeds_the_summary(
@@ -646,7 +650,10 @@ def test_applying_reports_each_group_and_feeds_the_summary(
     page = client.post("/setup/camera/configure", data={"image": "1"}).text
     assert calls[-1]["apply"] is True
     assert "image" in calls[-1]["groups"]
-    assert page.count(">Done<") == 5
+    assert page.count(">Done<") == 4
+    # the address is left as the router gives it unless the owner ticked it
+    assert "network" not in calls[-1]["groups"]
+    assert "Left as is" in page and "soccer-cam finds the camera again" in page
     assert 'href="/setup/ttt">Continue' in page
 
     summary = client.get("/setup/summary").text
@@ -729,3 +736,21 @@ def test_a_camera_setup_already_knows_is_updated_not_added(
     client.post("/setup/finish")
     cams = load_config(config_path).cameras
     assert [(c.name, c.device_ip) for c in cams] == [("field", "192.168.1.60")]
+
+
+def test_the_owner_can_opt_in_to_a_fixed_address(client, fake_reolink):
+    calls, _ = fake_reolink
+    _to_camera_step(client)
+    client.get("/setup/camera/configure")
+    client.post("/setup/camera/configure", data={"image": "1", "network": "1"})
+    assert "network" in calls[-1]["groups"]
+
+
+def test_a_camera_that_is_already_set_up_can_still_be_applied(client, fake_reolink):
+    _, plan = fake_reolink
+    plan["statuses"] = dict.fromkeys(
+        ("encoder", "recording", "time", "image"), "already set"
+    ) | {"network": "would apply"}
+    _to_camera_step(client)
+    page = client.get("/setup/camera/configure").text
+    assert ">Apply</button>" in page
