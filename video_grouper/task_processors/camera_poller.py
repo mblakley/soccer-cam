@@ -274,27 +274,21 @@ class CameraPoller(PollingProcessor):
             # Check if camera is available. The result is also what this
             # install reports about reaching the camera (no extra camera call).
             is_available = await self.camera.check_availability()
+            if is_available and not await self._is_this_camera():
+                is_available = False
             self.camera.record_poll(is_available)
             if not is_available:
                 self._unplug_notified = False
                 self._clear_cleanup_state()
                 self._last_poll_found_files = True
+                # Whatever answers next must prove it is this camera again.
+                self._identity_known = False
+                self._next_identity_at = 0.0
                 logger.debug("CAMERA_POLLER: Camera not available, skipping file sync")
                 await self._maybe_find_camera_again()
                 return
             self._failed_polls = 0
             self._searches = 0
-            if not self._identity_known and time.monotonic() >= self._next_identity_at:
-                from video_grouper.cameras import relocate
-
-                self._identity_known = bool(
-                    await relocate.learn_identity(self.camera, self.storage_path)
-                )
-                # A camera that gives no serial is asked again hourly, not
-                # on every poll.
-                self._next_identity_at = (
-                    time.monotonic() + relocate.IDENTITY_RETRY_SECONDS
-                )
 
             await self._sync_files_from_camera()
 
@@ -312,6 +306,30 @@ class CameraPoller(PollingProcessor):
 
         except Exception as e:
             logger.error(f"CAMERA_POLLER: Error during camera polling: {e}")
+
+    async def _is_this_camera(self) -> bool:
+        """Whether what answers at the camera's address is this camera.
+        Checked at start and after every outage (then at most hourly while it
+        cannot be told). Another camera there is refused: nothing is synced
+        from it, and it counts as this camera not answering, which leads to
+        looking for this one by serial."""
+        if self._identity_known or time.monotonic() < self._next_identity_at:
+            return True
+        from video_grouper.cameras import relocate
+
+        verdict = await relocate.check_identity(self.camera, self.storage_path)
+        self._next_identity_at = time.monotonic() + relocate.IDENTITY_RETRY_SECONDS
+        if verdict == "wrong":
+            logger.error(
+                "CAMERA_POLLER: the device answering at %s is not %s (another "
+                "camera); syncing nothing from it",
+                getattr(self.camera, "device_ip", "?"),
+                self.camera.name,
+            )
+            self._next_identity_at = 0.0
+            return False
+        self._identity_known = verdict == "ok"
+        return True
 
     async def _maybe_find_camera_again(self) -> None:
         """After several missed polls, look for the camera at another address

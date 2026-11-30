@@ -125,7 +125,7 @@ async def test_the_stored_address_and_unknown_makes_are_handled():
 
 
 @pytest.mark.asyncio
-async def test_a_camera_set_up_without_a_serial_has_it_learned_once(tmp_path):
+async def test_a_camera_set_up_without_a_serial_has_it_learned(tmp_path):
     camera = SimpleNamespace(
         name="field",
         config=_cam_config(serial=""),
@@ -134,21 +134,26 @@ async def test_a_camera_set_up_without_a_serial_has_it_learned_once(tmp_path):
         ),
     )
     assert relocate.known_serial(camera.config, str(tmp_path)) == ""
-    assert await relocate.learn_identity(camera, str(tmp_path)) == "SN-1"
+    assert await relocate.check_identity(camera, str(tmp_path)) == "ok"
     assert relocate.known_serial(camera.config, str(tmp_path)) == "SN-1"
     stored = json.loads((tmp_path / relocate.IDENTITY_FILE).read_text())
     assert stored == {"field": {"serial": "SN-1", "mac": "ec:71:db:44:56:12"}}
-    await relocate.learn_identity(camera, str(tmp_path))
-    camera.get_device_info.assert_awaited_once()  # known now: not asked again
 
 
 @pytest.mark.asyncio
-async def test_a_serial_in_the_config_needs_no_learning(tmp_path):
+@pytest.mark.parametrize(
+    ("answering", "verdict"),
+    [("SN-1", "ok"), ("SN-OTHER", "wrong"), ("", "unknown")],
+)
+async def test_what_answers_at_the_address_is_checked_against_the_known_serial(
+    tmp_path, answering, verdict
+):
     camera = SimpleNamespace(
-        name="field", config=_cam_config(), get_device_info=AsyncMock()
+        name="field",
+        config=_cam_config(),
+        get_device_info=AsyncMock(return_value={"serial_number": answering}),
     )
-    assert await relocate.learn_identity(camera, str(tmp_path)) == "SN-1"
-    camera.get_device_info.assert_not_awaited()
+    assert await relocate.check_identity(camera, str(tmp_path)) == verdict
 
 
 def test_moving_a_camera_changes_its_address_and_drops_its_session():
@@ -246,8 +251,8 @@ async def test_reaching_the_camera_resets_the_count_and_learns_its_identity(
     poller, camera, _ = _poller(tmp_path, serial="")
     find = AsyncMock()
     monkeypatch.setattr(relocate, "find_camera", find)
-    learn = AsyncMock(return_value="SN-1")
-    monkeypatch.setattr(relocate, "learn_identity", learn)
+    learn = AsyncMock(return_value="ok")
+    monkeypatch.setattr(relocate, "check_identity", learn)
     monkeypatch.setattr(poller, "_sync_files_from_camera", AsyncMock())
     monkeypatch.setattr(poller, "_should_reconcile", lambda: False)
     monkeypatch.setattr(poller, "_check_downloads_complete", AsyncMock())
@@ -399,7 +404,7 @@ async def test_a_device_whose_mac_contradicts_the_setup_mac_is_not_recorded(tmp_
             return_value={"serial_number": "SN-B", "mac_address": "aa:aa:aa:aa:aa:aa"}
         ),
     )
-    assert await relocate.learn_identity(camera, str(tmp_path)) == ""
+    assert await relocate.check_identity(camera, str(tmp_path)) == "wrong"
     assert not (tmp_path / relocate.IDENTITY_FILE).exists()
 
 
@@ -417,7 +422,7 @@ async def test_an_identity_that_cannot_be_saved_does_not_stop_anything(
         raise PermissionError("read-only")
 
     monkeypatch.setattr(relocate, "update_json", broken)
-    assert await relocate.learn_identity(camera, str(tmp_path)) == "SN-1"
+    assert await relocate.check_identity(camera, str(tmp_path)) == "ok"
 
 
 @pytest.mark.asyncio
@@ -535,3 +540,57 @@ def test_a_config_restart_waits_for_an_upload_too():
     assert app._has_active_transfer() is False
     app.upload_processor._in_progress_item = object()
     assert app._has_active_transfer() is True
+
+
+@pytest.mark.asyncio
+async def test_another_camera_at_the_address_is_never_synced_from(
+    tmp_path, monkeypatch
+):
+    """Two cameras swapped addresses: the poller refuses the wrong one and
+    goes looking for this one by serial."""
+    poller, camera, _ = _poller(tmp_path)
+    camera.check_availability.return_value = True
+    camera.get_device_info = AsyncMock(return_value={"serial_number": "SN-OTHER"})
+    sync = AsyncMock()
+    monkeypatch.setattr(poller, "_sync_files_from_camera", sync)
+    find = AsyncMock(return_value=None)
+    monkeypatch.setattr(relocate, "find_camera", find)
+    for _ in range(3):
+        await poller.discover_work()
+    sync.assert_not_awaited()
+    camera.record_poll.assert_called_with(False)
+    find.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_identity_is_checked_again_after_every_outage(tmp_path, monkeypatch):
+    poller, camera, _ = _poller(tmp_path)
+    camera.get_device_info = AsyncMock(return_value={"serial_number": "SN-1"})
+    monkeypatch.setattr(poller, "_sync_files_from_camera", AsyncMock())
+    monkeypatch.setattr(poller, "_should_reconcile", lambda: False)
+    monkeypatch.setattr(poller, "_check_downloads_complete", AsyncMock())
+    camera.check_availability.return_value = True
+    await poller.discover_work()
+    await poller.discover_work()
+    assert camera.get_device_info.await_count == 1  # confirmed once
+    camera.check_availability.return_value = False
+    await poller.discover_work()
+    camera.check_availability.return_value = True
+    await poller.discover_work()
+    assert camera.get_device_info.await_count == 2  # and again after the outage
+
+
+def test_a_config_held_open_elsewhere_is_still_saved(tmp_path, monkeypatch):
+    path = tmp_path / "config.ini"
+    save_config(
+        Config(storage=StorageConfig(path=str(tmp_path)), cameras=[_cam_config()]), path
+    )
+
+    def refuse(a, b):
+        raise PermissionError("held open")
+
+    monkeypatch.setattr("video_grouper.utils.config.os.replace", refuse)
+    monkeypatch.setattr("video_grouper.utils.config.time.sleep", lambda s: None)
+    relocate.save_camera_address(path, "field", "192.168.1.55")
+    assert load_config(path).cameras[0].device_ip == "192.168.1.55"
+    assert not (tmp_path / "config.ini.tmp").exists()

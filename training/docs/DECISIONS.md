@@ -3052,8 +3052,15 @@ the only undo is reaching the camera to switch it back.
 - **On a match:** the shared camera object (used by polling and downloads) moves to the new
   address at once, its old API session dropped. The address is written to `config.ini`; the
   service's config watch then restarts it, so every part uses the new address. `save_config`
-  now writes to `config.ini.tmp` and moves it into place, so no reader sees a partial file. The
-  restart now waits for an upload in progress as well as a download (`_has_active_transfer`).
+  now writes to `config.ini.tmp` and moves it into place, so no reader sees a partial file.
+  Windows refuses to replace a file another handle has open; after a few short retries it writes
+  in place, as it did before. The restart now waits for an upload in progress as well as a
+  download (`_has_active_transfer`).
+- **What answers at the address must be this camera.** At start and after every outage the poller
+  reads the device's serial (`check_identity`). If it is another camera's (for example two cameras
+  swapped addresses), nothing is synced from it; it counts as this camera not answering, which
+  leads to the search by serial. A device that gives no serial is not refused; it is asked again
+  within the hour.
 - **A stored `:port` is kept** when the address moves.
 - **Identity:** the serial and MAC come from `[CAMERA.<name>]` (written by setup since #199) or,
   for a camera set up earlier, from `<storage>/camera_identity.json`. That file is in the storage
@@ -3061,7 +3068,7 @@ the only undo is reaching the camera to switch it back.
   written atomically. The poller fills it the first time it reaches the camera, so an existing
   install learns them without a restart.
   - A camera that gives no serial is asked again hourly, not every poll.
-  - A device whose MAC contradicts the one setup recorded is not recorded as this camera.
+  - A device whose MAC contradicts the one setup recorded is refused, not recorded as this camera.
   - Failing to save the file never stops polling or downloads.
   - **Known limit:** for an install set up before setup recorded the serial, the identity is
     learned from whatever answers at the stored address on first contact. A camera replaced under
@@ -3072,4 +3079,5 @@ the only undo is reaching the camera to switch it back.
   address only (MAC match), and wrote the address back. No camera setting was changed.
 
 **Files:** `video_grouper/cameras/relocate.py`, `video_grouper/task_processors/camera_poller.py`,
-`video_grouper/video_grouper_app.py`, `tests/test_camera_relocate.py`.
+`video_grouper/video_grouper_app.py`, `video_grouper/utils/config.py`,
+`tests/test_camera_relocate.py`.
