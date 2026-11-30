@@ -300,6 +300,43 @@ class TestTTTApiClient(unittest.TestCase):
         body = self.client._http.request.call_args[1]["json"]
         self.assertEqual(body["game_id"], "g1")
 
+    def test_auto_match_video_sends_both_videos_and_the_recording_folder(self):
+        self.client._http.request = Mock(
+            return_value=_mock_response(200, {"matched": True, "message": "ok"})
+        )
+        self.client.auto_match_video(
+            "team-1",
+            "https://youtu.be/processed1",
+            "2026-03-08T15:00:00Z",
+            full_field_video_url="https://youtu.be/fullfield1",
+            recording_group_dir="2026.03.08-15.00.00",
+        )
+        body = self.client._http.request.call_args[1]["json"]
+        self.assertEqual(
+            body,
+            {
+                "team_id": "team-1",
+                "video_url": "https://youtu.be/processed1",
+                "full_field_video_url": "https://youtu.be/fullfield1",
+                "recorded_at": "2026-03-08T15:00:00Z",
+                "recording_group_dir": "2026.03.08-15.00.00",
+            },
+        )
+
+    def test_auto_match_video_full_field_only_omits_video_url(self):
+        self.client._http.request = Mock(
+            return_value=_mock_response(200, {"matched": True, "message": "ok"})
+        )
+        self.client.auto_match_video(
+            "team-1",
+            None,
+            "2026-03-08T15:00:00Z",
+            full_field_video_url="https://youtu.be/fullfield1",
+        )
+        body = self.client._http.request.call_args[1]["json"]
+        self.assertNotIn("video_url", body)
+        self.assertEqual(body["full_field_video_url"], "https://youtu.be/fullfield1")
+
     def test_auto_match_video_no_match(self):
         data = {"matched": False, "game_id": None, "message": "No matching game found"}
         self.client._http.request = Mock(return_value=_mock_response(200, data))

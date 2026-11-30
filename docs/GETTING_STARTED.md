@@ -58,11 +58,11 @@ For detailed hardware assembly instructions, see [HARDWARE_SETUP.md](HARDWARE_SE
 2. **Recording** -- on stock firmware, always on: the camera then records whenever it has power, whatever the network, and overwrites the oldest recording when the card is full. On [custom firmware](../reolink-firmware-patching/docs/STOCK_VS_CUSTOM.md) the camera records by itself whenever it is not on your home network and does not record at home, so setup leaves recording alone.
 3. **Clock** -- the camera keeps its time from the internet, in your computer's time zone, with daylight saving.
 4. **Picture** -- an outdoor-field picture profile (you can untick it).
-5. **Network address** -- the address the camera has now is kept as a fixed address. Setup shows the address, mask, gateway and DNS first. Afterwards, **reserve that address for the camera in your router** (or keep it outside the range the router hands out), so the router never gives it to another device.
+5. **Network address** -- left as your router gives it (DHCP); you don't need a fixed address. If the router gives the camera a new address, soccer-cam finds it again on your home network by itself, within about an hour. Setup can keep the current address fixed instead (an advanced option, off by default): only choose it if you also reserve that address for the camera in your router, because otherwise the router can give it to another device, and a camera with a fixed address can't be reached on any other network.
 
 At a game: power the camera off, carry it to the field, set it up, and power it on. It records.
 
-**Dahua:** connect to the camera's web interface (usually `http://<camera-ip>`) and set a static IP address (write it down for soccer-cam's config), auto-record on power-on, and the highest bit rate and frame rate.
+**Dahua:** connect to the camera's web interface (usually `http://<camera-ip>`) and set auto-record on power-on and the highest bit rate and frame rate. Its network can stay on DHCP: soccer-cam finds the camera again if its address changes.
 
 On either make, **disable AI features** (motion detection, face detection, etc.) if they reduce the frame rate.
 

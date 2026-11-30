@@ -235,8 +235,14 @@ class TTTRecordingSink(IRecordingSink):
             )
 
     async def published(
-        self, group_dir: str, video_url: str, recorded_at: datetime
+        self,
+        group_dir: str,
+        video_url: str | None,
+        recorded_at: datetime,
+        full_field_video_url: str | None = None,
     ) -> None:
+        if not (video_url or full_field_video_url):
+            return
         if not await self._signed_in():
             return
         try:
@@ -244,9 +250,16 @@ class TTTRecordingSink(IRecordingSink):
             if not team_id:
                 return
             game_id = await asyncio.to_thread(_matched_ttt_game_id, group_dir)
+            # Both videos of the recording in one report; the folder name is
+            # the file_group the recording's files were registered under.
             result = await asyncio.to_thread(
                 lambda: self._client.auto_match_video(
-                    team_id, video_url, recorded_at.isoformat(), game_id=game_id
+                    team_id,
+                    video_url,
+                    recorded_at.isoformat(),
+                    game_id=game_id,
+                    full_field_video_url=full_field_video_url,
+                    recording_group_dir=_dir_name(group_dir),
                 )
             )
             if result:

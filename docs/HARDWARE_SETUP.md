@@ -62,7 +62,7 @@ Soccer-cam has a modular camera system. See [ADDING_A_CAMERA.md](ADDING_A_CAMERA
 ## Camera Configuration
 
 ### On the Camera
-- Set a **static IP address** (makes config.ini setup easier)
+- Leave its network on **DHCP** (the default): soccer-cam finds the camera again if your router gives it a new address
 - Enable **auto-record on power-on**
 - Use the **highest bit-rate and FPS** available
 - **Disable AI features** (object detection, etc.) -- these reduce frame rate

@@ -170,7 +170,11 @@ async def test_published_attaches_to_the_matched_ttt_game(tmp_path):
     )
     args, kwargs = client.auto_match_video.call_args
     assert args == ("team-1", "https://youtu.be/v", "2026-06-01T10:00:00")
-    assert kwargs == {"game_id": "g-42"}
+    assert kwargs == {
+        "game_id": "g-42",
+        "full_field_video_url": None,
+        "recording_group_dir": "2026.06.01-10.00.00",
+    }
 
 
 @pytest.mark.asyncio
@@ -179,7 +183,48 @@ async def test_published_without_a_matched_game_lets_ttt_match_on_time(tmp_path)
     await TTTRecordingSink(client, "cam").published(
         str(_group(tmp_path)), "https://youtu.be/v", datetime(2026, 6, 1)
     )
-    assert client.auto_match_video.call_args.kwargs == {"game_id": None}
+    assert client.auto_match_video.call_args.kwargs["game_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_published_reports_both_videos_of_the_recording(tmp_path):
+    """The processed video and the full-field video go in one report, with the
+    recording's folder name so both are linked to that recording."""
+    client = _client()
+    await TTTRecordingSink(client, "cam").published(
+        str(_group(tmp_path)),
+        "https://youtu.be/processed1",
+        datetime(2026, 6, 1, 10, 0),
+        full_field_video_url="https://youtu.be/fullfield1",
+    )
+    args, kwargs = client.auto_match_video.call_args
+    assert args == ("team-1", "https://youtu.be/processed1", "2026-06-01T10:00:00")
+    assert kwargs["full_field_video_url"] == "https://youtu.be/fullfield1"
+    assert kwargs["recording_group_dir"] == "2026.06.01-10.00.00"
+
+
+@pytest.mark.asyncio
+async def test_published_with_only_the_full_field_video(tmp_path):
+    """A recording that wasn't processed still reports its full-field video."""
+    client = _client()
+    await TTTRecordingSink(client, "cam").published(
+        str(_group(tmp_path)),
+        None,
+        datetime(2026, 6, 1, 10, 0),
+        full_field_video_url="https://youtu.be/fullfield1",
+    )
+    args, kwargs = client.auto_match_video.call_args
+    assert args[1] is None
+    assert kwargs["full_field_video_url"] == "https://youtu.be/fullfield1"
+
+
+@pytest.mark.asyncio
+async def test_published_with_no_video_reports_nothing(tmp_path):
+    client = _client()
+    await TTTRecordingSink(client, "cam").published(
+        str(_group(tmp_path)), None, datetime(2026, 6, 1)
+    )
+    client.auto_match_video.assert_not_called()
 
 
 @pytest.mark.asyncio

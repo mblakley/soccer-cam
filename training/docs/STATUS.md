@@ -1,6 +1,77 @@
 # Current Status
 
-*Last updated: 2026-11-30 — dashboard: restart a recording from any step, retry a failed one, and Reprocess now works on failed and cancelled runs*
+*Last updated: 2026-11-30 — licensed ball model: detect -> select works again, the selector ships inside the model, signed-in installs use the licensed model by default; measured detection cost*
+
+## 2026-11-30 — LICENSED BALL MODEL: one file, default for signed-in installs; detection cost measured
+
+- **Detect -> select was broken on main.** `ball_detect` writes `candidates/2` (since the size
+  change) but `ball_select` only accepted `candidates/1`, so the homegrown chain stopped at
+  selection. Both are accepted now; a contract test feeds detect's own writer into select.
+- **The selector ships inside the detector model.** `export_ball_detector --selector` embeds it
+  in the ONNX metadata (read back byte-identical). With no `select_model_path`, `ball_select`
+  uses the one from the model that made the candidates: from memory in the same run, or by
+  licensing the same model version again on a restart from `ball_select` (a newer version is
+  refused). Never written to disk. A local `select_model_path` / `model_path` always wins.
+- **Signed-in installs ask for the licensed model (`ball_detection`) when no `model_path` is
+  set.** A plan without a model (HTTP 403/404) gets "needs the Premium ball-detection model ...
+  or your own model"; other failures are reported as a failure to get the model. Licence
+  requests send the app version as `pipeline_version`.
+- **Blob sizes no longer reach the selector by default** (`select_use_blob_size`, off). The
+  selector was trained with size unknown (its size feature always 0); passing the detector's
+  real sizes lowered ball containment in every depth band on the labelled games (measured by
+  the camera-follow evaluation on 7 games). Selection now matches how it was validated.
+- **Export tool fixed:** torch >= 2.9 defaults to the dynamo exporter (needs `onnxscript`, not a
+  dependency); `export_ball_detector` now passes `dynamo=False`.
+- **Verified on the GPU server** (export with the selector embedded -> `ball_detect` +
+  `ball_select` through `run_pipeline_chain`, no `--selector-npz`) on a held-out 5-minute 8K
+  segment (5,860 frames, stride 4 = 1,465 inferred frames). Track: 99.9% of frames have an
+  estimate, all within 300 px of the field outline, no jumps over 150 px/frame. Against the
+  segment's 42 human ball labels and the viewport benchmark it is on par with the July
+  reference run on the same segment, with or without sizes (the difference on this one
+  segment is a single far-ball event; too few labels to separate them). Rendered (plan_camera
+  + render, 504 s on CPU at 960x540) and frames checked by eye: the view follows play, holds
+  the ball on the centre spot during a stoppage. The view often shows a black area above the
+  panorama's edge (renderer, unchanged here).
+- **Detection cost (measured, same segment):**
+  - GTX 1060 6 GB, CUDA: 0.7 inferred frames/s -> 36 min for 5 min of video (7.3x real time)
+    -> ~11 h for a 90-minute game. Selection: 5 s.
+  - CPU only (i5-7600K, 4 cores): 0.09 inferred frames/s (first 100 frames in 18.4 min) ->
+    ~4.6 h per 5-minute segment -> ~80 h per game.
+- **The Windows installer cannot use an NVIDIA GPU on a normal PC.** v0.5.14 ships
+  onnxruntime-gpu's CUDA provider but none of the CUDA 12 runtime / cuDNN 9 DLLs it loads, and
+  no DirectML. On the GPU server the CUDA provider failed to load the same way until torch's
+  bundled DLLs were put on PATH. So unless CUDA 12 + cuDNN 9 are installed separately, every
+  install (NVIDIA, integrated GPU, no GPU) runs detection on CPU. Not fixed here.
+- **Not done:** the licensed path against a live TTT (no model version registered yet); the
+  installer change for GPU use; a cheaper detection setting.
+
+## 2026-11-30 — UPLOAD REPORT: both uploaded videos are reported
+
+- **Two uploads per game.** `YoutubeUploadTask` uploads two videos of each game:
+  - the processed (ball-following) `<slug>.mp4`;
+  - the trimmed full-field `<slug>-raw.mp4`.
+- **Before:** only the processed one was reported through the recordings sink (`published`). A
+  recording that was never processed reported nothing.
+- **Now:** the task keeps both ids (`youtube_video_id`, `raw_youtube_video_id`), including ids
+  already on YouTube from an earlier attempt. `UploadProcessor` reports both in one
+  `published(group_dir, video_url, recorded_at, full_field_video_url=...)` call. The full-field
+  video is reported on its own when there is no processed one.
+- **TTT sink:** sends `full_field_video_url` with `auto-match-video`, plus `recording_group_dir`
+  (the folder name its files were registered under), so both videos are linked to that
+  recording.
+- **Compatibility:**
+  - When both videos are reported, a receiver that doesn't know `full_field_video_url` ignores it
+    and attaches only the processed video, as before.
+  - A full-field-only report (no processed video) needs a receiver that knows the field. An older
+    one rejects it (the sink logs a warning), and that recording reported nothing before this
+    change either. Its full-field URL is deliberately not sent as `video_url`, which would mark it
+    as the processed video.
+- **Relative group folders:** the upload reports now resolve the group folder against the storage
+  path, as the archive hand-off already did. Before, only the Windows service (which runs from the
+  storage folder) reported uploads. Under `run.py` or Docker, the start time read as None and
+  nothing was published.
+- **Upload step link:** the upload step's video link falls back to the full-field video when there
+  is no processed one.
 
 ## 2026-11-30 — CAMERA FOLLOW: offline smoothing ships; selector sizes found to hurt; player-group and spread-zoom arms waiting on a GPU pass
 
