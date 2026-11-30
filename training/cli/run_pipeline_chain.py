@@ -75,7 +75,7 @@ async def _run(args) -> None:
             {"select_model_path": args.selector_npz} if args.selector_npz else {},
         ),
         ("plan_camera", {}),
-        ("render", _render_cfg(args.render_size)),
+        ("render", _render_cfg(args.render_size, args.render_bitrate)),
     ]
     names = [n for n, _ in chain]
     if args.start_at:
@@ -104,11 +104,14 @@ async def _run(args) -> None:
     print(f"chain complete -> {out_path}", flush=True)
 
 
-def _render_cfg(size: str | None) -> dict:
-    if not size:
-        return {}
-    w, h = (int(v) for v in size.lower().split("x"))
-    return {"render_output_width": w, "render_output_height": h}
+def _render_cfg(size: str | None, bitrate: str | None = None) -> dict:
+    cfg: dict = {}
+    if size:
+        w, h = (int(v) for v in size.lower().split("x"))
+        cfg |= {"render_output_width": w, "render_output_height": h}
+    if bitrate:
+        cfg["render_video_bitrate"] = bitrate
+    return cfg
 
 
 def main() -> None:
@@ -147,6 +150,7 @@ def main() -> None:
     ap.add_argument(
         "--render-size", default=None, help="render output WxH, e.g. 960x540"
     )
+    ap.add_argument("--render-bitrate", default=None, help="e.g. 1M (default 8M)")
     args = ap.parse_args()
     asyncio.run(_run(args))
 
