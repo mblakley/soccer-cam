@@ -288,9 +288,11 @@ class MockTTTApiClient:
     def auto_match_video(
         self,
         team_id: str,
-        video_url: str,
+        video_url: str | None,
         recorded_at: str,
         game_id: str | None = None,
+        full_field_video_url: str | None = None,
+        recording_group_dir: str | None = None,
     ) -> dict[str, Any]:
         logger.debug("Mock auto_match_video for team %s at %s", team_id, recorded_at)
         if self._games:

@@ -35,6 +35,11 @@ def create_mock_youtube_upload_task(group_dir: str) -> YoutubeUploadTask:
     return YoutubeUploadTask(group_dir=group_dir)
 
 
+def _abs_group(storage: str) -> str:
+    """An absolute group folder on every OS ("/test/group" isn't on Windows)."""
+    return os.path.join(storage, "group")
+
+
 class TestUploadProcessor:
     """Test the UploadProcessor."""
 
@@ -340,14 +345,24 @@ class TestUploadReportsThroughTheRecordingSink:
     """The processor reports through IRecordingSink only (fake here); the TTT
     implementation is tested in tests/integrations/recordings/."""
 
-    async def _run(self, temp_storage, mock_config, succeeded, video_id=None):
+    async def _run(
+        self,
+        temp_storage,
+        mock_config,
+        succeeded,
+        video_id=None,
+        raw_video_id=None,
+        group=None,
+    ):
         from video_grouper.integrations.recordings.fake import FakeRecordingSink
 
         processor = UploadProcessor(temp_storage, mock_config)
         processor.recordings = FakeRecordingSink()
-        task = create_mock_youtube_upload_task("/test/group")
+        task = create_mock_youtube_upload_task(group or _abs_group(temp_storage))
         if video_id:
             task.youtube_video_id = video_id
+        if raw_video_id:
+            task.raw_youtube_video_id = raw_video_id
         with (
             patch(
                 "video_grouper.utils.youtube_upload.ensure_valid_token",
@@ -368,7 +383,7 @@ class TestUploadReportsThroughTheRecordingSink:
         self, temp_storage, mock_config
     ):
         sink = await self._run(temp_storage, mock_config, True, video_id="abc")
-        assert sink.step_statuses("/test/group") == [
+        assert sink.step_statuses(_abs_group(temp_storage)) == [
             ("upload", "running"),
             ("upload", "complete"),
         ]
@@ -377,7 +392,54 @@ class TestUploadReportsThroughTheRecordingSink:
             "youtube_video_id": "abc",
         }
         ((group, url, _),) = sink.published_videos
-        assert (group, url) == ("/test/group", "https://youtu.be/abc")
+        assert (group, url) == (_abs_group(temp_storage), "https://youtu.be/abc")
+        assert sink.full_field_videos == [None]
+
+    @pytest.mark.asyncio
+    async def test_success_reports_both_videos_of_the_recording(
+        self, temp_storage, mock_config
+    ):
+        sink = await self._run(
+            temp_storage, mock_config, True, video_id="abc", raw_video_id="raw1"
+        )
+        ((group, url, _),) = sink.published_videos
+        assert (group, url) == (_abs_group(temp_storage), "https://youtu.be/abc")
+        assert sink.full_field_videos == ["https://youtu.be/raw1"]
+
+    @pytest.mark.asyncio
+    async def test_a_recording_without_a_processed_video_reports_the_full_field_one(
+        self, temp_storage, mock_config
+    ):
+        sink = await self._run(temp_storage, mock_config, True, raw_video_id="raw1")
+        ((group, url, _),) = sink.published_videos
+        assert (group, url) == (_abs_group(temp_storage), None)
+        assert sink.full_field_videos == ["https://youtu.be/raw1"]
+        # The upload step still carries a link: the full-field video's.
+        assert sink.steps[-1][1].artifacts == {
+            "youtube_url": "https://youtu.be/raw1",
+            "youtube_video_id": "raw1",
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_relative_group_is_reported_under_the_storage_path(
+        self, temp_storage, mock_config
+    ):
+        """Upload tasks carry group_dir relative to storage. The reports must
+        name the group's real folder, not one under the working directory
+        (only the Windows service runs from the storage folder)."""
+        sink = await self._run(
+            temp_storage,
+            mock_config,
+            True,
+            video_id="abc",
+            group="2026.06.01-10.00.00",
+        )
+        expected = os.path.join(temp_storage, "2026.06.01-10.00.00")
+        ((group, _, _),) = sink.published_videos
+        assert os.path.normpath(group) == os.path.normpath(expected)
+        assert {os.path.normpath(g) for g, _ in sink.steps} == {
+            os.path.normpath(expected)
+        }
 
     @pytest.mark.asyncio
     async def test_failure_reports_failed_and_publishes_nothing(
