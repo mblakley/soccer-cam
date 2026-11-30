@@ -231,5 +231,127 @@ async def test_detect_step_errors_without_model(tmp_path):
     )
     manifest.put("field_polygon_path", str(poly_path))
     step = create_step("ball_detect", {})  # neither model_key nor model_path
-    with pytest.raises(RuntimeError, match="neither model_key nor model_path"):
+    # not signed in -> plain error naming both options
+    with pytest.raises(RuntimeError, match="Sign in to Team Tech Tools.*model_path"):
         await step.run(manifest, _ctx(tmp_path))
+
+
+def _detect_manifest(tmp_path):
+    poly_path = tmp_path / "field.json"
+    poly_path.write_text(json.dumps({"polygon": POLY}), encoding="utf-8")
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
+    )
+    manifest.put("field_polygon_path", str(poly_path))
+    return manifest
+
+
+class _Meta:
+    def __init__(self, m):
+        self.custom_metadata_map = m
+
+
+class _Session:
+    def __init__(self, meta=None):
+        self._meta = meta or {}
+
+    def get_modelmeta(self):
+        return _Meta(self._meta)
+
+
+def _fake_detect(monkeypatch):
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.ball_detect.detect_video_candidates",
+        lambda *a, **k: (
+            {0: [(1.0, 2.0, 0.9, 5.0)]},
+            {"src_w": 1920, "src_h": 1080, "fps": 20.0, "n_frames": 1},
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeypatch):
+    """Signed in + nothing configured -> the licensed model is requested, with
+    this install's version; its embedded selector is kept in memory only."""
+    import base64
+    from unittest.mock import MagicMock
+
+    from video_grouper.integrations.entitlements.fake import FakeEntitlements
+    from video_grouper.pipeline.steps.ball_detect import DEFAULT_MODEL_KEY
+    from video_grouper.pipeline.steps.licensed_model import SELECTOR_META_KEY
+    from video_grouper.version import VERSION
+
+    _fake_detect(monkeypatch)
+    loaded = MagicMock(
+        session=_Session({SELECTOR_META_KEY: base64.b64encode(b"SEL").decode()}),
+        model_key=DEFAULT_MODEL_KEY,
+        version="0.9.0",
+        tier="t",
+        provider="cpu",
+    )
+    calls = []
+
+    class _Loader:
+        def __init__(self, *a, **k):
+            pass
+
+        def acquire(self, key, channel=None, pipeline_version=None):
+            calls.append((key, channel, pipeline_version))
+            return loaded
+
+    monkeypatch.setattr(
+        "video_grouper.ball_tracking.secure_loader.SecureLoader", _Loader
+    )
+    ctx = StepContext(
+        group_dir=tmp_path,
+        team_name=None,
+        storage_path=tmp_path,
+        entitlements=FakeEntitlements(licensee="u1"),
+    )
+    ok = await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
+    assert ok is True
+    assert calls == [(DEFAULT_MODEL_KEY, None, VERSION)]
+    art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
+    assert art["model"]["source"] == "licensed"
+    assert art["model"]["key"] == DEFAULT_MODEL_KEY
+    assert art["model"]["version"] == "0.9.0"
+    assert ctx.model_payloads == {f"{DEFAULT_MODEL_KEY}@0.9.0": b"SEL"}
+    assert not list(tmp_path.glob("*.npz"))  # nothing written to disk
+
+
+@pytest.mark.asyncio
+async def test_detect_signed_in_without_a_model_is_a_plain_error(tmp_path, monkeypatch):
+    """An account with no model available: the step stops with a plain message
+    pointing at model_path (what an install without a model does today)."""
+    from video_grouper.integrations.entitlements.fake import FakeEntitlements
+
+    _fake_detect(monkeypatch)
+    ctx = StepContext(
+        group_dir=tmp_path,
+        team_name=None,
+        storage_path=tmp_path,
+        entitlements=FakeEntitlements(licensee="u1"),  # no licences granted
+    )
+    with pytest.raises(RuntimeError, match="no ball-detection model available"):
+        await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
+    assert not (tmp_path / "detections.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_detect_local_model_path_wins_over_sign_in(tmp_path, monkeypatch):
+    from video_grouper.integrations.entitlements.fake import FakeEntitlements
+
+    _fake_detect(monkeypatch)
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.ball_detect.create_session",
+        lambda path, use_gpu: _Session(),
+    )
+    ent = FakeEntitlements(licensee="u1")
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, entitlements=ent
+    )
+    step = create_step("ball_detect", {"model_path": "m.onnx", "model_key": "k"})
+    assert await step.run(_detect_manifest(tmp_path), ctx) is True
+    assert ent.calls == []  # TTT never asked
+    art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
+    assert art["model"] == {"source": "path", "path": "m.onnx"}

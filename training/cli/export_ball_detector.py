@@ -6,6 +6,11 @@ session output IS the heatmap), marks H/W dynamic (the band is tiled at
 arbitrary widths), and parity-checks torch vs onnxruntime on a random band
 tile before reporting success.
 
+``--selector`` embeds an exported selector (``selector_net_npz/1``, from
+``export_ball_selector``) in the model's metadata, so one model file carries
+both and ``ball_select`` uses it when no ``select_model_path`` is set. The
+embedded copy is read back through onnxruntime and must be byte-identical.
+
     python -m training.cli.export_ball_detector \
       --ckpt G:/ballresearch/distill/runs/hm_reolink_hn2/best.pt \
       --out G:/ballresearch/selector/models/ball_detector_hn2.onnx
@@ -27,7 +32,21 @@ def main() -> None:
         help="expected base width; inferred from the checkpoint, mismatch = error",
     )
     ap.add_argument("--opset", type=int, default=17)
+    ap.add_argument(
+        "--selector",
+        default=None,
+        help="selector .npz to embed in the model (selector_net_npz/1)",
+    )
     args = ap.parse_args()
+
+    selector_bytes = None
+    if args.selector:
+        from pathlib import Path
+
+        from video_grouper.inference.ball_selector import load_selector
+
+        load_selector(args.selector)  # refuse a stale / wrong-schema file up front
+        selector_bytes = Path(args.selector).read_bytes()
 
     import numpy as np
     import torch
@@ -94,9 +113,26 @@ def main() -> None:
     ):
         p = m.metadata_props.add()
         p.key, p.value = k, str(v)
+    if selector_bytes is not None:
+        import base64
+
+        from video_grouper.pipeline.steps.licensed_model import SELECTOR_META_KEY
+
+        p = m.metadata_props.add()
+        p.key, p.value = SELECTOR_META_KEY, base64.b64encode(selector_bytes).decode()
     onnx.save(m, args.out)
+
+    if selector_bytes is not None:
+        from video_grouper.pipeline.steps.licensed_model import embedded_selector
+
+        back = embedded_selector(
+            ort.InferenceSession(args.out, providers=["CPUExecutionProvider"])
+        )
+        if back != selector_bytes:
+            raise RuntimeError("embedded selector did not read back identically")
     print(
-        f"exported {args.out} (encoding={meta['encoding']}, parity max |dh| = {err:.2e})"
+        f"exported {args.out} (encoding={meta['encoding']}, parity max |dh| = "
+        f"{err:.2e}, selector embedded: {selector_bytes is not None})"
     )
 
 

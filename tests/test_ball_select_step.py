@@ -152,3 +152,165 @@ def test_select_reads_what_detect_writes(tmp_path, monkeypatch):
     out = tmp_path / "trajectory.json"
     cfg = BallSelectStepConfig(select_model_path=str(net))
     assert _run_selection(str(det), str(poly), str(out), cfg) > 0
+
+
+# --- where the selector comes from ------------------------------------------
+
+
+def _selector_bytes(tmp_path):
+    p = tmp_path / "shipped.npz"
+    _write_selector_npz(p, len(FEATURE_NAMES))
+    data = p.read_bytes()
+    p.unlink()
+    return data
+
+
+def _select_setup(tmp_path, model=None):
+    from video_grouper.pipeline.manifest import PipelineManifest
+
+    det = tmp_path / "detections.json"
+    _write_candidates(det, schema="candidates/2")
+    if model is not None:
+        art = json.loads(det.read_text())
+        art["model"] = model
+        det.write_text(json.dumps(art))
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": POLY}))
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
+    )
+    manifest.put("detections_path", str(det))
+    manifest.put("field_polygon_path", str(poly))
+    return manifest
+
+
+def _ctx(tmp_path, **kw):
+    from video_grouper.pipeline.base import StepContext
+
+    return StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path, **kw)
+
+
+def _step(cfg=None):
+    import video_grouper.pipeline.register_steps  # noqa: F401
+    from video_grouper.pipeline import create_step
+
+    return create_step("ball_select", cfg or {})
+
+
+LICENSED = {
+    "source": "licensed",
+    "key": "k",
+    "version": "0.9.0",
+    "channel": None,
+    "pipeline_version": None,
+}
+
+
+class _Meta:
+    def __init__(self, m):
+        self.custom_metadata_map = m
+
+
+class _Session:
+    def __init__(self, meta):
+        self._meta = meta
+
+    def get_modelmeta(self):
+        return _Meta(self._meta)
+
+
+def _shipped_session(data):
+    import base64
+
+    from video_grouper.pipeline.steps.licensed_model import SELECTOR_META_KEY
+
+    return _Session({SELECTOR_META_KEY: base64.b64encode(data).decode()})
+
+
+@pytest.mark.asyncio
+async def test_select_uses_the_selector_detect_kept_in_memory(tmp_path):
+    manifest = _select_setup(tmp_path, LICENSED)
+    ctx = _ctx(tmp_path, model_payloads={"k@0.9.0": _selector_bytes(tmp_path)})
+    assert await _step().run(manifest, ctx) is True
+    assert (tmp_path / "trajectory.json").exists()
+    assert not list(tmp_path.glob("*.npz"))
+
+
+@pytest.mark.asyncio
+async def test_select_relicenses_the_same_version_on_restart(tmp_path, monkeypatch):
+    """Restarted from ball_select (nothing in memory): the same model version is
+    licensed again and its selector read from memory."""
+    from unittest.mock import MagicMock
+
+    from video_grouper.pipeline.steps import ball_select
+
+    data = _selector_bytes(tmp_path)
+    calls = []
+
+    def fake_acquire(step, key, channel, pv, ctx):
+        calls.append(key)
+        return MagicMock(session=_shipped_session(data), version="0.9.0")
+
+    monkeypatch.setattr(ball_select, "acquire_licensed_model", fake_acquire)
+    manifest = _select_setup(tmp_path, LICENSED)
+    assert await _step().run(manifest, _ctx(tmp_path)) is True
+    assert calls == ["k"]
+    assert not list(tmp_path.glob("*.npz"))
+
+
+@pytest.mark.asyncio
+async def test_select_refuses_a_newer_model_version_than_detect_used(
+    tmp_path, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    from video_grouper.pipeline.steps import ball_select
+
+    data = _selector_bytes(tmp_path)
+    monkeypatch.setattr(
+        ball_select,
+        "acquire_licensed_model",
+        lambda *a: MagicMock(session=_shipped_session(data), version="0.10.0"),
+    )
+    manifest = _select_setup(tmp_path, LICENSED)
+    with pytest.raises(RuntimeError, match="again from ball_detect"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_select_reads_the_selector_inside_a_local_model(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_select
+
+    data = _selector_bytes(tmp_path)
+    seen = []
+
+    def fake_from_file(path):
+        seen.append(path)
+        return data
+
+    monkeypatch.setattr(ball_select, "_selector_from_model_file", fake_from_file)
+    manifest = _select_setup(tmp_path, {"source": "path", "path": "m.onnx"})
+    assert await _step().run(manifest, _ctx(tmp_path)) is True
+    assert seen == ["m.onnx"]
+
+
+@pytest.mark.asyncio
+async def test_select_local_selector_path_wins(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_select
+
+    def boom(*a, **k):
+        raise AssertionError("must not look for a shipped selector")
+
+    monkeypatch.setattr(ball_select, "acquire_licensed_model", boom)
+    net = tmp_path / "mine.npz"
+    _write_selector_npz(net, len(FEATURE_NAMES))
+    manifest = _select_setup(tmp_path, LICENSED)
+    step = _step({"select_model_path": str(net)})
+    assert await step.run(manifest, _ctx(tmp_path)) is True
+
+
+@pytest.mark.asyncio
+async def test_select_without_any_selector_is_an_error(tmp_path):
+    manifest = _select_setup(tmp_path)  # artifact names no model
+    with pytest.raises(RuntimeError, match="no selector available"):
+        await _step().run(manifest, _ctx(tmp_path))
