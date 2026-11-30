@@ -890,6 +890,8 @@ def _settings_card(result, *, plan: bool) -> str:
         else f"<p>{html.escape(result.summary)}</p>",
     ]
     if result.group == "network" and result.status in ("would apply", "applied"):
+        if network_offer:
+            parts.append('<p class="hint">If ticked, the address is fixed at:</p>')
         values = result.after
         rows = "".join(
             f'<span class="k">{k}</span><span class="v">{html.escape(str(values.get(key) or ""))}</span>'
@@ -1651,10 +1653,15 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         cam = _reolink_for(state)
         try:
             results = await configure_reolink(cam, apply=True, groups=groups)
+            if not network:
+                # Not changed, but still read: the owner sees what it is (already
+                # fixed, an address that needs them, or no answer).
+                (net,) = await configure_reolink(cam, apply=False, groups=("network",))
+                if net.status == "would apply":
+                    net = GroupResult("network", "skipped", NETWORK_LEFT_ALONE)
+                results.append(net)
         finally:
             await cam.close()
-        if not network:
-            results.append(GroupResult("network", "skipped", NETWORK_LEFT_ALONE))
         state.camera_settings = [
             {"group": r.group, "status": r.status, "summary": r.summary}
             for r in results

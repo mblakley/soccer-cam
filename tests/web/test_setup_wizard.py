@@ -648,11 +648,13 @@ def test_applying_reports_each_group_and_feeds_the_summary(
     _to_camera_step(client)
     client.get("/setup/camera/configure")
     page = client.post("/setup/camera/configure", data={"image": "1"}).text
-    assert calls[-1]["apply"] is True
-    assert "image" in calls[-1]["groups"]
+    applied = [c for c in calls if c["apply"]][-1]
+    assert "image" in applied["groups"]
     assert page.count(">Done<") == 4
     # the address is left as the router gives it unless the owner ticked it
-    assert "network" not in calls[-1]["groups"]
+    assert "network" not in applied["groups"]
+    # still read (not written), to report what the camera has
+    assert calls[-1] == {"apply": False, "groups": ("network",), "ip": "192.168.1.60"}
     assert "Left as is" in page and "soccer-cam finds the camera again" in page
     assert 'href="/setup/ttt">Continue' in page
 
@@ -670,7 +672,7 @@ def test_leaving_the_picture_profile_unticked_skips_that_group(client, fake_reol
     _to_camera_step(client)
     client.get("/setup/camera/configure")
     client.post("/setup/camera/configure", data={})
-    assert "image" not in calls[-1]["groups"]
+    assert "image" not in [c for c in calls if c["apply"]][-1]["groups"]
 
 
 def test_a_refusal_shows_the_cameras_reason_and_offers_to_try_again(
@@ -681,7 +683,8 @@ def test_a_refusal_shows_the_cameras_reason_and_offers_to_try_again(
     _to_camera_step(client)
 
     async def configure(camera, *, apply, groups=setup.GROUP_ORDER, firmware=None):
-        return _results({"encoder": "refused"} if apply else {})
+        statuses = {"encoder": "refused"} if apply else {}
+        return [r for r in _results(statuses) if r.group in groups]
 
     monkeypatch.setattr(setup, "configure_reolink", configure)
     page = client.post("/setup/camera/configure", data={"image": "1"}).text
@@ -754,3 +757,30 @@ def test_a_camera_that_is_already_set_up_can_still_be_applied(client, fake_reoli
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
     assert ">Apply</button>" in page
+
+
+def test_a_camera_that_stops_answering_at_apply_shows_the_banner(
+    client, fake_reolink, monkeypatch
+):
+    import video_grouper.cameras.reolink_setup as setup
+
+    _to_camera_step(client)
+
+    async def configure(camera, *, apply, groups=setup.GROUP_ORDER, firmware=None):
+        statuses = dict.fromkeys(setup.GROUP_ORDER, "unreachable")
+        return [r for r in _results(statuses) if r.group in groups]
+
+    monkeypatch.setattr(setup, "configure_reolink", configure)
+    page = client.post("/setup/camera/configure", data={"image": "1"}).text
+    assert "Could not reach the camera" in page
+    assert "Left as is" not in page
+
+
+def test_an_address_that_is_already_fixed_is_reported_as_it_is(client, fake_reolink):
+    _, plan = fake_reolink
+    plan["statuses"] = {"network": "already set"}
+    _to_camera_step(client)
+    client.get("/setup/camera/configure")
+    page = client.post("/setup/camera/configure", data={"image": "1"}).text
+    assert "Already set" in page
+    assert "keeps the address your router gives it" not in page
