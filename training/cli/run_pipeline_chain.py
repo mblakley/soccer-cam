@@ -79,8 +79,16 @@ async def _run(args) -> None:
     ]
     names = [n for n, _ in chain]
     if args.start_at:
-        # Reuse the earlier steps' artifacts recorded in this work dir's manifest.
+        # Reuse the earlier steps' artifacts already in the work dir (the steps
+        # write them next to the input under these fixed names).
         chain = chain[names.index(args.start_at) :]
+        for key, fname in (
+            ("detections_path", "detections.json"),
+            ("trajectory_path", "trajectory.json"),
+            ("camera_path_path", "camera_path.json"),
+        ):
+            if manifest.get(key) is None and (local_in.parent / fname).exists():
+                manifest.put(key, str(local_in.parent / fname))
     for name, cfg in chain:
         step = create_step(name, cfg)
         t0 = time.time()
@@ -89,6 +97,7 @@ async def _run(args) -> None:
         print(f"=== {name}: ok={ok} in {time.time() - t0:.0f}s ===", flush=True)
         if not ok:
             raise SystemExit(f"{name} returned False")
+        manifest.save()
         if name == args.stop_after:
             print(f"stopped after {name} (artifacts in {work})", flush=True)
             return
