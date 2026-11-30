@@ -846,17 +846,48 @@ _STATUS_LOOK = {
 }
 
 
+# The camera's address is left as the router gives it unless the owner opts in:
+# soccer-cam finds the camera again when it changes (cameras/relocate.py), and a
+# fixed address collides with another device unless it is reserved in the
+# router, and cannot be reached on any other network.
+NETWORK_LEFT_ALONE = (
+    "The camera keeps the address your router gives it. If the router gives it a "
+    "new one, soccer-cam finds the camera again by itself."
+)
+
+
+def _network_opt_in(result) -> str:
+    """The network card's plan text and its opt-in (off unless ticked)."""
+    mac = html.escape(str(result.after.get("mac") or "unknown"))
+    return (
+        f"<p>{html.escape(NETWORK_LEFT_ALONE)}</p>"
+        '<label class="row"><input type="checkbox" name="network" value="1"> '
+        "Keep this address fixed (advanced)</label>"
+        '<p class="hint">Only if you also reserve this address for the camera in '
+        f"your router (MAC {mac}): otherwise the router can give it to another "
+        "device. With a fixed address the camera cannot be reached on any other "
+        "network, and changing it back needs the camera's own network settings.</p>"
+    )
+
+
 def _settings_card(result, *, plan: bool) -> str:
     """One setting group as a panel: name, status, what it sets, and why not."""
     label = _GROUP_LABELS.get(result.group, result.group.title())
     text, badge, panel = _STATUS_LOOK.get(result.status, (result.status, "", ""))
+    network_offer = (
+        plan and result.group == "network" and result.status == "would apply"
+    )
+    if network_offer:
+        text, badge, panel = "Optional", "", ""
     parts = [
         f'<section class="panel {panel}">',
         '<div class="row row--between">',
         f"<h2>{html.escape(label)}</h2>",
         f'<span class="badge {badge}">{html.escape(text)}</span>',
         "</div>",
-        f"<p>{html.escape(result.summary)}</p>",
+        _network_opt_in(result)
+        if network_offer
+        else f"<p>{html.escape(result.summary)}</p>",
     ]
     if result.group == "network" and result.status in ("would apply", "applied"):
         values = result.after
@@ -907,7 +938,9 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
             "later from the dashboard.</div>"
         )
     lines.extend(_settings_card(r, plan=plan) for r in results)
-    to_apply = plan and any(r.status == "would apply" for r in results)
+    # Apply is offered whenever the camera answered: it also reads every group
+    # back, so a camera already set up still gets its per-group result.
+    to_apply = plan and any(r.status != "unreachable" for r in results)
     retry = (not plan) and any(not r.ok for r in results)
     buttons = ['<a class="btn-ghost btn" href="/setup/camera">Back</a>']
     # Trying again re-reads the camera first, so the owner sees what is there now.
@@ -1592,10 +1625,14 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
 
     @router.post("/camera/configure", response_class=HTMLResponse)
     async def camera_configure_post(
-        request: Request, image: str = Form("")
+        request: Request, image: str = Form(""), network: str = Form("")
     ) -> Response:
         """Apply the settings, then show what the camera reports for each."""
-        from video_grouper.cameras.reolink_setup import GROUP_ORDER, configure_reolink
+        from video_grouper.cameras.reolink_setup import (
+            GROUP_ORDER,
+            GroupResult,
+            configure_reolink,
+        )
 
         token = request.cookies.get(cookie_name())
         state = get(token)
@@ -1604,12 +1641,20 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         if _settings_step(state) is None:
             return RedirectResponse(url="/setup/ttt", status_code=303)
 
-        groups = tuple(g for g in GROUP_ORDER if g != "image" or image)
+        # The picture profile is on unless unticked; the network address is
+        # changed only when the owner ticked it.
+        groups = tuple(
+            g
+            for g in GROUP_ORDER
+            if (g != "image" or image) and (g != "network" or network)
+        )
         cam = _reolink_for(state)
         try:
             results = await configure_reolink(cam, apply=True, groups=groups)
         finally:
             await cam.close()
+        if not network:
+            results.append(GroupResult("network", "skipped", NETWORK_LEFT_ALONE))
         state.camera_settings = [
             {"group": r.group, "status": r.status, "summary": r.summary}
             for r in results
