@@ -28,7 +28,11 @@ class NullRecordingSink(IRecordingSink):
         return None
 
     async def published(
-        self, group_dir: str, video_url: str, recorded_at: datetime
+        self,
+        group_dir: str,
+        video_url: str | None,
+        recorded_at: datetime,
+        full_field_video_url: str | None = None,
     ) -> None:
         return None
 

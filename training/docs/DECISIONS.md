@@ -3039,3 +3039,96 @@ behind Eastern standard time (four hours during daylight saving). Anything that 
 games by file name in that window may be off. No matching code was changed for this.
 
 **Still not exercised on a camera:** always-on recording on stock firmware, and the network group.
+
+## Decision: soccer-cam finds the camera again when its address changes, by serial (2026-11-30)
+
+**Context.** A real owner plugs the camera into the home router (through its PoE injector), and the
+router gives it an address by DHCP. The router may give it a different address after a power cycle
+or when the lease changes. soccer-cam reached the camera only by the address stored in
+`[CAMERA.<name>] device_ip`. `ReolinkCamera` and `DahuaCamera` use `self.device_ip` for every API
+call and download, and discovery ran only in the setup wizard. So a moved camera was "not
+available" on every poll until setup was run again. Setup's habit of fixing the address (since
+2026-04, "so it doesn't change on reboot") worked around this at a cost. A fixed address inside the
+router's range collides with another device unless the owner reserves it, and owners do not. The
+camera also cannot be reached on any other network, and on custom firmware without a network shell
+the only undo is reaching the camera to switch it back.
+
+**Decided.** `video_grouper/cameras/relocate.py`, driven by `CameraPoller`:
+- **When:** a camera has missed 3 polls in a row. The wait between searches is 10, 20, 40, then
+  60 minutes while nothing is found, so a camera simply switched off between games is not swept
+  for every few minutes all week.
+- **How:**
+  1. Sweep the directly attached networks with the existing setup scan, no login. The sweep covers
+     the /24 around each of this computer's own addresses, so a large subnet is never swept whole.
+  2. Narrow before any login. With a known MAC, this computer's neighbour (ARP) table says which
+     swept address has it, and only that address is logged into. If no address has it, nothing
+     is logged into. Without a MAC (older installs), or when the neighbour table cannot be read at
+     all, at most 3 cameras are tried, those reporting the same make first. Later searches rotate
+     to the rest.
+  3. Log in with the stored login, read the serial, and log out. Logins go over the camera's HTTP
+     API, the same transport every other call to the camera uses. Addresses tried are logged; the
+     login never is.
+  4. The camera whose serial matches is this camera. Any other is logged out of and left alone.
+- **No serial, no search:** it never guesses.
+- **On a match:** the shared camera object (used by polling and downloads) moves to the new
+  address at once, its old API session dropped. The address is written to `config.ini`; the
+  service's config watch then restarts it, so every part uses the new address. `save_config`
+  now writes to `config.ini.tmp` and moves it into place, so no reader sees a partial file.
+  Windows refuses to replace a file another handle has open; after a few short retries it writes
+  in place, as it did before. The restart now waits for an upload in progress as well as a
+  download (`_has_active_transfer`).
+- **What answers at the address must be this camera.** At start and after every outage the poller
+  reads the device's serial (`check_identity`). If it is another camera's (for example two cameras
+  swapped addresses), nothing is synced from it; it counts as this camera not answering, which
+  leads to the search by serial. A device that gives no serial is not refused; it is asked again
+  within the hour.
+- **A stored `:port` is kept** when the address moves.
+- **Identity:** the serial and MAC come from `[CAMERA.<name>]` (written by setup since #199) or,
+  for a camera set up earlier, from `<storage>/camera_identity.json`. That file is in the storage
+  folder beside soccer-cam's other state, holds only names, serials and MACs (no login), and is
+  written atomically. The poller fills it the first time it reaches the camera, so an existing
+  install learns them without a restart.
+  - A camera that gives no serial is asked again hourly, not every poll.
+  - A device whose MAC contradicts the one setup recorded is refused, not recorded as this camera.
+  - Failing to save the file never stops polling or downloads.
+  - **Known limit:** for an install set up before setup recorded the serial, the identity is
+    learned from whatever answers at the stored address on first contact. A camera replaced under
+    the same name keeps the old learned identity until its section is rewritten by setup (which
+    stores the serial, and that wins).
+- **Checked on the camera (2026-11-30, read-only):** a test config storing a wrong address
+  (192.168.86.99) found the camera at 192.168.86.22 in about 5 s. It sent one login, to that one
+  address only (MAC match), and wrote the address back. No camera setting was changed.
+
+**Files:** `video_grouper/cameras/relocate.py`, `video_grouper/task_processors/camera_poller.py`,
+`video_grouper/video_grouper_app.py`, `video_grouper/utils/config.py`,
+`tests/test_camera_relocate.py`.
+
+## Decision: setup leaves the camera's address as the router gives it; a fixed address is an opt-in (2026-11-30)
+
+**Supersedes** the network part of "setup configures the camera through its own API, one group at
+a time" (2026-11-29), which made the current address fixed by default.
+
+**Context.** A real owner plugs the camera into the home router through its PoE injector, and it
+takes an address by DHCP. A fixed address set by setup has costs. Unless the owner also reserves it
+in the router, which owners do not, the router can give it to another device. The camera then
+cannot be reached on any other network. On custom firmware without a network shell, the only way
+back is to reach the camera and switch it to DHCP. The reason for fixing it, keeping soccer-cam
+able to reach the camera, is now met by finding the camera again by serial when its address changes
+(decision of 2026-11-30 above).
+
+**Decided.**
+- **The network group no longer runs unless the owner ticks "Keep this address fixed
+  (advanced)".** It is off by default, with the reservation and the other-networks costs explained
+  beside it.
+- **Unticked, nothing about the address is written, but it is still read** so the results say what
+  the camera has. Where setup would have fixed the address, the results say "The camera keeps the
+  address your router gives it. If the router gives it a new one, soccer-cam finds the camera
+  again by itself." An address that is already fixed, one that needs the owner, or a camera that
+  did not answer is reported as such.
+- **Apply is offered whenever the camera answered,** so a camera that is already set up still gets
+  its per-group read-back.
+- **Docs:** `docs/GETTING_STARTED.md` and `docs/HARDWARE_SETUP.md` now say to leave the camera on
+  DHCP.
+
+**Files:** `video_grouper/web/setup/router.py`, `video_grouper/web/preview.py`,
+`docs/GETTING_STARTED.md`, `docs/HARDWARE_SETUP.md`, `tests/web/test_setup_wizard.py`.

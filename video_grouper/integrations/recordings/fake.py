@@ -15,7 +15,9 @@ class FakeRecordingSink(IRecordingSink):
         self.found: list[tuple[str, list[Any]]] = []
         self.found_by_camera: list[str | None] = []
         self.steps: list[tuple[str, StepReport]] = []
-        self.published_videos: list[tuple[str, str, datetime]] = []
+        self.published_videos: list[tuple[str, str | None, datetime]] = []
+        # The full_field_video_url of each published() call, in step with it.
+        self.full_field_videos: list[str | None] = []
         self.phase_payloads: list[tuple[str, dict[str, Any]]] = []
         self.verdicts: list[tuple[str, str, str]] = []
         self._accept_phases = accept_phases
@@ -34,9 +36,14 @@ class FakeRecordingSink(IRecordingSink):
         self.steps.append((group_dir, report))
 
     async def published(
-        self, group_dir: str, video_url: str, recorded_at: datetime
+        self,
+        group_dir: str,
+        video_url: str | None,
+        recorded_at: datetime,
+        full_field_video_url: str | None = None,
     ) -> None:
         self.published_videos.append((group_dir, video_url, recorded_at))
+        self.full_field_videos.append(full_field_video_url)
 
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         self.phase_payloads.append((group_dir, payload))

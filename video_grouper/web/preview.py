@@ -118,6 +118,7 @@ def _sample_config() -> Config:
 def _camera_settings_samples():
     """A stock-firmware camera's plan, then the outcome with one refusal."""
     from video_grouper.cameras.reolink_setup import RESERVE_ADVICE, GroupResult
+    from video_grouper.web.setup import router as setup_router
 
     advice = RESERVE_ADVICE.format(ip="192.168.1.50", mac="ec:71:db:44:56:12")
     net = {
@@ -126,6 +127,7 @@ def _camera_settings_samples():
         "mask": "255.255.255.0",
         "gateway": "192.168.1.1",
         "dns1": "192.168.1.1",
+        "mac": "ec:71:db:44:56:12",
     }
     plan = [
         GroupResult(
@@ -170,7 +172,7 @@ def _camera_settings_samples():
             plan[3].summary,
             detail='SetImage camera refused: code 1, rspCode -4, "param error"',
         ),
-        GroupResult("network", "applied", plan[4].summary, after=net),
+        GroupResult("network", "skipped", setup_router.NETWORK_LEFT_ALONE),
     ]
     return plan, done
 
