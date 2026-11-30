@@ -1,0 +1,386 @@
+"""soccer-cam finds a camera again when its router gives it a new address.
+
+The camera is matched by serial number, never guessed; the poller searches
+only after several missed polls and at most every few minutes.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from video_grouper.cameras import relocate
+from video_grouper.cameras.discovery import DiscoveredCamera, DiscoveredDevice
+from video_grouper.task_processors.camera_poller import CameraPoller
+from video_grouper.utils.config import (
+    CameraConfig,
+    Config,
+    StorageConfig,
+    load_config,
+    save_config,
+)
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():  # noqa: PT004 - overrides conftest's: real temp files
+    yield None
+
+
+def _cam_config(ip="192.168.1.20", serial="SN-1"):
+    return CameraConfig(
+        name="field",
+        type="reolink",
+        device_ip=ip,
+        username="admin",
+        password="pw",
+        serial=serial,
+    )
+
+
+def _found(serial):
+    return DiscoveredCamera(
+        ip="",
+        name="",
+        model="Duo 3",
+        mac="",
+        firmware="",
+        serial=serial,
+        manufacturer="Reolink",
+    )
+
+
+def _network(*devices, serials):
+    """A fake LAN: ``devices`` answer the sweep; ``serials`` is what each
+    address reports when logged into (None: the login fails)."""
+    probed: list[str] = []
+
+    async def discover(timeout):
+        return list(devices)
+
+    async def identify(ip, user, password):
+        probed.append(ip)
+        serial = serials.get(ip)
+        if serial is None:
+            return None
+        make = "dahua" if serial.startswith("DH") else "reolink"
+        return make, _found(serial)
+
+    return discover, identify, probed
+
+
+# ── find_camera ──────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_the_camera_is_found_by_its_serial_among_others():
+    discover, identify, probed = _network(
+        DiscoveredDevice(ip="192.168.1.30", vendor="Reolink"),  # another Reolink
+        DiscoveredDevice(ip="192.168.1.40", vendor="Dahua"),  # another make: not probed
+        DiscoveredDevice(ip="192.168.1.55", vendor="Reolink"),  # ours, new address
+        serials={
+            "192.168.1.30": "SN-OTHER",
+            "192.168.1.40": "DH-1",
+            "192.168.1.55": "SN-1",
+        },
+    )
+    ip = await relocate.find_camera(
+        _cam_config(), "SN-1", discover=discover, identify=identify
+    )
+    assert ip == "192.168.1.55"
+    assert "192.168.1.40" not in probed
+
+
+@pytest.mark.asyncio
+async def test_no_match_means_no_move():
+    discover, identify, _ = _network(
+        DiscoveredDevice(ip="192.168.1.30", vendor="Reolink"),
+        serials={"192.168.1.30": "SN-OTHER"},
+    )
+    assert (
+        await relocate.find_camera(
+            _cam_config(), "SN-1", discover=discover, identify=identify
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_stored_address_and_unknown_makes_are_handled():
+    discover, identify, probed = _network(
+        DiscoveredDevice(ip="192.168.1.20", vendor="Reolink"),  # the stored address
+        DiscoveredDevice(ip="192.168.1.77", vendor=""),  # make unknown: probed
+        serials={"192.168.1.77": "SN-1"},
+    )
+    ip = await relocate.find_camera(
+        _cam_config(), "SN-1", discover=discover, identify=identify
+    )
+    assert ip == "192.168.1.77"
+    assert probed == ["192.168.1.77"]
+
+
+# ── identity ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_camera_set_up_without_a_serial_has_it_learned_once(tmp_path):
+    camera = SimpleNamespace(
+        name="field",
+        config=_cam_config(serial=""),
+        get_device_info=AsyncMock(
+            return_value={"serial_number": "SN-1", "mac_address": "ec:71:db:44:56:12"}
+        ),
+    )
+    assert relocate.known_serial(camera.config, str(tmp_path)) == ""
+    assert await relocate.learn_identity(camera, str(tmp_path)) == "SN-1"
+    assert relocate.known_serial(camera.config, str(tmp_path)) == "SN-1"
+    stored = json.loads((tmp_path / relocate.IDENTITY_FILE).read_text())
+    assert stored == {"field": {"serial": "SN-1", "mac": "ec:71:db:44:56:12"}}
+    await relocate.learn_identity(camera, str(tmp_path))
+    camera.get_device_info.assert_awaited_once()  # known now: not asked again
+
+
+@pytest.mark.asyncio
+async def test_a_serial_in_the_config_needs_no_learning(tmp_path):
+    camera = SimpleNamespace(
+        name="field", config=_cam_config(), get_device_info=AsyncMock()
+    )
+    assert await relocate.learn_identity(camera, str(tmp_path)) == "SN-1"
+    camera.get_device_info.assert_not_awaited()
+
+
+def test_moving_a_camera_changes_its_address_and_drops_its_session():
+    cfg = _cam_config()
+    camera = SimpleNamespace(
+        device_ip="192.168.1.20", config=cfg, _token="old", _token_expiry=9e18
+    )
+    relocate.move_camera(camera, "192.168.1.55")
+    assert camera.device_ip == cfg.device_ip == "192.168.1.55"
+    assert camera._token is None and camera._token_expiry == 0
+
+
+def test_the_new_address_is_saved_in_the_config(tmp_path):
+    path = tmp_path / "config.ini"
+    save_config(
+        Config(storage=StorageConfig(path=str(tmp_path)), cameras=[_cam_config()]), path
+    )
+    assert relocate.save_camera_address(path, "field", "192.168.1.55") is True
+    assert load_config(path).cameras[0].device_ip == "192.168.1.55"
+    assert (
+        relocate.save_camera_address(path, "field", "192.168.1.55") is False
+    )  # unchanged
+
+
+# ── the poller ───────────────────────────────────────────────────────
+
+
+def _poller(tmp_path, serial="SN-1"):
+    camera = Mock()
+    camera.name = "field"
+    camera.config = _cam_config(serial=serial)
+    camera.device_ip = camera.config.device_ip
+    camera.check_availability = AsyncMock(return_value=False)
+    camera.record_poll = Mock()
+    config = Mock()
+    config.cameras = [camera.config]
+    poller = CameraPoller(str(tmp_path), config, camera, Mock(), poll_interval=60)
+    path = tmp_path / "config.ini"
+    save_config(
+        Config(
+            storage=StorageConfig(path=str(tmp_path)),
+            cameras=[camera.config.model_copy()],
+        ),
+        path,
+    )
+    poller.config_path = path
+    return poller, camera, path
+
+
+@pytest.mark.asyncio
+async def test_the_poller_looks_for_the_camera_after_three_missed_polls(
+    tmp_path, monkeypatch
+):
+    poller, camera, path = _poller(tmp_path)
+    find = AsyncMock(return_value="192.168.1.55")
+    monkeypatch.setattr(relocate, "find_camera", find)
+
+    await poller.discover_work()
+    await poller.discover_work()
+    find.assert_not_awaited()  # one or two misses are not a moved camera
+    await poller.discover_work()
+
+    find.assert_awaited_once()
+    assert camera.config.device_ip == "192.168.1.55"
+    assert load_config(path).cameras[0].device_ip == "192.168.1.55"
+
+
+@pytest.mark.asyncio
+async def test_a_search_is_not_repeated_every_poll(tmp_path, monkeypatch):
+    poller, _, _ = _poller(tmp_path)
+    find = AsyncMock(return_value=None)
+    monkeypatch.setattr(relocate, "find_camera", find)
+    for _ in range(6):
+        await poller.discover_work()
+    find.assert_awaited_once()  # then waits SEARCH_INTERVAL_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_without_a_known_serial_there_is_no_search(tmp_path, monkeypatch, caplog):
+    poller, camera, path = _poller(tmp_path, serial="")
+    find = AsyncMock()
+    monkeypatch.setattr(relocate, "find_camera", find)
+    with caplog.at_level("INFO"):
+        for _ in range(3):
+            await poller.discover_work()
+    find.assert_not_awaited()
+    assert "serial number is not known yet" in caplog.text
+    assert load_config(path).cameras[0].device_ip == "192.168.1.20"
+
+
+@pytest.mark.asyncio
+async def test_reaching_the_camera_resets_the_count_and_learns_its_identity(
+    tmp_path, monkeypatch
+):
+    poller, camera, _ = _poller(tmp_path, serial="")
+    find = AsyncMock()
+    monkeypatch.setattr(relocate, "find_camera", find)
+    learn = AsyncMock(return_value="SN-1")
+    monkeypatch.setattr(relocate, "learn_identity", learn)
+    monkeypatch.setattr(poller, "_sync_files_from_camera", AsyncMock())
+    monkeypatch.setattr(poller, "_should_reconcile", lambda: False)
+    monkeypatch.setattr(poller, "_check_downloads_complete", AsyncMock())
+
+    await poller.discover_work()
+    await poller.discover_work()
+    camera.check_availability.return_value = True
+    await poller.discover_work()
+    learn.assert_awaited_once()
+    camera.check_availability.return_value = False
+    await poller.discover_work()
+    await poller.discover_work()
+    find.assert_not_awaited()  # the count started again after the good poll
+
+
+# ── narrowing before any login ───────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_known_mac_means_exactly_one_login():
+    discover, identify, probed = _network(
+        DiscoveredDevice(ip="192.168.1.30", vendor="Reolink"),
+        DiscoveredDevice(ip="192.168.1.55", vendor="Reolink"),
+        serials={"192.168.1.30": "SN-OTHER", "192.168.1.55": "SN-1"},
+    )
+    table = {"192.168.1.30": "aa:aa:aa:aa:aa:aa", "192.168.1.55": "ec:71:db:44:56:12"}
+    ip = await relocate.find_camera(
+        _cam_config(),
+        "SN-1",
+        "EC-71-DB-44-56-12",  # as Windows writes it
+        discover=discover,
+        identify=identify,
+        neighbours=lambda: table,
+    )
+    assert ip == "192.168.1.55"
+    assert probed == ["192.168.1.55"]  # the other Reolink never saw the login
+
+
+@pytest.mark.asyncio
+async def test_a_known_mac_not_on_the_network_means_no_login_at_all():
+    discover, identify, probed = _network(
+        DiscoveredDevice(ip="192.168.1.30", vendor="Reolink"),
+        serials={"192.168.1.30": "SN-1"},
+    )
+    ip = await relocate.find_camera(
+        _cam_config(),
+        "SN-1",
+        "ec:71:db:44:56:12",
+        discover=discover,
+        identify=identify,
+        neighbours=lambda: {"192.168.1.30": "aa:aa:aa:aa:aa:aa"},
+    )
+    assert ip is None and probed == []
+
+
+@pytest.mark.asyncio
+async def test_without_a_mac_two_same_make_candidates_are_tried(caplog):
+    discover, identify, probed = _network(
+        DiscoveredDevice(ip="192.168.1.30", vendor="Reolink"),
+        DiscoveredDevice(ip="192.168.1.55", vendor="Reolink"),
+        serials={"192.168.1.30": "SN-OTHER", "192.168.1.55": "SN-1"},
+    )
+    with caplog.at_level("INFO"):
+        ip = await relocate.find_camera(
+            _cam_config(), "SN-1", discover=discover, identify=identify
+        )
+    assert ip == "192.168.1.55"
+    assert probed == ["192.168.1.30", "192.168.1.55"]
+    assert "trying 192.168.1.30, 192.168.1.55" in caplog.text
+    assert "pw" not in caplog.text  # addresses are logged, never the login
+
+
+@pytest.mark.asyncio
+async def test_without_a_mac_the_logins_per_search_are_capped():
+    devices = [
+        DiscoveredDevice(ip=f"192.168.1.{i}", vendor="Reolink") for i in range(30, 36)
+    ]
+    discover, identify, probed = _network(*devices, serials={})
+    assert (
+        await relocate.find_camera(
+            _cam_config(), "SN-1", discover=discover, identify=identify
+        )
+        is None
+    )
+    assert len(probed) == relocate.MAX_LOGIN_CANDIDATES
+
+
+@pytest.mark.asyncio
+async def test_a_camera_whose_serial_does_not_match_is_logged_out_and_left_alone(
+    monkeypatch,
+):
+    """Through the real probe: login, GetDevInfo, Logout, and no move."""
+    from unittest.mock import MagicMock, patch
+
+    def reply(cmd, value):
+        r = MagicMock()
+        r.status_code = 200
+        r.json.return_value = [{"cmd": cmd, "code": 0, "value": value}]
+        return r
+
+    client = AsyncMock()
+    client.post.side_effect = [
+        reply("Login", {"Token": {"name": "tok", "leaseTime": 3600}}),
+        reply("GetDevInfo", {"DevInfo": {"serial": "SN-OTHER", "model": "Duo 3"}}),
+        reply("Logout", {"rspCode": 200}),
+    ]
+
+    async def discover(timeout):
+        return [DiscoveredDevice(ip="192.168.1.30", vendor="Reolink")]
+
+    with patch("video_grouper.cameras.discovery.httpx.AsyncClient") as cls:
+        cls.return_value.__aenter__.return_value = client
+        ip = await relocate.find_camera(_cam_config(), "SN-1", discover=discover)
+    assert ip is None
+    urls = [c.args[0] for c in client.post.call_args_list]
+    assert any("cmd=Logout&token=tok" in u for u in urls)
+    assert not any("Set" in u for u in urls)  # nothing written to it
+
+
+def test_neighbour_tables_are_read_in_windows_and_linux_formats():
+    windows = """
+Interface: 192.168.86.50 --- 0x5
+  Internet Address      Physical Address      Type
+  192.168.86.1          a4-91-b1-00-00-01     dynamic
+  192.168.86.22         ec-71-db-44-56-12     dynamic
+  192.168.86.255        ff-ff-ff-ff-ff-ff     static
+"""
+    linux = """IP address       HW type     Flags       HW address            Mask     Device
+192.168.86.22    0x1         0x2         ec:71:db:44:56:12     *        eth0
+192.168.86.9     0x1         0x0         00:00:00:00:00:00     *        eth0
+"""
+    assert relocate.parse_neighbours(windows) == {
+        "192.168.86.1": "a4:91:b1:00:00:01",
+        "192.168.86.22": "ec:71:db:44:56:12",
+    }
+    assert relocate.parse_neighbours(linux) == {"192.168.86.22": "ec:71:db:44:56:12"}

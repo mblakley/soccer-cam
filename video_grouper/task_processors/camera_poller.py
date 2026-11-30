@@ -1,8 +1,10 @@
 import json
 import logging
 import os
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytz
 
@@ -244,6 +246,13 @@ class CameraPoller(PollingProcessor):
         # issue a wide camera search on every poll while the queue is idle.
         self._last_reconcile_time: datetime | None = None
         self._reconcile_min_interval_seconds = 3600
+        # Finding the camera again when its address changes (cameras/relocate).
+        # The app sets config_path so a found address is saved; None: kept in
+        # memory only.
+        self.config_path: Path | None = None
+        self._failed_polls = 0
+        self._next_search_at = 0.0
+        self._identity_known = False
 
     async def discover_work(self) -> None:
         """
@@ -269,7 +278,15 @@ class CameraPoller(PollingProcessor):
                 self._clear_cleanup_state()
                 self._last_poll_found_files = True
                 logger.debug("CAMERA_POLLER: Camera not available, skipping file sync")
+                await self._maybe_find_camera_again()
                 return
+            self._failed_polls = 0
+            if not self._identity_known:
+                from video_grouper.cameras.relocate import learn_identity
+
+                self._identity_known = bool(
+                    await learn_identity(self.camera, self.storage_path)
+                )
 
             await self._sync_files_from_camera()
 
@@ -287,6 +304,71 @@ class CameraPoller(PollingProcessor):
 
         except Exception as e:
             logger.error(f"CAMERA_POLLER: Error during camera polling: {e}")
+
+    async def _maybe_find_camera_again(self) -> None:
+        """After several missed polls, look for the camera at another address
+        (its router may have given it a new one) and move to it if found."""
+        from video_grouper.cameras import relocate
+
+        self._failed_polls += 1
+        now = time.monotonic()
+        if (
+            self._failed_polls < relocate.FAILED_POLLS_BEFORE_SEARCH
+            or now < self._next_search_at
+        ):
+            return
+        self._next_search_at = now + relocate.SEARCH_INTERVAL_SECONDS
+        cam_config = getattr(self.camera, "config", None)
+        if cam_config is None:
+            return
+        serial = relocate.known_serial(cam_config, self.storage_path)
+        if not serial:
+            logger.info(
+                "CAMERA_POLLER: %s has not answered at %s; its serial number is not "
+                "known yet, so it cannot be looked for at another address",
+                self.camera.name,
+                cam_config.device_ip,
+            )
+            return
+        logger.info(
+            "CAMERA_POLLER: %s has not answered at %s for %d polls; looking for it "
+            "on the network",
+            self.camera.name,
+            cam_config.device_ip,
+            self._failed_polls,
+        )
+        try:
+            ip = await relocate.find_camera(
+                cam_config, serial, relocate.known_mac(cam_config, self.storage_path)
+            )
+        except Exception as e:
+            logger.warning(
+                "CAMERA_POLLER: looking for %s failed: %s", self.camera.name, e
+            )
+            return
+        if not ip:
+            logger.info(
+                "CAMERA_POLLER: %s was not found on the network", self.camera.name
+            )
+            return
+        old = cam_config.device_ip
+        relocate.move_camera(self.camera, ip)
+        self._failed_polls = 0
+        logger.warning(
+            "CAMERA_POLLER: found %s at %s (it was at %s); using the new address",
+            self.camera.name,
+            ip,
+            old,
+        )
+        if self.config_path is not None:
+            try:
+                relocate.save_camera_address(self.config_path, self.camera.name, ip)
+            except Exception as e:
+                logger.error(
+                    "CAMERA_POLLER: could not save %s's new address: %s",
+                    self.camera.name,
+                    e,
+                )
 
     def _should_reconcile(self) -> bool:
         """Whether to run a full reconcile pass on this poll.
