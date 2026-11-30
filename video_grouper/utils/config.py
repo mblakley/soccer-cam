@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import configparser
 import logging
+import os
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -998,8 +1000,25 @@ def save_config(config: Config, config_path: Path):
             if section_items:
                 parser[alias] = section_items
 
+    # Written to a temporary file beside it and moved into place, so a crash or
+    # a concurrent reader never sees a half-written config. Windows refuses to
+    # replace a file another handle has open; after a few short retries the
+    # file is written in place, as it always was before.
+    tmp = config_path.with_name(config_path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        parser.write(f)
+    for _ in range(5):
+        try:
+            os.replace(tmp, config_path)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    logger.warning(
+        "config: %s is held open elsewhere; writing it in place", config_path
+    )
     with config_path.open("w", encoding="utf-8") as f:
         parser.write(f)
+    tmp.unlink(missing_ok=True)
 
 
 def create_default_config(config_path: Path, storage_path: str) -> Config:
