@@ -64,9 +64,13 @@ class UploadProcessor(QueueProcessor):
         """
         try:
             logger.info(f"UPLOAD: Processing task: {item}")
+            # Upload tasks carry group_dir RELATIVE to the storage path; the
+            # reports below need the group's real folder, not one under the
+            # working directory (only the Windows service runs from storage).
+            group_dir = str(_group_path(item.get_item_path(), self.storage_path))
 
             await self.recordings.progress(
-                item.get_item_path(),
+                group_dir,
                 StepReport(
                     step_id="upload",
                     step_type="upload",
@@ -126,11 +130,19 @@ class UploadProcessor(QueueProcessor):
                 from video_grouper.web.auth_status import clear_auth_needed
 
                 clear_auth_needed(self.storage_path, "youtube")
-                # Report the upload and the finished video (best-effort; the
+                # Report the upload and the finished videos (best-effort; the
                 # sink never raises and is Null when TTT is off).
-                group_dir = item.get_item_path()
+                # Both videos of the recording: the processed one and the
+                # trimmed full-field one. A recording that wasn't processed
+                # has only the full-field video, which is still reported.
                 yt_video_id = getattr(item, "youtube_video_id", None)
                 yt_url = f"https://youtu.be/{yt_video_id}" if yt_video_id else None
+                raw_video_id = getattr(item, "raw_youtube_video_id", None)
+                raw_url = f"https://youtu.be/{raw_video_id}" if raw_video_id else None
+                # The step's video link: the processed video, else the
+                # full-field one.
+                link_id = yt_video_id or raw_video_id
+                link_url = yt_url or raw_url
                 await self.recordings.progress(
                     group_dir,
                     StepReport(
@@ -139,17 +151,12 @@ class UploadProcessor(QueueProcessor):
                         label="YouTube Upload",
                         status="complete",
                         artifacts=(
-                            {"youtube_url": yt_url, "youtube_video_id": yt_video_id}
-                            if yt_video_id
+                            {"youtube_url": link_url, "youtube_video_id": link_id}
+                            if link_id
                             else None
                         ),
                     ),
                 )
-                # Both videos of the recording: the processed one (above) and
-                # the trimmed full-field one. A recording that wasn't processed
-                # has only the full-field video, which is still reported.
-                raw_video_id = getattr(item, "raw_youtube_video_id", None)
-                raw_url = f"https://youtu.be/{raw_video_id}" if raw_video_id else None
                 recorded_at = _first_recording_start(group_dir)
                 if (yt_url or raw_url) and recorded_at is not None:
                     await self.recordings.published(
@@ -167,18 +174,10 @@ class UploadProcessor(QueueProcessor):
                 # or it would resolve against the working directory.
                 if self.archive_processor is not None:
                     try:
-                        from video_grouper.utils.paths import resolve_path
-
                         from .tasks.archive import ArchiveTask
 
                         await self.archive_processor.add_work(
-                            ArchiveTask(
-                                group_dir=str(
-                                    resolve_path(
-                                        item.get_item_path(), self.storage_path
-                                    )
-                                )
-                            )
+                            ArchiveTask(group_dir=group_dir)
                         )
                     except Exception as e:  # noqa: BLE001
                         logger.warning(
@@ -189,7 +188,7 @@ class UploadProcessor(QueueProcessor):
             else:
                 logger.error(f"UPLOAD: Task execution failed: {item}")
                 await self.recordings.progress(
-                    item.get_item_path(),
+                    group_dir,
                     StepReport(
                         step_id="upload",
                         step_type="upload",
@@ -208,6 +207,13 @@ class UploadProcessor(QueueProcessor):
     def get_item_key(self, item: BaseUploadTask) -> str:
         """Get unique key for a BaseUploadTask."""
         return f"{item.task_type}:{item.get_item_path()}"
+
+
+def _group_path(group_dir: str, storage_path: str):
+    """The group's folder: absolute paths as-is, relative ones under storage."""
+    from video_grouper.utils.paths import resolve_path
+
+    return resolve_path(group_dir, storage_path)
 
 
 def _first_recording_start(group_dir: str):
