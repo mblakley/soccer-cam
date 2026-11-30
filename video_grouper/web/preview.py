@@ -56,6 +56,40 @@ _STUCK = [
     }
 ]
 
+# Games as _scan_games reports them: one finished, one whose pipeline failed
+# partway (so the per-step badges and the retry button show).
+_GAMES: list[dict[str, Any]] = [
+    {
+        "name": "2026.08.22-09.30.00",
+        "status": "pipeline_failed",
+        "error_message": None,
+        "files_count": 4,
+        "current_strength": None,
+        "running": False,
+        "pipeline_steps": [
+            {"step_id": "stitch_correct", "status": "complete", "error": None},
+            {"step_id": "field_detect", "status": "complete", "error": None},
+            {
+                "step_id": "ball_detect",
+                "status": "failed",
+                "error": "decode error at 00:41:12: invalid NAL unit",
+            },
+            {"step_id": "render", "status": "pending", "error": None},
+        ],
+    },
+    {
+        "name": "2026.08.16-10.00.00",
+        "status": "complete",
+        "error_message": None,
+        "files_count": 6,
+        "current_strength": "standard",
+        "running": False,
+        "pipeline_steps": [
+            {"step_id": "autocam", "status": "complete", "error": None},
+        ],
+    },
+]
+
 
 class _CameraState:
     """The few fields the camera step reads off the wizard's session state."""
@@ -160,11 +194,7 @@ def render_all() -> dict[str, str]:
         "Running &mdash; AutoCam parented.</p>",
         "__QUEUES_BLOCK__": auth_server._render_queues_section(_STATUS),
         "__CAMERAS_BLOCK__": auth_server._render_cameras_section(_STATUS),
-        "__GAMES_BLOCK__": "<table><tr><th>Game</th><th>State</th></tr>"
-        '<tr><td>2026.08.16-10.00.00</td><td><span class="status-dot on">'
-        "</span>Complete</td></tr>"
-        '<tr><td>2026.08.22-09.30.00</td><td><span class="status-dot recording">'
-        "</span>Downloading</td></tr></table>",
+        "__GAMES_BLOCK__": auth_server._render_games_section(_GAMES),
     }.items():
         dash = dash.replace(placeholder, value)
 

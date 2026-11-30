@@ -421,7 +421,10 @@ def _scan_games(storage_path: Path) -> list[dict]:
                     current_strength = rd.get("stabilization_strength")
             except (json.JSONDecodeError, OSError):
                 pass
-        from video_grouper.pipeline.reprocess import is_pipeline_running
+        from video_grouper.pipeline.reprocess import (
+            is_pipeline_running,
+            pipeline_step_statuses,
+        )
 
         games.append(
             {
@@ -431,6 +434,7 @@ def _scan_games(storage_path: Path) -> list[dict]:
                 "files_count": len(data.get("files", {})),
                 "current_strength": current_strength,
                 "running": is_pipeline_running(child),
+                "pipeline_steps": pipeline_step_statuses(child),
             }
         )
     games.sort(key=lambda g: g["name"], reverse=True)
@@ -917,7 +921,7 @@ def _render_reprocess_form(
             f'<form method="post" action="/recordings/{name_esc}/cancel" '
             'class="reproc reproc-cancel">'
             '<span class="muted">Pipeline running. </span>'
-            '<button type="submit">Cancel</button>'
+            '<button type="submit" class="btn btn-sm btn-secondary">Cancel</button>'
             "</form>"
         )
     options_html = "".join(
@@ -938,30 +942,183 @@ def _render_reprocess_form(
         "</label> "
         '<label><input type="checkbox" name="skip_detect" value="1" checked> '
         "skip detect (reuse existing detections)</label> "
-        '<button type="submit">Reprocess</button>'
+        '<button type="submit" class="btn btn-sm btn-secondary">Reprocess</button>'
         f"{current_label}"
         "</form>"
     )
 
 
-def _render_games_section(games: list[dict]) -> str:
+#: Group statuses that mean "this recording stopped on an error", and the
+#: restart point that retries the stage that failed. ``pipeline_failed``
+#: resolves to the manifest's first failed step instead (see ``_retry_step``).
+_FAILED_STAGE_RETRY = {"combine_failed": "combine", "trim_failed": "trim"}
+
+#: Per-step manifest status -> badge variant. Anything else is neutral.
+_STEP_BADGE = {"complete": "badge--on", "failed": "badge--bad"}
+
+
+def _configured_pipeline_steps(config_path: Path | None) -> list[str]:
+    """Step ids from ``[PIPELINE]`` in config.ini, or ``[]`` if unknown."""
+    if config_path is None or not Path(config_path).exists():
+        return []
+    try:
+        from video_grouper.utils.config import load_config
+
+        pipeline = load_config(config_path).pipeline
+    except Exception as exc:  # noqa: BLE001 -- the dashboard must still render
+        logger.debug("could not read pipeline steps from %s: %s", config_path, exc)
+        return []
+    ids = list(pipeline.steps)
+    ids.extend(sid for sid in pipeline.step_specs if sid not in ids)
+    return ids
+
+
+def _pipeline_step_choices(
+    manifest_steps: list[dict], configured_steps: list[str]
+) -> list[str]:
+    """Pipeline step ids to offer as restart points for one recording.
+
+    The steps that actually ran for it come first, then any configured step it
+    has not reached. With neither known, every preset's steps are offered.
+    """
+    from video_grouper.pipeline.reprocess import preset_step_ids
+
+    ids = [s["step_id"] for s in manifest_steps]
+    ids.extend(sid for sid in configured_steps if sid not in ids)
+    return ids or preset_step_ids()
+
+
+def _retry_step(status: str, manifest_steps: list[dict]) -> str | None:
+    """The restart point that retries a failed recording, or None if it
+    has not failed (or the failed step cannot be told)."""
+    if status in _FAILED_STAGE_RETRY:
+        return _FAILED_STAGE_RETRY[status]
+    if status != "pipeline_failed":
+        return None
+    for step in manifest_steps:
+        if step["status"] == "failed":
+            return step["step_id"]
+    # Failed with no step marked failed: retry from the first unfinished one.
+    for step in manifest_steps:
+        if step["status"] not in ("complete", "skipped"):
+            return step["step_id"]
+    return None
+
+
+def _render_pipeline_steps(steps: list[dict]) -> str:
+    """One badge per pipeline step, with the first failure's error below."""
+    if not steps:
+        return ""
+    badges = []
+    for step in steps:
+        variant = _STEP_BADGE.get(step["status"], "")
+        cls = f"badge {variant}".strip()
+        badges.append(
+            f'<span class="{cls}">{html.escape(step["step_id"])}: '
+            f"{html.escape(step['status'])}</span>"
+        )
+    failed = next((s for s in steps if s["status"] == "failed" and s["error"]), None)
+    err_html = ""
+    if failed is not None:
+        err = str(failed["error"])
+        if len(err) > 300:
+            err = err[:300] + "…"
+        err_html = (
+            f'<div class="hint wrap-anywhere"><span class="err">'
+            f"{html.escape(failed['step_id'])}: {html.escape(err)}</span></div>"
+        )
+    return f'<div class="row hint">{"".join(badges)}</div>{err_html}'
+
+
+def _render_restart_controls(
+    game_name: str, status: str, manifest_steps: list[dict], configured: list[str]
+) -> str:
+    """Retry-from-failed-step button (failed recordings only) and the general
+    restart form: a restart point plus an optional provider preset."""
+    from video_grouper.pipeline.presets import list_presets
+    from video_grouper.pipeline.reprocess import (
+        COMBINE_STEP,
+        DOWNLOAD_STEP,
+        TRIM_STEP,
+        UPLOAD_STEP,
+    )
+
+    name_esc = html.escape(game_name)
+    action = f"/recordings/{name_esc}/restart"
+    parts = []
+
+    retry = _retry_step(status, manifest_steps)
+    if retry is not None:
+        parts.append(
+            f'<form method="post" action="{action}">'
+            f'<input type="hidden" name="from_step" value="{html.escape(retry)}">'
+            '<button type="submit" class="btn btn-sm">'
+            "Retry from failed step</button>"
+            f'<div class="hint">Runs again from <code>{html.escape(retry)}</code>.'
+            "</div></form>"
+        )
+
+    labels = {
+        DOWNLOAD_STEP: "download (does not fetch from the camera again yet; "
+        "re-runs combine from the files on disk)",
+        COMBINE_STEP: "combine",
+        TRIM_STEP: "trim",
+        UPLOAD_STEP: "upload",
+    }
+    steps = [
+        DOWNLOAD_STEP,
+        COMBINE_STEP,
+        TRIM_STEP,
+        *_pipeline_step_choices(manifest_steps, configured),
+        UPLOAD_STEP,
+    ]
+    step_opts = "".join(
+        f'<option value="{html.escape(s)}">{html.escape(labels.get(s, s))}</option>'
+        for s in steps
+    )
+    preset_opts = '<option value="" selected>Keep current settings</option>' + "".join(
+        f'<option value="{html.escape(p)}">{html.escape(p)}</option>'
+        for p in list_presets()
+    )
+    parts.append(
+        f'<form method="post" action="{action}" class="col">'
+        f'<label>Restart from <select name="from_step">{step_opts}</select></label>'
+        f'<label>Provider <select name="config_preset">{preset_opts}</select></label>'
+        '<div class="hint">A provider applies only when restarting from a '
+        "processing step.</div>"
+        '<div><button type="submit" class="btn btn-sm btn-secondary">'
+        "Restart</button></div>"
+        "</form>"
+    )
+    return "".join(parts)
+
+
+def _render_games_section(
+    games: list[dict], configured_steps: list[str] | None = None
+) -> str:
     if not games:
         return '<p class="muted">No game groups in storage yet.</p>'
+    configured = configured_steps or []
     rows = []
     for g in games:
         err = g.get("error_message")
         err_html = (
             f' <span class="err">&mdash; {html.escape(err)}</span>' if err else ""
         )
-        reproc_html = _render_reprocess_form(
-            g["name"], g.get("current_strength"), bool(g.get("running"))
-        )
+        running = bool(g.get("running"))
+        manifest_steps = g.get("pipeline_steps") or []
+        actions = _render_reprocess_form(g["name"], g.get("current_strength"), running)
+        if not running:
+            actions += _render_restart_controls(
+                g["name"], str(g["status"]), manifest_steps, configured
+            )
         rows.append(
             "<tr>"
             f"<td><code>{html.escape(g['name'])}</code></td>"
-            f"<td>{html.escape(g['status'])}</td>"
+            f"<td>{html.escape(str(g['status']))}"
+            f"{_render_pipeline_steps(manifest_steps)}</td>"
             f"<td>{g['files_count']} files{err_html}</td>"
-            f"<td>{reproc_html}</td>"
+            f'<td><div class="col">{actions}</div></td>'
             "</tr>"
         )
     return (
@@ -1310,7 +1467,12 @@ def create_app(
             .replace("__TRAY_BLOCK__", _render_tray_section(storage))
             .replace("__QUEUES_BLOCK__", _render_queues_section(status))
             .replace("__CAMERAS_BLOCK__", _render_cameras_section(status))
-            .replace("__GAMES_BLOCK__", _render_games_section(_scan_games(storage)))
+            .replace(
+                "__GAMES_BLOCK__",
+                _render_games_section(
+                    _scan_games(storage), _configured_pipeline_steps(config_path)
+                ),
+            )
         )
         return HTMLResponse(
             _chrome.page(
@@ -1604,27 +1766,12 @@ def create_app(
         # Also nudge the group's state.json so the orchestrator's discovery
         # loop re-queues it. The runner's fingerprint check is what
         # ultimately drives the re-run, but the discovery loop only looks
-        # at groups whose state.json isn't terminal.
-        state_path = group_dir / "state.json"
-        if state_path.exists():
-            try:
-                state = json.loads(state_path.read_text(encoding="utf-8"))
-                # Roll any terminal status back to "queued" so the
-                # pipeline_processor picks it up. Non-terminal statuses
-                # are left alone.
-                if state.get("status") in (
-                    "pipeline_complete",
-                    "ball_tracking_complete",
-                    "complete",
-                    "failed",
-                ):
-                    state["status"] = "pipeline_queued_reprocess"
-                    state.pop("error_message", None)
-                    state_path.write_text(json.dumps(state), encoding="utf-8")
-            except (json.JSONDecodeError, OSError) as exc:
-                logger.warning(
-                    "reprocess: could not update state.json for %s: %s", name, exc
-                )
+        # at groups whose state.json isn't terminal. Finished, failed and
+        # cancelled runs are all rolled back; statuses still moving through
+        # the lifecycle are left alone.
+        from video_grouper.pipeline.reprocess import nudge_to_reprocess
+
+        nudge_to_reprocess(group_dir)
         logger.info(
             "reprocess: queued %s (strength=%s, skip_detect=%s)",
             name,
@@ -1658,6 +1805,103 @@ def create_app(
         write_cancel_request(group_dir)
         logger.info("cancel: requested for %s", name)
         return RedirectResponse(url="/", status_code=303)
+
+    @app.post("/recordings/{name}/restart")
+    def restart_recording(
+        name: str,
+        from_step: str = Form(""),
+        config_preset: str = Form(""),
+    ) -> Response:
+        """Process the named recording again from ``from_step``.
+
+        ``from_step`` is ``download``, ``combine``, ``trim``, ``upload`` or a
+        pipeline step id; ``config_preset`` (optional, pipeline steps only)
+        re-runs the processing under a built-in provider preset. The reset
+        itself is :func:`video_grouper.pipeline.reprocess.apply_restart`.
+        """
+        if not _GAME_DIR_RE.match(name):
+            raise HTTPException(status_code=400, detail="bad recording name")
+        group_dir = (storage / name).resolve()
+        if not group_dir.is_dir() or storage.resolve() not in group_dir.parents:
+            raise HTTPException(status_code=404, detail="recording not found")
+        from video_grouper.pipeline.presets import list_presets
+        from video_grouper.pipeline.reprocess import (
+            LIFECYCLE_RESTART_STEPS,
+            QUEUED_REPROCESS_STATUS,
+            apply_restart,
+            is_pipeline_running,
+            pipeline_step_statuses,
+            preset_step_ids,
+        )
+
+        if is_pipeline_running(group_dir):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "a pipeline run is already in progress for this "
+                    "recording; cancel it first to restart it"
+                ),
+            )
+        step = from_step.strip()
+        preset = config_preset.strip() or None
+        pipeline_steps = {
+            *(s["step_id"] for s in pipeline_step_statuses(group_dir)),
+            *_configured_pipeline_steps(config_path),
+            *preset_step_ids(),
+        }
+        if step not in LIFECYCLE_RESTART_STEPS and step not in pipeline_steps:
+            known = ", ".join([*LIFECYCLE_RESTART_STEPS, *sorted(pipeline_steps)])
+            raise HTTPException(
+                status_code=400,
+                detail=f"unknown step {step!r}; choose one of: {known}",
+            )
+        if preset is not None:
+            if preset not in list_presets():
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"unknown provider preset {preset!r}; choose one of: "
+                        + ", ".join(list_presets())
+                    ),
+                )
+            if step in LIFECYCLE_RESTART_STEPS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "a provider preset applies only when restarting from "
+                        f"a processing step, not {step!r}"
+                    ),
+                )
+        try:
+            apply_restart(
+                group_dir,
+                step,
+                preset,
+                storage_path=storage_path,
+                requested_by=f"dashboard:restart:{step}",
+            )
+        except (ValueError, OSError) as exc:
+            logger.warning("restart: %s from %r failed: %s", name, step, exc)
+            token = _add_flash("bad", f"{name} was not restarted. {exc}")
+            return RedirectResponse(url=f"/?flash={token}#games", status_code=303)
+        logger.info("restart: %s from_step=%r preset=%r", name, step, preset)
+
+        tone, message = "ok", f"Restarting {name} from {step}."
+        if step not in LIFECYCLE_RESTART_STEPS:
+            try:
+                status = json.loads(
+                    (group_dir / "state.json").read_text(encoding="utf-8")
+                ).get("status")
+            except (OSError, json.JSONDecodeError):
+                status = None
+            if status not in (QUEUED_REPROCESS_STATUS, "trimmed"):
+                tone, message = (
+                    "warn",
+                    f"{step} will run again for {name} once the recording "
+                    f"reaches processing (it is at {status or 'an unknown stage'}).",
+                )
+        token = _add_flash(tone, message)
+        return RedirectResponse(url=f"/?flash={token}#games", status_code=303)
 
     @app.post("/downloads/skip")
     def skip_failing_download(
