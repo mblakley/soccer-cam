@@ -1,4 +1,4 @@
-"""ball_select step: candidates/1 + polygon -> dense trajectory.json."""
+"""ball_select step: candidates/2 (or legacy /1) + polygon -> dense trajectory.json."""
 
 from __future__ import annotations
 
@@ -49,15 +49,18 @@ def _write_selector_npz(path, n_features):
     )
 
 
-def _write_candidates(path, stride=4, n=25):
+def _write_candidates(path, stride=4, n=25, schema="candidates/1"):
     frames = {}
     for i in range(n):
         g = i * stride
         ball = [400.0 + 15.0 * i, 700.0, 0.5]
         static = [1200.0, 650.0, 0.9]
+        if schema == "candidates/2":  # rows carry size_px
+            ball.append(6.0)
+            static.append(9.0)
         frames[str(g)] = [ball, static]
     art = {
-        "schema": "candidates/1",
+        "schema": schema,
         "stride": stride,
         "src_w": 1920,
         "src_h": 1080,
@@ -68,9 +71,10 @@ def _write_candidates(path, stride=4, n=25):
     path.write_text(json.dumps(art))
 
 
-def test_select_writes_dense_trajectory(tmp_path):
+@pytest.mark.parametrize("schema", ["candidates/2", "candidates/1"])
+def test_select_writes_dense_trajectory(tmp_path, schema):
     det = tmp_path / "detections.json"
-    _write_candidates(det)
+    _write_candidates(det, schema=schema)
     poly = tmp_path / "field.json"
     poly.write_text(json.dumps({"polygon": POLY}))
     net = tmp_path / "sel.npz"
@@ -94,7 +98,7 @@ def test_select_rejects_wrong_schema(tmp_path):
     poly = tmp_path / "field.json"
     poly.write_text(json.dumps({"polygon": POLY}))
     cfg = BallSelectStepConfig(select_model_path="x.npz")
-    with pytest.raises(RuntimeError, match="candidates/1"):
+    with pytest.raises(RuntimeError, match="candidates/2"):
         _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
 
 
@@ -115,3 +119,36 @@ def test_step_registered():
 
     assert "ball_select" in _STEP_REGISTRY
     assert "track" not in _STEP_REGISTRY
+
+
+def test_select_reads_what_detect_writes(tmp_path, monkeypatch):
+    """Contract: the artifact ball_detect's own writer produces is accepted by
+    ball_select (the two schemas drifted apart once; this pins them together)."""
+    from video_grouper.pipeline.steps import ball_detect
+
+    n, stride = 25, 4
+    cands = {
+        i * stride: [(400.0 + 15.0 * i, 700.0, 0.5, 6.0), (1200.0, 650.0, 0.9, 9.0)]
+        for i in range(n)
+    }
+    info = {"src_w": 1920, "src_h": 1080, "fps": 20.0, "n_frames": n * stride}
+    monkeypatch.setattr(
+        ball_detect, "detect_video_candidates", lambda *a, **k: (cands, info)
+    )
+    det = tmp_path / "detections.json"
+    ball_detect._run_detection_with_session(
+        "game.mp4",
+        str(det),
+        object(),
+        np.asarray(POLY, float),
+        ball_detect.BallDetectStepConfig(
+            model_path="m.onnx", detect_frame_interval=stride
+        ),
+    )
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": POLY}))
+    net = tmp_path / "sel.npz"
+    _write_selector_npz(net, len(FEATURE_NAMES))
+    out = tmp_path / "trajectory.json"
+    cfg = BallSelectStepConfig(select_model_path=str(net))
+    assert _run_selection(str(det), str(poly), str(out), cfg) > 0
