@@ -319,22 +319,54 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
     assert not list(tmp_path.glob("*.npz"))  # nothing written to disk
 
 
+class _RefusingEntitlements:
+    """Signed in, but the licence request fails the way TTT answers it."""
+
+    available = True
+
+    def __init__(self, exc):
+        self._exc = exc
+
+    def licensee(self):
+        return "u1"
+
+    def license_model(self, *a, **k):
+        raise self._exc
+
+
 @pytest.mark.asyncio
-async def test_detect_signed_in_without_a_model_is_a_plain_error(tmp_path, monkeypatch):
-    """An account with no model available: the step stops with a plain message
-    pointing at model_path (what an install without a model does today)."""
-    from video_grouper.integrations.entitlements.fake import FakeEntitlements
+@pytest.mark.parametrize("status", [403, 404])
+async def test_detect_account_without_premium_says_so(tmp_path, monkeypatch, status):
+    """A signed-in account whose plan has no model (403: no entitlement, 404: no
+    version for its tier): the step stops with a plain 'needs Premium or your
+    own model' message, as an install without a model stops today."""
+    from video_grouper.api_integrations.ttt_api import TTTApiError
 
     _fake_detect(monkeypatch)
     ctx = StepContext(
         group_dir=tmp_path,
         team_name=None,
         storage_path=tmp_path,
-        entitlements=FakeEntitlements(licensee="u1"),  # no licences granted
+        entitlements=_RefusingEntitlements(TTTApiError("no", status_code=status)),
     )
-    with pytest.raises(RuntimeError, match="no ball-detection model available"):
+    with pytest.raises(RuntimeError, match="needs the Premium.*model_path"):
         await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
     assert not (tmp_path / "detections.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_detect_unreachable_ttt_is_not_called_a_plan_problem(
+    tmp_path, monkeypatch
+):
+    _fake_detect(monkeypatch)
+    ctx = StepContext(
+        group_dir=tmp_path,
+        team_name=None,
+        storage_path=tmp_path,
+        entitlements=_RefusingEntitlements(ConnectionError("offline")),
+    )
+    with pytest.raises(RuntimeError, match="could not get the ball-detection model"):
+        await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
 
 
 @pytest.mark.asyncio

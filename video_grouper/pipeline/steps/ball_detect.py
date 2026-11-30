@@ -93,6 +93,19 @@ class BallDetectStepConfig(BaseModel):
     detect_target_width: int | None = None
 
 
+def _http_status(exc: BaseException) -> int | None:
+    """The HTTP status behind a (possibly wrapped) licence-request failure."""
+    seen: BaseException | None = exc
+    for _ in range(8):  # the cause chain is short; bound it anyway
+        if seen is None:
+            return None
+        code = getattr(seen, "status_code", None)
+        if isinstance(code, int):
+            return code
+        seen = seen.__cause__ or seen.__context__
+    return None
+
+
 def _load_polygon(path: str | None) -> np.ndarray | None:
     if not path:
         return None
@@ -226,10 +239,16 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         except Exception as e:
             if not by_default:
                 raise
+            if _http_status(e) in (403, 404):
+                raise RuntimeError(
+                    "detect: ball tracking needs the Premium ball-detection model, "
+                    "which this Team Tech Tools account's plan doesn't include, or "
+                    "your own model: set model_path to a .onnx."
+                ) from e
             raise RuntimeError(
-                "detect: this Team Tech Tools account has no ball-detection "
-                f"model available ({e}). Set model_path to a community / "
-                "bring-your-own .onnx to run ball tracking without one."
+                "detect: could not get the ball-detection model from Team Tech "
+                f"Tools ({e}). It will be tried again on the next run; or set "
+                "model_path to your own .onnx."
             ) from e
 
         selector = embedded_selector(loaded.session)
