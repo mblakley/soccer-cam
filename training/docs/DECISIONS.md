@@ -79,6 +79,20 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-11-30: The camera path is planned offline (look-ahead smoothing), not causally
+
+The whole ball path exists before the camera is planned, so the planner may use the future.
+Chosen over a causal re-tune (EXP-OP-21 found no centering headroom in the base gains) and
+over a speed/acceleration cap (decisively worse near-ball centering, EXP-CAM-01): follow at
+twice the calibrated gain, then a zero-phase Gaussian (1 s) over pan, tilt and zoom. Win
+measured as smoothness at equal containment (pan acceleration p95 -75%, reversals -44%, no
+band worse on 7 labeled games), because EXP-OP-24 showed far losses are tracking, not
+framing, so no planner change can win capture. Known cost: off-centre framing on short
+excursions; revisit the window length with capture@600 guarded. Reverting is a config
+change (`plan_follow_gain_scale=1`, `plan_smooth_s=0`).
+
+---
+
 ## 2026-11-27: A person can skip a download that keeps failing (`skipped` file status) (Mark)
 
 **Context.** Since the 2026-08-06 watermark decision (shipped as PR #141), a recording the camera

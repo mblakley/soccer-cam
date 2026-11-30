@@ -2,6 +2,28 @@
 
 *Last updated: 2026-11-30 — dashboard: restart a recording from any step, retry a failed one, and Reprocess now works on failed and cancelled runs*
 
+## 2026-11-30 — CAMERA FOLLOW: offline smoothing ships; selector sizes found to hurt; player-group and spread-zoom arms waiting on a GPU pass
+
+- **Offline camera path (EXP-CAM-01), now the plan_camera default.** Twice the follow gain,
+  then a 1 s zero-phase Gaussian over pan/tilt/zoom. On 8 games: pan acceleration p95 -75%,
+  direction reversals -44%; containment of the labeled ball unchanged or better in every
+  depth band (7 games). The visual check showed no new lost ball; it removes whip pans, and
+  costs some off-centring on short excursions (capture@600 near -0.02, not decisive).
+- **Selector sizes (EXP-CAM-02).** Feeding candidates/2 blob sizes to selector_v7 lowers
+  containment in every band (near -0.046, p=0.013). The ball_select branch now drops them by
+  default. All July A0/dcB numbers were measured without sizes, and the shipped chain
+  reproduces them exactly that way (spc far 0.768).
+- **New instruments:** `training/cli/camera_follow_eval.py` (shipped-selection replay on cached
+  dumps, planner arms, motion metrics, per-band containment, event-pooled comparisons),
+  `training/world_model/camera_motion.py`, `training/cli/dump_player_positions.py`.
+- **Built, off by default, not yet measured:** player-group blend (`blend_with_group`),
+  spread-based zoom with keep-the-ball widening, the depression-conditioned far-hold port in
+  ball_select (dcB; adopted on the research branch, never on main).
+- **Waiting on:** a GPU person-detector pass (queued on the desktop after the benchmark
+  session's step 2) for ideas 2 and 3; dcB re-measure on the fixed (no-size) chain.
+- **Data:** the 4 F-OP game dumps + upper90 dump and labels copied read-only to
+  `G:\pipeline_work\test\camfollow\fop` (hash-checked).
+
 ## 2026-11-30 — DASHBOARD: restart from a step, retry a failed recording
 
 - **Restart from a step on the dashboard.** Each recording in the games table has a restart form: pick the point to run again from (download, combine, trim, a processing step, upload) and, for a processing step, an optional provider preset ("Keep current settings" by default). `POST /recordings/{name}/restart`; same name check and "already running" refusal as Reprocess; an unknown step or preset is a 400.
