@@ -27,7 +27,9 @@ poller looks for it (at most once every :data:`SEARCH_INTERVAL_SECONDS`):
 Nothing is guessed: without a known serial number there is no search. The
 serial comes from ``[CAMERA.<name>] serial`` (written by setup) or, for a camera
 set up before setup recorded it, from :data:`IDENTITY_FILE`, which the poller
-fills the first time it reaches the camera (:func:`learn_identity`).
+fills the first time it reaches the camera (:func:`check_identity`). The poller
+also checks, after every outage, that what answers at the address is this camera,
+and syncs nothing from another one.
 """
 
 from __future__ import annotations
@@ -112,7 +114,13 @@ def neighbour_macs() -> dict[str, str]:
         pass
     try:
         out = subprocess.run(
-            ["arp", "-a"], capture_output=True, text=True, timeout=10, check=False
+            ["arp", "-a"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            # no console window flashing up from the service or the tray
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout
     except (OSError, subprocess.SubprocessError) as e:
         logger.debug("CAMERA: no neighbour table: %s", e)
@@ -120,34 +128,31 @@ def neighbour_macs() -> dict[str, str]:
     return parse_neighbours(out)
 
 
-async def learn_identity(camera: Any, storage_path: str) -> str:
-    """Record the camera's serial number (and MAC when it reports one) the first
-    time it is reached, so it can be found again later. Returns the serial,
-    ``""`` when the camera did not give one."""
+async def check_identity(camera: Any, storage_path: str) -> str:
+    """Whether the device answering at the camera's address is this camera.
+
+    ``"ok"``: its serial is the one known for this camera, or (when none is
+    known yet) it was just recorded. ``"wrong"``: its serial (or, with no serial
+    known, its MAC) is another camera's: nothing may be synced from it.
+    ``"unknown"``: it gave no serial, so nothing is decided.
+    """
     cam_config = getattr(camera, "config", None)
-    serial = known_serial(cam_config, storage_path)
-    if serial:
-        return serial
     try:
         info = await camera.get_device_info()
     except Exception as e:
         logger.debug("CAMERA: no device info from %s yet: %s", camera.name, e)
-        return ""
+        return "unknown"
     serial = str((info or {}).get("serial_number") or "")
     if not serial:
-        return ""
+        return "unknown"
+    expected = known_serial(cam_config, storage_path)
+    if expected:
+        return "ok" if serial == expected else "wrong"
+
     mac = normalise_mac(str((info or {}).get("mac_address") or ""))
     expected_mac = normalise_mac(str(getattr(cam_config, "mac", "") or ""))
     if expected_mac and mac and mac != expected_mac:
-        # Whatever answers at the stored address is not the camera set up
-        # under this name; do not record its identity as this camera's.
-        logger.warning(
-            "CAMERA: the device at %s's address has MAC %s, not %s; not recording it",
-            camera.name,
-            mac,
-            expected_mac,
-        )
-        return ""
+        return "wrong"
 
     def add(data: dict) -> None:
         data[camera.name] = {"serial": serial, "mac": mac}
@@ -163,7 +168,7 @@ async def learn_identity(camera: Any, storage_path: str) -> str:
         logger.info(
             "CAMERA: recorded the identity of %s (serial %s)", camera.name, serial
         )
-    return serial
+    return "ok"
 
 
 Identify = Callable[[str, str, str], Awaitable[Any]]
