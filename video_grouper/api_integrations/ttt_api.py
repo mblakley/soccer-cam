@@ -759,21 +759,36 @@ class TTTApiClient:
     def auto_match_video(
         self,
         team_id: str,
-        video_url: str,
+        video_url: str | None,
         recorded_at: str,
         game_id: str | None = None,
+        full_field_video_url: str | None = None,
+        recording_group_dir: str | None = None,
     ) -> dict[str, Any]:
-        """Attach a video to its TTT game.
+        """Attach a recording's uploaded videos to its TTT game.
 
-        ``game_id`` is the TTT game this recording was matched to from the TTT schedule, when
-        known; TTT attaches to it directly. Without it, TTT matches on ``recorded_at``.
+        ``video_url`` is the processed (ball-following) video and
+        ``full_field_video_url`` the trimmed full-field video; either may be
+        None, not both. ``game_id`` is the TTT game this recording was matched
+        to from the TTT schedule, when known; TTT attaches to it directly.
+        Without it, TTT matches on ``recorded_at``. ``recording_group_dir`` is
+        the recording's folder name (the ``file_group`` its files were
+        registered under), so TTT links the videos to that recording.
 
         POST {api_base_url}/api/internal/device-link/auto-match-video
         """
         url = f"{self.api_base_url}/api/internal/device-link/auto-match-video"
-        body = {"team_id": team_id, "video_url": video_url, "recorded_at": recorded_at}
+        # Only what is known is sent (no nulls). Keys are written out literally
+        # so tests/contracts/test_ttt_api_contract.py can check each one.
+        body: dict[str, Any] = {"team_id": team_id, "recorded_at": recorded_at}
+        if video_url:
+            body["video_url"] = video_url
+        if full_field_video_url:
+            body["full_field_video_url"] = full_field_video_url
         if game_id:
             body["game_id"] = game_id
+        if recording_group_dir:
+            body["recording_group_dir"] = recording_group_dir
         logger.debug("Auto-matching video for team %s at %s", team_id, recorded_at)
         return self._request("POST", url, json=body)
 

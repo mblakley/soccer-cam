@@ -29,6 +29,9 @@ class YoutubeUploadTask(BaseUploadTask):
     # Set by execute() after a successful processed-video upload so the
     # UploadProcessor can forward it to TTT as an artifact (best-effort).
     youtube_video_id: str | None = field(default=None, compare=False, hash=False)
+    # The full-field (raw) video's id, set the same way, so the processor can
+    # report both videos of the recording.
+    raw_youtube_video_id: str | None = field(default=None, compare=False, hash=False)
 
     def get_platform(self) -> str:
         """Return the platform identifier."""
@@ -222,6 +225,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     self.group_dir,
                     already["raw"],
                 )
+                self.raw_youtube_video_id = already["raw"]
             elif raw_video_path and os.path.exists(raw_video_path):
                 logger.info(f"Uploading raw video: {raw_video_path}")
                 title = match_info.get_youtube_title("raw")
@@ -248,6 +252,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     logger.error(f"Failed to upload raw video: {raw_video_path}")
                     success = False
                 else:
+                    self.raw_youtube_video_id = video_id
                     _state.record_uploaded_video("raw", video_id)
 
             if success:

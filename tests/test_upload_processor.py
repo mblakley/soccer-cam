@@ -340,7 +340,9 @@ class TestUploadReportsThroughTheRecordingSink:
     """The processor reports through IRecordingSink only (fake here); the TTT
     implementation is tested in tests/integrations/recordings/."""
 
-    async def _run(self, temp_storage, mock_config, succeeded, video_id=None):
+    async def _run(
+        self, temp_storage, mock_config, succeeded, video_id=None, raw_video_id=None
+    ):
         from video_grouper.integrations.recordings.fake import FakeRecordingSink
 
         processor = UploadProcessor(temp_storage, mock_config)
@@ -348,6 +350,8 @@ class TestUploadReportsThroughTheRecordingSink:
         task = create_mock_youtube_upload_task("/test/group")
         if video_id:
             task.youtube_video_id = video_id
+        if raw_video_id:
+            task.raw_youtube_video_id = raw_video_id
         with (
             patch(
                 "video_grouper.utils.youtube_upload.ensure_valid_token",
@@ -378,6 +382,27 @@ class TestUploadReportsThroughTheRecordingSink:
         }
         ((group, url, _),) = sink.published_videos
         assert (group, url) == ("/test/group", "https://youtu.be/abc")
+        assert sink.full_field_videos == [None]
+
+    @pytest.mark.asyncio
+    async def test_success_reports_both_videos_of_the_recording(
+        self, temp_storage, mock_config
+    ):
+        sink = await self._run(
+            temp_storage, mock_config, True, video_id="abc", raw_video_id="raw1"
+        )
+        ((group, url, _),) = sink.published_videos
+        assert (group, url) == ("/test/group", "https://youtu.be/abc")
+        assert sink.full_field_videos == ["https://youtu.be/raw1"]
+
+    @pytest.mark.asyncio
+    async def test_a_recording_without_a_processed_video_reports_the_full_field_one(
+        self, temp_storage, mock_config
+    ):
+        sink = await self._run(temp_storage, mock_config, True, raw_video_id="raw1")
+        ((group, url, _),) = sink.published_videos
+        assert (group, url) == ("/test/group", None)
+        assert sink.full_field_videos == ["https://youtu.be/raw1"]
 
     @pytest.mark.asyncio
     async def test_failure_reports_failed_and_publishes_nothing(

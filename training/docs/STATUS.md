@@ -2,6 +2,23 @@
 
 *Last updated: 2026-11-30 — dashboard: restart a recording from any step, retry a failed one, and Reprocess now works on failed and cancelled runs*
 
+## 2026-11-30 — UPLOAD REPORT: both uploaded videos are reported
+
+- **Two uploads per game.** `YoutubeUploadTask` uploads two videos of each game:
+  - the processed (ball-following) `<slug>.mp4`;
+  - the trimmed full-field `<slug>-raw.mp4`.
+- **Before:** only the processed one was reported through the recordings sink (`published`). A
+  recording that was never processed reported nothing.
+- **Now:** the task keeps both ids (`youtube_video_id`, `raw_youtube_video_id`), including ids
+  already on YouTube from an earlier attempt. `UploadProcessor` reports both in one
+  `published(group_dir, video_url, recorded_at, full_field_video_url=...)` call. The full-field
+  video is reported on its own when there is no processed one.
+- **TTT sink:** sends `full_field_video_url` with `auto-match-video`, plus `recording_group_dir`
+  (the folder name its files were registered under), so both videos are linked to that
+  recording.
+- **Compatibility:** a receiver that doesn't know `full_field_video_url` ignores it and attaches
+  only the processed video, as before.
+
 ## 2026-11-30 — DASHBOARD: restart from a step, retry a failed recording
 
 - **Restart from a step on the dashboard.** Each recording in the games table has a restart form: pick the point to run again from (download, combine, trim, a processing step, upload) and, for a processing step, an optional provider preset ("Keep current settings" by default). `POST /recordings/{name}/restart`; same name check and "already running" refusal as Reprocess; an unknown step or preset is a 400.

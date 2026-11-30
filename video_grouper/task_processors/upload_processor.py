@@ -145,9 +145,16 @@ class UploadProcessor(QueueProcessor):
                         ),
                     ),
                 )
+                # Both videos of the recording: the processed one (above) and
+                # the trimmed full-field one. A recording that wasn't processed
+                # has only the full-field video, which is still reported.
+                raw_video_id = getattr(item, "raw_youtube_video_id", None)
+                raw_url = f"https://youtu.be/{raw_video_id}" if raw_video_id else None
                 recorded_at = _first_recording_start(group_dir)
-                if yt_url and recorded_at is not None:
-                    await self.recordings.published(group_dir, yt_url, recorded_at)
+                if (yt_url or raw_url) and recorded_at is not None:
+                    await self.recordings.published(
+                        group_dir, yt_url, recorded_at, full_field_video_url=raw_url
+                    )
 
                 # Hand the finished group straight to the archive queue.
                 # Pushed inline here rather than left for a periodic sweep to
