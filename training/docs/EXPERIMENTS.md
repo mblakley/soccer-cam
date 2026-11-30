@@ -4,6 +4,38 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-03/04/05 PRE-REGISTRATION: far-hold on the fixed chain; player-group safety net; zoom from player spread (2026-11-30, before any numbers)
+
+All on the fixed selection chain (sizes dropped, the ball_select default since b05ece3),
+7 labeled games, containment of the labeled ball per depth band, events pooled. Same
+statistics as EXP-CAM-01 (event sign test, event-bootstrap 95% CI). "Decisive" = sign test
+p < 0.05 or a CI that excludes 0.
+
+**EXP-CAM-03, dcB far-hold re-measure.** dcB (`select_pnone_far_scale=2.0`, full hold at
+depression <= 7 deg, none at >= 16 deg) was adopted on the research branch on EXP-OP-33's
+6-game evidence (far +0.023 vs A0, p=0.049; mid +0.005) but never reached main. Arm: dcB
+trajectories vs plain, both planned with the shipped planner (fzp10). **Ships as the ball_select
+default if:** far delta > 0 and decisive, and no band has a decisive loss. Otherwise it stays
+off and the null is recorded.
+
+**EXP-CAM-04, player-group safety net** (`blend_with_group`; players = person detector on
+keyframes, 3 tiles). Arms vs `fzp10`: `grp` (defaults: rise 0.5 s, decay half-life 1.5 s,
+"tracked" = a selector pick within 0.25 s, a still object > 15% of the frame width from the
+group for 3 s counts as doubtful), `grp_p30` (also doubtful when the pick's selector
+probability < 0.30), `grp_nopark` (no parked-object rule). **Wins if:** any band improves
+decisively and no band has a decisive loss or a point estimate below -0.01. Also reported,
+not a criterion: recovery on base-lost events (event containment 0 under fzp10), and the
+EXP-OP-31 corner-flag window (spc g60496-60576) viewed side by side.
+
+**EXP-CAM-05, zoom from player spread.** Arms vs `fzp10`: `spread` (view width = 1.4x the
+group's 10-90% x extent, widened so the ball stays inside 90% of the half-width), `keep90`
+(the widening alone), `wide10` (uniformly 10% wider: the width control, since containment
+rewards widening, EXP-OP-21). **Wins only if** its containment gain is decisive AND exceeds
+the width control's at a mean view width no larger than the control's, and capture@600 has
+no decisive loss. A gain explained by width alone is a null.
+
+---
+
 ## EXP-CAM-02: feeding observed blob sizes to selector_v7 makes ball selection worse in every band (2026-11-30)
 
 **Found while reproducing the banked numbers for EXP-CAM-01.** `ball_select` now reads

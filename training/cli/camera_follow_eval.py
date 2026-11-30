@@ -81,15 +81,17 @@ ARMS: dict[str, tuple[dict, dict]] = {
 # extras: "group" = GroupBlendConfig kwargs (player-group safety net);
 # "spread" = margin multiplier on the group's 10-90% x extent for the zoom.
 # They need --players (and the trajectory's .picked.json sidecar).
+# All on top of the shipped offline planner (fzp10, EXP-CAM-01); compare to "fzp10".
 _NOPARK = {"park_s": 1e6}
+_SM = {"smooth_s": 1.0}
 GROUP_ARMS: dict[str, tuple[dict, dict, dict]] = {
-    "grp": ({}, {}, {"group": {}}),
-    "grp_p30": ({}, {}, {"group": {"min_prob": 0.30}}),
-    "grp_nopark": ({}, {}, {"group": _NOPARK}),
-    "keep90": ({"keep_ball_frac": 0.9}, {}, {}),
-    "wide10": ({"zoom_scale": 0.99}, {}, {}),
-    "spread": ({"keep_ball_frac": 0.9}, {}, {"spread": 1.4}),
-    "grp_spread": ({"keep_ball_frac": 0.9}, {}, {"group": {}, "spread": 1.4}),
+    "grp": (_FAST, _SM, {"group": {}}),
+    "grp_p30": (_FAST, _SM, {"group": {"min_prob": 0.30}}),
+    "grp_nopark": (_FAST, _SM, {"group": _NOPARK}),
+    "keep90": ({**_FAST, "keep_ball_frac": 0.9}, _SM, {}),
+    "wide10": ({**_FAST, "zoom_scale": 0.99}, _SM, {}),
+    "spread": ({**_FAST, "keep_ball_frac": 0.9}, _SM, {"spread": 1.4}),
+    "grp_spread": ({**_FAST, "keep_ball_frac": 0.9}, _SM, {"group": {}, "spread": 1.4}),
 }
 
 
