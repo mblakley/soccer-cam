@@ -20,6 +20,10 @@ This module provides:
   preseed list names step records whose ``produced`` artifacts must be
   replayed into the working artifact map BEFORE the runner loop, so
   the replacement steps see the previous run's outputs as inputs.
+* :func:`apply_restart` — reset a recording so processing re-runs from a
+  chosen step (download / combine / trim / a pipeline step / upload),
+  optionally under another provider preset. Used by both the local
+  dashboard and the work-source request processor.
 
 The override file persists across runs by design — so a coach's
 "reprocess at extreme" stays active for that recording until they
@@ -221,3 +225,267 @@ def apply_overrides(
         else:
             new_specs.append(spec)
     return new_specs, preseed
+
+
+# ---------------------------------------------------------------------------
+# Restart from a step
+# ---------------------------------------------------------------------------
+#
+# Shared by every path that can ask for a recording to be processed again from
+# a chosen step: the local dashboard and the work-source request processor.
+# Plain functions over a group dir, so neither caller owns the rules.
+
+#: Group statuses that mean "nothing is running or queued for this group".
+#: A reprocess or restart rolls these back to ``pipeline_queued_reprocess`` so
+#: PipelineDiscoveryProcessor queues the group again. ``pipeline_failed`` and
+#: ``pipeline_cancelled`` are here on purpose: a run that failed or was
+#: cancelled has to be re-queueable, or retrying it does nothing.
+REQUEUE_TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {
+        "pipeline_complete",
+        "pipeline_failed",
+        "pipeline_cancelled",
+        "complete",
+        "ball_tracking_complete",
+        # Older releases wrote a bare "failed" group status; a recording an
+        # upgraded install still holds in it must stay re-queueable.
+        "failed",
+    }
+)
+
+#: Status the discovery loop re-queues a finished group from.
+QUEUED_REPROCESS_STATUS = "pipeline_queued_reprocess"
+
+#: Restart points outside the processing pipeline. Any other ``from_step`` is
+#: a pipeline step id.
+DOWNLOAD_STEP = "download"
+COMBINE_STEP = "combine"
+TRIM_STEP = "trim"
+UPLOAD_STEP = "upload"
+LIFECYCLE_RESTART_STEPS: tuple[str, ...] = (
+    DOWNLOAD_STEP,
+    COMBINE_STEP,
+    TRIM_STEP,
+    UPLOAD_STEP,
+)
+
+
+def validate_preset(config_preset: str) -> None:
+    """Raise ``ValueError`` unless *config_preset* names a built-in preset."""
+    from video_grouper.pipeline import presets
+
+    try:
+        presets.get_preset(config_preset)
+    except KeyError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def write_group_status(group_dir: Path, status: str) -> None:
+    """Write *status* to ``state.json``, clearing any ``error_message``.
+
+    Unlike :func:`nudge_to_reprocess` this always writes, whatever the current
+    status, so a restart can move the group back to an earlier lifecycle stage
+    (``combined`` for a re-trim, ``downloaded`` for a re-combine).
+    """
+    state_path = Path(group_dir) / "state.json"
+    try:
+        state = (
+            json.loads(state_path.read_text(encoding="utf-8"))
+            if state_path.exists()
+            else {}
+        )
+    except (OSError, json.JSONDecodeError):
+        state = {}
+    state["status"] = status
+    state.pop("error_message", None)
+    try:
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+    except OSError as exc:
+        logger.warning(
+            "restart: could not write state.json at %s (%s)", state_path, exc
+        )
+
+
+def nudge_to_reprocess(group_dir: Path) -> bool:
+    """Roll a finished group back to ``pipeline_queued_reprocess``.
+
+    Only statuses in :data:`REQUEUE_TERMINAL_STATUSES` are rolled back; a group
+    still moving through the lifecycle is left alone. Returns True when the
+    status was changed.
+    """
+    state_path = Path(group_dir) / "state.json"
+    if not state_path.exists():
+        return False
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if state.get("status") in REQUEUE_TERMINAL_STATUSES:
+            state["status"] = QUEUED_REPROCESS_STATUS
+            state.pop("error_message", None)
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            return True
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning(
+            "reprocess: could not nudge state.json at %s (%s)", state_path, exc
+        )
+    return False
+
+
+def invalidate_pipeline_from(
+    group_dir: Path,
+    step_id: str,
+    config_preset: str | None,
+    *,
+    requested_by: str,
+) -> None:
+    """Reset the pipeline manifest from *step_id* on and queue a re-run.
+
+    Validates *config_preset* first (``ValueError`` if unknown) so a bad preset
+    changes nothing. Then marks *step_id* and every later step ``pending``,
+    writes ``reprocess_request.json`` (carrying the preset, which the runner
+    applies via :func:`apply_overrides`), and nudges the group's status.
+    """
+    group_dir = Path(group_dir)
+    if config_preset:
+        validate_preset(config_preset)
+
+    from video_grouper.pipeline.manifest import MANIFEST_FILENAME, PipelineManifest
+
+    if (group_dir / MANIFEST_FILENAME).exists():
+        # The paths only matter when the file is missing or unreadable; an
+        # existing v1 manifest is returned as it is.
+        manifest = PipelineManifest.load_or_init(
+            group_dir,
+            input_path=str(group_dir / "combined.mp4"),
+            output_path=str(group_dir / "processed.mp4"),
+        )
+        manifest.invalidate_from(step_id)
+        logger.debug(
+            "restart: invalidated manifest from step %r in %s",
+            step_id,
+            group_dir.name,
+        )
+    else:
+        logger.debug(
+            "restart: no manifest in %s; runner will start fresh from %r",
+            group_dir.name,
+            step_id,
+        )
+
+    if config_preset:
+        logger.info(
+            "restart: config_preset=%r -> pipeline will re-run under that preset",
+            config_preset,
+        )
+
+    local_request: dict = {"requested_at": None, "requested_by": requested_by}
+    if config_preset:
+        local_request["config_preset"] = config_preset
+    (group_dir / REPROCESS_REQUEST_FILENAME).write_text(
+        json.dumps(local_request), encoding="utf-8"
+    )
+    nudge_to_reprocess(group_dir)
+
+
+def apply_restart(
+    group_dir: Path,
+    from_step: str,
+    config_preset: str | None,
+    *,
+    storage_path: str | Path,
+    requested_by: str,
+) -> None:
+    """Reset *group_dir* so processing re-runs from *from_step*.
+
+    ``from_step`` is ``download``, ``combine``, ``trim``, ``upload``, or a
+    pipeline step id. ``config_preset`` applies to a pipeline step only.
+    Raises ``ValueError`` when the restart cannot be applied (unknown preset,
+    or a re-trim before the game's team and start time are recorded).
+    """
+    group_dir = Path(group_dir)
+    if from_step == TRIM_STEP:
+        # TrimTask needs populated match info; "combined" re-queues it.
+        from video_grouper.models import MatchInfo
+
+        mi, _ = MatchInfo.get_or_create(str(group_dir), storage_path=str(storage_path))
+        if mi is None or not mi.is_populated():
+            raise ValueError(
+                "The game's team details and start time are not recorded yet "
+                "(match info); set them before trimming again."
+            )
+        write_group_status(group_dir, "combined")
+
+    elif from_step == COMBINE_STEP:
+        # Remove combined.mp4 and go back to "downloaded" so CombineTask runs
+        # again. If the source files were already cleaned up, the combine fails
+        # and the group needs a manual fix.
+        combined = group_dir / "combined.mp4"
+        if combined.exists():
+            try:
+                combined.unlink()
+            except OSError as exc:
+                logger.warning("restart: could not remove combined.mp4 (%s)", exc)
+        write_group_status(group_dir, "downloaded")
+
+    elif from_step == UPLOAD_STEP:
+        # "pipeline_complete" is what PipelineDiscoveryProcessor._recover_upload
+        # picks up to queue the upload again.
+        write_group_status(group_dir, "pipeline_complete")
+
+    elif from_step == DOWNLOAD_STEP:
+        # TODO: implement a clean re-download once the download processor has
+        # an explicit "fetch from the camera again" trigger. Until then this
+        # falls back to "downloaded" so combine and later stages re-run from
+        # the files already on disk. Raw camera files are NOT deleted here.
+        logger.warning(
+            "restart: from_step='download' full re-download is not yet "
+            "implemented. Falling back to 'downloaded' state so combine "
+            "re-runs. Raw .dav files are preserved; to re-download, "
+            "manually clear the group directory and reset to 'pending'."
+        )
+        write_group_status(group_dir, "downloaded")
+
+    else:
+        invalidate_pipeline_from(
+            group_dir, from_step, config_preset, requested_by=requested_by
+        )
+
+
+def pipeline_step_statuses(group_dir: Path) -> list[dict]:
+    """The per-step records from ``pipeline_state.json``, in run order.
+
+    Each entry is ``{"step_id", "status", "error"}``. Returns ``[]`` when the
+    pipeline has not run for this group or the file cannot be read.
+    """
+    path = pipeline_state_path(group_dir)
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    out: list[dict] = []
+    for rec in data.get("steps") or []:
+        if not isinstance(rec, dict) or not rec.get("step_id"):
+            continue
+        out.append(
+            {
+                "step_id": str(rec["step_id"]),
+                "status": str(rec.get("status") or "pending"),
+                "error": rec.get("error"),
+            }
+        )
+    return out
+
+
+def preset_step_ids() -> list[str]:
+    """Every step id a built-in preset defines, in first-seen order."""
+    from video_grouper.pipeline.presets import PRESETS
+
+    seen: list[str] = []
+    for rows in PRESETS.values():
+        for step_id, _type, _cfg in rows:
+            if step_id not in seen:
+                seen.append(step_id)
+    return seen
