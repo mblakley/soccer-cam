@@ -53,6 +53,9 @@ def main() -> None:
 
     wrapped = _WithSigmoid(model).eval()
     dummy = torch.zeros(1, in_ch, 256, 512)
+    # dynamo=False: the TorchScript exporter, which takes dynamic_axes. Since
+    # torch 2.9 the default is the dynamo exporter, which needs onnxscript (not a
+    # dependency) and expresses dynamic dims differently.
     torch.onnx.export(
         wrapped,
         (dummy,),
@@ -61,6 +64,7 @@ def main() -> None:
         output_names=["heatmap"],
         dynamic_axes={"frames": {2: "h", 3: "w"}, "heatmap": {2: "h", 3: "w"}},
         opset_version=args.opset,
+        dynamo=False,
     )
 
     # Parity: torch vs onnxruntime on a random band-shaped tile (H, W % 8 == 0).
