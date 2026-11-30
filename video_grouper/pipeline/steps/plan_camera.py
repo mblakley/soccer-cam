@@ -22,7 +22,9 @@ from pydantic import BaseModel
 
 from video_grouper.inference.camera_planner import (
     PlannerConfig,
+    RefineConfig,
     plan_camera,
+    refine_camera_path,
     save_camera_path,
 )
 from video_grouper.pipeline import register_step
@@ -39,6 +41,15 @@ class PlanCameraStepConfig(BaseModel):
     plan_lead_frames: float = 8.0
     plan_deadball_hfov_deg: float = 52.0
     plan_missing_hfov_deg: float = 58.0
+    # Offline path (EXP-CAM-01): the whole ball path is known before planning,
+    # so the planner follows at plan_follow_gain_scale x the calibrated pan/tilt
+    # gains and the path is then smoothed by a zero-phase (past + future)
+    # Gaussian of plan_smooth_s seconds. Measured on 8 games: pan acceleration
+    # p95 -75%, direction reversals -44%, labeled-ball containment unchanged or
+    # better in every depth band. plan_smooth_s = 0 and gain scale 1 restore the
+    # causal planner exactly.
+    plan_follow_gain_scale: float = 2.0
+    plan_smooth_s: float = 1.0
 
 
 def _depth01(trajectory: list, polygon: np.ndarray | None) -> list[float | None] | None:
@@ -78,6 +89,8 @@ def _plan(
         except (FileNotFoundError, json.JSONDecodeError) as e:
             logger.warning("plan_camera: polygon %s unusable (%s)", polygon_path, e)
     traj = [tuple(p) if p is not None else None for p in trajectory]
+    base = PlannerConfig()
+    k = cfg.plan_follow_gain_scale
     plan = plan_camera(
         traj,
         src_w=src_w,
@@ -88,9 +101,16 @@ def _plan(
             lead_frames=cfg.plan_lead_frames,
             deadball_hfov_deg=cfg.plan_deadball_hfov_deg,
             missing_hfov_deg=cfg.plan_missing_hfov_deg,
+            pan_smoothing_min=base.pan_smoothing_min * k,
+            pan_smoothing_max=base.pan_smoothing_max * k,
+            pitch_smoothing=base.pitch_smoothing * k,
             fps=fps,
         ),
     )
+    if cfg.plan_smooth_s > 0:
+        plan = refine_camera_path(
+            plan, src_w=src_w, fps=fps, config=RefineConfig(smooth_s=cfg.plan_smooth_s)
+        )
     save_camera_path(out_path, plan, g_start=0, src_w=src_w, src_h=src_h, fps=fps)
     return len(plan)
 

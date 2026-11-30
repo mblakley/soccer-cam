@@ -4,6 +4,80 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-02: feeding observed blob sizes to selector_v7 makes ball selection worse in every band (2026-11-30)
+
+**Found while reproducing the banked numbers for EXP-CAM-01.** `ball_select` now reads
+`candidates/2` rows `(x, y, score, size_px)` and passes `size_px` to the selector's
+`size_ratio` feature. The July research replays (`plan_camera_path.replay_champion_chain`)
+built candidates with `size_px=None`, so every banked A0/dcB number was measured with
+`size_ratio = 0`.
+
+**Identity gate:** the shipped `_run_selection` on the cached hn4 spc dump, with sizes dropped,
+gives far containment 0.768 over 91 events, exactly EXP-OP-31's A0. With sizes it gives 0.805
+by event mean but 0.702 by frame (vs 0.753), and near collapses (0.531 -> 0.329).
+
+**Pooled, 7 labeled games** (spc, fair, chili, pitmust 05.07, fair 05.30, lakefront 06.07
+home, upper90 held-out; same shipped planner; containment of the labeled ball, event mean):
+
+| band | sizes dropped | sizes fed | delta | events w/l | p (sign) | 95% CI |
+|---|---|---|---|---|---|---|
+| far (460) | 0.842 | 0.819 | -0.024 | 29/47 | 0.051 | [-0.051, +0.002] |
+| mid (362) | 0.919 | 0.891 | -0.029 | 11/23 | 0.058 | [-0.054, -0.004] |
+| near (209) | 0.781 | 0.735 | -0.046 | 7/21 | 0.013 | [-0.090, -0.005] |
+
+Worst games: spc near 0.531 -> 0.329, lakefront far 0.967 -> 0.895, chili mid 0.876 -> 0.807.
+**Action:** the ball_select branch now drops sizes by default (`select_use_blob_size=False`,
+fix/select-accepts-candidates-v2 b05ece3) until a selector is re-validated with them.
+Reproduce: `camera_follow_eval trajectory` with and without `--drop-size`.
+
+---
+
+## EXP-CAM-01 RESULTS: offline smoothing (fzp10) wins on smoothness at equal containment; shipped as the plan_camera default (2026-11-30)
+
+**Chain:** cached hn4 dumps -> shipped `_run_selection` (selector_v7 .npz) -> arms. Fps per
+game from `segments[0].fps` (the Dahua game pit runs at 25.1 fps, not 20).
+
+**Motion (no ground truth), base -> fzp10, all 8 games:** pan acceleration p95 drops 75%
+(spc 55.5 -> 13.9 deg/s^2, pit 78.3 -> 10.4), direction reversals per minute drop 44%
+(spc 19.7 -> 11.0, pit 29.1 -> 10.5), jerk p95 drops 97%, lag 0.15 s -> between -0.10 and
++0.15 s. Pass on every game. zp05 failed rule 1 on spc reversals (-24.8%, threshold 25%);
+fzp05, dz10, fzp05cap failed rule 1; fdz10zp05 and fdz10zp05cap passed with smaller cuts.
+
+**Containment, pooled over 7 labeled games (events), fzp10 - base:**
+
+| chain | far | mid | near |
+|---|---|---|---|
+| sizes fed (as branched) | +0.005 (27/9, p=0.004) | +0.011 (10/3) | +0.003 (6/5) |
+| sizes dropped (the fixed chain) | +0.006 (17/9) | +0.011 (12/2, p=0.013) | +0.009 (8/5) |
+
+No band worse on either chain. **capture@600** (a centering proxy, not a pass criterion): near
+-0.021 (6/11, CI [-0.050, +0.007]) on the fixed chain, far and mid flat; the two speed-cap arms
+are decisively worse on near (-0.036, CI excludes 0), which rules them out.
+
+**What the camera does differently (pan traces vs the ball track, spc).** The shipped camera
+has no frame-level jitter; its acceleration comes from whip pans when the ball (or a track
+jump) moves far quickly: it trails up to 40 deg and then swings at about 85 deg/s. fzp10
+starts those moves early (the future is known) and spreads them out. Its cost: on short
+excursions it stops up to about 15 deg short of the ball's extreme, so the ball sits off
+centre (still inside the ~42 deg view). That is the capture@600 near dip.
+
+**Visual gate (rule 4):** stacked before/after renders of two 20 s spc windows (g10393, where
+fzp10 loses the most labeled frames vs base; g58582, the largest pan disagreement), looked at
+frame by frame. No moment where the ball leaves the picture under fzp10 and not under the
+shipped camera. In the g58582 track jump the shipped camera whips onto the corner / sky and a
+linesman close-up while fzp10 stays on the players. PASS, with the off-centre cost above.
+
+**Decision:** fzp10 ships as the plan_camera default (`plan_follow_gain_scale=2.0`,
+`plan_smooth_s=1.0`; set 1.0 / 0 for the old planner). The audit's other planner claims,
+checked: `PlannerConfig.fps` was never read (all constants per-frame, so the Dahua game
+plans 25% faster in time); the "better global tuning from EXP-OP-21" (pan 0.07, zoom 0.99)
+failed its human-GT gate in July and was rightly never applied; main already carries
+0.12 / 0.90. **Next:** a smaller window (0.5-0.75 s) with the fast follow may keep most of the
+smoothness with less off-centring; pre-register with capture@600 as a guarded metric.
+Artifacts: `G:\pipeline_work\test\camfollow\clips\spc_{lose,pan}_{base,fzp10}.mp4`.
+
+---
+
 ## EXP-CAM-01 PRE-REGISTRATION: offline camera-path smoothing — smoother motion at equal containment (2026-11-30, written before any arm was scored)
 
 **Question.** `plan_camera` is a causal, error-adaptive average with a velocity lead, but the
