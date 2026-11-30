@@ -1,8 +1,9 @@
 # Stock firmware against custom firmware
 
 *2026-11-29. Reolink Duo 3 PoE, stock `v3.0.0.4867_2505072124`. "Custom" means a
-pak built by `builds/build_soccercam.sh`, one command; the camera this was
-written on runs build 4931, which is exactly that.*
+pak built by `builds/build_soccercam.sh`, one command. The camera this was
+written on ran build 4931, which is exactly that with a development shell; since
+2026-11-30 it runs 4932, the same build without one.*
 
 Every row is something a camera owner would notice. The status column says how
 far each has got:
@@ -38,7 +39,7 @@ game, it says so.
 |---|---|---|
 | Who can download recordings | someone with the camera's login | **anyone on the camera's network, no login**, if they know or guess a file's path. This is how the faster download works |
 | The camera's admin password | in the camera | **also inside the firmware file you built**, in plain text. Never share that file |
-| Remote root shell | none | none by default. A build made for development can include one with no login (`SOCCERCAM_ROOTSHELL=lan`); builds 4921 to 4931 on the author's camera have it |
+| Remote root shell | none | none by default. A build made for development can include one with no login (`SOCCERCAM_ROOTSHELL=lan`); builds 4921 to 4931 on the author's camera had it; 4932, on it since 2026-11-30, does not |
 | Space on the card | 5.5 GB an hour at 12288 kbps | 15.8 GB an hour at 35 Mbps (9.4 at 20480 kbps). A 256 GB card, with the 20 GiB the camera keeps free, holds about 15 hours instead of 25 at 20480 kbps |
 | Missing frames | not measured on stock firmware | a recording now and then lacks a single frame, at any rate: 4 in 15 minutes at the camera's own rate in one sample, 5 in 38 minutes at 35 Mbps, about three times as many at 40 and 45. No rate tested recorded for long with none missing |
 | Watching live while it records at the higher rate | fine | the live view starts to lose frames above about 35 Mbps; the recording does not |
