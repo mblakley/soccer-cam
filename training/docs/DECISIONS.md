@@ -3099,8 +3099,11 @@ able to reach the camera, is now met by finding the camera again by serial when 
 - **The network group no longer runs unless the owner ticks "Keep this address fixed
   (advanced)".** It is off by default, with the reservation and the other-networks costs explained
   beside it.
-- **Unticked, the results show** "The camera keeps the address your router gives it. If the router
-  gives it a new one, soccer-cam finds the camera again by itself."
+- **Unticked, nothing about the address is written, but it is still read** so the results say what
+  the camera has. Where setup would have fixed the address, the results say "The camera keeps the
+  address your router gives it. If the router gives it a new one, soccer-cam finds the camera
+  again by itself." An address that is already fixed, one that needs the owner, or a camera that
+  did not answer is reported as such.
 - **Apply is offered whenever the camera answered,** so a camera that is already set up still gets
   its per-group read-back.
 - **Docs:** `docs/GETTING_STARTED.md` and `docs/HARDWARE_SETUP.md` now say to leave the camera on
