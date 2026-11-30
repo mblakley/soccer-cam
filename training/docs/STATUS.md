@@ -1,6 +1,16 @@
 # Current Status
 
-*Last updated: 2026-11-29 — camera firmware: one command builds the full custom build; build 4931 on the camera (development shell), recording at 35 Mbps when away; 4932 (recovery shell) built and waiting (EXP-ENC-15)*
+*Last updated: 2026-11-30 — dashboard: restart a recording from any step, retry a failed one, and Reprocess now works on failed and cancelled runs*
+
+## 2026-11-30 — DASHBOARD: restart from a step, retry a failed recording
+
+- **Restart from a step on the dashboard.** Each recording in the games table has a restart form: pick the point to run again from (download, combine, trim, a processing step, upload) and, for a processing step, an optional provider preset ("Keep current settings" by default). `POST /recordings/{name}/restart`; same name check and "already running" refusal as Reprocess; an unknown step or preset is a 400.
+- **Retry from failed step.** A recording that stopped on an error (`pipeline_failed`, `combine_failed`, `trim_failed`) gets a button that runs it again from the step that failed (for processing, the first step the pipeline manifest marks failed).
+- **Per-step status.** The status column shows one badge per processing step from the recording's `pipeline_state.json`, with the first failed step's error under it.
+- **Reprocess on a failed or cancelled run now works.** The route only rolled back `pipeline_complete`, `ball_tracking_complete`, `complete` and `failed`, but a failed run is `pipeline_failed` and a cancelled one `pipeline_cancelled`, so pressing Reprocess on them wrote the request and never re-queued the recording. Both are re-queued now (`failed` is kept for recordings from older releases).
+- **One restart implementation.** The restart logic moved from the remote-request processor into `video_grouper/pipeline/reprocess.py` (`apply_restart`, `invalidate_pipeline_from`, `nudge_to_reprocess`, `validate_preset`, `write_group_status`); the processor and the dashboard both call it. A preset is now validated before anything is reset.
+- **Not done:** restarting from download still re-runs combine from the files on disk; it does not fetch from the camera again (TODO in `apply_restart`). The dashboard reloads every 10 s, which can reset the form's choices mid-selection (the Reprocess form has the same behaviour).
+- **Verified:** unit tests (`tests/test_pipeline_restart.py`, `tests/web/test_auth_server.py`); not yet tried on a real recording.
 
 ## 2026-11-29 (evening) — FIRMWARE: the full custom build, one command; 35 Mbps while recording; build 4931 on the camera
 

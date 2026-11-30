@@ -396,6 +396,252 @@ class TestReprocessEndpoint:
         assert 'value="extreme" selected' in body
         assert "current: extreme" in body
 
+    @pytest.mark.parametrize("status", ["pipeline_failed", "pipeline_cancelled"])
+    def test_post_requeues_failed_and_cancelled_runs(self, storage, client, status):
+        """Reprocess on a failed or cancelled run must put it back in the
+        queue; otherwise the button does nothing for exactly the runs that
+        most need it."""
+        _write_game(storage, self.GAME, status, error="step blew up")
+        r = client.post(
+            f"/recordings/{self.GAME}/reprocess",
+            data={"stabilization_strength": "heavy"},
+            headers=_SAME_ORIGIN,
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        state = json.loads(
+            (storage / self.GAME / "state.json").read_text(encoding="utf-8")
+        )
+        assert state["status"] == "pipeline_queued_reprocess"
+        assert "error_message" not in state
+
+
+# ---------------------------------------------------------------------------
+# Restart from a step
+# ---------------------------------------------------------------------------
+
+
+def _write_manifest(storage, name: str, steps: list[dict]) -> None:
+    (storage / name / "pipeline_state.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "input_path": "",
+                "output_path": "",
+                "artifacts": {},
+                "steps": steps,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+class TestRestartEndpoint:
+    GAME = "2026.05.20-14.30.00"
+
+    def _post(self, client, data, name=None):
+        return client.post(
+            f"/recordings/{name or self.GAME}/restart",
+            data=data,
+            headers=_SAME_ORIGIN,
+            follow_redirects=False,
+        )
+
+    def _state(self, storage):
+        return json.loads((storage / self.GAME / "state.json").read_text("utf-8"))
+
+    def test_restart_from_pipeline_step_requeues(self, storage, client):
+        _write_game(storage, self.GAME, "pipeline_failed")
+        _write_manifest(
+            storage,
+            self.GAME,
+            [
+                {"step_id": "field_detect", "type": "x", "status": "complete"},
+                {"step_id": "ball_detect", "type": "x", "status": "failed"},
+            ],
+        )
+        r = self._post(client, {"from_step": "ball_detect"})
+        assert r.status_code == 303
+        assert r.headers["location"].startswith("/?flash=")
+        assert self._state(storage)["status"] == "pipeline_queued_reprocess"
+        manifest = json.loads(
+            (storage / self.GAME / "pipeline_state.json").read_text("utf-8")
+        )
+        assert [s["status"] for s in manifest["steps"]] == ["complete", "pending"]
+        rr = json.loads(
+            (storage / self.GAME / "reprocess_request.json").read_text("utf-8")
+        )
+        assert rr["requested_by"] == "dashboard:restart:ball_detect"
+        assert "config_preset" not in rr
+        # The flash names what happened.
+        page = client.get(r.headers["location"]).text
+        assert f"Restarting {self.GAME} from ball_detect." in page
+
+    def test_restart_with_preset_records_it(self, storage, client):
+        _write_game(storage, self.GAME, "pipeline_complete")
+        r = self._post(client, {"from_step": "render", "config_preset": "autocam"})
+        assert r.status_code == 303
+        rr = json.loads(
+            (storage / self.GAME / "reprocess_request.json").read_text("utf-8")
+        )
+        assert rr["config_preset"] == "autocam"
+
+    def test_restart_from_combine(self, storage, client):
+        _write_game(storage, self.GAME, "combine_failed")
+        (storage / self.GAME / "combined.mp4").write_bytes(b"x")
+        r = self._post(client, {"from_step": "combine"})
+        assert r.status_code == 303
+        assert self._state(storage)["status"] == "downloaded"
+        assert not (storage / self.GAME / "combined.mp4").exists()
+
+    def test_restart_from_upload(self, storage, client):
+        _write_game(storage, self.GAME, "complete")
+        assert self._post(client, {"from_step": "upload"}).status_code == 303
+        assert self._state(storage)["status"] == "pipeline_complete"
+
+    def test_trim_without_match_info_flashes_and_changes_nothing(self, storage, client):
+        _write_game(storage, self.GAME, "trim_failed")
+        r = self._post(client, {"from_step": "trim"})
+        assert r.status_code == 303
+        assert self._state(storage)["status"] == "trim_failed"
+        page = client.get(r.headers["location"]).text
+        assert "was not restarted" in page
+
+    def test_unknown_step_is_400(self, storage, client):
+        _write_game(storage, self.GAME, "pipeline_complete")
+        r = self._post(client, {"from_step": "no_such_step"})
+        assert r.status_code == 400
+        assert "unknown step" in r.json()["detail"]
+        assert self._state(storage)["status"] == "pipeline_complete"
+        assert not (storage / self.GAME / "reprocess_request.json").exists()
+
+    def test_missing_step_is_400(self, storage, client):
+        _write_game(storage, self.GAME, "pipeline_complete")
+        assert self._post(client, {}).status_code == 400
+
+    def test_unknown_preset_is_400(self, storage, client):
+        _write_game(storage, self.GAME, "pipeline_complete")
+        r = self._post(client, {"from_step": "render", "config_preset": "bogus"})
+        assert r.status_code == 400
+        assert "unknown provider preset" in r.json()["detail"]
+        assert not (storage / self.GAME / "reprocess_request.json").exists()
+
+    def test_preset_with_lifecycle_step_is_400(self, storage, client):
+        _write_game(storage, self.GAME, "combine_failed")
+        r = self._post(client, {"from_step": "combine", "config_preset": "autocam"})
+        assert r.status_code == 400
+        assert self._state(storage)["status"] == "combine_failed"
+
+    def test_refused_while_pipeline_running(self, storage, client):
+        _write_game(storage, self.GAME, "running")
+        _write_manifest(
+            storage,
+            self.GAME,
+            [{"step_id": "render", "type": "render", "status": "running"}],
+        )
+        r = self._post(client, {"from_step": "render"})
+        assert r.status_code == 409
+        assert not (storage / self.GAME / "reprocess_request.json").exists()
+
+    def test_bad_name_is_rejected(self, storage, client):
+        r = self._post(client, {"from_step": "render"}, name="..%2F..%2Fetc")
+        assert r.status_code in (400, 404)
+        r = self._post(client, {"from_step": "render"}, name="not-a-game")
+        assert r.status_code == 400
+
+    def test_unknown_recording_is_404(self, client):
+        r = self._post(client, {"from_step": "render"}, name="2099.01.01-00.00.00")
+        assert r.status_code == 404
+
+    def test_pipeline_step_on_unfinished_recording_warns(self, storage, client):
+        """A pipeline step chosen while the recording has not reached
+        processing yet is recorded, and the flash says it runs later."""
+        _write_game(storage, self.GAME, "downloading")
+        r = self._post(client, {"from_step": "render"})
+        assert r.status_code == 303
+        assert self._state(storage)["status"] == "downloading"
+        page = client.get(r.headers["location"]).text
+        assert "once the recording reaches processing" in page
+
+
+class TestDashboardPipelineSteps:
+    GAME = "2026.05.20-14.30.00"
+
+    def test_failed_recording_shows_steps_and_retry(self, storage, client):
+        _write_game(storage, self.GAME, "pipeline_failed")
+        _write_manifest(
+            storage,
+            self.GAME,
+            [
+                {"step_id": "field_detect", "type": "x", "status": "complete"},
+                {
+                    "step_id": "ball_detect",
+                    "type": "x",
+                    "status": "failed",
+                    "error": "<script>alert(1)</script>",
+                },
+                {"step_id": "render", "type": "x", "status": "pending"},
+            ],
+        )
+        body = client.get("/").text
+        assert '<span class="badge badge--on">field_detect: complete</span>' in body
+        assert '<span class="badge badge--bad">ball_detect: failed</span>' in body
+        assert '<span class="badge">render: pending</span>' in body
+        # The step error is shown, escaped.
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+        assert "<script>alert(1)</script>" not in body
+        # Retry restarts from the first failed step.
+        assert "Retry from failed step" in body
+        assert 'name="from_step" value="ball_detect"' in body
+        assert f'action="/recordings/{self.GAME}/restart"' in body
+
+    def test_restart_form_lists_steps_and_presets(self, storage, client):
+        from video_grouper.pipeline.presets import list_presets
+
+        _write_game(storage, self.GAME, "pipeline_complete")
+        _write_manifest(
+            storage,
+            self.GAME,
+            [{"step_id": "autocam", "type": "autocam", "status": "complete"}],
+        )
+        body = client.get("/").text
+        assert 'name="from_step"' in body
+        for step in ("download", "combine", "trim", "autocam", "upload"):
+            assert f'<option value="{step}">' in body
+        assert "does not fetch from the camera again yet" in body
+        assert '<option value="" selected>Keep current settings</option>' in body
+        for preset in list_presets():
+            assert f'<option value="{preset}">' in body
+        # A finished recording has nothing to retry.
+        assert "Retry from failed step" not in body
+
+    def test_no_manifest_offers_preset_steps(self, storage, client):
+        _write_game(storage, self.GAME, "trimmed")
+        body = client.get("/").text
+        assert '<option value="ball_detect">' in body
+        assert "badge--" not in body.split('id="games"')[1]
+
+    @pytest.mark.parametrize(
+        ("status", "step"), [("combine_failed", "combine"), ("trim_failed", "trim")]
+    )
+    def test_failed_lifecycle_stage_retries_that_stage(
+        self, storage, client, status, step
+    ):
+        _write_game(storage, self.GAME, status)
+        body = client.get("/").text
+        assert f'type="hidden" name="from_step" value="{step}"' in body
+
+    def test_running_recording_has_no_restart_controls(self, storage, client):
+        _write_game(storage, self.GAME, "running")
+        _write_manifest(
+            storage,
+            self.GAME,
+            [{"step_id": "render", "type": "render", "status": "running"}],
+        )
+        body = client.get("/").text
+        assert '<span class="badge">render: running</span>' in body
+        assert f"/recordings/{self.GAME}/restart" not in body
+
 
 # ---------------------------------------------------------------------------
 # Dashboard redirect to /setup/welcome when onboarding isn't done
