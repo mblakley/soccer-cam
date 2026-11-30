@@ -173,6 +173,18 @@ type = track
 # track_kalman_gate = 200.0
 # track_max_missing = 15
 
+[PIPELINE.plan_camera]
+type = plan_camera
+# How the virtual camera follows the tracked ball. The whole ball path is known
+# before the camera is planned, so by default the camera follows at twice the
+# base speed and the path is then smoothed over past AND future positions: it
+# starts big moves early instead of whipping after the ball, at the cost of
+# sitting slightly off-centre on short, sharp ball movements.
+# plan_follow_gain_scale = 2.0   ; follow speed multiplier (1.0 = original camera)
+# plan_smooth_s = 1.0            ; smoothing window in seconds (0 = no smoothing)
+# Set both to 1.0 and 0 to get the original (causal) camera back exactly.
+# plan_zoom_scale = 0.90         ; overall zoom; higher = wider view
+
 [PIPELINE.render]
 type = render
 # Broadcast-style virtual camera: cylindrical de-fisheye + ball-following pan,

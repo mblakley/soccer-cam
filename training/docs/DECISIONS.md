@@ -92,8 +92,11 @@ excursions; revisit the window length with capture@600 guarded. Reverting is a c
 change (`plan_follow_gain_scale=1`, `plan_smooth_s=0`).
 
 **Owner approval (Mark, 2026-11-30):** after reviewing the before/after clips (spc g10393 and
-g58582) he chose to make it the default. The follow-up stays open: try a shorter smoothing
-window (0.5-0.75 s) to reduce the off-centre framing.
+g58582) he chose to make it the default **for now**, with the setting kept adjustable
+(`[PIPELINE.plan_camera]` `plan_follow_gain_scale` / `plan_smooth_s` in config.ini, documented
+in `config.ini.dist`). His review also found that neither camera follows the ball well in
+those clips; that is a tracking problem, not a planner one (EXP-CAM-07). The shorter-window
+follow-up ran as EXP-CAM-06 (null).
 
 ---
 

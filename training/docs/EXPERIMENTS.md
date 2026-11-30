@@ -4,6 +4,36 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-07: why the camera loses the ball — on labeled frames it is the detector and the selector, almost never the planner (2026-11-30)
+
+Prompted by the owner's review of the EXP-CAM-01 clips ("neither follows the ball well").
+Every human-labeled ball frame of the 7 games, fixed chain, shipped planner (fzp10). Framing:
+**centred** = ball in the inner half of the view, **off-centre** = in frame but outside that,
+**out** = not in the picture. Cause, for frames that are not centred: track within 150 px of
+the ball -> planner; else a detector candidate within 30 px of the ball at the nearest
+dump frame -> selector picked something else; else -> detector missed it; no track at all ->
+no estimate.
+
+| | all (3832) | far (2640) | mid (801) | near (391) |
+|---|---|---|---|---|
+| centred | 71.9% | 69.8% | 82.5% | 64.5% |
+| not centred, detector missed the ball | 12.5% | 12.9% | 5.6% | 23.8% |
+| not centred, selector picked the wrong object | 11.9% | 12.2% | 11.6% | 10.7% |
+| not centred, no track at all | 3.4% | 4.9% | 0% | 0% |
+| not centred, planner (track was on the ball) | 0.3% | 0.2% | 0.2% | 1.0% |
+
+Of the 28% not centred, 18.3% is fully out of frame. The old causal planner gives the same
+picture (71.7% centred, 0 planner-caused frames). **The planner is not the problem; the
+track is.** The split between the two fixable causes is about even: half the misses are a ball
+the detector never saw (worst for near balls: 24% of near frames), half a ball it saw that
+the selector did not choose (track jumps to a player, the corner, a linesman). Caveat: label
+sets lean toward hard moments (several were built from far/failure queues), so these shares
+are worse than a whole-game average (event-mean containment is about 0.84). In the two review
+windows: spc g10393 has 111 labeled frames, 34 not centred (17 detector, 16 selector,
+1 planner); spc g58582 has 5, all out (the track jump).
+
+---
+
 ## EXP-CAM-06 RESULT: shorter windows trade back a little centering but are not smooth enough; fzp10 stays (2026-11-30)
 
 Fixed chain (no sizes). Against the old planner, all 8 games:
