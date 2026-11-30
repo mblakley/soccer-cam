@@ -17,11 +17,12 @@ frame, ``null`` when the ball has no estimate — the same contract
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Any, BinaryIO, cast
 
 import numpy as np
 from pydantic import BaseModel
@@ -44,15 +45,21 @@ from video_grouper.inference.world_geometry import build_field_geometry
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.licensed_model import (
+    acquire_licensed_model,
+    embedded_selector,
+    payload_key,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class BallSelectStepConfig(BaseModel):
     # The exported listwise selector (selector_net_npz/1). The learned emission is
-    # part of the champion stack — a preset leaves this unset for the user to
-    # supply (like the detector model source), and running without one is a
-    # hard error, never an unlearned fallback.
+    # part of the champion stack. When this is unset, the selector shipped inside
+    # the detector model that produced the candidates is used (see
+    # _resolve_selector); running with no selector at all is a hard error, never
+    # an unlearned fallback. A path set here always wins.
     select_model_path: str | None = None
     # Champion replay config (held-out validated): learned emission + static
     # hybrid, physics transitions, aerial bridge, out-of-bounds pin.
@@ -94,7 +101,10 @@ def _run_selection(
     polygon_path: str,
     output_json_path: str,
     cfg: BallSelectStepConfig,
+    selector: str | BinaryIO | None = None,
 ) -> int:
+    """Select the ball per frame. ``selector`` (a path or an open .npz file)
+    defaults to ``cfg.select_model_path``."""
     with open(detections_path, encoding="utf-8") as f:
         art = json.load(f)
     if art.get("schema") not in _ACCEPTED_SCHEMAS:
@@ -120,7 +130,7 @@ def _run_selection(
     frames = [_rows_to_candidates(by_g[g]) for g in ef]
     gaps = [1] + [ef[i] - ef[i - 1] for i in range(1, len(ef))]
 
-    net = load_selector(cfg.select_model_path)
+    net = load_selector(selector if selector is not None else cfg.select_model_path)
     feats = [x[:, net.keep] for x in build_features(frames, geom, ef=ef)]
     # The pack width must fit EVERY frame's candidate count. If select_top_k is
     # below it, pack_frames silently TRUNCATES candidates while the priors below
@@ -179,12 +189,6 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
     resources = ()
 
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:
-        if not self.config.select_model_path:
-            raise RuntimeError(
-                "select: select_model_path is not configured. Export the trained "
-                "selector (training.cli.export_ball_selector) and point "
-                "select_model_path at the .npz."
-            )
         detections_path = cast(str, manifest.get("detections_path"))
         in_path = Path(cast(str, manifest.get("input_path")))
         trajectory_path = in_path.with_name("trajectory.json")
@@ -202,6 +206,7 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
             cast(str, polygon_path),
             str(trajectory_path),
             self.config,
+            await self._resolve_selector(detections_path, ctx),
         )
         logger.info(
             "select: wrote trajectory with %d populated frames to %s",
@@ -210,6 +215,60 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
         )
         manifest.put("trajectory_path", str(trajectory_path))
         return True
+
+    async def _resolve_selector(
+        self, detections_path: str, ctx: StepContext
+    ) -> str | BinaryIO:
+        """The selector to use: ``select_model_path`` if set, else the one shipped
+        inside the detector model recorded in the candidates artifact.
+
+        A licensed model's selector comes from memory when ``ball_detect`` ran in
+        this process; otherwise (a restart from this step) the same model version
+        is licensed again. It is never written to disk.
+        """
+        if self.config.select_model_path:
+            return self.config.select_model_path
+        with open(detections_path, encoding="utf-8") as f:
+            model = json.load(f).get("model") or {}
+        source = model.get("source")
+        data: bytes | None = None
+        if source == "licensed":
+            data = ctx.model_payloads.get(payload_key(model["key"], model["version"]))
+            if data is None:
+                data = await asyncio.to_thread(self._relicense_selector, model, ctx)
+        elif source == "path":
+            data = await asyncio.to_thread(_selector_from_model_file, model["path"])
+        if data is None:
+            raise RuntimeError(
+                "select: no selector available. Set select_model_path to an "
+                "exported selector (training.cli.export_ball_selector), or use a "
+                "detector model that ships one."
+            )
+        return io.BytesIO(data)
+
+    def _relicense_selector(self, model: dict, ctx: StepContext) -> bytes | None:
+        loaded = acquire_licensed_model(
+            self.name,
+            model["key"],
+            model.get("channel"),
+            model.get("pipeline_version"),
+            ctx,
+        )
+        if loaded.version != model["version"]:
+            raise RuntimeError(
+                f"select: the candidates were made with model version "
+                f"{model['version']}, but version {loaded.version} is current now. "
+                "Run the recording again from ball_detect."
+            )
+        return embedded_selector(loaded.session)
+
+
+def _selector_from_model_file(path: str) -> bytes | None:
+    """Read the selector embedded in a local (plaintext) detector model."""
+    import onnxruntime as ort
+
+    session: Any = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    return embedded_selector(session)
 
 
 register_step(BallSelectStep.name, BallSelectStep, BallSelectStepConfig)

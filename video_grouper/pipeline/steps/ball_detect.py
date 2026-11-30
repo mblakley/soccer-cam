@@ -1,7 +1,7 @@
 """Detection step — run the homegrown heatmap ball detector on the video.
 
 Wraps :mod:`video_grouper.inference.ball_detector`. Reads ``input_path`` (+ the
-``field_detect`` step's polygon), writes a ``candidates/1`` artifact next to it,
+``field_detect`` step's polygon), writes a ``candidates/2`` artifact next to it,
 and records ``detections_path``. Detection is the expensive step, so it emits the
 RAW top-K heatmap peaks per sampled frame above a low score floor — game-ball
 SELECTION happens cheaply downstream in the ``ball_select`` step, where it can be
@@ -16,6 +16,12 @@ model-tiering notes):
   the tier is resolved server-side.
 - **Community / bring-your-own:** when ``model_path`` is set, load a plaintext
   .onnx from disk. No TTT account required.
+- **Neither set:** if a TTT account is signed in, ask it for the licensed model
+  (:data:`DEFAULT_MODEL_KEY`); otherwise the step stops with an error naming
+  both options. A local ``model_path`` always wins.
+
+The artifact records where the model came from (``model``), so ``ball_select``
+can find the selector that ships inside the same model version.
 """
 
 from __future__ import annotations
@@ -39,9 +45,16 @@ from video_grouper.inference.ball_detector import (
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
-from video_grouper.pipeline.steps.licensed_model import build_secure_loader_session
+from video_grouper.pipeline.steps.licensed_model import (
+    acquire_licensed_model,
+    embedded_selector,
+    payload_key,
+)
 
 logger = logging.getLogger(__name__)
+
+# The licensed model a signed-in install asks for when no model is configured.
+DEFAULT_MODEL_KEY = "ball_detection"
 
 
 class BallDetectStepConfig(BaseModel):
@@ -101,8 +114,9 @@ def _run_detection_with_session(
     session: Any,
     polygon: np.ndarray,
     cfg: BallDetectStepConfig,
+    model_info: dict | None = None,
 ) -> int:
-    """Sync helper: detect against a pre-built session, write the candidates/1 artifact."""
+    """Sync helper: detect against a pre-built session, write the candidates/2 artifact."""
     cands, info = detect_video_candidates(
         Path(video_path),
         session,
@@ -129,6 +143,8 @@ def _run_detection_with_session(
         "n_frames": info["n_frames"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
+    if model_info:
+        artifact["model"] = model_info
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f)
     return len(cands)
@@ -160,26 +176,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 "band. Run field_detect first / fix its output."
             )
 
-        if cfg.model_key:
-            session = await asyncio.to_thread(
-                build_secure_loader_session,
-                self.name,
-                cfg.model_key,
-                cfg.detect_channel,
-                cfg.detect_pipeline_version,
-                ctx,
-            )
-        elif cfg.model_path:
-            use_gpu = cfg.device.startswith(("cuda", "gpu"))
-            session = await asyncio.to_thread(
-                create_session, Path(cfg.model_path), use_gpu
-            )
-        else:
-            raise RuntimeError(
-                "detect: neither model_key nor model_path is configured. Set "
-                "model_key for a TTT-licensed model, or model_path for a "
-                "community / bring-your-own .onnx."
-            )
+        session, model_info = await self._open_model(ctx)
 
         count = await asyncio.to_thread(
             _run_detection_with_session,
@@ -188,10 +185,63 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             session,
             polygon,
             cfg,
+            model_info,
         )
         logger.info("detect: wrote %d candidate frames to %s", count, detections_path)
         manifest.put("detections_path", str(detections_path))
         return True
+
+    async def _open_model(self, ctx: StepContext) -> tuple[Any, dict]:
+        """Pick the model source and open it -> (session, artifact ``model`` info)."""
+        cfg = self.config
+        if cfg.model_path:
+            use_gpu = cfg.device.startswith(("cuda", "gpu"))
+            session = await asyncio.to_thread(
+                create_session, Path(cfg.model_path), use_gpu
+            )
+            return session, {"source": "path", "path": str(cfg.model_path)}
+
+        model_key = cfg.model_key
+        by_default = False
+        if not model_key:
+            ent = ctx.entitlements
+            if ent is None or not ent.available:
+                raise RuntimeError(
+                    "detect: no ball-detection model is configured. Sign in to "
+                    "Team Tech Tools from the dashboard to use the licensed "
+                    "model, or set model_path to a community / bring-your-own "
+                    ".onnx."
+                )
+            model_key, by_default = DEFAULT_MODEL_KEY, True
+
+        try:
+            loaded = await asyncio.to_thread(
+                acquire_licensed_model,
+                self.name,
+                model_key,
+                cfg.detect_channel,
+                cfg.detect_pipeline_version,
+                ctx,
+            )
+        except Exception as e:
+            if not by_default:
+                raise
+            raise RuntimeError(
+                "detect: this Team Tech Tools account has no ball-detection "
+                f"model available ({e}). Set model_path to a community / "
+                "bring-your-own .onnx to run ball tracking without one."
+            ) from e
+
+        selector = embedded_selector(loaded.session)
+        if selector is not None:
+            ctx.model_payloads[payload_key(model_key, loaded.version)] = selector
+        return loaded.session, {
+            "source": "licensed",
+            "key": model_key,
+            "version": loaded.version,
+            "channel": cfg.detect_channel,
+            "pipeline_version": cfg.detect_pipeline_version,
+        }
 
 
 register_step(BallDetectStep.name, BallDetectStep, BallDetectStepConfig)

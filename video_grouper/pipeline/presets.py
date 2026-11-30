@@ -83,8 +83,9 @@ PRESETS: dict[str, list[_PresetStep]] = {
             "ball_detect",
             "ball_detect",
             # The heatmap candidate detector. Model source intentionally
-            # omitted — user supplies model_key (via TTT login) or model_path
-            # (local .onnx). Only inference tunables get defaults here.
+            # omitted — a signed-in TTT account supplies the licensed model by
+            # default, or the user sets model_path (local .onnx). Only
+            # inference tunables get defaults here.
             {
                 "device": "cuda:0",
                 "detect_confidence": 0.1,
@@ -95,8 +96,8 @@ PRESETS: dict[str, list[_PresetStep]] = {
             "ball_select",
             "ball_select",
             # The learned game-ball selector + physics Viterbi + RTS smoother.
-            # select_model_path intentionally omitted — supplied like the
-            # detector model (TTT login or a local selector .npz).
+            # select_model_path intentionally omitted — the selector shipped
+            # inside the detector model is used, or the user sets a local .npz.
             {
                 "select_static_w": 2.0,
                 "select_phys_sigma_px": 5.0,
