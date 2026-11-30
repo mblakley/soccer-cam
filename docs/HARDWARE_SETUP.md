@@ -62,14 +62,14 @@ Soccer-cam has a modular camera system. See [ADDING_A_CAMERA.md](ADDING_A_CAMERA
 ## Camera Configuration
 
 ### On the Camera
-- Leave its network on **DHCP** (the default): soccer-cam finds the camera again if your router gives it a new address
-- Enable **auto-record on power-on**
-- Use the **highest bit-rate and FPS** available
+- Leave its network settings alone: soccer-cam finds the camera again if your router gives it a new address
+- Reolink: soccer-cam's setup sets recording, quality, clock and picture for you (see [GETTING_STARTED.md](GETTING_STARTED.md))
+- Dahua / EmpireTech: in the camera's web page, enable **auto-record on power-on** and use the **highest bit-rate and FPS** available
 - **Disable AI features** (object detection, etc.) -- these reduce frame rate
 
 ### In soccer-cam config.ini
 
-For a Dahua camera:
+Setup writes this for you. By hand, for a Dahua camera:
 ```ini
 [CAMERA.field]
 type = dahua
@@ -104,8 +104,8 @@ baichuan_port = 9000
 4. Run soccer-cam -- it will detect the camera, download recordings, and process them
 5. Once downloads complete (check logs or NTFY notification), you can unplug the camera
 
-### Recommended Network Setup
-Configure your wireless router to use the same IP range as your home network. This way you can plug the camera directly into your home network after a game without changing any settings.
+### Networks
+At home the camera plugs into your router and gets its address from it. At the field it needs no network: it records with or without one. If you use the optional wireless router for a phone preview, the camera gets an address from that router while it is there, and when you plug it back in at home your home router gives it one again and soccer-cam finds it by itself. No router settings need to match.
 
 ## Weight Reduction Mod
 

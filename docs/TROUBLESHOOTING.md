@@ -9,10 +9,10 @@ If the app reports that it cannot connect to the camera:
 
 - **Is the camera powered on?** Check that the power indicator light is solid (not blinking or off).
 - **Is the Ethernet cable connected?** Make sure the cable is firmly seated at both the camera and the router/switch. Try unplugging and re-plugging.
-- **Is the IP address correct?** Open `config.ini` and verify the camera IP under the `[CAMERA]` section matches the camera's actual address.
+- **Did its address change?** If your router gave the camera a new address, soccer-cam looks for it on your home network and moves to it by itself, within about an hour. To do it now, open the dashboard, choose **Add a camera**, click **Scan for cameras** and pick it: setup recognises it and updates it rather than adding another.
 - The app polls the camera every 60 seconds and logs each connection attempt. If the camera is temporarily unreachable, it will reconnect automatically once the issue is resolved.
 - Connection history is tracked in `camera_state.json`, which can help pinpoint when connectivity was lost.
-- **If using a WiFi router at the field:** Make sure your phone or laptop is on the same network as the camera. Many portable routers create a separate subnet that may not be reachable from your home network.
+- **If using a WiFi router at the field:** to preview the camera there, your phone must be on that router's WiFi. Nothing needs to change for home: back on your home network, soccer-cam finds the camera again.
 
 
 ## Downloads Stuck or Failing
