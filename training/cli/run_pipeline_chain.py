@@ -75,8 +75,12 @@ async def _run(args) -> None:
             {"select_model_path": args.selector_npz} if args.selector_npz else {},
         ),
         ("plan_camera", {}),
-        ("render", {}),
+        ("render", _render_cfg(args.render_size)),
     ]
+    names = [n for n, _ in chain]
+    if args.start_at:
+        # Reuse the earlier steps' artifacts recorded in this work dir's manifest.
+        chain = chain[names.index(args.start_at) :]
     for name, cfg in chain:
         step = create_step(name, cfg)
         t0 = time.time()
@@ -89,6 +93,13 @@ async def _run(args) -> None:
             print(f"stopped after {name} (artifacts in {work})", flush=True)
             return
     print(f"chain complete -> {out_path}", flush=True)
+
+
+def _render_cfg(size: str | None) -> dict:
+    if not size:
+        return {}
+    w, h = (int(v) for v in size.lower().split("x"))
+    return {"render_output_width": w, "render_output_height": h}
 
 
 def main() -> None:
@@ -117,6 +128,15 @@ def main() -> None:
         choices=["ball_detect", "ball_select", "plan_camera"],
         default=None,
         help="stop after this step (e.g. check the track before rendering)",
+    )
+    ap.add_argument(
+        "--start-at",
+        choices=["ball_select", "plan_camera", "render"],
+        default=None,
+        help="skip earlier steps, reusing their artifacts already in --work-dir",
+    )
+    ap.add_argument(
+        "--render-size", default=None, help="render output WxH, e.g. 960x540"
     )
     args = ap.parse_args()
     asyncio.run(_run(args))
