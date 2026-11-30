@@ -4,6 +4,25 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-06 RESULT: shorter windows trade back a little centering but are not smooth enough; fzp10 stays (2026-11-30)
+
+Fixed chain (no sizes). Against the old planner, all 8 games:
+
+| arm | acc_p95 change | reversals/min change | spc reversals | capture@600 near (7 games) |
+|---|---|---|---|---|
+| fzp06 (0.6 s) | -45 to -58% | -11 to -27% | 13.96 -> 12.39 (-11%) | -0.008 (5/5) |
+| fzp075 (0.75 s) | -54 to -69% | -21 to -36% | 13.96 -> 11.05 (-21%) | -0.016 (4/7) |
+| fzp10 (1.0 s) | -68 to -79% | -34 to -46% | 13.96 -> 9.27 (-34%) | -0.021 (6/11) |
+
+Containment, all three: no band worse than the old planner (fzp06 mid +0.006 p=0.039).
+**Verdict:** neither shorter window passes rule 1 (reversals -25% on every game; spc fails
+both), so fzp10 stays the default. The near-centering cost scales with the window as expected,
+but none of these differences is decisive. Note: on the fixed chain the old planner's own
+acc_p95 is lower (spc 38.9 vs 55.5 with sizes): the size-fed selector also made the track
+jumpier.
+
+---
+
 ## EXP-CAM-06 PRE-REGISTRATION: a shorter smoothing window (2026-11-30, before numbers)
 
 fzp10's cost is off-centre framing on short excursions (capture@600 near -0.021 vs the old
