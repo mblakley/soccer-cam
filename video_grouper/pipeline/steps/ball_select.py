@@ -65,6 +65,16 @@ class BallSelectStepConfig(BaseModel):
     # hybrid, physics transitions, aerial bridge, out-of-bounds pin.
     select_emission_weight: float = 1.0
     select_pnone_scale: float = 1.0
+    # Depression-conditioned far-hold: when the frame's top candidate is far
+    # (small depression angle below the leveled horizon, from the camera
+    # orientation the field polygon implies), the tracker holds it longer before
+    # taking a miss — full select_pnone_far_scale at depr <= far_deg, ramping
+    # linearly to select_pnone_scale at depr >= near_deg. Off while
+    # near_deg <= far_deg (flat select_pnone_scale).
+    select_pnone_far_scale: float = 1.0
+    select_pnone_depr_far_deg: float = 0.0
+    select_pnone_depr_near_deg: float = 0.0
+    select_src_hfov_deg: float = 180.0  # stitched panorama span
     select_static_w: float = 2.0
     select_phys_sigma_px: float = 5.0
     select_bridge_w: float = 2.0
@@ -99,6 +109,59 @@ def _rows_to_candidates(rows: list, use_size: bool = False) -> list[Candidate]:
         x, y, s = row[0], row[1], row[2]
         sz = float(row[3]) if use_size and len(row) > 3 and row[3] else None
         out.append(Candidate(x=float(x), y=float(y), score=float(s), size_px=sz))
+    return out
+
+
+def _miss_costs(
+    frames: list[list[Candidate]],
+    probs: np.ndarray,
+    polygon: np.ndarray,
+    art: dict,
+    cfg: BallSelectStepConfig,
+) -> list[float]:
+    """Per-frame miss cost = scale * w * -log(p_none), with the scale raised
+    toward ``select_pnone_far_scale`` when the top candidate is far (see
+    ``BallSelectStepConfig.select_pnone_far_scale``)."""
+    w = cfg.select_emission_weight
+    base = [w * -np.log(max(float(probs[i, -1]), 1e-6)) for i in range(len(frames))]
+    hold = (
+        cfg.select_pnone_depr_near_deg > cfg.select_pnone_depr_far_deg
+        and cfg.select_pnone_far_scale != cfg.select_pnone_scale
+    )
+    if not hold:
+        return [float(cfg.select_pnone_scale * b) for b in base]
+    from video_grouper.inference.cylindrical_view import (
+        pixel_depression_deg,
+        polygon_leveling_rotation,
+    )
+
+    src_w, src_h = art.get("src_w"), art.get("src_h")
+    if not src_w or not src_h:
+        raise RuntimeError(
+            "select: the far-hold needs src_w/src_h in the candidates artifact — "
+            "re-run ball_detect, or disable the hold "
+            "(select_pnone_depr_near_deg <= select_pnone_depr_far_deg)."
+        )
+    src_w, src_h = int(src_w), int(src_h)
+    r_cw = polygon_leveling_rotation(polygon, src_w, src_h, cfg.select_src_hfov_deg)
+    if r_cw is None:
+        raise RuntimeError(
+            "select: could not derive the camera orientation from the field "
+            "polygon for the far-hold — fix field_detect's output, or disable "
+            "the hold (select_pnone_depr_near_deg <= select_pnone_depr_far_deg)."
+        )
+    span = cfg.select_pnone_depr_near_deg - cfg.select_pnone_depr_far_deg
+    out = []
+    for i, fr in enumerate(frames):
+        scale = cfg.select_pnone_scale
+        if fr:
+            top = fr[int(np.argmax(probs[i, : len(fr)]))]
+            depr = pixel_depression_deg(
+                top.x, top.y, r_cw, src_w, src_h, cfg.select_src_hfov_deg
+            )
+            wf = min(max((cfg.select_pnone_depr_near_deg - depr) / span, 0.0), 1.0)
+            scale += (cfg.select_pnone_far_scale - cfg.select_pnone_scale) * wf
+        out.append(float(scale * base[i]))
     return out
 
 
@@ -153,10 +216,7 @@ def _run_selection(
         w * -np.log(np.maximum(probs[i, : len(fr)], 1e-6)) if fr else np.zeros(0)
         for i, fr in enumerate(frames)
     ]
-    miss_costs = [
-        float(cfg.select_pnone_scale * w * -np.log(max(float(probs[i, -1]), 1e-6)))
-        for i in range(len(frames))
-    ]
+    miss_costs = _miss_costs(frames, probs, polygon, art, cfg)
     rr_cfg = replace(
         RerankConfig(),
         alpha=0.0,

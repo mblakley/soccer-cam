@@ -4,6 +4,62 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-01 PRE-REGISTRATION: offline camera-path smoothing — smoother motion at equal containment (2026-11-30, written before any arm was scored)
+
+**Question.** `plan_camera` is a causal, error-adaptive average with a velocity lead, but the
+whole ball path is known before the camera is planned. Does an offline path (look at future
+poses as well as past ones) give visibly smoother camera motion without losing the ball?
+
+**What the record already says (read before designing).** EXP-OP-24 (research branch
+`feat/operator-w1-scoreboard`): of 505 far frames where the ball was outside the view, 0 were
+framing misses; every one was the track being off the ball. EXP-OP-04: a perfect-lead oracle
+and a zero-phase smoother priced at about zero on capture. EXP-OP-21: re-tuning the base
+follow found no real centering headroom. **So this experiment cannot win on capture or
+containment; it can only win on smoothness at equal containment.**
+
+**Chain.** Cached hn4 candidate dumps (stride 4) -> the shipped selection
+(`ball_select._run_selection`, selector_v7 exported .npz, no far-hold) -> `trajectory.json` ->
+arms below. Instrument: `training/cli/camera_follow_eval.py` (new).
+Games: Reolink with human ball labels: spc, fair, chili, pitmust, fair0530, lakefront (and
+upper90 if its labels align); pit (2024 Dahua, no ball labels) is scored on motion only.
+
+**Arms** (`camera_follow_eval.ARMS`; pan gains, not tuned on any result):
+- `base`: shipped planner.
+- `zp05`: shipped planner, then a zero-phase Gaussian (sigma 0.5 s) on pan, tilt and zoom.
+- `fzp05` / `fzp10`: twice the follow gains (pan 0.08-0.24, tilt 0.10), then zero-phase
+  sigma 0.5 s / 1.0 s. The faster follow removes lag; the symmetric window removes jitter
+  without adding lag back.
+- `dz10`: soft dead zone, half-width 10% of the view width (error - dz*tanh(error/dz)).
+- `fdz10zp05`: dead zone + fast follow + zero-phase 0.5 s.
+- `fzp05cap` / `fdz10zp05cap`: as above, plus an eased follower with a pan speed cap of
+  25 deg/s and an acceleration cap of 25 deg/s^2, aiming 0.5 s ahead.
+
+**Metrics.** Motion (no ground truth, `training/world_model/camera_motion.py`, on frames with
+a track): 95th percentile of |pan acceleration| (`acc_p95`, deg/s^2), pan direction reversals
+per minute above 1 deg/s (`rev/min`), jerk p95, velocity spread, idle ratio, zoom-rate p95,
+and lag (cross-correlation of camera and ball pan velocity). Containment: is the labeled ball
+inside the planned 16:9 view, per depth band (expected ball diameter far < 8 px, mid 8-15,
+near > 15), events = labeled frames clustered with gap 64, event-mean (the EXP-OP-31/33
+convention), pooled over games.
+
+**Win rule (all must hold, decided before looking):**
+1. Smoother: `acc_p95` AND `rev/min` each down by at least 25% vs `base` on every game.
+2. No containment harm in any band, pooled: event-mean delta >= -0.01 and no decisive loss
+   (event sign test p < 0.05 with losses > wins, or the 95% event-bootstrap CI entirely
+   below 0).
+3. Lag no worse than `base` + 0.1 s.
+4. A stacked before/after render of the hardest stretch, looked at frame by frame, shows no
+   new moment where the ball leaves the picture.
+
+If several arms pass: the largest `acc_p95` reduction; if close (within 5 points), the
+simpler arm. If none pass: an honest null, nothing ships.
+
+**Identity gate first:** the shipped chain on these dumps must reproduce the banked research
+A0 far containment (spc 0.768, fair 0.150, EXP-OP-31) or the difference must be explained,
+before any arm counts.
+
+---
+
 ## EXP-ENC-15: how high the recorder can go, and for how long — 35 Mbps is the default; no rate was free of missing frames (2026-11-29)
 
 **Question:** EXP-ENC-14 recorded two minutes at 30 Mbps. What is the highest rate the camera can
