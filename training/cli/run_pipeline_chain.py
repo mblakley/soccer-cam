@@ -69,7 +69,11 @@ async def _run(args) -> None:
                 "detect_target_width": args.target_width,
             },
         ),
-        ("ball_select", {"select_model_path": args.selector_npz}),
+        (
+            "ball_select",
+            # no --selector-npz: use the selector shipped inside the model
+            {"select_model_path": args.selector_npz} if args.selector_npz else {},
+        ),
         ("plan_camera", {}),
         ("render", {}),
     ]
@@ -99,7 +103,11 @@ def main() -> None:
         "--polygon-from-game-json", help="game.json to read field_polygon from"
     )
     ap.add_argument("--detector-onnx", required=True)
-    ap.add_argument("--selector-npz", required=True)
+    ap.add_argument(
+        "--selector-npz",
+        default=None,
+        help="selector .npz; omit to use the one embedded in the detector model",
+    )
     ap.add_argument("--work-dir", required=True)
     ap.add_argument("--out-name", default="broadcast.mp4")
     ap.add_argument("--stride", type=int, default=4)
