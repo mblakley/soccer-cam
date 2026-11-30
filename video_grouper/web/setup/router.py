@@ -907,6 +907,7 @@ def _settings_card(result, *, plan: bool) -> str:
         parts.append(f'<p class="hint">{html.escape(result.detail)}</p>')
     if plan and result.group == "image" and result.status == "would apply":
         parts.append(
+            '<input type="hidden" name="image_offered" value="1">'
             '<label class="row"><input type="checkbox" name="image" value="1" checked> '
             "Use this picture profile</label>"
         )
@@ -1627,7 +1628,10 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
 
     @router.post("/camera/configure", response_class=HTMLResponse)
     async def camera_configure_post(
-        request: Request, image: str = Form(""), network: str = Form("")
+        request: Request,
+        image: str = Form(""),
+        image_offered: str = Form(""),
+        network: str = Form(""),
     ) -> Response:
         """Apply the settings, then show what the camera reports for each."""
         from video_grouper.cameras.reolink_setup import (
@@ -1643,12 +1647,14 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         if _settings_step(state) is None:
             return RedirectResponse(url="/setup/ttt", status_code=303)
 
-        # The picture profile is on unless unticked; the network address is
-        # changed only when the owner ticked it.
+        # The picture profile is on unless its box was offered and unticked
+        # (no box: it was already set, and Apply still reads it back); the
+        # network address is changed only when the owner ticked it.
         groups = tuple(
             g
             for g in GROUP_ORDER
-            if (g != "image" or image) and (g != "network" or network)
+            if (g != "image" or image or not image_offered)
+            and (g != "network" or network)
         )
         cam = _reolink_for(state)
         try:
