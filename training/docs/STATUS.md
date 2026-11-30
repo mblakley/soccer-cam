@@ -1,6 +1,34 @@
 # Current Status
 
-*Last updated: 2026-11-29 — camera firmware: one recommended builder, no remote shell unless asked for; build 4928 on the camera (development shell); 4930 (recovery shell) built and waiting; the main stream ran cleanly above the cap, to 35 Mbps (EXP-ENC-14)*
+*Last updated: 2026-11-29 — camera firmware: one command builds the full custom build; build 4931 on the camera (development shell), recording at 35 Mbps when away; 4932 (recovery shell) built and waiting (EXP-ENC-15)*
+
+## 2026-11-29 (evening) — FIRMWARE: the full custom build, one command; 35 Mbps while recording; build 4931 on the camera
+
+- **One builder, one pak.** `builds/build_soccercam.sh` now runs the encoder layer itself. The pak
+  has everything: download unlock, home/away recording with rollover, power-cut recovery, seam
+  calibration, picture regions (nothing until configured), field bands (off), and the new
+  `S39_Bitrate`.
+- **35 Mbps while recording, by itself** (`S39_Bitrate`). The camera's own rate at home. A file on
+  the card changes it (21 to 45 Mbps) or switches it off; no reflash.
+- **Why 35 (EXP-ENC-15).** Two-minute recordings are complete up to 45 Mbps. Over 88 minutes with
+  the one-minute rollover: 45 lost 9 single frames in 24 minutes, 40 lost 5 in 8, 35 lost 2 in
+  34.5, 30 none in 8. **No rate, the camera's own included, records for long with no frame
+  missing**; at 35 the loss is no higher than the camera's own, at 40 and 45 about three times
+  higher.
+- **The camera's application resets the rate by itself** (once in 88 minutes, probably a
+  day/night switch). The script checks every 20 s and sets it again.
+- **Two fixes to the recording daemon.** After deleting a home recording it removed the day's
+  folder, and the camera's recorder then wrote nothing until a reboot: fixed. `home_macs.txt` on
+  the card now adds to the built-in home routers instead of replacing them, so a bad file can no
+  longer make the camera record at home; a replaced router is one line in that file.
+- **Running the script on the camera before building it in found two faults the offline test had
+  passed** (stray carriage returns in the kernel's table; the table lags a write by a moment).
+- **Verified on the camera after the flash:** all of the above except the script being driven by
+  the real recording daemon on 4931 itself (not possible at home any more; done on 4928 with the
+  same file, and on 4931 with a stand-in signal).
+- **Not shown:** anything on a game. Whether 35 Mbps helps the far side; what the rate is on a
+  pitch with the quantiser floor at 25; the field bands at a real pitch.
+- **Camera left:** build 4931, at home, not recording, encoder at the application's values.
 
 ## 2026-11-29 (later) — BITRATE: the main stream runs above the cap with no app patch; clean to 35 Mbps
 

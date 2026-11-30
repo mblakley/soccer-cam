@@ -12,6 +12,17 @@
 #                                     file drop on the SD card, re-applied at
 #                                     every boot; a no-op until one exists     (rootfs)
 #   - /etc/soccercam_build            what this pak is, readable over HTTP     (rootfs)
+#   - the encoder layer, by running build_roi_qp.sh on the result:
+#       kflow_videoenc.ko             picture-region quality (ten windows)      (rootfs)
+#       /etc/init.d/S37_RoiQp         applies the regions in roi.conf; none
+#                                     until that file exists on the card        (rootfs)
+#       /etc/init.d/S38_FieldRoi      finds the field and sets three bands;
+#                                     off until switched on in fieldroi.conf    (rootfs)
+#       /etc/init.d/S39_Bitrate       35 Mbps while recording, the camera's
+#                                     own rate otherwise                        (rootfs)
+#
+# One command, one pak. Until 2026-11-29 the encoder layer was a second command
+# run on this builder's output; it still can be run on its own (build_roi_qp.sh).
 #
 # It was build_stitchcal.sh until 2026-11-29. Seam calibration is not a separate
 # firmware: it is one of the things this one does. The narrower builders beside
@@ -63,7 +74,9 @@
 # /mnt/sda/stitchcal/bin/lut2d_ioctl when present, so it can be iterated on
 # without a reflash.
 #
-# TWO GATES RUN BEFORE THE PAK IS USABLE, and both refuse rather than warn:
+# GATES RUN BEFORE THE PAK IS USABLE, and each refuses rather than warns. The
+# encoder layer adds its own (its daemons' tests, the patched kernel code run
+# under an emulator, the checksum); these two are this builder's:
 #   1. The boot chain (loader, fdt, atf, uboot, kernel) must be byte-identical
 #      to stock. Enforced inside pak_repack.repack() itself, before a byte is
 #      assembled and long before the CRC is computed -- a pak with a good CRC
@@ -71,7 +84,9 @@
 #      have flashed it. Re-asserted here against the finished file.
 #   2. verify/check_recording_default.sh -- the pak must not record at home.
 #
-# No sudo needed (unsquashfs -no-xattrs, mksquashfs -all-root).
+# No sudo needed (unsquashfs -no-xattrs, mksquashfs -all-root). The encoder
+# layer's kernel-code gate needs qemu-user and the aarch64 binutils as well;
+# without them the build fails, it does not skip the gate.
 #
 # Usage:
 #   [SOCCERCAM_ROOTSHELL=none|recovery|lan] [ROLLOVER_SECS=60] [SOCCERCAM_COMMIT=<hash>] \
@@ -86,6 +101,15 @@
 set -euo pipefail
 STOCK="${1:?}"; OUT="${2:?}"; KBPS="${3:?}"; USER="${4:?}"; PASS="${5:?}"; RES_GB="${6:?}"; shift 6
 HOME_MACS="$*"; [[ -n "$HOME_MACS" ]] || { echo "ERROR: home MAC required"; exit 1; }
+# Absolute, because the build runs from a temporary directory.
+[[ -f "$STOCK" ]] || { echo "ERROR: stock pak '$STOCK' not found" >&2; exit 1; }
+STOCK="$(cd "$(dirname "$STOCK")" && pwd)/$(basename "$STOCK")"
+[[ -d "$(dirname "$OUT")" ]] || { echo "ERROR: output directory '$(dirname "$OUT")' not found" >&2; exit 1; }
+FINAL="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
+[[ ! "$STOCK" -ef "$FINAL" ]] || { echo "ERROR: <out.pak> is the stock pak" >&2; exit 1; }
+# A failed build must not leave an earlier pak of the same name where the new
+# one was expected.
+rm -f "$FINAL"
 ROOTSHELL="${SOCCERCAM_ROOTSHELL:-none}"
 case "$ROOTSHELL" in
   none)     ROOTSHELL_BIND="" ;;
@@ -128,6 +152,10 @@ for x in "$NS_TPL" "$REC_SH" "$REC_C" "$SC_SH" "$LUT_C" "$RS_SH"; do
 done
 command -v aarch64-linux-gnu-gcc >/dev/null || { echo "ERROR: need aarch64-linux-gnu-gcc"; exit 1; }
 WORK="$(mktemp -d)"; trap "rm -rf '$WORK'" EXIT; cd "$WORK"
+# Steps 1-11 write the pak WITHOUT the encoder layer here, under the final name
+# (the manifest records it); step 12 turns it into <out.pak>.
+mkdir "$WORK/base"
+OUT="$WORK/base/$(basename "$FINAL")"
 HOME_MACS_LC=$(echo "$HOME_MACS" | tr 'A-Z' 'a-z')
 
 echo "==> 1) extract app + rootfs"
@@ -203,7 +231,14 @@ awk '/^do_rollover\(\)/,/^}/' <<<"$NS_CODE" | grep -qE '^[[:space:]]*sync([[:spa
   || { echo "ERROR: do_rollover does not sync -- the closed segment may never reach the card"; exit 1; }
 grep -q "ROLLOVER_SECS_DEFAULT=\"$ROLLOVER_SECS\"" <<<"$NS_CODE" \
   || { echo "ERROR: rollover default did not bake in as $ROLLOVER_SECS"; exit 1; }
-echo "   S99_NetState v3 gates passed (logout, away-guard, sync, default=${ROLLOVER_SECS}s)"
+# Which routers are home, and that the home clean-up leaves the day's folder
+# for the recorder to write into: run against the template being installed.
+if ! sh "$ROOT/verify/test_netstate_home.sh" > "$WORK/netstate_test.txt" 2>&1; then
+  cat "$WORK/netstate_test.txt"
+  echo "ERROR: verify/test_netstate_home.sh failed; not building a pak around this daemon"
+  exit 1
+fi
+echo "   S99_NetState v3 gates passed (logout, away-guard, sync, default=${ROLLOVER_SECS}s; $(tail -1 "$WORK/netstate_test.txt"))"
 
 echo "==> 6) build + install recover_mp4 (static aarch64) + boot script"
 HELIX_SRC="$ROOT/recover/helix/ESP8266Audio/src/libhelix-aac"
@@ -351,10 +386,27 @@ python3 "$PAK_DIR/pak_repack.py" --check-boot-chain "$STOCK" "$OUT"
 echo "==> 11) GATE: this pak must not record at home"
 bash "$ROOT/verify/check_recording_default.sh" "$OUT"
 
+echo "==> 12) the encoder layer (build_roi_qp.sh): picture regions, field bands, recording bitrate"
+ROIQP_MULTIWIN=1 SOCCERCAM_COMMIT="$COMMIT" bash "$HERE/build_roi_qp.sh" "$OUT" "$FINAL"
+[[ -f "$FINAL" ]] || { echo "ERROR: the encoder layer wrote no pak"; exit 1; }
+
+echo "==> 13) GATE: the finished pak's boot chain is byte-identical to stock"
+python3 "$PAK_DIR/pak_repack.py" --check-boot-chain "$STOCK" "$FINAL" \
+  || { rm -f "$FINAL"; echo "ERROR: boot chain differs from stock; the pak was removed"; exit 1; }
+
 echo "==================================================================="
-echo " SOCCERCAM: download unlock, bitrate cap, free-space reserve, home/away"
-echo " recording with rollover, power-cut recovery, seam calibration."
+echo " SOCCERCAM: $FINAL"
+echo " Download unlock, bitrate cap, free-space reserve, home/away recording with"
+echo " rollover, power-cut recovery, seam calibration, picture-region quality,"
+echo " and a higher bitrate while recording."
 echo " Boot chain verified identical to stock; recording defaults to off at home."
+echo
+echo " While recording the main stream runs at the rate in"
+echo "   /etc/soccercam_bitrate.conf.default (35 Mbps as shipped: about 15.8 GB an"
+echo "   hour against 9.4 GB at the camera's own limit). Change it without a"
+echo "   reflash: /mnt/sda/soccercam/bitrate.conf (runtime/bitrate/bitrate.conf.example)."
+echo " Picture regions do nothing until /mnt/sda/soccercam/roi.conf exists, and the"
+echo "   field bands nothing until auto=1 is set in /mnt/sda/soccercam/fieldroi.conf."
 echo
 case "$ROOTSHELL" in
   none)

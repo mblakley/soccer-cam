@@ -4,6 +4,126 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-ENC-15: how high the recorder can go, and for how long — 35 Mbps is the default; no rate was free of missing frames (2026-11-29)
+
+**Question:** EXP-ENC-14 recorded two minutes at 30 Mbps. What is the highest rate the camera can
+record at for the length of a game, with the one-minute rollover running, and lose no frames?
+
+**Setup:** build 4928 for the measurements, build 4931 at the end. Rate set with `setevbr` as in
+EXP-ENC-14, with the minimum and "still" QP at 8 so that the still room demanded the full rate.
+Each finished file was read from the card over HTTP and its video timing table (`stts`) parsed: a
+frame is counted **missing** where a sample lasts 100 ms instead of 50. Kernel `size not enough`
+messages were counted throughout and were zero in every run below.
+
+**Result 1 — two-minute recordings, no rollover (override helper):**
+
+| asked | recorded | missing frames |
+|---|---|---|
+| 30 Mbps | 30.03 | 0 |
+| 35 | 35.03 | 0 |
+| 40 | 40.01 | 0 |
+| 45 | 45.01 | 0 (run twice) |
+| 47.5 | | 2 |
+| 50 | | 1 (run twice) |
+| 60 | 59.93 | some (100 ms gaps) |
+
+So the frame loss EXP-ENC-14 saw at 40 and 50 Mbps was in the live-view path, not the encoder or
+the recorder: the same rates record. 45 was taken as the ceiling to test for longer.
+
+**Result 2 — 88 minutes with rollover.** The camera was made to record through its own recording
+daemon, as at a field (a router address that does not exist put in `home_macs.txt`, so the daemon
+decided it was away), rolling a segment every 60 s. 84 segments, 86.8 minutes of video, 23.5 GB.
+The rate was changed during the run. Counted by the rate each segment was actually recorded at:
+
+| rate | segments | minutes | frames | missing | per minute |
+|---|---|---|---|---|---|
+| 45 Mbps | 22 | 23.9 | 28,725 | 9, in 8 segments | 0.38 |
+| 40 | 8 | 8.1 | 9,746 | 5, in 4 segments | 0.62 |
+| 35 | 34 | 34.5 | 41,397 | 2, in 2 segments | 0.06 |
+| 30 | 8 | 8.1 | 9,774 | 0 | 0 |
+| 20.97 (same command) | 6 | 6.0 | about 7,250 | 0 | 0 |
+
+Every missing frame was a single one, in the middle of a segment (frame 500 to 1100 of about 1200),
+never at a rollover. Rollovers did not reset the rate control. Two rollovers did not split (two
+segments of about two minutes). Six more segments span a change of rate or the reset below: four
+had no missing frame, one (the last at 20.97, during which the rate was changed) had 2, and one is
+the reset. The segment straight after the change from 20.97 to 30 recorded 10.2 Mbps and the next
+30.2; not explained.
+
+**Result 3 — the camera's application put its own rate back once, by itself.** At 65.8 minutes
+the rate-control row read the stock values again. The segment that covers it lost 19 frames
+(about a second) and recorded at 11.9 Mbps until the rate was set again. The last lines of the
+kernel log were the sensor interface being switched off and on and the exposure settling, which is
+what a day/night switch looks like, and it was dusk; the log has no timestamps, so that is not
+established. Whatever the cause, it answers the question EXP-ENC-14 left open: the rate has to be
+watched and set again, not set once.
+
+**Result 4 — missing frames are not peculiar to the higher rates.** Recordings already on the
+card from 2026-08-22, made at the camera's own rate control on a quiet scene (1.2 Mbps): 4 single
+missing frames in 15 minutes (0.27 a minute). Two one-minute recordings at 35 Mbps on build 4931
+at the end of the day: one with none missing, one with 3 (at 14.5 s, 42.8 s and 60.4 s). All the
+35 Mbps recordings of the day together: 5 missing in 38.5 minutes (0.13 a minute); 40 and 45
+together: 14 in 38 minutes (0.37). **No rate tested, the camera's own included, recorded for long
+with no frame missing.** What can be said is that at 30 and 35 the loss is no higher than in that
+one sample at the camera's own rate, and at 40 and 45 it is about three times higher than at 35.
+One more file from 2026-08-22 is a warning about all of these numbers: two minutes at 20.7 Mbps,
+the camera's own rate control at its cap (scene not known), with 26 frames missing, 19.8 fps
+overall. That is twenty times worse than anything measured here on a still room, so the still-room
+figures may not carry over to a scene that really fills the rate. The rates were run one
+after another, not interleaved, so a cause that came and went with the time of day is not ruled
+out. What drops the frame is not known: the kernel logs nothing.
+
+**Result 5 — a defect in the recording daemon, found on the way.** After the daemon deleted a
+recording made at home it also removed that day's folder (`rmdir`). The camera's recorder does not
+create the folder again: with recording switched on it then wrote nothing, with no error anywhere,
+until the folder existed again or the camera rebooted. A camera that starts cold at a field is not
+affected (the recorder makes the folder at its first recording after boot); one that was at home
+and is then carried, powered, to a field on the same day would have recorded nothing.
+
+**What was built from this (build 4931):**
+- `S39_Bitrate`: 35 Mbps while the recording daemon says the camera is recording, the camera's
+  own rate otherwise; settable 21 to 45 with a file on the card. It checks every 20 s and sets
+  the rate again if the application has put its own back (Result 3).
+- `S99_NetState`: the day's folder is left in place (Result 5), and `home_macs.txt` now adds to
+  the routers baked into the build instead of replacing them.
+
+**Checked on the camera:**
+- `S39_Bitrate`, run from `/tmp` on build 4928 through a real recording started by the daemon:
+  untouched at home; 35 Mbps in the encoder 12 s after recording started; set again 20 s after
+  the application was made to reset it (`SetEnc`); a new rate in the file applied in 20 s; the
+  application's rate back 4 s after recording stopped. **The first two runs failed and showed two
+  faults the offline test had passed**: the kernel's table has stray carriage returns in front of
+  the row for the main stream, so the script could not read it at all; and the table shows the old
+  rate for up to 0.15 s after a write, so an immediate read-back reported a failure that was not
+  one. Both are fixed, and the test's model of the table now reproduces both.
+- Build 4931 after the flash: the installed script has the md5 of the source and is running; at
+  home the encoder is at the stock values and nothing is recorded. The installed script, run as a
+  second copy against a stand-in for the daemon's log, took the real encoder to 35 Mbps, then to
+  30 with a quantiser floor of 22 from a file, then back.
+- `home_macs.txt` holding only an address that is not this network's: the camera stayed home and
+  did not record for 100 s (on 4928 the same file started a recording within 30 s).
+- Two 45-second recordings one after the other with a home clean-up between them and no reboot:
+  both wrote a file, and the day's folder was still there, empty, after each clean-up.
+- A one-minute recording at 35 Mbps made on 4931: 34.95 Mbps, 1220 frames, decodes in ffmpeg
+  with no error (H.265 Main, level 5.0 as declared).
+
+**Limits, all real:**
+- Still a still room forced to demand bits. On a game the encoder sits at QP 34 to 35 at the
+  stock cap; with `min_qp` at its default of 25 the rate at home is 1 to 2 Mbps, so nothing here
+  shows what `S39_Bitrate`'s exact command (floor 25, still QP 32) delivers on a pitch, only that
+  the encoder accepts it. Whether 35 Mbps improves the far side of a pitch is not measured.
+- Recording through the daemon cannot be started at home on 4931 (that is the point of the
+  `home_macs.txt` change), so on 4931 the installed script was driven by a stand-in signal, and by
+  the real daemon only as the same file on 4928.
+- Frame loss: small counts. 2 in 34.5 minutes and 3 in 1 minute are both 35 Mbps.
+- The stream declares H.265 level 5.0, Main tier, whose bitrate limit is 25 Mbps. Above that the
+  file is outside what it declares. ffmpeg decodes it; no other player was tried.
+- The live view loses frames above about 35 Mbps (EXP-ENC-14) while the recording does not.
+- At 35 Mbps an hour is 15.8 GB against 9.4 at the stock limit.
+
+**Camera left:** build 4931, at home, not recording, rate control at the application's values
+(verified), no override flag, no `home_macs.txt`, every test clip removed by the recording daemon.
+
 ## EXP-ENC-14: the main stream above the 20.97 Mbps cap — clean to 35 Mbps, the recorder keeps up at 30, the QP floor moves (2026-11-29)
 
 **Hypothesis:** the 20.97 Mbps ceiling is enforced only in the camera's app (EXP-ENC-06), so the

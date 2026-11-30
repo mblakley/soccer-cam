@@ -1,0 +1,31 @@
+# Settings for S39_Bitrate — the main stream's bitrate while the camera records.
+#
+# Copy to /mnt/sda/soccercam/bitrate.conf on the camera's SD card to change
+# them. It is re-read every 20 s; no reboot. Delete the file to go back to the
+# values baked into the firmware (the ones below). Any malformed line, unknown
+# key, repeated key or out-of-range value rejects the whole file, and the
+# stream is then left at the rate the camera's own settings give it
+# (the reason is in /mnt/sda/soccercam/bitrate.log).
+#
+# mbps     megabits per second while recording.
+#            0        leave the stream alone: the camera's own setting applies,
+#                     at most 20480 kbps
+#            21..45   set this rate when recording starts, put the camera's own
+#                     rate back when it stops
+#          35 is the default. No rate records for long with no frame missing,
+#          the camera's own included; at 30 and 35 the loss was no higher than
+#          the camera's own (5 single frames in 38 minutes at 35), at 40 and
+#          45 about three times higher (EXP-ENC-15). An hour of recording is
+#          about 0.45 GB per Mbps: 9.4 GB at the stock limit, 15.8 GB at 35.
+#          The live view loses frames above about 35 Mbps; the recording does
+#          not.
+#
+# min_qp   8..25. The lowest quantiser the encoder may use. 25 is what the
+#          camera uses. Lower lets the encoder spend more on a region that has
+#          bits to spare, which only matters with the field bands on. Not
+#          measured on a game.
+#
+# This changes nothing about when the camera records; that is S99_NetState's.
+
+mbps=35
+min_qp=25
