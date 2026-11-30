@@ -616,6 +616,93 @@ async def test_idempotent_upload_when_youtube_video_id_present(
 
 
 @pytest.mark.asyncio
+async def test_rerender_uploads_a_new_cut_instead_of_reusing_the_old_video(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A re-render: the claim says ``upload_new_video`` and the reel still carries its
+    previous video. That id is the old cut, not this run's upload, so the processor uploads
+    the new cut and reports the new id."""
+    _stage_recording(tmp_path, "game-A")
+
+    reel = {"id": "reel-rerender", "title": "New moments", "status": "pending"}
+    claimed = dict(
+        reel, status="generating", youtube_video_id="YT_OLD_CUT", upload_new_video=True
+    )
+    work = _work(
+        {"reel-rerender": [_make_clip(0, "game-A")]},
+        claims={"reel-rerender": claimed},
+        latest={"reel-rerender": dict(claimed)},
+    )
+    yt = MagicMock()
+    yt.upload_video = MagicMock(return_value="YT_NEW_CUT")
+
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    await _drain(processor, reel)
+    await asyncio.sleep(0)
+
+    yt.upload_video.assert_called_once()
+    (result,) = _only(work, "complete")
+    assert result["youtube_video_id"] == "YT_NEW_CUT"
+    assert work.called("fail") == []
+
+
+@pytest.mark.asyncio
+async def test_rerender_retry_reuses_its_own_earlier_upload(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A re-render whose earlier attempt uploaded the new cut but failed to report it: the
+    reel now carries that new id (different from the one at claim time), which is this
+    render's upload, so it is reused rather than uploaded twice."""
+    _stage_recording(tmp_path, "game-A")
+
+    reel = {"id": "reel-retry", "title": "New moments", "status": "pending"}
+    claimed = dict(
+        reel, status="generating", youtube_video_id="YT_OLD_CUT", upload_new_video=True
+    )
+    work = _work(
+        {"reel-retry": [_make_clip(0, "game-A")]},
+        claims={"reel-retry": claimed},
+        latest={"reel-retry": dict(claimed, youtube_video_id="YT_NEW_CUT_EARLIER")},
+    )
+    yt = MagicMock()
+    yt.upload_video = MagicMock(return_value="YT_SHOULD_NOT_UPLOAD")
+
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    await _drain(processor, reel)
+    await asyncio.sleep(0)
+
+    yt.upload_video.assert_not_called()
+    (result,) = _only(work, "complete")
+    assert result["youtube_video_id"] == "YT_NEW_CUT_EARLIER"
+
+
+@pytest.mark.asyncio
+async def test_without_the_rerender_flag_an_existing_video_is_reused_as_before(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A server that sends no ``upload_new_video``: the existing id is reused, as before."""
+    _stage_recording(tmp_path, "game-A")
+
+    reel = {"id": "reel-legacy", "title": "Legacy server", "status": "pending"}
+    claimed = dict(reel, status="generating", youtube_video_id="YT_EXISTING")
+    work = _work(
+        {"reel-legacy": [_make_clip(0, "game-A")]},
+        claims={"reel-legacy": claimed},
+        latest={"reel-legacy": dict(claimed)},
+    )
+    yt = MagicMock()
+    yt.upload_video = MagicMock(return_value="YT_SHOULD_NOT_UPLOAD")
+
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    await _drain(processor, reel)
+    await asyncio.sleep(0)
+
+    yt.upload_video.assert_not_called()
+    (result,) = _only(work, "complete")
+    assert result["youtube_video_id"] == "YT_EXISTING"
+
+
+@pytest.mark.asyncio
 async def test_latest_error_proceeds_with_upload(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
