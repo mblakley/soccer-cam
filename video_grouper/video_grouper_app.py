@@ -261,6 +261,8 @@ class SoccerCamApp:
                 download_processor=dl_proc,
                 poll_interval=self.poll_interval,
             )
+            # A camera found at a new address is saved here (cameras/relocate).
+            poller.config_path = self.config_path
             self.camera_pollers[cam_name] = poller
 
         # Backward compat: expose first camera's processors as singular attributes
@@ -998,6 +1000,15 @@ class SoccerCamApp:
             for dp in self.download_processors.values()
         )
 
+    def _has_active_transfer(self) -> bool:
+        """A download writing a file, or an upload in progress: what a
+        config-change restart waits for. A config change can come from the
+        service itself (a camera found at a new address), so it must not cut an
+        upload off partway either."""
+        upload = getattr(self, "upload_processor", None)
+        uploading = getattr(upload, "_in_progress_item", None) is not None
+        return uploading or self._has_active_download()
+
     def _shutdown_for_upgrade(self) -> None:
         """Called by the update-check processor after a successful
         installer spawn. Signals a clean shutdown so the FastAPI
@@ -1175,9 +1186,9 @@ class SoccerCamApp:
         coalesce window so we don't restart with a half-written file.
         """
         deferred = 0
-        while self._has_active_download() and deferred < self._CONFIG_DEFER_MAX:
+        while self._has_active_transfer() and deferred < self._CONFIG_DEFER_MAX:
             logger.info(
-                "Config-watch: deferring restart — download in progress (%ds elapsed of %ds max).",
+                "Config-watch: deferring restart — download or upload in progress (%ds elapsed of %ds max).",
                 deferred,
                 self._CONFIG_DEFER_MAX,
             )
