@@ -149,5 +149,6 @@ def motion_metrics(
         "reversals_per_min": rev / minutes if minutes > 0 else None,
         "idle_ratio": float(np.mean(np.abs(v) < moving_degps)) if len(v) else None,
         "zoom_rate_p95": p95(z),
+        "hfov_mean": float(arr[valid, 2].mean()) if n_valid else None,
         "lag_s": _lag(bx, pan, runs, fps),
     }
