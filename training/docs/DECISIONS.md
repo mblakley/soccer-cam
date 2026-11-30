@@ -91,6 +91,10 @@ framing, so no planner change can win capture. Known cost: off-centre framing on
 excursions; revisit the window length with capture@600 guarded. Reverting is a config
 change (`plan_follow_gain_scale=1`, `plan_smooth_s=0`).
 
+**Owner approval (Mark, 2026-11-30):** after reviewing the before/after clips (spc g10393 and
+g58582) he chose to make it the default. The follow-up stays open: try a shorter smoothing
+window (0.5-0.75 s) to reduce the off-centre framing.
+
 ---
 
 ## 2026-11-27: A person can skip a download that keeps failing (`skipped` file status) (Mark)
