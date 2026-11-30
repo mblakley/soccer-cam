@@ -81,6 +81,9 @@ async def _run(args) -> None:
         print(f"=== {name}: ok={ok} in {time.time() - t0:.0f}s ===", flush=True)
         if not ok:
             raise SystemExit(f"{name} returned False")
+        if name == args.stop_after:
+            print(f"stopped after {name} (artifacts in {work})", flush=True)
+            return
     print(f"chain complete -> {out_path}", flush=True)
 
 
@@ -101,6 +104,12 @@ def main() -> None:
     ap.add_argument("--out-name", default="broadcast.mp4")
     ap.add_argument("--stride", type=int, default=4)
     ap.add_argument("--target-width", type=int, default=None)
+    ap.add_argument(
+        "--stop-after",
+        choices=["ball_detect", "ball_select", "plan_camera"],
+        default=None,
+        help="stop after this step (e.g. check the track before rendering)",
+    )
     args = ap.parse_args()
     asyncio.run(_run(args))
 
