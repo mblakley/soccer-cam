@@ -65,6 +65,8 @@ ARMS: dict[str, tuple[dict, dict]] = {
     "zp05": ({}, {"smooth_s": 0.5}),
     "fzp05": (_FAST, {"smooth_s": 0.5}),
     "fzp10": (_FAST, {"smooth_s": 1.0}),
+    "fzp06": (_FAST, {"smooth_s": 0.6}),
+    "fzp075": (_FAST, {"smooth_s": 0.75}),
     "dz10": ({"deadzone_frac": 0.10}, {}),
     "fdz10zp05": ({**_FAST, "deadzone_frac": 0.10}, {"smooth_s": 0.5}),
     "fzp05cap": (

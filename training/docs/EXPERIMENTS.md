@@ -4,6 +4,19 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CAM-06 PRE-REGISTRATION: a shorter smoothing window (2026-11-30, before numbers)
+
+fzp10's cost is off-centre framing on short excursions (capture@600 near -0.021 vs the old
+planner). Arms: `fzp075` and `fzp06` (same fast follow, sigma 0.75 s / 0.6 s); `fzp05` was
+already scored in EXP-CAM-01 (it failed the reversal criterion on 7 of 8 games). Fixed chain,
+same 8 / 7 games. **A shorter window replaces fzp10 as the default if** it still passes
+EXP-CAM-01's rules 1-3 against the old planner, AND its pooled capture@600 near is higher
+than fzp10's, AND its containment is no worse than fzp10's in any band (point estimate
+>= -0.005, no decisive loss). If both pass, the longer window (smoother); if neither, fzp10
+stays.
+
+---
+
 ## EXP-CAM-03 RESULT: the far-hold (dcB) on the fixed chain — right direction, not decisive; stays off (2026-11-30)
 
 dcB vs plain selection, both on the fixed chain (no sizes; plain reproduces far 0.842 exactly),
