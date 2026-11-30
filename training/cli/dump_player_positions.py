@@ -121,6 +121,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--thr", type=float, default=0.30)
     ap.add_argument("--providers", default="CUDAExecutionProvider,CPUExecutionProvider")
     ap.add_argument("--max-keyframes", type=int, default=0, help="stop early (test)")
+    ap.add_argument(
+        "--every", type=int, default=1, help="use every Nth keyframe of a segment"
+    )
     args = ap.parse_args(argv)
 
     import onnxruntime as ort
@@ -150,13 +153,15 @@ def main(argv: list[str] | None = None) -> None:
         if not cands:
             _fail(f"no video file for segment {seg['seg']} in {vdir}")
         off = int(seg["global_offset"])
-        for f, img in iter_keyframes(cands[0]):
+        for k, (f, img) in enumerate(iter_keyframes(cands[0])):
+            if k % args.every:
+                continue
             if flip is None:
                 a = detect_frame(img, session, args.thr, args.tiles)
                 b = detect_frame(img[::-1, ::-1].copy(), session, args.thr, args.tiles)
                 vote[0] += _in_field(a, polyf)
                 vote[1] += _in_field(b, polyf)
-                if vote[0] + vote[1] >= 60 or n >= 16:
+                if vote[0] + vote[1] >= 300 or n >= 8:
                     flip = vote[1] > vote[0]
                     print(f"orientation votes {vote} -> flip={flip}", flush=True)
                 boxes = b if vote[1] > vote[0] else a
