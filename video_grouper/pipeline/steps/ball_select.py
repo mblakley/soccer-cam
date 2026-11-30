@@ -72,6 +72,11 @@ class BallSelectStepConfig(BaseModel):
     select_max_gap_frames: int = 24
 
 
+# ball_detect writes candidates/2; candidates/1 artifacts from older runs
+# still on disk are read too (their rows simply carry no size).
+_ACCEPTED_SCHEMAS = ("candidates/2", "candidates/1")
+
+
 def _rows_to_candidates(rows: list) -> list[Candidate]:
     """Artifact rows -> Candidates. candidates/2 rows are (x, y, score, size_px);
     legacy candidates/1 rows are (x, y, score) -> size_px stays None (the
@@ -92,9 +97,10 @@ def _run_selection(
 ) -> int:
     with open(detections_path, encoding="utf-8") as f:
         art = json.load(f)
-    if art.get("schema") != "candidates/1":
+    if art.get("schema") not in _ACCEPTED_SCHEMAS:
         raise RuntimeError(
-            f"select: {detections_path} is not a candidates/1 artifact "
+            f"select: {detections_path} is not a candidates/2 (or legacy "
+            "candidates/1) artifact "
             f"(got {art.get('schema')!r}) — re-run ball_detect."
         )
     with open(polygon_path, encoding="utf-8") as f:
