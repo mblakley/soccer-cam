@@ -1,6 +1,8 @@
 # Getting Started with Soccer-Cam
 
-This guide walks you through everything from buying hardware to watching your first uploaded game video. Follow each step in order.
+This guide walks you through everything from buying hardware to watching your first uploaded game video. Follow each step in order. It describes soccer-cam 1.0.0.
+
+You don't need to know anything about networks: plug the camera in at home, run setup, and pick the camera it finds.
 
 ---
 
@@ -47,22 +49,24 @@ For detailed hardware assembly instructions, see [HARDWARE_SETUP.md](HARDWARE_SE
 
 1. Insert the microSD card into the camera
 2. Mount the camera on the tripod using the bracket and pipe strap
-3. Connect the camera to your home network with an ethernet cable
-4. Power the camera using the battery pack or a wall adapter
+3. Plug the camera into your home router with an ethernet cable (a Reolink Duo 3 PoE goes through its PoE injector, which also powers it)
+4. Power the camera (PoE injector, battery pack or wall adapter)
+
+There is nothing to change in your router or in the camera's network settings.
 
 ### Camera Configuration (One-Time)
 
-**Reolink:** soccer-cam's setup configures the camera for you, through the camera's own settings, right after you pick it. It shows what it will set, you press **Apply**, and it shows what the camera reports for each setting afterwards:
+**Reolink:** soccer-cam's setup (Step 3) configures the camera for you, through the camera's own settings, right after you pick it. It shows what it will set, you press **Apply**, and it shows what the camera reports for each setting afterwards:
 
 1. **Video quality** -- the highest bitrate and frame rate the camera offers, a keyframe every 2 seconds, High profile.
 2. **Recording** -- on stock firmware, always on: the camera then records whenever it has power, whatever the network, and overwrites the oldest recording when the card is full. On [custom firmware](../reolink-firmware-patching/docs/STOCK_VS_CUSTOM.md) the camera records by itself whenever it is not on your home network and does not record at home, so setup leaves recording alone.
 3. **Clock** -- the camera keeps its time from the internet, in your computer's time zone, with daylight saving.
 4. **Picture** -- an outdoor-field picture profile (you can untick it).
-5. **Network address** -- left as your router gives it (DHCP); you don't need a fixed address. If the router gives the camera a new address, soccer-cam finds it again on your home network by itself, within about an hour. Setup can keep the current address fixed instead (an advanced option, off by default): only choose it if you also reserve that address for the camera in your router, because otherwise the router can give it to another device, and a camera with a fixed address can't be reached on any other network.
+5. **Network address** -- left as your router gives it; there is nothing to set. If the router later gives the camera a new address, soccer-cam finds it again by itself within about an hour. (Setup offers to keep the address fixed instead, an advanced option that is off by default and needs a matching setting in your router; most people should leave it off.)
 
-At a game: power the camera off, carry it to the field, set it up, and power it on. It records.
+At a game: power the camera off, carry it to the field, set it up, and power it on. It records, with or without a network at the field.
 
-**Dahua:** connect to the camera's web interface (usually `http://<camera-ip>`) and set auto-record on power-on and the highest bit rate and frame rate. Its network can stay on DHCP: soccer-cam finds the camera again if its address changes.
+**Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Setup does not change this camera's own settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
 
 On either make, **disable AI features** (motion detection, face detection, etc.) if they reduce the frame rate.
 
@@ -73,15 +77,13 @@ On either make, **disable AI features** (motion detection, face detection, etc.)
 ### Option A: Windows Installer (Recommended)
 
 1. Download `SoccerCamSetup.exe` from the [Releases page](https://github.com/mblakley/soccer-cam/releases)
-2. Run the installer. It will ask for:
-   - **Storage path** -- where to save videos and config (e.g., `C:\SoccerCam`)
-   - **Camera IP** -- the static IP you configured in Step 2
-   - **Camera username and password** -- the login credentials for your camera
-3. The installer will:
-   - Install the background service (starts automatically)
-   - Install the system tray app (starts on login)
-   - Create your config file
-4. You'll see a soccer-cam icon in your system tray -- right-click it to access settings and monitor progress.
+2. Run the installer. It installs the background service (starts automatically) and the system tray app (starts on login).
+3. Setup opens in your browser (or right-click the tray icon and choose **Open Dashboard**). It asks for:
+   - **Storage** -- where to save videos (the suggested folder is fine)
+   - **Camera** -- click **Scan for cameras**, pick yours, and enter the camera's password
+   - **Camera settings** (Reolink) -- check what setup will set and click **Apply**
+   - **Team Tech Tools** and **YouTube** -- optional; you can skip both and set them up later
+4. Click **Save configuration**. You'll see a soccer-cam icon in your system tray -- right-click it to open the dashboard and monitor progress.
 
 ### Option B: From Source (for developers)
 
@@ -99,7 +101,7 @@ Edit `shared_data/config.ini`:
 ```ini
 [CAMERA.default]
 type = dahua                  # or "reolink"
-device_ip = 192.168.1.100    # your camera's static IP
+device_ip = 192.168.1.100    # your camera's address (setup's scan finds it)
 username = admin
 password = your_camera_password
 
