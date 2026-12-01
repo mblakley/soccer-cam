@@ -111,8 +111,8 @@ def build_features(
     ]
 
     # depth bands over the whole dump -> per-band sorted scores for cross-frame percentile
-    all_exp = np.concatenate([e for e in expected if len(e)]) if n else np.zeros(0)
-    all_sc = np.concatenate([s for s in scores if len(s)]) if n else np.zeros(0)
+    all_exp = np.concatenate(expected) if n else np.zeros(0)
+    all_sc = np.concatenate(scores) if n else np.zeros(0)
     edges = (
         np.quantile(all_exp, np.linspace(0, 1, _N_DEPTH_BANDS + 1)[1:-1])
         if len(all_exp)

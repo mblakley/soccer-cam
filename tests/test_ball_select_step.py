@@ -86,7 +86,8 @@ def test_select_writes_dense_trajectory(tmp_path, schema):
     populated = _run_selection(_read_candidates(str(det)), str(poly), str(out), cfg)
     traj = json.loads(out.read_text())
     assert populated > 0
-    assert len(traj) == 24 * 4 + 1  # dense from frame 0 through the last sample
+    assert len(traj) == 25 * 4
+    assert traj[-3:] == [None] * 3
     xs = [p[0] for p in traj if p is not None]
     # the physics stack must follow the moving ball, not the bright static
     on_ball = sum(1 for x in xs if abs(x - 1200.0) > 50.0)
@@ -400,3 +401,15 @@ async def test_legacy_local_model_requires_explicit_selector_or_redetection(tmp_
     manifest = _select_setup(tmp_path, {"source": "path", "path": "m.onnx"})
     with pytest.raises(RuntimeError, match="ball_detect or set select_model_path"):
         await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_embedded_selector_with_all_empty_samples(tmp_path):
+    manifest = _select_setup(tmp_path, LICENSED)
+    path = tmp_path / "detections.json"
+    art = json.loads(path.read_text())
+    art.update(frames={"0": [], "4": [], "8": []}, n_frames=11)
+    path.write_text(json.dumps(art))
+    ctx = _ctx(tmp_path, model_payloads={"k@0.9.0": _selector_bytes(tmp_path)})
+    assert await _step().run(manifest, ctx)
+    assert json.loads((tmp_path / "trajectory.json").read_text()) == [None] * 11

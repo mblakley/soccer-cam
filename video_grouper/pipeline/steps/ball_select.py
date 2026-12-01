@@ -183,7 +183,7 @@ def _run_selection(
     track = kalman_smooth(sel, geom)
 
     # Dense per-source-frame trajectory from frame 0 (the plan_camera contract).
-    g_end = int(ef[-1]) + 1
+    g_end = int(art.get("n_frames", ef[-1] + 1))
     traj = upsample_track(track, ef, 0, g_end, max_gap=cfg.select_max_gap_frames)
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(traj, f)
