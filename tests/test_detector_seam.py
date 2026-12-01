@@ -252,3 +252,55 @@ def test_video_feeds_source_frames_and_closes(fixture_video, monkeypatch, fail):
         assert rows == {0: [], 3: [], 6: []}
         assert received == [(i, i / 20, (1200, 1920, 3)) for i in range(7)]
     detector.close.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("licensed", [False, True])
+async def test_box_session_through_detect_and_select(
+    tmp_path, fixture_video, monkeypatch, licensed
+):
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+    from video_grouper.pipeline.steps import ball_detect, ball_select
+
+    class RecordingSession(TensorSession):
+        def get_modelmeta(self):
+            return SimpleNamespace(custom_metadata_map={})
+
+        def run(self, names, feed):
+            # The same tile-local box on every tile. Only in-field boxes can win.
+            return [np.array([[[416, 616, 424, 624, 0.75, 0]]], np.float32)]
+
+    session = RecordingSession([1, 3, 640, 640], [1, 1, 6])
+    cfg = {"model_path": "fixture.onnx"}
+    if licensed:
+        cfg = {"model_key": "fixture"}
+        monkeypatch.setattr(
+            ball_detect,
+            "acquire_licensed_model",
+            lambda *args: SimpleNamespace(session=session, version="0.1.0"),
+        )
+    else:
+        monkeypatch.setattr(ball_detect, "create_session", lambda *args: session)
+        monkeypatch.setattr(ball_select, "_selector_from_model_file", lambda path: None)
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(fixture_video), str(tmp_path / "out.mp4")
+    )
+    poly_path = tmp_path / "field.json"
+    poly_path.write_text(json.dumps({"polygon": FIELD.tolist()}))
+    manifest.put("field_polygon_path", str(poly_path))
+
+    assert await ball_detect.BallDetectStep(
+        ball_detect.BallDetectStepConfig(**cfg)
+    ).run(manifest, ctx)
+    artifact = json.loads((tmp_path / "detections.json").read_text())
+    assert artifact["schema"] == "candidates/2"
+    assert list(artifact["frames"]) == ["0", "4"]
+    assert artifact["frames"]["0"][0] == [420, 620, 0.75, 8]
+    if licensed:
+        assert artifact["model"]["has_selector"] is False
+    assert await ball_select.BallSelectStep(ball_select.BallSelectStepConfig()).run(
+        manifest, ctx
+    )
+    assert json.loads((tmp_path / "trajectory.json").read_text()) == [[420, 620]] * 5
