@@ -2,10 +2,9 @@
 
 A community plugin is a Python *package* (a sub-directory of the community
 plugins dir containing ``__init__.py``) whose top-level import calls
-:func:`video_grouper.pipeline.register_step` — loading the package makes its
-steps available by name in the pipeline config, exactly like a built-in or a
-TTT premium plugin. All three tiers feed the SAME registry; the load order is
-built-in -> community -> TTT (last writer wins on a name collision).
+:func:`video_grouper.pipeline.register_step` or
+:func:`video_grouper.inference.detector_registry.register_detector`.
+Loading the package makes its steps and detector families available by name.
 
 Trust: community plugins are the user's OWN local code, run in-process with the
 orchestrator's full privileges, and are strictly **opt-in** — nothing loads
@@ -28,6 +27,11 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+from video_grouper.inference.detector_registry import (
+    registering_plugin_detectors,
+    remove_plugin_detectors,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,18 +53,20 @@ class CommunityPluginLoader:
 
         For each immediate sub-directory containing an ``__init__.py``, load it
         under the synthetic module name ``vg_community_<dirname>`` and execute
-        it so its ``register_step(...)`` side effects run. A failure in one
-        plugin is logged and skipped (one bad plugin must not break the others),
-        with its partial ``sys.modules`` entry cleaned up. ``sys.path`` is never
-        mutated.
+        it so its registration calls run. A failure in one plugin is logged and
+        skipped, with its detector registrations and partial module cleaned up.
+        ``sys.path`` is never mutated.
         """
         if not self.plugins_dir.is_dir():
             logger.debug(
                 "Community plugins dir %s does not exist; nothing to load",
                 self.plugins_dir,
             )
+            for name in list(self._loaded):
+                self._unload(name)
             return
 
+        found: set[str] = set()
         for entry in sorted(self.plugins_dir.iterdir()):
             if not entry.is_dir():
                 # Loose files are not packages — ignore.
@@ -72,9 +78,25 @@ class CommunityPluginLoader:
                     entry.name,
                 )
                 continue
+            found.add(entry.name)
             self._load_one(entry, init_file)
+        for name in self._loaded.keys() - found:
+            self._unload(name)
+
+    @staticmethod
+    def _clear_package_modules(module_name: str) -> None:
+        for name in list(sys.modules):
+            if name == module_name or name.startswith(module_name + "."):
+                del sys.modules[name]
+
+    def _unload(self, name: str) -> None:
+        self._loaded.pop(name, None)
+        remove_plugin_detectors(("community", (self.plugins_dir / name).absolute()))
+        self._clear_package_modules(f"vg_community_{name}")
 
     def _load_one(self, entry: Path, init_file: Path) -> None:
+        from video_grouper.pipeline import restoring_steps_on_import_failure
+
         module_name = f"vg_community_{entry.name}"
         try:
             spec = importlib.util.spec_from_file_location(
@@ -87,25 +109,24 @@ class CommunityPluginLoader:
                     "Could not build import spec for community plugin %s; skipping",
                     entry.name,
                 )
+                self._unload(entry.name)
                 return
             module = importlib.util.module_from_spec(spec)
+            self._clear_package_modules(module_name)
             # Register before exec so intra-package relative imports resolve.
             sys.modules[module_name] = module
-            spec.loader.exec_module(module)
+            with (
+                restoring_steps_on_import_failure(),
+                registering_plugin_detectors(("community", entry.absolute())),
+            ):
+                spec.loader.exec_module(module)
         except Exception:
             logger.warning(
                 "Failed to load community plugin %s; skipping",
                 entry.name,
                 exc_info=True,
             )
-            # Drop the partially-initialized package AND any submodules it
-            # imported before failing, so a later fixed reload isn't shadowed.
-            for name in [
-                n
-                for n in sys.modules
-                if n == module_name or n.startswith(module_name + ".")
-            ]:
-                del sys.modules[name]
+            self._unload(entry.name)
             return
 
         self._loaded[entry.name] = module

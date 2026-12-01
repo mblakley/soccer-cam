@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, JsonValue, field_validator
 
 # Top-level import: pulls in onnxruntime. In a bundle without the inference
 # stack (e.g. the tray bundle) importing this module fails, and register_steps'
@@ -65,6 +65,8 @@ class BallDetectStepConfig(BaseModel):
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
     model_key: str | None = None
     model_path: str | None = None
+    detector_family: str | None = None
+    detector_options: dict[str, JsonValue] = Field(default_factory=dict)
     box_format: BoxFormat | None = None
     ball_class: int | None = None
     detect_channel: str | None = None  # canary / beta / stable
@@ -96,6 +98,16 @@ class BallDetectStepConfig(BaseModel):
     detect_boundary_margin: float = 0.0
     detect_target_width: int | None = None
 
+    @field_validator("detector_options", mode="before")
+    @classmethod
+    def _parse_detector_options(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except ValueError as exc:
+                raise ValueError("detector_options must be a JSON object") from exc
+        return value
+
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
     if not path:
@@ -126,6 +138,8 @@ def _run_detection_with_session(
         session,
         polygon,
         stride=cfg.detect_frame_interval,
+        detector_family=cfg.detector_family,
+        detector_options=cfg.detector_options,
         box_format=cfg.box_format,
         ball_class=cfg.ball_class,
         top_k=cfg.detect_top_k,
@@ -196,7 +210,12 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         if cfg.model_path:
             use_gpu = cfg.device.startswith(("cuda", "gpu"))
             path = Path(cfg.model_path).resolve()
-            session = await asyncio.to_thread(create_session, path, use_gpu)
+            try:
+                session = await asyncio.to_thread(create_session, path, use_gpu)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"detect: could not open local ONNX model_path {path}: {exc}"
+                ) from exc
             selector = embedded_selector(session)
             digest = selector_digest(selector) if selector is not None else None
             if selector is not None:

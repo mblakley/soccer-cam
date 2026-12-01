@@ -163,6 +163,11 @@ type = ball_detect
 # Ball-detection model source — pick ONE:
 #   model_key  : a TTT-provided model (requires a TTT account, free or premium)
 #   model_path : a community / bring-your-own local model (no TTT account)
+# Leave detector_family unset or use auto to identify built-in ONNX models.
+# To use a registered plugin detector, name its family and set model_path.
+# See docs/BALL_DETECTOR_PLUGINS.md for the package contract and examples.
+# detector_family = auto
+# detector_options = {"score_floor": 0.3}
 # For six-column box exports without declared output semantics, set box_format:
 # xyxy_conf_cls = two corners, confidence and class ID (post-NMS).
 # cxcywh_aux_conf = centre, dimensions, unused field and confidence (single class).

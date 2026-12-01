@@ -98,7 +98,10 @@ def fixture_video(tmp_path):
 
 
 @pytest.mark.parametrize("out_ch", [1, 2])
-def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_ch):
+@pytest.mark.parametrize("family", [None, "heatmap"])
+def test_heatmap_artifact_matches_before_refactor(
+    tmp_path, fixture_video, out_ch, family
+):
     out = tmp_path / "detections.json"
     cfg = BallDetectStepConfig(
         detect_frame_interval=2,
@@ -107,6 +110,7 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_c
         detect_target_width=480,
         detect_far_margin=8,
         detect_top_k=3,
+        detector_family=family,
     )
     _run_detection_with_session(
         str(fixture_video), str(out), TemporalSession(out_ch), FIELD, cfg
@@ -428,3 +432,119 @@ def test_bottom_touching_heatmap_uses_clipped_band_transform():
     assert detector.mask[39, 48]
     rows = detector.detect(DetectorFrame(_red_frame(192, 101), 0, 0.0))
     assert rows[0][:3] == (96, round(src_y, 1), 1.0)
+
+
+@pytest.mark.asyncio
+async def test_community_detector_through_ball_detect_step(
+    tmp_path, fixture_video, monkeypatch
+):
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+    from video_grouper.pipeline.steps import ball_detect
+    from video_grouper.plugins.community_loader import CommunityPluginLoader
+
+    plugins = tmp_path / "plugins" / "community"
+    package = plugins / "fixture_detector"
+    package.mkdir(parents=True)
+    init = package / "__init__.py"
+    init.write_text(
+        """\
+from video_grouper.inference.detector_registry import register_detector
+
+
+class FixtureDetector:
+    def __init__(self, session, config):
+        self.config = config
+        self.frames = 0
+
+    def detect(self, frame):
+        self.frames += 1
+        if not self.config.sampled(frame.index):
+            return []
+        x = float(self.config.detector_options["center_x"])
+        return [(x, 600.0, 0.75, float(self.frames))]
+
+    def close(self):
+        assert self.frames == 7
+
+
+def matches(session):
+    return session.get_outputs()[0].name == "fixture_output"
+
+
+register_detector("fixture_detector", FixtureDetector, matches)
+""",
+        encoding="utf-8",
+    )
+    cfg = BallDetectStepConfig(
+        model_path=str(tmp_path / "fixture.onnx"),
+        detector_family="fixture_detector",
+        detector_options='{"center_x": 420}',
+        detect_frame_interval=2,
+    )
+    session = TensorSession([1, 3, 640, 640], [1, 10, 7])
+    model_path = str(tmp_path / "fixture.onnx")
+    reopened = []
+
+    def open_model(path, use_gpu):
+        reopened.append(str(path))
+        return session
+
+    monkeypatch.setattr(ball_detect, "create_session", open_model)
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(fixture_video), str(tmp_path / "out.mp4")
+    )
+    polygon_path = tmp_path / "field.json"
+    polygon_path.write_text(json.dumps({"polygon": FIELD.tolist()}), encoding="utf-8")
+    manifest.put("field_polygon_path", str(polygon_path))
+    step = ball_detect.BallDetectStep(cfg)
+
+    with pytest.raises(
+        ValueError, match="Unknown ball detector family 'fixture_detector'"
+    ):
+        await step.run(manifest, ctx)
+    loader = CommunityPluginLoader(plugins)
+    try:
+        loader.load_plugins()
+        with pytest.raises(ValueError, match="fixture_detector.*incompatible"):
+            await step.run(manifest, ctx)
+        session.output.name = "fixture_output"
+        with pytest.raises(ValueError, match="Unsupported ball detector"):
+            create_detector(session, DetectorConfig(FIELD, 1920, 1200))
+        assert await step.run(manifest, ctx)
+        assert reopened == [model_path] * 3
+        artifact = json.loads((tmp_path / "detections.json").read_text())
+        assert artifact["schema"] == "candidates/2"
+        assert artifact["model"]["source"] == "path"
+        assert artifact["frames"] == {
+            str(i): [[420.0, 600.0, 0.75, i + 1.0]] for i in (0, 2, 4, 6)
+        }
+    finally:
+        init.unlink()
+        loader.load_plugins()
+
+
+@pytest.mark.parametrize("options", ['{"bad":', "[]", "null"])
+def test_bad_detector_options_fail_validation(options):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="detector_options"):
+        BallDetectStepConfig(detector_options=options)
+
+
+@pytest.mark.asyncio
+async def test_missing_model_path_error(tmp_path, monkeypatch):
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.steps import ball_detect
+
+    def missing(*args):
+        raise FileNotFoundError("missing")
+
+    monkeypatch.setattr(ball_detect, "create_session", missing)
+    cfg = BallDetectStepConfig(model_path=str(tmp_path / "missing.onnx"))
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    with pytest.raises(
+        RuntimeError, match="could not open local ONNX model_path .*missing.onnx"
+    ):
+        await ball_detect.BallDetectStep(cfg)._open_model(ctx)

@@ -599,6 +599,20 @@ class TestPipelinePlacement:
         finally:
             shutdown_app(app)
 
+    def test_community_plugins_stay_unloaded_without_opt_in(
+        self, temp_storage, mock_camera
+    ):
+        cfg = self._config_with_pipeline(temp_storage, enabled=True)
+        with patch(
+            "video_grouper.plugins.community_loader.CommunityPluginLoader"
+        ) as loader:
+            app = SoccerCamApp(cfg, camera=mock_camera)
+            try:
+                assert app.community_plugin_loader is None
+                loader.assert_not_called()
+            finally:
+                shutdown_app(app)
+
     def test_tray_runtime_step_refused_on_linux(self, temp_storage, mock_camera):
         """A tray-runtime step (autocam drives a Windows GUI app) can't run on
         Linux/Docker. The service refuses to start with a clear error."""
