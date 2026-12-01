@@ -43,10 +43,10 @@ class StepContext:
         signing_public_keys: soccer-cam's trust anchors for licences and
             plugin bundles.
         recordings: The ``IRecordingSink`` port (``None`` = report nowhere).
-        model_payloads: In-memory companion payloads read from a licensed
+        model_payloads: In-memory companion payloads read from a detector
             model by one step for a later step of the same run (e.g. the
             selector shipped inside the detector model), keyed
-            ``"<model_key>@<version>"``. Never written to disk.
+            by licensed model key and version or local selector SHA-256. Never written to disk.
     """
 
     group_dir: Path

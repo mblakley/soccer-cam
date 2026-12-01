@@ -49,6 +49,7 @@ from video_grouper.pipeline.steps.licensed_model import (
     acquire_licensed_model,
     embedded_selector,
     payload_key,
+    selector_digest,
 )
 
 logger = logging.getLogger(__name__)
@@ -196,10 +197,17 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         cfg = self.config
         if cfg.model_path:
             use_gpu = cfg.device.startswith(("cuda", "gpu"))
-            session = await asyncio.to_thread(
-                create_session, Path(cfg.model_path), use_gpu
-            )
-            return session, {"source": "path", "path": str(cfg.model_path)}
+            path = Path(cfg.model_path).resolve()
+            session = await asyncio.to_thread(create_session, path, use_gpu)
+            selector = embedded_selector(session)
+            digest = selector_digest(selector) if selector is not None else None
+            if selector is not None:
+                ctx.model_payloads[f"sha256:{digest}"] = selector
+            return session, {
+                "source": "path",
+                "path": str(path),
+                "selector_sha256": digest,
+            }
 
         model_key = cfg.model_key or DEFAULT_MODEL_KEY
         loaded = await asyncio.to_thread(
@@ -216,6 +224,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             ctx.model_payloads[payload_key(model_key, loaded.version)] = selector
         return loaded.session, {
             "source": "licensed",
+            "has_selector": selector is not None,
             "key": model_key,
             "version": loaded.version,
             "channel": cfg.detect_channel,
