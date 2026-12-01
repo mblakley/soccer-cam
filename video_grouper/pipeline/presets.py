@@ -14,15 +14,9 @@ Each preset's step ``type`` is a registered built-in step name
 ``plan_camera`` / ``render`` / ``autocam``); the
 ``step_id`` is set equal to the type for the single-instance presets here.
 
-The model source for the ``detect`` step is intentionally left **unset** in the
-``homegrown`` preset: the user supplies it after selecting the preset. Either
-
-  * sign into TTT, which resolves a ``model_key`` (free or premium tier,
-    decided server-side), or
-  * point ``model_path`` at a local ``.onnx`` (community / bring-your-own).
-
-Seeding either field here would be wrong — there's no universal default, and
-the OSS rule forbids shipping concrete model identifiers.
+The homegrown preset leaves model sources unset. Both field and ball detection
+request their licensed model when signed in. Each step accepts a local
+model_path for installations that supply their own models.
 """
 
 from __future__ import annotations

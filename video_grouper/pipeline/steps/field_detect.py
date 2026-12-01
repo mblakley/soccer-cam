@@ -12,15 +12,9 @@ look for it:
   rejects off-field detections, and bounds the pan to the field's lateral
   extent.
 
-Model source mirrors the ``detect`` step (the freemium boundary lives at TTT,
-not here): ``model_key`` licenses a TTT-provided model (free tier), or
-``model_path`` loads a local plaintext ``.onnx``.
-
-The polygon artifact is **always produced**: with no model configured, or no
-usable polygon found, the step writes the neutral full-frame rectangle
-(``source: "full_frame"``). Downstream steps require the polygon and treat the
-full frame as "the field is everywhere" — full pan range, centred framing, and
-a filter that keeps every in-frame detection.
+A local model_path takes precedence. Signed-in installs request the configured
+model_key or field_outline by default. Downstream heatmap detection and world
+geometry require a complete ten-point outline.
 """
 
 from __future__ import annotations
@@ -51,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 class FieldDetectStepConfig(BaseModel):
-    # Pick exactly one source (or neither — the step then passes through):
+    # A local model takes precedence over the licensed key.
     #   model_key:  ask TTT for a license + encrypted artifact (free tier)
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
     model_key: str | None = None
@@ -62,7 +56,7 @@ class FieldDetectStepConfig(BaseModel):
     # Per-keypoint score floor; points below it don't count as "confident".
     field_score_threshold: float = 0.5
     # Require at least this many truly-confident (>= floor) aggregated keypoints
-    # before trusting the polygon (else fall back to the full-frame default).
+    # before trusting the polygon.
     field_min_keypoints: int = 6
     # Frames sampled across the middle 80% of the video, aggregated per-keypoint
     # (static camera) — more frames => each keypoint is unoccluded in more of them.
@@ -72,15 +66,6 @@ class FieldDetectStepConfig(BaseModel):
     # Fill never-confident keypoints (occluded near-sideline foreground) from
     # their best frame so the polygon stays complete (10 points).
     field_fallback_to_best: bool = True
-
-
-def _video_dims(video_path: str) -> tuple[int, int]:
-    """Return ``(width, height)`` of the video's first stream."""
-    import av
-
-    with av.open(video_path) as container:
-        stream = container.streams.video[0]
-        return stream.width, stream.height
 
 
 def _sample_times(duration: float, n: int) -> list[float]:
@@ -183,62 +168,39 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
         cfg = self.config
         in_path = Path(cast(str, manifest.get("input_path")))
 
-        result = None
-        source = "full_frame"
-        if cfg.model_key:
-            session = await asyncio.to_thread(
-                build_secure_loader_session,
-                self.name,
-                cfg.model_key,
-                cfg.field_detect_channel,
-                cfg.field_detect_pipeline_version,
-                ctx,
-            )
-            source = "model_key"
-        elif cfg.model_path:
+        if cfg.model_path:
             use_gpu = cfg.device.startswith(("cuda", "gpu"))
             session = await asyncio.to_thread(
                 create_field_session, Path(cfg.model_path), use_gpu
             )
             source = "model_path"
         else:
-            session = None
-            logger.info(
-                "field_detect: no model_key/model_path configured; using the "
-                "full-frame polygon"
+            session = await asyncio.to_thread(
+                build_secure_loader_session,
+                self.name,
+                cfg.model_key or "field_outline",
+                cfg.field_detect_channel,
+                cfg.field_detect_pipeline_version,
+                ctx,
             )
+            source = "model_key"
 
-        if session is not None:
-            result = await asyncio.to_thread(
-                _detect_field_polygon,
-                str(in_path),
-                session,
-                cfg.field_score_threshold,
-                cfg.field_min_keypoints,
-                cfg.field_sample_frames,
-                cfg.field_min_confident_frames,
-                cfg.field_fallback_to_best,
+        result = await asyncio.to_thread(
+            _detect_field_polygon,
+            str(in_path),
+            session,
+            cfg.field_score_threshold,
+            cfg.field_min_keypoints,
+            cfg.field_sample_frames,
+            cfg.field_min_confident_frames,
+            cfg.field_fallback_to_best,
+        )
+        if result is None or len(result[0]) != 10:
+            raise RuntimeError(
+                "field_detect: the field-outline model could not produce the required "
+                "10-point field polygon. Check the recording and field model."
             )
-            if result is None:
-                source = "full_frame"
-                logger.warning(
-                    "field_detect: no valid field polygon detected; falling "
-                    "back to the full-frame polygon"
-                )
-
-        if result is None:
-            # Neutral default: the field IS the frame. Downstream filters keep
-            # everything; render frames to the full extent.
-            src_w, src_h = await asyncio.to_thread(_video_dims, str(in_path))
-            polygon = [
-                [0.0, 0.0],
-                [float(src_w), 0.0],
-                [float(src_w), float(src_h)],
-                [0.0, float(src_h)],
-            ]
-            mean_score = 0.0
-        else:
-            polygon, mean_score = result
+        polygon, mean_score = result
 
         polygon_path = in_path.with_name("field_polygon.json")
         payload = {

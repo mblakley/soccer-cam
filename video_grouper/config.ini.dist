@@ -149,8 +149,8 @@ type = stitch_correct
 type = field_detect
 # Field-outline model — finds the playing-field boundary polygon once per game
 # so the track step can drop off-field ball detections and the render step can
-# level + frame the virtual camera to the field. With no model configured the
-# step writes the neutral full-frame polygon instead. Model source — pick ONE:
+# level + frame the virtual camera to the field. The homegrown pipeline requires
+# a ten-point outline. Signed-in installs request field_outline by default.
 #   model_key  : a TTT-provided model (requires a free TTT account)
 #   model_path : a community / bring-your-own local model (no TTT account)
 # model_key = field_outline
