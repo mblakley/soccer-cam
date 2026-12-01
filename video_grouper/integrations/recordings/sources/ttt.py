@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any
 
 from video_grouper.integrations.registry import provides
+from video_grouper.integrations.ttt_recording_time import recording_time_iso
 
 from ..base import IRecordingSink, StepReport
 
@@ -94,7 +95,9 @@ class TTTRecordingSink(IRecordingSink):
         cameras: Any = None,
         storage_path: str | None = None,
         machine_id: Any = _UNSET,
+        timezone: str | None = None,
     ):
+        self._timezone = timezone
         self._client = client
         self._storage_path = storage_path
         # This install's id (looked up once): the install that downloads a
@@ -118,6 +121,7 @@ class TTTRecordingSink(IRecordingSink):
             context.ttt_client(),
             cameras=context.ttt_cameras(),
             storage_path=context.storage_path,
+            timezone=getattr(getattr(context.config, "app", None), "timezone", None),
         )
 
     # -- helpers -------------------------------------------------------------
@@ -181,10 +185,8 @@ class TTTRecordingSink(IRecordingSink):
                     "file_group": file_group,
                     "file_size_bytes": (f.metadata or {}).get("file_size"),
                     "duration_seconds": None,
-                    "recording_start": f.start_time.isoformat()
-                    if f.start_time
-                    else None,
-                    "recording_end": f.end_time.isoformat() if f.end_time else None,
+                    "recording_start": recording_time_iso(f.start_time, self._timezone),
+                    "recording_end": recording_time_iso(f.end_time, self._timezone),
                 }
                 for f in files
             ]
@@ -256,7 +258,7 @@ class TTTRecordingSink(IRecordingSink):
                 lambda: self._client.auto_match_video(
                     team_id,
                     video_url,
-                    recorded_at.isoformat(),
+                    recording_time_iso(recorded_at, self._timezone),
                     game_id=game_id,
                     full_field_video_url=full_field_video_url,
                     recording_group_dir=_dir_name(group_dir),
