@@ -11,6 +11,7 @@ from video_grouper.inference.ball_selector import FEATURE_NAMES
 from video_grouper.pipeline import _STEP_REGISTRY  # noqa: PLC2701 (test-only)
 from video_grouper.pipeline.steps.ball_select import (
     BallSelectStepConfig,
+    _read_candidates,
     _run_selection,
 )
 
@@ -82,10 +83,11 @@ def test_select_writes_dense_trajectory(tmp_path, schema):
     out = tmp_path / "trajectory.json"
 
     cfg = BallSelectStepConfig(select_model_path=str(net))
-    populated = _run_selection(str(det), str(poly), str(out), cfg)
+    populated = _run_selection(_read_candidates(str(det)), str(poly), str(out), cfg)
     traj = json.loads(out.read_text())
     assert populated > 0
-    assert len(traj) == 24 * 4 + 1  # dense from frame 0 through the last sample
+    assert len(traj) == 25 * 4
+    assert traj[-3:] == [None] * 3
     xs = [p[0] for p in traj if p is not None]
     # the physics stack must follow the moving ball, not the bright static
     on_ball = sum(1 for x in xs if abs(x - 1200.0) > 50.0)
@@ -99,7 +101,9 @@ def test_select_rejects_wrong_schema(tmp_path):
     poly.write_text(json.dumps({"polygon": POLY}))
     cfg = BallSelectStepConfig(select_model_path="x.npz")
     with pytest.raises(RuntimeError, match="candidates/2"):
-        _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+        _run_selection(
+            _read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg
+        )
 
 
 def test_select_requires_valid_homography(tmp_path):
@@ -111,7 +115,9 @@ def test_select_requires_valid_homography(tmp_path):
     _write_selector_npz(net, len(FEATURE_NAMES))
     cfg = BallSelectStepConfig(select_model_path=str(net))
     with pytest.raises(RuntimeError, match="homography"):
-        _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+        _run_selection(
+            _read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg
+        )
 
 
 def test_step_registered():
@@ -151,7 +157,7 @@ def test_select_reads_what_detect_writes(tmp_path, monkeypatch):
     _write_selector_npz(net, len(FEATURE_NAMES))
     out = tmp_path / "trajectory.json"
     cfg = BallSelectStepConfig(select_model_path=str(net))
-    assert _run_selection(str(det), str(poly), str(out), cfg) > 0
+    assert _run_selection(_read_candidates(str(det)), str(poly), str(out), cfg) > 0
 
 
 # --- where the selector comes from ------------------------------------------
@@ -228,10 +234,23 @@ def _shipped_session(data):
 
 
 @pytest.mark.asyncio
-async def test_select_uses_the_selector_detect_kept_in_memory(tmp_path):
+async def test_select_uses_the_selector_detect_kept_in_memory(tmp_path, monkeypatch):
+    import threading
+
+    loop_thread = threading.get_ident()
+    reads = []
+    load = json.load
+
+    def observe_read(file):
+        if file.name == str(tmp_path / "detections.json"):
+            reads.append(threading.get_ident())
+        return load(file)
+
     manifest = _select_setup(tmp_path, LICENSED)
     ctx = _ctx(tmp_path, model_payloads={"k@0.9.0": _selector_bytes(tmp_path)})
+    monkeypatch.setattr(json, "load", observe_read)
     assert await _step().run(manifest, ctx) is True
+    assert len(reads) == 1 and reads[0] != loop_thread
     assert (tmp_path / "trajectory.json").exists()
     assert not list(tmp_path.glob("*.npz"))
 
@@ -282,6 +301,8 @@ async def test_select_reads_the_selector_inside_a_local_model(tmp_path, monkeypa
     from video_grouper.pipeline.steps import ball_select
 
     data = _selector_bytes(tmp_path)
+    from hashlib import sha256
+
     seen = []
 
     def fake_from_file(path):
@@ -289,7 +310,14 @@ async def test_select_reads_the_selector_inside_a_local_model(tmp_path, monkeypa
         return data
 
     monkeypatch.setattr(ball_select, "_selector_from_model_file", fake_from_file)
-    manifest = _select_setup(tmp_path, {"source": "path", "path": "m.onnx"})
+    manifest = _select_setup(
+        tmp_path,
+        {
+            "source": "path",
+            "path": "m.onnx",
+            "selector_sha256": sha256(data).hexdigest(),
+        },
+    )
     assert await _step().run(manifest, _ctx(tmp_path)) is True
     assert seen == ["m.onnx"]
 
@@ -312,14 +340,21 @@ async def test_select_local_selector_path_wins(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "model",
-    [None, {**LICENSED, "has_selector": False}, {"source": "path", "path": "box.onnx"}],
+    [
+        None,
+        {**LICENSED, "has_selector": False},
+        {"source": "path", "path": "box.onnx", "selector_sha256": None},
+    ],
 )
 async def test_select_without_any_selector_uses_heuristic(
     tmp_path, monkeypatch, caplog, model
 ):
     from video_grouper.pipeline.steps import ball_select
 
-    monkeypatch.setattr(ball_select, "_selector_from_model_file", lambda path: None)
+    def unexpected_open(path):
+        pytest.fail("Selector absence was already recorded")
+
+    monkeypatch.setattr(ball_select, "_selector_from_model_file", unexpected_open)
     manifest = _select_setup(tmp_path, model)
     caplog.set_level("INFO", logger=ball_select.__name__)
     assert await _step().run(manifest, _ctx(tmp_path))
@@ -349,7 +384,9 @@ def test_heuristic_scores_continuity_and_no_ball(tmp_path):
     poly = tmp_path / "field.json"
     poly.write_text(json.dumps({"polygon": [[0, 0], [100, 0], [100, 100], [0, 100]]}))
     out = tmp_path / "trajectory.json"
-    _run_selection(str(det), str(poly), str(out), BallSelectStepConfig())
+    _run_selection(
+        _read_candidates(str(det)), str(poly), str(out), BallSelectStepConfig()
+    )
     traj = json.loads(out.read_text())
     assert traj[:9] == [
         [10, 10],
@@ -391,10 +428,60 @@ def test_blob_size_reaches_the_selector_only_when_enabled(
     cfg = BallSelectStepConfig(
         select_model_path=str(net), select_use_blob_size=use_size
     )
-    _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+    _run_selection(_read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg)
     assert seen
     if use_size:
         assert all(s is not None for s in seen)
     else:
         assert all(s is None for s in seen)
     assert BallSelectStepConfig().select_use_blob_size is False
+
+
+@pytest.mark.asyncio
+async def test_local_selector_from_detection_survives_file_replacement(
+    tmp_path, monkeypatch
+):
+    from video_grouper.pipeline.steps import ball_detect, ball_select
+
+    data = _selector_bytes(tmp_path)
+    monkeypatch.setattr(
+        ball_detect, "create_session", lambda *args: _shipped_session(data)
+    )
+    ctx = _ctx(tmp_path)
+    path = tmp_path / "local.onnx"
+    _, model = await ball_detect.BallDetectStep(
+        ball_detect.BallDetectStepConfig(model_path=str(path))
+    )._open_model(ctx)
+    manifest = _select_setup(tmp_path, model)
+    monkeypatch.setattr(
+        ball_select, "_selector_from_model_file", lambda path: b"replacement"
+    )
+    assert await _step().run(manifest, ctx)
+    with pytest.raises(RuntimeError, match="selector changed"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+    def missing(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(ball_select, "_selector_from_model_file", missing)
+    with pytest.raises(RuntimeError, match="cannot reopen"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_legacy_local_model_requires_explicit_selector_or_redetection(tmp_path):
+    manifest = _select_setup(tmp_path, {"source": "path", "path": "m.onnx"})
+    with pytest.raises(RuntimeError, match="ball_detect or set select_model_path"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_embedded_selector_with_all_empty_samples(tmp_path):
+    manifest = _select_setup(tmp_path, LICENSED)
+    path = tmp_path / "detections.json"
+    art = json.loads(path.read_text())
+    art.update(frames={"0": [], "4": [], "8": []}, n_frames=11)
+    path.write_text(json.dumps(art))
+    ctx = _ctx(tmp_path, model_payloads={"k@0.9.0": _selector_bytes(tmp_path)})
+    assert await _step().run(manifest, ctx)
+    assert json.loads((tmp_path / "trajectory.json").read_text()) == [None] * 11

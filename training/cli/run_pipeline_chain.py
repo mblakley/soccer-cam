@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import shutil
@@ -28,20 +29,51 @@ import time
 from pathlib import Path
 
 
+def _sha256(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def _prepare_manifest(work: Path, src: Path, out_path: Path):
+    from video_grouper.pipeline.manifest import PipelineManifest
+
+    src = src.resolve()
+    local_in = work / src.name
+    if out_path.resolve() in (src, local_in.resolve()):
+        raise ValueError("The render output would overwrite the input recording")
+    manifest = PipelineManifest.load_or_init(work, str(local_in), str(out_path))
+    identity = {"path": str(src), "sha256": _sha256(src)}
+    previous = manifest.data.get("chain_input")
+    if (
+        Path(manifest.data["input_path"]).resolve() != local_in.resolve()
+        or (previous is not None and previous != identity)
+        or (Path(manifest.path).exists() and not local_in.is_file())
+        or (local_in.exists() and _sha256(local_in) != identity["sha256"])
+    ):
+        raise ValueError(
+            "Work directory belongs to a different input or its copy changed"
+        )
+    if not local_in.exists():
+        print(f"copying {src} -> {local_in}", flush=True)
+        shutil.copy2(src, local_in)
+    manifest.data["chain_input"] = identity
+    manifest.data["output_path"] = str(out_path)
+    manifest.put("output_path", str(out_path))
+    manifest.save()
+    return manifest
+
+
 async def _run(args) -> None:
     import video_grouper.pipeline.register_steps  # noqa: F401
     from video_grouper.pipeline import create_step
     from video_grouper.pipeline.base import StepContext
-    from video_grouper.pipeline.manifest import PipelineManifest
 
-    work = Path(args.work_dir)
+    work = Path(args.work_dir).resolve()
     work.mkdir(parents=True, exist_ok=True)
-
     src = Path(args.input)
     local_in = work / src.name
-    if not local_in.exists() or local_in.stat().st_size != src.stat().st_size:
-        print(f"copying {src} -> {local_in}", flush=True)
-        shutil.copy2(src, local_in)
+    out_path = work / args.out_name
+    manifest = _prepare_manifest(work, src, out_path)
 
     if args.polygon_from_game_json:
         gj = json.loads(
@@ -55,8 +87,6 @@ async def _run(args) -> None:
     field_file = work / "field_polygon.json"
     field_file.write_text(json.dumps({"polygon": polygon}))
 
-    out_path = work / args.out_name
-    manifest = PipelineManifest.load_or_init(work, str(local_in), str(out_path))
     manifest.put("field_polygon_path", str(field_file))
     ctx = StepContext(group_dir=work, team_name=None, storage_path=work)
 

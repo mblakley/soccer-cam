@@ -303,4 +303,6 @@ async def test_box_session_through_detect_and_select(
     assert await ball_select.BallSelectStep(ball_select.BallSelectStepConfig()).run(
         manifest, ctx
     )
-    assert json.loads((tmp_path / "trajectory.json").read_text()) == [[420, 620]] * 5
+    assert json.loads((tmp_path / "trajectory.json").read_text()) == [
+        [420, 620]
+    ] * 5 + [None, None]
