@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,6 +28,109 @@ def client(tmp_path, config_path):
     app = create_app(TTTConfig(), str(tmp_path), config_path=config_path)
     with TestClient(app, base_url="http://localhost:8765", headers=_SAME_ORIGIN) as c:
         yield c
+
+
+def _write_test_sign_in(storage, *, refresh=True):
+    token = storage / "ttt" / "tokens.json"
+    token.parent.mkdir(parents=True)
+    token.write_text(
+        json.dumps(
+            {
+                "access_token": "test.e30.test",
+                "expires_at": 1,
+                "refresh_token": "test-refresh" if refresh else "",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize(
+    "changed_folder, service_signed_in, chosen_refresh, enabled",
+    [
+        pytest.param(False, True, None, True, id="signed-in"),
+        pytest.param(False, False, None, False, id="skipped"),
+        pytest.param(True, True, None, True, id="carry-sign-in"),
+        pytest.param(True, True, False, False, id="chosen-sign-in-expired"),
+        pytest.param(True, False, True, True, id="chosen-already-signed-in"),
+    ],
+)
+def test_finish_seeds_tracking_from_chosen_storage(
+    client,
+    config_path,
+    tmp_path,
+    changed_folder,
+    service_signed_in,
+    chosen_refresh,
+    enabled,
+):
+    from video_grouper.pipeline.presets import apply_preset
+
+    chosen = tmp_path / "chosen" if changed_folder else tmp_path
+    if service_signed_in:
+        _write_test_sign_in(tmp_path)
+    if chosen_refresh is not None:
+        _write_test_sign_in(chosen, refresh=chosen_refresh)
+
+    client.get("/setup/welcome")
+    client.post(
+        "/setup/storage", data={"storage_path": str(chosen)}, follow_redirects=False
+    )
+    client.post("/setup/camera/skip", follow_redirects=False)
+    summary = client.get("/setup/summary")
+    expected = (
+        "Your videos will automatically follow the ball because you signed in to Team Tech Tools."
+        if enabled
+        else "Ball tracking is off. You can sign in to Team Tech Tools and turn it on later in Settings."
+    )
+    assert expected in summary.text
+    response = client.post("/setup/finish", follow_redirects=False)
+    assert response.status_code == 303
+    pipeline = load_config(config_path).pipeline
+    assert pipeline.enabled is enabled
+    assert pipeline.steps == apply_preset("homegrown").steps
+    assert all("model_path" not in spec.config for spec in pipeline.step_specs.values())
+
+
+@pytest.mark.parametrize("onboarding_completed", [False, True])
+def test_finish_preserves_existing_choices_but_enables_ttt_for_initial_tracking(
+    config_path, tmp_path, onboarding_completed
+):
+    from video_grouper.integrations import build_integrations
+    from video_grouper.utils.config import create_default_config, save_config
+
+    existing = create_default_config(config_path, str(tmp_path))
+    existing.setup.onboarding_completed = onboarding_completed
+    existing.ttt.api_base_url = "https://ttt.example.invalid"
+    save_config(existing, config_path)
+    _write_test_sign_in(tmp_path)
+
+    app = create_app(existing.ttt, str(tmp_path), config_path=config_path)
+    with TestClient(
+        app, base_url="http://localhost:8765", headers=_SAME_ORIGIN
+    ) as client:
+        client.get("/setup/welcome")
+        client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+        client.post("/setup/camera/skip", follow_redirects=False)
+        summary = client.get("/setup/summary")
+        response = client.post("/setup/finish", follow_redirects=False)
+
+    assert response.status_code == 303
+    saved = load_config(config_path)
+    assert saved.ttt.api_base_url == existing.ttt.api_base_url
+    providers = build_integrations(saved, saved.storage.path)
+    if onboarding_completed:
+        assert "Setup will keep your current video processing settings." in summary.text
+        assert saved.pipeline == existing.pipeline
+        assert saved.ttt == existing.ttt
+        assert providers.entitlements.name == "none"
+        assert providers.recordings.name == "none"
+    else:
+        assert "Your videos will automatically follow the ball" in summary.text
+        assert saved.pipeline.enabled
+        assert saved.ttt.enabled
+        assert providers.entitlements.name == "ttt"
+        assert providers.recordings.name == "ttt"
 
 
 def test_setup_root_redirects_to_welcome(client):
@@ -287,7 +392,10 @@ def test_finishing_the_wizard_on_a_configured_install_merges_the_file(
     existing.ntfy.server_url = "https://ntfy.example.invalid"
     existing.ttt.enabled = True
     existing.storage.min_free_gb = 42.0
+    existing.pipeline.step_specs["ball_detect"].config["model_path"] = "custom.onnx"
     save_config(existing, config_path)
+    before_pipeline = load_config(config_path).pipeline
+    _write_test_sign_in(tmp_path)
 
     # Now re-run the wizard, pointing the camera somewhere new.
     client.get("/setup/welcome")
@@ -302,10 +410,15 @@ def test_finishing_the_wizard_on_a_configured_install_merges_the_file(
             "camera_password": "newpw",
         },
     )
+    assert (
+        "Setup will keep your current video processing settings."
+        in client.get("/setup/summary").text
+    )
     resp = client.post("/setup/finish", follow_redirects=False)
     assert resp.status_code == 303, resp.text
 
     after = load_config(config_path)
+    assert after.pipeline == before_pipeline
     # The wizard's own answers landed.
     assert after.setup.onboarding_completed is True
     assert [c.device_ip for c in after.cameras] == ["192.168.86.24"]
