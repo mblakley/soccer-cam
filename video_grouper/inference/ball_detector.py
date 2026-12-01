@@ -270,6 +270,14 @@ class BallDetector(Protocol):
 
 
 class HeatmapDetector:
+    """Start new history on a seek, reversed time, or over one second between frames.
+
+    Shorter timestamp gaps with consecutive indices retain normal VFR history.
+    The threshold applies to every decoded frame, independent of inference stride.
+    """
+
+    MAX_FRAME_GAP_SECONDS = 1.0
+
     def __init__(self, session: ort.InferenceSession, config: DetectorConfig):
         self.session = session
         self.cfg = config
@@ -292,8 +300,21 @@ class HeatmapDetector:
         )
         self.stabilizer = BandStabilizer() if config.stabilize else None
         self.grays: list[np.ndarray] = []
+        self.previous_index: int | None = None
+        self.previous_time = 0.0
 
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
+        if self.previous_index is not None and (
+            frame.index != self.previous_index + 1
+            or not 0
+            <= frame.timestamp - self.previous_time
+            <= self.MAX_FRAME_GAP_SECONDS
+        ):
+            self.grays.clear()
+            if self.stabilizer is not None:
+                self.stabilizer.reset()
+        self.previous_index = frame.index
+        self.previous_time = frame.timestamp
         self.grays.append(
             dewarp_mask_gray(frame.bgr, self.warp, self.mask, self.stabilizer)
         )
