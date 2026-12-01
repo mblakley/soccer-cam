@@ -12,6 +12,7 @@ Reads the ``ball_detect`` step's candidates artifact (``candidates/2`` rows are
 the field polygon, writes ``trajectory.json`` (one ``[x, y]`` row per source
 frame, ``null`` when the ball has no estimate — the same contract
 ``plan_camera`` consumes).
+With no configured or embedded selector, use the in-field confidence heuristic.
 """
 
 from __future__ import annotations
@@ -58,8 +59,7 @@ class BallSelectStepConfig(BaseModel):
     # The exported listwise selector (selector_net_npz/1). The learned emission is
     # part of the champion stack. When this is unset, the selector shipped inside
     # the detector model that produced the candidates is used (see
-    # _resolve_selector); running with no selector at all is a hard error, never
-    # an unlearned fallback. A path set here always wins.
+    # _resolve_selector). With neither, use the in-field confidence heuristic.
     select_model_path: str | None = None
     # Champion replay config (held-out validated): learned emission + static
     # hybrid, physics transitions, aerial bridge, out-of-bounds pin.
@@ -121,6 +121,83 @@ def _run_selection(
         )
     with open(polygon_path, encoding="utf-8") as f:
         polygon = np.asarray(json.load(f)["polygon"], float)
+    by_g = {int(g): rows for g, rows in art["frames"].items()}
+    ef = sorted(by_g)
+    if not ef:
+        raise RuntimeError("select: candidates artifact has no frames")
+    frames = [_rows_to_candidates(by_g[g], cfg.select_use_blob_size) for g in ef]
+    selector = selector if selector is not None else cfg.select_model_path
+    if selector is None:
+        logger.info("select: using in-field score heuristic")
+        traj = _heuristic_trajectory(
+            frames, ef, polygon, art["src_w"], cfg.select_max_gap_frames
+        )
+    else:
+        logger.info("select: using learned selector")
+        traj = _learned_trajectory(frames, ef, polygon, cfg, selector)
+    with open(output_json_path, "w", encoding="utf-8") as f:
+        json.dump(traj, f)
+    return sum(1 for p in traj if p is not None)
+
+
+def _heuristic_trajectory(
+    frames: list[list[Candidate]],
+    ef: list[int],
+    polygon: np.ndarray,
+    src_w: int,
+    max_gap: int,
+) -> list[tuple[float, float] | None]:
+    """Rank in-field scores >= 0.20. Add 0.08 within 3% of the source width of
+    the last pick. Interpolate only consecutive picks within max_gap frames.
+    A miss or long gap resets the proximity bonus.
+    """
+    import cv2
+
+    contour = np.asarray(polygon, np.float32)
+    traj: list[tuple[float, float] | None] = [None] * (ef[-1] + 1)
+    previous: Candidate | None = None
+    prev_index = 0
+    for g, rows in zip(ef, frames, strict=True):
+        gap = g - prev_index
+        if gap > max_gap:
+            previous = None
+        pick = None
+        best = -1.0
+        for candidate in rows:
+            if (
+                candidate.score < 0.20
+                or cv2.pointPolygonTest(contour, (candidate.x, candidate.y), False) < 0
+            ):
+                continue
+            score = candidate.score
+            if (
+                previous
+                and np.hypot(candidate.x - previous.x, candidate.y - previous.y)
+                <= 0.03 * src_w
+            ):
+                score += 0.08
+            if score > best:
+                best, pick = score, candidate
+        if pick is not None:
+            traj[g] = (pick.x, pick.y)
+            if previous is not None:
+                for i in range(prev_index + 1, g):
+                    t = (i - prev_index) / gap
+                    traj[i] = (
+                        previous.x + t * (pick.x - previous.x),
+                        previous.y + t * (pick.y - previous.y),
+                    )
+        previous, prev_index = pick, g
+    return traj
+
+
+def _learned_trajectory(
+    frames: list[list[Candidate]],
+    ef: list[int],
+    polygon: np.ndarray,
+    cfg: BallSelectStepConfig,
+    selector: str | BinaryIO,
+) -> list[tuple[float, float] | None]:
     geom = build_field_geometry(polygon)
     if not geom.valid:
         raise RuntimeError(
@@ -129,14 +206,9 @@ def _run_selection(
             "outline (fix field_detect's output)."
         )
 
-    by_g = {int(g): rows for g, rows in art["frames"].items()}
-    ef = sorted(by_g)
-    if not ef:
-        raise RuntimeError("select: candidates artifact has no frames")
-    frames = [_rows_to_candidates(by_g[g], cfg.select_use_blob_size) for g in ef]
     gaps = [1] + [ef[i] - ef[i - 1] for i in range(1, len(ef))]
 
-    net = load_selector(selector if selector is not None else cfg.select_model_path)
+    net = load_selector(selector)
     feats = [x[:, net.keep] for x in build_features(frames, geom, ef=ef)]
     # The pack width must fit EVERY frame's candidate count. If select_top_k is
     # below it, pack_frames silently TRUNCATES candidates while the priors below
@@ -179,10 +251,7 @@ def _run_selection(
 
     # Dense per-source-frame trajectory from frame 0 (the plan_camera contract).
     g_end = int(ef[-1]) + 1
-    traj = upsample_track(track, ef, 0, g_end, max_gap=cfg.select_max_gap_frames)
-    with open(output_json_path, "w", encoding="utf-8") as f:
-        json.dump(traj, f)
-    return sum(1 for p in traj if p is not None)
+    return upsample_track(track, ef, 0, g_end, max_gap=cfg.select_max_gap_frames)
 
 
 class BallSelectStep(PipelineStep[BallSelectStepConfig]):
@@ -224,7 +293,7 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
 
     async def _resolve_selector(
         self, detections_path: str, ctx: StepContext
-    ) -> str | BinaryIO:
+    ) -> str | BinaryIO | None:
         """The selector to use: ``select_model_path`` if set, else the one shipped
         inside the detector model recorded in the candidates artifact.
 
@@ -236,6 +305,10 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
             return self.config.select_model_path
         with open(detections_path, encoding="utf-8") as f:
             model = json.load(f).get("model") or {}
+        # Detect already inspected this model. A selector-free recording can
+        # resume selection without reopening the model to rediscover that fact.
+        if model.get("has_selector") is False:
+            return None
         source = model.get("source")
         data: bytes | None = None
         if source == "licensed":
@@ -244,13 +317,7 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
                 data = await asyncio.to_thread(self._relicense_selector, model, ctx)
         elif source == "path":
             data = await asyncio.to_thread(_selector_from_model_file, model["path"])
-        if data is None:
-            raise RuntimeError(
-                "select: no selector available. Set select_model_path to an "
-                "exported selector (training.cli.export_ball_selector), or use a "
-                "detector model that ships one."
-            )
-        return io.BytesIO(data)
+        return io.BytesIO(data) if data is not None else None
 
     def _relicense_selector(self, model: dict, ctx: StepContext) -> bytes | None:
         loaded = acquire_licensed_model(
