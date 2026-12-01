@@ -338,10 +338,69 @@ async def test_select_local_selector_path_wins(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_select_without_any_selector_is_an_error(tmp_path):
-    manifest = _select_setup(tmp_path)  # artifact names no model
-    with pytest.raises(RuntimeError, match="no selector available"):
-        await _step().run(manifest, _ctx(tmp_path))
+@pytest.mark.parametrize(
+    "model",
+    [
+        None,
+        {**LICENSED, "has_selector": False},
+        {"source": "path", "path": "box.onnx", "selector_sha256": None},
+    ],
+)
+async def test_select_without_any_selector_uses_heuristic(
+    tmp_path, monkeypatch, caplog, model
+):
+    from video_grouper.pipeline.steps import ball_select
+
+    def unexpected_open(path):
+        pytest.fail("Selector absence was already recorded")
+
+    monkeypatch.setattr(ball_select, "_selector_from_model_file", unexpected_open)
+    manifest = _select_setup(tmp_path, model)
+    caplog.set_level("INFO", logger=ball_select.__name__)
+    assert await _step().run(manifest, _ctx(tmp_path))
+    assert "in-field score heuristic" in caplog.text
+    assert json.loads((tmp_path / "trajectory.json").read_text())[0] == [1200, 650]
+
+
+def test_heuristic_scores_continuity_and_no_ball(tmp_path):
+    det = tmp_path / "detections.json"
+    det.write_text(
+        json.dumps(
+            {
+                "schema": "candidates/2",
+                "src_w": 1000,
+                "frames": {
+                    "0": [[10, 10, 0.70, None], [80, 50, 0.6, 4], [110, 60, 0.99, 4]],
+                    "2": [[20, 10, 0.70, 4], [80, 50, 0.75, 4]],
+                    "4": [[22, 10, 0.19, 4], [110, 50, 0.9, 4]],
+                    "6": [[22, 10, 0.70, 4], [80, 50, 0.75, 4]],
+                    "8": [[22, 10, 0.95, 4], [82, 50, 0.75, 4]],
+                    "36": [[24, 10, 0.70, 4], [80, 50, 0.75, 4]],
+                    "38": [],
+                },
+            }
+        )
+    )
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": [[0, 0], [100, 0], [100, 100], [0, 100]]}))
+    out = tmp_path / "trajectory.json"
+    _run_selection(
+        _read_candidates(str(det)), str(poly), str(out), BallSelectStepConfig()
+    )
+    traj = json.loads(out.read_text())
+    assert traj[:9] == [
+        [10, 10],
+        [15, 10],
+        [20, 10],
+        None,
+        None,
+        None,
+        [80, 50],
+        [51, 30],
+        [22, 10],
+    ]
+    assert traj[9:36] == [None] * 27
+    assert traj[36:] == [[80, 50], None, None]
 
 
 @pytest.mark.parametrize("use_size", [False, True])

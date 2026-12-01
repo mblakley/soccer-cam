@@ -315,7 +315,7 @@ def main() -> None:
                 hm, top_k=args.top_k, threshold=args.thr, min_distance=args.min_distance
             ):
                 sx = hx / warp.scale
-                sy = hy / warp.scale + warp.y_top
+                sy = hy / warp.scale_y + warp.y_top
                 if not args.no_infield_gate and not bool(
                     geom.is_in_support(
                         np.asarray([(sx, sy)], float), margin_px=args.infield_margin
@@ -324,7 +324,7 @@ def main() -> None:
                     continue
                 observed = (
                     _blob_diam(g0, int(hx), int(hy), args.size_win)
-                    / max(warp.scale, 1e-6)
+                    / max(warp.diameter_scale, 1e-6)
                 )  # observed apparent diameter, source px (for the size gate + the dump)
                 if not args.no_size_gate:
                     expected = float(
@@ -351,7 +351,7 @@ def main() -> None:
             return (float(gt[0]), float(gt[1]))
         nf = min(ef, key=lambda f: abs(f - g))
         sdx, sdy = shifts.get(nf, (0.0, 0.0))
-        return (float(gt[0]) - sdx / warp.scale, float(gt[1]) - sdy / warp.scale)
+        return (float(gt[0]) - sdx / warp.scale, float(gt[1]) - sdy / warp.scale_y)
 
     if args.dump_cands:
         # Cache raw candidates (+ observed size) + GT so cli/sweep_tracker can replay track_ball
