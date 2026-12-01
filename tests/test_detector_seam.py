@@ -367,3 +367,35 @@ def test_box_ball_class_is_filtered_before_nms(override, label, caplog):
     assert detector.detect(DetectorFrame(_red_frame(80, 80), 0, 0.0)) == [
         (15, 15, 0.75, 10)
     ]
+
+
+@pytest.mark.parametrize(
+    ("index", "timestamp", "reset"),
+    [
+        (100, 0.1, True),  # seek
+        (2, 1.2, True),  # timestamp gap despite consecutive indices
+        (2, 0.0, True),  # reversed timestamp
+        (2, 0.8, False),  # ordinary variable cadence
+    ],
+)
+def test_heatmap_history_and_stabilizer_at_discontinuity(
+    index, timestamp, reset, monkeypatch
+):
+    from unittest.mock import Mock
+
+    class StackSession(TemporalSession):
+        def run(self, names, feed):
+            self.stack = feed["pixels"][0]
+            return [self.stack[2][None, None]]
+
+    session = StackSession()
+    detector = HeatmapDetector(
+        session, DetectorConfig(FIELD, 1920, 1200, stabilize=True, target_width=96)
+    )
+    reset_anchor = Mock(wraps=detector.stabilizer.reset)
+    monkeypatch.setattr(detector.stabilizer, "reset", reset_anchor)
+    for i, t, value in [(0, 0.0, 50), (1, 0.05, 100), (index, timestamp, 200)]:
+        detector.detect(DetectorFrame(np.full((1200, 1920, 3), value, np.uint8), i, t))
+    assert reset_anchor.call_count == int(reset)
+    levels = session.stack[:3].max(axis=(1, 2)) * 255
+    np.testing.assert_allclose(levels, [200, 200, 200] if reset else [50, 100, 200])
