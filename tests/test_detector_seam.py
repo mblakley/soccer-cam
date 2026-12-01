@@ -399,3 +399,32 @@ def test_heatmap_history_and_stabilizer_at_discontinuity(
     assert reset_anchor.call_count == int(reset)
     levels = session.stack[:3].max(axis=(1, 2)) * 255
     np.testing.assert_allclose(levels, [200, 200, 200] if reset else [50, 100, 200])
+
+
+def test_bottom_touching_heatmap_uses_clipped_band_transform():
+    # A 79-row crop at half width rounds to 40 rows. Check the actual
+    # vertical scale rather than the nominal 0.5 used horizontally.
+    field = FIELD.copy()
+    field[:, 0] /= 10
+    field[:5, 1] = 100
+    field[5:, 1] = 42
+    session = TemporalSession()
+    session.input.shape[1] = 3
+
+    def fixed_peak(names, feed):
+        heatmap = np.zeros_like(feed["pixels"][:, :1])
+        heatmap[0, 0, 39, 48] = 1.0
+        return [heatmap]
+
+    session.run = fixed_peak
+    detector = HeatmapDetector(
+        session, DetectorConfig(field, 192, 101, target_width=96, far_margin=0)
+    )
+    warp = detector.warp
+    assert (warp.y_top, warp.y_bot, warp.shape) == (22, 100, (40, 96))
+    assert warp.scale_y == 40 / 79
+    src_y = 22 + 39 * 79 / 40
+    np.testing.assert_allclose(warp.points([[96, src_y]]), [[48, 39]])
+    assert detector.mask[39, 48]
+    rows = detector.detect(DetectorFrame(_red_frame(192, 101), 0, 0.0))
+    assert rows[0][:3] == (96, round(src_y, 1), 1.0)
