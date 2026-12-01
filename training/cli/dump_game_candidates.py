@@ -215,11 +215,11 @@ def main() -> None:
                 cands[idx] = [
                     (
                         round((float(hx) + sdx) / warp.scale, 1),
-                        round((float(hy) + sdy) / warp.scale + warp.y_top, 1),
+                        round((float(hy) + sdy) / warp.scale_y + warp.y_top, 1),
                         round(float(sc), 4),
                         round(
                             blob_diameter(grays[-1], int(hx), int(hy))
-                            / max(warp.scale, 1e-6),
+                            / max(warp.diameter_scale, 1e-6),
                             1,
                         ),
                     )

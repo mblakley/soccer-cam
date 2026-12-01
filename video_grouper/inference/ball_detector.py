@@ -176,9 +176,11 @@ def band_geo_map_u8(polygon: np.ndarray, warp: CropIsoWarp) -> np.ndarray:
     bh, bw = warp.shape
     gy, gx = np.mgrid[0 : bh + 8 : 8, 0 : bw + 8 : 8]
     src = np.column_stack(
-        [gx.ravel() / warp.scale, gy.ravel() / warp.scale + warp.y_top]
+        [gx.ravel() / warp.scale, gy.ravel() / warp.scale_y + warp.y_top]
     )
-    d_band = (geom.expected_ball_diameter_px(src) * warp.scale).reshape(gy.shape)
+    d_band = (geom.expected_ball_diameter_px(src) * warp.diameter_scale).reshape(
+        gy.shape
+    )
     q = np.clip(
         np.round(cv2.resize(d_band, (bw, bh), interpolation=cv2.INTER_LINEAR) * 8.0),
         0,
@@ -336,11 +338,11 @@ class HeatmapDetector:
         return [
             (
                 round((hx + sdx) / self.warp.scale, 1),
-                round((hy + sdy) / self.warp.scale + self.warp.y_top, 1),
+                round((hy + sdy) / self.warp.scale_y + self.warp.y_top, 1),
                 round(sc, 4),
                 round(
                     blob_diameter(self.grays[-1], int(hx), int(hy))
-                    / max(self.warp.scale, 1e-6),
+                    / max(self.warp.diameter_scale, 1e-6),
                     1,
                 ),
             )
