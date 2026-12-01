@@ -17,11 +17,12 @@ frame, ``null`` when the ball has no estimate — the same contract
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Any, BinaryIO, cast
 
 import numpy as np
 from pydantic import BaseModel
@@ -44,15 +45,22 @@ from video_grouper.inference.world_geometry import build_field_geometry
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.licensed_model import (
+    acquire_licensed_model,
+    embedded_selector,
+    payload_key,
+    selector_digest,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class BallSelectStepConfig(BaseModel):
     # The exported listwise selector (selector_net_npz/1). The learned emission is
-    # part of the champion stack — a preset leaves this unset for the user to
-    # supply (like the detector model source), and running without one is a
-    # hard error, never an unlearned fallback.
+    # part of the champion stack. When this is unset, the selector shipped inside
+    # the detector model that produced the candidates is used (see
+    # _resolve_selector); running with no selector at all is a hard error, never
+    # an unlearned fallback. A path set here always wins.
     select_model_path: str | None = None
     # Champion replay config (held-out validated): learned emission + static
     # hybrid, physics transitions, aerial bridge, out-of-bounds pin.
@@ -70,33 +78,52 @@ class BallSelectStepConfig(BaseModel):
     # Dense-trajectory upsampling: interpolate between selected samples, but blank
     # gaps longer than this many source frames (play discontinuities).
     select_max_gap_frames: int = 24
+    # Pass the detector's per-candidate blob size to the selector features and
+    # tracker. OFF: the current selector was trained with size unknown (0), and
+    # feeding real sizes measurably lowered ball containment on the labelled
+    # games. Turn on only with a selector validated on sized candidates.
+    select_use_blob_size: bool = False
 
 
-def _rows_to_candidates(rows: list) -> list[Candidate]:
+# ball_detect writes candidates/2; candidates/1 artifacts from older runs
+# still on disk are read too (their rows simply carry no size).
+_ACCEPTED_SCHEMAS = ("candidates/2", "candidates/1")
+
+
+def _rows_to_candidates(rows: list, use_size: bool = False) -> list[Candidate]:
     """Artifact rows -> Candidates. candidates/2 rows are (x, y, score, size_px);
-    legacy candidates/1 rows are (x, y, score) -> size_px stays None (the
-    tracker's size-continuity term simply stays dormant for those artifacts)."""
+    legacy candidates/1 rows are (x, y, score). ``size_px`` is passed on only
+    when ``use_size`` is set; otherwise it stays None, which is how the selector
+    was trained and validated (its size feature reads 0 = unknown)."""
     out = []
     for row in rows:
         x, y, s = row[0], row[1], row[2]
-        sz = float(row[3]) if len(row) > 3 and row[3] else None
+        sz = float(row[3]) if use_size and len(row) > 3 and row[3] else None
         out.append(Candidate(x=float(x), y=float(y), score=float(s), size_px=sz))
     return out
 
 
+def _read_candidates(detections_path: str) -> dict:
+    with open(detections_path, encoding="utf-8") as f:
+        art = json.load(f)
+    if art.get("schema") not in _ACCEPTED_SCHEMAS:
+        raise RuntimeError(
+            f"select: {detections_path} is not a candidates/2 (or legacy "
+            "candidates/1) artifact "
+            f"(got {art.get('schema')!r}) — re-run ball_detect."
+        )
+    return art
+
+
 def _run_selection(
-    detections_path: str,
+    art: dict,
     polygon_path: str,
     output_json_path: str,
     cfg: BallSelectStepConfig,
+    selector: str | BinaryIO | None = None,
 ) -> int:
-    with open(detections_path, encoding="utf-8") as f:
-        art = json.load(f)
-    if art.get("schema") != "candidates/1":
-        raise RuntimeError(
-            f"select: {detections_path} is not a candidates/1 artifact "
-            f"(got {art.get('schema')!r}) — re-run ball_detect."
-        )
+    """Select the ball per frame. ``selector`` (a path or an open .npz file)
+    defaults to ``cfg.select_model_path``."""
     with open(polygon_path, encoding="utf-8") as f:
         polygon = np.asarray(json.load(f)["polygon"], float)
     geom = build_field_geometry(polygon)
@@ -111,10 +138,10 @@ def _run_selection(
     ef = sorted(by_g)
     if not ef:
         raise RuntimeError("select: candidates artifact has no frames")
-    frames = [_rows_to_candidates(by_g[g]) for g in ef]
+    frames = [_rows_to_candidates(by_g[g], cfg.select_use_blob_size) for g in ef]
     gaps = [1] + [ef[i] - ef[i - 1] for i in range(1, len(ef))]
 
-    net = load_selector(cfg.select_model_path)
+    net = load_selector(selector if selector is not None else cfg.select_model_path)
     feats = [x[:, net.keep] for x in build_features(frames, geom, ef=ef)]
     # The pack width must fit EVERY frame's candidate count. If select_top_k is
     # below it, pack_frames silently TRUNCATES candidates while the priors below
@@ -156,7 +183,7 @@ def _run_selection(
     track = kalman_smooth(sel, geom)
 
     # Dense per-source-frame trajectory from frame 0 (the plan_camera contract).
-    g_end = int(ef[-1]) + 1
+    g_end = int(art.get("n_frames", ef[-1] + 1))
     traj = upsample_track(track, ef, 0, g_end, max_gap=cfg.select_max_gap_frames)
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(traj, f)
@@ -173,12 +200,6 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
     resources = ()
 
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:
-        if not self.config.select_model_path:
-            raise RuntimeError(
-                "select: select_model_path is not configured. Export the trained "
-                "selector (training.cli.export_ball_selector) and point "
-                "select_model_path at the .npz."
-            )
         detections_path = cast(str, manifest.get("detections_path"))
         in_path = Path(cast(str, manifest.get("input_path")))
         trajectory_path = in_path.with_name("trajectory.json")
@@ -190,12 +211,16 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
                 "field_detect step's polygon."
             )
 
+        art = await asyncio.to_thread(_read_candidates, detections_path)
         populated = await asyncio.to_thread(
             _run_selection,
-            detections_path,
+            art,
             cast(str, polygon_path),
             str(trajectory_path),
             self.config,
+            await asyncio.to_thread(
+                self._resolve_selector, art.get("model") or {}, ctx
+            ),
         )
         logger.info(
             "select: wrote trajectory with %d populated frames to %s",
@@ -204,6 +229,76 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
         )
         manifest.put("trajectory_path", str(trajectory_path))
         return True
+
+    def _resolve_selector(self, model: dict, ctx: StepContext) -> str | BinaryIO:
+        """The selector to use: ``select_model_path`` if set, else the one shipped
+        inside the detector model recorded in the candidates artifact.
+
+        A licensed model's selector comes from memory when ``ball_detect`` ran in
+        this process; otherwise (a restart from this step) the same model version
+        is licensed again. It is never written to disk.
+        """
+        if self.config.select_model_path:
+            return self.config.select_model_path
+        source = model.get("source")
+        data: bytes | None = None
+        if source == "licensed" and model.get("has_selector") is not False:
+            data = ctx.model_payloads.get(payload_key(model["key"], model["version"]))
+            if data is None:
+                data = self._relicense_selector(model, ctx)
+        elif source == "path":
+            if "selector_sha256" not in model:
+                raise RuntimeError(
+                    "select: local selector identity was not recorded. Run again from "
+                    "ball_detect or set select_model_path explicitly."
+                )
+            digest = model["selector_sha256"]
+            if digest is not None:
+                data = ctx.model_payloads.get(f"sha256:{digest}")
+                if data is None:
+                    try:
+                        data = _selector_from_model_file(model["path"])
+                    except Exception as exc:
+                        raise RuntimeError(
+                            "select: cannot reopen the original local detector. Restore "
+                            "the model or run again from ball_detect."
+                        ) from exc
+                if data is None or selector_digest(data) != digest:
+                    raise RuntimeError(
+                        "select: local selector changed. Restore the original model "
+                        "or run again from ball_detect."
+                    )
+        if data is None:
+            raise RuntimeError(
+                "select: no selector available. Set select_model_path to an "
+                "exported selector (training.cli.export_ball_selector), or use a "
+                "detector model that ships one."
+            )
+        return io.BytesIO(data)
+
+    def _relicense_selector(self, model: dict, ctx: StepContext) -> bytes | None:
+        loaded = acquire_licensed_model(
+            self.name,
+            model["key"],
+            model.get("channel"),
+            model.get("pipeline_version"),
+            ctx,
+        )
+        if loaded.version != model["version"]:
+            raise RuntimeError(
+                f"select: the candidates were made with model version "
+                f"{model['version']}, but version {loaded.version} is current now. "
+                "Run the recording again from ball_detect."
+            )
+        return embedded_selector(loaded.session)
+
+
+def _selector_from_model_file(path: str) -> bytes | None:
+    """Read the selector embedded in a local (plaintext) detector model."""
+    import onnxruntime as ort
+
+    session: Any = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    return embedded_selector(session)
 
 
 register_step(BallSelectStep.name, BallSelectStep, BallSelectStepConfig)

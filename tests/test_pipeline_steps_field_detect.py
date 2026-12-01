@@ -61,28 +61,11 @@ def test_sample_times_degenerate_durations():
 
 
 @pytest.mark.asyncio
-async def test_field_detect_full_frame_without_model(tmp_path, monkeypatch):
-    """No model_key/model_path: the step still produces a polygon — the
-    neutral full-frame rectangle (downstream steps require the artifact)."""
-    monkeypatch.setattr(
-        "video_grouper.pipeline.steps.field_detect._video_dims",
-        lambda path: (5120, 1440),
-    )
+async def test_field_detect_requires_an_outline_model(tmp_path):
     manifest = _manifest(tmp_path)
-    step = create_step("field_detect", {})
-    ok = await step.run(manifest, _ctx(tmp_path))
-    assert ok is True
-
-    polygon_path = tmp_path / "field_polygon.json"
-    assert manifest.get("field_polygon_path") == str(polygon_path)
-    payload = json.loads(polygon_path.read_text(encoding="utf-8"))
-    assert payload["source"] == "full_frame"
-    assert payload["polygon"] == [
-        [0.0, 0.0],
-        [5120.0, 0.0],
-        [5120.0, 1440.0],
-        [0.0, 1440.0],
-    ]
+    with pytest.raises(RuntimeError, match="field_outline.*model_path"):
+        await create_step("field_detect", {}).run(manifest, _ctx(tmp_path))
+    assert manifest.get("field_polygon_path") is None
 
 
 @pytest.mark.asyncio
@@ -146,33 +129,22 @@ async def test_field_detect_writes_polygon_and_manifest(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_field_detect_no_polygon_found_falls_back_to_full_frame(
-    tmp_path, monkeypatch
-):
-    """A configured model that finds no usable polygon must not fail the
-    pipeline — the step falls back to the neutral full-frame polygon."""
+@pytest.mark.parametrize("result", [None, ([[0, 0]] * 9, 0.9)])
+async def test_field_detect_requires_ten_points(tmp_path, monkeypatch, result):
     monkeypatch.setattr(
         "video_grouper.pipeline.steps.field_detect.create_field_session",
-        lambda *a, **k: object(),
+        lambda *a: object(),
     )
     monkeypatch.setattr(
         "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
-        lambda *a, **k: None,
+        lambda *a: result,
     )
-    monkeypatch.setattr(
-        "video_grouper.pipeline.steps.field_detect._video_dims",
-        lambda path: (1920, 1080),
-    )
-
     manifest = _manifest(tmp_path)
-    step = create_step("field_detect", {"model_path": "f.onnx"})
-    ok = await step.run(manifest, _ctx(tmp_path))
-    assert ok is True
-
-    payload = json.loads((tmp_path / "field_polygon.json").read_text(encoding="utf-8"))
-    assert payload["source"] == "full_frame"
-    assert payload["mean_score"] == 0.0
-    assert len(payload["polygon"]) == 4
+    with pytest.raises(RuntimeError, match="10-point field polygon"):
+        await create_step("field_detect", {"model_path": "f.onnx"}).run(
+            manifest, _ctx(tmp_path)
+        )
+    assert manifest.get("field_polygon_path") is None
 
 
 def test_render_defaults_to_full_frame_polygon():
