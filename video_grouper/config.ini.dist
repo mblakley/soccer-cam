@@ -45,6 +45,8 @@ backup_count = 30
 
 [APP]
 check_interval_seconds = 60
+# IANA zone of the camera clock. For TTT recording reports, a blank value
+# uses the PC local zone on the recording date.
 timezone = America/New_York
 
 [ARCHIVE]

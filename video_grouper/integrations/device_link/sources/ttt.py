@@ -47,6 +47,7 @@ from datetime import datetime
 from typing import Any
 
 from video_grouper.integrations.registry import provides
+from video_grouper.integrations.ttt_recording_time import recording_time_iso
 
 from ..base import (
     CameraContact,
@@ -118,7 +119,9 @@ class TTTDeviceLink(IDeviceLink):
         storage_path: str | None = None,
         machine_id: Any = _UNSET,
         camera_ids: Any = None,
+        timezone: str | None = None,
     ):
+        self._timezone = timezone
         self._client = client
         self._ttt_config = ttt_config
         self._storage_path = storage_path
@@ -145,6 +148,7 @@ class TTTDeviceLink(IDeviceLink):
             context.config.ttt,
             context.storage_path,
             camera_ids=context.ttt_cameras(),
+            timezone=getattr(getattr(context.config, "app", None), "timezone", None),
         )
 
     def _machine(self) -> str | None:
@@ -445,7 +449,7 @@ class TTTDeviceLink(IDeviceLink):
                     "camera_id": camera_id,
                     "group_dir": d.group,
                     "file_name": d.file_name,
-                    "recorded_at": _iso_or_none(d.recorded_at),
+                    "recorded_at": recording_time_iso(d.recorded_at, self._timezone),
                     "failed_attempts": max(0, int(d.failed_attempts or 0)),
                     "error_message": str(d.error)[:_MAX_ERROR] if d.error else None,
                     "last_failed_at": _iso_or_none(d.last_failed_at),

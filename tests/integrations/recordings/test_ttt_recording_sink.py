@@ -66,10 +66,16 @@ def test_chosen_only_when_ttt_is_enabled():
 async def test_registers_files_and_keeps_ttts_id(tmp_path):
     group = _group(tmp_path)
     client = _client()
-    await TTTRecordingSink(client, "cam-1").recording_found(str(group), [_file()])
+    file = _file()
+    file.end_time = datetime(2026, 6, 1, 11)
+    await TTTRecordingSink(client, "cam-1", timezone="America/Chicago").recording_found(
+        str(group), [file]
+    )
 
     camera, team, rows, machine = client.register_recordings.call_args.args
     assert (camera, team, machine) == ("cam-1", "team-1", None)
+    assert rows[0]["recording_start"] == "2026-06-01T10:00:00-05:00"
+    assert rows[0]["recording_end"] == "2026-06-01T11:00:00-05:00"
     assert rows[0]["file_name"] == "a.mp4"
     assert rows[0]["file_group"] == group.name
     assert rows[0]["file_size_bytes"] == 123
@@ -165,11 +171,11 @@ async def test_published_attaches_to_the_matched_ttt_game(tmp_path):
     group = _group(tmp_path)
     (group / "match_info.ini").write_text("[MATCH]\nttt_game_id = g-42\n")
     client = _client()
-    await TTTRecordingSink(client, "cam").published(
+    await TTTRecordingSink(client, "cam", timezone="America/New_York").published(
         str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0)
     )
     args, kwargs = client.auto_match_video.call_args
-    assert args == ("team-1", "https://youtu.be/v", "2026-06-01T10:00:00")
+    assert args == ("team-1", "https://youtu.be/v", "2026-06-01T10:00:00-04:00")
     assert kwargs == {
         "game_id": "g-42",
         "full_field_video_url": None,
@@ -178,12 +184,44 @@ async def test_published_attaches_to_the_matched_ttt_game(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_published_without_a_matched_game_lets_ttt_match_on_time(tmp_path):
+@pytest.mark.parametrize(
+    "local, expected",
+    [
+        ("2026-01-15T14:00:00", "2026-01-15T14:00:00-05:00"),
+        ("2026-07-15T14:00:00", "2026-07-15T14:00:00-04:00"),
+        ("2026-11-01T01:30:00", "2026-11-01T01:30:00-04:00"),
+        ("2026-03-08T02:30:00", "2026-03-08T02:30:00-05:00"),
+        ("2026-11-01T01:30:00-05:00", "2026-11-01T01:30:00-05:00"),
+    ],
+)
+async def test_published_without_a_matched_game_lets_ttt_match_on_time(
+    tmp_path, local, expected
+):
     client = _client()
-    await TTTRecordingSink(client, "cam").published(
-        str(_group(tmp_path)), "https://youtu.be/v", datetime(2026, 6, 1)
+    config = SimpleNamespace(
+        app=SimpleNamespace(timezone="America/New_York"),
+        ttt=SimpleNamespace(enabled=True),
     )
-    assert client.auto_match_video.call_args.kwargs["game_id"] is None
+    sink = TTTRecordingSink.from_context(
+        IntegrationContext(config, str(tmp_path), {"ttt": client})
+    )
+    await sink.published(
+        str(_group(tmp_path)), "https://youtu.be/v", datetime.fromisoformat(local)
+    )
+    args, kwargs = client.auto_match_video.call_args
+    assert args[2] == expected
+    assert kwargs["game_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_published_with_blank_zone_uses_pc_time_on_recording_date(tmp_path):
+    client = _client()
+    local = datetime(2026, 7, 15, 14)
+    await TTTRecordingSink(client, "cam", timezone="").published(
+        str(tmp_path), "url", local
+    )
+    reported = datetime.fromisoformat(client.auto_match_video.call_args.args[2])
+    assert reported == local.astimezone()
 
 
 @pytest.mark.asyncio
@@ -191,14 +229,18 @@ async def test_published_reports_both_videos_of_the_recording(tmp_path):
     """The processed video and the full-field video go in one report, with the
     recording's folder name so both are linked to that recording."""
     client = _client()
-    await TTTRecordingSink(client, "cam").published(
+    await TTTRecordingSink(client, "cam", timezone="America/New_York").published(
         str(_group(tmp_path)),
         "https://youtu.be/processed1",
         datetime(2026, 6, 1, 10, 0),
         full_field_video_url="https://youtu.be/fullfield1",
     )
     args, kwargs = client.auto_match_video.call_args
-    assert args == ("team-1", "https://youtu.be/processed1", "2026-06-01T10:00:00")
+    assert args == (
+        "team-1",
+        "https://youtu.be/processed1",
+        "2026-06-01T10:00:00-04:00",
+    )
     assert kwargs["full_field_video_url"] == "https://youtu.be/fullfield1"
     assert kwargs["recording_group_dir"] == "2026.06.01-10.00.00"
 
