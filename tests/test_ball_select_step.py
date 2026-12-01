@@ -1,4 +1,4 @@
-"""ball_select step: candidates/1 + polygon -> dense trajectory.json."""
+"""ball_select step: candidates/2 (or legacy /1) + polygon -> dense trajectory.json."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from video_grouper.inference.ball_selector import FEATURE_NAMES
 from video_grouper.pipeline import _STEP_REGISTRY  # noqa: PLC2701 (test-only)
 from video_grouper.pipeline.steps.ball_select import (
     BallSelectStepConfig,
+    _read_candidates,
     _run_selection,
 )
 
@@ -49,15 +50,18 @@ def _write_selector_npz(path, n_features):
     )
 
 
-def _write_candidates(path, stride=4, n=25):
+def _write_candidates(path, stride=4, n=25, schema="candidates/1"):
     frames = {}
     for i in range(n):
         g = i * stride
         ball = [400.0 + 15.0 * i, 700.0, 0.5]
         static = [1200.0, 650.0, 0.9]
+        if schema == "candidates/2":  # rows carry size_px
+            ball.append(6.0)
+            static.append(9.0)
         frames[str(g)] = [ball, static]
     art = {
-        "schema": "candidates/1",
+        "schema": schema,
         "stride": stride,
         "src_w": 1920,
         "src_h": 1080,
@@ -68,9 +72,10 @@ def _write_candidates(path, stride=4, n=25):
     path.write_text(json.dumps(art))
 
 
-def test_select_writes_dense_trajectory(tmp_path):
+@pytest.mark.parametrize("schema", ["candidates/2", "candidates/1"])
+def test_select_writes_dense_trajectory(tmp_path, schema):
     det = tmp_path / "detections.json"
-    _write_candidates(det)
+    _write_candidates(det, schema=schema)
     poly = tmp_path / "field.json"
     poly.write_text(json.dumps({"polygon": POLY}))
     net = tmp_path / "sel.npz"
@@ -78,10 +83,11 @@ def test_select_writes_dense_trajectory(tmp_path):
     out = tmp_path / "trajectory.json"
 
     cfg = BallSelectStepConfig(select_model_path=str(net))
-    populated = _run_selection(str(det), str(poly), str(out), cfg)
+    populated = _run_selection(_read_candidates(str(det)), str(poly), str(out), cfg)
     traj = json.loads(out.read_text())
     assert populated > 0
-    assert len(traj) == 24 * 4 + 1  # dense from frame 0 through the last sample
+    assert len(traj) == 25 * 4
+    assert traj[-3:] == [None] * 3
     xs = [p[0] for p in traj if p is not None]
     # the physics stack must follow the moving ball, not the bright static
     on_ball = sum(1 for x in xs if abs(x - 1200.0) > 50.0)
@@ -94,8 +100,10 @@ def test_select_rejects_wrong_schema(tmp_path):
     poly = tmp_path / "field.json"
     poly.write_text(json.dumps({"polygon": POLY}))
     cfg = BallSelectStepConfig(select_model_path="x.npz")
-    with pytest.raises(RuntimeError, match="candidates/1"):
-        _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+    with pytest.raises(RuntimeError, match="candidates/2"):
+        _run_selection(
+            _read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg
+        )
 
 
 def test_select_requires_valid_homography(tmp_path):
@@ -107,7 +115,9 @@ def test_select_requires_valid_homography(tmp_path):
     _write_selector_npz(net, len(FEATURE_NAMES))
     cfg = BallSelectStepConfig(select_model_path=str(net))
     with pytest.raises(RuntimeError, match="homography"):
-        _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+        _run_selection(
+            _read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg
+        )
 
 
 def test_step_registered():
@@ -115,3 +125,304 @@ def test_step_registered():
 
     assert "ball_select" in _STEP_REGISTRY
     assert "track" not in _STEP_REGISTRY
+
+
+def test_select_reads_what_detect_writes(tmp_path, monkeypatch):
+    """Contract: the artifact ball_detect's own writer produces is accepted by
+    ball_select (the two schemas drifted apart once; this pins them together)."""
+    from video_grouper.pipeline.steps import ball_detect
+
+    n, stride = 25, 4
+    cands = {
+        i * stride: [(400.0 + 15.0 * i, 700.0, 0.5, 6.0), (1200.0, 650.0, 0.9, 9.0)]
+        for i in range(n)
+    }
+    info = {"src_w": 1920, "src_h": 1080, "fps": 20.0, "n_frames": n * stride}
+    monkeypatch.setattr(
+        ball_detect, "detect_video_candidates", lambda *a, **k: (cands, info)
+    )
+    det = tmp_path / "detections.json"
+    ball_detect._run_detection_with_session(
+        "game.mp4",
+        str(det),
+        object(),
+        np.asarray(POLY, float),
+        ball_detect.BallDetectStepConfig(
+            model_path="m.onnx", detect_frame_interval=stride
+        ),
+    )
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": POLY}))
+    net = tmp_path / "sel.npz"
+    _write_selector_npz(net, len(FEATURE_NAMES))
+    out = tmp_path / "trajectory.json"
+    cfg = BallSelectStepConfig(select_model_path=str(net))
+    assert _run_selection(_read_candidates(str(det)), str(poly), str(out), cfg) > 0
+
+
+# --- where the selector comes from ------------------------------------------
+
+
+def _selector_bytes(tmp_path):
+    p = tmp_path / "shipped.npz"
+    _write_selector_npz(p, len(FEATURE_NAMES))
+    data = p.read_bytes()
+    p.unlink()
+    return data
+
+
+def _select_setup(tmp_path, model=None):
+    from video_grouper.pipeline.manifest import PipelineManifest
+
+    det = tmp_path / "detections.json"
+    _write_candidates(det, schema="candidates/2")
+    if model is not None:
+        art = json.loads(det.read_text())
+        art["model"] = model
+        det.write_text(json.dumps(art))
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": POLY}))
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
+    )
+    manifest.put("detections_path", str(det))
+    manifest.put("field_polygon_path", str(poly))
+    return manifest
+
+
+def _ctx(tmp_path, **kw):
+    from video_grouper.pipeline.base import StepContext
+
+    return StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path, **kw)
+
+
+def _step(cfg=None):
+    import video_grouper.pipeline.register_steps  # noqa: F401
+    from video_grouper.pipeline import create_step
+
+    return create_step("ball_select", cfg or {})
+
+
+LICENSED = {
+    "source": "licensed",
+    "key": "k",
+    "version": "0.9.0",
+    "channel": None,
+    "pipeline_version": None,
+}
+
+
+class _Meta:
+    def __init__(self, m):
+        self.custom_metadata_map = m
+
+
+class _Session:
+    def __init__(self, meta):
+        self._meta = meta
+
+    def get_modelmeta(self):
+        return _Meta(self._meta)
+
+
+def _shipped_session(data):
+    import base64
+
+    from video_grouper.pipeline.steps.licensed_model import SELECTOR_META_KEY
+
+    return _Session({SELECTOR_META_KEY: base64.b64encode(data).decode()})
+
+
+@pytest.mark.asyncio
+async def test_select_uses_the_selector_detect_kept_in_memory(tmp_path, monkeypatch):
+    import threading
+
+    loop_thread = threading.get_ident()
+    reads = []
+    load = json.load
+
+    def observe_read(file):
+        if file.name == str(tmp_path / "detections.json"):
+            reads.append(threading.get_ident())
+        return load(file)
+
+    manifest = _select_setup(tmp_path, LICENSED)
+    ctx = _ctx(tmp_path, model_payloads={"k@0.9.0": _selector_bytes(tmp_path)})
+    monkeypatch.setattr(json, "load", observe_read)
+    assert await _step().run(manifest, ctx) is True
+    assert len(reads) == 1 and reads[0] != loop_thread
+    assert (tmp_path / "trajectory.json").exists()
+    assert not list(tmp_path.glob("*.npz"))
+
+
+@pytest.mark.asyncio
+async def test_select_relicenses_the_same_version_on_restart(tmp_path, monkeypatch):
+    """Restarted from ball_select (nothing in memory): the same model version is
+    licensed again and its selector read from memory."""
+    from unittest.mock import MagicMock
+
+    from video_grouper.pipeline.steps import ball_select
+
+    data = _selector_bytes(tmp_path)
+    calls = []
+
+    def fake_acquire(step, key, channel, pv, ctx):
+        calls.append(key)
+        return MagicMock(session=_shipped_session(data), version="0.9.0")
+
+    monkeypatch.setattr(ball_select, "acquire_licensed_model", fake_acquire)
+    manifest = _select_setup(tmp_path, LICENSED)
+    assert await _step().run(manifest, _ctx(tmp_path)) is True
+    assert calls == ["k"]
+    assert not list(tmp_path.glob("*.npz"))
+
+
+@pytest.mark.asyncio
+async def test_select_refuses_a_newer_model_version_than_detect_used(
+    tmp_path, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    from video_grouper.pipeline.steps import ball_select
+
+    data = _selector_bytes(tmp_path)
+    monkeypatch.setattr(
+        ball_select,
+        "acquire_licensed_model",
+        lambda *a: MagicMock(session=_shipped_session(data), version="0.10.0"),
+    )
+    manifest = _select_setup(tmp_path, LICENSED)
+    with pytest.raises(RuntimeError, match="again from ball_detect"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_select_reads_the_selector_inside_a_local_model(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_select
+
+    data = _selector_bytes(tmp_path)
+    from hashlib import sha256
+
+    seen = []
+
+    def fake_from_file(path):
+        seen.append(path)
+        return data
+
+    monkeypatch.setattr(ball_select, "_selector_from_model_file", fake_from_file)
+    manifest = _select_setup(
+        tmp_path,
+        {
+            "source": "path",
+            "path": "m.onnx",
+            "selector_sha256": sha256(data).hexdigest(),
+        },
+    )
+    assert await _step().run(manifest, _ctx(tmp_path)) is True
+    assert seen == ["m.onnx"]
+
+
+@pytest.mark.asyncio
+async def test_select_local_selector_path_wins(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_select
+
+    def boom(*a, **k):
+        raise AssertionError("must not look for a shipped selector")
+
+    monkeypatch.setattr(ball_select, "acquire_licensed_model", boom)
+    net = tmp_path / "mine.npz"
+    _write_selector_npz(net, len(FEATURE_NAMES))
+    manifest = _select_setup(tmp_path, LICENSED)
+    step = _step({"select_model_path": str(net)})
+    assert await step.run(manifest, _ctx(tmp_path)) is True
+
+
+@pytest.mark.asyncio
+async def test_select_without_any_selector_is_an_error(tmp_path):
+    manifest = _select_setup(tmp_path)  # artifact names no model
+    with pytest.raises(RuntimeError, match="no selector available"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.parametrize("use_size", [False, True])
+def test_blob_size_reaches_the_selector_only_when_enabled(
+    tmp_path, monkeypatch, use_size
+):
+    """The selector was validated with size unknown: by default the candidates/2
+    sizes must not reach its features (or the tracker)."""
+    from video_grouper.pipeline.steps import ball_select
+
+    seen = []
+    real = ball_select.build_features
+
+    def spy(frames, geom, **kw):
+        seen.extend(c.size_px for fr in frames for c in fr)
+        return real(frames, geom, **kw)
+
+    monkeypatch.setattr(ball_select, "build_features", spy)
+    det = tmp_path / "detections.json"
+    _write_candidates(det, schema="candidates/2")
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": POLY}))
+    net = tmp_path / "sel.npz"
+    _write_selector_npz(net, len(FEATURE_NAMES))
+    cfg = BallSelectStepConfig(
+        select_model_path=str(net), select_use_blob_size=use_size
+    )
+    _run_selection(_read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg)
+    assert seen
+    if use_size:
+        assert all(s is not None for s in seen)
+    else:
+        assert all(s is None for s in seen)
+    assert BallSelectStepConfig().select_use_blob_size is False
+
+
+@pytest.mark.asyncio
+async def test_local_selector_from_detection_survives_file_replacement(
+    tmp_path, monkeypatch
+):
+    from video_grouper.pipeline.steps import ball_detect, ball_select
+
+    data = _selector_bytes(tmp_path)
+    monkeypatch.setattr(
+        ball_detect, "create_session", lambda *args: _shipped_session(data)
+    )
+    ctx = _ctx(tmp_path)
+    path = tmp_path / "local.onnx"
+    _, model = await ball_detect.BallDetectStep(
+        ball_detect.BallDetectStepConfig(model_path=str(path))
+    )._open_model(ctx)
+    manifest = _select_setup(tmp_path, model)
+    monkeypatch.setattr(
+        ball_select, "_selector_from_model_file", lambda path: b"replacement"
+    )
+    assert await _step().run(manifest, ctx)
+    with pytest.raises(RuntimeError, match="selector changed"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+    def missing(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(ball_select, "_selector_from_model_file", missing)
+    with pytest.raises(RuntimeError, match="cannot reopen"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_legacy_local_model_requires_explicit_selector_or_redetection(tmp_path):
+    manifest = _select_setup(tmp_path, {"source": "path", "path": "m.onnx"})
+    with pytest.raises(RuntimeError, match="ball_detect or set select_model_path"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_embedded_selector_with_all_empty_samples(tmp_path):
+    manifest = _select_setup(tmp_path, LICENSED)
+    path = tmp_path / "detections.json"
+    art = json.loads(path.read_text())
+    art.update(frames={"0": [], "4": [], "8": []}, n_frames=11)
+    path.write_text(json.dumps(art))
+    ctx = _ctx(tmp_path, model_payloads={"k@0.9.0": _selector_bytes(tmp_path)})
+    assert await _step().run(manifest, ctx)
+    assert json.loads((tmp_path / "trajectory.json").read_text()) == [None] * 11

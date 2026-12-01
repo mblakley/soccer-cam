@@ -14,15 +14,9 @@ Each preset's step ``type`` is a registered built-in step name
 ``plan_camera`` / ``render`` / ``autocam``); the
 ``step_id`` is set equal to the type for the single-instance presets here.
 
-The model source for the ``detect`` step is intentionally left **unset** in the
-``homegrown`` preset: the user supplies it after selecting the preset. Either
-
-  * sign into TTT, which resolves a ``model_key`` (free or premium tier,
-    decided server-side), or
-  * point ``model_path`` at a local ``.onnx`` (community / bring-your-own).
-
-Seeding either field here would be wrong — there's no universal default, and
-the OSS rule forbids shipping concrete model identifiers.
+The homegrown preset leaves model sources unset. Both field and ball detection
+request their licensed model when signed in. Each step accepts a local
+model_path for installations that supply their own models.
 """
 
 from __future__ import annotations
@@ -83,8 +77,9 @@ PRESETS: dict[str, list[_PresetStep]] = {
             "ball_detect",
             "ball_detect",
             # The heatmap candidate detector. Model source intentionally
-            # omitted — user supplies model_key (via TTT login) or model_path
-            # (local .onnx). Only inference tunables get defaults here.
+            # omitted — a signed-in TTT account supplies the licensed model by
+            # default, or the user sets model_path (local .onnx). Only
+            # inference tunables get defaults here.
             {
                 "device": "cuda:0",
                 "detect_confidence": 0.1,
@@ -95,8 +90,8 @@ PRESETS: dict[str, list[_PresetStep]] = {
             "ball_select",
             "ball_select",
             # The learned game-ball selector + physics Viterbi + RTS smoother.
-            # select_model_path intentionally omitted — supplied like the
-            # detector model (TTT login or a local selector .npz).
+            # select_model_path intentionally omitted — the selector shipped
+            # inside the detector model is used, or the user sets a local .npz.
             {
                 "select_static_w": 2.0,
                 "select_phys_sigma_px": 5.0,
