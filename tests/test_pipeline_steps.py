@@ -274,6 +274,7 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
     """Signed in + nothing configured -> the licensed model is requested, with
     this install's version; its embedded selector is kept in memory only."""
     import base64
+    import threading
     from unittest.mock import MagicMock
 
     from video_grouper.integrations.entitlements.fake import FakeEntitlements
@@ -302,15 +303,36 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
     monkeypatch.setattr(
         "video_grouper.ball_tracking.secure_loader.SecureLoader", _Loader
     )
+    loop_thread = threading.get_ident()
+
+    class WorkerEntitlements(FakeEntitlements):
+        @property
+        def available(self):
+            assert threading.get_ident() != loop_thread
+            return super().available
+
     ctx = StepContext(
         group_dir=tmp_path,
         team_name=None,
         storage_path=tmp_path,
-        entitlements=FakeEntitlements(licensee="u1"),
+        entitlements=WorkerEntitlements(licensee="u1"),
     )
-    ok = await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
-    assert ok is True
-    assert calls == [(DEFAULT_MODEL_KEY, None, VERSION)]
+    from video_grouper.pipeline.presets import PRESETS
+
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
+        lambda *args: (POLY, 0.9),
+    )
+    for _, name, config in PRESETS["homegrown"]:
+        if name in ("field_detect", "ball_detect"):
+            assert await create_step(name, config).run(manifest, ctx)
+    assert calls == [
+        ("field_outline", None, VERSION),
+        (DEFAULT_MODEL_KEY, None, VERSION),
+    ]
     art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
     assert art["model"]["source"] == "licensed"
     assert art["model"]["key"] == DEFAULT_MODEL_KEY
@@ -335,21 +357,30 @@ class _RefusingEntitlements:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [403, 404])
-async def test_detect_account_without_premium_says_so(tmp_path, monkeypatch, status):
-    """A signed-in account whose plan has no model (403: no entitlement, 404: no
-    version for its tier): the step stops with a plain 'needs Premium or your
-    own model' message, as an install without a model stops today."""
+@pytest.mark.parametrize(
+    ("status", "body", "reason"),
+    [
+        (403, "not_entitled", "not entitled"),
+        (403, "forbidden", "provider denied"),
+        (404, "", "no compatible version"),
+    ],
+)
+async def test_detect_reports_license_failure(
+    tmp_path, monkeypatch, status, body, reason
+):
     from video_grouper.api_integrations.ttt_api import TTTApiError
+    from video_grouper.ball_tracking.secure_loader import SecureLoaderError
 
     _fake_detect(monkeypatch)
     ctx = StepContext(
         group_dir=tmp_path,
         team_name=None,
         storage_path=tmp_path,
-        entitlements=_RefusingEntitlements(TTTApiError("no", status_code=status)),
+        entitlements=_RefusingEntitlements(
+            TTTApiError("no", status_code=status, response_body=body)
+        ),
     )
-    with pytest.raises(RuntimeError, match="needs the Premium.*model_path"):
+    with pytest.raises(SecureLoaderError, match=reason + ".*model_path"):
         await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
     assert not (tmp_path / "detections.json").exists()
 
@@ -365,7 +396,9 @@ async def test_detect_unreachable_ttt_is_not_called_a_plan_problem(
         storage_path=tmp_path,
         entitlements=_RefusingEntitlements(ConnectionError("offline")),
     )
-    with pytest.raises(RuntimeError, match="could not get the ball-detection model"):
+    from video_grouper.ball_tracking.secure_loader import SecureLoaderError
+
+    with pytest.raises(SecureLoaderError, match="ball_detection: offline"):
         await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
 
 
@@ -386,4 +419,10 @@ async def test_detect_local_model_path_wins_over_sign_in(tmp_path, monkeypatch):
     assert await step.run(_detect_manifest(tmp_path), ctx) is True
     assert ent.calls == []  # TTT never asked
     art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
-    assert art["model"] == {"source": "path", "path": "m.onnx"}
+    from pathlib import Path
+
+    assert art["model"] == {
+        "source": "path",
+        "path": str(Path("m.onnx").resolve()),
+        "selector_sha256": None,
+    }

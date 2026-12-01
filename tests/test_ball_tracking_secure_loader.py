@@ -473,3 +473,23 @@ class TestTier:
         # Caller (tray UI etc.) can compare against the user's last-known tier
         # to decide whether to surface a "now using free" notification.
         assert loaded.tier == "free"
+
+
+@pytest.mark.parametrize("transport_error", [False, True])
+def test_artifact_download_failure_omits_query_from_traceback(transport_error):
+    import traceback
+
+    import httpx
+
+    from video_grouper.ball_tracking.secure_loader import _download_artifact
+
+    def respond(request):
+        if transport_error:
+            raise httpx.ConnectError(str(request.url), request=request)
+        return httpx.Response(403)
+
+    url = "https://example.invalid/model?token=test-query"
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(SecureLoaderError) as exc:
+            _download_artifact(url, client)
+    assert "test-query" not in "".join(traceback.format_exception(exc.value))

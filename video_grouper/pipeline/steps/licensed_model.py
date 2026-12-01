@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import logging
 from typing import Any
 
@@ -120,3 +121,8 @@ def embedded_selector(session: Any) -> bytes | None:
 def payload_key(model_key: str, version: str) -> str:
     """Key for :attr:`StepContext.model_payloads` (one entry per model version)."""
     return f"{model_key}@{version}"
+
+
+def selector_digest(data: bytes) -> str:
+    """Identify the exact embedded selector used with a candidates artifact."""
+    return hashlib.sha256(data).hexdigest()

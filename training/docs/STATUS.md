@@ -27,10 +27,10 @@ confidence floor and a small proximity bonus. A missed sample breaks interpolati
   uses the one from the model that made the candidates: from memory in the same run, or by
   licensing the same model version again on a restart from `ball_select` (a newer version is
   refused). Never written to disk. A local `select_model_path` / `model_path` always wins.
-- **Signed-in installs ask for the licensed model (`ball_detection`) when no `model_path` is
-  set.** A plan without a model (HTTP 403/404) gets "needs the Premium ball-detection model ...
-  or your own model"; other failures are reported as a failure to get the model. Licence
-  requests send the app version as `pipeline_version`.
+- **With fake entitlements, the stock preset requests `field_outline` and then
+  `ball_detection`.** A run requires access to compatible models or local model paths,
+  and field detection must produce a ten-point outline. Licence requests send the app
+  version as `pipeline_version`.
 - **Blob sizes no longer reach the selector by default** (`select_use_blob_size`, off). The
   selector was trained with size unknown (its size feature always 0); passing the detector's
   real sizes lowered ball containment in every depth band on the labelled games (measured by
@@ -57,8 +57,6 @@ confidence floor and a small proximity bonus. A missed sample breaks interpolati
   no DirectML. On the GPU server the CUDA provider failed to load the same way until torch's
   bundled DLLs were put on PATH. So unless CUDA 12 + cuDNN 9 are installed separately, every
   install (NVIDIA, integrated GPU, no GPU) runs detection on CPU. Not fixed here.
-- **Not done:** the licensed path against a live TTT (no model version registered yet); the
-  installer change for GPU use; a cheaper detection setting.
 
 ## 2026-11-30 — UPLOAD REPORT: both uploaded videos are reported
 
