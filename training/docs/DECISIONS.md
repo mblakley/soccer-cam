@@ -3112,6 +3112,53 @@ able to reach the camera, is now met by finding the camera again by serial when 
 **Files:** `video_grouper/web/setup/router.py`, `video_grouper/web/preview.py`,
 `docs/GETTING_STARTED.md`, `docs/HARDWARE_SETUP.md`, `tests/web/test_setup_wizard.py`.
 
+## Checked on the camera: the setup wizard end to end, as a real owner's camera is plugged in (2026-11-30)
+
+Not a new decision: the results of running the setup wizard from `main` (4a23ba3) against the
+owner's Reolink Duo 3 PoE, as it is plugged in at home (DHCP, 192.168.86.22; custom firmware build
+4932). The owner approved the run. A throwaway config and storage folder were used, deleted
+afterwards. The camera login was never typed into the browser by the run's tooling. No camera
+setting was written.
+
+- **Camera step:** **Scan for cameras** found the camera (192.168.86.22, Reolink) with no login,
+  and picking it filled the form.
+- **Camera settings plan:** Video quality *Already set* (20480 kbps, 20 fps, keyframe 2 s, High).
+  Recording *Left as is* (custom firmware manages it). Clock *Already set* (UTC-5 standard, US
+  daylight saving, NTP). Picture *Already set*. Network address *Optional*, unticked, showing
+  192.168.86.22 / 255.255.255.0 / gateway and DNS 192.168.86.1 and the camera's MAC. No pending
+  write.
+- **Apply:** every group read back as already set or left as is. The network group was read but
+  not written.
+- **Summary and save:** the saved `config.ini` held the camera with `serial = 00326417514496` and
+  `mac = ec:71:db:44:56:12`.
+- **Re-run:** "Add a camera" (suggested name `camera2`), then the same camera. The settings step
+  said "This is your camera default; setup updates it rather than adding another."
+- **Afterwards:** the camera was still on DHCP at the same address, and no wizard session was
+  left open (`GetOnline` showed only the checking session).
+- **Found and fixed (#211):** with the picture already set, the plan offers no tick box, so Apply
+  left the picture group out of its results. It is now always read back and shown.
+
+**The network group (keep the address fixed) was not applied on this camera.** It has never run on
+real hardware. The custom-firmware work gave these conditions for it on this camera:
+- A fixed address makes the camera unreachable on a router with a different address range.
+- On build 4932, which has no network shell, the only undo is switching it back to DHCP through
+  the camera's own settings.
+- The hardware reset should not be relied on for this unit.
+
+The owner chose to leave the camera on DHCP, which is now setup's default (#210). Soccer-cam
+finds the camera again by serial when its address changes (#209). That was checked read-only on
+this camera from a wrong stored address; a real DHCP address change has not been observed yet.
+
+**Docs** (`GETTING_STARTED.md`, `HARDWARE_SETUP.md`, `TROUBLESHOOTING.md`) now describe 1.0.0
+for a non-technical owner:
+- Plug the camera into the home router, run setup, and pick the camera it finds.
+- There are no router or static-address steps. The camera is found again by itself within about
+  an hour if its address changes.
+- It records at the field with or without a network.
+- The installer asks nothing about the camera; setup opens in the browser.
+- Dahua / EmpireTech owners get the camera found, checked and saved by setup, and set recording
+  and quality in the camera's own page; setup does not change their camera's settings yet.
+
 ## Decision: ball detectors consume source frames and return source-pixel candidates (2026-11-30)
 
 **Context.** A temporal heatmap and a tiled RGB box detector need different inputs at
