@@ -32,7 +32,8 @@ from typing import TYPE_CHECKING
 
 from video_grouper.integrations.recordings import StepReport
 from video_grouper.pipeline import create_step, get_step_meta
-from video_grouper.pipeline.base import StepContext, StepSpec
+from video_grouper.pipeline.base import StepCancelled, StepContext, StepSpec
+from video_grouper.pipeline.config import with_autocam_settings
 from video_grouper.pipeline.manifest import PipelineManifest
 
 if TYPE_CHECKING:
@@ -50,6 +51,7 @@ _STEP_LABELS: dict[str, str] = {
     "track": "Ball Tracking",
     "render": "Render",
     "autocam": "AutoCam",
+    "autocam_cli": "AutoCam CLI",
     "fanout": "Fanout",
     "licensed_model": "Licensed Model",
 }
@@ -109,6 +111,7 @@ class PipelineRunner:
         resource_manager: ResourceManager | None = None,
         recordings: IRecordingSink | None = None,
         pipeline_preset: str | None = None,
+        autocam_settings: dict[str, str] | None = None,
     ):
         self.specs = list(specs)
         self.runtime = runtime
@@ -117,6 +120,7 @@ class PipelineRunner:
         self._recordings = recordings
         self._group_dir: str | None = None
         self._pipeline_preset = pipeline_preset
+        self._autocam_settings = autocam_settings or {}
 
     async def run(
         self, input_path: str, output_path: str, ctx: StepContext
@@ -141,6 +145,10 @@ class PipelineRunner:
         req = read_reprocess_request(ctx.group_dir)
         if req is not None:
             specs, preseed_ids = apply_overrides(specs, req)
+            if req.config_preset:
+                specs = [
+                    with_autocam_settings(s, self._autocam_settings) for s in specs
+                ]
             for sid in preseed_ids:
                 manifest.replay_step(sid)
             logger.info(
@@ -235,6 +243,14 @@ class PipelineRunner:
             await self._report_step(spec.step_id, spec.type, "running")
             try:
                 ok = await self._run_step(step, manifest, ctx)
+            except StepCancelled:
+                consume_cancel_request(ctx.group_dir)
+                reason = "cancelled by user request"
+                manifest.mark_failed(spec.step_id, reason, spec.type)
+                await self._report_step(spec.step_id, spec.type, "failed", error=reason)
+                return PipelineResult(
+                    "cancelled", failed_step=spec.step_id, error=reason
+                )
             except Exception as e:  # noqa: BLE001 — surface as a failed step
                 logger.exception("pipeline: step %s raised", spec.step_id)
                 # Classify a libav decode failure so the pipeline_processor can

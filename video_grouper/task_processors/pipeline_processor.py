@@ -175,7 +175,7 @@ class PipelineProcessor(QueueProcessor):
 
             # Infer pipeline_preset from configured step types for TTT reporting.
             step_type_set = {s.type for s in step_specs}
-            if "autocam" in step_type_set:
+            if step_type_set.intersection({"autocam", "autocam_cli"}):
                 pipeline_preset: str | None = "autocam"
             elif "ball_detect" in step_type_set or "render" in step_type_set:
                 pipeline_preset = "homegrown"
@@ -189,6 +189,7 @@ class PipelineProcessor(QueueProcessor):
                 resource_manager=self.resource_manager,
                 recordings=self.integrations.recordings,
                 pipeline_preset=pipeline_preset,
+                autocam_settings=self.config.autocam.model_dump(exclude_none=True),
             )
             result = await runner.run(item.input_path, item.output_path, ctx)
 

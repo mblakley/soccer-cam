@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -22,12 +22,18 @@ mock_win32event = MagicMock()
 mock_servicemanager = MagicMock()
 mock_win32service = MagicMock()
 
-sys.modules["win32serviceutil"] = mock_win32serviceutil
-sys.modules["win32event"] = mock_win32event
-sys.modules["servicemanager"] = mock_servicemanager
-sys.modules["win32service"] = mock_win32service
-
-from video_grouper.service.main import SoccerCamService, _resolve_storage_cwd
+# Scope these substitutes to the service wrapper. Other service-runtime tests
+# launch real local child processes and need the Windows synchronization API.
+with patch.dict(
+    sys.modules,
+    {
+        "win32serviceutil": mock_win32serviceutil,
+        "win32event": mock_win32event,
+        "servicemanager": mock_servicemanager,
+        "win32service": mock_win32service,
+    },
+):
+    from video_grouper.service.main import SoccerCamService, _resolve_storage_cwd
 
 
 class TestSoccerCamService:

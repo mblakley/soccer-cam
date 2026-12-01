@@ -216,6 +216,7 @@ module = [
     "win32timezone",
     "win32gui",
     "win32con",
+    "win32job",
     "win32api",
     "win32process",
     "servicemanager",

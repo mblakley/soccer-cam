@@ -12,11 +12,26 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from video_grouper.pipeline.base import StepSpec
 
 logger = logging.getLogger(__name__)
+
+
+_AUTOCAM_STEP_TYPES = ("autocam", "autocam_cli")
+
+
+def with_autocam_settings(spec: StepSpec, settings: dict[str, str]) -> StepSpec:
+    if spec.type not in _AUTOCAM_STEP_TYPES:
+        return spec
+    fields = (
+        ("executable", "license_key", "cli_path")
+        if spec.type == "autocam_cli"
+        else ("executable", "license_key")
+    )
+    inherited = {key: settings[key] for key in fields if settings.get(key)}
+    return StepSpec(spec.step_id, spec.type, {**inherited, **spec.config})
 
 
 class PipelineStepSpec(BaseModel):
@@ -36,6 +51,7 @@ class PipelineConfig(BaseModel):
     the caller and passed to ordered_steps as ``override_steps``.
     """
 
+    _autocam_settings: dict[str, str] = PrivateAttr(default_factory=dict)
     enabled: bool = False
     community_plugins_enabled: bool = False
     gpu_concurrency: int = 1
@@ -100,7 +116,10 @@ class PipelineConfig(BaseModel):
                 )
                 continue
             specs.append(
-                StepSpec(step_id=spec.step_id, type=spec.type, config=dict(spec.config))
+                with_autocam_settings(
+                    StepSpec(spec.step_id, spec.type, dict(spec.config)),
+                    self._autocam_settings,
+                )
             )
         return specs
 

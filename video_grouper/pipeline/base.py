@@ -26,6 +26,10 @@ if TYPE_CHECKING:
     from video_grouper.pipeline.manifest import PipelineManifest
 
 
+class StepCancelled(Exception):
+    """A running step stopped in response to the dashboard cancel marker."""
+
+
 @dataclass
 class StepContext:
     """Runtime context passed to :meth:`PipelineStep.run`.

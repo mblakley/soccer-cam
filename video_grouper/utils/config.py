@@ -418,6 +418,7 @@ class NtfyConfig(BaseModel):
 
 
 class AutocamConfig(BaseModel):
+    cli_path: str = ""
     enabled: bool = True
     executable: str | None = None
     # AutoCam licence key, as sold by the vendor (their own spelling is
@@ -679,6 +680,14 @@ class Config(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _bind_autocam_settings(self) -> Config:
+        # Keep inherited installation values out of saved per-step overrides.
+        self.pipeline._autocam_settings = self.autocam.model_dump(
+            include={"cli_path", "executable", "license_key"}, exclude_none=True
+        )
+        return self
+
     def post_trim_processing_active(self) -> bool:
         """True when a post-trim processing stage owns ``trimmed`` groups.
 
@@ -854,37 +863,7 @@ def load_config(config_path: Path) -> Config:
     for section in [s for s in config_dict if s.startswith("BALL_TRACKING")]:
         config_dict.pop(section, None)
 
-    # Installation-level AutoCam settings live in [AUTOCAM] so they're
-    # editable from /config. Fold them into the AutoCam step spec, which is
-    # what actually runs, unless that spec sets its own value. Same shape as
-    # the legacy migration above: one operator-facing place, resolved here
-    # rather than by giving steps access to the whole Config.
-    _merge_autocam_section(config_dict)
-
     return Config.model_validate(config_dict)
-
-
-# Step types that consume installation-level AutoCam settings.
-_AUTOCAM_STEP_TYPES = ("autocam", "autocam_cli")
-
-
-def _merge_autocam_section(config_dict: dict) -> None:
-    """Push ``[AUTOCAM]`` values down into AutoCam pipeline step specs."""
-    autocam_section = config_dict.get("AUTOCAM") or {}
-    shared = {
-        key: value
-        for key in ("executable", "license_key")
-        if (value := autocam_section.get(key))
-    }
-    if not shared:
-        return
-    specs = (config_dict.get("PIPELINE") or {}).get("step_specs") or {}
-    for spec in specs.values():
-        if not isinstance(spec, dict) or spec.get("type") not in _AUTOCAM_STEP_TYPES:
-            continue
-        step_cfg = spec.setdefault("config", {})
-        for key, value in shared.items():
-            step_cfg.setdefault(key, value)
 
 
 def save_config(config: Config, config_path: Path):

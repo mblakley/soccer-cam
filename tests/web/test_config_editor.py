@@ -80,6 +80,7 @@ def test_get_config_renders_form_with_existing_values(client):
     body = client.get("/config").text
     assert "<title>Soccer-Cam · Settings</title>" in body
     # Several known fields should appear with their current values.
+    assert 'name="AUTOCAM.cli_path"' in body
     assert 'name="STORAGE.path"' in body
     assert 'value="/shared_data"' in body
     assert 'name="RECORDING.min_duration"' in body
@@ -110,6 +111,7 @@ def test_post_config_saves_round_trip(client, config_path):
     resp = client.post(
         "/config",
         data={
+            "AUTOCAM.cli_path": "C:/AutoCam/AutocamCLI.exe",
             "STORAGE.path": "/data/games",
             "STORAGE.min_free_gb": "5.5",
             "RECORDING.min_duration": "120",
@@ -135,6 +137,7 @@ def test_post_config_saves_round_trip(client, config_path):
 
     # Reload from disk and verify round-trip.
     reloaded = load_config(config_path)
+    assert reloaded.autocam.cli_path == "C:/AutoCam/AutocamCLI.exe"
     assert reloaded.storage.path == "/data/games"
     assert reloaded.storage.min_free_gb == 5.5
     assert reloaded.recording.min_duration == 120

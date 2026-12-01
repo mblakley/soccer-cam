@@ -448,3 +448,29 @@ def test_autocam_section_survives_save_round_trip(tmp_path):
     assert cfg.autocam.license_key == "KEY-FROM-CONFIG-SCREEN"
     save_config(cfg, path)
     assert load_config(path).autocam.license_key == "KEY-FROM-CONFIG-SCREEN"
+
+
+def test_edit_autocam_cli_installation_without_freezing_step_override(tmp_path):
+    ini = (
+        _REQUIRED_SECTIONS
+        + _AUTOCAM_SECTION
+        + """
+[PIPELINE]
+enabled = true
+steps = follow
+[PIPELINE.follow]
+type = autocam_cli
+extra_flags = ["--disable-audio"]
+"""
+    )
+    path = _write(tmp_path, ini)
+    cfg = load_config(path)
+    cfg.autocam.cli_path = "C:/other/AutocamCLI.exe"
+    save_config(cfg, path)
+    loaded = load_config(path)
+    assert loaded.pipeline.step_specs["follow"].config == {
+        "extra_flags": '["--disable-audio"]'
+    }
+    step = loaded.pipeline.ordered_steps()[0]
+    assert step.config["cli_path"] == cfg.autocam.cli_path
+    assert step.config["license_key"] == cfg.autocam.license_key
