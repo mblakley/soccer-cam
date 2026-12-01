@@ -61,7 +61,8 @@ class AutocamCliConfig(BaseModel):
         default="1080p", pattern=r"^(720p|1080p|1440p|2160p|4k|[1-9]\d*x[1-9]\d*)$"
     )
     execution_provider: str = Field(
-        default="auto", pattern=r"^(auto|cpu|cuda|dml|coreml|openvino(:[\w.-]+)?)$"
+        default="auto",
+        pattern=r"^(auto|cpu|cuda|dml|trt-rtx|migraphx|coreml|openvino(:[\w.-]+)?)$",
     )
     field_polygon_source: Literal["manifest", "auto"] = "manifest"
     # JSON text round-trips losslessly through INI, including Windows paths.
