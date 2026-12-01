@@ -355,15 +355,19 @@ def create_detector(
         # Some box exports omit the batch dimension on the row matrix.
         result = _frame_shape(out, batched=len(out.shape or ()) != 2)
         match image, result:
-            case (3 | 4, h, w), (1, oh, ow) if all(
+            case (3 | 4, h, w), (1 | 2, oh, ow) if all(
                 not isinstance(d, int) for d in (h, w, oh, ow)
             ):
-                return HeatmapDetector(session, config)
+                # HeatmapNet's two-plane export names the ball/person output
+                # "heatmap" and infer_band reads its ball plane at channel 0.
+                if result[0] == 1 or out.name == "heatmap":
+                    logger.info("detect: family=heatmap format=heatmap ball_channel=0")
+                    return HeatmapDetector(session, config)
             case (3, _, _), (_, 6):
                 return YoloBoxDetector(session, config)
     raise ValueError(
         "Unsupported ball detector: expected a heatmap (3/4 planes, dynamic H/W, "
-        "1 output plane) or YOLO post-NMS boxes (RGB, [N,6] or [1,N,6]). "
+        "1 ball plane or a ball/person heatmap) or YOLO boxes (RGB, [N,6] or [1,N,6]). "
         f"Got inputs {[(v.type, v.shape) for v in inputs]} and outputs {[(v.type, v.shape) for v in outputs]}"
     )
 

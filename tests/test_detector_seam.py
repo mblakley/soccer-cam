@@ -60,12 +60,17 @@ class TensorSession:
 class TemporalSession(TensorSession):
     """Every plane affects scores, including history between sampled frames."""
 
-    def __init__(self):
-        super().__init__([1, 4, "h", "w"], [1, 1, "h", "w"])
+    def __init__(self, out_ch=1):
+        super().__init__([1, 4, "h", "w"], [1, out_ch, "h", "w"])
+        self.output.name = "heatmap"
 
     def run(self, names, feed):
         a, b, c, geo = feed["pixels"][0]
-        return [(0.2 * a + 0.3 * b + 0.45 * c + 0.05 * geo)[None, None]]
+        ball = 0.2 * a + 0.3 * b + 0.45 * c + 0.05 * geo
+        if self.output.shape[1] == 2:
+            # A brighter person plane must have no effect on the ball peaks.
+            return [np.stack([ball, np.ones_like(ball)])[None]]
+        return [ball[None, None]]
 
 
 @pytest.fixture
@@ -89,7 +94,8 @@ def fixture_video(tmp_path):
     return path
 
 
-def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video):
+@pytest.mark.parametrize("out_ch", [1, 2])
+def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_ch):
     out = tmp_path / "detections.json"
     cfg = BallDetectStepConfig(
         detect_frame_interval=2,
@@ -100,7 +106,7 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video):
         detect_top_k=3,
     )
     _run_detection_with_session(
-        str(fixture_video), str(out), TemporalSession(), FIELD, cfg
+        str(fixture_video), str(out), TemporalSession(out_ch), FIELD, cfg
     )
     # Golden artifact from the video loop at 5e2840f, before extracting the adapters.
     assert json.loads(out.read_text()) == {
@@ -134,7 +140,6 @@ def test_heatmap_dispatch(channels):
 @pytest.mark.parametrize(
     ("src", "dst"),
     [
-        ([1, 3, "h", "w"], [1, 2, "h", "w"]),
         ([1, 4, 80, 80], [1, "n", 6]),
         ([1, 3, 80, 80], [1, 84, 8400]),
         ([1, 3, 80, 80], [2, 100, 6]),
