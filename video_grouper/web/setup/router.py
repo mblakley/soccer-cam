@@ -1054,15 +1054,19 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
                 state.storage_path = existing.storage.path
         return token, state
 
-    def _finished_config() -> Config | None:
-        """The config on disk, if setup has been finished; else None."""
+    def _existing_config() -> Config | None:
+        """Read the config that setup will merge into, if available."""
         if not config_path.exists():
             return None
         try:
-            existing = load_config(config_path)
-        except Exception:  # noqa: BLE001 -- an unreadable config seeds nothing
+            return load_config(config_path)
+        except Exception as exc:
+            logger.warning("SETUP: could not read %s (%s)", config_path, exc)
             return None
-        return existing if existing.setup.onboarding_completed else None
+
+    def _finished_config() -> Config | None:
+        existing = _existing_config()
+        return existing if existing and existing.setup.onboarding_completed else None
 
     @router.get("/", response_class=HTMLResponse)
     def setup_root(request: Request) -> RedirectResponse:
@@ -1694,12 +1698,12 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         state.camera_password = ""
         return _redirect_with_cookie("/setup/ttt", token)
 
-    def _ttt_status() -> dict:
-        if not service_storage:
+    def _ttt_status(storage: str | None) -> dict:
+        if not storage:
             return {"authenticated": False}
         from video_grouper.web.auth_server import _read_status
 
-        return _read_status(Path(service_storage) / "ttt" / "tokens.json")
+        return _read_status(Path(storage) / "ttt" / "tokens.json")
 
     @router.get("/ttt", response_class=HTMLResponse)
     def ttt_get(request: Request) -> HTMLResponse:
@@ -1709,7 +1713,7 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
                 "ttt",
                 "Team Tech Tools",
                 "Link this camera to your team. Optional.",
-                _render_ttt_body(_ttt_status()),
+                _render_ttt_body(_ttt_status(service_storage)),
             )
         )
         resp.set_cookie(
@@ -1820,6 +1824,25 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             else "<dt>YouTube</dt><dd><span class='muted'>Skipped &mdash; "
             "set up later from the dashboard</span></dd>"
         )
+        existing = _existing_config()
+        if existing and existing.pipeline.steps:
+            tracking = "Setup will keep your current video processing settings."
+        else:
+            # Finish carries the service sign-in only if the chosen folder
+            # has none. Preview that choice without copying anything on GET.
+            storage: str | None = state.storage_path
+            if not (Path(state.storage_path) / "ttt" / "tokens.json").exists():
+                storage = service_storage
+            if _ttt_status(storage).get("authenticated"):
+                tracking = (
+                    "Your videos will automatically follow the ball because you "
+                    "signed in to Team Tech Tools."
+                )
+            else:
+                tracking = (
+                    "Ball tracking is off. You can sign in to Team Tech Tools "
+                    "and turn it on later in Settings."
+                )
         camera_line = (
             "<dt>Camera</dt><dd><span class='muted'>Skipped &mdash; add one "
             "later from the dashboard</span></dd>"
@@ -1840,6 +1863,7 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             f"<dt>Storage path</dt><dd><code>{html.escape(state.storage_path)}</code></dd>"
             f"{camera_line}"
             f"{settings_line}"
+            f"<dt>Ball tracking</dt><dd>{tracking}</dd>"
             f"{yt_line}"
             "</dl></div>"
             f'<form method="post" action="/setup/finish">'
@@ -1867,18 +1891,10 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         # configured install must not reset the integrations it never asks
         # about; a config that cannot be read is treated as absent rather than
         # blocking the user out of setup.
-        existing = None
-        if config_path.exists():
-            try:
-                existing = load_config(config_path)
-            except Exception as exc:
-                logger.warning(
-                    "SETUP: could not read %s (%s); writing a fresh config.",
-                    config_path,
-                    exc,
-                )
-
-        config = _build_config(state, existing)
+        existing = _existing_config()
+        _carry_ttt_tokens(service_storage, state.storage_path)
+        signed_in = bool(_ttt_status(state.storage_path).get("authenticated"))
+        config = _build_config(state, existing, signed_in=signed_in)
         try:
             save_config(config, config_path)
         except OSError as exc:
@@ -1888,7 +1904,6 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
                 detail=f"Could not write {config_path}: {exc}",
             ) from exc
 
-        _carry_ttt_tokens(service_storage, state.storage_path)
         discard(token)
         # Land on /config so the user can immediately tweak integrations.
         resp = RedirectResponse(url="/config?saved=1", status_code=303)
@@ -1937,7 +1952,9 @@ def _upsert_camera(cameras: list[dict], state) -> list[dict]:
     return merged
 
 
-def _build_config(state, existing: Config | None = None) -> Config:
+def _build_config(
+    state, existing: Config | None = None, *, signed_in: bool = False
+) -> Config:
     """Fold the wizard's answers into ``existing``, or into defaults.
 
     The wizard asks for six things: a storage path and one camera. Everything
@@ -1967,17 +1984,9 @@ def _build_config(state, existing: Config | None = None) -> Config:
             by_alias=True
         )
 
-    # Seed a starting [PIPELINE] from the homegrown preset so a fresh install
-    # has a real, hand-editable scaffold (stitch -> detect -> track -> render)
-    # rather than a blank section. Left DISABLED: the detect step needs a model
-    # source the wizard doesn't collect (TTT login resolves a model_key, or the
-    # user points model_path at a local .onnx), so the user finishes wiring it
-    # up on /config before flipping enabled = true.
-    #
-    # Only when there isn't one already -- a pipeline the user has since wired
-    # up is exactly the kind of work re-running setup must not throw away.
-    if not (data.get("PIPELINE") or {}).get("steps"):
-        data["PIPELINE"] = apply_preset("homegrown", enabled=False).model_dump()
+    # A signed-in install can get both tracking models from Team Tech Tools.
+    if existing is None or not existing.pipeline.steps:
+        data["PIPELINE"] = apply_preset("homegrown", enabled=signed_in).model_dump()
 
     # Storage: the path only. Replacing the section would reset min_free_gb.
     storage = dict(data.get("STORAGE") or {})
