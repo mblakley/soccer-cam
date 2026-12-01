@@ -410,4 +410,10 @@ async def test_detect_local_model_path_wins_over_sign_in(tmp_path, monkeypatch):
     assert await step.run(_detect_manifest(tmp_path), ctx) is True
     assert ent.calls == []  # TTT never asked
     art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
-    assert art["model"] == {"source": "path", "path": "m.onnx"}
+    from pathlib import Path
+
+    assert art["model"] == {
+        "source": "path",
+        "path": str(Path("m.onnx").resolve()),
+        "selector_sha256": None,
+    }

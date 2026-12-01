@@ -49,6 +49,7 @@ from video_grouper.pipeline.steps.licensed_model import (
     acquire_licensed_model,
     embedded_selector,
     payload_key,
+    selector_digest,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,15 +103,7 @@ def _rows_to_candidates(rows: list, use_size: bool = False) -> list[Candidate]:
     return out
 
 
-def _run_selection(
-    detections_path: str,
-    polygon_path: str,
-    output_json_path: str,
-    cfg: BallSelectStepConfig,
-    selector: str | BinaryIO | None = None,
-) -> int:
-    """Select the ball per frame. ``selector`` (a path or an open .npz file)
-    defaults to ``cfg.select_model_path``."""
+def _read_candidates(detections_path: str) -> dict:
     with open(detections_path, encoding="utf-8") as f:
         art = json.load(f)
     if art.get("schema") not in _ACCEPTED_SCHEMAS:
@@ -119,6 +112,18 @@ def _run_selection(
             "candidates/1) artifact "
             f"(got {art.get('schema')!r}) — re-run ball_detect."
         )
+    return art
+
+
+def _run_selection(
+    art: dict,
+    polygon_path: str,
+    output_json_path: str,
+    cfg: BallSelectStepConfig,
+    selector: str | BinaryIO | None = None,
+) -> int:
+    """Select the ball per frame. ``selector`` (a path or an open .npz file)
+    defaults to ``cfg.select_model_path``."""
     with open(polygon_path, encoding="utf-8") as f:
         polygon = np.asarray(json.load(f)["polygon"], float)
     geom = build_field_geometry(polygon)
@@ -206,13 +211,16 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
                 "field_detect step's polygon."
             )
 
+        art = await asyncio.to_thread(_read_candidates, detections_path)
         populated = await asyncio.to_thread(
             _run_selection,
-            detections_path,
+            art,
             cast(str, polygon_path),
             str(trajectory_path),
             self.config,
-            await self._resolve_selector(detections_path, ctx),
+            await asyncio.to_thread(
+                self._resolve_selector, art.get("model") or {}, ctx
+            ),
         )
         logger.info(
             "select: wrote trajectory with %d populated frames to %s",
@@ -222,9 +230,7 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
         manifest.put("trajectory_path", str(trajectory_path))
         return True
 
-    async def _resolve_selector(
-        self, detections_path: str, ctx: StepContext
-    ) -> str | BinaryIO:
+    def _resolve_selector(self, model: dict, ctx: StepContext) -> str | BinaryIO:
         """The selector to use: ``select_model_path`` if set, else the one shipped
         inside the detector model recorded in the candidates artifact.
 
@@ -234,16 +240,34 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
         """
         if self.config.select_model_path:
             return self.config.select_model_path
-        with open(detections_path, encoding="utf-8") as f:
-            model = json.load(f).get("model") or {}
         source = model.get("source")
         data: bytes | None = None
-        if source == "licensed":
+        if source == "licensed" and model.get("has_selector") is not False:
             data = ctx.model_payloads.get(payload_key(model["key"], model["version"]))
             if data is None:
-                data = await asyncio.to_thread(self._relicense_selector, model, ctx)
+                data = self._relicense_selector(model, ctx)
         elif source == "path":
-            data = await asyncio.to_thread(_selector_from_model_file, model["path"])
+            if "selector_sha256" not in model:
+                raise RuntimeError(
+                    "select: local selector identity was not recorded. Run again from "
+                    "ball_detect or set select_model_path explicitly."
+                )
+            digest = model["selector_sha256"]
+            if digest is not None:
+                data = ctx.model_payloads.get(f"sha256:{digest}")
+                if data is None:
+                    try:
+                        data = _selector_from_model_file(model["path"])
+                    except Exception as exc:
+                        raise RuntimeError(
+                            "select: cannot reopen the original local detector. Restore "
+                            "the model or run again from ball_detect."
+                        ) from exc
+                if data is None or selector_digest(data) != digest:
+                    raise RuntimeError(
+                        "select: local selector changed. Restore the original model "
+                        "or run again from ball_detect."
+                    )
         if data is None:
             raise RuntimeError(
                 "select: no selector available. Set select_model_path to an "

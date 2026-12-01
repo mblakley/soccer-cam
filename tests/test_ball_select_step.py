@@ -11,6 +11,7 @@ from video_grouper.inference.ball_selector import FEATURE_NAMES
 from video_grouper.pipeline import _STEP_REGISTRY  # noqa: PLC2701 (test-only)
 from video_grouper.pipeline.steps.ball_select import (
     BallSelectStepConfig,
+    _read_candidates,
     _run_selection,
 )
 
@@ -82,7 +83,7 @@ def test_select_writes_dense_trajectory(tmp_path, schema):
     out = tmp_path / "trajectory.json"
 
     cfg = BallSelectStepConfig(select_model_path=str(net))
-    populated = _run_selection(str(det), str(poly), str(out), cfg)
+    populated = _run_selection(_read_candidates(str(det)), str(poly), str(out), cfg)
     traj = json.loads(out.read_text())
     assert populated > 0
     assert len(traj) == 24 * 4 + 1  # dense from frame 0 through the last sample
@@ -99,7 +100,9 @@ def test_select_rejects_wrong_schema(tmp_path):
     poly.write_text(json.dumps({"polygon": POLY}))
     cfg = BallSelectStepConfig(select_model_path="x.npz")
     with pytest.raises(RuntimeError, match="candidates/2"):
-        _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+        _run_selection(
+            _read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg
+        )
 
 
 def test_select_requires_valid_homography(tmp_path):
@@ -111,7 +114,9 @@ def test_select_requires_valid_homography(tmp_path):
     _write_selector_npz(net, len(FEATURE_NAMES))
     cfg = BallSelectStepConfig(select_model_path=str(net))
     with pytest.raises(RuntimeError, match="homography"):
-        _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+        _run_selection(
+            _read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg
+        )
 
 
 def test_step_registered():
@@ -151,7 +156,7 @@ def test_select_reads_what_detect_writes(tmp_path, monkeypatch):
     _write_selector_npz(net, len(FEATURE_NAMES))
     out = tmp_path / "trajectory.json"
     cfg = BallSelectStepConfig(select_model_path=str(net))
-    assert _run_selection(str(det), str(poly), str(out), cfg) > 0
+    assert _run_selection(_read_candidates(str(det)), str(poly), str(out), cfg) > 0
 
 
 # --- where the selector comes from ------------------------------------------
@@ -282,6 +287,8 @@ async def test_select_reads_the_selector_inside_a_local_model(tmp_path, monkeypa
     from video_grouper.pipeline.steps import ball_select
 
     data = _selector_bytes(tmp_path)
+    from hashlib import sha256
+
     seen = []
 
     def fake_from_file(path):
@@ -289,7 +296,14 @@ async def test_select_reads_the_selector_inside_a_local_model(tmp_path, monkeypa
         return data
 
     monkeypatch.setattr(ball_select, "_selector_from_model_file", fake_from_file)
-    manifest = _select_setup(tmp_path, {"source": "path", "path": "m.onnx"})
+    manifest = _select_setup(
+        tmp_path,
+        {
+            "source": "path",
+            "path": "m.onnx",
+            "selector_sha256": sha256(data).hexdigest(),
+        },
+    )
     assert await _step().run(manifest, _ctx(tmp_path)) is True
     assert seen == ["m.onnx"]
 
@@ -341,10 +355,48 @@ def test_blob_size_reaches_the_selector_only_when_enabled(
     cfg = BallSelectStepConfig(
         select_model_path=str(net), select_use_blob_size=use_size
     )
-    _run_selection(str(det), str(poly), str(tmp_path / "t.json"), cfg)
+    _run_selection(_read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg)
     assert seen
     if use_size:
         assert all(s is not None for s in seen)
     else:
         assert all(s is None for s in seen)
     assert BallSelectStepConfig().select_use_blob_size is False
+
+
+@pytest.mark.asyncio
+async def test_local_selector_from_detection_survives_file_replacement(
+    tmp_path, monkeypatch
+):
+    from video_grouper.pipeline.steps import ball_detect, ball_select
+
+    data = _selector_bytes(tmp_path)
+    monkeypatch.setattr(
+        ball_detect, "create_session", lambda *args: _shipped_session(data)
+    )
+    ctx = _ctx(tmp_path)
+    path = tmp_path / "local.onnx"
+    _, model = await ball_detect.BallDetectStep(
+        ball_detect.BallDetectStepConfig(model_path=str(path))
+    )._open_model(ctx)
+    manifest = _select_setup(tmp_path, model)
+    monkeypatch.setattr(
+        ball_select, "_selector_from_model_file", lambda path: b"replacement"
+    )
+    assert await _step().run(manifest, ctx)
+    with pytest.raises(RuntimeError, match="selector changed"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+    def missing(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(ball_select, "_selector_from_model_file", missing)
+    with pytest.raises(RuntimeError, match="cannot reopen"):
+        await _step().run(manifest, _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_legacy_local_model_requires_explicit_selector_or_redetection(tmp_path):
+    manifest = _select_setup(tmp_path, {"source": "path", "path": "m.onnx"})
+    with pytest.raises(RuntimeError, match="ball_detect or set select_model_path"):
+        await _step().run(manifest, _ctx(tmp_path))
