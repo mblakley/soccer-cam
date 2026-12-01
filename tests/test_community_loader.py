@@ -7,12 +7,19 @@ them so their steps surface in the shared registry, without touching
 ``sys.path`` and without breaking sibling plugins on one bad import.
 """
 
+import subprocess
 import sys
 
 import pytest
 
 from video_grouper.pipeline import list_steps
 from video_grouper.plugins.community_loader import CommunityPluginLoader
+
+_DETECTOR_PLUGIN = """\
+from video_grouper.inference.detector_registry import register_detector
+
+register_detector({family!r}, lambda session, config: None)
+"""
 
 # A trivial plugin package: a tiny pydantic config + step that registers itself
 # under a distinct step name when its ``__init__.py`` is imported.
@@ -241,3 +248,98 @@ def test_double_load_is_idempotent(tmp_path, clean_registry):
     loader.load_plugins()  # second pass re-execs without error
     assert set(loader.get_loaded()) == {"alpha"}
     assert "community_alpha2" in list_steps()
+
+
+def test_detector_registrations_follow_package_lifetime(tmp_path, clean_registry):
+    from video_grouper.inference.detector_registry import detector_families
+
+    package = _write_plugin(
+        tmp_path, "detector", init_body=_DETECTOR_PLUGIN.format(family="local_test")
+    )
+    init = package / "__init__.py"
+    loader = CommunityPluginLoader(tmp_path)
+    try:
+        loader.load_plugins()
+        assert "local_test" in detector_families()
+        init.write_text(
+            _DETECTOR_PLUGIN.format(family="local_test")
+            + 'raise RuntimeError("failed during reload")\n',
+            encoding="utf-8",
+        )
+        loader.load_plugins()
+        assert "local_test" not in detector_families()
+        assert "detector" not in loader.get_loaded()
+
+        init.write_text(_DETECTOR_PLUGIN.format(family="local_test"), encoding="utf-8")
+        loader.load_plugins()
+        assert "local_test" in detector_families()
+    finally:
+        init.unlink()
+        loader.load_plugins()
+    assert "local_test" not in detector_families()
+
+
+def test_detector_collision_rejects_entire_package(tmp_path, clean_registry, caplog):
+    from video_grouper.inference.detector_registry import detector_families
+
+    first = _write_plugin(
+        tmp_path, "alpha", init_body=_DETECTOR_PLUGIN.format(family="local_test")
+    )
+    second = _write_plugin(
+        tmp_path,
+        "beta",
+        init_body=_GOOD_PLUGIN.format(
+            cfg="TestConfig", cls="TestStep", step="rejected_detector_step"
+        )
+        + _DETECTOR_PLUGIN.format(family="would_leak")
+        + 'register_detector("local_test", lambda session, config: None)\n',
+    )
+    loader = CommunityPluginLoader(tmp_path)
+    try:
+        loader.load_plugins()
+        entry = detector_families()["local_test"]
+        assert entry.factory.__module__ == "vg_community_alpha"
+        assert "would_leak" not in detector_families()
+        assert "rejected_detector_step" not in list_steps()
+        assert list(loader.get_loaded()) == ["alpha"]
+        assert "Detector family 'local_test' is already registered" in caplog.text
+    finally:
+        (first / "__init__.py").unlink()
+        (second / "__init__.py").unlink()
+        loader.load_plugins()
+
+
+def test_first_detector_import_from_community_package(tmp_path):
+    _write_plugin(
+        tmp_path,
+        "early_detector",
+        init_body="from video_grouper.inference.ball_detector import DetectorFrame\n"
+        + _DETECTOR_PLUGIN.format(family="early_detector"),
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from pathlib import Path
+from types import ModuleType
+
+from video_grouper.inference.detector_registry import detector_families
+from video_grouper.plugins.community_loader import CommunityPluginLoader
+
+sys.modules["onnxruntime"] = ModuleType("onnxruntime")
+assert not detector_families()
+loader = CommunityPluginLoader(Path(sys.argv[1]))
+loader.load_plugins()
+families = detector_families()
+assert set(families) == {"heatmap", "yolo", "early_detector"}, families
+assert families["heatmap"].owner is None and families["yolo"].owner is None
+""",
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

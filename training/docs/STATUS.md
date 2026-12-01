@@ -1,6 +1,14 @@
 # Current Status
 
-*Last updated: 2026-11-30 — heatmap and YOLO ball detectors share a frame interface.*
+*Last updated: 2026-12-01 — the ball detector registry supports plugin families.*
+
+## 2026-12-01 — Select a ball detector plugin by family
+
+The `ball_detect` step accepts a registered `detector_family` and optional
+JSON `detector_options`. Heatmap and YOLO models still select their built-in
+adapter by default. A custom detector can use the same ONNX session, decoded
+frames, and candidate artifact through the community or signed plugin loader.
+See the [plugin guide](../../docs/BALL_DETECTOR_PLUGINS.md).
 
 ## 2026-11-30 — Ball detection accepts heatmap and post-NMS box models
 

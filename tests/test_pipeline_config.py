@@ -37,6 +37,8 @@ stitch_profile_path = /calib/flash.json
 [PIPELINE.ball_detect]
 type = ball_detect
 model_path = /m/model.onnx
+detector_family = example_detector
+detector_options = {"score_floor": 0.2}
 detect_confidence = 0.5
 
 [PIPELINE.track]
@@ -83,6 +85,8 @@ def test_load_pipeline_section(tmp_path):
     ]
     assert ordered[0].config["stitch_profile_path"] == "/calib/flash.json"
     assert ordered[1].config["model_path"] == "/m/model.onnx"
+    assert ordered[1].config["detector_family"] == "example_detector"
+    assert ordered[1].config["detector_options"] == '{"score_floor": 0.2}'
     assert ordered[1].config["detect_confidence"] == "0.5"  # raw until create_step
 
 
