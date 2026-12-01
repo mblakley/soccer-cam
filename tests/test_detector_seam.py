@@ -7,9 +7,32 @@ import av
 import numpy as np
 import pytest
 
+from video_grouper.inference.ball_detector import (
+    DetectorConfig,
+    DetectorFrame,
+    HeatmapDetector,
+    create_detector,
+)
+from video_grouper.inference.yolo_detector import YoloBoxDetector
 from video_grouper.pipeline.steps.ball_detect import (
     BallDetectStepConfig,
     _run_detection_with_session,
+)
+
+FIELD = np.array(
+    [
+        [100, 1000],
+        [500, 1010],
+        [960, 1015],
+        [1420, 1010],
+        [1820, 1000],
+        [1600, 300],
+        [1280, 295],
+        [960, 290],
+        [640, 295],
+        [320, 300],
+    ],
+    float,
 )
 
 
@@ -45,26 +68,9 @@ class TemporalSession(TensorSession):
         return [(0.2 * a + 0.3 * b + 0.45 * c + 0.05 * geo)[None, None]]
 
 
-def test_heatmap_artifact_matches_before_refactor(tmp_path):
+@pytest.fixture
+def fixture_video(tmp_path):
     path = tmp_path / "fixture.mkv"
-    polygon = (
-        np.array(
-            [
-                [20, 200],
-                [100, 202],
-                [192, 203],
-                [284, 202],
-                [364, 200],
-                [320, 60],
-                [256, 59],
-                [192, 58],
-                [128, 59],
-                [64, 60],
-            ],
-            float,
-        )
-        * 5
-    )
     with av.open(str(path), "w") as container:
         stream = container.add_stream("ffv1", rate=20)
         stream.width, stream.height, stream.pix_fmt = 1920, 1200, "bgr0"
@@ -80,6 +86,10 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path):
         for packet in stream.encode():
             container.mux(packet)
 
+    return path
+
+
+def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video):
     out = tmp_path / "detections.json"
     cfg = BallDetectStepConfig(
         detect_frame_interval=2,
@@ -89,7 +99,9 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path):
         detect_far_margin=8,
         detect_top_k=3,
     )
-    _run_detection_with_session(str(path), str(out), TemporalSession(), polygon, cfg)
+    _run_detection_with_session(
+        str(fixture_video), str(out), TemporalSession(), FIELD, cfg
+    )
     # Golden artifact from the video loop at 5e2840f, before extracting the adapters.
     assert json.loads(out.read_text()) == {
         "schema": "candidates/2",
@@ -109,3 +121,134 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path):
             "6": [],
         },
     }
+
+
+@pytest.mark.parametrize("channels", [3, 4])
+def test_heatmap_dispatch(channels):
+    cfg = DetectorConfig(FIELD, 1920, 1200, target_width=480)
+    session = TemporalSession()
+    session.input.shape[1] = channels
+    assert isinstance(create_detector(session, cfg), HeatmapDetector)
+
+
+@pytest.mark.parametrize(
+    ("src", "dst"),
+    [
+        ([1, 3, "h", "w"], [1, 2, "h", "w"]),
+        ([1, 4, 80, 80], [1, "n", 6]),
+        ([1, 3, 80, 80], [1, 84, 8400]),
+        ([1, 3, 80, 80], [2, 100, 6]),
+        ([1, 80, 80, 3], [100, 6]),
+    ],
+)
+def test_unrecognized_signature_names_both_families(src, dst):
+    cfg = DetectorConfig(np.ones((10, 2)), 128, 100)
+    with pytest.raises(ValueError, match="heatmap.*YOLO.*Got inputs"):
+        create_detector(TensorSession(src, dst), cfg)
+
+
+class BoxSession(TensorSession):
+    def __init__(self, tile_size, outputs, batched=True):
+        shape = ["boxes", 6]
+        super().__init__(
+            [1, 3, tile_size, tile_size], [1, *shape] if batched else shape
+        )
+        self.outputs = iter(outputs)
+        self.batched = batched
+
+    def run(self, names, feed):
+        tile = feed[self.input.name]
+        assert list(tile.shape) == self.input.shape
+        assert tile.dtype == np.float32
+        # BGR [0, 0, 255] became unit-scaled RGB.
+        np.testing.assert_equal(tile[0, :, 0, 0], [1.0, 0.0, 0.0])
+        rows = np.asarray(next(self.outputs), np.float32).reshape(-1, 6)
+        return [rows[None] if self.batched else rows]
+
+
+def _red_frame(width, height):
+    bgr = np.zeros((height, width, 3), np.uint8)
+    bgr[:, :, 2] = 255
+    return bgr
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_boxes_tile_offsets_confidence_nms_and_field_filter(batched):
+    # Edge-anchored origins: x=[0,48], y=[0,20]. Two overlap boxes are the same ball.
+    outputs = [
+        [[55, 32, 65, 40, 0.75, 0], [69, 32, 75, 40, 0.65, 0]],
+        [[7, 32, 17, 40, 0.88, 0], [76, 20, 80, 24, 0.99, 0]],
+        [],
+        [[0, 50, 6, 56, 0.5, 0], [10, 10, 14, 14, 0.01, 0]],
+    ]
+    session = BoxSession(80, outputs, batched)
+    polygon = np.array([[0, 0], [70, 0], [70, 100], [0, 100]], float)
+    detector = create_detector(session, DetectorConfig(polygon, 128, 100, stride=2))
+    assert isinstance(detector, YoloBoxDetector)
+    frame = _red_frame(128, 100)
+    result = detector.detect(DetectorFrame(frame, 0, 0.0))
+    # x=72 remains within the historical 50 px margin, x=126 is removed.
+    np.testing.assert_allclose(
+        result,
+        [
+            [60, 36, 0.88, 9],
+            [72, 36, 0.65, 7],
+            [51, 73, 0.5, 6],
+        ],
+    )
+    assert detector.detect(DetectorFrame(frame, 1, 0.05)) == []
+    detector.close()
+
+
+def test_yolo_maps_resized_panorama_back_to_source():
+    # 7 columns x 4 rows after resizing to the original 4096 x 1800 training pano.
+    # Make one detection on the second tile, whose work-frame x origin is 576.
+    from itertools import chain, repeat
+
+    session = BoxSession(640, chain([[], [[20, 10, 28, 18, 0.75, 0]]], repeat([])))
+    polygon = np.array([[0, 0], [6144, 0], [6144, 900], [0, 900]], float)
+    detector = create_detector(session, DetectorConfig(polygon, 6144, 900))
+    assert detector.detect(DetectorFrame(_red_frame(6144, 900), 0, 0.0)) == [
+        (900.0, 7.0, 0.75, 8.0),
+    ]
+    detector.close()
+
+
+def test_boxes_in_padding_are_excluded():
+    session = BoxSession(80, [[[50, 50, 70, 70, 0.9, 0], [4, 4, 8, 8, 0.5, 0]]])
+    polygon = np.array([[0, 0], [40, 0], [40, 40], [0, 40]], float)
+    detector = create_detector(session, DetectorConfig(polygon, 40, 40))
+    assert detector.detect(DetectorFrame(_red_frame(40, 40), 0, 0.0)) == [
+        (6.0, 6.0, 0.5, 4.0)
+    ]
+    detector.close()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_video_feeds_source_frames_and_closes(fixture_video, monkeypatch, fail):
+    from unittest.mock import Mock
+
+    from video_grouper.inference import ball_detector
+
+    received = []
+
+    def detect(frame):
+        received.append((frame.index, frame.timestamp, frame.bgr.shape))
+        if fail:
+            raise ValueError("inference failure")
+        return []
+
+    detector = Mock(detect=detect)
+    monkeypatch.setattr(ball_detector, "create_detector", lambda *args: detector)
+    if fail:
+        with pytest.raises(ValueError, match="inference failure"):
+            ball_detector.detect_video_candidates(
+                fixture_video, object(), FIELD, stride=3
+            )
+    else:
+        rows, _ = ball_detector.detect_video_candidates(
+            fixture_video, object(), FIELD, stride=3
+        )
+        assert rows == {0: [], 3: [], 6: []}
+        assert received == [(i, i / 20, (1200, 1920, 3)) for i in range(7)]
+    detector.close.assert_called_once_with()

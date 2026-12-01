@@ -1,9 +1,9 @@
-"""Detection step — run the homegrown heatmap ball detector on the video.
+"""Detection step — run the selected ball detector on the video.
 
 Wraps :mod:`video_grouper.inference.ball_detector`. Reads ``input_path`` (+ the
 ``field_detect`` step's polygon), writes a ``candidates/2`` artifact next to it,
 and records ``detections_path``. Detection is the expensive step, so it emits the
-RAW top-K heatmap peaks per sampled frame above a low score floor — game-ball
+top-scoring candidates per sampled frame above a low score floor — game-ball
 SELECTION happens cheaply downstream in the ``ball_select`` step, where it can be
 re-tuned without re-running detection.
 
@@ -178,16 +178,9 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         in_path = Path(cast(str, manifest.get("input_path")))
         detections_path = in_path.with_name("detections.json")
 
-        # The heatmap detector runs on the field BAND: it needs the 10-point
-        # polygon from the upstream field_detect step. This is the single
-        # homegrown path — a missing polygon is a hard error, not a fallback.
         polygon = _load_polygon(manifest.get("field_polygon_path"))
-        if polygon is None or len(polygon) < 10:
-            raise RuntimeError(
-                "detect: the homegrown detector requires the field_detect step's "
-                "10-point field polygon (field_polygon_path) to crop the field "
-                "band. Run field_detect first / fix its output."
-            )
+        if polygon is None:
+            raise RuntimeError("detect: missing field polygon. Run field_detect first.")
 
         session, model_info = await self._open_model(ctx)
 
@@ -251,16 +244,19 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 "model_path to your own .onnx."
             ) from e
 
-        selector = embedded_selector(loaded.session)
-        if selector is not None:
-            ctx.model_payloads[payload_key(model_key, loaded.version)] = selector
-        return loaded.session, {
+        info: dict = {
             "source": "licensed",
             "key": model_key,
             "version": loaded.version,
             "channel": cfg.detect_channel,
             "pipeline_version": cfg.detect_pipeline_version,
         }
+        selector = embedded_selector(loaded.session)
+        if selector is None:
+            info["has_selector"] = False
+        else:
+            ctx.model_payloads[payload_key(model_key, loaded.version)] = selector
+        return loaded.session, info
 
 
 register_step(BallDetectStep.name, BallDetectStep, BallDetectStepConfig)
