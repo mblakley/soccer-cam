@@ -1,25 +1,17 @@
-"""Ball CANDIDATE detection on panoramic frames — the homegrown heatmap detector.
+"""Frame-by-frame ball detection for the heatmap and YOLO box ONNX exports.
 
-The detector is a small fully-convolutional U-Net (see
-``training/models/heatmap_net.py``) exported to ONNX: it takes THREE stacked
-grayscale frames (temporal context — a moving ball pops against the static field)
-of the isotropically-dewarped field band and emits a per-pixel ball-center
-heatmap (sigmoid baked into the export). Peaks of the heatmap are the per-frame
-CANDIDATES: this step deliberately emits the raw top-K above a low floor — which
-candidate is the game ball is the SELECTOR's job
-(:mod:`video_grouper.inference.ball_selector` + ``ball_tracker.rerank``), applied
-cheaply downstream where it can be re-tuned without re-running detection.
-
-Runtime-friendly: top-level imports limited to numpy, onnxruntime, cv2 (lazy).
-No torch — that lives in the training extra and is not bundled into the
-service / tray exes.
+Both adapters return candidates/2 rows in source pixels. The video pipeline
+owns decoding and artifact serialization. Each adapter owns its inference
+geometry and any state that must survive between consecutive frames.
 """
 
 from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import numpy as np
 import onnxruntime as ort
@@ -232,6 +224,150 @@ def infer_band(
     return hm
 
 
+type CandidateRow = tuple[float, float, float, float | None]
+
+
+@dataclass(frozen=True)
+class DetectorFrame:
+    """One source-resolution uint8 BGR image and its presentation time in seconds."""
+
+    bgr: np.ndarray
+    index: int
+    timestamp: float
+
+
+@dataclass(frozen=True)
+class DetectorConfig:
+    polygon: np.ndarray
+    src_w: int
+    src_h: int
+    stride: int = 1
+    top_k: int = TOP_K
+    threshold: float = SCORE_FLOOR
+    min_distance: int = PEAK_MIN_DISTANCE
+    tile_w: int = TILE_W
+    overlap: int = TILE_OVERLAP
+    far_margin: float = FAR_MARGIN_PX
+    boundary_margin: float = BOUNDARY_MARGIN_PX
+    target_width: int | None = None
+    stabilize: bool = False
+
+    def sampled(self, index: int) -> bool:
+        return index % self.stride == 0
+
+
+class BallDetector(Protocol):
+    def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
+        """Feed every frame in order. Unsampled frames update history and return []."""
+        ...
+
+    def close(self) -> None:
+        """Finish this recording. All sampled results have already been returned."""
+        ...
+
+
+class HeatmapDetector:
+    def __init__(self, session: ort.InferenceSession, config: DetectorConfig):
+        self.session = session
+        self.cfg = config
+        if len(config.polygon) < 10:
+            raise ValueError("Heatmap detector requires the 10-point field polygon")
+        if not 0 <= config.overlap < config.tile_w:
+            raise ValueError("Heatmap tile overlap must be in [0, tile_w)")
+        mask_poly = expand_polygon(
+            far_margin_polygon(config.polygon, config.far_margin),
+            config.boundary_margin,
+        )
+        self.warp = native_iso_warp(
+            mask_poly, config.src_w, config.src_h, config.target_width
+        )
+        self.mask = band_mask(self.warp, mask_poly)
+        self.geo_plane = (
+            band_geo_plane(config.polygon, self.warp)
+            if model_input_channels(session) == 4
+            else None
+        )
+        self.stabilizer = BandStabilizer() if config.stabilize else None
+        self.grays: list[np.ndarray] = []
+
+    def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
+        self.grays.append(
+            dewarp_mask_gray(frame.bgr, self.warp, self.mask, self.stabilizer)
+        )
+        if len(self.grays) > 3:
+            self.grays.pop(0)
+        if not self.cfg.sampled(frame.index):
+            return []
+
+        seq = [self.grays[0]] * (3 - len(self.grays)) + self.grays
+        stack = np.stack(seq, 0).astype(np.float32) / 255.0
+        if self.geo_plane is not None:
+            stack = np.concatenate([stack, self.geo_plane[None]], axis=0)
+        hm = infer_band(self.session, stack, self.cfg.tile_w, self.cfg.overlap)
+        peaks = extract_peaks(
+            hm, self.cfg.top_k, self.cfg.threshold, self.cfg.min_distance
+        )
+        # Undo the wind alignment and band transform, including the scale of the blob.
+        sdx, sdy = self.stabilizer.last if self.stabilizer is not None else (0.0, 0.0)
+        return [
+            (
+                round((hx + sdx) / self.warp.scale, 1),
+                round((hy + sdy) / self.warp.scale + self.warp.y_top, 1),
+                round(sc, 4),
+                round(
+                    blob_diameter(self.grays[-1], int(hx), int(hy))
+                    / max(self.warp.scale, 1e-6),
+                    1,
+                ),
+            )
+            for hx, hy, sc in peaks
+        ]
+
+    def close(self) -> None:
+        self.grays.clear()
+        self.stabilizer = None
+
+
+def _frame_shape(arg: ort.NodeArg, *, batched: bool) -> tuple:
+    """Shape of one frame's float tensor, or () if it cannot run one frame."""
+    shape = tuple(arg.shape or ())
+    if arg.type != "tensor(float)":
+        return ()
+    if not batched:
+        return shape
+    if shape and (shape[0] == 1 or not isinstance(shape[0], int)):
+        return shape[1:]
+    return ()
+
+
+def create_detector(
+    session: ort.InferenceSession, config: DetectorConfig
+) -> BallDetector:
+    """Dispatch on float tensor shapes from the loaded model, independent of its source."""
+    from video_grouper.inference.yolo_detector import YoloBoxDetector
+
+    inputs, outputs = session.get_inputs(), session.get_outputs()
+    if config.stride < 1:
+        raise ValueError("Detector stride must be positive")
+    if len(inputs) == len(outputs) == 1:
+        image = _frame_shape(inputs[0], batched=True)
+        out = outputs[0]
+        # Some box exports omit the batch dimension on the row matrix.
+        result = _frame_shape(out, batched=len(out.shape or ()) != 2)
+        match image, result:
+            case (3 | 4, h, w), (1, oh, ow) if all(
+                not isinstance(d, int) for d in (h, w, oh, ow)
+            ):
+                return HeatmapDetector(session, config)
+            case (3, _, _), (_, 6):
+                return YoloBoxDetector(session, config)
+    raise ValueError(
+        "Unsupported ball detector: expected a heatmap (3/4 planes, dynamic H/W, "
+        "1 output plane) or YOLO post-NMS boxes (RGB, [N,6] or [1,N,6]). "
+        f"Got inputs {[(v.type, v.shape) for v in inputs]} and outputs {[(v.type, v.shape) for v in outputs]}"
+    )
+
+
 def detect_video_candidates(
     video_path: Path,
     sess: ort.InferenceSession,
@@ -247,95 +383,58 @@ def detect_video_candidates(
     boundary_margin: float = BOUNDARY_MARGIN_PX,
     target_width: int | None = None,
     stabilize: bool = False,
-) -> tuple[dict[int, list[tuple[float, float, float, float]]], dict]:
-    """Run the heatmap detector over a video at ``stride`` -> per-frame candidates.
-
-    The band is cropped from the far-margin-expanded ``polygon`` (a 10-point
-    field outline; airborne balls above the far line stay in-band) and
-    isotropically scaled to ``target_width`` (cross-camera ball-size
-    normalization — None = native). Each sampled frame is inferred from its
-    3-frame grayscale history (consecutive SOURCE frames, so every frame is
-    decoded; only inference runs at ``stride``).
-
-    ``stabilize`` runs :class:`BandStabilizer` wind alignment on every band
-    before masking/inference — the anchor is the video's first frame, and
-    candidate coordinates are mapped back through the per-frame shift so they
-    stay positions on the RAW source frame (EXP-BALL-57).
-
-    Returns ``({global_frame: [(x, y, score, size_px), ...]}, info)`` with
-    candidate coordinates + observed blob diameter mapped back to SOURCE pixels
-    and ``info`` carrying ``{src_w, src_h, fps, n_frames}``.
-    """
+) -> tuple[dict[int, list[CandidateRow]], dict]:
+    """Decode one source frame at a time and collect rows at sampled indices."""
     import av  # noqa: PLC0415
 
-    # far-touchline margin, then (optionally) a uniform outward margin around all
-    # boundaries so behind-goal / high-aerial exits stay in-band.
-    mask_poly = expand_polygon(far_margin_polygon(polygon, far_margin), boundary_margin)
-    cands: dict[int, list[tuple[float, float, float, float]]] = {}
-    t0 = time.time()
-    stab = BandStabilizer() if stabilize else None
-
+    t0 = time.monotonic()
+    cands: dict[int, list[CandidateRow]] = {}
+    n_frames = 0
     with av.open(str(video_path)) as container:
         vs = container.streams.video[0]
         src_w = vs.codec_context.width
         src_h = vs.codec_context.height
         fps = float(vs.average_rate) if vs.average_rate else 20.0
-        warp: CropIsoWarp = native_iso_warp(mask_poly, src_w, src_h, target_width)
-        mask = band_mask(warp, mask_poly)
-        # gray3geo contract (4-plane input): supply the per-game geometry plane.
-        geo_plane = (
-            band_geo_plane(polygon, warp) if model_input_channels(sess) == 4 else None
+        config = DetectorConfig(
+            polygon,
+            src_w,
+            src_h,
+            stride=stride,
+            top_k=top_k,
+            threshold=threshold,
+            min_distance=min_distance,
+            tile_w=tile_w,
+            overlap=overlap,
+            far_margin=far_margin,
+            boundary_margin=boundary_margin,
+            target_width=target_width,
+            stabilize=stabilize,
         )
-        grays: list[np.ndarray] = []
-
-        frame_idx = 0
-        for frame in container.decode(video=0):
-            bgr = frame.to_ndarray(format="bgr24")
-            grays.append(dewarp_mask_gray(bgr, warp, mask, stab))
-            if len(grays) > 3:
-                grays.pop(0)
-            if frame_idx % stride == 0:
-                seq = (
-                    grays if len(grays) == 3 else [grays[0]] * (3 - len(grays)) + grays
+        detector = create_detector(sess, config)
+        logger.info("detect: using %s", type(detector).__name__)
+        try:
+            for idx, frame in enumerate(container.decode(video=0)):
+                timestamp = frame.time if frame.time is not None else idx / fps
+                rows = detector.detect(
+                    DetectorFrame(frame.to_ndarray(format="bgr24"), idx, timestamp)
                 )
-                stack = np.stack(seq, 0).astype(np.float32) / 255.0
-                if geo_plane is not None:
-                    stack = np.concatenate([stack, geo_plane[None]], axis=0)
-                hm = infer_band(sess, stack, tile_w, overlap)
-                peaks = extract_peaks(hm, top_k, threshold, min_distance)
-                # aligned-band peak -> raw-band coords (+ the frame's wind shift)
-                # -> SOURCE px, so downstream consumers get positions on the
-                # frame as recorded.
-                sdx, sdy = stab.last if stab is not None else (0.0, 0.0)
-                # 4th element = observed blob diameter in SOURCE px (band
-                # measure / warp.scale — the eval_detector convention), feeding
-                # Candidate.size_px downstream. Schema: candidates/2.
-                cands[frame_idx] = [
-                    (
-                        round((float(hx) + sdx) / warp.scale, 1),
-                        round((float(hy) + sdy) / warp.scale + warp.y_top, 1),
-                        round(float(sc), 4),
-                        round(
-                            blob_diameter(grays[-1], int(hx), int(hy))
-                            / max(warp.scale, 1e-6),
-                            1,
-                        ),
-                    )
-                    for (hx, hy, sc) in peaks
-                ]
-                if len(cands) % 100 == 0:
-                    el = time.time() - t0
-                    logger.info(
-                        "detect: %d frames sampled (%.1f inferred/s)",
-                        len(cands),
-                        len(cands) / el if el > 0 else 0.0,
-                    )
-            frame_idx += 1
+                n_frames = idx + 1
+                if config.sampled(idx):
+                    cands[idx] = rows
+                    if len(cands) % 100 == 0:
+                        elapsed = time.monotonic() - t0
+                        logger.info(
+                            "detect: %d frames sampled (%.1f inferred/s)",
+                            len(cands),
+                            len(cands) / elapsed,
+                        )
+        finally:
+            detector.close()
 
     logger.info(
         "detect DONE: %d/%d frames sampled in %.0fs",
         len(cands),
-        frame_idx,
-        time.time() - t0,
+        n_frames,
+        time.monotonic() - t0,
     )
-    return cands, {"src_w": src_w, "src_h": src_h, "fps": fps, "n_frames": frame_idx}
+    return cands, {"src_w": src_w, "src_h": src_h, "fps": fps, "n_frames": n_frames}
