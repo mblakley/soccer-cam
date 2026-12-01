@@ -50,6 +50,9 @@ class TensorSession:
             name="result", shape=output_shape, type="tensor(float)"
         )
 
+    def get_modelmeta(self):
+        return SimpleNamespace(custom_metadata_map=getattr(self, "meta", {}))
+
     def get_inputs(self):
         return [self.input]
 
@@ -158,6 +161,12 @@ class BoxSession(TensorSession):
         super().__init__(
             [1, 3, tile_size, tile_size], [1, *shape] if batched else shape
         )
+        self.meta = {
+            "task": "detect",
+            "names": "{0: 'football'}",
+            "imgsz": "[80, 80]",
+            "args": "{'nms': True}",
+        }
         self.outputs = iter(outputs)
         self.batched = batched
 
@@ -270,7 +279,13 @@ async def test_box_session_through_detect_and_select(
 
     class RecordingSession(TensorSession):
         def get_modelmeta(self):
-            return SimpleNamespace(custom_metadata_map={})
+            return SimpleNamespace(
+                custom_metadata_map={
+                    "task": "detect",
+                    "names": "{0: 'ball'}",
+                    "args": '{"nms": true}',
+                }
+            )
 
         def run(self, names, feed):
             # The same tile-local box on every tile. Only in-field boxes can win.
@@ -311,3 +326,44 @@ async def test_box_session_through_detect_and_select(
     assert json.loads((tmp_path / "trajectory.json").read_text()) == [
         [420, 620]
     ] * 5 + [None, None]
+
+
+def test_boxes_require_declared_format_and_class():
+    session = BoxSession(80, [])
+    session.meta = {"task": "detect", "names": "{0: 'ball'}", "args": "{'nms': False}"}
+    with pytest.raises(ValueError, match="Set box_format"):
+        create_detector(session, DetectorConfig(FIELD, 80, 80))
+    session.meta = {}
+    with pytest.raises(ValueError, match="Set ball_class"):
+        create_detector(
+            session, DetectorConfig(FIELD, 80, 80, box_format="xyxy_conf_cls")
+        )
+
+
+def test_raw_six_column_center_size_uses_final_confidence():
+    session = BoxSession(80, [[[45, 30, 6, 8, 0.01, 0.75], [20, 20, 4, 4, 0.99, 0.01]]])
+    session.meta = {}
+    poly = np.array([[0, 0], [80, 0], [80, 80], [0, 80]], float)
+    detector = create_detector(
+        session, DetectorConfig(poly, 80, 80, box_format="cxcywh_aux_conf")
+    )
+    assert detector.detect(DetectorFrame(_red_frame(80, 80), 0, 0.0)) == [
+        (45, 30, 0.75, 7)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("override", "label"), [(None, "sports ball"), (None, "ball"), (1, "football")]
+)
+def test_box_ball_class_is_filtered_before_nms(override, label, caplog):
+    session = BoxSession(80, [[[10, 10, 20, 20, 0.99, 0], [10, 10, 20, 20, 0.75, 1]]])
+    session.meta["names"] = str({0: "person", 1: label})
+    poly = np.array([[0, 0], [80, 0], [80, 80], [0, 80]], float)
+    with caplog.at_level("INFO"):
+        detector = create_detector(
+            session, DetectorConfig(poly, 80, 80, ball_class=override)
+        )
+    assert "family=YOLO format=xyxy_conf_cls ball_class=1" in caplog.text
+    assert detector.detect(DetectorFrame(_red_frame(80, 80), 0, 0.0)) == [
+        (15, 15, 0.75, 10)
+    ]

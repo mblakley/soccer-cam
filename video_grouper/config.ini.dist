@@ -163,6 +163,13 @@ type = ball_detect
 # Ball-detection model source — pick ONE:
 #   model_key  : a TTT-provided model (requires a TTT account, free or premium)
 #   model_path : a community / bring-your-own local model (no TTT account)
+# For six-column box exports without declared output semantics, set box_format:
+# xyxy_conf_cls = two corners, confidence and class ID (post-NMS).
+# cxcywh_aux_conf = centre, dimensions, unused field and confidence (single class).
+# Ultralytics detection metadata with NMS or end2end enabled selects xyxy_conf_cls.
+# ball_class overrides the class named "ball"/"sports ball" or the sole class.
+# box_format = xyxy_conf_cls
+# ball_class = 0
 # model_key = ball_detection
 # model_path = /path/to/model.onnx
 # device = cuda:0
