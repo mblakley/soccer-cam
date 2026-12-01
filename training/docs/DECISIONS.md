@@ -3111,3 +3111,23 @@ able to reach the camera, is now met by finding the camera again by serial when 
 
 **Files:** `video_grouper/web/setup/router.py`, `video_grouper/web/preview.py`,
 `docs/GETTING_STARTED.md`, `docs/HARDWARE_SETUP.md`, `tests/web/test_setup_wizard.py`.
+
+## Decision: ball detectors consume source frames and return source-pixel candidates (2026-11-30)
+
+**Context.** A temporal heatmap and a tiled RGB box detector need different inputs at
+the ONNX boundary. Both can describe the ball to selection using the existing
+`candidates/2` row.
+
+**Decided.** Construct one detector per recording from the loaded session, source
+dimensions, field polygon and inference settings. Choose the adapter by the tensor
+signature: a three- or four-plane input with a single-channel heatmap, or an RGB
+input with post-NMS six-column boxes. Feed every decoded BGR frame in order with
+its source index and timestamp. Each call returns a list of centre x, centre y,
+confidence and apparent diameter in source pixels (null for unknown size).
+Only sampled indices are serialized, including empty samples. Each adapter owns
+its preprocessing, tiling and history. Results are synchronous and close releases
+per-recording state.
+
+Selection uses the configured or embedded learned selector when available. With
+no selector, rank in-field candidates above a confidence floor, giving a small
+bonus near the previous pick. A missed sample breaks continuity and interpolation.
