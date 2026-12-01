@@ -123,7 +123,7 @@ def test_autocam_preset_is_single_autocam_step():
     pc = apply_preset("autocam")
     ordered = pc.ordered_steps()
     assert len(ordered) == 1
-    assert ordered[0].type == "autocam"
+    assert ordered[0].type == "autocam_cli"
     assert ordered[0].step_id == "autocam"
 
 

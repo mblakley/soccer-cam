@@ -1,6 +1,12 @@
 # Current Status
 
-*Last updated: 2026-11-30 — upload report: both uploaded videos (processed and full-field) are reported*
+*Last updated: 2026-11-30 — AutoCam service rendering*
+
+## 2026-11-30 — AutoCam service rendering
+
+The AutoCam preset uses Core 3.2.0's basic-mode CLI. The existing GUI step
+remains available for interactive installations. Windows lifecycle and artifact
+checks use a stand-in executable. A 60-second real recording check is pending.
 
 ## 2026-11-30 — UPLOAD REPORT: both uploaded videos are reported
 

@@ -121,30 +121,18 @@ The StateAuditor monitors the entire system and ensures proper workflow:
 - Queues autocam processing for trimmed videos
 - Queues uploads for autocam-completed videos
 
-### 6. Autocam Processing (AutocamProcessor)
+### 6. AutoCam processing
 
-**Queue Type**: AUTOCAM
+The `autocam` preset runs AutoCam Core 3.2.0's `AutocamCLI.exe` in the Windows
+service. It reads the trimmed panoramic recording and publishes the followed-ball
+MP4 at the same path used by upload. The service account needs access to the
+installation and its own AutoCam activation. Set `[AUTOCAM] cli_path` in
+`/config` if that account cannot find the CLI next to the configured executable
+or under its own `%LOCALAPPDATA%\Programs\Autocam`.
 
-The AutocamProcessor handles automated video processing using the Once Autocam GUI application:
-
-- Processes trimmed videos through Once Autocam for automated camera tracking
-- Uses GUI automation to control the Once Autocam application
-- Applies field marking and zoom settings automatically
-- Creates processed videos with automated camera movements
-
-**Autocam Features**:
-- **GUI Automation**: Uses pywinauto to control Once Autocam GUI
-- **Field Marking**: Automatically marks the playing field boundaries
-- **Zoom Settings**: Applies configured zoom and tracking parameters
-- **Processing Monitoring**: Waits for completion (up to 6 hours timeout)
-- **File Management**: Processes `-raw.mp4` files and outputs `.mp4` files
-
-**Processing Steps**:
-1. Launches Once Autocam GUI application
-2. Sets source (trimmed video) and destination paths
-3. Opens field marking window and applies settings
-4. Starts processing and monitors for completion
-5. Updates directory status to `autocam_complete` when finished
+Use `type = autocam` for an older GUI-only installation or when you need
+window-driven processing. That step requires a signed-in Windows desktop with
+the soccer-cam tray running. Existing explicit GUI pipelines keep using it.
 
 ### 7. Video Upload (UploadProcessor)
 

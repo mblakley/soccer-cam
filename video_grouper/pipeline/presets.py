@@ -11,8 +11,8 @@ bundle, including the tray bundle that lacks the inference stack).
 
 Each preset's step ``type`` is a registered built-in step name
 (``stitch_correct`` / ``field_detect`` / ``ball_detect`` / ``ball_select`` /
-``plan_camera`` / ``render`` / ``autocam``); the
-``step_id`` is set equal to the type for the single-instance presets here.
+``plan_camera`` / ``render`` / ``autocam_cli``); the
+``step_id`` identifies the instance in restart requests and the manifest.
 
 The model source for the ``detect`` step is intentionally left **unset** in the
 ``homegrown`` preset: the user supplies it after selecting the preset. Either
@@ -129,17 +129,8 @@ PRESETS: dict[str, list[_PresetStep]] = {
             },
         ),
     ],
-    # AutoCam pipeline: a single step that drives the Once AutoCam desktop app.
-    # The executable path is left unset — the user fills it in with their
-    # AutoCam install location.
-    "autocam": [
-        (
-            "autocam",
-            "autocam",
-            # executable intentionally unset — user supplies their AutoCam path.
-            {"executable": ""},
-        ),
-    ],
+    # Keep the instance id used by restart requests when changing the provider.
+    "autocam": [("autocam", "autocam_cli", {})],
 }
 
 

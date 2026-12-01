@@ -188,11 +188,16 @@ type = render
 # render_vertical_tracking = true
 # render_video_bitrate = 8M
 
-# Alternative: drive the Once Sport AutoCam GUI instead (Windows + tray only).
-# Replace the `steps` above with `steps = autocam` and configure:
+# AutoCam preset (Windows service): set steps = autocam and add:
 # [PIPELINE.autocam]
-# type = autocam
-# executable = C:\path\to\AutoCam.exe
+# type = autocam_cli
+# output_resolution = 1080p
+# execution_provider = auto
+# field_polygon_source = manifest
+# extra_flags = ["--video-bitrate", "8000000", "--disable-audio"]
+# Use field_polygon_source = auto to let AutoCam mark the field itself.
+# For the window-driven fallback, change type to autocam. The tray must be
+# running on an interactive Windows desktop.
 
 # Per-team pipeline overrides are NOT configured here. Set `pipeline` on the
 # team itself — see [TEAM.<key>] at the bottom of this file.
@@ -246,6 +251,8 @@ auth_server_port = 8765
 enabled = true
 # Leave blank to auto-detect the usual install location.
 executable =
+# Optional absolute path to AutocamCLI.exe, accessible to the service account.
+cli_path =
 # Your AutoCam licence key.
 license_key =
 
