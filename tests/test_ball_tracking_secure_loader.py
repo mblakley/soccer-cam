@@ -488,7 +488,8 @@ def test_artifact_download_failure_omits_query_from_traceback(transport_error):
             raise httpx.ConnectError(str(request.url), request=request)
         return httpx.Response(403)
 
+    url = "https://example.invalid/model?token=test-query"
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(SecureLoaderError) as exc:
-            _download_artifact("https://example.invalid/model?token=test-query", client)
+            _download_artifact(url, client)
     assert "test-query" not in "".join(traceback.format_exception(exc.value))
