@@ -1,10 +1,11 @@
 # Current Status
 
-*Last updated: 2026-11-30 ? heatmap and YOLO ball detectors share a frame interface.*
+*Last updated: 2026-11-30 — heatmap and YOLO ball detectors share a frame interface.*
 
-## 2026-11-30 ? Ball detection accepts heatmap and post-NMS box models
+## 2026-11-30 — Ball detection accepts heatmap and post-NMS box models
 
-The runtime chooses an adapter from the loaded ONNX tensor shapes. Both accept a
+The runtime selects the heatmap or box adapter from the ONNX tensors. Six-column
+box models require declared row semantics from metadata or the box_format setting. Both accept a
 decoded BGR frame, source index and timestamp, and emit the existing four-column
 candidate rows. The heatmap adapter buffers consecutive field-band images. The
 YOLO adapter merges overlapping RGB tiles and maps box centres and sizes back

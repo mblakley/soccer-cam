@@ -11,7 +11,7 @@ import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 import numpy as np
 import onnxruntime as ort
@@ -224,6 +224,7 @@ def infer_band(
     return hm
 
 
+type BoxFormat = Literal["xyxy_conf_cls", "cxcywh_aux_conf"]
 type CandidateRow = tuple[float, float, float, float | None]
 
 
@@ -251,6 +252,8 @@ class DetectorConfig:
     boundary_margin: float = BOUNDARY_MARGIN_PX
     target_width: int | None = None
     stabilize: bool = False
+    box_format: BoxFormat | None = None
+    ball_class: int | None = None
 
     def sampled(self, index: int) -> bool:
         return index % self.stride == 0
@@ -387,6 +390,8 @@ def detect_video_candidates(
     boundary_margin: float = BOUNDARY_MARGIN_PX,
     target_width: int | None = None,
     stabilize: bool = False,
+    box_format: BoxFormat | None = None,
+    ball_class: int | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
     """Decode one source frame at a time and collect rows at sampled indices."""
     import av  # noqa: PLC0415
@@ -413,9 +418,10 @@ def detect_video_candidates(
             boundary_margin=boundary_margin,
             target_width=target_width,
             stabilize=stabilize,
+            box_format=box_format,
+            ball_class=ball_class,
         )
         detector = create_detector(sess, config)
-        logger.info("detect: using %s", type(detector).__name__)
         try:
             for idx, frame in enumerate(container.decode(video=0)):
                 timestamp = frame.time if frame.time is not None else idx / fps

@@ -39,6 +39,7 @@ from pydantic import BaseModel
 # stack (e.g. the tray bundle) importing this module fails, and register_steps'
 # try/except simply omits the step — which is the intended behaviour.
 from video_grouper.inference.ball_detector import (
+    BoxFormat,
     create_session,
     detect_video_candidates,
 )
@@ -64,6 +65,8 @@ class BallDetectStepConfig(BaseModel):
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
     model_key: str | None = None
     model_path: str | None = None
+    box_format: BoxFormat | None = None
+    ball_class: int | None = None
     detect_channel: str | None = None  # canary / beta / stable
     detect_pipeline_version: str | None = None
     device: str = "cuda:0"
@@ -123,6 +126,8 @@ def _run_detection_with_session(
         session,
         polygon,
         stride=cfg.detect_frame_interval,
+        box_format=cfg.box_format,
+        ball_class=cfg.ball_class,
         top_k=cfg.detect_top_k,
         threshold=cfg.detect_confidence,
         min_distance=cfg.detect_min_distance,
