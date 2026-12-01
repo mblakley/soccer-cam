@@ -567,7 +567,13 @@ def _stuck_link(client=None, *, machine_id="me", ids=None):
     cameras = TTTCameraIds(None)
     cameras.update(ids if ids is not None else {"front": "c-1", "back": "c-2"})
     client = client or _client()
-    link = TTTDeviceLink(client, _cfg(), machine_id=machine_id, camera_ids=cameras)
+    link = TTTDeviceLink(
+        client,
+        _cfg(),
+        machine_id=machine_id,
+        camera_ids=cameras,
+        timezone="America/New_York",
+    )
     return link, client
 
 
@@ -582,7 +588,7 @@ async def test_stuck_downloads_go_out_under_ttt_camera_ids():
                 "camera_id": "c-1",
                 "group_dir": "2026.07.01-10.00.00",
                 "file_name": "a.mp4",
-                "recorded_at": "2026-07-01T10:00:00",
+                "recorded_at": "2026-07-01T10:00:00-04:00",
                 "failed_attempts": 2,
                 "error_message": "timed out",
                 "last_failed_at": "2026-07-01T12:00:00",
@@ -591,7 +597,7 @@ async def test_stuck_downloads_go_out_under_ttt_camera_ids():
                 "camera_id": "c-2",
                 "group_dir": "2026.07.01-10.00.00",
                 "file_name": "a.mp4",
-                "recorded_at": "2026-07-01T10:00:00",
+                "recorded_at": "2026-07-01T10:00:00-04:00",
                 "failed_attempts": 2,
                 "error_message": None,
                 "last_failed_at": "2026-07-01T12:00:00",
