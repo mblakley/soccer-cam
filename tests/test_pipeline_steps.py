@@ -274,6 +274,7 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
     """Signed in + nothing configured -> the licensed model is requested, with
     this install's version; its embedded selector is kept in memory only."""
     import base64
+    import threading
     from unittest.mock import MagicMock
 
     from video_grouper.integrations.entitlements.fake import FakeEntitlements
@@ -302,11 +303,19 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
     monkeypatch.setattr(
         "video_grouper.ball_tracking.secure_loader.SecureLoader", _Loader
     )
+    loop_thread = threading.get_ident()
+
+    class WorkerEntitlements(FakeEntitlements):
+        @property
+        def available(self):
+            assert threading.get_ident() != loop_thread
+            return super().available
+
     ctx = StepContext(
         group_dir=tmp_path,
         team_name=None,
         storage_path=tmp_path,
-        entitlements=FakeEntitlements(licensee="u1"),
+        entitlements=WorkerEntitlements(licensee="u1"),
     )
     from video_grouper.pipeline.presets import PRESETS
 
@@ -359,8 +368,8 @@ class _RefusingEntitlements:
 async def test_detect_reports_license_failure(
     tmp_path, monkeypatch, status, body, reason
 ):
-    from video_grouper.ball_tracking.secure_loader import SecureLoaderError
     from video_grouper.api_integrations.ttt_api import TTTApiError
+    from video_grouper.ball_tracking.secure_loader import SecureLoaderError
 
     _fake_detect(monkeypatch)
     ctx = StepContext(

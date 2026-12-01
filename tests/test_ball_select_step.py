@@ -234,10 +234,23 @@ def _shipped_session(data):
 
 
 @pytest.mark.asyncio
-async def test_select_uses_the_selector_detect_kept_in_memory(tmp_path):
+async def test_select_uses_the_selector_detect_kept_in_memory(tmp_path, monkeypatch):
+    import threading
+
+    loop_thread = threading.get_ident()
+    reads = []
+    load = json.load
+
+    def observe_read(file):
+        if file.name == str(tmp_path / "detections.json"):
+            reads.append(threading.get_ident())
+        return load(file)
+
     manifest = _select_setup(tmp_path, LICENSED)
     ctx = _ctx(tmp_path, model_payloads={"k@0.9.0": _selector_bytes(tmp_path)})
+    monkeypatch.setattr(json, "load", observe_read)
     assert await _step().run(manifest, ctx) is True
+    assert len(reads) == 1 and reads[0] != loop_thread
     assert (tmp_path / "trajectory.json").exists()
     assert not list(tmp_path.glob("*.npz"))
 
