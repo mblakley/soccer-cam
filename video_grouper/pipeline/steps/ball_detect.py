@@ -93,19 +93,6 @@ class BallDetectStepConfig(BaseModel):
     detect_target_width: int | None = None
 
 
-def _http_status(exc: BaseException) -> int | None:
-    """The HTTP status behind a (possibly wrapped) licence-request failure."""
-    seen: BaseException | None = exc
-    for _ in range(8):  # the cause chain is short; bound it anyway
-        if seen is None:
-            return None
-        code = getattr(seen, "status_code", None)
-        if isinstance(code, int):
-            return code
-        seen = seen.__cause__ or seen.__context__
-    return None
-
-
 def _load_polygon(path: str | None) -> np.ndarray | None:
     if not path:
         return None
@@ -214,42 +201,15 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             )
             return session, {"source": "path", "path": str(cfg.model_path)}
 
-        model_key = cfg.model_key
-        by_default = False
-        if not model_key:
-            ent = ctx.entitlements
-            if ent is None or not ent.available:
-                raise RuntimeError(
-                    "detect: no ball-detection model is configured. Sign in to "
-                    "Team Tech Tools from the dashboard to use the licensed "
-                    "model, or set model_path to a community / bring-your-own "
-                    ".onnx."
-                )
-            model_key, by_default = DEFAULT_MODEL_KEY, True
-
-        try:
-            loaded = await asyncio.to_thread(
-                acquire_licensed_model,
-                self.name,
-                model_key,
-                cfg.detect_channel,
-                cfg.detect_pipeline_version,
-                ctx,
-            )
-        except Exception as e:
-            if not by_default:
-                raise
-            if _http_status(e) in (403, 404):
-                raise RuntimeError(
-                    "detect: ball tracking needs the Premium ball-detection model, "
-                    "which this Team Tech Tools account's plan doesn't include, or "
-                    "your own model: set model_path to a .onnx."
-                ) from e
-            raise RuntimeError(
-                "detect: could not get the ball-detection model from Team Tech "
-                f"Tools ({e}). It will be tried again on the next run; or set "
-                "model_path to your own .onnx."
-            ) from e
+        model_key = cfg.model_key or DEFAULT_MODEL_KEY
+        loaded = await asyncio.to_thread(
+            acquire_licensed_model,
+            self.name,
+            model_key,
+            cfg.detect_channel,
+            cfg.detect_pipeline_version,
+            ctx,
+        )
 
         selector = embedded_selector(loaded.session)
         if selector is not None:

@@ -239,10 +239,16 @@ def _download_artifact(url: str, http_client: httpx.Client | None = None) -> byt
     """Fetch the encrypted artifact bytes from `url`."""
     client = http_client or httpx.Client(timeout=60.0, follow_redirects=True)
     try:
-        resp = client.get(url, follow_redirects=True)
+        try:
+            resp = client.get(url, follow_redirects=True)
+        except httpx.RequestError as exc:
+            # Transport errors can include the signed URL in their message.
+            raise SecureLoaderError(
+                f"Artifact download failed ({type(exc).__name__})"
+            ) from None
         if resp.status_code >= 400:
             raise SecureLoaderError(
-                f"Artifact download failed (HTTP {resp.status_code}) for {url}"
+                f"Artifact download failed (HTTP {resp.status_code})"
             )
         return resp.content
     finally:
@@ -289,8 +295,23 @@ class SecureLoader:
                 model_key, channel=channel, pipeline_version=pipeline_version
             )
         except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            if status == 403:
+                reason = "provider denied the license request"
+                body = (
+                    (getattr(exc, "response_body", None) or "")
+                    .lower()
+                    .replace("_", " ")
+                )
+                if "not entitled" in body:
+                    reason = "account is not entitled to this model"
+            elif status == 404:
+                reason = "no compatible version was found"
+            else:
+                reason = str(exc)
             raise SecureLoaderError(
-                f"Could not acquire license for {model_key}: {exc}"
+                f"Could not acquire license for {model_key}: {reason}. "
+                "A local model can be supplied with model_path."
             ) from exc
 
         user_id = self._entitlements.licensee()
