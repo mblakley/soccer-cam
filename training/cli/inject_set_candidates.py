@@ -38,7 +38,7 @@ def context_entries(
     cands: list[list[float]] = []
     for rank, (hx, hy, sc) in enumerate(peaks):
         sx = float(hx) / warp.scale
-        sy = float(hy) / warp.scale + warp.y_top
+        sy = float(hy) / warp.scale_y + warp.y_top
         ctx.append(
             {"x": round(sx, 1), "y": round(sy, 1), "df": -1 if rank < top_blue else 1}
         )

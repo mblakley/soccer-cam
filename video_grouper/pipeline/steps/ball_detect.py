@@ -1,9 +1,9 @@
-"""Detection step — run the homegrown heatmap ball detector on the video.
+"""Detection step — run the selected ball detector on the video.
 
 Wraps :mod:`video_grouper.inference.ball_detector`. Reads ``input_path`` (+ the
 ``field_detect`` step's polygon), writes a ``candidates/2`` artifact next to it,
 and records ``detections_path``. Detection is the expensive step, so it emits the
-RAW top-K heatmap peaks per sampled frame above a low score floor — game-ball
+top-scoring candidates per sampled frame above a low score floor — game-ball
 SELECTION happens cheaply downstream in the ``ball_select`` step, where it can be
 re-tuned without re-running detection.
 
@@ -39,6 +39,7 @@ from pydantic import BaseModel
 # stack (e.g. the tray bundle) importing this module fails, and register_steps'
 # try/except simply omits the step — which is the intended behaviour.
 from video_grouper.inference.ball_detector import (
+    BoxFormat,
     create_session,
     detect_video_candidates,
 )
@@ -64,6 +65,8 @@ class BallDetectStepConfig(BaseModel):
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
     model_key: str | None = None
     model_path: str | None = None
+    box_format: BoxFormat | None = None
+    ball_class: int | None = None
     detect_channel: str | None = None  # canary / beta / stable
     detect_pipeline_version: str | None = None
     device: str = "cuda:0"
@@ -123,6 +126,8 @@ def _run_detection_with_session(
         session,
         polygon,
         stride=cfg.detect_frame_interval,
+        box_format=cfg.box_format,
+        ball_class=cfg.ball_class,
         top_k=cfg.detect_top_k,
         threshold=cfg.detect_confidence,
         min_distance=cfg.detect_min_distance,
@@ -166,16 +171,9 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         in_path = Path(cast(str, manifest.get("input_path")))
         detections_path = in_path.with_name("detections.json")
 
-        # The heatmap detector runs on the field BAND: it needs the 10-point
-        # polygon from the upstream field_detect step. This is the single
-        # homegrown path — a missing polygon is a hard error, not a fallback.
         polygon = _load_polygon(manifest.get("field_polygon_path"))
-        if polygon is None or len(polygon) < 10:
-            raise RuntimeError(
-                "detect: the homegrown detector requires the field_detect step's "
-                "10-point field polygon (field_polygon_path) to crop the field "
-                "band. Run field_detect first / fix its output."
-            )
+        if polygon is None:
+            raise RuntimeError("detect: missing field polygon. Run field_detect first.")
 
         session, model_info = await self._open_model(ctx)
 

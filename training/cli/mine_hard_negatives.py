@@ -269,7 +269,7 @@ def main() -> None:
                         break
                     if (hx - bx) ** 2 + (hy - by) ** 2 <= args.min_ball_dist_px**2:
                         continue  # this peak IS (near) the ball — never negate it
-                    sx, sy = hx / warp.scale, hy / warp.scale + warp.y_top
+                    sx, sy = hx / warp.scale, hy / warp.scale_y + warp.y_top
                     if not bool(
                         geom.is_in_support(
                             np.asarray([(sx, sy)], float), margin_px=args.infield_margin

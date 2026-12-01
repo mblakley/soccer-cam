@@ -26,6 +26,13 @@ class CropIsoWarp:
     y_bot: int
     target_width: int
 
+    def __post_init__(self) -> None:
+        # NumPy clips the slice at the last source row. Size the resize and
+        # coordinate transforms from exactly the same inclusive bounds.
+        object.__setattr__(self, "y_bot", min(self.y_bot, self.src_h - 1))
+        if self.y_top > self.y_bot:
+            raise ValueError("Field band does not intersect the image")
+
     @property
     def scale(self) -> float:
         return self.target_width / self.src_w
@@ -33,6 +40,18 @@ class CropIsoWarp:
     @property
     def final_h(self) -> int:
         return max(1, int(round((self.y_bot - self.y_top + 1) * self.scale)))
+
+    @property
+    def scale_y(self) -> float:
+        if self.y_bot == self.src_h - 1:
+            return self.final_h / (self.y_bot - self.y_top + 1)
+        # Interior bands retain the isotropic coordinates used during training.
+        return self.scale
+
+    @property
+    def diameter_scale(self) -> float:
+        """Equivalent-circle diameter changes by the square root of the area scale."""
+        return (self.scale * self.scale_y) ** 0.5
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -50,7 +69,7 @@ class CropIsoWarp:
         """Source-pixel ``(x, y)`` -> band coords (same convention both ways)."""
         xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
         return np.column_stack(
-            [xy[:, 0] * self.scale, (xy[:, 1] - self.y_top) * self.scale]
+            [xy[:, 0] * self.scale, (xy[:, 1] - self.y_top) * self.scale_y]
         )
 
 
@@ -98,8 +117,6 @@ def native_iso_warp(
     (native scale 1); lower values downscale the band isotropically — the
     speed/accuracy knob: fewer pixels (cheaper inference) but a smaller ball."""
     yt, yb = field_band_from_polygon(polygon)
-    # y_bot is NOT clamped to the frame (numpy band slicing clamps implicitly) —
-    # byte-parity with the training dump geometry, which trained the detector.
     return CropIsoWarp(
         int(src_w), int(src_h), int(yt), int(yb), int(target_width or src_w)
     )
