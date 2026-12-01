@@ -56,10 +56,14 @@ def _make_signed_zip(
     version: str = "1.0.0",
     user_id: str = USER_ID,
     expires_in_days: int = 30,
+    plugin_source: bytes = b"VALUE = 42\n",
+    helper_source: bytes | None = None,
 ) -> None:
     plugin_files = {
-        "plugin/__init__.py": b"VALUE = 42\n",
+        "plugin/__init__.py": plugin_source,
     }
+    if helper_source is not None:
+        plugin_files["plugin/helper.py"] = helper_source
     files_meta = [
         {"path": p, "sha256": hashlib.sha256(c).hexdigest()}
         for p, c in plugin_files.items()
@@ -177,7 +181,10 @@ class TestSyncInstall:
         mgr.sync_plugins()
         assert not (tmp_path / "plugins" / "premium.test.feature").exists()
 
-    def test_removes_plugin_no_longer_available(self, tmp_path):
+    def test_removes_plugin_no_longer_available_but_keeps_community(self, tmp_path):
+        community_init = tmp_path / "plugins" / "community" / "example" / "__init__.py"
+        community_init.parent.mkdir(parents=True)
+        community_init.write_text("VALUE = 17\n", encoding="utf-8")
         priv, pub = _keypair()
         client = _make_ttt_client(
             priv,
@@ -192,6 +199,22 @@ class TestSyncInstall:
         client.list_plugins.return_value = []
         mgr.sync_plugins()
         assert not (tmp_path / "plugins" / "premium.test.feature").exists()
+        assert community_init.read_text(encoding="utf-8") == "VALUE = 17\n"
+
+    @pytest.mark.parametrize("reserved_key", ["community", "Community"])
+    def test_rejects_reserved_community_key(self, reserved_key, tmp_path):
+        community_init = tmp_path / "plugins" / "community" / "example" / "__init__.py"
+        community_init.parent.mkdir(parents=True)
+        community_init.write_text("VALUE = 17\n", encoding="utf-8")
+        priv, pub = _keypair()
+        client = _make_ttt_client(
+            priv, available=[{"key": reserved_key, "version": "1.0.0"}]
+        )
+
+        PluginManager(client, tmp_path, public_keys=[pub]).sync_plugins()
+
+        client.fetch_plugin.assert_not_called()
+        assert community_init.read_text(encoding="utf-8") == "VALUE = 17\n"
 
     def test_no_current_user_refuses_install(self, tmp_path):
         priv, pub = _keypair()
@@ -226,6 +249,19 @@ class TestLoad:
         mgr.load_plugins()
         assert "premium.test.feature" in mgr.get_loaded_plugins()
 
+    def test_does_not_verify_community_as_signed_cache(self, tmp_path, monkeypatch):
+        (tmp_path / "plugins" / "community").mkdir(parents=True)
+        priv, pub = _keypair()
+        client = _make_ttt_client(priv, available=[])
+        verify = MagicMock(return_value=False)
+        monkeypatch.setattr(
+            "video_grouper.plugins.plugin_manager.verify_extracted_plugin", verify
+        )
+
+        PluginManager(client, tmp_path, public_keys=[pub]).load_plugins()
+
+        verify.assert_not_called()
+
     def test_skips_tampered_plugin(self, tmp_path):
         priv, pub = _keypair()
         client = _make_ttt_client(
@@ -254,11 +290,11 @@ class TestLoad:
 KEY = "premium.test.feature"
 
 
-def _signed_in_fake(tmp_path, priv):
+def _signed_in_fake(tmp_path, priv, **bundle_options):
     from video_grouper.integrations.entitlements.fake import FakeEntitlements
 
     bundle = tmp_path / "bundle.zip"
-    _make_signed_zip(bundle, priv)
+    _make_signed_zip(bundle, priv, **bundle_options)
     return FakeEntitlements(
         licensee=USER_ID,
         plugins={KEY: bundle.read_bytes()},
@@ -304,3 +340,68 @@ class TestSignedOut:
         mgr.check_entitlements()
         assert (tmp_path / "plugins" / KEY).is_dir()
         assert KEY in mgr.get_loaded_plugins()
+
+
+@pytest.mark.parametrize("removal", ["entitlement", "sync", "invalid_cache"])
+def test_signed_detectors_only_live_with_verified_plugin(tmp_path, removal):
+    from video_grouper.inference.detector_registry import detector_families
+
+    family = "signed_test"
+    priv, pub = _keypair()
+    ent = _signed_in_fake(
+        tmp_path,
+        priv,
+        helper_source=b"VALUE = 42.0\n",
+        plugin_source=b"""\
+import plugin
+from . import helper
+from video_grouper.inference.detector_registry import register_detector
+
+
+class Detector:
+    def __init__(self, session, config):
+        pass
+
+    def detect(self, frame):
+        from .helper import VALUE
+        return [(VALUE, 20.0, 0.8, None)]
+
+    def close(self):
+        pass
+
+
+assert plugin.__name__ == __name__
+register_detector("signed_test", Detector)
+""",
+    )
+    mgr = PluginManager(ent, tmp_path, public_keys=[pub])
+    mgr.sync_plugins()
+    wrong_pub = _keypair()[1]
+    PluginManager(ent, tmp_path, public_keys=[wrong_pub]).load_plugins()
+    assert family not in detector_families()
+
+    try:
+        mgr.load_plugins()
+        detector = detector_families()[family].factory(None, None)
+        assert detector.detect(None) == [(42.0, 20.0, 0.8, None)]
+        ent._licensee = None
+        mgr.check_entitlements()
+        assert family in detector_families()
+        ent._licensee = USER_ID
+
+        match removal:
+            case "entitlement":
+                ent.plugin_listing = []
+                mgr.check_entitlements()
+            case "sync":
+                ent.plugin_listing = []
+                mgr.sync_plugins()
+            case "invalid_cache":
+                init = tmp_path / "plugins" / KEY / "plugin" / "__init__.py"
+                init.write_text("VALUE = 999\n", encoding="utf-8")
+                mgr.load_plugins()
+        assert family not in detector_families()
+        assert KEY not in mgr.get_loaded_plugins()
+    finally:
+        ent.plugin_listing = []
+        mgr.check_entitlements()

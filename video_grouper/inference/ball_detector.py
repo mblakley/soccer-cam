@@ -9,13 +9,19 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
 import numpy as np
 import onnxruntime as ort
 
+from video_grouper.inference.detector_registry import (
+    BUILTIN_FAMILIES,
+    detector_families,
+    register_builtin_detector,
+)
 from video_grouper.inference.iso_warp import (
     BandStabilizer,
     CropIsoWarp,
@@ -25,6 +31,7 @@ from video_grouper.inference.iso_warp import (
     far_margin_polygon,
     native_iso_warp,
 )
+from video_grouper.inference.yolo_detector import YoloBoxDetector
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +263,8 @@ class DetectorConfig:
     stabilize: bool = False
     box_format: BoxFormat | None = None
     ball_class: int | None = None
+    detector_family: str | None = None
+    detector_options: Mapping[str, object] = field(default_factory=dict)
 
     def sampled(self, index: int) -> bool:
         return index % self.stride == 0
@@ -366,35 +375,92 @@ def _frame_shape(arg: ort.NodeArg, *, batched: bool) -> tuple:
     return ()
 
 
+def _matches_heatmap(session: ort.InferenceSession) -> bool:
+    inputs, outputs = session.get_inputs(), session.get_outputs()
+    if len(inputs) != 1 or len(outputs) != 1:
+        return False
+    image = _frame_shape(inputs[0], batched=True)
+    output = outputs[0]
+    result = _frame_shape(output, batched=True)
+    match image, result:
+        case (3 | 4, h, w), (1 | 2, oh, ow) if all(
+            not isinstance(d, int) for d in (h, w, oh, ow)
+        ):
+            # The two-plane export names the ball/person output "heatmap";
+            # infer_band reads its ball plane at channel 0.
+            return result[0] == 1 or output.name == "heatmap"
+    return False
+
+
+def _matches_yolo(session: ort.InferenceSession) -> bool:
+    inputs, outputs = session.get_inputs(), session.get_outputs()
+    if len(inputs) != 1 or len(outputs) != 1:
+        return False
+    image = _frame_shape(inputs[0], batched=True)
+    output = outputs[0]
+    # Some box exports omit the batch dimension on the row matrix.
+    result = _frame_shape(output, batched=len(output.shape or ()) != 2)
+    match image, result:
+        case (3, _, _), (_, 6):
+            return True
+    return False
+
+
+def _create_heatmap(
+    session: ort.InferenceSession, config: DetectorConfig
+) -> HeatmapDetector:
+    logger.info("detect: family=heatmap format=heatmap ball_channel=0")
+    return HeatmapDetector(session, config)
+
+
+register_builtin_detector("heatmap", _create_heatmap, _matches_heatmap)
+register_builtin_detector("yolo", YoloBoxDetector, _matches_yolo)
+
+
+def _signature_description(session: ort.InferenceSession) -> str:
+    inputs = [(value.type, value.shape) for value in session.get_inputs()]
+    outputs = [(value.type, value.shape) for value in session.get_outputs()]
+    return f"Got inputs {inputs} and outputs {outputs}"
+
+
 def create_detector(
     session: ort.InferenceSession, config: DetectorConfig
 ) -> BallDetector:
-    """Dispatch on float tensor shapes from the loaded model, independent of its source."""
-    from video_grouper.inference.yolo_detector import YoloBoxDetector
-
-    inputs, outputs = session.get_inputs(), session.get_outputs()
+    """Use the configured family or auto-detect a built-in from the ONNX signature."""
     if config.stride < 1:
         raise ValueError("Detector stride must be positive")
-    if len(inputs) == len(outputs) == 1:
-        image = _frame_shape(inputs[0], batched=True)
-        out = outputs[0]
-        # Some box exports omit the batch dimension on the row matrix.
-        result = _frame_shape(out, batched=len(out.shape or ()) != 2)
-        match image, result:
-            case (3 | 4, h, w), (1 | 2, oh, ow) if all(
-                not isinstance(d, int) for d in (h, w, oh, ow)
-            ):
-                # HeatmapNet's two-plane export names the ball/person output
-                # "heatmap" and infer_band reads its ball plane at channel 0.
-                if result[0] == 1 or out.name == "heatmap":
-                    logger.info("detect: family=heatmap format=heatmap ball_channel=0")
-                    return HeatmapDetector(session, config)
-            case (3, _, _), (_, 6):
-                return YoloBoxDetector(session, config)
+    families = detector_families()
+    family = config.detector_family or "auto"
+    if config.detector_options and (family == "auto" or family in BUILTIN_FAMILIES):
+        raise ValueError("detector_options require an explicit plugin detector_family")
+    if family != "auto":
+        registration = families.get(family)
+        if registration is None:
+            available = ", ".join(sorted(families))
+            raise ValueError(
+                f"Unknown ball detector family {family!r}. Available: {available}. "
+                "Check detector_family and whether its plugin is installed and enabled."
+            )
+        match_signature = registration.signature_match
+        if match_signature is not None and not match_signature(session):
+            raise ValueError(
+                f"Ball detector family {family!r} is incompatible with this ONNX model. "
+                f"{_signature_description(session)}"
+            )
+        if family not in BUILTIN_FAMILIES:
+            logger.info("detect: family=%s", family)
+        return registration.factory(session, config)
+
+    for family in BUILTIN_FAMILIES:
+        registration = families[family]
+        if registration.signature_match is not None and registration.signature_match(
+            session
+        ):
+            return registration.factory(session, config)
     raise ValueError(
         "Unsupported ball detector: expected a heatmap (3/4 planes, dynamic H/W, "
         "1 ball plane or a ball/person heatmap) or YOLO boxes (RGB, [N,6] or [1,N,6]). "
-        f"Got inputs {[(v.type, v.shape) for v in inputs]} and outputs {[(v.type, v.shape) for v in outputs]}"
+        f"{_signature_description(session)}"
     )
 
 
@@ -415,6 +481,8 @@ def detect_video_candidates(
     stabilize: bool = False,
     box_format: BoxFormat | None = None,
     ball_class: int | None = None,
+    detector_family: str | None = None,
+    detector_options: Mapping[str, object] | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
     """Decode one source frame at a time and collect rows at sampled indices."""
     import av  # noqa: PLC0415
@@ -443,6 +511,8 @@ def detect_video_candidates(
             stabilize=stabilize,
             box_format=box_format,
             ball_class=ball_class,
+            detector_family=detector_family,
+            detector_options=detector_options or {},
         )
         detector = create_detector(sess, config)
         try:

@@ -13,6 +13,8 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -74,6 +76,18 @@ def register_step(
             resources if resources is not None else getattr(step_class, "resources", ())
         ),
     )
+
+
+@contextmanager
+def restoring_steps_on_import_failure() -> Iterator[None]:
+    """Roll back step side effects if importing a plugin fails."""
+    before = _STEP_REGISTRY.copy()
+    try:
+        yield
+    except BaseException:
+        _STEP_REGISTRY.clear()
+        _STEP_REGISTRY.update(before)
+        raise
 
 
 def _entry(name: str) -> tuple[str, str, str, str, str, tuple, tuple]:

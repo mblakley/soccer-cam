@@ -3178,3 +3178,11 @@ per-recording state.
 Selection uses the configured or embedded learned selector when available. With
 no selector, rank in-field candidates above a confidence floor, giving a small
 bonus near the previous pick. A missed sample breaks continuity and interpolation.
+
+## Decision: require explicit selection of plugin detector families (2026-12-01)
+
+Model signature recognition continues to select only the built-in heatmap and
+YOLO families. Installing a plugin therefore leaves existing auto selection
+stable. Each family has one owner. The loader rejects a duplicate and publishes
+the package's detector registrations together after import succeeds. Removing
+the package also removes its detector registrations.
