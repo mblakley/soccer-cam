@@ -11,6 +11,7 @@ from typing import Any
 from video_grouper.models import DirectoryState, MatchInfo
 from video_grouper.utils.config import YouTubeConfig, resolve_team
 from video_grouper.utils.paths import resolve_path
+from video_grouper.utils.recording_timeline import UploadSpans, camera_spans
 
 from .base_upload_task import BaseUploadTask
 
@@ -32,6 +33,7 @@ class YoutubeUploadTask(BaseUploadTask):
     # The full-field (raw) video's id, set the same way, so the processor can
     # report both videos of the recording.
     raw_youtube_video_id: str | None = field(default=None, compare=False, hash=False)
+    playback_spans: UploadSpans = field(default_factory=dict, compare=False, hash=False)
 
     def get_platform(self) -> str:
         """Return the platform identifier."""
@@ -171,6 +173,9 @@ class YoutubeUploadTask(BaseUploadTask):
 
             _state = _DirState(str(resolved_group_dir), storage_path)
             already = _state.get_uploaded_videos()
+            files = list(_state.files.values())
+            self.youtube_video_id = self.raw_youtube_video_id = None
+            self.playback_spans = {}
 
             # googleapiclient is sync; without asyncio.to_thread the
             # 60-90 minute resumable upload would block this event loop,
@@ -187,6 +192,7 @@ class YoutubeUploadTask(BaseUploadTask):
                 )
                 self.youtube_video_id = already["processed"]
             elif processed_video_path and os.path.exists(processed_video_path):
+                spans = camera_spans(processed_video_path, files)
                 logger.info(f"Uploading processed video: {processed_video_path}")
                 title = match_info.get_youtube_title("processed")
                 description = match_info.get_youtube_description("processed")
@@ -216,9 +222,9 @@ class YoutubeUploadTask(BaseUploadTask):
                 else:
                     # Expose for UploadProcessor → TTT step artifact reporting
                     self.youtube_video_id = video_id
-                    _state.record_uploaded_video("processed", video_id)
+                    _state.record_uploaded_video("processed", video_id, spans)
 
-            # Upload raw (untrimmed) video
+            # Upload raw (trimmed full-field) video
             if already.get("raw"):
                 logger.info(
                     "Skipping raw video for %s: already uploaded as %s",
@@ -227,6 +233,7 @@ class YoutubeUploadTask(BaseUploadTask):
                 )
                 self.raw_youtube_video_id = already["raw"]
             elif raw_video_path and os.path.exists(raw_video_path):
+                spans = camera_spans(raw_video_path, files)
                 logger.info(f"Uploading raw video: {raw_video_path}")
                 title = match_info.get_youtube_title("raw")
                 description = match_info.get_youtube_description("raw")
@@ -253,9 +260,18 @@ class YoutubeUploadTask(BaseUploadTask):
                     success = False
                 else:
                     self.raw_youtube_video_id = video_id
-                    _state.record_uploaded_video("raw", video_id)
+                    _state.record_uploaded_video("raw", video_id, spans)
 
             if success:
+                snapshots = _state.get_uploaded_video_timelines()
+                if self.youtube_video_id and (
+                    tracked := snapshots.get(self.youtube_video_id)
+                ):
+                    self.playback_spans["tracked"] = tracked
+                if self.raw_youtube_video_id and (
+                    raw := snapshots.get(self.raw_youtube_video_id)
+                ):
+                    self.playback_spans["full_field"] = raw
                 logger.info(
                     f"Successfully uploaded videos for {self.group_dir} to YouTube"
                 )

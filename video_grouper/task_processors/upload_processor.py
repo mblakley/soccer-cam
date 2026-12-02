@@ -159,8 +159,17 @@ class UploadProcessor(QueueProcessor):
                 )
                 recorded_at = _first_recording_start(group_dir)
                 if (yt_url or raw_url) and recorded_at is not None:
+                    timeline = (
+                        {"playback_spans": item.playback_spans}
+                        if item.playback_spans
+                        else {}
+                    )
                     await self.recordings.published(
-                        group_dir, yt_url, recorded_at, full_field_video_url=raw_url
+                        group_dir,
+                        yt_url,
+                        recorded_at,
+                        full_field_video_url=raw_url,
+                        **timeline,
                     )
 
                 # Hand the finished group straight to the archive queue.

@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from video_grouper.utils.recording_timeline import UploadSpans
+
 from .base import IRecordingSink, StepReport
 
 
@@ -41,6 +43,7 @@ class FakeRecordingSink(IRecordingSink):
         video_url: str | None,
         recorded_at: datetime,
         full_field_video_url: str | None = None,
+        playback_spans: UploadSpans | None = None,
     ) -> None:
         self.published_videos.append((group_dir, video_url, recorded_at))
         self.full_field_videos.append(full_field_video_url)

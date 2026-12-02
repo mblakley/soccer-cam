@@ -18,11 +18,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from video_grouper.integrations.registry import provides
 from video_grouper.integrations.ttt_recording_time import recording_time_iso
+from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan, UploadSpans
 
 from ..base import IRecordingSink, StepReport
 
@@ -236,12 +237,38 @@ class TTTRecordingSink(IRecordingSink):
                 "TTT: step %s for %s failed: %s", report.step_id, group_dir, e
             )
 
+    def _timeline_payload(
+        self, spans: list[CameraSpan]
+    ) -> dict[str, list[PlaybackSpan]] | None:
+        if not spans or len(spans) > 4096:
+            return None
+        payload: list[PlaybackSpan] = []
+        try:
+            for span in spans:
+                stamp = recording_time_iso(span["file_start"], self._timezone)
+                if stamp is None:
+                    return None
+                wall_start = datetime.fromisoformat(stamp).astimezone(UTC) + timedelta(
+                    seconds=span["source_offset"]
+                )
+                payload.append(
+                    PlaybackSpan(
+                        wall_start=wall_start.isoformat(),
+                        video_start=span["video_start"],
+                        duration=span["duration"],
+                    )
+                )
+        except (OverflowError, ValueError, KeyError, TypeError):
+            return None
+        return {"spans": payload}
+
     async def published(
         self,
         group_dir: str,
         video_url: str | None,
         recorded_at: datetime,
         full_field_video_url: str | None = None,
+        playback_spans: UploadSpans | None = None,
     ) -> None:
         if not (video_url or full_field_video_url):
             return
@@ -252,6 +279,16 @@ class TTTRecordingSink(IRecordingSink):
             if not team_id:
                 return
             game_id = await asyncio.to_thread(_matched_ttt_game_id, group_dir)
+            timing = {}
+            if playback_spans:
+                tracked = self._timeline_payload(playback_spans.get("tracked", []))
+                full_field = self._timeline_payload(
+                    playback_spans.get("full_field", [])
+                )
+                if tracked and video_url:
+                    timing["tracked_playback_timeline"] = tracked
+                if full_field and full_field_video_url:
+                    timing["full_field_playback_timeline"] = full_field
             # Both videos of the recording in one report; the folder name is
             # the file_group the recording's files were registered under.
             result = await asyncio.to_thread(
@@ -262,6 +299,7 @@ class TTTRecordingSink(IRecordingSink):
                     game_id=game_id,
                     full_field_video_url=full_field_video_url,
                     recording_group_dir=_dir_name(group_dir),
+                    **timing,
                 )
             )
             if result:
