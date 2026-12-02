@@ -5,6 +5,13 @@ import shutil
 from fractions import Fraction
 from math import ceil
 
+from .recording_timeline import (
+    MediaSpan,
+    read_media_spans,
+    save_media_spans,
+    trim_media_spans,
+)
+
 
 # ``av`` is loaded lazily via the proxy below. The tray PyInstaller
 # bundle excludes PyAV (TRAY_EXCLUDES in SoccerCam.spec) to dodge an
@@ -631,7 +638,11 @@ async def create_screenshot(
 
 
 def _trim_video_sync(
-    input_path: str, output_path: str, start_offset: str, duration: str | None
+    input_path: str,
+    output_path: str,
+    start_offset: str,
+    duration: str | None,
+    timeline_bounds: list[float] | None = None,
 ) -> bool:
     """Synchronous implementation: trim video with stream copy."""
     # Parse start offset
@@ -684,6 +695,8 @@ def _trim_video_sync(
             # Track first DTS per stream for normalization
             first_dts = {}
             end_pts = None
+            first_video_pts = None
+            last_video_end = None
 
             if duration_seconds is not None:
                 end_pts = int(
@@ -709,6 +722,8 @@ def _trim_video_sync(
                     # Normalize timestamps
                     if in_stream.index not in first_dts:
                         first_dts[in_stream.index] = packet.dts
+                    source_pts = packet.pts
+                    source_duration = packet.duration or 0
                     packet.dts -= first_dts[in_stream.index]
                     packet.pts -= first_dts[in_stream.index]
                     if packet.dts < 0:
@@ -716,8 +731,32 @@ def _trim_video_sync(
 
                     packet.stream = out_stream
                     output_container.mux(packet)
+                    if in_stream == video_stream and source_pts is not None:
+                        first_video_pts = (
+                            source_pts
+                            if first_video_pts is None
+                            else min(first_video_pts, source_pts)
+                        )
+                        source_end = source_pts + source_duration
+                        last_video_end = (
+                            source_end
+                            if last_video_end is None
+                            else max(last_video_end, source_end)
+                        )
                 except (av.InvalidDataError, av.error.FFmpegError):
                     continue
+
+            if (
+                timeline_bounds is not None
+                and first_video_pts is not None
+                and last_video_end is not None
+            ):
+                origin = first_dts[video_stream.index]
+                if origin <= first_video_pts < last_video_end:
+                    timeline_bounds.extend(
+                        float(i * video_stream.time_base)
+                        for i in (origin, first_video_pts, last_video_end)
+                    )
 
     return True
 
@@ -734,12 +773,24 @@ async def trim_video(
         f"Trimming {os.path.basename(input_path)} to {os.path.basename(output_path)}"
     )
     temp_output = output_path + ".tmp"
+    timeline_bounds: list[float] = []
     try:
         result = await _run_in_thread_with_timeout(
-            _trim_video_sync, input_path, temp_output, start_offset, duration
+            _trim_video_sync,
+            input_path,
+            temp_output,
+            start_offset,
+            duration,
+            timeline_bounds,
         )
         if result:
             os.replace(temp_output, output_path)
+            if len(timeline_bounds) == 3:
+                origin, start, end = timeline_bounds
+                save_media_spans(
+                    output_path,
+                    trim_media_spans(read_media_spans(input_path), origin, start, end),
+                )
             logger.info(
                 f"Successfully trimmed {os.path.basename(input_path)} to {os.path.basename(output_path)}"
             )
@@ -954,6 +1005,7 @@ def _combine_videos_sync(
     camera_name: str | None = None,
     camera_type: str | None = None,
     corrupt_starts: dict[str, float] | None = None,
+    timeline: list[MediaSpan] | None = None,
 ) -> bool:
     """Synchronous implementation: concatenate multiple video files (video copy, AAC re-encode).
 
@@ -1006,6 +1058,7 @@ def _combine_videos_sync(
             out_video_stream,
             out_audio_stream,
             corrupt_starts or {},
+            timeline,
         )
 
 
@@ -1015,6 +1068,7 @@ def _combine_copy(
     out_video_stream,
     out_audio_stream,
     corrupt_starts: dict[str, float] | None = None,
+    timeline: list[MediaSpan] | None = None,
 ) -> bool:
     """Concatenate files using stream copy (fast path for H.264 input).
 
@@ -1050,6 +1104,8 @@ def _combine_copy(
     """
     corrupt_starts = corrupt_starts or {}
     video_pts_offset = 0
+    timeline_time_base = None
+    mixed_time_bases = False
     # A decoded real frame, reused as the format/layout/rate template for any
     # silence we synthesize. Captured from the first segment that has audio.
     audio_template = None
@@ -1100,6 +1156,8 @@ def _combine_copy(
             max_video_pts = 0
             seg_audio_samples = 0
             seg_audio_rate = 0
+            segment_start = None
+            segment_end = None
             # Metadata video duration for this segment. Needed to trim
             # overrunning audio mid-stream, since the decode-accurate
             # ``max_video_pts`` isn't known until after the demux loop.
@@ -1168,8 +1226,20 @@ def _combine_copy(
 
                         packet.dts += video_pts_offset
                         packet.pts += video_pts_offset
+                        packet_pts = packet.pts
+                        packet_end = packet_pts + (packet.duration or 0)
                         packet.stream = out_video_stream
                         output_container.mux(packet)
+                        segment_start = (
+                            packet_pts
+                            if segment_start is None
+                            else min(segment_start, packet_pts)
+                        )
+                        segment_end = (
+                            packet_end
+                            if segment_end is None
+                            else max(segment_end, packet_end)
+                        )
 
                     elif packet.stream == in_audio and out_audio_stream:
                         for frame in packet.decode():
@@ -1216,7 +1286,28 @@ def _combine_copy(
                         out_audio_stream, output_container, audio_template, deficit
                     )
 
+            if timeline is not None and in_video is not None and in_video.time_base:
+                time_base = in_video.time_base
+                if timeline_time_base is None:
+                    timeline_time_base = time_base
+                mixed_time_bases |= timeline_time_base != time_base
+                if (
+                    segment_start is not None
+                    and segment_end is not None
+                    and segment_start < segment_end
+                ):
+                    timeline.append(
+                        MediaSpan(
+                            file_name=os.path.basename(file_path),
+                            source_offset=0.0,
+                            video_start=float(segment_start * time_base),
+                            duration=float((segment_end - segment_start) * time_base),
+                        )
+                    )
             video_pts_offset += max_video_pts
+
+    if timeline is not None and mixed_time_bases:
+        timeline.clear()
 
     # Flush audio encoder
     if out_audio_stream:
@@ -1253,6 +1344,7 @@ async def combine_videos(
     )
     temp_output = output_path + ".tmp"
     timeout = _scaled_timeout(file_paths)
+    timeline: list[MediaSpan] = []
     try:
         result = await _run_in_thread_with_timeout(
             _combine_videos_sync,
@@ -1261,10 +1353,12 @@ async def combine_videos(
             camera_name,
             camera_type,
             corrupt_starts,
+            timeline,
             timeout=timeout,
         )
         if result:
             os.replace(temp_output, output_path)
+            save_media_spans(output_path, timeline)
             logger.info(
                 f"Successfully combined videos to {os.path.basename(output_path)}"
             )

@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from video_grouper.integrations.registry import Provider
+from video_grouper.utils.recording_timeline import UploadSpans
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class IRecordingSink(Provider, ABC):
         video_url: str | None,
         recorded_at: datetime,
         full_field_video_url: str | None = None,
+        playback_spans: UploadSpans | None = None,
     ) -> None:
         """The game's videos are online: ``video_url`` is the processed (ball-
         following) video and ``full_field_video_url`` the trimmed full-field
