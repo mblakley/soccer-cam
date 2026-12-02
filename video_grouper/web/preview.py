@@ -273,6 +273,20 @@ def render_all() -> dict[str, str]:
         setup_router._camera_settings_body(done, plan=False),
     )
 
+    ttt_status = {"authenticated": True, "identity": "operator@example.test"}
+    teams = {"team-1": "Northside U12", "team-2": "Northside U14"}
+    pages["setup-team.html"] = setup_router._page(
+        "ttt",
+        "Team Tech Tools",
+        "Link this camera to your team. Optional.",
+        setup_router._render_ttt_body(ttt_status, teams, ""),
+    )
+    pages["recording-team.html"] = chrome.notice_page(
+        "Soccer Cam",
+        "Recording team",
+        setup_router._render_ttt_body(ttt_status, teams, "team-2", manage=True),
+    )
+
     # Tally states, so all four are reviewable side by side.
     for state in ("idle", "armed", "recording", "error"):
         pages[f"tally-{state}.html"] = chrome.page(
@@ -297,6 +311,8 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ("dashboard.html", "Status", "/"),
             ("config.html", "Settings", "/config"),
             ("setup.html", "Setup wizard — camera step", "/setup/camera"),
+            ("setup-team.html", "Setup wizard — recording team", "/setup/ttt"),
+            ("recording-team.html", "Recording team settings", "/setup/ttt/team"),
             ("stitch.html", "Seam calibration", "/stitch"),
             ("signed-in.html", "Signed in", "after OAuth"),
         ],

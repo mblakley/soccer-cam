@@ -25,6 +25,26 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+def managed_team_choices(assignments: Any) -> dict[str, str]:
+    """Names by team ID from the signed-in camera manager's assignments."""
+    if not isinstance(assignments, list):
+        return {}
+    return {
+        row["team_id"]: str(row.get("team_name") or "")
+        for row in assignments
+        if isinstance(row, dict)
+        and isinstance(row.get("team_id"), str)
+        and row["team_id"]
+    }
+
+
+def select_recording_team(choices: dict[str, str], configured_id: str) -> str | None:
+    """Use the configured managed team, or the sole choice for legacy installs."""
+    if configured_id:
+        return configured_id if configured_id in choices else None
+    return next(iter(choices)) if len(choices) == 1 else None
+
+
 class TTTApiError(Exception):
     """Raised when a TTT API call fails."""
 
@@ -364,14 +384,21 @@ class TTTApiClient:
             return False
 
     def current_user_id(self) -> str | None:
-        """Return the authenticated user's id (JWT `sub` claim), or None."""
-        if not self._access_token:
+        """Return the current local sign-in's user ID without a network call."""
+        with self._auth_lock:
+            self._sync_from_disk()
+            access_token = self._access_token
+        if not access_token:
             return None
         try:
-            payload = _decode_jwt_payload(self._access_token)
+            payload = _decode_jwt_payload(access_token)
         except Exception:
             return None
         return payload.get("sub")
+
+    def close(self) -> None:
+        """Release the connection pool when a short-lived client is finished."""
+        self._http.close()
 
     def access_token_for_request(self) -> str | None:
         """Get the current user JWT for another transport sharing this sign-in."""

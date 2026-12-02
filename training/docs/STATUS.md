@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-02 — Recording publication retry recovery.*
+*Last updated: 2026-12-02 — Recording team selection.*
+
+## 2026-12-02 — An installation can select its recording team
+
+Setup and Settings list the teams the signed-in camera manager can use.
+The selected team provides the game schedule and receives new recordings.
+With one assignment the installation can use it automatically. With several
+assignments it needs a choice. A group already registered with Team Tech Tools
+keeps its original team, including when a late file is discovered.
+
+A signed-in local manager with two teams chose the second team and loaded that
+team's schedule. A subsequent Settings change routed a new recording to the new
+team and kept a late file with its original recording in the database. Desktop
+and mobile browser checks verified the picker layouts.
 
 ## 2026-12-02 — Recording publication survives a Team Tech Tools outage
 

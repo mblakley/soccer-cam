@@ -498,6 +498,9 @@ class TTTConfig(BaseModel):
     enabled: bool = False
     # TTT's API URL, the only TTT address soccer-cam uses. Blank = the build's.
     api_base_url: str = ""
+    # The team receiving new recordings on this install. A blank value can
+    # be inferred only for an account with exactly one managed team.
+    team_id: str = ""
     email: str = ""
     password: str = ""
     clip_request_poll_interval: int = 60

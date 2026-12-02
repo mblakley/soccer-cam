@@ -152,7 +152,11 @@ class MatchInfoService:
         return recording_start, recording_end
 
     def find_game(
-        self, recording_start: datetime, recording_end: datetime
+        self,
+        recording_start: datetime,
+        recording_end: datetime,
+        *,
+        group_dir: str | None = None,
     ) -> ScheduledGame | None:
         """The scheduled game this recording is, from every enabled source.
 
@@ -168,7 +172,13 @@ class MatchInfoService:
             if not source.enabled:
                 continue
             try:
-                game = source.find_game(recording_start, recording_end)
+                game = (
+                    source.find_game_for_group(
+                        recording_start, recording_end, group_dir
+                    )
+                    if group_dir
+                    else source.find_game(recording_start, recording_end)
+                )
             except Exception as e:
                 logger.error(f"Error getting game from {source.name}: {e}")
                 continue
@@ -241,7 +251,9 @@ class MatchInfoService:
             f"Recording timespan determined: {recording_start} to {recording_end}"
         )
 
-        selected_game = self.find_game(recording_start, recording_end)
+        selected_game = self.find_game(
+            recording_start, recording_end, group_dir=group_dir
+        )
         if selected_game is None:
             logger.info(f"No scheduled game found for {group_dir}")
             return False

@@ -225,6 +225,8 @@ description = Raw full field videos for {my_team_name} 2013s team
 privacy_status = unlisted
 
 [TTT]
+# The Recording team picker fills this in for accounts managing multiple teams.
+team_id =
 # Headless auth web server: lets a Docker / Linux user sign in to TTT via a
 # browser instead of putting their password in this file. When enabled, the
 # pipeline starts an HTTP server on auth_server_bind:auth_server_port; open

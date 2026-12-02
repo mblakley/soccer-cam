@@ -7,6 +7,7 @@ the TTT game id, so the recording is reported against that game.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from ..base import ScheduledGame, register_schedule_source
@@ -23,6 +24,14 @@ class TTTScheduleSource(ServiceBackedSource):
     @property
     def enabled(self) -> bool:
         return self._service is not None
+
+    def find_game_for_group(
+        self, recording_start: datetime, recording_end: datetime, group_dir: str
+    ) -> ScheduledGame | None:
+        game = self._service.find_game_for_recording(
+            recording_start, recording_end, group_dir=group_dir
+        )
+        return self.to_game(game) if game else None
 
     def to_game(self, game: dict[str, Any]) -> ScheduledGame:
         return ScheduledGame(

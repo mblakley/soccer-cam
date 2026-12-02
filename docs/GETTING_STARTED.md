@@ -82,7 +82,7 @@ On either make, **disable AI features** (motion detection, face detection, etc.)
    - **Storage** -- where to save videos (the suggested folder is fine)
    - **Camera** -- click **Scan for cameras**, pick yours, and enter the camera's password
    - **Camera settings** (Reolink) -- check what setup will set and click **Apply**
-   - **Team Tech Tools** and **YouTube** -- optional; you can skip both and set them up later
+   - **Team Tech Tools** and **YouTube** -- optional; you can skip both and set them up later. If you manage several Team Tech Tools teams, select the team that should receive this installation's recordings and provide its game schedule.
 4. Click **Save configuration**. You'll see a soccer-cam icon in your system tray -- right-click it to open the dashboard and monitor progress.
 
 ### Option B: From Source (for developers)
@@ -192,6 +192,7 @@ Once processing completes:
 
 - **YouTube** (if enabled): Videos are uploaded automatically. Check your YouTube Studio for the new uploads.
 - **Team Tech Tools** (if connected): Soccer Cam reports each registered recording's YouTube videos to its team. If Team Tech Tools is temporarily unavailable or you've signed out, Soccer Cam retries the saved report when the connection is back. The existing videos stay on YouTube throughout the retry.
+  Open **Settings → TTT → Recording team** to change the team for new recordings. Recordings already registered with Team Tech Tools stay with their original team. Accounts with one managed team can use it automatically.
 - **Local files**: Combined and trimmed videos are saved in your storage directory, organized by date.
 
 ---
