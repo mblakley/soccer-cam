@@ -15,6 +15,7 @@ from video_grouper.task_processors.clip_processor import ClipProcessor
 from video_grouper.task_processors.queue_type import QueueType
 from video_grouper.task_processors.tasks.clips.clip_extraction_task import (
     ClipExtractionTask,
+    source_version,
 )
 from video_grouper.task_processors.tasks.clips.highlight_compilation_task import (
     HighlightCompilationTask,
@@ -64,6 +65,66 @@ class TestClipExtractionTask:
     def test_get_item_path(self):
         task = self._make_task()
         assert task.get_item_path() == task.clip_output_path
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "replace_at", ["before_claim", "during_cut", "during_upload", "never"]
+    )
+    async def test_leased_clip_never_attaches_replaced_footage(
+        self, tmp_path, replace_at
+    ):
+        recording = tmp_path / "match-raw.mp4"
+        recording.write_bytes(b"original")
+        task = self._make_task(
+            group_dir=str(tmp_path),
+            trimmed_video_path=str(recording),
+            source_stamp=source_version(str(recording)),
+            render_plan={"attempt_id": "fixture-attempt"},
+        )
+        api = MagicMock()
+        api.claim_clip = AsyncMock(
+            return_value={"clip_start_offset": 4, "clip_end_offset": 14}
+        )
+        api.finish_clip = AsyncMock(return_value={})
+        queue = ClipProcessor(str(tmp_path), MagicMock(), api)
+
+        async def cut(_task):
+            assert (_task.clip_start, _task.clip_end) == (4, 14)
+            if replace_at == "during_cut":
+                recording.write_bytes(b"new recording")
+            return True
+
+        async def upload_clip(_task):
+            if replace_at == "during_upload":
+                recording.write_bytes(b"retrimmed during upload")
+            return "fixture-id"
+
+        if replace_at == "before_claim":
+            recording.write_bytes(b"new recording")
+        with (
+            patch(
+                "video_grouper.task_processors.recording_locator.trimmed_raw_for",
+                return_value=str(recording),
+            ),
+            patch.object(ClipExtractionTask, "execute", autospec=True, side_effect=cut),
+            patch.object(queue, "_upload_clip", side_effect=upload_clip) as upload,
+        ):
+            await queue.process_item(task)
+        if replace_at == "never":
+            upload.assert_awaited_once()
+            api.finish_clip.assert_awaited_once_with(
+                task.clip_id, "fixture-attempt", "ready", "fixture-id"
+            )
+        else:
+            if replace_at == "during_upload":
+                upload.assert_awaited_once()
+            else:
+                upload.assert_not_called()
+            api.finish_clip.assert_awaited_once_with(
+                task.clip_id, "fixture-attempt", "pending", None
+            )
+        if replace_at == "before_claim":
+            api.claim_clip.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("remote_status", ["generating", "ready"])

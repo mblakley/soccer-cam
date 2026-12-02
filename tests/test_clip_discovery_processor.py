@@ -661,6 +661,20 @@ async def test_a_finished_game_is_not_asked_about_on_every_poll(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_replacing_footage_rechecks_pending_tags_without_a_state_write(tmp_path):
+    raw, _ = _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    processor, clips, _ = _processor(tmp_path, api)
+    await processor.discover_work()
+
+    api.add_tag("tag-00000001")
+    raw.write_bytes(b"replacement recording")
+    await processor.discover_work()
+
+    assert len(clips.tasks) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_change_to_the_recording_is_checked_at_once(tmp_path):
     _stage_group(tmp_path, "ball_tracking_complete")
     api = FakeMomentApi()

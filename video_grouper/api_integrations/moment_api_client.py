@@ -102,7 +102,7 @@ class MomentApiClient:
         try:
             resp = await self._client.get(
                 "/api/internal/moment-tags/pending-clips",
-                params={"game_session_id": game_session_id},
+                params={"game_session_id": game_session_id, "render_leases": "true"},
             )
             if resp.status_code in (404, 405):
                 if not self._allow_legacy_pending:
@@ -221,6 +221,37 @@ class MomentApiClient:
                 raise
             logger.error("Failed to update clip %s: %s", clip_id, exc)
             return None
+
+    async def claim_clip(
+        self, clip_id: str, render_plan: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Claim or renew the render window for one durable attempt."""
+        return await self._clip_lease_request("POST", clip_id, render_plan)
+
+    async def finish_clip(
+        self, clip_id: str, attempt_id: str, status: str, youtube_video_id: str | None
+    ) -> dict[str, Any] | None:
+        """Commit or release only the render attempt that still owns the clip."""
+        return await self._clip_lease_request(
+            "PATCH",
+            clip_id,
+            {
+                "attempt_id": attempt_id,
+                "status": status,
+                "youtube_video_id": youtube_video_id,
+            },
+        )
+
+    async def _clip_lease_request(
+        self, method: str, clip_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        response = await self._client.request(
+            method, f"/api/internal/moment-clips/{clip_id}/claim", json=payload
+        )
+        if response.status_code in (404, 409):
+            return None
+        response.raise_for_status()
+        return response.json()
 
     # ------------------------------------------------------------------
     # Highlights

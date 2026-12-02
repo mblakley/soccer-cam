@@ -3,7 +3,8 @@ Task for extracting a single clip from a trimmed video using FFmpeg.
 """
 
 import logging
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -14,6 +15,14 @@ from ...queue_type import QueueType
 from ..base_task import BaseTask
 
 logger = logging.getLogger(__name__)
+
+
+def source_version(path: str) -> tuple[int, int, int] | None:
+    try:
+        stat = os.stat(path)
+        return stat.st_size, stat.st_mtime_ns, stat.st_ino
+    except OSError:
+        return None
 
 
 @dataclass(unsafe_hash=True)
@@ -30,6 +39,19 @@ class ClipExtractionTask(BaseTask):
     clip_output_path: str
     status_to_report: str | None = None
     youtube_video_id: str | None = None
+    source_stamp: tuple[int, ...] | None = None
+    render_plan: dict[str, Any] | None = field(default=None, hash=False)
+
+    def source_is_current(self) -> bool:
+        from ...recording_locator import ready_broadcast_for, trimmed_raw_for
+
+        raw = trimmed_raw_for(self.group_dir)
+        return (
+            self.source_stamp is not None
+            and raw is not None
+            and ready_broadcast_for(raw, self.group_dir) == self.trimmed_video_path
+            and source_version(self.trimmed_video_path) == self.source_stamp
+        )
 
     @classmethod
     def queue_type(cls) -> QueueType:
@@ -82,6 +104,8 @@ class ClipExtractionTask(BaseTask):
             "clip_output_path": self.clip_output_path,
             "status_to_report": self.status_to_report,
             "youtube_video_id": self.youtube_video_id,
+            "source_stamp": self.source_stamp,
+            "render_plan": self.render_plan,
         }
 
     @classmethod
@@ -97,6 +121,10 @@ class ClipExtractionTask(BaseTask):
             clip_output_path=data["clip_output_path"],
             status_to_report=data.get("status_to_report"),
             youtube_video_id=data.get("youtube_video_id"),
+            source_stamp=tuple(data["source_stamp"])
+            if data.get("source_stamp")
+            else None,
+            render_plan=data.get("render_plan"),
         )
 
     def __str__(self) -> str:

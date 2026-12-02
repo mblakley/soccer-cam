@@ -2,6 +2,19 @@
 
 *Last updated: 2026-12-02 — Moment clip retry recovery.*
 
+## 2026-12-02 — Moment clip ownership and current footage
+
+The worker saves the selected footage version with each moment clip job. A
+changed source causes discovery to recheck the tag and calculate its bounds
+against the replacement. Checkpoints with stale footage are released for
+another render. A worker renews its render lease while cutting, uploading and
+saving the result. The API accepts publication only from the current owner.
+
+Local verification used generated footage and two API processes. Both workers
+contended for one clip, the older attempt could not publish after a handoff,
+and the new attempt used the replacement window. A provider file accepted
+before a source change stays unattached in the app.
+
 ## 2026-12-02 — Moment clip retries preserve the registered clip
 
 With the retry-aware API, the worker acknowledges a tag after it has saved the
