@@ -1,9 +1,7 @@
 """IRecordingSink: where soccer-cam reports what happens to a recording.
 
-Every method is best-effort: it never raises and never blocks the pipeline on
-a reporting problem -- the local state (state.json, phases.json) stays the
-source of truth. Recordings are named by their group directory; a sink keeps
-whatever ids of its own it needs.
+Remote reporting is best-effort. A sink may require a local publication
+checkpoint before the pipeline can reclaim a recording's files.
 """
 
 from __future__ import annotations
@@ -15,6 +13,10 @@ from typing import Any
 
 from video_grouper.integrations.registry import Provider
 from video_grouper.utils.recording_timeline import UploadSpans
+
+
+class PublicationSaveError(Exception):
+    """Local publication metadata could not be saved for retry."""
 
 
 @dataclass(frozen=True)
@@ -58,7 +60,11 @@ class IRecordingSink(Provider, ABC):
         """The game's videos are online: ``video_url`` is the processed (ball-
         following) video and ``full_field_video_url`` the trimmed full-field
         video. Either may be None (a recording that wasn't processed has only
-        the full-field video), never both."""
+        the full-field video), never both. Raises PublicationSaveError if a
+        required checkpoint could not be saved locally."""
+
+    async def retry_publications(self) -> None:
+        """Deliver any saved publication reports that are still pending."""
 
     @abstractmethod
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:

@@ -139,7 +139,13 @@ class DirectoryState:
     provided we derive it from the parent folder of `directory_path`.
     """
 
-    def __init__(self, directory_path: str, storage_path: str | None = None):
+    def __init__(
+        self,
+        directory_path: str,
+        storage_path: str | None = None,
+        *,
+        strict: bool = False,
+    ):
         # Derive storage_path from directory_path if it was omitted.
         if storage_path is None:
             storage_path = os.path.dirname(os.path.abspath(directory_path))
@@ -162,9 +168,9 @@ class DirectoryState:
             # Not a video group directory, return early
             return
 
-        self._load_state()
+        self._load_state(strict=strict)
 
-    def _load_state(self) -> dict:
+    def _load_state(self, *, strict: bool = False) -> dict:
         """Load the state from the JSON file.
 
         Returns the parsed JSON dict (empty dict if no state file exists).
@@ -199,12 +205,18 @@ class DirectoryState:
                         f"No existing state file found at {self.state_file_path}"
                     )
         except (json.JSONDecodeError, KeyError) as e:
+            if strict:
+                raise
             logger.error(f"Error loading directory state: {e}")
             self.files = {}
             self.status = "pending"
         except TimeoutError as e:
+            if strict:
+                raise
             logger.error(f"Timeout loading state for {self.directory_path}: {e}")
         except Exception as e:
+            if strict:
+                raise
             logger.error(f"Could not load state for {self.directory_path}: {e}")
         return state_data
 
@@ -622,7 +634,7 @@ class DirectoryState:
         """Remove the autocam_run marker (run finished successfully or failed)."""
         self._update_state_field("autocam_run", None)
 
-    def get_uploaded_videos(self) -> dict:
+    def get_uploaded_videos(self, *, strict: bool = False) -> dict:
         """Map of ``kind`` -> YouTube video id already uploaded for this group.
 
         Kinds are ``"processed"`` and ``"raw"``. Absent key means not yet
@@ -643,8 +655,11 @@ class DirectoryState:
                     value = state_data.get("uploaded_videos")
                     if isinstance(value, dict):
                         return value
-        except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
+        except FileNotFoundError:
             pass
+        except (json.JSONDecodeError, TimeoutError):
+            if strict:
+                raise
         return {}
 
     def record_uploaded_video(
@@ -658,17 +673,23 @@ class DirectoryState:
             other_maps={"uploaded_video_timelines": {video_id: playback_spans}}
             if playback_spans
             else None,
+            strict=True,
         )
 
-    def get_uploaded_video_timelines(self) -> dict[str, list[CameraSpan]]:
+    def get_uploaded_video_timelines(
+        self, *, strict: bool = False
+    ) -> dict[str, list[CameraSpan]]:
         """Return timing snapshots for already published YouTube IDs."""
         try:
             with FileLock(self.state_file_path), open(self.state_file_path) as f:
                 value = json.load(f).get("uploaded_video_timelines")
                 if isinstance(value, dict):
                     return value
-        except (FileNotFoundError, TimeoutError, ValueError):
+        except FileNotFoundError:
             pass
+        except (TimeoutError, ValueError):
+            if strict:
+                raise
         return {}
 
     def get_autocam_run(self) -> dict | None:
@@ -720,6 +741,7 @@ class DirectoryState:
         *,
         merge: bool = False,
         other_maps: dict | None = None,
+        strict: bool = False,
     ) -> None:
         """Read-modify-write a single state.json field under FileLock.
 
@@ -741,10 +763,10 @@ class DirectoryState:
             else:
                 state_data[key] = value
 
-        self._update_state(key, assign)
+        self._update_state(key, assign, strict=strict)
 
     def _update_state(
-        self, key: str, update: Callable[[dict], object]
+        self, key: str, update: Callable[[dict], object], *, strict: bool = False
     ) -> object | None:
         try:
             with FileLock(self.state_file_path):
@@ -754,6 +776,8 @@ class DirectoryState:
                         with open(self.state_file_path) as f:
                             state_data = json.load(f)
                     except (json.JSONDecodeError, FileNotFoundError):
+                        if strict:
+                            raise
                         pass
 
                 result = update(state_data)
@@ -765,8 +789,12 @@ class DirectoryState:
                 os.replace(temp_path, self.state_file_path)
                 return result
         except TimeoutError as e:
+            if strict:
+                raise
             logger.error("Timeout updating %s for %s: %s", key, self.directory_path, e)
         except Exception as e:
+            if strict:
+                raise
             logger.error("Could not update %s for %s: %s", key, self.directory_path, e)
         return None
 

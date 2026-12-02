@@ -8,10 +8,11 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from video_grouper.integrations.recordings.base import PublicationSaveError
 from video_grouper.models import DirectoryState, MatchInfo
 from video_grouper.utils.config import YouTubeConfig, resolve_team
 from video_grouper.utils.paths import resolve_path
-from video_grouper.utils.recording_timeline import UploadSpans, camera_spans
+from video_grouper.utils.recording_timeline import CameraSpan, UploadSpans, camera_spans
 
 from .base_upload_task import BaseUploadTask
 
@@ -34,6 +35,9 @@ class YoutubeUploadTask(BaseUploadTask):
     # report both videos of the recording.
     raw_youtube_video_id: str | None = field(default=None, compare=False, hash=False)
     playback_spans: UploadSpans = field(default_factory=dict, compare=False, hash=False)
+    _upload_receipts: dict[str, tuple[str, list[CameraSpan]]] = field(
+        default_factory=dict, init=False, repr=False, compare=False, hash=False
+    )
 
     def get_platform(self) -> str:
         """Return the platform identifier."""
@@ -52,8 +56,71 @@ class YoutubeUploadTask(BaseUploadTask):
         """
         return {"task_type": self.task_type, "group_dir": self.group_dir}
 
+    @staticmethod
+    def _video_paths(group_dir: str) -> tuple[str | None, str | None]:
+        subdirs = [
+            d
+            for d in os.listdir(group_dir)
+            if os.path.isdir(os.path.join(group_dir, d))
+        ]
+        if len(subdirs) != 1:
+            return None, None
+        video_dir = os.path.join(group_dir, subdirs[0])
+        for name in os.listdir(video_dir):
+            if name.endswith("-raw.mp4"):
+                return (
+                    os.path.join(video_dir, name),
+                    os.path.join(video_dir, name.removesuffix("-raw.mp4") + ".mp4"),
+                )
+        return None, None
+
+    def _restore_playback_spans(self, state: DirectoryState) -> None:
+        snapshots = state.get_uploaded_video_timelines(strict=True)
+        self.playback_spans = {}
+        if self.youtube_video_id and (tracked := snapshots.get(self.youtube_video_id)):
+            self.playback_spans["tracked"] = tracked
+        if self.raw_youtube_video_id and (
+            raw := snapshots.get(self.raw_youtube_video_id)
+        ):
+            self.playback_spans["full_field"] = raw
+
+    def restore_completed_upload(self, storage_path: str) -> bool:
+        """Load a finished upload from disk without checking YouTube auth."""
+        group_dir = str(resolve_path(self.group_dir, storage_path))
+        state = DirectoryState(group_dir, storage_path)
+        self._save_upload_receipts(state)
+        uploaded = state.get_uploaded_videos(strict=True)
+        if not uploaded.get("raw"):
+            return False
+        if not uploaded.get("processed"):
+            raw_path, processed_path = self._video_paths(group_dir)
+            if not raw_path or (processed_path and os.path.isfile(processed_path)):
+                return False
+        self.youtube_video_id = uploaded.get("processed")
+        self.raw_youtube_video_id = uploaded["raw"]
+        self._restore_playback_spans(state)
+        return True
+
+    def _save_upload_receipts(self, state: DirectoryState) -> None:
+        # A local write may fail after the provider returned an ID. Keep its
+        # receipt on the queued task until the write succeeds.
+        for kind, (video_id, spans) in list(self._upload_receipts.items()):
+            try:
+                state.record_uploaded_video(kind, video_id, spans)
+            except Exception as e:
+                raise PublicationSaveError(
+                    f"Could not save YouTube upload receipt for {self.group_dir}"
+                ) from e
+            del self._upload_receipts[kind]
+
     async def execute(
-        self, youtube_config=None, ntfy_service=None, storage_path=None, teams=None
+        self,
+        youtube_config=None,
+        ntfy_service=None,
+        storage_path=None,
+        teams=None,
+        *,
+        finalize_group: bool = True,
     ) -> bool:
         """
         Execute the YouTube upload task.
@@ -61,6 +128,7 @@ class YoutubeUploadTask(BaseUploadTask):
         Args:
             youtube_config: YouTube configuration (provided by processor)
             ntfy_service: NTFY service (provided by processor)
+            finalize_group: The upload processor defers this until publication is saved.
 
         Returns:
             True if upload succeeded, False otherwise
@@ -133,33 +201,11 @@ class YoutubeUploadTask(BaseUploadTask):
             success = True
 
             # Find the subdirectory containing the videos
-            subdirs = [
-                d
-                for d in os.listdir(resolved_group_dir)
-                if os.path.isdir(os.path.join(resolved_group_dir, d))
-            ]
-            if len(subdirs) == 1:
-                video_dir = os.path.join(resolved_group_dir, subdirs[0])
-            else:
-                logger.error(
-                    f"Expected exactly one subdirectory in {resolved_group_dir}, found {len(subdirs)}. Cannot locate video files."
-                )
-                return False
-
-            # Find the raw video file (ends with '-raw.mp4')
-            raw_video_path = None
-            processed_video_path = None
-            for fname in os.listdir(video_dir):
-                if fname.endswith("-raw.mp4"):
-                    raw_video_path = os.path.join(video_dir, fname)
-                    processed_video_path = os.path.join(
-                        video_dir, fname.replace("-raw.mp4", ".mp4")
-                    )
-                    break
-
+            raw_video_path, processed_video_path = self._video_paths(resolved_group_dir)
             if not raw_video_path or not os.path.exists(raw_video_path):
                 logger.error(
-                    f"No raw video file ending with '-raw.mp4' found in {video_dir}"
+                    "No raw video file found in the output folder under %s",
+                    resolved_group_dir,
                 )
                 return False
 
@@ -169,10 +215,9 @@ class YoutubeUploadTask(BaseUploadTask):
             # second one re-uploads the first on every retry -- a
             # duplicate video and 1,600 wasted quota units out of a
             # daily allowance of six uploads.
-            from video_grouper.models import DirectoryState as _DirState
-
-            _state = _DirState(str(resolved_group_dir), storage_path)
-            already = _state.get_uploaded_videos()
+            _state = DirectoryState(resolved_group_dir, storage_path)
+            self._save_upload_receipts(_state)
+            already = _state.get_uploaded_videos(strict=True)
             files = list(_state.files.values())
             self.youtube_video_id = self.raw_youtube_video_id = None
             self.playback_spans = {}
@@ -222,7 +267,8 @@ class YoutubeUploadTask(BaseUploadTask):
                 else:
                     # Expose for UploadProcessor → TTT step artifact reporting
                     self.youtube_video_id = video_id
-                    _state.record_uploaded_video("processed", video_id, spans)
+                    self._upload_receipts["processed"] = (video_id, spans)
+                    self._save_upload_receipts(_state)
 
             # Upload raw (trimmed full-field) video
             if already.get("raw"):
@@ -260,35 +306,20 @@ class YoutubeUploadTask(BaseUploadTask):
                     success = False
                 else:
                     self.raw_youtube_video_id = video_id
-                    _state.record_uploaded_video("raw", video_id, spans)
+                    self._upload_receipts["raw"] = (video_id, spans)
+                    self._save_upload_receipts(_state)
 
             if success:
-                snapshots = _state.get_uploaded_video_timelines()
-                if self.youtube_video_id and (
-                    tracked := snapshots.get(self.youtube_video_id)
-                ):
-                    self.playback_spans["tracked"] = tracked
-                if self.raw_youtube_video_id and (
-                    raw := snapshots.get(self.raw_youtube_video_id)
-                ):
-                    self.playback_spans["full_field"] = raw
+                self._restore_playback_spans(_state)
                 logger.info(
                     f"Successfully uploaded videos for {self.group_dir} to YouTube"
                 )
-                # Mark directory as fully complete
-                try:
-                    from video_grouper.models import DirectoryState
-
-                    resolved = str(resolve_path(self.group_dir, storage_path))
-                    dir_state = DirectoryState(resolved, storage_path)
-                    await dir_state.update_group_status("complete")
-                    logger.info(
-                        f"YOUTUBE_UPLOAD: Updated state to 'complete' for {self.group_dir}"
-                    )
-                except Exception as state_err:
-                    logger.warning(
-                        f"YOUTUBE_UPLOAD: Could not update state: {state_err}"
-                    )
+                if finalize_group:
+                    try:
+                        state = DirectoryState(resolved_group_dir, storage_path)
+                        await state.update_group_status("complete")
+                    except Exception as e:
+                        logger.warning("YOUTUBE_UPLOAD: Could not update state: %s", e)
                 logger.info(
                     f"YOUTUBE_UPLOAD: Task completed successfully for {self.group_dir}"
                 )
@@ -310,7 +341,9 @@ class YoutubeUploadTask(BaseUploadTask):
                 YouTubeUploadRejectedError,
             )
 
-            if isinstance(e, YouTubeQuotaError | YouTubeUploadRejectedError):
+            if isinstance(
+                e, YouTubeQuotaError | YouTubeUploadRejectedError | PublicationSaveError
+            ):
                 raise  # The processor holds (quota) or fails (rejected) it
             logger.error(f"Error during YouTube upload for {self.group_dir}: {e}")
             return False

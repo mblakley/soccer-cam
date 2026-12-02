@@ -9,16 +9,19 @@
 - ``phases`` / ``phase_verified`` write the game session found by the group
   directory name.
 
-Every call is best-effort: no session, no recording id or any error logs and
-returns, never raises.
+Remote calls are best-effort. Reports for registered recordings are saved
+before sending so they can be delivered even after Soccer Cam archives footage.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from datetime import datetime
+from hashlib import sha256
+from pathlib import Path
 from typing import Any
 
 from video_grouper.integrations.registry import provides
@@ -26,9 +29,10 @@ from video_grouper.integrations.ttt_recording_time import (
     playback_spans as camera_playback_spans,
 )
 from video_grouper.integrations.ttt_recording_time import recording_time_iso
+from video_grouper.utils.atomic_json import read_json, update_json
 from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan, UploadSpans
 
-from ..base import IRecordingSink, StepReport
+from ..base import IRecordingSink, PublicationSaveError, StepReport
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +108,12 @@ class TTTRecordingSink(IRecordingSink):
         self._timezone = timezone
         self._client = client
         self._storage_path = storage_path
+        self._publications_path = (
+            os.path.join(storage_path, "ttt", "recording-publications.json")
+            if storage_path
+            else None
+        )
+        self._sending_publications: set[str] = set()
         # This install's id (looked up once): the install that downloads a
         # recording holds its footage, so TTT gives it the reels cut from it.
         self._machine_id = machine_id
@@ -266,6 +276,105 @@ class TTTRecordingSink(IRecordingSink):
         payload = camera_playback_spans(spans, self._timezone)
         return {"spans": payload} if payload else None
 
+    async def _send_publication(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        args = request.copy()
+        result = await asyncio.to_thread(
+            self._client.auto_match_video,
+            args.pop("team_id"),
+            args.pop("video_url"),
+            args.pop("recorded_at"),
+            **args,
+        )
+        if isinstance(result, dict):
+            logger.info(
+                "TTT: reported %s: matched=%s %s",
+                request["recording_group_dir"],
+                result.get("matched"),
+                result.get("message", ""),
+            )
+            return result
+        return None
+
+    async def _save_publication(
+        self, path: str, endpoint: str, request: dict[str, Any]
+    ) -> None:
+        scope = (endpoint, request["team_id"], request["recording_id"])
+        key = sha256(json.dumps(scope).encode()).hexdigest()
+        entry = {"endpoint": endpoint, "request": request}
+        try:
+            await asyncio.to_thread(
+                Path(path).parent.mkdir, parents=True, exist_ok=True
+            )
+            await asyncio.to_thread(
+                update_json,
+                path,
+                lambda pending: pending.__setitem__(key, entry),
+                strict=True,
+            )
+        except (OSError, ValueError, TypeError) as e:
+            raise PublicationSaveError(
+                f"Could not save TTT publication for {request['recording_group_dir']}"
+            ) from e
+        await self._retry_publication(path, key, entry)
+
+    async def _retry_publication(
+        self, path: str, key: str, entry: dict[str, Any]
+    ) -> None:
+        if (
+            key in self._sending_publications
+            or entry.get("endpoint") != self._endpoint()
+        ):
+            return
+        self._sending_publications.add(key)
+        try:
+            pending = await asyncio.to_thread(read_json, path, {})
+            if not isinstance(pending, dict) or pending.get(key) != entry:
+                return
+            request = entry["request"]
+            if not await self._signed_in():
+                return
+            assignments = await asyncio.to_thread(self._client.get_team_assignments)
+            if not any(
+                assignment.get("team_id") == request["team_id"]
+                for assignment in assignments or []
+            ):
+                return
+            result = await self._send_publication(request)
+            # The API stores a registered recording's videos even when it
+            # returns matched=false and leaves game assignment to the club.
+            if result is None or not isinstance(result.get("matched"), bool):
+                logger.warning(
+                    "TTT: no publication acknowledgement for %s",
+                    request["recording_group_dir"],
+                )
+                return
+
+            def remove_acknowledged(pending: dict) -> None:
+                if pending.get(key) == entry:
+                    pending.pop(key)
+
+            await asyncio.to_thread(update_json, path, remove_acknowledged, strict=True)
+        except Exception as e:
+            logger.warning("TTT: publication %s is still pending: %s", key, e)
+        finally:
+            self._sending_publications.discard(key)
+
+    async def retry_publications(self) -> None:
+        path = self._publications_path
+        if not path or not os.path.isfile(path):
+            return
+        try:
+            pending = await asyncio.to_thread(read_json, path, {})
+        except OSError as e:
+            logger.warning("TTT: could not read pending publications: %s", e)
+            return
+        if not isinstance(pending, dict):
+            logger.error("TTT: pending publications at %s are not a JSON object", path)
+            return
+        for key, entry in pending.items():
+            if isinstance(entry, dict):
+                await self._retry_publication(path, key, entry)
+
     async def published(
         self,
         group_dir: str,
@@ -276,64 +385,69 @@ class TTTRecordingSink(IRecordingSink):
     ) -> None:
         if not (video_url or full_field_video_url):
             return
-        if not await self._signed_in():
-            return
+        checkpoint_required = bool(self._publications_path)
         try:
             from video_grouper.models import DirectoryState
 
-            state = DirectoryState(group_dir)
+            state = DirectoryState(group_dir, strict=checkpoint_required)
             if len(state.camera_names) > 1:
                 logger.warning(
                     "TTT: refusing to attach mixed-camera footage from %s", group_dir
                 )
                 return
-            team_id = await asyncio.to_thread(self._team_id_sync)
+            scope = state.ttt_recording_scope
+            path = self._publications_path if state.ttt_recording_id and scope else None
+            checkpoint_required = bool(path)
+            registered_endpoint = scope.get("endpoint") if scope else None
+            if path and registered_endpoint and scope:
+                # The original destination remains authoritative even if the
+                # install changed endpoints or signed out since registration.
+                team_id = scope.get("team_id")
+            else:
+                if scope and registered_endpoint != self._endpoint():
+                    logger.warning(
+                        "TTT: recording %s must be registered at this destination before attaching it",
+                        group_dir,
+                    )
+                    return
+                if not await self._signed_in():
+                    return
+                team_id = await asyncio.to_thread(self._team_id_sync)
+                if scope and team_id != scope.get("team_id"):
+                    return
             if not team_id:
                 return
-            scope = state.ttt_recording_scope
-            if scope and (scope.get("endpoint"), scope.get("team_id")) != (
-                self._endpoint(),
-                team_id,
-            ):
-                logger.warning(
-                    "TTT: recording %s must be registered at this destination before attaching it",
-                    group_dir,
-                )
-                return
-            game_id = await asyncio.to_thread(_matched_ttt_game_id, group_dir)
-            extra: dict[str, Any] = {}
+
+            request: dict[str, Any] = {
+                "team_id": team_id,
+                "video_url": video_url,
+                "recorded_at": recording_time_iso(recorded_at, self._timezone),
+                "game_id": await asyncio.to_thread(_matched_ttt_game_id, group_dir),
+                "full_field_video_url": full_field_video_url,
+                "recording_group_dir": _dir_name(group_dir),
+            }
             if state.ttt_recording_id:
-                extra["recording_id"] = state.ttt_recording_id
+                request["recording_id"] = state.ttt_recording_id
             if playback_spans:
                 tracked = self._timeline_payload(playback_spans.get("tracked", []))
                 full_field = self._timeline_payload(
                     playback_spans.get("full_field", [])
                 )
                 if tracked and video_url:
-                    extra["tracked_playback_timeline"] = tracked
+                    request["tracked_playback_timeline"] = tracked
                 if full_field and full_field_video_url:
-                    extra["full_field_playback_timeline"] = full_field
-            # Both videos of the recording in one report; the folder name is
-            # the file_group the recording's files were registered under.
-            result = await asyncio.to_thread(
-                lambda: self._client.auto_match_video(
-                    team_id,
-                    video_url,
-                    recording_time_iso(recorded_at, self._timezone),
-                    game_id=game_id,
-                    full_field_video_url=full_field_video_url,
-                    recording_group_dir=_dir_name(group_dir),
-                    **extra,
-                )
-            )
-            if result:
-                logger.info(
-                    "TTT: attached %s: matched=%s %s",
-                    _dir_name(group_dir),
-                    result.get("matched", False),
-                    result.get("message", ""),
-                )
+                    request["full_field_playback_timeline"] = full_field
+            if path and registered_endpoint:
+                await self._save_publication(path, registered_endpoint, request)
+            else:
+                await self._send_publication(request)
+        except PublicationSaveError:
+            raise
         except Exception as e:
+            if checkpoint_required:
+                raise PublicationSaveError(
+                    f"Could not prepare TTT publication for {group_dir}"
+                ) from e
             logger.warning("TTT: attaching %s failed: %s", group_dir, e)
 
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
