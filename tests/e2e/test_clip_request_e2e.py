@@ -1,25 +1,31 @@
-"""End-to-end test for the clip-request flow: TTT polling → extract → resumable upload → fulfill.
+"""Exercise TTT polling, the disk-backed queue, media extraction and delivery.
 
-Runs the clip processor, PyAV extraction and compilation, and the resumable upload
-protocol with local footage. The TTT client and Google's upload endpoint are stubbed.
+TTT and Drive use local HTTP transports. A test YouTube uploader records the
+encoded video it receives. No network or camera is needed.
 
 Marked `e2e` so it doesn't run in the regular unit sweep. Use:
     uv run pytest tests/e2e/test_clip_request_e2e.py -m e2e -v
 """
 
+import asyncio
+import json
+import time
 from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import av
 import httpx
 import pytest
 
+from video_grouper.api_integrations.ttt_api import TTTApiClient
 from video_grouper.integrations.work.sources.ttt import TTTWorkSource
 from video_grouper.task_processors.clip_request_processor import ClipRequestProcessor
 from video_grouper.task_processors.recording_locator import MatchInfo
 from video_grouper.task_processors.tasks.clip.clip_request_task import ClipRequestTask
+from video_grouper.task_processors.ttt_poller import TTTPoller
 from video_grouper.utils.ffmpeg_utils import extract_clip
 from video_grouper.utils.paths import get_trimmed_video_path
 
@@ -59,14 +65,24 @@ def _build_request(req_id: str, recording_group_dir: str, resumable_url: str) ->
 
 
 class TestClipRequestEndToEnd:
-    @pytest.mark.parametrize("has_video_gap", [False, True])
+    @pytest.mark.parametrize(
+        ("delivery_method", "has_video_gap", "start_status"),
+        [
+            pytest.param("external_storage", False, "pending", id="drive"),
+            pytest.param("external_storage", True, "pending", id="drive-with-gap"),
+            pytest.param("youtube", False, "pending", id="youtube"),
+            pytest.param("youtube", False, "in_progress", id="youtube-resume"),
+            pytest.param("youtube", False, "cancelled", id="cancelled-after-poll"),
+            pytest.param(
+                "external_storage", False, "fulfilled", id="fulfilled-after-poll"
+            ),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_external_storage_with_resumable_url_full_flow(
-        self, tmp_path, has_video_gap
+    async def test_clip_delivery_full_flow(
+        self, tmp_path, delivery_method, has_video_gap, start_status
     ):
-        """A pending external_storage request with upload block runs end-to-end:
-        extract → compile → PUT bytes to resumable URL → fulfill in TTT.
-        """
+        """Deliver the requested footage or skip a job that closed after polling."""
         # The real processor cuts the trimmed local game's timeline.
         game_dir = tmp_path / "game-e2e"
         game_dir.mkdir()
@@ -112,84 +128,123 @@ class TestClipRequestEndToEnd:
             await extract_clip(str(source_video), 14, 17, str(truncated))
         assert not truncated.exists()
 
-        # 2) Capture every PUT to the resumable URL so we can assert on bytes/headers.
-        captured = {"chunks": [], "content": b""}
+        drive_requests = []
+        youtube_bytes = []
 
-        def handler(request: httpx.Request) -> httpx.Response:
-            captured["content"] = request.content
-            captured["chunks"].append(
-                {
-                    "range": request.headers.get("Content-Range"),
-                    "content_type": request.headers.get("Content-Type"),
-                    "length": int(request.headers.get("Content-Length", "0")),
-                }
-            )
-            # Tell Google "upload complete" on the first (and only) chunk so the
-            # small compiled file returns with a 200 + file id.
+        def drive_handler(request: httpx.Request) -> httpx.Response:
+            drive_requests.append(request)
             return httpx.Response(200, json={"id": "e2e-drive-id"})
 
-        transport = httpx.MockTransport(handler)
+        def youtube_upload(path, title, description, tags, privacy_status):
+            assert privacy_status == "unlisted"
+            youtube_bytes.append(Path(path).read_bytes())
+            return "e2e-youtube-id"
 
-        # 3) Build a TTT client mock that returns one pending request, tracks state.
-        req_id = "e2e-00000000-0000-0000-0000-000000000001"
-        ttt = MagicMock()
-        ttt.ensure_signed_in = MagicMock(return_value=True)
-        ttt.get_pending_clip_requests = MagicMock(
-            return_value=[
-                _build_request(
-                    req_id=req_id,
-                    recording_group_dir="game-e2e",
-                    resumable_url="https://uploads.google.com/e2e-session-xyz",
-                )
-            ]
+        req_id = str(uuid4())
+        resumable_url = "https://uploads.example.test/e2e-session"
+        payload = _build_request(req_id, game_dir.name, resumable_url)
+        payload["delivery_method"] = delivery_method
+        if delivery_method == "youtube":
+            del payload["upload"]
+        events = []
+        fulfillment = []
+
+        def ttt_handler(request: httpx.Request) -> httpx.Response:
+            endpoint = (request.method, request.url.path)
+            events.append(endpoint)
+            assert request.headers["Authorization"] == "Bearer e2e-session"
+            if endpoint == ("GET", "/api/internal/device-link/clip-requests"):
+                return httpx.Response(200, json=[payload])
+            if endpoint == ("PATCH", f"/api/clip-requests/{req_id}/start"):
+                if start_status != "pending":
+                    detail = f"Cannot start a request with status '{start_status}'. Must be 'pending'."
+                    return httpx.Response(400, json={"detail": detail})
+                return httpx.Response(200, json={"id": req_id, "status": "in_progress"})
+            if endpoint == ("PATCH", f"/api/clip-requests/{req_id}/fulfill"):
+                fulfillment.append(json.loads(request.content))
+                return httpx.Response(200, json={"id": req_id, "status": "fulfilled"})
+            raise AssertionError(f"Unexpected TTT request: {endpoint}")
+
+        token_dir = tmp_path / "ttt"
+        token_dir.mkdir()
+        (token_dir / "tokens.json").write_text(
+            json.dumps(
+                {"access_token": "e2e-session", "expires_at": time.time() + 3600}
+            ),
+            encoding="utf-8",
         )
-        ttt.start_clip_request = MagicMock()
-        ttt.fulfill_clip_request = MagicMock()
-
-        # 4) Build the processor with real uploaders in the chain.
+        ttt = TTTApiClient("https://ttt.example.test", str(tmp_path))
+        ttt._http.close()
+        drive_transport = httpx.MockTransport(drive_handler)
+        youtube_uploader = MagicMock()
+        youtube_uploader.upload_video.side_effect = youtube_upload
         config = _make_config()
+        work = TTTWorkSource(ttt, config.ttt)
         proc = ClipRequestProcessor(
             storage_path=str(tmp_path),
             config=config,
-            work=TTTWorkSource(ttt, config.ttt),
-            drive_uploader=MagicMock(),  # legacy path; must NOT be used
-            ntfy_service=None,
-            youtube_uploader=None,
+            work=work,
+            drive_uploader=MagicMock(),
+            youtube_uploader=youtube_uploader,
+        )
+        poller = TTTPoller(
+            str(tmp_path), config, work=work, clip_request_processor=proc
         )
 
-        # 6) Patch httpx.AsyncClient inside resumable_upload to use MockTransport.
-        # Capture the real class before patching to avoid recursion.
         real_async_client = httpx.AsyncClient
-
-        def mock_async_client_factory(*args, **kwargs):
-            return real_async_client(transport=transport, timeout=10.0)
-
-        with patch(
-            "video_grouper.utils.resumable_upload.httpx.AsyncClient",
-            side_effect=mock_async_client_factory,
+        with (
+            httpx.Client(transport=httpx.MockTransport(ttt_handler)) as api_http,
+            patch(
+                "video_grouper.utils.resumable_upload.httpx.AsyncClient",
+                side_effect=lambda **kwargs: real_async_client(
+                    **kwargs, transport=drive_transport
+                ),
+            ),
         ):
-            # 7) Drive the work directly: TTTPoller would have built a
-            # ClipRequestTask from this payload and enqueued it; we test
-            # the processor's per-item logic by calling process_item.
-            payload = ttt.get_pending_clip_requests.return_value[0]
-            await proc.process_item(ClipRequestTask(ttt_id=req_id, payload=payload))
+            ttt._http = api_http
+            await proc.start()
+            try:
+                await poller.discover_work()
+                await asyncio.wait_for(proc._queue.join(), timeout=15)
+            finally:
+                await proc.stop()
 
-        # 8) Verify the chain worked end-to-end:
+        expected_events = [
+            ("GET", "/api/internal/device-link/clip-requests"),
+            ("PATCH", f"/api/clip-requests/{req_id}/start"),
+        ]
+        proc.drive_uploader.upload_and_share.assert_not_called()
+        if start_status in {"fulfilled", "cancelled"}:
+            assert events == expected_events
+            assert not drive_requests and not youtube_bytes and not fulfillment
+            return
 
-        # TTT saw a start → fulfill transition
-        ttt.start_clip_request.assert_called_once_with(req_id)
-        ttt.fulfill_clip_request.assert_called_once()
-        fulfilled_args = ttt.fulfill_clip_request.call_args
-        assert fulfilled_args.args[0] == req_id
-        # Fulfilled URL is derived from the mock Google response id
-        assert "e2e-drive-id" in fulfilled_args.args[1]
-        assert "2 clip(s)" in fulfilled_args.args[2]
+        assert events == [
+            *expected_events,
+            ("PATCH", f"/api/clip-requests/{req_id}/fulfill"),
+        ]
+        (fulfilled,) = fulfillment
+        assert "2 clip(s)" in fulfilled["fulfilled_notes"]
+        if delivery_method == "youtube":
+            assert not drive_requests
+            (encoded,) = youtube_bytes
+            assert fulfilled["fulfilled_url"] == "https://youtu.be/e2e-youtube-id"
+        else:
+            assert not youtube_bytes
+            (upload,) = drive_requests
+            assert upload.method == "PUT" and str(upload.url) == resumable_url
+            assert upload.headers["Content-Type"] == "video/mp4"
+            encoded = upload.content
+            assert (
+                upload.headers["Content-Range"]
+                == f"bytes 0-{len(encoded) - 1}/{len(encoded)}"
+            )
+            assert (
+                fulfilled["fulfilled_url"]
+                == "https://drive.google.com/file/d/e2e-drive-id/view"
+            )
 
-        # Google endpoint received at least one PUT with the expected content type
-        assert len(captured["chunks"]) >= 1, "No PUT reached the resumable endpoint"
-        assert captured["chunks"][0]["content_type"] == "video/mp4"
-        assert captured["chunks"][0]["length"] > 0
-        with av.open(BytesIO(captured["content"])) as delivered:
+        with av.open(BytesIO(encoded)) as delivered:
             stream = delivered.streams.video[0]
             assert float(stream.duration * stream.time_base) == pytest.approx(
                 10.0, abs=0.01
@@ -213,13 +268,9 @@ class TestClipRequestEndToEnd:
                 10.0, abs=0.08
             )
 
-        # Legacy drive_uploader was NOT used
-        proc.drive_uploader.upload_and_share.assert_not_called()
-
     @pytest.mark.asyncio
     async def test_missing_footage_surfaces_via_ntfy(self, tmp_path):
-        """When combined.mp4 is missing, processor notifies and leaves request alone."""
-        # game_dir exists but has no combined.mp4
+        """A game without trimmed footage stays pending and notifies the manager."""
         (tmp_path / "game-missing").mkdir()
 
         ttt = MagicMock()
@@ -245,8 +296,6 @@ class TestClipRequestEndToEnd:
             ntfy_service=ntfy,
             youtube_uploader=None,
         )
-
-        import asyncio
 
         payload = ttt.get_pending_clip_requests.return_value[0]
         await proc.process_item(ClipRequestTask(ttt_id="missing-req", payload=payload))

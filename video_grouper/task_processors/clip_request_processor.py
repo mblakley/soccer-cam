@@ -106,7 +106,7 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.error(f"Failed to start clip request {req_id}: {e}")
                 return
             if claimed is None:
-                logger.info(f"Clip request {req_id} taken by another worker")
+                logger.info(f"Clip request {req_id} is no longer available")
                 return
 
             # Extract clips
