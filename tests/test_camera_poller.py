@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 import pytz
 
+from video_grouper.integrations.recordings.fake import FakeRecordingSink
 from video_grouper.models import DirectoryState, RecordingFile
 from video_grouper.task_processors.camera_poller import (
     CameraPoller,
@@ -106,6 +107,54 @@ def _make_poller(temp_storage, mock_config, mock_camera, mock_download_processor
         mock_download_processor.get_queue_size = Mock(return_value=0)
         mock_download_processor._in_progress_item = None
     return CameraPoller(temp_storage, mock_config, mock_camera, mock_download_processor)
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_camera_segments_stay_in_separate_directories(
+    tmp_path, mock_config, mock_camera
+):
+    other_config = mock_config.camera.model_copy(update={"name": "second"})
+    mock_config.cameras.append(other_config)
+    other_camera = Mock(wraps=mock_camera, name="Fixture camera")
+    other_camera.name = "second"
+    other_camera.config = other_config
+    first = _make_poller(str(tmp_path), mock_config, mock_camera)
+    second = _make_poller(str(tmp_path), mock_config, other_camera)
+    recordings = FakeRecordingSink()
+    first.recordings = second.recordings = recordings
+    for poller in (first, second):
+        poller.download_processor.add_work = AsyncMock()
+        poller.camera.get_file_list = AsyncMock(
+            return_value=[
+                {
+                    "path": "/segment-a.mp4",
+                    "startTime": "2026-06-01 13:00:00",
+                    "endTime": "2026-06-01 13:02:00",
+                },
+                {
+                    "path": "/segment-b.mp4",
+                    "startTime": "2026-06-01 13:02:00",
+                    "endTime": "2026-06-01 13:04:00",
+                },
+            ]
+        )
+        await poller._sync_files_from_camera()
+
+    assert recordings.found_by_camera == ["default", "second"]
+    first_dir, second_dir = (group for group, _ in recordings.found)
+    assert first_dir != second_dir
+    assert DirectoryState(first_dir).camera_names == {"default"}
+    assert DirectoryState(second_dir).camera_names == {"second"}
+    for group, files in recordings.found:
+        assert {Path(item.file_path).name for item in files} == {
+            "segment-a.mp4",
+            "segment-b.mp4",
+        }
+        assert len(DirectoryState(group).files) == 2
+
+    await first._sync_files_from_camera()
+    await second._sync_files_from_camera()
+    assert len(recordings.found) == 2
 
 
 class TestCameraPoller:

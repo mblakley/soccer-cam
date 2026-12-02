@@ -145,6 +145,10 @@ class TTTRecordingSink(IRecordingSink):
             self._machine_id = machine_id_or_none(self._storage_path)
         return self._machine_id
 
+    def _endpoint(self) -> str | None:
+        url = getattr(self._client, "api_base_url", None)
+        return url if isinstance(url, str) else None
+
     def _team_id_sync(self) -> str | None:
         if self._team_id:
             return self._team_id
@@ -208,7 +212,15 @@ class TTTRecordingSink(IRecordingSink):
             if ttt_id:
                 from video_grouper.models import DirectoryState
 
-                await DirectoryState(group_dir).set_ttt_recording_id(ttt_id)
+                endpoint = self._endpoint()
+                scope = (
+                    {"endpoint": endpoint, "team_id": team_id, "camera_id": camera_id}
+                    if endpoint
+                    else None
+                )
+                await DirectoryState(group_dir).set_ttt_recording_id(
+                    ttt_id, scope=scope
+                )
                 logger.info("TTT: registered %d file(s) for %s", len(rows), file_group)
         except Exception as e:
             logger.warning("TTT: registering %s failed: %s", group_dir, e)
@@ -217,7 +229,15 @@ class TTTRecordingSink(IRecordingSink):
         try:
             from video_grouper.models import DirectoryState
 
-            recording_id = DirectoryState(group_dir).ttt_recording_id
+            state = DirectoryState(group_dir)
+            recording_id = state.ttt_recording_id
+            if len(state.camera_names) > 1:
+                return
+            if (
+                state.ttt_recording_scope
+                and state.ttt_recording_scope.get("endpoint") != self._endpoint()
+            ):
+                return
             if not recording_id or not await self._signed_in():
                 return
             await asyncio.to_thread(
@@ -259,20 +279,40 @@ class TTTRecordingSink(IRecordingSink):
         if not await self._signed_in():
             return
         try:
+            from video_grouper.models import DirectoryState
+
+            state = DirectoryState(group_dir)
+            if len(state.camera_names) > 1:
+                logger.warning(
+                    "TTT: refusing to attach mixed-camera footage from %s", group_dir
+                )
+                return
             team_id = await asyncio.to_thread(self._team_id_sync)
             if not team_id:
                 return
+            scope = state.ttt_recording_scope
+            if scope and (scope.get("endpoint"), scope.get("team_id")) != (
+                self._endpoint(),
+                team_id,
+            ):
+                logger.warning(
+                    "TTT: recording %s must be registered at this destination before attaching it",
+                    group_dir,
+                )
+                return
             game_id = await asyncio.to_thread(_matched_ttt_game_id, group_dir)
-            timing = {}
+            extra: dict[str, Any] = {}
+            if state.ttt_recording_id:
+                extra["recording_id"] = state.ttt_recording_id
             if playback_spans:
                 tracked = self._timeline_payload(playback_spans.get("tracked", []))
                 full_field = self._timeline_payload(
                     playback_spans.get("full_field", [])
                 )
                 if tracked and video_url:
-                    timing["tracked_playback_timeline"] = tracked
+                    extra["tracked_playback_timeline"] = tracked
                 if full_field and full_field_video_url:
-                    timing["full_field_playback_timeline"] = full_field
+                    extra["full_field_playback_timeline"] = full_field
             # Both videos of the recording in one report; the folder name is
             # the file_group the recording's files were registered under.
             result = await asyncio.to_thread(
@@ -283,7 +323,7 @@ class TTTRecordingSink(IRecordingSink):
                     game_id=game_id,
                     full_field_video_url=full_field_video_url,
                     recording_group_dir=_dir_name(group_dir),
-                    **timing,
+                    **extra,
                 )
             )
             if result:

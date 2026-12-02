@@ -57,11 +57,6 @@ FIRST_RUN_SCAN_DAYS = 365
 # the poller.
 
 
-def create_directory(path):
-    """Create a directory if it doesn't exist."""
-    os.makedirs(path, exist_ok=True)
-
-
 def find_existing_group_for(
     file_start_time: datetime, existing_dirs: list[str]
 ) -> str | None:
@@ -112,10 +107,19 @@ def find_group_directory(
         )
         return existing
 
-    # No matching directory found, create a new one
-    new_dir_name = file_start_time.strftime("%Y.%m.%d-%H.%M.%S")
-    new_dir_path = os.path.join(storage_path, new_dir_name)
-    create_directory(new_dir_path)
+    # Timestamp-shaped names are used by the pipeline. Reserve the next free name
+    # when another camera already owns this one. The file times stay unchanged.
+    os.makedirs(storage_path, exist_ok=True)
+    group_time = file_start_time
+    while True:
+        new_dir_path = os.path.join(
+            storage_path, group_time.strftime("%Y.%m.%d-%H.%M.%S")
+        )
+        try:
+            os.mkdir(new_dir_path)
+            break
+        except FileExistsError:
+            group_time += timedelta(seconds=1)
     logger.info(
         f"Created new group directory {new_dir_path} for file starting at {file_start_time}"
     )
@@ -508,11 +512,7 @@ class CameraPoller(PollingProcessor):
         max_files = getattr(self.config.app, "max_files_per_poll", 50)
 
         logger.info(f"CAMERA_POLLER: Camera listed {len(files)} file(s).")
-        existing_dirs = [
-            os.path.join(self.storage_path, d)
-            for d in os.listdir(self.storage_path)
-            if os.path.isdir(os.path.join(self.storage_path, d))
-        ]
+        existing_dirs = self._group_directories_for_camera()
 
         # Drop isolated runt recordings (e.g. a few-second startup stub the
         # camera writes before idling at home) before they reach the queue.
@@ -859,11 +859,7 @@ class CameraPoller(PollingProcessor):
             logger.debug("CAMERA_POLLER: Reconcile found no files on the camera.")
             return
 
-        existing_dirs = [
-            os.path.join(self.storage_path, d)
-            for d in os.listdir(self.storage_path)
-            if os.path.isdir(os.path.join(self.storage_path, d))
-        ]
+        existing_dirs = self._group_directories_for_camera()
 
         # Reuse the runt filter so the reconcile pass doesn't re-queue lone
         # startup stubs the incremental sync already (correctly) drops.
@@ -984,6 +980,19 @@ class CameraPoller(PollingProcessor):
         except Exception as e:
             logger.error(f"CAMERA_POLLER: Could not read latest video timestamp: {e}")
             return None
+
+    def _group_directories_for_camera(self) -> list[str]:
+        """Find groups this camera may extend in the install's shared storage."""
+        allow_unattributed = len(getattr(self.config, "cameras", None) or []) <= 1
+        groups = []
+        for entry in os.listdir(self.storage_path):
+            path = os.path.join(self.storage_path, entry)
+            if not os.path.isfile(os.path.join(path, "state.json")):
+                continue
+            owners = DirectoryState(path).camera_names
+            if owners == {self.camera.name} or (not owners and allow_unattributed):
+                groups.append(path)
+        return groups
 
     def _collect_known_recordings(self) -> list[tuple[datetime, bool, str, str]]:
         """This camera's known recordings, as (end, settled, name, status).
