@@ -9,16 +9,26 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import av
 import pytest
 
+from video_grouper.integrations.ttt_recording_time import playback_spans
 from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_discovery_processor import (
     ClipDiscoveryProcessor,
 )
+from video_grouper.utils.ffmpeg_utils import combine_videos, trim_video
 from video_grouper.utils.paths import get_trimmed_video_path
+from video_grouper.utils.recording_timeline import (
+    camera_spans,
+    match_playback_span,
+    save_media_spans,
+)
 
 GROUP = "2026.07.01-10.00.00"
 SESSION = "gs-1"
@@ -33,6 +43,24 @@ TAG_NEXT_DAY = "2026-07-02T14:10:00+00:00"  # not in this recording
 @pytest.fixture(autouse=True)
 def mock_file_system():  # noqa: PT004
     """These tests stage real files; conftest's version fakes os.path.exists."""
+    yield None
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg(request, monkeypatch):
+    """Most tests exercise discovery with placeholder files."""
+    if (
+        request.node.name
+        != "test_late_clip_uses_the_published_timeline_and_ends_with_the_video"
+    ):
+
+        async def video_timing(_path):
+            return 0.0, 5100.0
+
+        monkeypatch.setattr(
+            "video_grouper.task_processors.clip_discovery_processor.get_video_stream_timing",
+            video_timing,
+        )
     yield None
 
 
@@ -193,6 +221,117 @@ def _api_with_tag() -> FakeMomentApi:
     api = FakeMomentApi()
     api.add_tag("tag-00000001")
     return api
+
+
+@pytest.mark.asyncio
+async def test_late_clip_uses_the_published_timeline_and_ends_with_the_video(tmp_path):
+    raw, _ = _stage_group(tmp_path, "complete")
+    group = tmp_path / GROUP
+    state_path = group / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    recordings = {}
+    for start, level in ((0, 35), (20, 170)):
+        path = group / f"camera-{start}.mp4"
+        with av.open(str(path), "w") as output:
+            stream = output.add_stream(
+                "libx264",
+                rate=Fraction(30000, 1001),
+                options={"g": "60", "sc_threshold": "0", "bf": "2"},
+            )
+            stream.width = stream.height = 64
+            stream.pix_fmt = "yuv420p"
+            for _ in range(301):
+                frame = av.VideoFrame(64, 64, "yuv420p")
+                for plane in frame.planes:
+                    plane.update(bytes([level]) * plane.buffer_size)
+                for packet in stream.encode(frame):
+                    output.mux(packet)
+            for packet in stream.encode():
+                output.mux(packet)
+        recordings[str(path)] = {
+            "file_path": str(path),
+            "start_time": f"2026-07-01T10:00:{start:02}",
+            "end_time": f"2026-07-01T10:00:{start + 10:02}",
+            "status": "trimmed",
+        }
+    state["files"] = recordings
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    match_path = group / "match_info.ini"
+    match_path.write_text(
+        match_path.read_text(encoding="utf-8").replace("00:05:00", "00:00:03"),
+        encoding="utf-8",
+    )
+    combined = str(group / "combined.mp4")
+    assert await combine_videos(list(recordings), combined)
+    assert await trim_video(combined, str(raw), "00:00:03")
+
+    api = _api_with_tag()
+    tag = api.tags["tag-00000001"]
+    tag["tagged_at"] = "2026-07-01T14:00:24+00:00"
+    tag["recording_tagged_at"] = "2026-07-01T14:00:28+00:00"
+    api.add_tag("gap", "2026-07-01T14:00:13+00:00")
+    processor, clips, _ = _processor(tmp_path, api)
+    await processor.discover_work()
+
+    [task] = clips.tasks
+    files = processor._get_recording_files(state)
+    spans = playback_spans(camera_spans(str(raw), files), "America/New_York")
+    match = match_playback_span(datetime(2026, 7, 1, 14, 0, 28, tzinfo=UTC), spans)
+    assert match is not None
+    _, expected = match
+    assert api.tags["gap"]["video_offset_seconds"] is None
+    assert tag["trimmed_offset_seconds"] == pytest.approx(expected)
+    with av.open(str(raw)) as source:
+        stream = source.streams.video[0]
+        origin = float(stream.start_time * stream.time_base)
+        assert origin > 0  # Reordered frames exercise the presentation origin.
+        assert task.clip_start + 15 == pytest.approx(expected - origin)
+        assert task.clip_end == pytest.approx(float(stream.duration * stream.time_base))
+    assert await task.execute()
+    with av.open(task.clip_output_path) as output:
+        frames = list(output.decode(video=0))
+        assert bytes(frames[-1].planes[0])[0] > 100  # The second recording's scene.
+
+
+@pytest.mark.asyncio
+async def test_trimmed_timeline_can_disambiguate_an_overlap_in_the_combined_video(
+    tmp_path,
+):
+    raw, _ = _stage_group(tmp_path, "complete")
+    group = tmp_path / GROUP
+    state_path = group / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    files = {}
+    for name in ("early.mp4", "later.mp4"):
+        path = str(group / name)
+        files[path] = {
+            "file_path": path,
+            "start_time": "2026-07-01T10:00:00",
+            "end_time": "2026-07-01T10:00:10",
+            "status": "trimmed",
+        }
+    state["files"] = files
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    first = {
+        "file_name": "early.mp4",
+        "source_offset": 0.0,
+        "video_start": 0.0,
+        "duration": 10.0,
+    }
+    second = {**first, "file_name": "later.mp4", "video_start": 10.0}
+    combined = group / "combined.mp4"
+    combined.touch()
+    save_media_spans(str(combined), [first, second])
+    save_media_spans(str(raw), [{**second, "video_start": 0.0}])
+
+    api = FakeMomentApi()
+    api.add_tag("known-source", "2026-07-01T14:00:03+00:00")
+    processor, clips, _ = _processor(tmp_path, api)
+    await processor.discover_work()
+
+    assert len(clips.tasks) == 1
+    assert api.tags["known-source"]["video_offset_seconds"] == 13.0
+    assert api.tags["known-source"]["trimmed_offset_seconds"] == 3.0
 
 
 # ---------------------------------------------------------------------------

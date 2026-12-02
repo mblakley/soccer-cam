@@ -18,10 +18,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from video_grouper.integrations.registry import provides
+from video_grouper.integrations.ttt_recording_time import (
+    playback_spans as camera_playback_spans,
+)
 from video_grouper.integrations.ttt_recording_time import recording_time_iso
 from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan, UploadSpans
 
@@ -240,27 +243,8 @@ class TTTRecordingSink(IRecordingSink):
     def _timeline_payload(
         self, spans: list[CameraSpan]
     ) -> dict[str, list[PlaybackSpan]] | None:
-        if not spans or len(spans) > 4096:
-            return None
-        payload: list[PlaybackSpan] = []
-        try:
-            for span in spans:
-                stamp = recording_time_iso(span["file_start"], self._timezone)
-                if stamp is None:
-                    return None
-                wall_start = datetime.fromisoformat(stamp).astimezone(UTC) + timedelta(
-                    seconds=span["source_offset"]
-                )
-                payload.append(
-                    PlaybackSpan(
-                        wall_start=wall_start.isoformat(),
-                        video_start=span["video_start"],
-                        duration=span["duration"],
-                    )
-                )
-        except (OverflowError, ValueError, KeyError, TypeError):
-            return None
-        return {"spans": payload}
+        payload = camera_playback_spans(spans, self._timezone)
+        return {"spans": payload} if payload else None
 
     async def published(
         self,

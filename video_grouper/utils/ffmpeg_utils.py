@@ -226,6 +226,27 @@ async def get_video_duration(file_path: str) -> float | None:
         return None
 
 
+def _video_stream_timing_sync(file_path: str) -> tuple[float, float] | None:
+    with av_open_read(file_path) as container:
+        if container.streams.video:
+            stream = container.streams.video[0]
+            if stream.time_base is not None and stream.duration:
+                return (
+                    float((stream.start_time or 0) * stream.time_base),
+                    float(stream.duration * stream.time_base),
+                )
+    return None
+
+
+async def get_video_stream_timing(file_path: str) -> tuple[float, float] | None:
+    """Read the video stream's presentation origin and duration in seconds."""
+    try:
+        return await asyncio.to_thread(_video_stream_timing_sync, file_path)
+    except (OSError, av.error.FFmpegError) as exc:
+        logger.warning("Could not read video timing for %s: %s", file_path, exc)
+        return None
+
+
 def _decode_window_sync(
     container, video_stream, start_sec: float, window_seconds: float
 ) -> None:
@@ -1403,7 +1424,7 @@ def _extract_clip_reencode_sync(
                     "aac", rate=in_audio.rate or 44100
                 )
                 out_audio.bit_rate = 128000
-            last_video_time = None
+            last_video_end = None
             video_done = False
             audio_done = in_audio is None
 
@@ -1429,7 +1450,12 @@ def _extract_clip_reencode_sync(
                         if frame_time >= range_end:
                             video_done = True
                             break
-                        last_video_time = frame_time
+                        frame_duration = (
+                            frame.duration * frame.time_base
+                            if frame.duration
+                            else 1 / Fraction(frame_rate)
+                        )
+                        last_video_end = frame_time + frame_duration
                         frame.pts = round(
                             (frame_time - range_start) / CLIP_VIDEO_TIME_BASE
                         )
@@ -1477,11 +1503,9 @@ def _extract_clip_reencode_sync(
                 if video_done and audio_done:
                     break
 
-            if last_video_time is None:
+            if last_video_end is None:
                 raise ValueError("No video frames in the requested range")
-            if not video_done and range_end - last_video_time > 1 / Fraction(
-                frame_rate
-            ):
+            if not video_done and range_end - last_video_end > in_video.time_base:
                 raise ValueError("The recording ends before the requested range")
 
             # Flush encoders

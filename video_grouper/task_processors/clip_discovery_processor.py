@@ -12,15 +12,25 @@ succeeded.
 import logging
 import os
 import time
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
-from video_grouper.models import DirectoryState, MatchInfo
+from video_grouper.integrations.ttt_recording_time import playback_spans
+from video_grouper.models import DirectoryState, MatchInfo, RecordingFile
 from video_grouper.task_processors.recording_locator import (
+    find_combined_video,
     ready_broadcast_for,
     trimmed_raw_for,
 )
 from video_grouper.utils.config import Config
+from video_grouper.utils.ffmpeg_utils import get_video_stream_timing
+from video_grouper.utils.recording_timeline import (
+    CameraSpan,
+    PlaybackSpan,
+    camera_spans,
+    match_playback_span,
+)
 
 from .base_polling_processor import PollingProcessor
 from .services.timestamp_matcher import (
@@ -64,6 +74,60 @@ _SETTLED_STATUSES = frozenset(
         "archived",
     }
 )
+
+
+@dataclass(frozen=True)
+class _ClipTimeline:
+    recording_files: list[RecordingFile]
+    camera_timezone: str
+    requested_trim: str
+    video_origin: float
+    video_duration: float
+    clip_camera_spans: list[CameraSpan]
+    clip_spans: list[PlaybackSpan]
+    combined_spans_by_file: dict[str, list[PlaybackSpan]]
+
+    def offsets(self, tagged_at: datetime) -> tuple[float, float, float] | None:
+        """Return the combined offset, playback position, and cutter position."""
+        trimmed: float | None
+        center: float | None
+        if self.clip_spans:
+            match = match_playback_span(tagged_at, self.clip_spans)
+            if match is None:
+                return None
+            index, trimmed = match
+            file_name = self.clip_camera_spans[index]["file_name"]
+            combined_spans = self.combined_spans_by_file.get(file_name)
+            if combined_spans:
+                combined_match = match_playback_span(tagged_at, combined_spans)
+                combined = combined_match[1] if combined_match is not None else None
+            else:
+                combined = compute_combined_offset(
+                    tagged_at,
+                    self.recording_files,
+                    self.camera_timezone,
+                    source_file=file_name,
+                )
+            # The sidecar uses muxed PTS. The cutter starts at the first video frame.
+            center = trimmed - self.video_origin
+        else:
+            combined = compute_combined_offset(
+                tagged_at, self.recording_files, self.camera_timezone
+            )
+            trimmed = (
+                compute_trimmed_offset(combined, self.requested_trim)
+                if combined is not None
+                else None
+            )
+            center = trimmed
+        if (
+            combined is None
+            or trimmed is None
+            or center is None
+            or not 0 <= center < self.video_duration
+        ):
+            return None
+        return combined, trimmed, center
 
 
 class ClipDiscoveryProcessor(PollingProcessor):
@@ -305,6 +369,35 @@ class ClipDiscoveryProcessor(PollingProcessor):
         # training/docs/DECISIONS.md), else from the trimmed full-field
         # video. Same timeline either way. Never combined.mp4 (untrimmed).
         clip_source = ready_broadcast_for(trimmed_path, group_dir)
+        timing = await get_video_stream_timing(clip_source)
+        if timing is None:
+            return False
+        clip_camera_spans = camera_spans(clip_source, recording_files)
+        clip_spans = playback_spans(clip_camera_spans, camera_tz)
+        combined_path = find_combined_video(group_dir) if clip_spans else None
+        combined_spans_by_file: dict[str, list[PlaybackSpan]] = {}
+        if combined_path:
+            combined_camera_spans = camera_spans(combined_path, recording_files)
+            for camera_span, span in zip(
+                combined_camera_spans,
+                playback_spans(combined_camera_spans, camera_tz),
+                strict=False,
+            ):
+                combined_spans_by_file.setdefault(camera_span["file_name"], []).append(
+                    span
+                )
+
+        origin, duration = timing
+        timeline = _ClipTimeline(
+            recording_files,
+            camera_tz,
+            start_time_offset,
+            origin,
+            duration,
+            clip_camera_spans,
+            clip_spans,
+            combined_spans_by_file,
+        )
 
         all_settled = True
         for tag in todo:
@@ -312,11 +405,9 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 tag,
                 gs_id,
                 group_dir,
-                recording_files,
-                camera_tz,
-                start_time_offset,
                 clip_source,
                 state_mtime,
+                timeline,
             )
             all_settled = all_settled and settled
         return all_settled
@@ -326,11 +417,9 @@ class ClipDiscoveryProcessor(PollingProcessor):
         tag: dict,
         gs_id: str,
         group_dir: str,
-        recording_files,
-        camera_tz: str,
-        start_time_offset: str,
         clip_source: str,
         state_mtime: float,
+        timeline: _ClipTimeline,
     ) -> bool:
         """Compute offsets for a single tag, create a clip record, and queue
         extraction. False when the tag should be tried again on the next poll."""
@@ -347,11 +436,9 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 tag,
                 gs_id,
                 group_dir,
-                recording_files,
-                camera_tz,
-                start_time_offset,
                 clip_source,
                 state_mtime,
+                timeline,
             )
         finally:
             self._processing.discard(tag_id)
@@ -361,35 +448,28 @@ class ClipDiscoveryProcessor(PollingProcessor):
         tag: dict,
         gs_id: str,
         group_dir: str,
-        recording_files,
-        camera_tz: str,
-        start_time_offset: str,
         clip_source: str,
         state_mtime: float,
+        timeline: _ClipTimeline,
     ) -> bool:
         tag_id = tag["id"]
-        tagged_at_str = tag["tagged_at"]
-
-        # Parse the tag's UTC timestamp
+        # Older TTT versions lack the recording-clock timestamp.
+        tagged_at_str = tag.get("recording_tagged_at", tag["tagged_at"])
+        if not tagged_at_str:
+            return False
         tagged_at = datetime.fromisoformat(tagged_at_str)
+        if tagged_at.tzinfo is None:
+            tagged_at = tagged_at.replace(tzinfo=UTC)
 
-        # Compute combined offset
-        combined_offset = compute_combined_offset(tagged_at, recording_files, camera_tz)
-        if combined_offset is None:
+        offsets = timeline.offsets(tagged_at)
+        if offsets is None:
             logger.warning(
-                "CLIP_DISCOVERY: Could not compute offset for tag %s", tag_id
+                "CLIP_DISCOVERY: Tag %s cannot be placed in the available video", tag_id
             )
             self._unplaceable[tag_id] = state_mtime
             return True
 
-        # Compute trimmed offset
-        trimmed_offset = compute_trimmed_offset(combined_offset, start_time_offset)
-        if trimmed_offset is None:
-            logger.warning(
-                "CLIP_DISCOVERY: Tag %s is before trim start, skipping", tag_id
-            )
-            self._unplaceable[tag_id] = state_mtime
-            return True
+        combined_offset, trimmed_offset, center = offsets
 
         # Update tag with computed offsets. This write is what takes the tag
         # off the pending list, so without it no clip is created: the tag
@@ -406,9 +486,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
             return False
         self._placed.add(tag_id)
 
-        # Compute clip boundaries
         clip_start, clip_end = compute_clip_boundaries(
-            trimmed_offset, buffer_seconds=15.0
+            center, buffer_seconds=15.0, video_duration=timeline.video_duration
         )
 
         # Create clip record via API
@@ -499,10 +578,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 len(clip_paths),
             )
 
-    def _get_recording_files(self, state_data: dict):
+    def _get_recording_files(self, state_data: dict) -> list[RecordingFile]:
         """Extract RecordingFile objects from directory state data."""
-        from video_grouper.models import RecordingFile
-
         files_data = state_data.get("files", {})
         result = []
         for _path, file_data in files_data.items():
