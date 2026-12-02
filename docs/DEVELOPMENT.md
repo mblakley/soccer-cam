@@ -29,6 +29,11 @@ All three must pass before you commit. `/verify` runs them together.
 
 ## What CI runs
 
+For clip delivery changes, also run
+`uv run pytest tests/e2e/test_clip_request_e2e.py -m e2e -v`.
+It generates a trimmed game locally, cuts and compiles it with PyAV, and checks the frames
+and audio of the MP4 sent to a simulated upload endpoint.
+
 Every pull request to `main`, and every push to it, runs two workflows:
 
 | Workflow | Check names | What it does |

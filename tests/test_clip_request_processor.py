@@ -307,6 +307,29 @@ class TestExtractSegments:
 
 class TestProcessRequestDispatch:
     @pytest.mark.asyncio
+    async def test_missing_segment_leaves_request_open(self, tmp_path):
+        _stage_recording(tmp_path, "game-x")
+        work = FakeWorkSource()
+        drive = MagicMock()
+        proc = _make_processor(tmp_path, work=work, drive_uploader=drive)
+        req = _make_request(
+            delivery_method="external_storage",
+            recording_group_dir="game-x",
+            segments=[
+                {"start_time": 1, "end_time": 6},
+                {"start_time": 9, "end_time": 14},
+            ],
+        )
+        with patch(
+            "video_grouper.utils.ffmpeg_utils.extract_clip",
+            new=AsyncMock(side_effect=["extracted", RuntimeError("missing segment")]),
+        ):
+            await proc._process_request(req)
+
+        assert work.calls == [WorkCall("claim", CLIP, req["id"])]
+        drive.upload_and_share.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_external_storage_single_segment(self, tmp_path):
         """external_storage with one segment uploads once to Drive, fulfills with the URL."""
         _stage_recording(tmp_path, "game-x")
@@ -896,11 +919,11 @@ class TestYoutubeMetadata:
         title, _ = proc._youtube_metadata(req)
         assert "highlights" in title.lower()
 
-    def test_notes_included_in_description(self, tmp_path):
+    def test_private_notes_are_excluded_from_youtube_description(self, tmp_path):
         proc = _make_processor(tmp_path)
         req = _make_request(
             delivery_method="youtube",
             notes="Focus on jersey #7",
         )
         _, desc = proc._youtube_metadata(req)
-        assert "Focus on jersey #7" in desc
+        assert "Focus on jersey #7" not in desc
