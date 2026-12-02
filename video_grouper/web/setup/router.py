@@ -18,6 +18,11 @@ from fastapi.responses import (
     StreamingResponse,
 )
 
+from video_grouper.api_integrations.ttt_api import (
+    read_saved_session,
+    resolve_api_base_url,
+    saved_session_path,
+)
 from video_grouper.pipeline.presets import apply_preset
 from video_grouper.utils.config import (
     CameraConfig,
@@ -751,23 +756,31 @@ def _render_publisher_youtube_body(conn: dict, byo_body: str) -> str:
     )
 
 
-def _carry_ttt_tokens(service_storage: str | None, wizard_storage: str) -> None:
+def _carry_ttt_tokens(
+    service_storage: str | None, wizard_storage: str, api_base_url: str
+) -> None:
     """Copy the TTT sign-in to the storage folder the wizard just configured.
 
     The TTT step signs in through the running service, which writes
     ``ttt/tokens.json`` under *its* storage folder. When the wizard picked a
     different folder, the restarted service would otherwise come up signed
-    out. Never overwrites a sign-in already there.
+    out. An existing file for the selected endpoint takes precedence.
     """
     if not service_storage or not wizard_storage:
         return
-    src = Path(service_storage) / "ttt" / "tokens.json"
-    dst = Path(wizard_storage) / "ttt" / "tokens.json"
-    if not src.exists() or dst.exists() or src.resolve() == dst.resolve():
+    src = saved_session_path(service_storage, api_base_url)
+    dst = saved_session_path(wizard_storage, api_base_url)
+    if dst.exists() or src.resolve() == dst.resolve():
+        return
+    session = read_saved_session(src, api_base_url)
+    if session is None:
         return
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(src.read_bytes())
+        with dst.open("x", encoding="utf-8") as output:
+            json.dump(session, output)
+    except FileExistsError:
+        return
     except OSError as exc:
         logger.warning("SETUP: could not carry TTT sign-in to %s: %s", dst, exc)
 
@@ -1031,13 +1044,18 @@ def _camera_body(state) -> str:
     )
 
 
-def build_router(config_path: Path, service_storage: str | None = None) -> APIRouter:
+def build_router(
+    config_path: Path,
+    service_storage: str | None = None,
+    ttt_api_base_url: str = "",
+) -> APIRouter:
     """Build the wizard router. Persists to ``config_path`` on submit.
 
     ``service_storage`` is the running service's storage folder, where the
     TTT sign-in writes ``ttt/tokens.json``. ``None`` hides TTT status.
     """
     router = APIRouter(prefix="/setup")
+    api_base_url = resolve_api_base_url(ttt_api_base_url)
 
     def _get_or_create(request: Request):
         """The wizard state for this browser, seeded from a finished setup.
@@ -1703,7 +1721,7 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             return {"authenticated": False}
         from video_grouper.web.auth_server import _read_status
 
-        return _read_status(Path(storage) / "ttt" / "tokens.json")
+        return _read_status(saved_session_path(storage, api_base_url), api_base_url)
 
     @router.get("/ttt", response_class=HTMLResponse)
     def ttt_get(request: Request) -> HTMLResponse:
@@ -1828,10 +1846,9 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         if not _should_seed_pipeline(existing):
             tracking = "Setup will keep your current video processing settings."
         else:
-            # Finish carries the service sign-in only if the chosen folder
-            # has none. Preview that choice without copying anything on GET.
+            # Preview the same endpoint-specific session that Finish will use.
             storage: str | None = state.storage_path
-            if not (Path(state.storage_path) / "ttt" / "tokens.json").exists():
+            if not saved_session_path(state.storage_path, api_base_url).exists():
                 storage = service_storage
             if _ttt_status(storage).get("authenticated"):
                 tracking = (
@@ -1892,7 +1909,7 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         # about; a config that cannot be read is treated as absent rather than
         # blocking the user out of setup.
         existing = _existing_config()
-        _carry_ttt_tokens(service_storage, state.storage_path)
+        _carry_ttt_tokens(service_storage, state.storage_path, api_base_url)
         signed_in = bool(_ttt_status(state.storage_path).get("authenticated"))
         config = _build_config(state, existing, signed_in=signed_in)
         try:
