@@ -116,8 +116,10 @@ class ClipRequestProcessor(QueueProcessor):
                 return
 
             clip_paths = await self._extract_segments(source_path, segments, req_id)
-            if not clip_paths:
-                logger.error(f"No clips extracted for request {req_id}")
+            if len(clip_paths) != len(segments):
+                logger.error(
+                    f"Request {req_id} is missing clips: extracted {len(clip_paths)} of {len(segments)}"
+                )
                 return
 
             # Dispatch on delivery method
@@ -321,19 +323,15 @@ class ClipRequestProcessor(QueueProcessor):
         """Build YouTube title + description from request context."""
         game = req.get("game_session") or {}
         opponent = game.get("opponent_name") or "Opponent"
-        game_date = game.get("start_time") or ""
-        # start_time is ISO; take date portion if present
-        date_part = game_date.split("T")[0] if "T" in game_date else game_date
+        game_date = game.get("game_date") or game.get("start_time") or ""
+        date_part = game_date.split("T", 1)[0]
         seg_count = len(req.get("segments", []))
         if seg_count > 1:
             title = f"vs {opponent} — highlights ({date_part})".strip(" ()—")
         else:
             label = (req.get("segments") or [{}])[0].get("label") or "clip"
             title = f"vs {opponent} — {label} ({date_part})".strip(" ()—")
-        description_parts = [f"{seg_count} clip(s) from the game."]
-        if notes := req.get("notes"):
-            description_parts.append(f"Notes: {notes}")
-        return title, "\n".join(description_parts)
+        return title, f"{seg_count} clip(s) from the game."
 
     def _cleanup_temp_files(
         self, clip_paths: list[str], upload_paths: list[str]
@@ -436,13 +434,13 @@ class ClipRequestProcessor(QueueProcessor):
                 )
                 continue
 
-            label = seg.get("label", f"clip_{i + 1}")
+            label = seg.get("label") or "clip"
             safe_label = "".join(
                 c if c.isalnum() or c in "-_" else "_" for c in str(label)
             )
             output_path = os.path.join(
                 tempfile.gettempdir(),
-                f"ttt_{req_id[:8]}_{safe_label}.mp4",
+                f"ttt_{req_id[:8]}_{i + 1}_{safe_label}.mp4",
             )
 
             try:
