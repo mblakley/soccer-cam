@@ -6,7 +6,7 @@ challenge and a loopback ``redirect_uri`` (``/ttt/callback`` on this server).
 The user signs in on TTT's site and approves the device; TTT redirects back
 with a one-time code, which ``/ttt/callback`` redeems for this install's own
 session (``TTTApiClient.complete_sign_in``) and writes
-``shared_data/ttt/tokens.json`` for the rest of the pipeline.
+an endpoint-specific session under ``shared_data/ttt/`` for the rest of the pipeline.
 
 The dashboard at ``/`` shows auth state, pipeline queue sizes, camera
 connectivity, and per-game progress. Live state (queues, cameras) comes
@@ -38,7 +38,9 @@ from video_grouper.api_integrations.ttt_api import (
     TTTApiClient,
     TTTApiError,
     _decode_jwt_payload,
+    read_saved_session,
     resolve_api_base_url,
+    saved_session_path,
 )
 from video_grouper.models.directory_state import (
     SkipDownloadError,
@@ -181,8 +183,7 @@ def _capture_state(status: dict | None) -> str:
 _SUCCESS_PAGE = _chrome.notice_page(
     "Signed in",
     "Signed in to Team Tech Tools",
-    '<p class="muted">Tokens saved to <code>shared_data/ttt/tokens.json</code>. '
-    "Returning to status&hellip;</p>"
+    '<p class="muted">Returning to status&hellip;</p>'
     '<p><a href="/">Continue now</a></p>',
     tone="ok",
     extra_js='setTimeout(function(){location.href="/";}, 2000);',
@@ -350,7 +351,7 @@ def _read_youtube_status(token_file: Path) -> dict:
     }
 
 
-def _read_status(token_file: Path) -> dict:
+def _read_status(token_file: Path, api_base_url: str) -> dict:
     """Read tokens.json from disk and summarize auth state.
 
     Returns ``identity`` (email when the JWT carries one, else ``sub``)
@@ -363,12 +364,8 @@ def _read_status(token_file: Path) -> dict:
         "identity": None,
         "expires_at": None,
     }
-    if not token_file.exists():
-        return empty
-    try:
-        data = json.loads(token_file.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("Failed to read tokens.json: %s", exc)
+    data = read_saved_session(token_file, api_base_url)
+    if data is None:
         return empty
 
     access_token = data.get("access_token")
@@ -830,8 +827,8 @@ def _render_byo_youtube_section(storage: Path, config_path: Path | None = None) 
     )
 
 
-def _render_auth_section(token_file: Path) -> str:
-    s = _read_status(token_file)
+def _render_auth_section(token_file: Path, api_base_url: str) -> str:
+    s = _read_status(token_file, api_base_url)
     if s["authenticated"]:
         ident = html.escape(s["identity"] or "?")
         return (
@@ -1292,7 +1289,7 @@ def create_app(
         storage_path=storage_path,
     )
     storage = Path(storage_path)
-    token_file = storage / "ttt" / "tokens.json"
+    token_file = saved_session_path(storage, client.api_base_url)
 
     app = FastAPI(title="Soccer-Cam Headless TTT Auth", version="0.3.0")
 
@@ -1315,7 +1312,7 @@ def create_app(
         # editor — both need a writable config path.
         from video_grouper.web.setup.router import build_router as _build_setup
 
-        app.include_router(_build_setup(config_path, storage_path))
+        app.include_router(_build_setup(config_path, storage_path, client.api_base_url))
 
         # And the stitch-seam calibration tool at /stitch/*. Same trigger
         # again -- it reads the camera credentials out of config.ini and
@@ -1459,7 +1456,9 @@ def create_app(
                 "__STUCK_BLOCK__",
                 _render_stuck_downloads_section(list_stuck_downloads(storage_path)),
             )
-            .replace("__AUTH_BLOCK__", _render_auth_section(token_file))
+            .replace(
+                "__AUTH_BLOCK__", _render_auth_section(token_file, client.api_base_url)
+            )
             .replace(
                 "__YOUTUBE_BLOCK__",
                 _render_youtube_section(storage, config_path),
@@ -1958,15 +1957,13 @@ def create_app(
 
     @app.post("/logout")
     def logout() -> Response:
-        if token_file.exists():
-            try:
-                token_file.unlink()
-            except OSError as exc:
-                logger.warning("Failed to delete tokens.json: %s", exc)
-                raise HTTPException(
-                    status_code=500, detail="Could not delete tokens"
-                ) from exc
-        client.clear_session()
+        try:
+            client.clear_session()
+        except OSError as exc:
+            logger.warning("Failed to delete the stored Team Tech Tools session")
+            raise HTTPException(
+                status_code=500, detail="Could not delete tokens"
+            ) from exc
         # Send the user back to the dashboard so the new state is visible.
         return RedirectResponse(url="/", status_code=303)
 
