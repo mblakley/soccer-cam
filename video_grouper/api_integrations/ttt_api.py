@@ -764,6 +764,8 @@ class TTTApiClient:
         game_id: str | None = None,
         full_field_video_url: str | None = None,
         recording_group_dir: str | None = None,
+        tracked_playback_timeline: dict[str, Any] | None = None,
+        full_field_playback_timeline: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Attach a recording's uploaded videos to its TTT game.
 
@@ -789,6 +791,10 @@ class TTTApiClient:
             body["game_id"] = game_id
         if recording_group_dir:
             body["recording_group_dir"] = recording_group_dir
+        if tracked_playback_timeline:
+            body["tracked_playback_timeline"] = tracked_playback_timeline
+        if full_field_playback_timeline:
+            body["full_field_playback_timeline"] = full_field_playback_timeline
         logger.debug("Auto-matching video for team %s at %s", team_id, recorded_at)
         return self._request("POST", url, json=body)
 

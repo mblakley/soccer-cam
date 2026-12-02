@@ -556,7 +556,7 @@ def _render_video(
             frame_idx = 0
             demux_streams = (in_video, in_audio) if in_audio else (in_video,)
             for packet in in_container.demux(demux_streams):
-                if packet.dts is None:
+                if packet.dts is None and packet.stream is not in_video:
                     continue
                 if packet.stream is in_video:
                     # Mixed-stream demux yields generic Packet[Stream], so decode()
@@ -801,6 +801,13 @@ class RenderStep(PipelineStep[RenderStepConfig]):
             field_polygon_path,
             self.config,
         )
+        # This renderer preserves the trimmed source's presentation timestamps.
+        from video_grouper.utils.recording_timeline import (
+            read_media_spans,
+            save_media_spans,
+        )
+
+        save_media_spans(str(out_path), read_media_spans(str(in_path)))
         logger.info("render: wrote broadcast-style output to %s", out_path)
         return True
 

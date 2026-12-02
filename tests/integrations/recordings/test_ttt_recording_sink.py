@@ -252,6 +252,38 @@ async def test_published_reports_both_videos_of_the_recording(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_published_preserves_trimmed_timing_across_a_camera_clock_change(
+    tmp_path,
+):
+    client = _client()
+    await TTTRecordingSink(client, "cam", timezone="America/New_York").published(
+        str(_group(tmp_path)),
+        None,
+        datetime(2026, 11, 1, 1, 59, 50),
+        full_field_video_url="https://youtu.be/fullfield1",
+        playback_spans={
+            "full_field": [
+                {
+                    "file_start": "2026-11-01T01:59:50",
+                    "source_offset": 30,
+                    "video_start": 0.2,
+                    "duration": 120,
+                }
+            ]
+        },
+    )
+    assert client.auto_match_video.call_args.kwargs["full_field_playback_timeline"] == {
+        "spans": [
+            {
+                "wall_start": "2026-11-01T06:00:20+00:00",
+                "video_start": 0.2,
+                "duration": 120,
+            }
+        ]
+    }
+
+
+@pytest.mark.asyncio
 async def test_published_with_only_the_full_field_video(tmp_path):
     """A recording that wasn't processed still reports its full-field video."""
     client = _client()
