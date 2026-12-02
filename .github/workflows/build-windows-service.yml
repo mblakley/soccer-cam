@@ -165,13 +165,29 @@ jobs:
 
           & $exe --startup manual install
           if ($LASTEXITCODE -ne 0) { throw "service install failed with exit code $LASTEXITCODE" }
-          Start-Service SoccerCamService
+          # Ask SCM by service name. PowerShell service discovery can lag the
+          # installer on hosted runners. Retry only ERROR_SERVICE_DOES_NOT_EXIST.
+          for ($attempt = 1; $attempt -le 6; $attempt++) {
+            $startOutput = sc.exe start SoccerCamService
+            $startCode = $LASTEXITCODE
+            if ($startCode -in @(0, 1056)) { break }  # Started or already running
+            if ($startCode -ne 1060 -or $attempt -eq 6) {
+              throw "Could not start SoccerCamService (exit $startCode). $($startOutput -join ' ')"
+            }
+            Start-Sleep -Milliseconds 500
+          }
+          $service = [System.ServiceProcess.ServiceController]::new("SoccerCamService")
 
           # The dashboard starts after the Python imports and config load.
           $deadline = (Get-Date).AddSeconds(120)
           $css = $null
           while ((Get-Date) -lt $deadline) {
-            if ((Get-Service SoccerCamService).Status -ne "Running") {
+            $service.Refresh()
+            if ($service.Status -eq "StartPending") {
+              Start-Sleep -Seconds 1
+              continue
+            }
+            if ($service.Status -ne "Running") {
               throw "service stopped before the dashboard answered"
             }
             try {
