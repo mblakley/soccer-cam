@@ -6,7 +6,14 @@ import time
 import unittest
 from unittest.mock import Mock
 
-from video_grouper.api_integrations.ttt_api import TTTApiClient, TTTApiError
+import pytest
+
+from video_grouper.api_integrations.ttt_api import (
+    _DEFAULT_API_BASE_URL,
+    TTTApiClient,
+    TTTApiError,
+    saved_session_path,
+)
 
 
 def _mock_response(status_code=200, json_data=None, text=""):
@@ -789,11 +796,12 @@ def test_other_instances_pick_up_sign_in_and_sign_out(tmp_path):
 
     running = _client(tmp_path)  # e.g. the clip-request processor's client
     assert not running.has_session()
-    tokens = tmp_path / "ttt" / "tokens.json"
+    tokens = saved_session_path(tmp_path, running.api_base_url)
     tokens.parent.mkdir(parents=True)
     tokens.write_text(
         _json.dumps(
             {
+                "api_base_url": running.api_base_url,
                 "access_token": "a",
                 "refresh_token": "r",
                 "expires_at": time.time() + 3600,
@@ -804,6 +812,54 @@ def test_other_instances_pick_up_sign_in_and_sign_out(tmp_path):
     assert running.has_session()  # web sign-in reached the running client
     tokens.unlink()
     assert not running.has_session()  # and so does sign-out
+
+
+@pytest.mark.parametrize("saved_base", [None, "https://other.example"])
+def test_does_not_send_a_saved_session_to_a_different_or_unverified_endpoint(
+    tmp_path, saved_base
+):
+    client = _client(tmp_path)
+    tokens = saved_session_path(tmp_path, client.api_base_url)
+    tokens.parent.mkdir()
+    saved = {
+        "access_token": "old",
+        "refresh_token": "refresh",
+        "expires_at": time.time() + 3600,
+    }
+    if saved_base:
+        saved["api_base_url"] = saved_base
+    tokens.write_text(json.dumps(saved), encoding="utf-8")
+
+    client._http = Mock()
+    assert not client.ensure_signed_in()
+    with pytest.raises(TTTApiError, match="Not signed in"):
+        client.get_team_assignments()
+    assert not client._http.mock_calls
+    assert json.loads(tokens.read_text(encoding="utf-8")) == saved
+
+
+def test_alternate_endpoint_never_touches_the_default_binaries_session(tmp_path):
+    client = TTTApiClient(_DEFAULT_API_BASE_URL, str(tmp_path))
+    client._store_auth_response(
+        {"access_token": "original", "refresh_token": "r1", "expires_in": 3600}
+    )
+    assert client.has_session()
+
+    other = TTTApiClient("https://other.example", str(tmp_path))
+    assert not other.has_session()
+    other._store_auth_response(
+        {"access_token": "replacement", "refresh_token": "r2", "expires_in": 3600}
+    )
+    default_file = tmp_path / "ttt" / "tokens.json"
+    assert (
+        json.loads(default_file.read_text(encoding="utf-8"))["access_token"]
+        == "original"
+    )
+    assert client.has_session()
+    assert other.has_session()
+    other.clear_session()
+    assert default_file.is_file()
+    assert client.has_session()
 
 
 def test_mock_auto_match_uses_the_reported_game_id():
@@ -826,11 +882,12 @@ def test_second_client_adopts_a_refresh_instead_of_reusing_the_token(tmp_path):
     import os as _os
     from unittest.mock import MagicMock
 
-    tokens = tmp_path / "ttt" / "tokens.json"
+    tokens = saved_session_path(tmp_path, "https://ttt.example")
     tokens.parent.mkdir(parents=True)
     tokens.write_text(
         _json.dumps(
             {
+                "api_base_url": "https://ttt.example",
                 "access_token": "old",
                 "refresh_token": "r1",
                 "expires_at": time.time() - 5,

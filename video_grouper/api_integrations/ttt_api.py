@@ -84,9 +84,34 @@ def resolve_api_base_url(configured: str | None = "") -> str:
     # dynamically rather than as a static import mypy would chase.
     try:
         built = importlib.import_module("video_grouper.utils._ttt_config")
-        return str(built.TTT_API_BASE_URL).rstrip("/")
+        override = str(built.TTT_API_BASE_URL).strip().rstrip("/")
     except (ImportError, AttributeError):
         return _DEFAULT_API_BASE_URL
+    return override or _DEFAULT_API_BASE_URL
+
+
+def read_saved_session(token_file: Path, api_base_url: str) -> dict[str, Any] | None:
+    """Read saved tokens only when they belong to the selected endpoint."""
+    try:
+        data = json.loads(token_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError):
+        logger.warning("Could not read the saved Team Tech Tools session")
+        return None
+    if not isinstance(data, dict) or data.get("api_base_url") != api_base_url:
+        return None
+    return data
+
+
+def saved_session_path(storage_path: str | Path, api_base_url: str) -> Path:
+    """Keep alternate environments away from the default binary's token file."""
+    api_base_url = api_base_url.strip().rstrip("/")
+    directory = Path(storage_path) / "ttt"
+    if api_base_url == _DEFAULT_API_BASE_URL:
+        return directory / "tokens.json"
+    endpoint = hashlib.sha256(api_base_url.encode("utf-8")).hexdigest()
+    return directory / f"tokens-{endpoint}.json"
 
 
 class TTTApiClient:
@@ -107,11 +132,10 @@ class TTTApiClient:
     REFRESH_BACKOFF_SECONDS = 60.0
 
     def __init__(self, api_base_url: str, storage_path: str) -> None:
-        self.api_base_url = api_base_url.rstrip("/")
+        self.api_base_url = api_base_url.strip().rstrip("/")
         self.storage_path = Path(storage_path)
 
-        self._token_dir = self.storage_path / "ttt"
-        self._token_file = self._token_dir / "tokens.json"
+        self._token_file = saved_session_path(self.storage_path, self.api_base_url)
 
         self._access_token: str | None = None
         self._refresh_token_value: str | None = None
@@ -135,23 +159,20 @@ class TTTApiClient:
 
     def _load_tokens(self) -> None:
         """Load stored tokens from disk, if available."""
-        if not self._token_file.exists():
-            logger.debug("No stored TTT tokens found at %s", self._token_file)
-            return
         try:
-            data = json.loads(self._token_file.read_text(encoding="utf-8"))
-            self._access_token = data.get("access_token")
-            self._refresh_token_value = data.get("refresh_token")
-            self._expires_at = data.get("expires_at")
             self._token_mtime = self._token_file.stat().st_mtime
-            logger.debug("Loaded TTT tokens from %s", self._token_file)
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.warning("Failed to load TTT tokens: %s", exc)
+        except OSError:
+            self._token_mtime = None
+        data = read_saved_session(self._token_file, self.api_base_url) or {}
+        self._access_token = data.get("access_token")
+        self._refresh_token_value = data.get("refresh_token")
+        self._expires_at = data.get("expires_at")
 
     def _save_tokens(self) -> None:
         """Persist current tokens to disk."""
-        self._token_dir.mkdir(parents=True, exist_ok=True)
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
         data = {
+            "api_base_url": self.api_base_url,
             "access_token": self._access_token,
             "refresh_token": self._refresh_token_value,
             "expires_at": self._expires_at,
@@ -201,7 +222,8 @@ class TTTApiClient:
         self._refresh_token_value = None
         self._expires_at = None
         self._token_mtime = None
-        self._token_file.unlink(missing_ok=True)
+        if read_saved_session(self._token_file, self.api_base_url) is not None:
+            self._token_file.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # Auth (TTT device sign-in)
@@ -250,7 +272,7 @@ class TTTApiClient:
     def refresh_token(self) -> None:
         """Swap the stored refresh token for a new session via TTT.
 
-        Several clients share tokens.json (app, web server, per-step clients).
+        Several clients share one endpoint's token file (app, web server, per-step clients).
         Refresh under a file lock and re-read first: if another instance already
         refreshed, adopt its tokens instead of spending the same refresh token
         twice (a rotated-out refresh token is rejected, and reuse can revoke
@@ -258,7 +280,7 @@ class TTTApiClient:
         """
         from video_grouper.utils.locking import FileLock
 
-        self._token_dir.mkdir(parents=True, exist_ok=True)
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(self._token_file), timeout=30):
             stale = self._refresh_token_value
             self._sync_from_disk()

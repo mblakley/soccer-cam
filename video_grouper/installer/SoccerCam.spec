@@ -229,6 +229,14 @@ SCHEDULE_SOURCES = collect_submodules("video_grouper.schedule")
 # pure Python, so name it here; the build workflow fails if it is not bundled.
 NATIVE_LOADER = ["video_grouper.ball_tracking._secure_loader_native"]
 
+# The TTT endpoint override is generated before building and imported by name.
+# Omit it in source-only builds where the default endpoint is used.
+TTT_BUILD_CONFIG = (
+    ["video_grouper.utils._ttt_config"]
+    if os.path.isfile(os.path.join(PROJECT_ROOT, "video_grouper", "utils", "_ttt_config.py"))
+    else []
+)
+
 a_service = Analysis(
     [SERVICE_MAIN],
     pathex=[],
@@ -237,7 +245,8 @@ a_service = Analysis(
     hiddenimports=INTEGRATION_SOURCES
     + SCHEDULE_SOURCES
     + STITCH_TOOLKIT_STDLIB
-    + NATIVE_LOADER,
+    + NATIVE_LOADER
+    + TTT_BUILD_CONFIG,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
