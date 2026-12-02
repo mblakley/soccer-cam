@@ -1,6 +1,23 @@
 # Current Status
 
-*Last updated: 2026-12-02 — Moment clip retry recovery.*
+*Last updated: 2026-12-02 — Recording publication retry recovery.*
+
+## 2026-12-02 — Recording publication survives a Team Tech Tools outage
+
+Soccer Cam checkpoints the Team Tech Tools report for a registered recording
+before marking the group ready for archiving. The checkpoint records both
+uploaded video links, the original team and recording, and each view's
+playback timing. The upload recovery poller resends it after restart or
+sign-in. Team Tech Tools can keep the report for manual assignment if the
+game could not be matched automatically.
+
+Local regression tests cover a failed request after both uploads, a
+signed-out upload, a restart after archiving, and a local save failure.
+The retry sends the same recording and playback timing and reuses the saved
+YouTube IDs. In a disposable local TTT stack, the API committed both views
+and their distinct timelines, the response was dropped, and Soccer Cam
+sent the same report after restart. The database retained one publication.
+The live camera rehearsal remains pending.
 
 ## 2026-12-02 — Moment clip ownership and current footage
 

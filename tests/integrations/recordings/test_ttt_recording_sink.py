@@ -1,11 +1,11 @@
-"""TTTRecordingSink: maps recording reports onto the TTT API. Best-effort --
-every failure is swallowed, nothing is called while signed out."""
+"""TTTRecordingSink maps and retries recording reports for the TTT API."""
 
+import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -15,6 +15,16 @@ from video_grouper.integrations.recordings.sources.ttt import (
     phases_to_session_fields,
 )
 from video_grouper.integrations.registry import IntegrationContext
+from video_grouper.task_processors.upload_processor import UploadProcessor
+from video_grouper.task_processors.upload_recovery_processor import (
+    UploadRecoveryProcessor,
+)
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    """Use real temporary storage so retries can open a saved publication."""
+    yield None
 
 
 def _client(signed_in=True):
@@ -339,12 +349,166 @@ async def test_published_with_only_the_full_field_video(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("connection", ["offline", "signed_out", "changed_endpoint"])
+async def test_registered_publication_survives_restart_and_group_archive(
+    tmp_path, connection
+):
+    group = _group(tmp_path)
+    client = _client()
+    sink = TTTRecordingSink(
+        client, "cam", storage_path=str(tmp_path), timezone="America/New_York"
+    )
+    await sink.recording_found(str(group), [_file()])
+    client.ensure_signed_in.return_value = connection != "signed_out"
+    if connection == "changed_endpoint":
+        client.api_base_url = "http://127.0.0.1:24681"
+    client.auto_match_video.side_effect = ConnectionError("TTT temporarily offline")
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nttt_game_id = game-7\n", encoding="utf-8"
+    )
+    await sink.published(
+        str(group),
+        "https://youtu.be/trackedvid1",
+        datetime(2026, 6, 1, 10),
+        full_field_video_url="https://youtu.be/fullfield1",
+        playback_spans={
+            "tracked": [
+                {
+                    "file_start": "2026-06-01T10:00:00",
+                    "source_offset": 15,
+                    "video_start": 0.0,
+                    "duration": 90,
+                }
+            ],
+            "full_field": [
+                {
+                    "file_start": "2026-06-01T10:00:00",
+                    "source_offset": 10,
+                    "video_start": 0.1,
+                    "duration": 105,
+                }
+            ],
+        },
+    )
+    (group / "state.json").unlink()
+    (group / "match_info.ini").unlink()
+    group.rmdir()
+
+    config = MagicMock()
+    config.youtube.enabled = True
+    upload_processor = UploadProcessor(str(tmp_path), config)
+    upload_processor.add_work = AsyncMock()
+    recovery = UploadRecoveryProcessor(str(tmp_path), config, upload_processor)
+
+    other_endpoint = _client()
+    other_endpoint.api_base_url = "http://127.0.0.1:24681"
+    upload_processor.recordings = TTTRecordingSink(
+        other_endpoint, "cam", storage_path=str(tmp_path)
+    )
+    await recovery.discover_work()
+    other_endpoint.auto_match_video.assert_not_called()
+
+    other_team = _client()
+    other_team.get_team_assignments.return_value = [{"team_id": "team-2"}]
+    upload_processor.recordings = TTTRecordingSink(
+        other_team, "cam", storage_path=str(tmp_path)
+    )
+    await recovery.discover_work()
+    other_team.auto_match_video.assert_not_called()
+
+    reconnected = _client()
+    reconnected.get_team_assignments.return_value = [
+        {"team_id": "team-2"},
+        {"team_id": "team-1"},
+    ]
+    reconnected.auto_match_video.return_value = {"matched": False}
+    upload_processor.recordings = TTTRecordingSink(
+        reconnected, "cam", storage_path=str(tmp_path), timezone="UTC"
+    )
+    config.youtube.enabled = False
+    await recovery.discover_work()
+    await recovery.discover_work()
+    upload_processor.add_work.assert_not_awaited()
+    reconnected.auto_match_video.assert_called_once_with(
+        "team-1",
+        "https://youtu.be/trackedvid1",
+        "2026-06-01T10:00:00-04:00",
+        game_id="game-7",
+        full_field_video_url="https://youtu.be/fullfield1",
+        recording_group_dir=group.name,
+        recording_id="rec-1",
+        tracked_playback_timeline={
+            "spans": [
+                {
+                    "wall_start": "2026-06-01T14:00:15+00:00",
+                    "video_start": 0.0,
+                    "duration": 90,
+                }
+            ],
+        },
+        full_field_playback_timeline={
+            "spans": [
+                {
+                    "wall_start": "2026-06-01T14:00:10+00:00",
+                    "video_start": 0.1,
+                    "duration": 105,
+                }
+            ],
+        },
+    )
+    if connection == "offline":
+        assert (
+            reconnected.auto_match_video.call_args == client.auto_match_video.call_args
+        )
+    else:
+        client.auto_match_video.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_published_with_no_video_reports_nothing(tmp_path):
     client = _client()
     await TTTRecordingSink(client, "cam").published(
         str(_group(tmp_path)), None, datetime(2026, 6, 1)
     )
     client.auto_match_video.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_retry_ignores_a_replaced_publication_from_an_older_snapshot(tmp_path):
+    client = _client()
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    first = _group(tmp_path)
+    second = tmp_path / "2026.06.01-12.00.00"
+    second.mkdir()
+    client.register_recordings.side_effect = [[{"id": "rec-1"}], [{"id": "rec-2"}]]
+    await sink.recording_found(str(first), [_file("first.mp4")])
+    await sink.recording_found(str(second), [_file("second.mp4")])
+    start = datetime(2026, 6, 1, 10)
+    client.ensure_signed_in.return_value = False
+    await sink.published(str(first), "https://youtu.be/waitingvid1", start)
+    await sink.published(str(second), "https://youtu.be/oldvid00001", start)
+
+    client.ensure_signed_in.return_value = True
+    sending_first = asyncio.Event()
+    finish_first = asyncio.Event()
+    sent = []
+
+    async def send(request):
+        if request["recording_id"] == "rec-1":
+            sending_first.set()
+            await finish_first.wait()
+        sent.append(request["video_url"])
+        return {"matched": False}
+
+    sink._send_publication = send
+    poll = asyncio.create_task(sink.retry_publications())
+    try:
+        await asyncio.wait_for(sending_first.wait(), timeout=3)
+        await sink.published(str(second), "https://youtu.be/newvid00001", start)
+    finally:
+        finish_first.set()
+        await poll
+    assert sent == ["https://youtu.be/newvid00001", "https://youtu.be/waitingvid1"]
 
 
 @pytest.mark.asyncio

@@ -3178,3 +3178,15 @@ per-recording state.
 Selection uses the configured or embedded learned selector when available. With
 no selector, rank in-field candidates above a confidence floor, giving a small
 bonus near the previous pick. A missed sample breaks continuity and interpolation.
+
+## Decision: save recording publication before archive (2026-12-02)
+
+YouTube can finish before Team Tech Tools accepts the recording report. Save
+the report outside the working recording folder so the archive can reclaim
+footage after local persistence. Use the original registration's endpoint,
+team and recording ID for retries. Keep both video IDs and each view's timing
+in the report, including when YouTube uploading is later turned off.
+
+Team Tech Tools stores both views for a registered recording even when it
+cannot choose a game. A valid response with either match outcome settles the
+retry. Camera managers can choose the game in Team Tech Tools.

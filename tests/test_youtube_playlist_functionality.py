@@ -29,7 +29,7 @@ def create_mock_youtube_upload_task(group_dir: str) -> YoutubeUploadTask:
 
 
 @pytest.mark.asyncio
-@patch(f"{YT_UPLOAD_TASK_PATH}.DirectoryState")
+@patch(f"{YT_UPLOAD_TASK_PATH}.DirectoryState", autospec=True)
 @patch("video_grouper.task_processors.services.ntfy_service.NtfyService")
 @patch("video_grouper.utils.youtube_upload.YouTubeUploader")
 @patch(
@@ -67,6 +67,9 @@ async def test_youtube_upload_task_coordination_with_state_playlist(
     # Mock DirectoryState to return playlist name from state
     mock_dir_state_instance = mock_dir_state.return_value
     mock_dir_state_instance.get_youtube_playlist_name.return_value = "State-Playlist"
+    mock_dir_state_instance.get_uploaded_videos.return_value = {}
+    mock_dir_state_instance.get_uploaded_video_timelines.return_value = {}
+    mock_dir_state_instance.files = {}
 
     # Create a valid config object
     from video_grouper.utils.config import (
@@ -120,7 +123,7 @@ async def test_youtube_upload_task_coordination_with_state_playlist(
 
 
 @pytest.mark.asyncio
-@patch(f"{YT_UPLOAD_TASK_PATH}.DirectoryState")
+@patch(f"{YT_UPLOAD_TASK_PATH}.DirectoryState", autospec=True)
 @patch("video_grouper.task_processors.services.ntfy_service.NtfyService")
 @patch("video_grouper.utils.youtube_upload.YouTubeUploader")
 @patch(
@@ -163,6 +166,9 @@ async def test_youtube_upload_task_coordination_with_config_mapping(
     # Mock DirectoryState to return no playlist name (so it uses config)
     mock_dir_state_instance = mock_dir_state.return_value
     mock_dir_state_instance.get_youtube_playlist_name.return_value = None
+    mock_dir_state_instance.get_uploaded_videos.return_value = {}
+    mock_dir_state_instance.get_uploaded_video_timelines.return_value = {}
+    mock_dir_state_instance.files = {}
 
     # Configure the team whose playlist should be used.
     from video_grouper.utils.config import (

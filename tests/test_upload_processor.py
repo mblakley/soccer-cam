@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -102,6 +103,7 @@ class TestUploadProcessor:
                 ntfy_service=None,
                 storage_path=temp_storage,
                 teams=mock_config.teams,
+                finalize_group=False,
             )
 
     @pytest.mark.asyncio
@@ -281,6 +283,7 @@ class TestUploadProcessorAuthCheck:
                 ntfy_service=mock_ntfy,
                 storage_path=temp_storage,
                 teams=mock_config.teams,
+                finalize_group=False,
             )
 
     @pytest.mark.asyncio
@@ -358,6 +361,8 @@ class TestUploadReportsThroughTheRecordingSink:
 
         processor = UploadProcessor(temp_storage, mock_config)
         processor.recordings = FakeRecordingSink()
+        group_path = Path(temp_storage) / (group or "group")
+        group_path.mkdir()
         task = create_mock_youtube_upload_task(group or _abs_group(temp_storage))
         if video_id:
             task.youtube_video_id = video_id

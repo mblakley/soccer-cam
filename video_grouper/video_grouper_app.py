@@ -205,9 +205,10 @@ class SoccerCamApp:
         # UploadProcessor of its own. StateAuditor only runs at startup so it
         # can't catch the transition post-boot. This polling processor scans
         # state.json files every 60s and queues uploads to the service's
-        # UploadProcessor. Also acts as a safety net for the in-process handoff.
+        # UploadProcessor. Team Tech Tools publications can still be retried
+        # after YouTube uploading is turned off.
         self.upload_recovery_processor = None
-        if self.config.youtube.enabled:
+        if self.config.youtube.enabled or self.config.ttt.enabled:
             from video_grouper.task_processors.upload_recovery_processor import (
                 UploadRecoveryProcessor,
             )
