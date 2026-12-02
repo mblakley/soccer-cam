@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -151,6 +152,7 @@ class DirectoryState:
         self.status: str = "pending"
         self.error_message: str | None = None
         self.ttt_recording_id: str | None = None
+        self.ttt_recording_scope: dict[str, str] | None = None
 
         # Validate directory name format before proceeding
         dir_name = os.path.basename(directory_path)
@@ -179,6 +181,7 @@ class DirectoryState:
                         self.status = state_data.get("status", "pending")
                         self.error_message = state_data.get("error_message")
                         self.ttt_recording_id = state_data.get("ttt_recording_id")
+                        self.ttt_recording_scope = state_data.get("ttt_recording_scope")
 
                         loaded_files = state_data.get("files", {})
                         for file_path, file_data in loaded_files.items():
@@ -204,6 +207,16 @@ class DirectoryState:
         except Exception as e:
             logger.error(f"Could not load state for {self.directory_path}: {e}")
         return state_data
+
+    @property
+    def camera_names(self) -> set[str]:
+        return {
+            name
+            for file in self.files.values()
+            if isinstance(file.metadata, dict)
+            and isinstance(name := file.metadata.get("camera_name"), str)
+            and name
+        }
 
     def _save_state_nolock(self):
         """Saves the current state to the JSON file without acquiring the lock.
@@ -241,7 +254,7 @@ class DirectoryState:
                     fp: fs.to_dict() for fp, fs in self.files.items()
                 }
                 if self.ttt_recording_id is not None:
-                    state_data["ttt_recording_id"] = self.ttt_recording_id
+                    state_data.setdefault("ttt_recording_id", self.ttt_recording_id)
                 # Atomic write: temp file then rename to prevent corruption on crash
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
@@ -545,11 +558,26 @@ class DirectoryState:
             logger.error(f"Timeout reading video_loss for {self.directory_path}: {e}")
         return None
 
-    async def set_ttt_recording_id(self, recording_id: str) -> None:
-        """Persist the TTT recording ID for this group to state.json."""
+    async def set_ttt_recording_id(
+        self, recording_id: str, *, scope: dict[str, str] | None = None
+    ) -> None:
+        """Keep the first registered ID within the destination and camera that issued it."""
+
+        def bind(data: dict) -> str:
+            if (
+                data.get("ttt_recording_id")
+                and data.get("ttt_recording_scope") == scope
+            ):
+                return data["ttt_recording_id"]
+            data["ttt_recording_id"] = recording_id
+            data["ttt_recording_scope"] = scope
+            return recording_id
+
         async with self._lock:
-            self.ttt_recording_id = recording_id
-            self._save_state_nolock()
+            stored = self._update_state("ttt_recording_id", bind)
+            if isinstance(stored, str):
+                self.ttt_recording_id = stored
+                self.ttt_recording_scope = scope
         logger.debug(
             "Set ttt_recording_id to '%s' in %s", recording_id, self.state_file_path
         )
@@ -686,13 +714,38 @@ class DirectoryState:
         return None
 
     def _update_state_field(
-        self, key: str, value, *, merge: bool = False, other_maps: dict | None = None
+        self,
+        key: str,
+        value,
+        *,
+        merge: bool = False,
+        other_maps: dict | None = None,
     ) -> None:
         """Read-modify-write a single state.json field under FileLock.
 
         Setting *value* to ``None`` deletes the key. Atomic via temp file
         + os.replace so a crash mid-write can't corrupt state.json.
         """
+
+        def assign(state_data: dict) -> None:
+            if value is None:
+                state_data.pop(key, None)
+            elif merge:
+                patches = {key: value, **(other_maps or {})}
+                for field, updates in patches.items():
+                    existing = state_data.get(field)
+                    state_data[field] = {
+                        **(existing if isinstance(existing, dict) else {}),
+                        **updates,
+                    }
+            else:
+                state_data[key] = value
+
+        self._update_state(key, assign)
+
+    def _update_state(
+        self, key: str, update: Callable[[dict], object]
+    ) -> object | None:
         try:
             with FileLock(self.state_file_path):
                 state_data = {"files": {}, "status": "pending", "error_message": None}
@@ -703,28 +756,19 @@ class DirectoryState:
                     except (json.JSONDecodeError, FileNotFoundError):
                         pass
 
-                if value is None:
-                    state_data.pop(key, None)
-                elif merge:
-                    patches = {key: value, **(other_maps or {})}
-                    for field, updates in patches.items():
-                        existing = state_data.get(field)
-                        state_data[field] = {
-                            **(existing if isinstance(existing, dict) else {}),
-                            **updates,
-                        }
-                else:
-                    state_data[key] = value
+                result = update(state_data)
 
                 os.makedirs(os.path.dirname(self.state_file_path), exist_ok=True)
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
                 os.replace(temp_path, self.state_file_path)
+                return result
         except TimeoutError as e:
             logger.error("Timeout updating %s for %s: %s", key, self.directory_path, e)
         except Exception as e:
             logger.error("Could not update %s for %s: %s", key, self.directory_path, e)
+        return None
 
 
 # ----------------------------------------------------------------------

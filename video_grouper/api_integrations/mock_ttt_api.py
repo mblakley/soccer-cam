@@ -295,6 +295,7 @@ class MockTTTApiClient:
         recording_group_dir: str | None = None,
         tracked_playback_timeline: dict[str, Any] | None = None,
         full_field_playback_timeline: dict[str, Any] | None = None,
+        recording_id: str | None = None,
     ) -> dict[str, Any]:
         logger.debug("Mock auto_match_video for team %s at %s", team_id, recorded_at)
         if self._games:

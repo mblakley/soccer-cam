@@ -19,6 +19,7 @@ from video_grouper.integrations.registry import IntegrationContext
 
 def _client(signed_in=True):
     c = MagicMock()
+    c.api_base_url = "http://127.0.0.1:24680"
     c.ensure_signed_in.return_value = signed_in
     c.get_team_assignments.return_value = [{"team_id": "team-1"}]
     c.register_recordings.return_value = [{"id": "rec-1"}]
@@ -83,6 +84,23 @@ async def test_registers_files_and_keeps_ttts_id(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_upload_keeps_the_first_registered_id_after_another_file_arrives(
+    tmp_path,
+):
+    group = _group(tmp_path)
+    client = _client()
+    client.register_recordings.side_effect = [[{"id": "rec-1"}], [{"id": "rec-2"}]]
+    await TTTRecordingSink(client, "cam").recording_found(str(group), [_file()])
+    restarted = TTTRecordingSink(client, "cam")
+    await restarted.recording_found(str(group), [_file("later.mp4")])
+    await restarted.published(
+        str(group), "https://youtu.be/trackedvid1", datetime(2026, 6, 1)
+    )
+    assert client.auto_match_video.call_args.kwargs["recording_id"] == "rec-1"
+    assert json.loads((group / "state.json").read_text())["ttt_recording_id"] == "rec-1"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "camera_id, signed_in, teams",
     [
@@ -100,6 +118,28 @@ async def test_registration_skipped_without_camera_session_or_team(
         str(_group(tmp_path)), [_file()]
     )
     client.register_recordings.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_upload_uses_new_id_after_registering_at_a_different_destination(
+    tmp_path,
+):
+    group = _group(tmp_path)
+    original = _client()
+    await TTTRecordingSink(original, "cam").recording_found(str(group), [_file()])
+    new_client = _client()
+    new_client.api_base_url = "http://127.0.0.1:24681"
+    new_client.register_recordings.return_value = [{"id": "new-rec"}]
+    new_sink = TTTRecordingSink(new_client, "cam")
+    await new_sink.published(
+        str(group), "https://youtu.be/trackedvid1", datetime(2026, 6, 1)
+    )
+    new_client.auto_match_video.assert_not_called()
+    await new_sink.recording_found(str(group), [_file()])
+    await new_sink.published(
+        str(group), "https://youtu.be/trackedvid1", datetime(2026, 6, 1)
+    )
+    assert new_client.auto_match_video.call_args.kwargs["recording_id"] == "new-rec"
 
 
 @pytest.mark.asyncio
