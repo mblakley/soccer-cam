@@ -20,7 +20,7 @@ import av
 import httpx
 import pytest
 
-from video_grouper.api_integrations.ttt_api import TTTApiClient
+from video_grouper.api_integrations.ttt_api import TTTApiClient, saved_session_path
 from video_grouper.integrations.work.sources.ttt import TTTWorkSource
 from video_grouper.task_processors.clip_request_processor import ClipRequestProcessor
 from video_grouper.task_processors.recording_locator import MatchInfo
@@ -165,15 +165,20 @@ class TestClipRequestEndToEnd:
                 return httpx.Response(200, json={"id": req_id, "status": "fulfilled"})
             raise AssertionError(f"Unexpected TTT request: {endpoint}")
 
-        token_dir = tmp_path / "ttt"
-        token_dir.mkdir()
-        (token_dir / "tokens.json").write_text(
+        api_base_url = "https://ttt.example.test"
+        session_path = saved_session_path(tmp_path, api_base_url)
+        session_path.parent.mkdir()
+        session_path.write_text(
             json.dumps(
-                {"access_token": "e2e-session", "expires_at": time.time() + 3600}
+                {
+                    "api_base_url": api_base_url,
+                    "access_token": "e2e-session",
+                    "expires_at": time.time() + 3600,
+                }
             ),
             encoding="utf-8",
         )
-        ttt = TTTApiClient("https://ttt.example.test", str(tmp_path))
+        ttt = TTTApiClient(api_base_url, str(tmp_path))
         ttt._http.close()
         drive_transport = httpx.MockTransport(drive_handler)
         youtube_uploader = MagicMock()
