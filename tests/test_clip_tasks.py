@@ -1,12 +1,17 @@
 """Tests for clip extraction and highlight compilation tasks."""
 
+import asyncio
+import json
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import av
+import httpx
 import numpy as np
 import pytest
 
+from video_grouper.task_processors.clip_processor import ClipProcessor
 from video_grouper.task_processors.queue_type import QueueType
 from video_grouper.task_processors.tasks.clips.clip_extraction_task import (
     ClipExtractionTask,
@@ -59,6 +64,69 @@ class TestClipExtractionTask:
     def test_get_item_path(self):
         task = self._make_task()
         assert task.get_item_path() == task.clip_output_path
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("remote_status", ["generating", "ready"])
+    async def test_lost_ready_update_resumes_without_extracting_or_uploading_again(
+        self, tmp_path, remote_status
+    ):
+        api = MagicMock()
+        api.get_clip = AsyncMock(return_value={"status": "pending"})
+        ready_sent = asyncio.Event()
+
+        async def lose_ready(_clip_id, *, status, **_kwargs):
+            if status == "ready":
+                ready_sent.set()
+                raise httpx.ReadError("connection dropped")
+            return {"status": status}
+
+        api.update_clip = AsyncMock(side_effect=lose_ready)
+        task = self._make_task()
+        queue = ClipProcessor(str(tmp_path), MagicMock(), api)
+        queue._in_progress_item = task
+        with (
+            patch.object(ClipExtractionTask, "execute", return_value=True) as extract,
+            patch.object(
+                queue, "_upload_to_youtube", return_value="fixture-id"
+            ) as upload,
+        ):
+            processing = asyncio.create_task(queue.process_item(task))
+            try:
+                await asyncio.wait_for(ready_sent.wait(), 3)
+            finally:
+                processing.cancel()
+                with suppress(asyncio.CancelledError):
+                    await processing
+            extract.assert_awaited_once()
+            upload.assert_awaited_once()
+
+        queue_file = tmp_path / queue.get_state_file_name()
+        saved_task = json.loads(queue_file.read_text(encoding="utf-8"))["in_progress"]
+        restored = ClipExtractionTask.deserialize(saved_task)
+        assert restored.status_to_report == "ready"
+        assert restored.youtube_video_id == "fixture-id"
+
+        api.get_clip.return_value = {"status": remote_status}
+        api.update_clip = AsyncMock(return_value={"status": "ready"})
+        restarted = ClipProcessor(str(tmp_path), MagicMock(), api)
+        restarted._in_progress_item = restored
+        with (
+            patch.object(ClipExtractionTask, "execute") as extract,
+            patch.object(restarted, "_upload_to_youtube") as upload,
+        ):
+            await restarted.process_item(restored)
+            extract.assert_not_called()
+            upload.assert_not_called()
+        if remote_status == "ready":
+            api.update_clip.assert_not_called()
+        else:
+            api.update_clip.assert_awaited_once_with(
+                task.clip_id,
+                status="ready",
+                file_path=task.clip_output_path,
+                youtube_video_id="fixture-id",
+                strict=True,
+            )
 
     @pytest.mark.asyncio
     async def test_execute_uses_exact_bounds_and_replaces_the_output(self, tmp_path):

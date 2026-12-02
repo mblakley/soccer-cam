@@ -351,6 +351,12 @@ class TTTApiClient:
             return None
         return payload.get("sub")
 
+    def access_token_for_request(self) -> str | None:
+        """Get the current user JWT for another transport sharing this sign-in."""
+        if self.ensure_signed_in():
+            return self._access_token
+        return None
+
     def check_entitlement(self, entitlement_key: str) -> bool:
         """Return True if the current user holds the named entitlement.
 

@@ -517,14 +517,26 @@ class SoccerCamApp:
         self.clip_discovery_processor = None
         self._moment_api_client = None
 
-        if self.config.moment_tagging.enabled:
+        if self.config.ttt.enabled or self.config.moment_tagging.enabled:
             from video_grouper.api_integrations.moment_api_client import MomentApiClient
 
             logger.info("Moment tagging enabled -- initializing clip processors")
-            self._moment_api_client = MomentApiClient(
-                api_base_url=self.config.moment_tagging.api_base_url,
-                bearer_token=self.config.moment_tagging.service_role_key,
+            use_shared_session = self.config.ttt.enabled and not (
+                self.config.moment_tagging.enabled
+                and self.config.moment_tagging.service_role_key
             )
+            if use_shared_session:
+                moment_session = self.integrations.shared_ttt_client()
+                self._moment_api_client = MomentApiClient(
+                    api_base_url=moment_session.api_base_url,
+                    get_token=moment_session.access_token_for_request,
+                    allow_legacy_pending=False,
+                )
+            else:
+                self._moment_api_client = MomentApiClient(
+                    api_base_url=self.config.moment_tagging.api_base_url,
+                    bearer_token=self.config.moment_tagging.service_role_key,
+                )
 
             # Reuse existing YouTube uploader if available
             youtube_uploader = None
@@ -558,6 +570,7 @@ class SoccerCamApp:
                 api_client=self._moment_api_client,
                 clip_processor=self.clip_processor,
                 poll_interval=self.poll_interval,
+                discover_legacy_highlights=not use_shared_session,
             )
 
         # TTT job handler (optional) + single TTTPoller.

@@ -134,6 +134,34 @@ def shutdown_app(app):
 class TestSoccerCamAppRefactored:
     """Test the refactored SoccerCamApp."""
 
+    def test_ttt_setup_enables_moment_clips_with_the_shared_session(
+        self, mock_config, mock_camera
+    ):
+        mock_config.ttt.enabled = True
+        mock_config.ttt.api_base_url = "http://127.0.0.1:8080"
+        mock_config.youtube.enabled = False
+        assert not mock_config.moment_tagging.enabled
+        assert not mock_config.moment_tagging.service_role_key
+
+        from video_grouper.api_integrations.moment_api_client import MomentApiClient
+
+        with patch(
+            "video_grouper.api_integrations.moment_api_client.MomentApiClient",
+            autospec=MomentApiClient,
+        ) as moment_api:
+            app = SoccerCamApp(mock_config, camera=mock_camera)
+            try:
+                assert app.clip_processor is not None
+                assert app.clip_discovery_processor is not None
+                assert not app.clip_discovery_processor._discover_legacy_highlights
+                moment_api.assert_called_once_with(
+                    api_base_url="http://127.0.0.1:8080",
+                    get_token=app.integrations.shared_ttt_client().access_token_for_request,
+                    allow_legacy_pending=False,
+                )
+            finally:
+                shutdown_app(app)
+
     def test_initialization(self, mock_config, mock_camera):
         """Test SoccerCamApp initialization."""
         app = SoccerCamApp(mock_config, camera=mock_camera)

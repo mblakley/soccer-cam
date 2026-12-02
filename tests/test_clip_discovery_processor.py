@@ -12,7 +12,7 @@ import os
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import av
 import pytest
@@ -22,6 +22,8 @@ from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_discovery_processor import (
     ClipDiscoveryProcessor,
 )
+from video_grouper.task_processors.clip_processor import ClipProcessor
+from video_grouper.task_processors.register_tasks import register_service_tasks
 from video_grouper.utils.ffmpeg_utils import combine_videos, trim_video
 from video_grouper.utils.paths import get_trimmed_video_path
 from video_grouper.utils.recording_timeline import (
@@ -75,6 +77,8 @@ class FakeMomentApi:
         self.fail_offset_writes = 0  # this many update_tag_offset calls fail
         self.offset_writes_stick = True  # False: tags stay listed as pending
         self.fail_clip_creates = False
+        self.lose_create_response = False
+        self.retry_safe = False
 
     def add_tag(self, tag_id: str, tagged_at: str = TAG_AT_10_10) -> None:
         self.tags[tag_id] = {
@@ -91,10 +95,19 @@ class FakeMomentApi:
     async def get_pending_tags(self, game_session_id: str):
         self.calls.append(f"pending:{game_session_id}")
         return [
-            dict(t)
+            dict(t, retry_safe_clip=self.retry_safe)
             for t in self.tags.values()
             if t["game_session_id"] == game_session_id
-            and t["video_offset_seconds"] is None
+            and (
+                t["video_offset_seconds"] is None
+                or (
+                    self.retry_safe
+                    and not any(
+                        c["moment_tag_id"] == t["id"] and c["status"] != "pending"
+                        for c in self.clips
+                    )
+                )
+            )
         ]
 
     async def update_tag_offset(self, tag_id, video_offset, trimmed_offset=None):
@@ -111,8 +124,15 @@ class FakeMomentApi:
         self.calls.append(f"clip:{fields['moment_tag_id']}")
         if self.fail_clip_creates:
             return None
-        clip = {"id": f"clip-{len(self.clips) + 1}", **fields}
+        if self.retry_safe:
+            for clip in self.clips:
+                if clip["moment_tag_id"] == fields["moment_tag_id"]:
+                    return clip
+        clip = {"id": f"clip-{len(self.clips) + 1}", "status": "pending", **fields}
         self.clips.append(clip)
+        if self.lose_create_response:
+            self.lose_create_response = False
+            return None
         return clip
 
     async def get_pending_highlights(self):
@@ -123,8 +143,9 @@ class FakeClipProcessor:
     def __init__(self) -> None:
         self.tasks: list = []
 
-    async def add_work(self, task) -> None:
+    async def add_work(self, task, *, confirm_saved=False) -> bool:
         self.tasks.append(task)
+        return True
 
 
 class FakeClock:
@@ -711,7 +732,7 @@ async def test_no_clip_until_the_offset_is_saved_then_exactly_one(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_tag_whose_clip_record_fails_is_not_cut_or_repeated(tmp_path):
+async def test_legacy_server_keeps_the_offset_first_protocol(tmp_path):
     _stage_group(tmp_path, "complete")
     api = _api_with_tag()
     api.fail_clip_creates = True
@@ -723,6 +744,75 @@ async def test_a_tag_whose_clip_record_fails_is_not_cut_or_repeated(tmp_path):
 
     assert clips.tasks == []
     assert api.calls.count("clip:tag-00000001") == 1
+
+
+@pytest.mark.asyncio
+async def test_clip_handoff_retries_lost_response_and_disk_failure_across_restart(
+    tmp_path,
+):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.retry_safe = True
+    api.lose_create_response = True
+    processor, _, _ = _processor(tmp_path, api)
+    register_service_tasks()
+    queue = ClipProcessor(str(tmp_path), processor.config, api)
+    processor.clip_processor = queue
+    tag = api.tags["tag-00000001"]
+
+    # The server created the record, but the client did not receive it.
+    await processor.discover_work()
+    [clip] = api.clips
+    assert tag["video_offset_seconds"] is None
+
+    # The first queue write fails. A retry must re-save the same in-memory task.
+    queue_file = tmp_path / queue.get_state_file_name()
+    queue_file.mkdir()
+    await processor.discover_work()
+    assert tag["video_offset_seconds"] is None
+    queue_file.rmdir()
+    api.fail_offset_writes = 1
+    await processor.discover_work()
+    assert tag["video_offset_seconds"] is None
+    assert len(json.loads(queue_file.read_text(encoding="utf-8"))["queue"]) == 1
+    await queue.stop()
+
+    # The worker restarted before the acknowledgement. Restore the actual queue
+    # and prove discovery reuses the same record and local task.
+    restarted, _, _ = _processor(tmp_path, api)
+    restored_queue = ClipProcessor(str(tmp_path), restarted.config, api)
+    restarted.clip_processor = restored_queue
+    with patch.object(restored_queue, "_run", new_callable=AsyncMock):
+        await restored_queue.start()
+        await restarted.discover_work()
+        await restored_queue.stop()
+
+    assert api.clips == [clip]
+    assert tag["video_offset_seconds"] == 600.0
+    [persisted] = json.loads(queue_file.read_text(encoding="utf-8"))["queue"]
+    assert persisted["clip_id"] == clip["id"]
+
+
+@pytest.mark.asyncio
+async def test_recovered_clip_cannot_cut_a_stale_range_outside_the_tag(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.retry_safe = True
+    api.clips.append(
+        {
+            "id": "earlier-cut",
+            "moment_tag_id": "tag-00000001",
+            "status": "pending",
+            "clip_start_offset": 0.0,
+            "clip_end_offset": 30.0,
+        }
+    )
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert clips.tasks == []
+    assert api.tags["tag-00000001"]["video_offset_seconds"] is None
 
 
 @pytest.mark.asyncio

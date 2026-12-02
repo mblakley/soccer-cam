@@ -8,7 +8,9 @@ Worker PATCH lives under /api/internal/moment-tags/{id} (no feature-flag
 gate, per the api-namespaces convention in TTT).
 """
 
+import asyncio
 import logging
+from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 import httpx
@@ -19,10 +21,31 @@ logger = logging.getLogger(__name__)
 REQUEST_TIMEOUT = 30.0
 
 
+class _SessionAuth(httpx.Auth):
+    def __init__(self, get_token: Callable[[], str | None]) -> None:
+        self._get_token = get_token
+
+    async def async_auth_flow(
+        self, request: httpx.Request
+    ) -> AsyncGenerator[httpx.Request, httpx.Response]:
+        token = await asyncio.to_thread(self._get_token)
+        if not token:
+            raise httpx.RequestError("TTT sign-in is unavailable", request=request)
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+
 class MomentApiClient:
     """HTTP client for the team-tech-tools moment tagging API."""
 
-    def __init__(self, api_base_url: str, bearer_token: str):
+    def __init__(
+        self,
+        api_base_url: str,
+        bearer_token: str = "",
+        *,
+        get_token: Callable[[], str | None] | None = None,
+        allow_legacy_pending: bool = True,
+    ):
         """
         Args:
             api_base_url: TTT API root (e.g., https://app.example.com)
@@ -30,11 +53,17 @@ class MomentApiClient:
                 owns this soccer-cam install. The TTT route authorizes via
                 the camera_managers table (caller must be on the team that
                 owns each tag's game_session).
+            get_token: Token provider for the shared, refreshing device sign-in.
+            allow_legacy_pending: Opt into the old pending-offset protocol.
         """
         self._base_url = api_base_url.rstrip("/")
+        self._allow_legacy_pending = allow_legacy_pending
         self._client = httpx.AsyncClient(
             base_url=self._base_url,
-            headers={"Authorization": f"Bearer {bearer_token}"},
+            headers={"Authorization": f"Bearer {bearer_token}"}
+            if bearer_token
+            else None,
+            auth=_SessionAuth(get_token) if get_token else None,
             timeout=REQUEST_TIMEOUT,
         )
 
@@ -69,14 +98,30 @@ class MomentApiClient:
     # ------------------------------------------------------------------
 
     async def get_pending_tags(self, game_session_id: str) -> list[dict[str, Any]]:
-        """Get moment tags that don't have a video_offset_seconds yet."""
+        """List tags needing a clip handoff, with support for older TTT servers."""
         try:
             resp = await self._client.get(
-                "/api/moment-tags",
-                params={"game_session_id": game_session_id, "pending_offset": "true"},
+                "/api/internal/moment-tags/pending-clips",
+                params={"game_session_id": game_session_id},
             )
+            if resp.status_code in (404, 405):
+                if not self._allow_legacy_pending:
+                    return []
+                resp = await self._client.get(
+                    "/api/moment-tags",
+                    params={
+                        "game_session_id": game_session_id,
+                        "pending_offset": "true",
+                    },
+                )
+                resp.raise_for_status()
+                return [
+                    tag
+                    for tag in resp.json()
+                    if not (tag.get("goal_id") or tag.get("goal_sentiment"))
+                ]
             resp.raise_for_status()
-            return resp.json()
+            return [{**tag, "retry_safe_clip": True} for tag in resp.json()]
         except httpx.HTTPError as exc:
             logger.error(
                 "Failed to get pending tags for session %s: %s", game_session_id, exc
@@ -111,6 +156,14 @@ class MomentApiClient:
     # Moment clips
     # ------------------------------------------------------------------
 
+    async def get_clip(self, clip_id: str) -> dict[str, Any] | None:
+        """Check the current clip before resuming a persisted extraction task."""
+        resp = await self._client.get(f"/api/moment-clips/{clip_id}")
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
     async def create_clip(
         self,
         moment_tag_id: str,
@@ -144,6 +197,7 @@ class MomentApiClient:
         status: str | None = None,
         file_path: str | None = None,
         youtube_video_id: str | None = None,
+        strict: bool = False,
     ) -> dict[str, Any] | None:
         """Update a moment clip's status, file_path, or youtube_video_id."""
         payload: dict[str, Any] = {}
@@ -160,6 +214,11 @@ class MomentApiClient:
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
+            if strict and (
+                not isinstance(exc, httpx.HTTPStatusError)
+                or exc.response.status_code != 404
+            ):
+                raise
             logger.error("Failed to update clip %s: %s", clip_id, exc)
             return None
 

@@ -8,6 +8,10 @@ then uploads results to YouTube and updates the API.
 import asyncio
 import logging
 import os
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import httpx
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
 from video_grouper.utils.config import Config
@@ -24,6 +28,8 @@ logger = logging.getLogger(__name__)
 class ClipProcessor(QueueProcessor):
     """Processes clip extraction and highlight compilation tasks."""
 
+    ttt_retry_seconds = 15.0
+
     def __init__(
         self,
         storage_path: str,
@@ -39,6 +45,11 @@ class ClipProcessor(QueueProcessor):
     def queue_type(self) -> QueueType:
         return QueueType.CLIPS
 
+    def get_item_key(self, item: BaseTask) -> str:
+        if isinstance(item, ClipExtractionTask):
+            return item.clip_id
+        return super().get_item_key(item)
+
     async def process_item(self, item: BaseTask) -> None:
         """Route to the appropriate handler based on task type."""
         if isinstance(item, ClipExtractionTask):
@@ -49,31 +60,66 @@ class ClipProcessor(QueueProcessor):
             logger.warning("CLIP_PROC: Unknown task type: %s", type(item).__name__)
 
     async def _process_clip(self, task: ClipExtractionTask) -> None:
-        """Extract a clip, optionally upload to YouTube, and update the API."""
-        # Mark as generating
-        await self.api_client.update_clip(task.clip_id, status="generating")
-
-        success = await task.execute()
-
-        if not success:
-            await self.api_client.update_clip(task.clip_id, status="failed")
+        """Finish or resume a clip, keeping its result until TTT acknowledges it."""
+        clip = await self._retry_clip_api(
+            lambda: self.api_client.get_clip(task.clip_id)
+        )
+        if clip is None or clip["status"] in {"ready", "failed"}:
             return
 
-        # Upload to YouTube if configured
-        youtube_video_id = await self._upload_to_youtube(
-            task.clip_output_path,
-            title=f"Clip {task.tag_id[:8]}",
-            description=f"Moment clip from game session {task.game_session_id[:8]}",
-        )
+        if task.status_to_report is None:
+            generating = await self._retry_clip_api(
+                lambda: self.api_client.update_clip(
+                    task.clip_id, status="generating", strict=True
+                )
+            )
+            if generating is None:
+                return
 
-        # Update clip record
-        await self.api_client.update_clip(
-            task.clip_id,
-            status="ready",
-            file_path=task.clip_output_path,
-            youtube_video_id=youtube_video_id,
+            success = await task.execute()
+            if success:
+                task.youtube_video_id = await self._upload_to_youtube(
+                    task.clip_output_path,
+                    title=f"Clip {task.tag_id[:8]}",
+                    description=f"Moment clip from game session {task.game_session_id[:8]}",
+                )
+            task.status_to_report = "ready" if success else "failed"
+
+        # Checkpoint the result before calling TTT. A restart can resume the
+        # acknowledgement with the same YouTube ID.
+        while not await self.save_state():
+            await asyncio.sleep(self.ttt_retry_seconds)
+
+        updated = await self._retry_clip_api(
+            lambda: self.api_client.update_clip(
+                task.clip_id,
+                status=task.status_to_report,
+                file_path=task.clip_output_path
+                if task.status_to_report == "ready"
+                else None,
+                youtube_video_id=task.youtube_video_id,
+                strict=True,
+            )
         )
-        logger.info("CLIP_PROC: Clip %s ready", task.clip_id[:8])
+        if updated:
+            logger.info(
+                "CLIP_PROC: Clip %s %s", task.clip_id[:8], task.status_to_report
+            )
+
+    async def _retry_clip_api(
+        self, request: Callable[[], Awaitable[dict[str, Any] | None]]
+    ) -> dict[str, Any] | None:
+        """Wait through transient TTT outages while the task remains on disk."""
+        while True:
+            try:
+                return await request()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if status not in (408, 429) and status < 500:
+                    raise
+            except httpx.RequestError:
+                pass
+            await asyncio.sleep(self.ttt_retry_seconds)
 
     async def _process_highlight(self, task: HighlightCompilationTask) -> None:
         """Compile a highlight reel, upload to YouTube, and update the API."""
