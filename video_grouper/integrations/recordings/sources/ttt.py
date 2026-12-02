@@ -24,6 +24,10 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from video_grouper.api_integrations.ttt_api import (
+    managed_team_choices,
+    select_recording_team,
+)
 from video_grouper.integrations.registry import provides
 from video_grouper.integrations.ttt_recording_time import (
     playback_spans as camera_playback_spans,
@@ -104,6 +108,7 @@ class TTTRecordingSink(IRecordingSink):
         storage_path: str | None = None,
         machine_id: Any = _UNSET,
         timezone: str | None = None,
+        team_id: str = "",
     ):
         self._timezone = timezone
         self._client = client
@@ -123,7 +128,7 @@ class TTTRecordingSink(IRecordingSink):
             cameras = TTTCameraIds(None, camera_id)
         # camera name -> TTT camera id, filled by the TTT device link
         self._cameras = cameras
-        self._team_id: str | None = None
+        self._configured_team_id = team_id
         # cameras already logged as having no TTT id (logged once each)
         self._unreported_cameras: set[str] = set()
 
@@ -136,6 +141,7 @@ class TTTRecordingSink(IRecordingSink):
             cameras=context.ttt_cameras(),
             storage_path=context.storage_path,
             timezone=getattr(getattr(context.config, "app", None), "timezone", None),
+            team_id=getattr(context.config.ttt, "team_id", ""),
         )
 
     # -- helpers -------------------------------------------------------------
@@ -159,21 +165,29 @@ class TTTRecordingSink(IRecordingSink):
         url = getattr(self._client, "api_base_url", None)
         return url if isinstance(url, str) else None
 
-    def _team_id_sync(self) -> str | None:
-        if self._team_id:
-            return self._team_id
+    def _team_id_sync(self, preferred: str | None = None) -> str | None:
         try:
-            for assignment in self._client.get_team_assignments() or []:
-                if assignment.get("team_id"):
-                    self._team_id = assignment["team_id"]
-                    return self._team_id
+            choices = managed_team_choices(self._client.get_team_assignments())
+            return select_recording_team(
+                choices, self._configured_team_id if preferred is None else preferred
+            )
         except Exception as e:
             logger.warning("TTT: could not read team assignments: %s", e)
-        return None
+            return None
 
     def _session_id_sync(self, group_dir: str) -> str | None:
-        session = self._client.get_game_session_by_dir(_dir_name(group_dir))
-        return session.get("id") if session else None
+        from video_grouper.models import DirectoryState
+
+        scope = DirectoryState(group_dir, strict=True).ttt_recording_scope
+        if scope and scope.get("endpoint") != self._endpoint():
+            return None
+        team_id = self._team_id_sync(scope.get("team_id") if scope else None)
+        if not team_id:
+            return None
+        sessions = self._client.get_game_sessions(
+            team_id=team_id, recording_group_dir=_dir_name(group_dir)
+        )
+        return sessions[0].get("id") if sessions else None
 
     # -- port ----------------------------------------------------------------
 
@@ -196,6 +210,28 @@ class TTTRecordingSink(IRecordingSink):
         if not files or not await self._signed_in():
             return
         try:
+            from video_grouper.models import DirectoryState
+
+            state = DirectoryState(group_dir, strict=True)
+            scope = state.ttt_recording_scope
+            endpoint = self._endpoint()
+            if (
+                scope
+                and scope.get("endpoint") == endpoint
+                and scope.get("camera_id") != camera_id
+            ):
+                logger.warning("TTT: camera changed for registered group %s", group_dir)
+                return
+            # A late file from an already registered group belongs with its
+            # original recording even if the install now uses another team.
+            previous_team = (
+                scope.get("team_id")
+                if scope and scope.get("endpoint") == endpoint
+                else None
+            )
+            team_id = await asyncio.to_thread(self._team_id_sync, previous_team)
+            if not team_id:
+                return
             file_group = _dir_name(group_dir)
             rows = [
                 {
@@ -208,9 +244,6 @@ class TTTRecordingSink(IRecordingSink):
                 }
                 for f in files
             ]
-            team_id = await asyncio.to_thread(self._team_id_sync)
-            if not team_id:
-                return
             registered = await asyncio.to_thread(
                 self._client.register_recordings,
                 camera_id,
@@ -220,17 +253,12 @@ class TTTRecordingSink(IRecordingSink):
             )
             ttt_id = registered[0].get("id") if registered else None
             if ttt_id:
-                from video_grouper.models import DirectoryState
-
-                endpoint = self._endpoint()
                 scope = (
                     {"endpoint": endpoint, "team_id": team_id, "camera_id": camera_id}
                     if endpoint
                     else None
                 )
-                await DirectoryState(group_dir).set_ttt_recording_id(
-                    ttt_id, scope=scope
-                )
+                await state.set_ttt_recording_id(ttt_id, scope=scope)
                 logger.info("TTT: registered %d file(s) for %s", len(rows), file_group)
         except Exception as e:
             logger.warning("TTT: registering %s failed: %s", group_dir, e)
@@ -333,11 +361,8 @@ class TTTRecordingSink(IRecordingSink):
             request = entry["request"]
             if not await self._signed_in():
                 return
-            assignments = await asyncio.to_thread(self._client.get_team_assignments)
-            if not any(
-                assignment.get("team_id") == request["team_id"]
-                for assignment in assignments or []
-            ):
+            team_id = await asyncio.to_thread(self._team_id_sync, request["team_id"])
+            if not team_id:
                 return
             result = await self._send_publication(request)
             # The API stores a registered recording's videos even when it
@@ -412,9 +437,9 @@ class TTTRecordingSink(IRecordingSink):
                     return
                 if not await self._signed_in():
                     return
-                team_id = await asyncio.to_thread(self._team_id_sync)
-                if scope and team_id != scope.get("team_id"):
-                    return
+                team_id = await asyncio.to_thread(
+                    self._team_id_sync, scope.get("team_id") if scope else None
+                )
             if not team_id:
                 return
 

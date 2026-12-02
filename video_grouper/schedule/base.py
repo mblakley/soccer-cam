@@ -96,6 +96,12 @@ class IScheduleSource(ABC):
     ) -> ScheduledGame | None:
         """The scheduled game overlapping the recording, or None."""
 
+    def find_game_for_group(
+        self, recording_start: datetime, recording_end: datetime, group_dir: str
+    ) -> ScheduledGame | None:
+        """Search for a recording, with its local group when the source needs it."""
+        return self.find_game(recording_start, recording_end)
+
     def close(self) -> None:  # noqa: B027 - optional hook, most sources hold nothing
         """Release anything the source holds."""
 

@@ -3190,3 +3190,12 @@ in the report, including when YouTube uploading is later turned off.
 Team Tech Tools stores both views for a registered recording even when it
 cannot choose a game. A valid response with either match outcome settles the
 retry. Camera managers can choose the game in Team Tech Tools.
+
+## Decision: select a managed recording team in setup (2026-12-02)
+
+For a Soccer Cam installation, use the chosen recording team for both schedule
+lookup and new recordings. A signed-in camera manager with one team can use
+that team automatically. When more than one team is available, ask the operator
+to choose. If access to the saved team is removed, the operator can change it
+in Settings. Late files and reports keep the recorded destination of their
+group.

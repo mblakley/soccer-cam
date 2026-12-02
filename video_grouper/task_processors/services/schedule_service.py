@@ -7,9 +7,17 @@ import logging
 import os
 import tempfile
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
+
+from video_grouper.api_integrations.ttt_api import (
+    TTTApiError,
+    managed_team_choices,
+    select_recording_team,
+)
+from video_grouper.models import DirectoryState
 
 if TYPE_CHECKING:
     from video_grouper.api_integrations.ttt_api import TTTApiClient
@@ -41,35 +49,43 @@ class ScheduleService:
         self._ttt_client = ttt_client
         self._team_id: str | None = None
         self._team_name: str | None = None
+        self._user_id: str | None = None
         self._last_refresh_at: datetime | None = None
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _resolve_team_id(self) -> str | None:
-        """Resolve team_id from TTT assignments; cached after first call."""
-        if self._team_id:
+    def _sync_user(self) -> None:
+        current_user = getattr(self._ttt_client, "current_user_id", None)
+        user_id = current_user() if callable(current_user) else None
+        if self._user_id != user_id:
+            self._user_id = user_id
+            self._team_id = self._team_name = None
+            self._last_refresh_at = None
+
+    def _resolve_team_id(
+        self, *, refresh: bool = False, allow_offline: bool = False
+    ) -> str | None:
+        """Resolve the recording team, retaining the last known choice offline."""
+        self._sync_user()
+        if self._team_id and not refresh:
             return self._team_id
         try:
-            assignments = self._ttt_client.get_team_assignments()
-            if not assignments:
-                return None
-            if len(assignments) > 1:
-                logger.debug(
-                    "ScheduleService: %d team assignments; using first (team_id=%s)",
-                    len(assignments),
-                    assignments[0].get("team_id"),
-                )
-            team_id = assignments[0].get("team_id")
-            if team_id:
-                self._team_id = team_id
-                # /device-link/me carries the TTT team_name — use it for the
-                # {team}__... naming convention (config has no TTT team name).
-                self._team_name = assignments[0].get("team_name") or None
-            return team_id
+            choices = managed_team_choices(self._ttt_client.get_team_assignments())
+            team_id = select_recording_team(choices, self._config.ttt.team_id)
+            if team_id != self._team_id:
+                self._last_refresh_at = None
+            self._team_id = team_id
+            self._team_name = choices.get(self._team_id) if self._team_id else None
+            return self._team_id
         except Exception as exc:
             logger.error("ScheduleService: failed to resolve team_id: %s", exc)
+            if isinstance(exc, TTTApiError) and exc.status_code in (401, 403):
+                self._team_id = self._team_name = None
+                self._last_refresh_at = None
+            if allow_offline:
+                return self._team_id
             return None
 
     def _get_team_name(self) -> str:
@@ -89,7 +105,13 @@ class ScheduleService:
         return ""
 
     def _cache_path(self, team_id: str) -> Path:
-        return self._storage_path / "ttt" / f"schedule_{team_id}.json"
+        endpoint = getattr(self._ttt_client, "api_base_url", None)
+        prefix = (
+            f"{sha256(endpoint.encode()).hexdigest()[:12]}_"
+            if isinstance(endpoint, str)
+            else ""
+        )
+        return self._storage_path / "ttt" / f"schedule_{prefix}{team_id}.json"
 
     def _camera_tz(self) -> ZoneInfo:
         """The camera's local timezone (config.app.timezone), used to convert
@@ -116,9 +138,7 @@ class ScheduleService:
         Returns True on success, False on any error (never raises).
         Window: −30 days to +180 days from today.
         """
-        team_id = self._resolve_team_id()
-        if not team_id:
-            return False
+        self._sync_user()
         now = datetime.now()
         if (
             self._last_refresh_at is not None
@@ -127,6 +147,9 @@ class ScheduleService:
             # Cache is still fresh — the poller calls this every cycle; don't
             # hit the API more than once per _REFRESH_MIN_INTERVAL.
             return True
+        team_id = self._resolve_team_id(refresh=True)
+        if not team_id:
+            return False
         try:
             start_date = (now - timedelta(days=30)).strftime("%Y-%m-%d")
             end_date = (now + timedelta(days=180)).strftime("%Y-%m-%d")
@@ -165,6 +188,8 @@ class ScheduleService:
         self,
         start: datetime,
         end: datetime,
+        *,
+        group_dir: str | None = None,
     ) -> dict[str, Any] | None:
         """Find the best TTT game that overlaps the recording window.
 
@@ -176,9 +201,23 @@ class ScheduleService:
         Tags the returned dict with ``source="TTT"`` and ``team_name``.
         Never raises.
         """
-        team_id = self._resolve_team_id()
+        team_id = self._resolve_team_id(refresh=bool(group_dir), allow_offline=True)
         if not team_id:
             return None
+        if group_dir:
+            try:
+                state = DirectoryState(group_dir, str(self._storage_path), strict=True)
+            except Exception as exc:
+                logger.warning(
+                    "ScheduleService: could not read recording scope: %s", exc
+                )
+                return None
+            scope = state.ttt_recording_scope
+            if scope and (
+                scope.get("endpoint") != self._ttt_client.api_base_url
+                or scope.get("team_id") != team_id
+            ):
+                return None
         cache = self._cache_path(team_id)
         if not cache.exists():
             return None

@@ -827,13 +827,21 @@ def _render_byo_youtube_section(storage: Path, config_path: Path | None = None) 
     )
 
 
-def _render_auth_section(token_file: Path, api_base_url: str) -> str:
+def _render_auth_section(
+    token_file: Path, api_base_url: str, *, show_team_settings: bool = False
+) -> str:
     s = _read_status(token_file, api_base_url)
     if s["authenticated"]:
         ident = html.escape(s["identity"] or "?")
+        team = (
+            '<a class="btn btn-ghost" href="/setup/ttt/team">Recording team</a>'
+            if show_team_settings
+            else ""
+        )
         return (
             f'<p><span class="status-dot on"></span>Signed in as <code>{ident}</code> '
             f"&mdash; expires {_fmt_ts(s['expires_at'])}.</p>"
+            f"{team}"
             '<form method="post" action="/logout" class="inline">'
             '<button type="submit" class="btn btn-ghost">Sign out</button></form>'
         )
@@ -1312,7 +1320,11 @@ def create_app(
         # editor — both need a writable config path.
         from video_grouper.web.setup.router import build_router as _build_setup
 
-        app.include_router(_build_setup(config_path, storage_path, client.api_base_url))
+        app.include_router(
+            _build_setup(
+                config_path, storage_path, client.api_base_url, ttt_client=client
+            )
+        )
 
         # And the stitch-seam calibration tool at /stitch/*. Same trigger
         # again -- it reads the camera credentials out of config.ini and
@@ -1457,7 +1469,12 @@ def create_app(
                 _render_stuck_downloads_section(list_stuck_downloads(storage_path)),
             )
             .replace(
-                "__AUTH_BLOCK__", _render_auth_section(token_file, client.api_base_url)
+                "__AUTH_BLOCK__",
+                _render_auth_section(
+                    token_file,
+                    client.api_base_url,
+                    show_team_settings=config_path is not None,
+                ),
             )
             .replace(
                 "__YOUTUBE_BLOCK__",
@@ -1510,11 +1527,20 @@ def create_app(
             )
         redirect_uri = f"{proto}://{host}/ttt/callback"
         url, state, verifier = client.begin_sign_in(redirect_uri)
+        destination = _safe_return(return_to) if return_to else None
+        wizard_storage = ""
+        if destination == "/setup/ttt" and config_path is not None:
+            from video_grouper.web.setup.state import cookie_name, get
+
+            wizard = get(request.cookies.get(cookie_name()))
+            if wizard:
+                wizard_storage = wizard.storage_path
         _ttt_states_gc()
         _ttt_sign_in_states[state] = {
             "verifier": verifier,
             "redirect_uri": redirect_uri,
-            "return_to": _safe_return(return_to) if return_to else None,
+            "return_to": destination,
+            "wizard_storage": wizard_storage,
             "created_at": time.time(),
         }
         logger.info("Starting TTT sign-in")
@@ -1542,16 +1568,25 @@ def create_app(
                 ),
                 status_code=400,
             )
+        sign_in_storage = Path(entry.get("wizard_storage") or storage)
+        sign_in_client = client
+        if sign_in_storage.resolve() != storage.resolve():
+            sign_in_client = TTTApiClient(client.api_base_url, str(sign_in_storage))
         try:
-            client.complete_sign_in(code, entry["verifier"], entry["redirect_uri"])
-        except TTTApiError as exc:
+            sign_in_client.complete_sign_in(
+                code, entry["verifier"], entry["redirect_uri"]
+            )
+            auto_claim_camera_manager(sign_in_client)
+        except (OSError, TTTApiError) as exc:
             logger.error("TTT sign-in failed: %s", exc)
             return HTMLResponse(
                 _error_page(message="Team Tech Tools didn't accept the sign-in."),
                 status_code=400,
             )
-        auto_claim_camera_manager(client)
-        return HTMLResponse(_success_page(storage, entry["return_to"]))
+        finally:
+            if sign_in_client is not client:
+                sign_in_client.close()
+        return HTMLResponse(_success_page(sign_in_storage, entry["return_to"]))
 
     @app.post("/auth/youtube/upload-credentials", response_class=HTMLResponse)
     async def youtube_upload_credentials(

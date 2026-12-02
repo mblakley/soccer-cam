@@ -33,7 +33,7 @@ def _client(signed_in=True):
     c.ensure_signed_in.return_value = signed_in
     c.get_team_assignments.return_value = [{"team_id": "team-1"}]
     c.register_recordings.return_value = [{"id": "rec-1"}]
-    c.get_game_session_by_dir.return_value = {"id": "sess-1"}
+    c.get_game_sessions.return_value = [{"id": "sess-1"}]
     c.auto_match_video.return_value = {"matched": True, "message": "ok"}
     return c
 
@@ -162,12 +162,57 @@ async def test_registration_errors_are_swallowed(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_team_id_is_looked_up_once(tmp_path):
+async def test_publication_rechecks_team_access(tmp_path):
     client = _client()
     sink = TTTRecordingSink(client, "cam")
-    await sink.recording_found(str(_group(tmp_path)), [_file()])
-    await sink.published(str(tmp_path), "https://youtu.be/v", datetime(2026, 6, 1))
-    assert client.get_team_assignments.call_count == 1
+    group = str(_group(tmp_path))
+    await sink.recording_found(group, [_file()])
+    client.get_team_assignments.return_value = [{"team_id": "team-2"}]
+    await sink.published(group, "https://youtu.be/v", datetime(2026, 6, 1))
+    client.auto_match_video.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_multiple_teams_require_a_choice_and_late_files_keep_their_team(tmp_path):
+    group = _group(tmp_path)
+    client = _client()
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-1"},
+        {"team_id": "team-2"},
+    ]
+    await TTTRecordingSink(client, "cam").recording_found(str(group), [_file()])
+    client.register_recordings.assert_not_called()
+
+    primary = TTTRecordingSink(client, "cam", team_id="team-2")
+    await primary.recording_found(str(group), [_file()])
+    assert client.register_recordings.call_args.args[1] == "team-2"
+
+    after_switch = TTTRecordingSink(client, "cam", team_id="team-1")
+    await after_switch.recording_found(str(group), [_file("late.mp4")])
+    assert client.register_recordings.call_args.args[1] == "team-2"
+    registration_count = client.register_recordings.call_count
+    await TTTRecordingSink(client, "changed-camera", team_id="team-1").recording_found(
+        str(group), [_file("different-camera.mp4")]
+    )
+    assert client.register_recordings.call_count == registration_count
+    await after_switch.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1))
+    assert client.auto_match_video.call_args.args[0] == "team-2"
+
+    new_folder = tmp_path / "2026.06.01-12.00.00"
+    new_folder.mkdir()
+    await after_switch.recording_found(str(new_folder), [_file("next.mp4")])
+    assert client.register_recordings.call_args.args[1] == "team-1"
+
+
+@pytest.mark.asyncio
+async def test_a_removed_selected_team_does_not_fall_back_to_another(tmp_path):
+    client = _client()
+    group = _group(tmp_path)
+    sink = TTTRecordingSink(client, "cam", team_id="team-removed")
+    await sink.recording_found(str(group), [_file()])
+    await sink.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1))
+    client.register_recordings.assert_not_called()
+    client.auto_match_video.assert_not_called()
 
 
 # -- progress -----------------------------------------------------------------
@@ -558,13 +603,21 @@ def test_phase_fields_mapping():
 
 
 @pytest.mark.asyncio
-async def test_phases_write_the_session_found_by_dir_name(tmp_path):
+async def test_phases_write_the_session_in_the_original_team(tmp_path):
     client = _client()
-    ok = await TTTRecordingSink(client, "cam").phases(
-        str(tmp_path / "grp-1"), {"times": {"kickoff": 45.0}, "source": "human"}
+    group = _group(tmp_path)
+    await TTTRecordingSink(client, "cam").recording_found(str(group), [_file()])
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-2"},
+        {"team_id": "team-1"},
+    ]
+    ok = await TTTRecordingSink(client, "cam", team_id="team-2").phases(
+        str(group), {"times": {"kickoff": 45.0}, "source": "human"}
     )
     assert ok is True
-    client.get_game_session_by_dir.assert_called_once_with("grp-1")
+    client.get_game_sessions.assert_called_once_with(
+        team_id="team-1", recording_group_dir=group.name
+    )
     args, kwargs = client.update_game_session_phases.call_args
     assert args == ("sess-1",)
     assert kwargs["phase_kickoff_offset"] == 45.0
@@ -575,7 +628,7 @@ async def test_phases_without_a_session_or_times_write_nothing(tmp_path):
     client = _client()
     sink = TTTRecordingSink(client, "cam")
     assert await sink.phases("grp", {"times": {}}) is False
-    client.get_game_session_by_dir.return_value = None
+    client.get_game_sessions.return_value = []
     assert await sink.phases("grp", {"times": {"end": 5.0}}) is False
     client.update_game_session_phases.assert_not_called()
 
@@ -637,6 +690,7 @@ async def test_a_camera_ttt_refused_is_not_reported_under_another_id(tmp_path, c
 
 @pytest.mark.asyncio
 async def test_an_expired_token_is_refreshed_and_phases_are_written(expired_ttt):
+    expired_ttt.routes[("GET", "/api/device-link/me")] = [{"team_id": "team-1"}]
     expired_ttt.routes[("GET", "/api/game-sessions")] = [{"id": "sess-1"}]
     expired_ttt.routes[("PATCH", "/api/internal/game-sessions/sess-1/phases")] = {}
     sink = TTTRecordingSink(expired_ttt.client, camera_id="cam-1")

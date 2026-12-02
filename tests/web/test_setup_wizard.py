@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
 
 from video_grouper.api_integrations.ttt_api import (
+    TTTApiClient,
     resolve_api_base_url,
     saved_session_path,
 )
-from video_grouper.utils.config import TTTConfig, load_config
+from video_grouper.utils.config import TTTConfig, load_config, save_config
 from video_grouper.web.auth_server import create_app
 
 # Same-origin Origin header so auth_server's middleware accepts the
@@ -49,6 +51,96 @@ def _write_test_sign_in(storage, *, refresh=True, endpoint=""):
         ),
         encoding="utf-8",
     )
+
+
+def test_setup_and_settings_save_only_a_managed_recording_team(
+    client, config_path, tmp_path, monkeypatch
+):
+    _write_test_sign_in(tmp_path)
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_team_assignments",
+        lambda _: [
+            {"team_id": "team-1", "team_name": "First Team"},
+            {"team_id": "team-2", "team_name": "Selected & Team"},
+        ],
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    client.post("/setup/camera/skip")
+    page = client.get("/setup/ttt")
+    assert 'value="team-1" selected' not in page.text
+    assert 'value="team-2">Selected &amp; Team' in page.text
+    blocked = client.post("/setup/ttt", data={"team_id": "different-team"})
+    assert blocked.status_code == 422
+    response = client.post(
+        "/setup/ttt", data={"team_id": "team-2"}, follow_redirects=False
+    )
+    assert response.headers["location"] == "/setup/youtube"
+    assert "Selected &amp; Team" in client.get("/setup/summary").text
+    assert client.post("/setup/finish", follow_redirects=False).status_code == 303
+    assert load_config(config_path).ttt.team_id == "team-2"
+
+    settings = client.get("/config")
+    assert 'href="/setup/ttt/team">Recording team' in settings.text
+    assert 'name="TTT.team_id"' not in settings.text
+    assert 'value="team-2" selected' in client.get("/setup/ttt/team").text
+    rejected = client.post("/setup/ttt/team", data={"team_id": "different-team"})
+    assert rejected.status_code == 422
+    assert load_config(config_path).ttt.team_id == "team-2"
+    response = client.post(
+        "/setup/ttt/team", data={"team_id": "team-1"}, follow_redirects=False
+    )
+    assert response.headers["location"] == "/config?saved=1"
+    assert load_config(config_path).ttt.team_id == "team-1"
+
+    config = load_config(config_path)
+    config.ttt.api_base_url = "https://other-team-tech-tools.example.invalid"
+    save_config(config, config_path)
+    during_reload = client.post("/setup/ttt/team", data={"team_id": "team-2"})
+    assert during_reload.status_code == 409
+    assert load_config(config_path).ttt.team_id == "team-1"
+
+
+def test_wizard_sign_in_replaces_expired_session_in_the_chosen_storage(
+    client, tmp_path, monkeypatch
+):
+    service_area = tmp_path
+    chosen_area = tmp_path / "chosen"
+    _write_test_sign_in(chosen_area, refresh=False)
+    api_url = resolve_api_base_url("")
+    service_session = saved_session_path(service_area, api_url)
+    chosen_session = saved_session_path(chosen_area, api_url)
+    requests = []
+
+    def complete_sign_in(api, code, verifier, redirect_uri):
+        requests.append(code)
+        # The endpoint-bound token file written by the client being tested.
+        api._store_auth_response(
+            {
+                "access_token": "test.e30.test",
+                "refresh_token": "new-refresh",
+                "expires_in": 3600,
+            }
+        )
+
+    monkeypatch.setattr(TTTApiClient, "complete_sign_in", complete_sign_in)
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_team_assignments",
+        lambda _: [{"team_id": "team-1", "team_name": "Authorized Team"}],
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(chosen_area)})
+    client.post("/setup/camera/skip")
+    auth = client.get("/login?return_to=/setup/ttt", follow_redirects=False)
+    state = parse_qs(urlparse(auth.headers["location"]).query)["state"][0]
+    callback = client.get("/ttt/callback", params={"state": state, "code": "test-code"})
+    assert callback.status_code == 200
+    assert requests == ["test-code"]
+    assert json.loads(chosen_session.read_text())["refresh_token"] == "new-refresh"
+    assert not service_session.is_file()
+    assert "Authorized Team" in client.get("/setup/ttt").text
 
 
 @pytest.mark.parametrize(
