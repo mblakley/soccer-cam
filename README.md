@@ -182,6 +182,13 @@ uv run ruff format          # Format
 
 Creates `SoccerCamService.exe`, `SoccerCamTray.exe`, and `SoccerCamSetup.exe`.
 
+Set `SOCCER_CAM_TTT_API_BASE_URL` before building to bundle the URL of a
+separate Team Tech Tools environment. With the variable unset, the build uses
+the default host. Use HTTPS for remote hosts and a base URL without credentials,
+query, or fragment. An explicit `api_base_url` in the install's configuration
+takes precedence over the build setting. Changing endpoints requires a fresh
+sign-in. Existing saved sessions without an endpoint also require a fresh sign-in.
+
 ## Project Structure
 
 ```

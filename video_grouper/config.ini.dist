@@ -228,9 +228,8 @@ privacy_status = unlisted
 # Headless auth web server: lets a Docker / Linux user sign in to TTT via a
 # browser instead of putting their password in this file. When enabled, the
 # pipeline starts an HTTP server on auth_server_bind:auth_server_port; open
-# it in a browser, submit your TTT credentials, and tokens are written to
-# shared_data/ttt/tokens.json. Restart the pipeline (or wait one tick) for
-# the rest of the app to pick the tokens up.
+# it in a browser and sign in to Team Tech Tools. The session is saved under
+# shared_data/ttt/ for the selected TTT endpoint and picked up by the service.
 auth_server_enabled = false
 # Default to localhost. Anyone reachable on this address+port becomes the
 # signed-in TTT user, so only switch to 0.0.0.0 on a trusted network.

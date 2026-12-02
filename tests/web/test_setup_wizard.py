@@ -7,6 +7,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from video_grouper.api_integrations.ttt_api import (
+    resolve_api_base_url,
+    saved_session_path,
+)
 from video_grouper.utils.config import TTTConfig, load_config
 from video_grouper.web.auth_server import create_app
 
@@ -30,12 +34,14 @@ def client(tmp_path, config_path):
         yield c
 
 
-def _write_test_sign_in(storage, *, refresh=True):
-    token = storage / "ttt" / "tokens.json"
+def _write_test_sign_in(storage, *, refresh=True, endpoint=""):
+    api_base_url = resolve_api_base_url(endpoint)
+    token = saved_session_path(storage, api_base_url)
     token.parent.mkdir(parents=True)
     token.write_text(
         json.dumps(
             {
+                "api_base_url": api_base_url,
                 "access_token": "test.e30.test",
                 "expires_at": 1,
                 "refresh_token": "test-refresh" if refresh else "",
@@ -103,7 +109,7 @@ def test_finish_preserves_existing_choices_but_enables_ttt_for_initial_tracking(
     existing.setup.onboarding_completed = onboarding_completed
     existing.ttt.api_base_url = "https://ttt.example.invalid"
     save_config(existing, config_path)
-    _write_test_sign_in(tmp_path)
+    _write_test_sign_in(tmp_path, endpoint=existing.ttt.api_base_url)
 
     app = create_app(existing.ttt, str(tmp_path), config_path=config_path)
     with TestClient(
