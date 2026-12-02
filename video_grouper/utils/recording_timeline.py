@@ -2,9 +2,10 @@
 
 import json
 import logging
+from datetime import datetime
 from math import isfinite
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from video_grouper.models import RecordingFile
@@ -20,6 +21,7 @@ class MediaSpan(TypedDict):
 
 
 class CameraSpan(TypedDict):
+    file_name: NotRequired[str]
     file_start: str
     source_offset: float
     video_start: float
@@ -124,6 +126,7 @@ def camera_spans(video_path: str, files: list["RecordingFile"]) -> list[CameraSp
             return []
         result.append(
             CameraSpan(
+                file_name=span["file_name"],
                 file_start=file.start_time.isoformat(),
                 source_offset=offset,
                 video_start=position,
@@ -131,3 +134,15 @@ def camera_spans(video_path: str, files: list["RecordingFile"]) -> list[CameraSp
             )
         )
     return result
+
+
+def match_playback_span(
+    tagged_at: datetime, spans: list[PlaybackSpan]
+) -> tuple[int, float] | None:
+    """Resolve a tag only when it falls in exactly one camera span."""
+    offsets = []
+    for index, span in enumerate(spans):
+        delta = (tagged_at - datetime.fromisoformat(span["wall_start"])).total_seconds()
+        if 0 <= delta < span["duration"]:
+            offsets.append((index, span["video_start"] + delta))
+    return offsets[0] if len(offsets) == 1 else None
