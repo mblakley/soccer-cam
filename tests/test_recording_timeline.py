@@ -1,7 +1,12 @@
 import pytest
 
+from video_grouper.pipeline.base import StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps.render import RenderStep, RenderStepConfig
+from video_grouper.pipeline.steps.stitch_correct import (
+    StitchCorrectStep,
+    StitchCorrectStepConfig,
+)
 from video_grouper.utils.ffmpeg_utils import combine_videos, trim_video
 from video_grouper.utils.recording_timeline import read_media_spans
 
@@ -61,8 +66,21 @@ async def test_trim_reports_the_muxed_keyframe_and_keeps_separate_source_spans(
     camera_path.write_text('{"frames": [[32, 32, 60]]}', encoding="utf-8")
     manifest = PipelineManifest.load_or_init(tmp_path, trimmed, tracked)
     manifest.put("camera_path_path", str(camera_path))
+    profile = tmp_path / "stitch_profile.json"
+    profile.write_text(
+        '{"source_width": 64, "source_height": 64, "seam_x": 32, "dx_anchors": [[0, 1], [63, 2]]}',
+        encoding="utf-8",
+    )
+    context = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    stitch = StitchCorrectStep(
+        StitchCorrectStepConfig(stitch_profile_path=str(profile))
+    )
+    assert await stitch.run(manifest, context)
+    stitched = manifest.get("stitched_path")
+    assert stitched
+    assert read_media_spans(stitched) == [first, second]
     step = RenderStep(RenderStepConfig(render_output_width=64, render_output_height=64))
-    assert await step.run(manifest, None)
+    assert await step.run(manifest, context)
     assert read_media_spans(tracked) == [first, second]
     with av.open(tracked) as clip:
         tracked_positions = [float(f.pts * f.time_base) for f in clip.decode(video=0)]
