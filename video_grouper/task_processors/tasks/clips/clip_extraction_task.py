@@ -28,6 +28,8 @@ class ClipExtractionTask(BaseTask):
     clip_start: float
     clip_end: float
     clip_output_path: str
+    status_to_report: str | None = None
+    youtube_video_id: str | None = None
 
     @classmethod
     def queue_type(cls) -> QueueType:
@@ -78,6 +80,8 @@ class ClipExtractionTask(BaseTask):
             "clip_start": self.clip_start,
             "clip_end": self.clip_end,
             "clip_output_path": self.clip_output_path,
+            "status_to_report": self.status_to_report,
+            "youtube_video_id": self.youtube_video_id,
         }
 
     @classmethod
@@ -91,6 +95,8 @@ class ClipExtractionTask(BaseTask):
             clip_start=float(data["clip_start"]),
             clip_end=float(data["clip_end"]),
             clip_output_path=data["clip_output_path"],
+            status_to_report=data.get("status_to_report"),
+            youtube_video_id=data.get("youtube_video_id"),
         )
 
     def __str__(self) -> str:

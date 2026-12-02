@@ -4,9 +4,8 @@ computes video offsets, creates clip records, and queues extraction tasks.
 
 Which recordings have their tags cut, and from which file, is decided by the
 group's status (``_AWAITING_RENDER_STATUSES`` / ``_SETTLED_STATUSES`` below).
-A tag is turned into a clip exactly once: it is "pending" until its video
-offset has been written back, and the clip is created only after that write
-succeeded.
+The retry-safe API registers one clip per tag. Discovery acknowledges the
+offset after the clip is durably queued, or after it has already finished.
 """
 
 import logging
@@ -145,19 +144,20 @@ class ClipDiscoveryProcessor(PollingProcessor):
         api_client: MomentApiClient,
         clip_processor,  # forward ref to ClipProcessor
         poll_interval: int = 60,
+        *,
+        discover_legacy_highlights: bool = True,
     ):
         super().__init__(storage_path, config, poll_interval)
         self.api_client = api_client
         self.clip_processor = clip_processor
+        self._discover_legacy_highlights = discover_legacy_highlights
         # In-memory set of tag ids currently being processed. Discovery polls
         # can overlap (cycle 2 starts before cycle 1 finishes PATCHing all
         # offsets), so without this guard the same tag is processed twice and
         # we get duplicate moment_clips rows. Same pattern as
         # ClipRequestProcessor._processing.
         self._processing: set[str] = set()
-        # Tags whose offset this process has written. The offset write is what
-        # takes a tag off the pending list; should the list hand one back
-        # anyway, it is not cut a second time.
+        # Acknowledged tags can still appear until their clip starts.
         self._placed: set[str] = set()
         # Tags that cannot be placed on the trimmed video (outside the
         # recording, or before the trim start), with the state.json mtime they
@@ -173,7 +173,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
     async def discover_work(self) -> None:
         """Scan local group dirs for trimmed videos and discover pending tags."""
         await self._discover_pending_tags()
-        await self._discover_pending_highlights()
+        if self._discover_legacy_highlights:
+            await self._discover_pending_highlights()
 
     async def _discover_pending_tags(self) -> None:
         """Queue clips for the pending tags of every recording that is ready."""
@@ -319,9 +320,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 trimmed_path,
                 state_mtime,
             )
-        # A tag left for a retry (its offset could not be saved) is retried on
-        # the next poll; otherwise the group is not asked about again until it
-        # changes or the recheck interval passes.
+        # Retry an unfinished handoff on the next poll. Otherwise wait for
+        # the recording to change or the recheck interval to pass.
         if all_settled:
             self._checked[group_dir] = (state_mtime, self._clock())
         else:
@@ -471,26 +471,20 @@ class ClipDiscoveryProcessor(PollingProcessor):
 
         combined_offset, trimmed_offset, center = offsets
 
-        # Update tag with computed offsets. This write is what takes the tag
-        # off the pending list, so without it no clip is created: the tag
-        # would come back on the next poll and be cut a second time.
-        updated = await self.api_client.update_tag_offset(
-            tag_id, combined_offset, trimmed_offset
-        )
-        if updated is None:
-            logger.warning(
-                "CLIP_DISCOVERY: Could not save the offset for tag %s; no clip "
-                "created, it will be retried on the next poll",
-                tag_id,
+        retry_safe = tag.get("retry_safe_clip", False)
+        if not retry_safe:
+            # Older servers may create a fresh clip every time they get a POST.
+            updated = await self.api_client.update_tag_offset(
+                tag_id, combined_offset, trimmed_offset
             )
-            return False
-        self._placed.add(tag_id)
+            if updated is None:
+                return False
+            self._placed.add(tag_id)
 
         clip_start, clip_end = compute_clip_boundaries(
             center, buffer_seconds=15.0, video_duration=timeline.video_duration
         )
 
-        # Create clip record via API
         clip = await self.api_client.create_clip(
             moment_tag_id=tag_id,
             game_session_id=gs_id,
@@ -499,37 +493,57 @@ class ClipDiscoveryProcessor(PollingProcessor):
             clip_duration=clip_end - clip_start,
         )
         if not clip:
-            # The tag's offset is saved, so it is no longer pending and will
-            # not come back; say plainly that it has no clip.
-            logger.error(
-                "CLIP_DISCOVERY: Offset saved for tag %s but its clip record "
-                "could not be created; this tag has no clip",
-                tag_id,
+            if not retry_safe:
+                logger.error(
+                    "CLIP_DISCOVERY: Offset saved for tag %s but the legacy server "
+                    "could not create its clip record",
+                    tag_id,
+                )
+            return not retry_safe
+
+        if clip.get("status") not in {"ready", "failed"}:
+            stored_start = clip.get("clip_start_offset")
+            stored_end = clip.get("clip_end_offset")
+            if stored_start is not None and stored_end is not None:
+                if (
+                    retry_safe
+                    and not 0
+                    <= stored_start
+                    <= center
+                    < stored_end
+                    <= timeline.video_duration + 1e-6
+                ):
+                    logger.warning(
+                        "CLIP_DISCOVERY: Saved clip bounds no longer contain tag %s "
+                        "within the current recording",
+                        tag_id,
+                    )
+                    return False
+                clip_start, clip_end = stored_start, stored_end
+
+            clips_dir = os.path.join(group_dir, "clips")
+            clip_filename = f"clip_{tag_id[:8]}_{clip_start:.0f}s.mp4"
+            task = ClipExtractionTask(
+                tag_id=tag_id,
+                clip_id=clip["id"],
+                game_session_id=gs_id,
+                group_dir=group_dir,
+                trimmed_video_path=clip_source,
+                clip_start=clip_start,
+                clip_end=clip_end,
+                clip_output_path=os.path.join(clips_dir, clip_filename),
             )
-            return True
+            saved = await self.clip_processor.add_work(task, confirm_saved=retry_safe)
+            if retry_safe and not saved:
+                return False
 
-        # Build output path
-        clips_dir = os.path.join(group_dir, "clips")
-        clip_filename = f"clip_{tag_id[:8]}_{clip_start:.0f}s.mp4"
-        clip_output = os.path.join(clips_dir, clip_filename)
-
-        # Queue extraction task
-        task = ClipExtractionTask(
-            tag_id=tag_id,
-            clip_id=clip["id"],
-            game_session_id=gs_id,
-            group_dir=group_dir,
-            trimmed_video_path=clip_source,
-            clip_start=clip_start,
-            clip_end=clip_end,
-            clip_output_path=clip_output,
-        )
-        await self.clip_processor.add_work(task)
-        logger.info(
-            "CLIP_DISCOVERY: Queued clip extraction for tag %s from %s",
-            tag_id[:8],
-            os.path.basename(clip_source),
-        )
+        if retry_safe:
+            updated = await self.api_client.update_tag_offset(
+                tag_id, combined_offset, trimmed_offset
+            )
+            if updated is None:
+                return False
+            self._placed.add(tag_id)
         return True
 
     async def _discover_pending_highlights(self) -> None:

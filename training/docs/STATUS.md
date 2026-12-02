@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-11-30 — heatmap and YOLO ball detectors share a frame interface.*
+*Last updated: 2026-12-02 — Moment clip retry recovery.*
+
+## 2026-12-02 — Moment clip retries preserve the registered clip
+
+With the retry-aware API, the worker acknowledges a tag after it has saved the
+clip task to disk. A restart reuses the clip ID and restores the existing job.
+The worker checkpoints the result before sending the final status and resumes
+that update with the same video ID after a connection failure.
+
+Generated footage verified a lost registration response, a restored queue,
+a lost final status response, and a single ready clip with 168 decoded frames.
+Signed-in installs use the shared account session and wait for an API that
+supports clip retries. Manual moment-tagging configurations can still use the
+original pending-offset endpoint.
 
 ## 2026-11-30 — Ball detection accepts heatmap and post-NMS box models
 
