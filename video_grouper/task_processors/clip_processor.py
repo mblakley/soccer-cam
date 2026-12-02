@@ -29,6 +29,7 @@ class ClipProcessor(QueueProcessor):
     """Processes clip extraction and highlight compilation tasks."""
 
     ttt_retry_seconds = 15.0
+    lease_renewal_seconds = 60.0
 
     def __init__(
         self,
@@ -61,6 +62,10 @@ class ClipProcessor(QueueProcessor):
 
     async def _process_clip(self, task: ClipExtractionTask) -> None:
         """Finish or resume a clip, keeping its result until TTT acknowledges it."""
+        if task.render_plan is not None:
+            await self._process_leased_clip(task, task.render_plan)
+            return
+
         clip = await self._retry_clip_api(
             lambda: self.api_client.get_clip(task.clip_id)
         )
@@ -78,17 +83,12 @@ class ClipProcessor(QueueProcessor):
 
             success = await task.execute()
             if success:
-                task.youtube_video_id = await self._upload_to_youtube(
-                    task.clip_output_path,
-                    title=f"Clip {task.tag_id[:8]}",
-                    description=f"Moment clip from game session {task.game_session_id[:8]}",
-                )
+                task.youtube_video_id = await self._upload_clip(task)
             task.status_to_report = "ready" if success else "failed"
 
         # Checkpoint the result before calling TTT. A restart can resume the
         # acknowledgement with the same YouTube ID.
-        while not await self.save_state():
-            await asyncio.sleep(self.ttt_retry_seconds)
+        await self._checkpoint_clip()
 
         updated = await self._retry_clip_api(
             lambda: self.api_client.update_clip(
@@ -105,6 +105,97 @@ class ClipProcessor(QueueProcessor):
             logger.info(
                 "CLIP_PROC: Clip %s %s", task.clip_id[:8], task.status_to_report
             )
+
+    async def _process_leased_clip(
+        self, task: ClipExtractionTask, plan: dict[str, Any]
+    ) -> None:
+        attempt_id = plan["attempt_id"]
+        if task.status_to_report == "pending" or not task.source_is_current():
+            # If we stopped after claiming earlier, let discovery submit the new cut.
+            await self._retry_clip_api(
+                lambda: self.api_client.finish_clip(
+                    task.clip_id, attempt_id, "pending", None
+                )
+            )
+            return
+
+        async def claim() -> dict[str, Any] | None:
+            return await self.api_client.claim_clip(task.clip_id, plan)
+
+        owned = await self._retry_clip_api(claim)
+        if owned is None:
+            return
+
+        lost = asyncio.Event()
+        heartbeat = asyncio.create_task(self._renew_clip_lease(claim, lost))
+        try:
+            if task.status_to_report is None:
+                task.clip_start = owned["clip_start_offset"]
+                task.clip_end = owned["clip_end_offset"]
+                if task.source_is_current():
+                    success = await task.execute()
+                    if lost.is_set():
+                        return
+                    if success and task.source_is_current():
+                        if await self._retry_clip_api(claim) is None or lost.is_set():
+                            return
+                        if task.source_is_current():
+                            task.youtube_video_id = await self._upload_clip(task)
+                            task.status_to_report = "ready"
+                    elif not success and task.source_is_current():
+                        task.status_to_report = "failed"
+                if task.status_to_report is None:
+                    # The trim changed before the render could be uploaded.
+                    task.status_to_report = "pending"
+
+            async def finish() -> dict[str, Any] | None:
+                if task.status_to_report != "pending" and not task.source_is_current():
+                    if task.youtube_video_id:
+                        logger.warning(
+                            "CLIP_PROC: The source changed during publication. "
+                            "The uploaded clip will not be attached."
+                        )
+                    task.status_to_report = "pending"
+                    task.youtube_video_id = None
+                await self._checkpoint_clip()
+                if task.status_to_report != "pending" and not task.source_is_current():
+                    task.status_to_report = "pending"
+                    task.youtube_video_id = None
+                    await self._checkpoint_clip()
+                status = task.status_to_report
+                assert status is not None
+                return await self.api_client.finish_clip(
+                    task.clip_id, attempt_id, status, task.youtube_video_id
+                )
+
+            await self._retry_clip_api(finish)
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+
+    async def _renew_clip_lease(
+        self, claim: Callable[[], Awaitable[dict[str, Any] | None]], lost: asyncio.Event
+    ) -> None:
+        while True:
+            await asyncio.sleep(self.lease_renewal_seconds)
+            try:
+                if await self._retry_clip_api(claim) is not None:
+                    continue
+            except httpx.HTTPError:
+                logger.warning("CLIP_PROC: Could not renew clip ownership")
+            lost.set()
+            return
+
+    async def _checkpoint_clip(self) -> None:
+        while not await self.save_state():
+            await asyncio.sleep(self.ttt_retry_seconds)
+
+    async def _upload_clip(self, task: ClipExtractionTask) -> str | None:
+        return await self._upload_to_youtube(
+            task.clip_output_path,
+            title=f"Clip {task.tag_id[:8]}",
+            description=f"Moment clip from game session {task.game_session_id[:8]}",
+        )
 
     async def _retry_clip_api(
         self, request: Callable[[], Awaitable[dict[str, Any] | None]]
