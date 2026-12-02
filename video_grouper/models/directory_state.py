@@ -9,6 +9,7 @@ from datetime import datetime
 
 from ..utils.locking import FileLock
 from ..utils.paths import get_state_file_path
+from ..utils.recording_timeline import CameraSpan
 from .recording_file import RecordingFile
 
 logger = logging.getLogger(__name__)
@@ -618,11 +619,29 @@ class DirectoryState:
             pass
         return {}
 
-    def record_uploaded_video(self, kind: str, video_id: str) -> None:
+    def record_uploaded_video(
+        self, kind: str, video_id: str, playback_spans: list[CameraSpan] | None = None
+    ) -> None:
         """Remember that *kind* is already on YouTube as *video_id*."""
-        existing = self.get_uploaded_videos()
-        existing[kind] = video_id
-        self._update_state_field("uploaded_videos", existing)
+        self._update_state_field(
+            "uploaded_videos",
+            {kind: video_id},
+            merge=True,
+            other_maps={"uploaded_video_timelines": {video_id: playback_spans}}
+            if playback_spans
+            else None,
+        )
+
+    def get_uploaded_video_timelines(self) -> dict[str, list[CameraSpan]]:
+        """Return timing snapshots for already published YouTube IDs."""
+        try:
+            with FileLock(self.state_file_path), open(self.state_file_path) as f:
+                value = json.load(f).get("uploaded_video_timelines")
+                if isinstance(value, dict):
+                    return value
+        except (FileNotFoundError, TimeoutError, ValueError):
+            pass
+        return {}
 
     def get_autocam_run(self) -> dict | None:
         """Read the autocam_run marker, or None if no run is recorded."""
@@ -666,7 +685,9 @@ class DirectoryState:
             pass
         return None
 
-    def _update_state_field(self, key: str, value) -> None:
+    def _update_state_field(
+        self, key: str, value, *, merge: bool = False, other_maps: dict | None = None
+    ) -> None:
         """Read-modify-write a single state.json field under FileLock.
 
         Setting *value* to ``None`` deletes the key. Atomic via temp file
@@ -684,6 +705,14 @@ class DirectoryState:
 
                 if value is None:
                     state_data.pop(key, None)
+                elif merge:
+                    patches = {key: value, **(other_maps or {})}
+                    for field, updates in patches.items():
+                        existing = state_data.get(field)
+                        state_data[field] = {
+                            **(existing if isinstance(existing, dict) else {}),
+                            **updates,
+                        }
                 else:
                     state_data[key] = value
 
