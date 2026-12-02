@@ -4,6 +4,7 @@ signed out; every other verb lets client errors through, as the processors
 saw them before the port."""
 
 import asyncio
+import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -182,10 +183,22 @@ async def test_claim_clip_starts_the_request():
 @pytest.mark.asyncio
 async def test_claim_clip_already_started_is_ours_to_continue():
     source, client = _source()
+    detail = "Cannot start a request with status 'in_progress'. Must be 'pending'."
     client.start_clip_request.side_effect = TTTApiError(
-        "Cannot start: already in_progress", status_code=409
+        detail, status_code=400, response_body=json.dumps({"detail": detail})
     )
     assert await source.claim(_item(CLIP)) == {}
+
+
+@pytest.mark.parametrize("status", ["cancelled", "fulfilled"])
+@pytest.mark.asyncio
+async def test_claim_clip_closed_after_poll_stops_processing(status):
+    source, client = _source()
+    detail = f"Cannot start a request with status '{status}'. Must be 'pending'."
+    client.start_clip_request.side_effect = TTTApiError(
+        detail, status_code=400, response_body=json.dumps({"detail": detail})
+    )
+    assert await source.claim(_item(CLIP)) is None
 
 
 @pytest.mark.asyncio

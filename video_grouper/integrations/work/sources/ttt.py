@@ -8,8 +8,8 @@ verb              clip                    highlight_reel         process_recordi
 pending           get_pending_clip_       get_pending_           get_pending_jobs   get_reprocess_queue (pending +
                   requests                highlights(camera_id)                     this user's claimed / running)
 claim             start_clip_request      claim_highlight        claim_job          claim_reprocess_request
-                  ("Cannot start" = ours  (None on 409)
-                  already, carry on)
+                  (resume in_progress,   (None on 409)
+                  skip closed requests)
 details           --                      get_highlight_game_    --                 get_camera_recording
                                           clips / _moment_clips                     (payload recording_id)
                                           (by payload source)
@@ -47,10 +47,12 @@ the reels cut from it. Servers that don't know the parameter ignore it.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Collection
 from typing import Any
 
+from video_grouper.api_integrations.ttt_api import TTTApiError
 from video_grouper.integrations.registry import provides
 
 from ..base import (
@@ -217,10 +219,25 @@ class TTTWorkSource(IWorkSource):
                 result = await asyncio.to_thread(
                     self._client.start_clip_request, item.id
                 )
-            except Exception as exc:
-                if "Cannot start" not in str(exc):
+            except TTTApiError as exc:
+                if exc.status_code != 400 or not exc.response_body:
                     raise
-                result = None  # already in_progress: ours, being retried
+                try:
+                    body = json.loads(exc.response_body)
+                except json.JSONDecodeError:
+                    raise exc from None
+                detail = body.get("detail") if isinstance(body, dict) else None
+                if (
+                    detail
+                    == "Cannot start a request with status 'in_progress'. Must be 'pending'."
+                ):
+                    return {}
+                if detail in (
+                    "Cannot start a request with status 'cancelled'. Must be 'pending'.",
+                    "Cannot start a request with status 'fulfilled'. Must be 'pending'.",
+                ):
+                    return None
+                raise
             return result if isinstance(result, dict) else {}
         if item.kind == HIGHLIGHT_REEL:
             # None on 409: another camera-manager has it.
