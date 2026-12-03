@@ -1,0 +1,933 @@
+"""Ball-label proposals from open, commercially licensed detectors (no third-party ball model).
+
+Feasibility tooling for "clean labels": can open detectors plus a person's confirmations replace
+the per-frame ball detections the reference_label reference_model was built on? Three subcommands:
+
+``propose``  run one labeler over a game's frames and write raw candidates (``{seg,f,x,y,conf}``
+             per row, the ``autocam_detections.jsonl`` schema, so ``build_reference_label_dataset
+             --detections-name`` can consume them). ``--frames gt`` = the human-GT frames (for
+             measuring), ``--frames active`` = every ``--stride``-th frame of active play.
+``score``    raw recall / precision of a proposal file vs the game's human GT, by field-depth band
+             (far / mid / near thirds of :func:`curve_depth`), at several confidence floors.
+``clicks``   simulate a person confirming proposals: the existing tracker strings proposals into
+             runs; each run costs one confirm/reject click, and every GT ball no confirmed run
+             covers costs one seed click. Human GT stands in for the person (oracle).
+
+Labelers (licences checked for code AND weights; see EXPERIMENTS):
+
+* ``rfdetr``  RF-DETR base, COCO-pretrained, class "sports ball" (Apache-2.0).
+* ``owlv2``   OWLv2 base patch16 ensemble, text query (Apache-2.0).
+* ``gdino``   Grounding DINO tiny, text query (Apache-2.0).
+
+The frame is tiled over the field band (polygon bounding box) so a 4-8 px far ball reaches the
+detector at native resolution or upscaled (``--scale``). Run on the GPU box (videos are local)::
+
+    python -m training.cli.clean_label_proposals propose --labeler rfdetr --frames gt \
+        --game-dir "F:/Heat_2012s/2026.05.27 - vs Chili Vortex (away)" --out G:/.../chili_rfdetr_gt.jsonl
+    python -m training.cli.clean_label_proposals score --props G:/.../chili_rfdetr_gt.jsonl \
+        --game-dir "F:/Heat_2012s/2026.05.27 - vs Chili Vortex (away)"
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+
+from training.data_prep import reference_label_dataset as dd
+
+BANDS = ("far", "mid", "near")
+
+
+# ---------------------------------------------------------------------------
+# Game inputs
+# ---------------------------------------------------------------------------
+
+
+def load_game(game_dir: Path) -> dict:
+    gj = json.loads((game_dir / "game.json").read_text(encoding="utf-8"))
+    return gj
+
+
+def human_gt(game_dir: Path, offsets: dict[str, int]):
+    """``(balls {g: (x, y)}, novis {g})`` from ``ball_labels.jsonl`` rows with ``src == "human"``
+    only — model-sourced rows are never used, as GT or as training input."""
+    balls: dict[int, tuple[float, float]] = {}
+    novis: set[int] = set()
+    p = game_dir / "ball_labels.jsonl"
+    if not p.exists():
+        return balls, novis
+    for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not ln.strip():
+            continue
+        o = json.loads(ln)
+        if "_meta" in o or o.get("src") != "human" or o.get("seg") not in offsets:
+            continue
+        g = offsets[o["seg"]] + int(o["f"])
+        if o.get("a") == "ball" and o.get("p") is not None:
+            balls[g] = (float(o["p"][0]), float(o["p"][1]))
+        elif o.get("a") in ("not_visible", "out_of_play"):
+            novis.add(g)
+    return balls, novis
+
+
+def depth_band(xy, edges) -> str:
+    d = dd.curve_depth(xy[0], xy[1], *edges)
+    return BANDS[min(2, int(d * 3))]
+
+
+def field_band_rect(polygon, w: int, h: int, *, above: int = 160, below: int = 60):
+    """``(x0, y0, x1, y1)`` covering the field polygon, with room above for airborne balls."""
+    p = np.asarray(polygon, float)
+    y0 = max(0, int(p[:, 1].min()) - above)
+    y1 = min(h, int(p[:, 1].max()) + below)
+    x0 = max(0, int(p[:, 0].min()) - 40)
+    x1 = min(w, int(p[:, 0].max()) + 40)
+    return x0, y0, x1, y1
+
+
+def tiles(rect, tile: int, overlap: int):
+    x0, y0, x1, y1 = rect
+    xs = list(range(x0, max(x0 + 1, x1 - tile + 1), tile - overlap)) or [x0]
+    if xs[-1] + tile < x1:
+        xs.append(max(x0, x1 - tile))
+    ys = list(range(y0, max(y0 + 1, y1 - tile + 1), tile - overlap)) or [y0]
+    if ys[-1] + tile < y1:
+        ys.append(max(y0, y1 - tile))
+    return [(x, y) for y in ys for x in xs]
+
+
+# ---------------------------------------------------------------------------
+# Labelers: detect(list[RGB uint8 tiles]) -> list[list[(cx, cy, conf)]] in tile px
+# ---------------------------------------------------------------------------
+
+
+class RFDETRLabeler:
+    def __init__(self, floor: float):
+        from rfdetr import RFDETRBase  # noqa: PLC0415
+        from rfdetr.util.coco_classes import COCO_CLASSES  # noqa: PLC0415
+
+        self.model = RFDETRBase()
+        self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
+        self.floor = floor
+
+    def detect(self, imgs):
+        dets = self.model.predict(list(imgs), threshold=self.floor)
+        if not isinstance(dets, list):
+            dets = [dets]
+        out = []
+        for d in dets:
+            rows = []
+            for (a, b, c, e), conf, cls in zip(
+                d.xyxy, d.confidence, d.class_id, strict=False
+            ):
+                if int(cls) in self.ball_ids:
+                    rows.append(((a + c) / 2, (b + e) / 2, float(conf)))
+            out.append(rows)
+        return out
+
+
+class _HFTextLabeler:
+    query = "a soccer ball"
+
+    def __init__(self, model_id: str, floor: float):
+        import torch  # noqa: PLC0415
+
+        self.torch = torch
+        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+        self.floor = floor
+        self._load(model_id)
+
+    def _boxes_to_rows(self, boxes, scores):
+        rows = []
+        for (a, b, c, e), s in zip(boxes.tolist(), scores.tolist(), strict=False):
+            # a ball is small: drop boxes wider than 200 tile px (players / whole-field boxes)
+            if c - a > 200 or e - b > 200:
+                continue
+            rows.append(((a + c) / 2, (b + e) / 2, float(s)))
+        return rows
+
+
+class OWLv2Labeler(_HFTextLabeler):
+    def _load(self, model_id):
+        from transformers import (  # noqa: PLC0415
+            Owlv2ForObjectDetection,
+            Owlv2Processor,
+        )
+
+        self.proc = Owlv2Processor.from_pretrained(model_id)
+        self.model = (
+            Owlv2ForObjectDetection.from_pretrained(model_id).to(self.dev).eval()
+        )
+
+    def detect(self, imgs):
+        out = []
+        for (
+            im
+        ) in imgs:  # OWLv2 pads to square; tiles are square so target size = tile size
+            inp = self.proc(text=[[self.query]], images=im, return_tensors="pt").to(
+                self.dev
+            )
+            with self.torch.no_grad():
+                o = self.model(**inp)
+            h, w = im.shape[:2]
+            r = self.proc.post_process_object_detection(
+                o, threshold=self.floor, target_sizes=self.torch.tensor([[h, w]])
+            )[0]
+            out.append(self._boxes_to_rows(r["boxes"].cpu(), r["scores"].cpu()))
+        return out
+
+
+class GDINOLabeler(_HFTextLabeler):
+    query = "a soccer ball."
+
+    def _load(self, model_id):
+        from transformers import (  # noqa: PLC0415
+            AutoModelForZeroShotObjectDetection,
+            AutoProcessor,
+        )
+
+        self.proc = AutoProcessor.from_pretrained(model_id)
+        self.model = (
+            AutoModelForZeroShotObjectDetection.from_pretrained(model_id)
+            .to(self.dev)
+            .eval()
+        )
+
+    def detect(self, imgs):
+        out = []
+        for im in imgs:
+            inp = self.proc(images=im, text=self.query, return_tensors="pt").to(
+                self.dev
+            )
+            with self.torch.no_grad():
+                o = self.model(**inp)
+            h, w = im.shape[:2]
+            r = self.proc.post_process_grounded_object_detection(
+                o,
+                inp.input_ids,
+                threshold=self.floor,
+                text_threshold=self.floor,
+                target_sizes=[(h, w)],
+            )[0]
+            out.append(self._boxes_to_rows(r["boxes"].cpu(), r["scores"].cpu()))
+        return out
+
+
+LABELERS = {
+    "rfdetr": lambda floor: RFDETRLabeler(floor),
+    "owlv2": lambda floor: OWLv2Labeler("google/owlv2-base-patch16-ensemble", floor),
+    "gdino": lambda floor: GDINOLabeler("IDEA-Research/grounding-dino-tiny", floor),
+}
+
+
+def merge(cands, radius: float, top_k: int):
+    """Greedy distance-NMS across overlapping tiles, highest confidence first."""
+    keep: list[tuple[float, float, float]] = []
+    for c in sorted(cands, key=lambda c: -c[2]):
+        if all((c[0] - k[0]) ** 2 + (c[1] - k[1]) ** 2 > radius * radius for k in keep):
+            keep.append(c)
+        if len(keep) >= top_k:
+            break
+    return keep
+
+
+# ---------------------------------------------------------------------------
+# propose
+# ---------------------------------------------------------------------------
+
+
+def cmd_propose(a) -> None:
+    import cv2  # noqa: PLC0415
+
+    from training.data_prep.segment_decode import (
+        iter_frames_from_segments,  # noqa: PLC0415
+    )
+
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    segs = gj["segments"]
+    offs = dd.seg_offsets(segs)
+    inv = sorted((int(s["global_offset"]), s["seg"]) for s in segs)
+    if a.frames == "gt":
+        balls, novis = human_gt(game_dir, offs)
+        frames = sorted(set(balls) | set(novis))
+        rng = np.random.default_rng(0)
+        if a.max_frames and len(frames) > a.max_frames:
+            frames = sorted(rng.choice(frames, a.max_frames, replace=False).tolist())
+    else:
+        ranges = dd.active_play_ranges(segs, gj.get("game_state"))
+        if not ranges:
+            raise SystemExit(
+                "no game_state halves for this game: refusing (active play only)"
+            )
+        frames = [g for lo, hi in ranges for g in range(lo, hi + 1, a.stride)]
+        if a.max_frames:
+            frames = frames[: a.max_frames]
+    out = Path(a.out)
+    done: set[int] = set()
+    if out.exists():  # resumable
+        for ln in out.read_text().splitlines():
+            if ln.strip():
+                r = json.loads(ln)
+                if "_frame" in r:
+                    done.add(int(r["_frame"]))
+    todo = [g for g in frames if g not in done]
+    print(
+        f"{gj['game_id']}: {len(frames)} frames ({len(done)} done) labeler={a.labeler}",
+        flush=True,
+    )
+    if not todo:
+        return
+    lab = LABELERS[a.labeler](a.floor)
+    w, h = int(segs[0]["w"]), int(segs[0]["h"])
+    rect = field_band_rect(gj["field_polygon"], w, h)
+    tl = tiles(rect, a.tile, a.overlap)
+    t0 = time.time()
+    n = 0
+    with out.open("a") as fh:
+        for g, bgr in iter_frames_from_segments(
+            game_dir, segs, todo, gj.get("video_rotation", 0), hwaccel=not a.no_hwaccel
+        ):
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            crops = []
+            for x, y in tl:
+                c = rgb[y : y + a.tile, x : x + a.tile]
+                if a.scale != 1.0:
+                    c = cv2.resize(
+                        c, None, fx=a.scale, fy=a.scale, interpolation=cv2.INTER_CUBIC
+                    )
+                crops.append(np.ascontiguousarray(c))
+            rows = []
+            for i in range(0, len(crops), a.batch):
+                for (x, y), dets in zip(
+                    tl[i : i + a.batch],
+                    lab.detect(crops[i : i + a.batch]),
+                    strict=False,
+                ):
+                    rows += [
+                        (x + cx / a.scale, y + cy / a.scale, s) for cx, cy, s in dets
+                    ]
+            rows = merge(rows, 12.0, a.top_k)
+            i = max(k for k in range(len(inv)) if inv[k][0] <= g)
+            seg, f = inv[i][1], g - inv[i][0]
+            for x, y, s in rows:
+                fh.write(
+                    json.dumps(
+                        {
+                            "seg": seg,
+                            "f": f,
+                            "x": round(x, 1),
+                            "y": round(y, 1),
+                            "conf": round(s, 4),
+                        }
+                    )
+                    + "\n"
+                )
+            fh.write(json.dumps({"_frame": g, "n": len(rows)}) + "\n")
+            fh.flush()
+            n += 1
+            if n % 25 == 0:
+                dt = time.time() - t0
+                print(f"  {n}/{len(todo)} frames, {dt / n:.2f} s/frame", flush=True)
+    print(
+        f"done {n} frames in {time.time() - t0:.0f}s ({len(tl)} tiles/frame)",
+        flush=True,
+    )
+
+
+def load_props(path: Path, offsets: dict[str, int], field: str = "conf"):
+    """``({g: [(x, y, score)]}, {g processed})`` — frames with no rows still count as processed.
+    ``field`` picks the score column (``conf``, or ``k`` = labeler agreement in an ensemble
+    file, tie-broken by conf); rows are returned best-first."""
+    props: dict[int, list] = {}
+    seen: set[int] = set()
+    for ln in path.read_text().splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        if "_frame" in r:
+            seen.add(int(r["_frame"]))
+            continue
+        if r["seg"] in offsets:
+            props.setdefault(offsets[r["seg"]] + int(r["f"]), []).append(
+                (
+                    float(r["x"]),
+                    float(r["y"]),
+                    float(r[field])
+                    + (1e-3 * float(r["conf"]) if field != "conf" else 0),
+                )
+            )
+    for rows in props.values():
+        rows.sort(key=lambda c: -c[2])
+    return props, seen
+
+
+# ---------------------------------------------------------------------------
+# score
+# ---------------------------------------------------------------------------
+
+
+def score(props, seen, balls, novis, edges, radii, floors) -> dict:
+    res: dict = {}
+    for fl in floors:
+        for r in radii:
+            key = f"conf>={fl}@R{r:g}px"
+            row = {b: {"n": 0, "hit": 0, "top1": 0} for b in BANDS}
+            tp = fp = 0
+            for g, gt in balls.items():
+                if g not in seen:
+                    continue
+                band = depth_band(gt, edges)
+                cs = [c for c in props.get(g, []) if c[2] >= fl]
+                row[band]["n"] += 1
+                near = [c for c in cs if math.hypot(c[0] - gt[0], c[1] - gt[1]) <= r]
+                row[band]["hit"] += bool(near)
+                if cs and math.hypot(cs[0][0] - gt[0], cs[0][1] - gt[1]) <= r:
+                    row[band]["top1"] += 1
+                tp += bool(near)
+                fp += len(cs) - len(near)
+            nv_fp = sum(
+                len([c for c in props.get(g, []) if c[2] >= fl])
+                for g in novis
+                if g in seen
+            )
+            n_all = sum(row[b]["n"] for b in BANDS)
+            out = {
+                b: {
+                    "n": row[b]["n"],
+                    "recall": round(row[b]["hit"] / row[b]["n"], 3)
+                    if row[b]["n"]
+                    else None,
+                    "top1": round(row[b]["top1"] / row[b]["n"], 3)
+                    if row[b]["n"]
+                    else None,
+                }
+                for b in BANDS
+            }
+            out["all"] = {
+                "n": n_all,
+                "recall": round(sum(row[b]["hit"] for b in BANDS) / n_all, 3)
+                if n_all
+                else None,
+                "top1": round(sum(row[b]["top1"] for b in BANDS) / n_all, 3)
+                if n_all
+                else None,
+                "precision": round(tp / (tp + fp), 3) if tp + fp else None,
+                "fp_per_frame": round(fp / n_all, 2) if n_all else None,
+                "fp_per_novis_frame": round(nv_fp / max(1, len(novis & seen)), 2),
+            }
+            res[key] = out
+    return res
+
+
+def cmd_score(a) -> None:
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    offs = dd.seg_offsets(gj["segments"])
+    balls, novis = human_gt(game_dir, offs)
+    props, seen = load_props(Path(a.props), offs, a.field)
+    edges = dd.field_edges(gj["field_polygon"])
+    res = {
+        "game_id": gj["game_id"],
+        "props": str(a.props),
+        "field": a.field,
+        "frames_scored": len(seen & (set(balls) | novis)),
+        "scores": score(props, seen, balls, novis, edges, a.radii, a.floors),
+    }
+    txt = json.dumps(res, indent=1)
+    print(txt)
+    if a.out:
+        Path(a.out).write_text(txt)
+
+
+# ---------------------------------------------------------------------------
+# clicks
+# ---------------------------------------------------------------------------
+
+
+def runs_from_track(
+    track: dict[int, tuple[float, float]], max_gap: int, max_jump: float
+):
+    """Split a detection-backed track into runs: a new run starts after a frame gap > ``max_gap``
+    or a jump > ``max_jump`` px between consecutive kept frames."""
+    runs: list[list[int]] = []
+    prev = None
+    for g in sorted(track):
+        if (
+            prev is None
+            or g - prev > max_gap
+            or math.hypot(track[g][0] - track[prev][0], track[g][1] - track[prev][1])
+            > max_jump
+        ):
+            runs.append([])
+        runs[-1].append(g)
+        prev = g
+    return runs
+
+
+def simulate_clicks(track, balls, ranges, *, stride, radius, max_gap, max_jump) -> dict:
+    """One person confirms or rejects each run (1 click); each GT ball no confirmed run covers
+    within ``radius`` px at the nearest tracked frame (<= ``stride`` away) costs one seed click.
+
+    A run with GT inside it is judged by the oracle (confirmed if >= 70 % of its GT frames sit
+    within ``radius``); a run with no GT is extrapolated at the measured confirm rate. Returns
+    clicks and confirmed label counts, for the active-play span only."""
+    runs = runs_from_track(track, max_gap, max_jump)
+    tk = np.asarray(sorted(track), int)
+    judged = confirmed = 0
+    conf_runs: list[list[int]] = []
+    unjudged: list[list[int]] = []
+    for run in runs:
+        lo, hi = run[0] - stride, run[-1] + stride
+        gts = [g for g in balls if lo <= g <= hi]
+        if not gts:
+            unjudged.append(run)
+            continue
+        judged += 1
+        ok = 0
+        for g in gts:
+            j = int(np.argmin(np.abs(tk - g)))
+            n = int(tk[j])
+            if (
+                abs(n - g) <= stride
+                and math.hypot(track[n][0] - balls[g][0], track[n][1] - balls[g][1])
+                <= radius
+            ):
+                ok += 1
+        if ok >= 0.7 * len(gts):
+            confirmed += 1
+            conf_runs.append(run)
+    rate = confirmed / judged if judged else 0.0
+    covered = set()
+    for run in conf_runs:
+        covered.update(g for g in balls if run[0] - stride <= g <= run[-1] + stride)
+    seeds = len(balls) - len(covered)
+    labels_judged = sum(len(r) for r in conf_runs)
+    labels_extrap = rate * sum(len(r) for r in unjudged)
+    active = sum(hi - lo + 1 for lo, hi in ranges)
+    return {
+        "runs": len(runs),
+        "runs_judged": judged,
+        "confirm_rate": round(rate, 3),
+        "gt_balls": len(balls),
+        "gt_covered_by_confirmed_runs": len(covered),
+        "seed_clicks_on_gt": seeds,
+        "confirm_clicks": len(runs),
+        "confirmed_labels_judged": labels_judged,
+        "confirmed_labels_extrapolated": int(labels_judged + labels_extrap),
+        "active_frames": active,
+        "label_frames_possible": active // stride,
+    }
+
+
+def cmd_clicks(a) -> None:
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    segs = gj["segments"]
+    offs = dd.seg_offsets(segs)
+    balls, novis = human_gt(game_dir, offs)
+    ranges = dd.active_play_ranges(segs, gj.get("game_state"))
+    inside = lambda g: any(lo <= g <= hi for lo, hi in ranges)  # noqa: E731
+    balls = {g: xy for g, xy in balls.items() if inside(g)}
+    props, seen = load_props(Path(a.props), offs)
+    dets = {g: props.get(g, []) for g in seen}
+    track = dd.reference_model_track(
+        dets, gj["field_polygon"], conf_floor=a.floor, backing_px=a.backing_px
+    )
+    res = {
+        "game_id": gj["game_id"],
+        "props": a.props,
+        "proposal_frames": len(seen),
+        "track_frames": len(track),
+        "sim": simulate_clicks(
+            track,
+            balls,
+            ranges,
+            stride=a.stride,
+            radius=a.radius,
+            max_gap=a.max_gap,
+            max_jump=a.max_jump,
+        ),
+    }
+    txt = json.dumps(res, indent=1)
+    print(txt)
+    if a.out:
+        Path(a.out).write_text(txt)
+
+
+# ---------------------------------------------------------------------------
+# ensemble
+# ---------------------------------------------------------------------------
+
+
+def ensemble_frame(per_labeler: list[list[tuple]], radius: float, top_k: int):
+    """Cluster candidates across labelers (greedy, best first). A cluster scores ``k`` = number of
+    distinct labelers that fired there and ``conf`` = their mean confidence over ALL labelers (a
+    silent labeler counts 0), so agreement is the confidence signal. Returns ``(x, y, k, conf)``."""
+    flat = [(x, y, c, i) for i, rows in enumerate(per_labeler) for x, y, c in rows]
+    flat.sort(key=lambda r: -r[2])
+    clusters: list[dict] = []
+    for x, y, c, i in flat:
+        for cl in clusters:
+            if (x - cl["x"]) ** 2 + (y - cl["y"]) ** 2 <= radius * radius:
+                cl["best"][i] = max(cl["best"].get(i, 0.0), c)
+                break
+        else:
+            clusters.append({"x": x, "y": y, "best": {i: c}})
+    n = len(per_labeler)
+    rows = [
+        (cl["x"], cl["y"], len(cl["best"]), sum(cl["best"].values()) / n)
+        for cl in clusters
+    ]
+    rows.sort(key=lambda r: (-r[2], -r[3]))
+    return rows[:top_k]
+
+
+def cmd_ensemble(a) -> None:
+    gj = load_game(Path(a.game_dir))
+    offs = dd.seg_offsets(gj["segments"])
+    inv = sorted((o, s) for s, o in offs.items())
+    per, seens = [], []
+    for p in a.props:
+        props, seen = load_props(Path(p), offs)
+        per.append(props)
+        seens.append(seen)
+    common = set.intersection(*seens)
+    with Path(a.out).open("w") as fh:
+        for g in sorted(common):
+            i = max(k for k in range(len(inv)) if inv[k][0] <= g)
+            seg, f = inv[i][1], g - inv[i][0]
+            for x, y, k, c in ensemble_frame(
+                [props.get(g, []) for props in per], a.radius, a.top_k
+            ):
+                fh.write(
+                    json.dumps(
+                        {
+                            "seg": seg,
+                            "f": f,
+                            "x": round(x, 1),
+                            "y": round(y, 1),
+                            "conf": round(c, 4),
+                            "k": k,
+                        }
+                    )
+                    + "\n"
+                )
+            fh.write(json.dumps({"_frame": g}) + "\n")
+    print(
+        f"ensemble of {len(per)} labelers over {len(common)} common frames -> {a.out}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# propagate (SAM 2)
+# ---------------------------------------------------------------------------
+
+
+def cmd_propagate(a) -> None:
+    """How far does one seed click carry? Seed SAM 2 with a human GT ball (= one click), propagate
+    forward through the full-rate frames of a crop window, and score the mask centre at every later
+    GT frame in the window, by horizon and depth band. Seeds: random GT frames in active play."""
+    import shutil  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+
+    import cv2  # noqa: PLC0415
+    import torch  # noqa: PLC0415
+    from sam2.build_sam import build_sam2_video_predictor_hf  # noqa: PLC0415
+
+    from training.data_prep.segment_decode import (
+        iter_frames_from_segments,  # noqa: PLC0415
+    )
+
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    segs = gj["segments"]
+    offs = dd.seg_offsets(segs)
+    balls, _ = human_gt(game_dir, offs)
+    ranges = dd.active_play_ranges(segs, gj.get("game_state"))
+    edges = dd.field_edges(gj["field_polygon"])
+    # seeds need later GT inside the window, or they measure nothing
+    gks = sorted(
+        g
+        for g in balls
+        if any(lo <= g <= hi - a.window for lo, hi in ranges)
+        and any(g < h <= g + a.window for h in balls)
+    )
+    rng = np.random.default_rng(0)
+    seeds = sorted(rng.choice(gks, min(a.seeds, len(gks)), replace=False).tolist())
+    pred = build_sam2_video_predictor_hf(a.model, device="cuda")
+    half = a.crop // 2
+    w, h = int(segs[0]["w"]), int(segs[0]["h"])
+    results: list[dict] = []
+    tmp = Path(tempfile.mkdtemp(dir=a.tmp))
+    try:
+        for g0 in seeds:
+            sx, sy = balls[g0]
+            x0 = int(min(max(0, sx - half), w - a.crop))
+            y0 = int(min(max(0, sy - half), h - a.crop))
+            want = list(range(g0, g0 + a.window + 1))
+            for p in tmp.glob("*.jpg"):
+                p.unlink()
+            got = 0
+            for g, bgr in iter_frames_from_segments(
+                game_dir, segs, want, gj.get("video_rotation", 0), hwaccel=True
+            ):
+                crop = bgr[y0 : y0 + a.crop, x0 : x0 + a.crop]
+                cv2.imwrite(
+                    str(tmp / f"{g - g0:05d}.jpg"), crop, [cv2.IMWRITE_JPEG_QUALITY, 95]
+                )
+                got += 1
+            if got < len(want):
+                continue
+            cent: dict[int, tuple | None] = {}
+            with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+                st = pred.init_state(video_path=str(tmp))
+                pred.add_new_points_or_box(
+                    st, frame_idx=0, obj_id=1, points=[[sx - x0, sy - y0]], labels=[1]
+                )
+                for fi, _ids, logits in pred.propagate_in_video(st):
+                    m = (logits[0, 0] > 0).float().cpu().numpy()
+                    ys, xs = np.nonzero(m)
+                    cent[fi] = (x0 + xs.mean(), y0 + ys.mean()) if len(xs) else None
+                pred.reset_state(st)
+            n0 = len(results)
+            for g in want[1:]:
+                if g not in balls:
+                    continue
+                c = cent.get(g - g0)
+                err = (
+                    None
+                    if c is None
+                    else math.hypot(c[0] - balls[g][0], c[1] - balls[g][1])
+                )
+                results.append(
+                    {
+                        "seed": g0,
+                        "dt": g - g0,
+                        "band": depth_band(balls[g], edges),
+                        "err": None if err is None else round(err, 1),
+                    }
+                )
+            print(f"  seed {g0}: {len(results) - n0} GT checks", flush=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    summ: dict = {}
+    for lo, hi in ((1, 8), (9, 16), (17, 32), (33, 64), (65, 10**6)):
+        for band in (*BANDS, "all"):
+            rs = [
+                r for r in results if lo <= r["dt"] <= hi and band in ("all", r["band"])
+            ]
+            if rs:
+                hit = sum(r["err"] is not None and r["err"] <= a.radius for r in rs)
+                summ[f"dt{lo}-{hi}/{band}"] = {
+                    "n": len(rs),
+                    "hit": round(hit / len(rs), 3),
+                    "lost": round(sum(r["err"] is None for r in rs) / len(rs), 3),
+                }
+    res = {
+        "game_id": gj["game_id"],
+        "seeds": len(seeds),
+        "radius": a.radius,
+        "window": a.window,
+        "crop": a.crop,
+        "summary": summ,
+        "rows": results,
+    }
+    print(json.dumps({k: v for k, v in res.items() if k != "rows"}, indent=1))
+    if a.out:
+        Path(a.out).write_text(json.dumps(res))
+
+
+# ---------------------------------------------------------------------------
+# aim (evaluation only: camera-aim agreement with the reference render)
+# ---------------------------------------------------------------------------
+
+
+def load_aim(path: Path) -> dict[int, tuple[float, float]]:
+    """``{combined-video frame: (x, y)}`` from a reference ``autocam_aim.jsonl`` (rows ``{f, xy}``;
+    header rows without ``f`` are skipped)."""
+    aim: dict[int, tuple[float, float]] = {}
+    for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        if "f" in r and r.get("xy"):
+            aim[int(r["f"])] = (float(r["xy"][0]), float(r["xy"][1]))
+    return aim
+
+
+def aim_offset(aim, balls, lags=range(-40, 41)) -> tuple[int, float]:
+    """Lag (frames) maximizing corr(aim.x[g + lag], GT.x[g]) — the time-alignment check."""
+    best = (0, -2.0)
+    for lag in lags:
+        pairs = [(aim[g + lag][0], xy[0]) for g, xy in balls.items() if g + lag in aim]
+        if len(pairs) < 20:
+            continue
+        a_, b_ = np.asarray(pairs).T
+        r = float(np.corrcoef(a_, b_)[0, 1])
+        if r > best[1]:
+            best = (lag, r)
+    return best
+
+
+def in_view(cx, cy, x, y, half_w=1200.0, half_h=500.0) -> bool:
+    return ((x - cx) / half_w) ** 2 + ((y - cy) / half_h) ** 2 <= 1.0
+
+
+def cmd_aim(a) -> None:
+    """For each candidate dump (``eval_detector --dump-cands``): the generic tracker (no learned
+    selector) -> planner -> per-frame camera centre, compared on the SAME frames with the reference
+    render's camera aim: centre agreement (|dx| <= 600 px, median |dx|) and, for both cameras,
+    the fraction of human GT balls inside the nominal 1200x500 view. Active play only."""
+    import pickle  # noqa: PLC0415
+
+    from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
+    from training.world_model.reranker import track_ball  # noqa: PLC0415
+    from training.world_model.tbd import Candidate  # noqa: PLC0415
+    from video_grouper.inference.camera_planner import (  # noqa: PLC0415
+        plan_camera,
+        upsample_track,
+    )
+
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    segs = gj["segments"]
+    offs = dd.seg_offsets(segs)
+    balls, _ = human_gt(game_dir, offs)
+    ranges = dd.active_play_ranges(segs, gj.get("game_state"))
+    if not ranges:
+        raise SystemExit(
+            "no game_state halves: refusing (warm-up/half-time must be excluded)"
+        )
+
+    def active(g):
+        return any(lo <= g <= hi for lo, hi in ranges)
+
+    aim = load_aim(game_dir / "autocam_aim.jsonl")
+    lag, corr = aim_offset(aim, {g: xy for g, xy in balls.items() if active(g)})
+    print(
+        f"aim time alignment: best lag {lag:+d} frames, corr(aim.x, GT.x) = {corr:.3f}"
+    )
+    poly = np.asarray(gj["field_polygon"], float)
+    geom = build_field_geometry(poly)
+    src_w, src_h = int(segs[0]["w"]), int(segs[0]["h"])
+    out: dict = {"game_id": gj["game_id"], "aim_lag": lag, "aim_corr": round(corr, 3)}
+    for name, dump_path in zip(a.names, a.dumps, strict=False):
+        d = pickle.loads(Path(dump_path).read_bytes())
+        ef = [int(g) for g in d["ef"]]
+        frames = [
+            [Candidate(x=c[0], y=c[1], score=c[2]) for c in d["cands"][g]] for g in ef
+        ]
+        track = track_ball(frames, geom, frame_gaps=d["gaps"])
+        g0, g1 = ef[0], ef[-1] + 1
+        traj = upsample_track(track, ef, g0, g1)
+        depth = [
+            None if p is None else dd.curve_depth(p[0], p[1], *dd.field_edges(poly))
+            for p in traj
+        ]
+        plan = plan_camera(traj, src_w=src_w, src_h=src_h, depth01=depth)
+        dx, gt_ours, gt_ref = [], [], []
+        for g in range(g0, g1):
+            if not active(g) or g + lag not in aim:
+                continue
+            cx, cy, _ = plan[g - g0]
+            ax, ay = aim[g + lag]
+            dx.append(abs(cx - ax))
+            if g in balls:
+                bx, by = balls[g]
+                gt_ours.append(in_view(cx, cy, bx, by))
+                gt_ref.append(in_view(ax, ay, bx, by))
+        dx = np.asarray(dx)
+        out[name] = {
+            "frames": len(dx),
+            "agree@600px": round(float((dx <= 600).mean()), 3) if len(dx) else None,
+            "median_abs_dx": round(float(np.median(dx)), 1) if len(dx) else None,
+            "gt_balls": len(gt_ours),
+            "gt_in_view_ours": round(float(np.mean(gt_ours)), 3) if gt_ours else None,
+            "gt_in_view_reference": round(float(np.mean(gt_ref)), 3)
+            if gt_ref
+            else None,
+        }
+        print(name, json.dumps(out[name]), flush=True)
+    if a.out:
+        Path(a.out).write_text(json.dumps(out, indent=1))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("propose")
+    p.add_argument("--labeler", choices=sorted(LABELERS), required=True)
+    p.add_argument("--game-dir", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--frames", choices=("gt", "active"), default="gt")
+    p.add_argument(
+        "--stride", type=int, default=20, help="--frames active: every Nth frame"
+    )
+    p.add_argument("--max-frames", type=int, default=None)
+    p.add_argument("--tile", type=int, default=640)
+    p.add_argument("--overlap", type=int, default=64)
+    p.add_argument(
+        "--scale", type=float, default=1.0, help="upscale tiles before detecting"
+    )
+    p.add_argument("--batch", type=int, default=8)
+    p.add_argument("--floor", type=float, default=0.05)
+    p.add_argument("--top-k", type=int, default=20)
+    p.add_argument("--no-hwaccel", action="store_true")
+    s = sub.add_parser("score")
+    s.add_argument("--props", required=True)
+    s.add_argument("--game-dir", required=True)
+    s.add_argument("--radii", type=float, nargs="+", default=[15, 30])
+    s.add_argument(
+        "--floors", type=float, nargs="+", default=[0.05, 0.1, 0.2, 0.3, 0.5]
+    )
+    s.add_argument("--field", choices=("conf", "k"), default="conf")
+    s.add_argument("--out", default=None)
+    e = sub.add_parser("ensemble")
+    e.add_argument("--props", nargs="+", required=True)
+    e.add_argument("--game-dir", required=True)
+    e.add_argument("--out", required=True)
+    e.add_argument("--radius", type=float, default=15.0)
+    e.add_argument("--top-k", type=int, default=30)
+    g = sub.add_parser("propagate")
+    g.add_argument("--game-dir", required=True)
+    g.add_argument("--out", default=None)
+    g.add_argument("--model", default="facebook/sam2.1-hiera-small")
+    g.add_argument("--seeds", type=int, default=40)
+    g.add_argument("--window", type=int, default=64, help="frames propagated per seed")
+    g.add_argument("--crop", type=int, default=768)
+    g.add_argument("--radius", type=float, default=30.0)
+    g.add_argument("--tmp", default="G:/pipeline_work/test/cleanlab")
+    m = sub.add_parser("aim")
+    m.add_argument("--game-dir", required=True)
+    m.add_argument("--dumps", nargs="+", required=True)
+    m.add_argument("--names", nargs="+", required=True)
+    m.add_argument("--out", default=None)
+    c = sub.add_parser("clicks")
+    c.add_argument("--props", required=True)
+    c.add_argument("--game-dir", required=True)
+    c.add_argument("--stride", type=int, default=20)
+    c.add_argument("--floor", type=float, default=0.1)
+    c.add_argument("--backing-px", type=float, default=45.0)
+    c.add_argument("--radius", type=float, default=30.0)
+    c.add_argument("--max-gap", type=int, default=60)
+    c.add_argument("--max-jump", type=float, default=400.0)
+    c.add_argument("--out", default=None)
+    a = ap.parse_args()
+    {
+        "propose": cmd_propose,
+        "score": cmd_score,
+        "ensemble": cmd_ensemble,
+        "propagate": cmd_propagate,
+        "aim": cmd_aim,
+        "clicks": cmd_clicks,
+    }[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

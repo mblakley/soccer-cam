@@ -111,12 +111,13 @@ def load_viewport(
 
 
 def load_human_labels(
-    jsonl_path, offsets: dict[str, int]
+    jsonl_path, offsets: dict[str, int], *, src: str | None = None
 ) -> tuple[dict[int, tuple[float, float]], set[int]]:
     """Parse ``ball_labels.jsonl`` into ``({global_frame: (x, y)} balls, {global_frame} not_visible)``.
 
     ``a == "ball"`` with a point ``p`` is a positive far/normal label; ``a in {not_visible,
     out_of_play}`` marks a frame with no findable ball (forces removal of any AutoCam pick there).
+    ``src`` keeps only rows with that provenance (e.g. ``"human"``: drops model-sourced rows).
     """
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
@@ -130,6 +131,8 @@ def load_human_labels(
             except json.JSONDecodeError:
                 continue
             if "_meta" in o or o.get("seg") not in offsets:
+                continue
+            if src is not None and o.get("src") != src:
                 continue
             g = offsets[o["seg"]] + int(o["f"])
             a = o.get("a")
@@ -488,7 +491,9 @@ def build_reference_label_games(
         detections = load_detections(gc["detections"], offsets)
         human_balls, human_novis = ({}, set())
         if gc.get("human_labels"):
-            human_balls, human_novis = load_human_labels(gc["human_labels"], offsets)
+            human_balls, human_novis = load_human_labels(
+                gc["human_labels"], offsets, src=gc.get("human_src")
+            )
 
         track = reference_model_track(
             detections,

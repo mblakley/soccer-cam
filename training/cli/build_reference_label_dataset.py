@@ -21,15 +21,26 @@ from pathlib import Path
 from training.data_prep import reference_label_dataset as dd
 
 
-def game_config(vdir: Path) -> dict | None:
-    """Build a ``build_reference_label_games`` config from a game's F: video dir, or None if unusable."""
+def game_config(
+    vdir: Path, detections_dir: Path | None = None, human_src: str | None = None
+) -> dict | None:
+    """Build a ``build_reference_label_games`` config from a game's F: video dir, or None if unusable.
+
+    ``detections_dir`` swaps the per-frame candidate source: ``<detections_dir>/<game_id>.jsonl``
+    (same ``{seg,f,x,y,conf}`` schema) instead of the video's ``autocam_detections.jsonl``.
+    ``human_src`` keeps only ball labels with that provenance."""
     try:
         gj = json.loads(
             (vdir / "game.json").read_text(encoding="utf-8", errors="ignore")
         )
     except Exception:  # noqa: BLE001
         return None
-    if not gj.get("field_polygon") or not (vdir / "autocam_detections.jsonl").exists():
+    dets = (
+        detections_dir / f"{gj.get('game_id')}.jsonl"
+        if detections_dir
+        else vdir / "autocam_detections.jsonl"
+    )
+    if not gj.get("field_polygon") or not dets.exists():
         return None
     video = gj.get("combined_video")
     if not video or not Path(video).exists():
@@ -48,22 +59,25 @@ def game_config(vdir: Path) -> dict | None:
         "video": video,
         "segments": gj["segments"],
         "polygon": gj["field_polygon"],
-        "detections": str(vdir / "autocam_detections.jsonl"),
+        "detections": str(dets),
         "camera": gj.get("camera", "?"),
         "team": gj.get("team", "?"),
         "video_rotation": gj.get("video_rotation", 0),
         "game_state": gj.get("game_state"),
+        "human_src": human_src,
     }
     if (vdir / "ball_labels.jsonl").exists():
         gc["human_labels"] = str(vdir / "ball_labels.jsonl")
     return gc
 
 
-def find_configs(roots: list[str]) -> list[dict]:
+def find_configs(
+    roots: list[str], detections_dir: Path | None = None, human_src: str | None = None
+) -> list[dict]:
     by_id: dict[str, dict] = {}
     for r in roots:
         for gj in Path(r).glob("**/game.json"):
-            c = game_config(gj.parent)
+            c = game_config(gj.parent, detections_dir, human_src)
             if c and c["game_id"] not in by_id:
                 by_id[c["game_id"]] = c
     return list(by_id.values())
@@ -148,10 +162,26 @@ def main() -> None:
         "the game polygon homography (gray3geo encoding, EXP-BALL-66). Hard "
         "error on any game whose polygon fails the geometry gate.",
     )
+    ap.add_argument(
+        "--detections-dir",
+        default=None,
+        help="per-frame candidates from <dir>/<game_id>.jsonl instead of each video's "
+        "autocam_detections.jsonl (e.g. open-detector proposals: clean_label_proposals)",
+    )
+    ap.add_argument(
+        "--human-src",
+        default=None,
+        help="keep only ball_labels rows with this src (e.g. human: drop model-sourced rows)",
+    )
     args = ap.parse_args()
 
     holdout, val = set(args.holdout), set(args.val)
-    cfgs = [c for c in find_configs(args.roots) if c["game_id"] not in holdout]
+    det_dir = Path(args.detections_dir) if args.detections_dir else None
+    cfgs = [
+        c
+        for c in find_configs(args.roots, det_dir, args.human_src)
+        if c["game_id"] not in holdout
+    ]
     if args.camera:
         cfgs = [c for c in cfgs if c.get("camera") == args.camera]
     if args.games:
