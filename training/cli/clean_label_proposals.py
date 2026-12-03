@@ -918,6 +918,32 @@ def cmd_aim(a) -> None:
         Path(a.out).write_text(json.dumps(out, indent=1))
 
 
+def cmd_export(a) -> None:
+    """Cascade proposals -> a trainer detections file (``{seg,f,x,y,conf}``, the schema
+    ``build_reference_label_dataset --detections-dir`` reads): conf = mean confidence over all labelers
+    (proposer + verifiers, a silent one counts 0); rows below ``--min-k`` agreement dropped."""
+    n_in = n_out = 0
+    dst = Path(a.out)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with dst.open("w") as fh:
+        for ln in Path(a.props).read_text().splitlines():
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            if "_frame" in r:
+                continue
+            n_in += 1
+            v = r.get("v", {})
+            if r.get("k", 1) < a.min_k:
+                continue
+            conf = (float(r["conf"]) + sum(v.values())) / (1 + len(v))
+            row = {"seg": r["seg"], "f": r["f"], "x": r["x"], "y": r["y"]}
+            row["conf"] = round(conf, 4)
+            fh.write(json.dumps(row) + "\n")
+            n_out += 1
+    print(f"export {a.props}: {n_out}/{n_in} rows (min_k {a.min_k}) -> {dst}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -976,6 +1002,10 @@ def main() -> None:
     g.add_argument("--crop", type=int, default=768)
     g.add_argument("--radius", type=float, default=30.0)
     g.add_argument("--tmp", default="G:/pipeline_work/test/cleanlab")
+    x = sub.add_parser("export")
+    x.add_argument("--props", required=True)
+    x.add_argument("--out", required=True, help="<detections-dir>/<game_id>.jsonl")
+    x.add_argument("--min-k", type=int, default=1)
     m = sub.add_parser("aim")
     m.add_argument("--game-dir", required=True)
     m.add_argument("--dumps", nargs="+", required=True)
@@ -1005,6 +1035,7 @@ def main() -> None:
         "ensemble": cmd_ensemble,
         "propagate": cmd_propagate,
         "aim": cmd_aim,
+        "export": cmd_export,
         "clicks": cmd_clicks,
     }[a.cmd](a)
 
