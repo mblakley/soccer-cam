@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-02 — Scheduled recordings with NTFY disabled.*
+*Last updated: 2026-12-02 — Scheduled uploads keep the selected Team Tech Tools game.*
+
+## 2026-12-02 — Keep a scheduled upload available for review
+
+Soccer Cam saves the selected game before starting YouTube and keeps that
+game through restart and publication retry. The paired Team Tech Tools API
+leaves videos and playback timing in Camera Manager if a game is canceled,
+postponed, or removed. The recording can be assigned from Recording History.
+
+A local rehearsal removed the selected game during upload and added another
+at the same kickoff. The generated full-field video stayed unassigned until
+the camera manager picked the replacement. The retry test also checks that an
+older API response leaves the report queued after the recording is archived.
+Roll out the paired Team Tech Tools API before releasing this worker.
 
 ## 2026-12-02 — Scheduled recordings can proceed with NTFY disabled
 

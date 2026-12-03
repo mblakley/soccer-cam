@@ -4,8 +4,8 @@
   the group's state.json (``ttt_recording_id``) -- TTT's id, TTT's field.
 - ``progress`` upserts the step on that recording.
 - ``published`` auto-attaches the video to the TTT game (the matched game's id
-  from match_info.ini when the schedule match came from TTT, else TTT matches
-  on recording time).
+  from match_info.ini when the schedule match came from TTT). If the scheduled
+  game is unavailable, the upload stays in Camera Manager for review.
 - ``phases`` / ``phase_verified`` write the game session found by the group
   directory name.
 
@@ -33,6 +33,7 @@ from video_grouper.integrations.ttt_recording_time import (
     playback_spans as camera_playback_spans,
 )
 from video_grouper.integrations.ttt_recording_time import recording_time_iso
+from video_grouper.models.match_info import MatchInfo
 from video_grouper.utils.atomic_json import read_json, update_json
 from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan, UploadSpans
 
@@ -83,16 +84,14 @@ def _dir_name(group_dir: str) -> str:
     return os.path.basename(str(group_dir).rstrip("/\\"))
 
 
-def _matched_ttt_game_id(group_dir: str) -> str | None:
-    """The TTT game the schedule match chose (match_info.ini ``ttt_game_id``)."""
-    try:
-        from video_grouper.models.match_info import MatchInfo
-
-        path = os.path.join(str(group_dir), "match_info.ini")
-        info = MatchInfo.from_file(path) if os.path.exists(path) else None
-        return (info.ttt_game_id or None) if info else None
-    except Exception:
+def _read_match(group_dir: str) -> MatchInfo | None:
+    path = os.path.join(group_dir, "match_info.ini")
+    if not os.path.isfile(path):
         return None
+    match = MatchInfo.from_file(path)
+    if match is None:
+        raise PublicationSaveError(f"Could not read the game selection for {group_dir}")
+    return match
 
 
 @provides(IRecordingSink)
@@ -220,6 +219,10 @@ class TTTRecordingSink(IRecordingSink):
             state = DirectoryState(group_dir, strict=True)
             scope = state.ttt_recording_scope
             endpoint = self._endpoint()
+            if state.ttt_publication_game_id is not None and (
+                not scope or scope.get("endpoint") != endpoint
+            ):
+                return
             if (
                 scope
                 and scope.get("endpoint") == endpoint
@@ -273,18 +276,26 @@ class TTTRecordingSink(IRecordingSink):
             logger.warning("TTT: registering %s failed: %s", group_dir, e)
 
     async def prepare_publication(self, group_dir: str) -> bool:
-        from video_grouper.models import DirectoryState, MatchInfo
+        from video_grouper.models import DirectoryState
 
-        path = os.path.join(group_dir, "match_info.ini")
-        match = MatchInfo.from_file(path) if os.path.isfile(path) else None
-        if not match or not (match.full_capture or match.ttt_team_id):
-            return True
         endpoint = self._endpoint()
-        if not match.ttt_team_id or match.ttt_endpoint != endpoint:
-            return False
-
         try:
-            state = DirectoryState(group_dir, strict=True)
+            state = await asyncio.to_thread(DirectoryState, group_dir, strict=True)
+            game_id = state.ttt_publication_game_id
+            team_id: str | None
+            if game_id is None:
+                match = await asyncio.to_thread(_read_match, group_dir)
+                if not match or not (
+                    match.full_capture or match.ttt_team_id or match.ttt_endpoint
+                ):
+                    return True
+                game_id, team_id = match.ttt_game_id, match.ttt_team_id
+                if match.ttt_endpoint != endpoint:
+                    return False
+            else:
+                team_id = (state.ttt_recording_scope or {}).get("team_id")
+            if not game_id or not team_id or not self._publications_path:
+                return False
             if len(state.camera_names) > 1:
                 return False
             camera = next(iter(state.camera_names), None)
@@ -300,9 +311,9 @@ class TTTRecordingSink(IRecordingSink):
                         if not file.skip and file.status != "skipped"
                     ],
                     camera=camera,
-                    destination_team=match.ttt_team_id,
+                    destination_team=team_id,
                 )
-                state = DirectoryState(group_dir, strict=True)
+                state = await asyncio.to_thread(DirectoryState, group_dir, strict=True)
         except (OSError, ValueError) as exc:
             raise PublicationSaveError(
                 f"Could not verify the Team Tech Tools destination for {group_dir}"
@@ -310,7 +321,7 @@ class TTTRecordingSink(IRecordingSink):
 
         if not state.ttt_recording_id or state.ttt_recording_scope != {
             "endpoint": endpoint,
-            "team_id": match.ttt_team_id,
+            "team_id": team_id,
             "camera_id": camera_id,
         }:
             return False
@@ -321,17 +332,25 @@ class TTTRecordingSink(IRecordingSink):
         except Exception as exc:
             logger.warning("TTT: waiting to verify recording %s: %s", group_dir, exc)
             return False
-        return isinstance(row, dict) and (
+        if not isinstance(row, dict) or (
             row.get("id"),
             row.get("team_id"),
             row.get("camera_id"),
             row.get("file_group"),
-        ) == (
+        ) != (
             state.ttt_recording_id,
-            match.ttt_team_id,
+            team_id,
             camera_id,
             _dir_name(group_dir),
-        )
+        ):
+            return False
+        try:
+            await state.pin_ttt_publication(game_id)
+        except (OSError, ValueError) as exc:
+            raise PublicationSaveError(
+                f"Could not save the scheduled TTT destination for {group_dir}"
+            ) from exc
+        return True
 
     async def progress(self, group_dir: str, report: StepReport) -> None:
         try:
@@ -494,6 +513,28 @@ class TTTRecordingSink(IRecordingSink):
             path = self._publications_path if state.ttt_recording_id and scope else None
             checkpoint_required = bool(path)
             registered_endpoint = scope.get("endpoint") if scope else None
+            game_id = state.ttt_publication_game_id
+            exact_game = game_id is not None
+            if exact_game:
+                if (
+                    not game_id
+                    or not path
+                    or not registered_endpoint
+                    or not scope
+                    or not scope.get("team_id")
+                ):
+                    raise PublicationSaveError(
+                        f"Could not preserve the scheduled TTT destination for {group_dir}"
+                    )
+            else:
+                match = await asyncio.to_thread(_read_match, group_dir)
+                if match and (
+                    match.full_capture or match.ttt_team_id or match.ttt_endpoint
+                ):
+                    raise PublicationSaveError(
+                        f"The scheduled TTT destination for {group_dir} was not saved before upload"
+                    )
+                game_id = (match.ttt_game_id or None) if match else None
             if path and registered_endpoint and scope:
                 # The original destination remains authoritative even if the
                 # install changed endpoints or signed out since registration.
@@ -517,12 +558,14 @@ class TTTRecordingSink(IRecordingSink):
                 "team_id": team_id,
                 "video_url": video_url,
                 "recorded_at": recording_time_iso(recorded_at, self._timezone),
-                "game_id": await asyncio.to_thread(_matched_ttt_game_id, group_dir),
+                "game_id": game_id,
                 "full_field_video_url": full_field_video_url,
                 "recording_group_dir": _dir_name(group_dir),
             }
             if state.ttt_recording_id:
                 request["recording_id"] = state.ttt_recording_id
+            if exact_game:
+                request["exact_game"] = True
             if playback_spans:
                 tracked = self._timeline_payload(playback_spans.get("tracked", []))
                 full_field = self._timeline_payload(

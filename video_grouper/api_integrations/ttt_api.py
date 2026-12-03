@@ -822,6 +822,8 @@ class TTTApiClient:
         tracked_playback_timeline: dict[str, Any] | None = None,
         full_field_playback_timeline: dict[str, Any] | None = None,
         recording_id: str | None = None,
+        *,
+        exact_game: bool = False,
     ) -> dict[str, Any]:
         """Attach a recording's uploaded videos to its TTT game.
 
@@ -832,7 +834,8 @@ class TTTApiClient:
         Without it, TTT matches on ``recorded_at``. ``recording_group_dir`` is
         the recording's folder name (the ``file_group`` its files were
         registered under). ``recording_id`` identifies that recording even if
-        another camera uses the same folder name.
+        another camera uses the same folder name. Scheduled reports use
+        ``exact_game`` to keep the upload for review if the selected game disappears.
 
         POST {api_base_url}/api/internal/device-link/auto-match-video
         """
@@ -855,6 +858,9 @@ class TTTApiClient:
         if full_field_playback_timeline:
             body["full_field_playback_timeline"] = full_field_playback_timeline
         logger.debug("Auto-matching video for team %s at %s", team_id, recorded_at)
+        if exact_game:
+            exact_url = f"{self.api_base_url}/api/internal/device-link/auto-match-video/exact-game"
+            return self._request("POST", exact_url, json=body)
         return self._request("POST", url, json=body)
 
     # ------------------------------------------------------------------
