@@ -804,7 +804,7 @@ def load_aim(path: Path) -> dict[int, tuple[float, float]]:
     """``{combined-video frame: (x, y)}`` from a reference ``autocam_aim.jsonl`` (rows ``{f, xy}``;
     header rows without ``f`` are skipped)."""
     aim: dict[int, tuple[float, float]] = {}
-    for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for ln in path.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
         if not ln.strip():
             continue
         r = json.loads(ln)
