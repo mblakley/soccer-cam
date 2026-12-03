@@ -41,7 +41,7 @@ The pipeline is fully automatic after initial setup. It recovers from crashes, r
 
 ### Option 1: Windows Installer
 
-1. Download `SoccerCamSetup.exe` from the [Releases](https://github.com/mblakley/soccer-cam/releases) page
+1. Download `SoccerCamSetup.exe` from the [Releases](https://github.com/mblakley/soccer-cam/releases) page (see the [Code signing policy](CODE_SIGNING_POLICY.md))
 2. Run the installer
 3. The service starts automatically. Open `http://localhost:8765` in your browser, complete the onboarding wizard at `/setup`, and adjust settings later from `/config`. The tray icon's "Open Dashboard" item points at the same URL.
 
@@ -210,6 +210,18 @@ For detailed architecture documentation, see [video_grouper/docs/README.md](vide
 - **Windows Build**: Creates service and tray executables via PyInstaller
 - **Release**: Publishes installers when tags are created
 - **Pre-commit.ci**: Automated linting and formatting
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org). Signing is not yet active: releases
+published so far are unsigned. See the [Code signing policy](CODE_SIGNING_POLICY.md)
+for team roles and how releases are built and approved.
+
+## Privacy
+
+soccer-cam checks GitHub for updates by default. The [privacy policy](PRIVACY.md)
+lists every network connection it makes and which ones you can turn off.
 
 ## License
 
