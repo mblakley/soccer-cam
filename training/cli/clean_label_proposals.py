@@ -805,9 +805,12 @@ def load_aim(path: Path) -> dict[int, tuple[float, float]]:
     header rows without ``f`` are skipped)."""
     aim: dict[int, tuple[float, float]] = {}
     for ln in path.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
-        if not ln.strip():
+        if not ln.startswith("{"):  # the sidecar interleaves raw console lines
             continue
-        r = json.loads(ln)
+        try:
+            r = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
         if "f" in r and r.get("xy"):
             aim[int(r["f"])] = (float(r["xy"][0]), float(r["xy"][1]))
     return aim
