@@ -5,8 +5,8 @@ cross-checking by relative timing (half-length range is only a sanity gate):
   * PLAYER curve  - yolo26n person detections inside the field polygon, sampled ~1 frame/step sec.
     Low->high(1H)->low(HALFTIME: field empties)->high(2H)->low. Halftime = the longest sustained
     low-player run mid-game; brackets HT and the 2H region. (the backbone)
-  * BALL restart  - from the AutoCam ball sidecar (<video>.mp4.jsonl, per-frame {t,xy}): the ball
-    sits static at the CENTER CIRCLE then moves = a kickoff. KO = first center restart; 2H = first
+  * BALL restart  - from the AutoCam camera-framing sidecar (<video>.mp4.jsonl, per-frame {t,xy},
+    a proxy for the ball's position): the ball sits static at the CENTER CIRCLE then moves = a kickoff. KO = first center restart; 2H = first
     center restart after the halftime dip. (precise KO/2H, ~0-5s)
   * WHISTLE       - STFT at the ref's pitch; multi-blast (>=2 in 5s) = halftime/full-time. HT and
     END snap to multi-blasts. Needs Nyquist > ~4.4kHz (44.1kHz trimmed audio; 16kHz combined cuts

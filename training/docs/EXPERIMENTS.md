@@ -3815,7 +3815,7 @@ runner, not the live `iter_run.py`):**
    wired as a TRAINING game from its raw clip + the human-tightened polygon
    `det0615/field_polygon_0615.json` (`source: human_field_edit`) gated to Mark's active-play windows. NOTE:
    6/15 is not in the per-game label archive, so it is wired as a **human-label game** (labels = the
-   two sets' clicks on the raw `…-raw.mp4`, decoded by global frame_idx — exactly the `build_heatmap_crops`
+   two sets' accepted, corrected and set positions on the raw `…-raw.mp4`, decoded by global frame_idx — exactly the `build_heatmap_crops`
    game spec; human clicks are the high-value signal).
 2. **Far-band loss up-weighting** — NEW opt-in flag `--far-weight K` on `training/train_v4_heatmap.py`
    (default `0` = the current uniform `w = 1 + 30·tgt` EXACTLY, so the curve is unaffected even if it
@@ -4167,7 +4167,7 @@ far-vs-near *trend* is robust; the absolute mid/near reference-label number is s
 is RAW DETECTION, not VIEWPORT** — the 6/15 render crashed, so there is no tracked-camera baseline; the "reference model"
 row here equals det top-1 (it is the same stream). The strong reference-model viewport baseline (0.748 on `spc_normal1`)
 has no 6/15 analogue. (3) **GT y-distribution** — genuinely mid/near (median 680, 21% far) but it is a *low-conf*
-active-learning set (frames the reference model was uncertain on), so it over-samples hard/ambiguous mid/near cases vs a
+active-learning set of hard cases, so it over-samples hard/ambiguous mid/near cases vs a
 random mid/near sample — if anything that BIASES the recovery numbers DOWN, strengthening the FAR-ONLY verdict.
 (4) **Meters** via the valid 6/15 homography (reproj OK); px-R40 numbers (much lower, e.g. top-1 7/84) are a
 sanity check — far-corner px-radius badly flatters/penalizes per geometry.py's docstring, so meters is the fair
@@ -4357,7 +4357,7 @@ here, unlike 6/04). The 6/10 detections that EXP-BALL-06 said didn't exist now d
 
 **Method:** CPU venv `G:\v4bench\wt\.venv`, PyAV decode. PRE far balls from confident 6/10 reference-model dets
 (`ball_dets_0610_contrast_snap.json`, `{frame:[[cx,cy,conf]]}`, source 7680x2160); POST far balls from Mark's
-**HUMAN** far labels (`D:\training_data\far_label\heat_0615_gaps1\labels.json`, action=="ball"). 360x360
+reviewed far labels (hints he accepted or corrected, plus positions he set; `D:\training_data\far_label\heat_0615_gaps1\labels.json`, action=="ball"). 360x360
 ball-centred crops + 1200x600 context crops. Quantitative proxies = EXP-BALL-06's: Rec.601 luma on a tight ball
 patch (r≤9) vs a close grass annulus (r 16-42) → `lum_delta` (ball−grass mean), `grass_std`, `cnr`
 (lum_delta/grass_std), `peak_delta` (brightest ball px − grass mean). **Every crop vision-checked with a magenta
@@ -4515,9 +4515,7 @@ container (`av`: `average_rate=19.8149`, `frames=108160`, `duration=5458.5 s`) �
 **Where persisted (the EXISTING mechanism — no new format invented):** `G:\ballresearch\play_windows.json`,
 the canonical active-play store for 2026 games (which have no `manifest.db`). It is consumed by
 `gamedata_sources.play_windows()` (the standard per-game accessor: `manifest.db` human `game_phases` for
-2024/25 → falls back to this JSON for 2026), by `iter_run.py` (the reference-label training builder, exact-key
-window gate `inplay(base+f)`), and by `orchestrator.py` (a game is only curve-eligible if its key is in this
-file). Entry keyed **`guzzetta__2026.06.15_vs_Irondequoit`** — the detections-archive dir convention all
+2024/25 → falls back to this JSON for 2026), and by the research training scripts. Entry keyed **`guzzetta__2026.06.15_vs_Irondequoit`** — the detections-archive dir convention all
 existing entries use (Heat archives carry the legacy `guzzetta__` prefix; the registry id is
 `heat__…`). Schema matches existing GT entries: `{fps, start, half_start, half_end, end, windows:[[a,b],…]}`.
 
@@ -4532,10 +4530,7 @@ the 19 segments), so they line up with the `iter_run.py` consumer's `base+f` glo
    reading the windows from the canonical `play_windows.json`. The density/motion proxy now only *refines*
    within Mark's windows; any frame outside them is hard-excluded. Builders compile clean; NOT re-run (Mark
    is labeling the partial set — the full rebuild waits for `detect_0615.py` to finish).
-2. **Training-data path** `iter_run.py`: NO code change needed — it already reads `play_windows.json` by exact
-   key and gates crops with `inplay(base+f)`. With the entry present, once 6/15 is archived to
-   the F: detections archive (`guzzetta__2026.06.15_vs_Irondequoit`), both the curve selection
-   (`orchestrator.py`) and the crop builder arm automatically.
+2. **Training scripts:** no code change needed; they read `play_windows.json` by exact key.
 
 **Verification (read-only; nothing perturbed):**
 - Dry-run `inplay()` on the requested indices: f1000 excluded, f5000 included, f52000 (halftime) excluded,
