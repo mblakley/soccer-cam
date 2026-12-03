@@ -3,7 +3,7 @@
 Reading the camera's live warp mesh, writing a calibration to it and pulling
 the pre-blend sensor layers all go through a root shell that only the custom
 Reolink Duo 3 firmware opens. That code lives with the firmware
-(https://github.com/mblakley/reolink-duo3-firmware), not in Soccer Cam, and is
+(https://github.com/mblakley/reolink-duo3-tweaks), not in Soccer Cam, and is
 not installed with it. It is loaded from a checkout of that repository only
 when ``SOCCERCAM_CAMERA_ADDON`` names one. Without it, the seam page still
 measures a snapshot and proposes a correction; it cannot apply it.
@@ -18,7 +18,7 @@ from pathlib import Path
 from types import ModuleType
 
 ENV_VAR = "SOCCERCAM_CAMERA_ADDON"
-FIRMWARE_REPO_URL = "https://github.com/mblakley/reolink-duo3-firmware"
+FIRMWARE_REPO_URL = "https://github.com/mblakley/reolink-duo3-tweaks"
 
 #: What the page shows when the add-on is off.
 HOW_TO_ENABLE = (
