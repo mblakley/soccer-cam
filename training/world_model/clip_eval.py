@@ -1,7 +1,7 @@
 """Score the world-model on a hard-ball clip vs human GT and the app viewport.
 
 The gold-standard validation (``reference_loses_ball.md``): for a clip Mark flagged
-where the reference model visibly loses the ball, we dump per-frame J peaks + MOG2 motion
+where the app's framing visibly loses the ball, we dump per-frame J peaks + MOG2 motion
 blobs (``<set>.json``), Mark labels the true ball position via the far-label app
 (``labels.json``), and we compare the world-model track to the reference model's logged
 viewport (the clip's viewport file) on the viewport-area metric (recall at a radius sweep up to
