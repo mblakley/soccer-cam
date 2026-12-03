@@ -11,7 +11,7 @@ Design constraints on the features (each backed by a documented negative result)
 
 - **NO appearance** (learned appearance discrimination collapses held-out).
 - **NO track-history kinematics** (exposure bias: at train time the history would be
-  the teacher's clean track, at inference the student's own imperfect one). Only
+  the label track's clean positions, at inference the model's own imperfect one). Only
   per-frame + SYMMETRIC-window features — the pipeline is offline, so looking at
   t±1, t±2 is legal and identical at train and inference.
 - Score enters as rank/percentile (in-frame and within the game's depth band), not
@@ -52,7 +52,7 @@ FEATURE_NAMES: tuple[str, ...] = (
     # with False), keeping shipped models loadable. Never reorder/insert.
     # (`field_depth` = homography field position was appended here 2026-07-21 and
     # REVERTED, EXP-DIST-65: as a raw feature it let the net learn the
-    # position-biased distillation labels and SUPPRESS near candidates — near
+    # position-biased training labels and SUPPRESS near candidates — near
     # product R15m 0.316->0.158. The append-only + keep-padding machinery in
     # load_selector stays, ready for the next feature.)
 )

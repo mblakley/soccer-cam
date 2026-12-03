@@ -1,14 +1,12 @@
 """Full-game candidate dumps: the marathon artifact behind selection-level work.
 
 Runs the (frozen) detector over a game's ACTIVE-PLAY span at ``--stride`` and writes
-per-frame candidates in resumable CHUNKS. One artifact, three consumers: corpus-level
-static-distractor mining, selection-level supervision at the volume the learned
-selector requires (EXP-DIST-24 re-open conditions), and targeted hard negatives for
-the next full retrain.
+per-frame candidates in resumable CHUNKS. Consumers: full-game tracker replay
+(``replay_fullgame``), camera-path planning (``plan_camera_path``) and selection-level
+work at the volume the learned selector requires (EXP-DIST-24 re-open conditions).
 
-The sampled grid is aligned to ``global % stride == 0`` so it intersects the AutoCam
-marathon's 0-mod-4 detection grid exactly (teacher matching needs no interpolation
-when ``stride`` is a multiple of 4).
+The sampled grid is aligned to ``global % stride == 0`` so dumps taken at different
+strides (multiples of each other) share frames exactly.
 
 Output layout (``--out`` directory):
   meta.json                     game, ckpt, params, ranges, chunk list
@@ -17,7 +15,7 @@ Output layout (``--out`` directory):
 Chunks that already exist are SKIPPED — kill/resume safe at chunk granularity.
 
     python -m training.cli.dump_game_candidates \
-      --ckpt G:/ballresearch/distill/runs/hm_reolink_hn2/best.pt \
+      --ckpt G:/ballresearch/runs/hm_reolink_hn2/best.pt \
       --game-dir "F:/Heat_2012s/2026.05.27 - vs Chili Vortex (away)" \
       --out G:/ballresearch/selector/fullgame/chili
 """
@@ -44,6 +42,27 @@ def sample_grid(
         start = ((max(lo, 0) + stride - 1) // stride) * stride
         out.extend(range(start, min(hi, total_frames), stride))
     return sorted(set(out))
+
+
+def load_fullgame_candidates(fullgame_dir: Path) -> tuple[list[int], dict, dict]:
+    """Load a ``dump_game_candidates`` artifact -> (ef, cands, meta). Candidate rows are
+    padded to the 4-tuple shape ``(x, y, score, size_px)`` (size unknown -> None).
+
+    Handles BOTH row formats: legacy 3-tuples ``(x, y, score)`` and current
+    4-tuples ``(x, y, score, size_px)`` — newer dumps carry the observed blob
+    diameter (candidates/2 schema). The 3-only unpack silently skipped
+    heat__2026.05.07 in every multi-game eval and aborted the Pittsford
+    camera-path plan (2026-07-23) before this fix.
+    """
+    meta = json.loads((fullgame_dir / "meta.json").read_text(encoding="utf-8"))
+    cands: dict[int, list[tuple]] = {}
+    for p in sorted(fullgame_dir.glob("part_*.pkl")):
+        with open(p, "rb") as fh:
+            for g, rows in pickle.load(fh).items():
+                cands[int(g)] = [
+                    (r[0], r[1], r[2], r[3] if len(r) > 3 else None) for r in rows
+                ]
+    return sorted(cands), cands, meta
 
 
 def chunk_spans(grid: list[int], chunk: int) -> list[tuple[int, int, list[int]]]:
@@ -113,7 +132,7 @@ def main() -> None:
     import torch
 
     from training.cli.eval_detector import infer_band
-    from training.data_prep import distill_dataset as dd
+    from training.data_prep import game_sidecars as dd
     from training.data_prep.heatmap_dataset import (
         _dewarp_mask_gray,
         _far_margin_polygon,

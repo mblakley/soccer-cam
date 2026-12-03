@@ -1,15 +1,12 @@
 """Build a VIEWPORT labeling set — label the expected rendered output (Mark, 2026-07-19).
 
-Instead of labeling balls, the annotator sees the currently planned viewport, AutoCam's
-aim, and the GT ball (when known) drawn on a full-frame strip, and places the focal
-point the broadcast SHOULD be centered on (sizing the view around it). Sets are queued
-from the segments that look worst to a viewer:
-
-  * round-trip WHIPS: fast, large pan excursions of the planned path that reverse
-    (net displacement << path length — the camera darted somewhere and came back);
-  * sustained DIVERGENCE from AutoCam's aim (both can't be right);
-
-ranked worst-first. Frames inside each segment are sampled on a stride grid.
+Instead of labeling balls, the annotator sees the currently planned viewport and the
+GT ball (when known) drawn on a full-frame strip, and places the focal point the
+broadcast SHOULD be centered on (sizing the view around it). Sets are queued from the
+segments that look worst to a viewer — round-trip WHIPS: fast, large pan excursions of
+the planned path that reverse (net displacement << path length — the camera darted
+somewhere and came back) — ranked worst-first (``--full-game`` instead spreads frames
+evenly over active play). Frames inside each segment are sampled on a stride grid.
 
     python -m training.cli.build_viewport_label_queue \
         --game-dir "F:/Heat_2012s/2026.06.06 - vs Fairport (away)" \
@@ -28,14 +25,11 @@ import numpy as np
 
 def find_segments(
     cx: np.ndarray,
-    vps: dict[int, tuple[float, float]],
     *,
     speed_thr: float,
     min_amp: float,
-    div_thr: float,
-    div_min_frames: int,
 ) -> list[tuple[int, int, float, str]]:
-    """(lo, hi, badness, kind) segments: round-trip whips + sustained AC divergence."""
+    """(lo, hi, badness, kind) segments: round-trip whips of the planned path."""
     n = len(cx)
     v = np.abs(np.diff(cx, prepend=cx[0]))
     fast = v > speed_thr
@@ -57,32 +51,6 @@ def find_segments(
         if amp >= min_amp and net / max(path, 1.0) < 0.5:
             out.append((max(0, i - 20), min(n - 1, j + 20), amp * 2.0, "whip"))
         i = j + 1
-    run: list[int] | None = None
-    for g in range(n):
-        ac = vps.get(g)
-        far = ac is not None and abs(cx[g] - float(ac[0])) > div_thr
-        if far:
-            run = [g, g] if run is None else [run[0], g]
-        else:
-            if run and run[1] - run[0] >= div_min_frames:
-                d = float(
-                    np.mean(
-                        [
-                            abs(cx[k] - vps[k][0])
-                            for k in range(run[0], run[1] + 1)
-                            if k in vps
-                        ]
-                    )
-                )
-                out.append((run[0], run[1], d, "diverge"))
-            run = None
-    if run and run[1] - run[0] >= div_min_frames:
-        d = float(
-            np.mean(
-                [abs(cx[k] - vps[k][0]) for k in range(run[0], run[1] + 1) if k in vps]
-            )
-        )
-        out.append((run[0], run[1], d, "diverge"))
     return sorted(out, key=lambda s: -s[2])
 
 
@@ -92,9 +60,8 @@ def load_cams(path: str) -> tuple[list[tuple[float, float, float]], int]:
 
     For the artifact, indices stay global-source-frame: the head [0, g_start)
     is padded with the first planned cam (constant -> zero velocity -> no fake
-    whip segments), and the returned g_start lets the caller drop AutoCam
-    viewport rows the planner never covered (no AC data -> no fake divergence
-    segments in the pad).
+    whip segments), and the returned g_start lets the caller skip the head the
+    planner never covered.
     """
     raw = Path(path).read_bytes()
     if raw[:1] != b"{":
@@ -142,15 +109,13 @@ def main() -> None:
     )
     ap.add_argument("--speed-thr", type=float, default=40.0)
     ap.add_argument("--min-amp", type=float, default=800.0)
-    ap.add_argument("--div-thr", type=float, default=1500.0)
-    ap.add_argument("--div-min-s", type=float, default=2.0)
     ap.add_argument("--priority", type=int, default=1)
     ap.add_argument(
         "--no-active-play-filter",
         action="store_true",
         help="keep warm-up / halftime / pre- & post-game frames (default: drop "
         "them — those are NOT broadcast content and the planner wanders wildly "
-        "with no ball, so they dominate the swing/divergence segments)",
+        "with no ball, so they dominate the swing segments)",
     )
     ap.add_argument("--no-hwaccel", action="store_true")
     args = ap.parse_args()
@@ -158,7 +123,7 @@ def main() -> None:
     import av
     import cv2
 
-    from training.data_prep import distill_dataset as dd
+    from training.data_prep import game_sidecars as dd
     from training.data_prep.segment_decode import iter_frames_from_segments
     from training.data_prep.warped_dataset import resolve_video_rotation
 
@@ -170,27 +135,11 @@ def main() -> None:
         if (gd / "ball_labels.jsonl").exists()
         else ({}, set())
     )
-    vps = (
-        dd.load_viewport(gd / "autocam_viewport.jsonl", offs)
-        if (gd / "autocam_viewport.jsonl").exists()
-        else {}
-    )
     cams, g0 = load_cams(args.cams)
-    if g0:
-        # camera_path/1 artifact: the planner never covered [0, g_start) —
-        # keep AC divergence sampling out of the padded head
-        vps = {g: v for g, v in vps.items() if g >= g0}
     cx = np.array([c[0] for c in cams])
     fps = 20.0
 
-    segs = find_segments(
-        cx,
-        vps,
-        speed_thr=args.speed_thr,
-        min_amp=args.min_amp,
-        div_thr=args.div_thr,
-        div_min_frames=int(args.div_min_s * fps),
-    )
+    segs = find_segments(cx, speed_thr=args.speed_thr, min_amp=args.min_amp)
     n_cams = len(cx)
     pad = int(args.pad_s * fps)
     if args.full_game:
@@ -208,7 +157,7 @@ def main() -> None:
         frames = grid
     else:
         if not segs:
-            raise SystemExit("no whip/divergence segments found — nothing to label")
+            raise SystemExit("no whip segments found — nothing to label")
         # contiguous stride grid over each PADDED segment (worst first) so the
         # annotator can scrub through the failure with surrounding context
         frames = []
@@ -222,7 +171,7 @@ def main() -> None:
 
     # Ship non-active-play frames (Mark 2026-07-21): warm-up/HT/pre-&post-game
     # are not broadcast content — the planner wanders with no ball there, so
-    # those frames flood the swing/divergence set. Drop any frame outside the
+    # those frames flood the swing set. Drop any frame outside the
     # first_half/second_half ranges from game_state. If game_state has no phases
     # (or mislabels them, e.g. first_half from frame 0), this is a no-op and the
     # game needs a phase-boundary fix — see the game-phase audit backlog.
@@ -285,7 +234,6 @@ def main() -> None:
             continue
         our = cams[g] if g < len(cams) else None
         gt = balls.get(g)
-        ac = vps.get(g)
         entries.append(
             {
                 "frame_idx": g,
@@ -297,7 +245,6 @@ def main() -> None:
                 ]
                 if our
                 else None,
-                "ac": [round(float(ac[0]), 1), round(float(ac[1]), 1)] if ac else None,
                 "gt": [round(float(gt[0]), 1), round(float(gt[1]), 1)] if gt else None,
             }
         )

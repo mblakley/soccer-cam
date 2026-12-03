@@ -329,7 +329,7 @@ Ordered by what must ship together vs what is independently safe.
    non-projectivity. Without step 5, step 4 fails silently — this is the single highest-risk
    dependency in the plan.
 6. Detector: rebuild the 76,875-crop store from archived video (labels unchanged), retrain, re-gate
-   on product viewport capture vs AutoCam per DECISIONS CURRENT STATE line 41.
+   on product viewport capture vs the reference model per DECISIONS CURRENT STATE line 41.
 
 **Never independent:** 4, 5, 6. A mesh write with a stale homography passes every existing guard.
 

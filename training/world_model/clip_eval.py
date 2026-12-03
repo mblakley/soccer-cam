@@ -1,10 +1,10 @@
-"""Score the world-model on an AutoCam-loses-ball clip vs human GT and AutoCam.
+"""Score the world-model on a hard-ball clip vs human GT and a reference viewport.
 
-The gold-standard validation (``autocam_loses_ball.md``): for a clip Mark flagged
-where AutoCam visibly loses the ball, we dump per-frame J peaks + MOG2 motion blobs
-(``<set>.json``), Mark labels the true ball position via the far-label app
-(``labels.json``), and we compare the world-model track to AutoCam's logged viewport
-(``autocam_<set>.json``) on the viewport-area metric (recall at a radius sweep up to
+The gold-standard validation (``reference_loses_ball.md``): for a clip Mark flagged
+where the reference model visibly loses the ball, we dump per-frame J peaks + MOG2 motion
+blobs (``<set>.json``), Mark labels the true ball position via the far-label app
+(``labels.json``), and we compare the world-model track to the reference model's logged
+viewport (``reference_<set>.json``) on the viewport-area metric (recall at a radius sweep up to
 R=400, the rendered-crop scale, per *viewport/area recall is the real metric*).
 
 This generalises :mod:`iron_eval` (Irondequoit) to the far-label clip format, so the
@@ -13,10 +13,10 @@ same harness scores every clip in the registry. Inputs (all SOURCE-pixel coords)
 - ``--peaks <set>.json``   ``{lo, hi, polygon, frames:{idx:{j:[[x,y,s]..], m:[[x,y,area]..]}}}``
 - ``--labels labels.json`` far-label GT: ``[{frame_idx, action, x, y}]`` (action
   ``ball`` = positioned GT; ``not_visible`` = occluded, no position, excluded from recall)
-- ``--autocam autocam_<set>.json`` (optional)  ``{frame: [x, y]}`` AutoCam viewport
+- ``--reference reference_<set>.json`` (optional)  ``{frame: [x, y]}`` reference viewport
 
     python -m training.world_model.clip_eval --peaks spc_clip1.json \
-        --labels labels.json --autocam autocam_clip1.json
+        --labels labels.json --reference reference_clip1.json
 
 Pure numpy. No GPU — candidates are precomputed by the dump harness.
 """
@@ -100,7 +100,7 @@ def load_gt(labels_path: str) -> list[tuple[int, float, float]]:
     return sorted(gt)
 
 
-def load_autocam(path: str) -> dict[int, tuple[float, float]]:
+def load_reference(path: str) -> dict[int, tuple[float, float]]:
     with open(path) as f:
         ac = json.load(f)
     return {int(k): (float(v[0]), float(v[1])) for k, v in ac.items()}
@@ -150,7 +150,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--peaks", required=True)
     ap.add_argument("--labels", required=True)
-    ap.add_argument("--autocam", default="")
+    ap.add_argument("--reference", default="")
     ap.add_argument(
         "--polygon",
         default="",
@@ -187,10 +187,10 @@ def main() -> None:
     print(f"\nviewport area-recall (veryfar) at R = {RADII} px:")
 
     fw, fh = 7680.0, 2160.0
-    if A.autocam:
-        ac = load_autocam(A.autocam)
+    if A.reference:
+        ac = load_reference(A.reference)
         report(
-            "AutoCam (logged viewport)",
+            "reference (logged viewport)",
             {f: ac[f] for f in ac if f in {g[0] for g in gt}},
             gt,
         )

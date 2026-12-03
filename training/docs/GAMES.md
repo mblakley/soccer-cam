@@ -25,7 +25,7 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   `flash__2026.05.10_vs_Upper_90_FC_home_11.19` — each has a same-date sibling entry that IS the real
   game. `heat__2025.07.12` has NO game footage at all. All `camera__*` entries are raw captures,
   auto-hidden from the field-edit picker.
-- **AutoCam distill coverage (for the geometry-conditioned detector):** 39/47 confirmed-polygon Dahua
+- **Reference-model detection coverage (for the geometry-conditioned detector):** 39/47 confirmed-polygon Dahua
   games have `*.mp4.jsonl` detections; thin outliers: `heat__2024.05.31_vs_Fairport_home` (167 lines),
   `flash__2025.06.14_vs_Vestal_home` (1,761).
 
@@ -211,17 +211,15 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   (DECISIONS 2026-06-15: WDR on, drc 150, dayNight=Color locked, saturation 150, contrast 140,
   sharpen 145, baked into `ReolinkCamera.apply_optimal_settings`). This is the first real-game footage
   shot with that profile, so it is **high-value for the ball detector if the calibration improved
-  far-ball contrast** — exactly the far-field separability the v4/distill detector is bottlenecked on.
+  far-ball contrast** — exactly the far-field separability the v4 heatmap detector is bottlenecked on.
   Worth prioritising for detections + a side-by-side far-ball-contrast comparison vs a pre-calibration
   Reolink game (e.g. 06-04 Irondequoit, same opponent/camera) once labels exist.
-- **Why no detections:** AutoCam ball-detection **crashed on 2026-06-15** (RDP-GPU contention — see the
-  AutoCam RDP/RAM-thrash notes); the per-segment `.mp4.jsonl` sidecar is empty (0 bytes). No ball
+- **Why no detections:** the reference-model detection run **failed on 2026-06-15** (GPU contention on the
+  server); the per-segment `.mp4.jsonl` sidecar is empty (0 bytes). No ball
   detections were produced, so the game is **not yet trainable**.
-- **Next step to make it trainable:** generate ball detections via a post-curve AutoCam distill run
-  (decrypted `balldet_fp16_dec.onnx` @ max_width 1600, the standard
-  `F:\archive\ball_distill\<game>\{ball_track.json,detections\segNN.json}` pipeline), **or** human
-  far-labels with the canonical far-label tool. Do NOT run that on the shared GPU while the distill
-  curve is using CUDA.
+- **Next step to make it trainable:** human far-labels with the canonical far-label tool (or a
+  reference-model detection run, archived privately). Do NOT run detection on the shared GPU while
+  another training run is using CUDA.
 - **Update 2026-07-12 — GOLDEN HOUR is a DETECTOR wall (EXP-DIST-43; supersedes the "no detections /
   not labeled" status above):** this is now a HELD-OUT eval game. Our HeatmapNet candidate dump exists
   (`G:\ballresearch\selector\fullgame_heldout\heat__2026.06.15_vs_Irondequoit_away`, stride-4, 8 parts)

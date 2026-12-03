@@ -369,7 +369,7 @@ def ball_restarts(base, gj=None, poly_src=None):
     upright field polygon in source px (used to auto-detect dahua detection orientation).
 
     Source priority, robust to header/short lines + missing keys (never raises):
-      1) reolink Once-native <video>.mp4.jsonl with {t, xy} (already on the game timeline, seconds);
+      1) the AutoCam app's <video>.mp4.jsonl with {t, xy} (already on the game timeline, seconds);
       2) dahua-segment games: autocam_detections.jsonl {seg, f, x, y, conf} (per-segment frame,
          raw space) -> global seconds via segment global_offset/fps, made upright by the auto-
          detected 180 flip; ball_track.jsonl (empty for these games) is the fallback."""
@@ -394,7 +394,7 @@ def ball_restarts(base, gj=None, poly_src=None):
         if len(T) >= 100:
             break
     # --- path 2: per-segment dahua detections {seg,f,x,y(,conf)} -> global seconds, made upright ---
-    # AutoCam ran on the raw (inverted) video so its x,y are in RAW space; field_polygon is upright
+    # The per-segment detections were produced on the raw (inverted) video so x,y are in RAW space; field_polygon is upright
     # => rotate 180 when video_rotation is +/-180. Primary source autocam_detections.jsonl (raw
     # per-frame ball candidates, deduped to the max-conf detection per frame); ball_track.jsonl
     # (empty for these games) is the fallback. Maps {seg,f} -> global sec via global_offset/fps.
@@ -429,7 +429,7 @@ def ball_restarts(base, gj=None, poly_src=None):
                 conf = float(r.get("conf", 1.0))
                 if (
                     conf < 0.3
-                ):  # drop low-confidence noise (autocam dumps candidates down to 0.05)
+                ):  # drop low-confidence noise (the sidecar keeps candidates down to 0.05)
                     continue
                 k = (seg, fr)
                 if k not in best or conf > best[k][2]:
