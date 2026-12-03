@@ -8,8 +8,8 @@
 - The Windows installer has a page that says it installs a Windows service and a logon
   task, and asks whether to check for updates (neither answer preselected). The answer
   reaches `[APP] auto_update` through the registry at the service's next start.
-- `auto_update = false` now means no scheduled check at all; a requested check
-  (`POST /api/update/check-now`) still runs once and waits for approval to install.
+- `auto_update = false` now means no scheduled check at all; the dashboard's
+  **Check for updates now** button (Updates panel) still runs one check and waits for approval to install.
 - Dashboard fonts are served from `web/static/fonts` (OFL licences beside them).
 - ONNX Runtime telemetry events are disabled at startup and wherever the runtime is
   imported. PRIVACY.md is updated to match.
