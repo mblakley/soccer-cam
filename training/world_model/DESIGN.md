@@ -13,8 +13,8 @@ hard constraints — one ball, no teleport, **fixed apparent size at a given fie
 speed (drag), gravity + bounce, lives in the field polygon + 3-D dome, persists through occlusion,
 leaves only via near-boundary restarts/goals — and the scene contains **other identical-looking
 balls** (sideline jugglers, bench balls, adjacent-field games) that **only context, not pixels, can
-reject**. The heatmap session proved a per-frame detector localizes well in a window (0.78 far-recall
-> the reference model 0.74) but collapses on full-frame search (0.29, 76% false-fire) and that a greedy tracker
+reject**. The heatmap session proved a per-frame detector localizes well in a GT-centred window (0.78
+far-recall; a different task from the reference model's full-frame 0.74) but collapses on full-frame search (0.29, 76% false-fire) and that a greedy tracker
 can't rescue it. The world-model uses the levers it lacked: size-at-location prior, single-object
 global trajectory, occlusion persistence, full-likelihood track-before-detect.
 
