@@ -897,10 +897,9 @@ GPU cycles mostly returned noise over the same span; labels outrank GPU as margi
    (no consumer = no ask; aerial stays unlabeled until an aerial experiment exists);
    (b) estimated clicks; (c) why THIS queue beats the alternatives per click right now.
    Never "more labels" generically.
-2. **Confirm-not-draw is the default**: every queue is SEEDED from champion outputs (the
-   field-editor pattern — confirm or drag, never draw from scratch), and DISAGREEMENT
-   sampling (champion-vs-the reference model or arm-vs-arm frames) beats uniform sampling — agreements
-   label themselves.
+2. **Confirm-not-draw is the default**: every queue is SEEDED from our champion model's outputs
+   (the field-editor pattern — confirm or drag, never draw from scratch). Queue-sampling rules are
+   kept privately.
 3. **Exchange rate tracked** in `training/docs/LABELING_LOG.md`: labels/session + what each
    batch decided; future asks ranked on that evidence.
 4. **Priority order now:** Pittsford Dahua human set FIRST (gates the only human-GT
