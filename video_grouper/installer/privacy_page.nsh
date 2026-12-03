@@ -29,7 +29,7 @@ Function PrivacyPageShow
     ${NSD_CreateLabel} 0 0 100% 52u "${DISPLAYNAME} installs two things that run without you starting them:$\r$\n$\r$\n  -  a Windows service, SoccerCamService, which starts with Windows and runs in the background, even when nobody is signed in; and$\r$\n  -  a logon task, ${TRAY_TASK_NAME}, which starts the tray icon each time someone signs in.$\r$\n$\r$\nUninstalling removes both."
     Pop $0
 
-    ${NSD_CreateLabel} 0 58u 100% 28u "Updates: ${DISPLAYNAME} can ask GitHub for a newer release at startup and every hour, then download and install it once no work is running. Each check sends your IP address to GitHub, nothing else."
+    ${NSD_CreateLabel} 0 58u 100% 28u "Updates: ${DISPLAYNAME} can ask GitHub for a newer release at startup and every hour, then download and install it once no work is running. Each check sends GitHub your IP address and ordinary request headers, with no account or identifier."
     Pop $0
 
     ${NSD_CreateRadioButton} 8u 88u 95% 12u "Check for updates and install them automatically"
