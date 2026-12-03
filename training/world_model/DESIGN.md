@@ -682,7 +682,7 @@ homography), clip-1 73 far balls:
 | 12 m | 0.55 | 0.00 |
 | **median miss** | **11.5 m** | **79.6 m** |
 
-**Two-sided truth:** the world-model still **crushes the reference model** (never within 12 m; 79.6 m off median —
+**Two-sided truth:** the world-model still **crushes the app's framing** (which is never within 12 m; 79.6 m off median —
 fully lost), **but its own absolute accuracy at the far corner is loose** (~11.5 m median, within 5 m only
 26%). A few px of detector/geometry error at a deep corner blows up to ~10 m on the field — which is why
 the render doesn't look locked on. **Decision: meters is the metric we live by from now** (`@R*px`
@@ -784,7 +784,7 @@ Mark labelled Spencerport clips 2–5. Scored all 5 in **meters** (world-model v
 | 4 | 50 m | **37 m** | 0.88 |
 | 5 | 104 m | **25 m** | 0.86 |
 
-**The world-model is WORSE than the reference model on 4 of 5 clips.** Clip-1 only won because the reference model *totally*
+**The world-model is WORSE than the app's framing on 4 of 5 clips.** Clip-1 only won because the app's framing *totally*
 failed there (the favorable case that earlier looked like a general win — it wasn't). The candidate ceiling
 is 0.66–0.88 everywhere (the ball IS detected within 5 m), so this is a pure **selection failure**.
 
