@@ -871,7 +871,12 @@ def cmd_aim(a) -> None:
     poly = np.asarray(gj["field_polygon"], float)
     geom = build_field_geometry(poly)
     src_w, src_h = int(segs[0]["w"]), int(segs[0]["h"])
-    out: dict = {"game_id": gj["game_id"], "aim_lag": lag, "aim_corr": round(corr, 3)}
+    out: dict = {
+        "game_id": gj["game_id"],
+        "aim_lag": lag,
+        "aim_corr": round(corr, 3),
+        "aim_shift_used": a.aim_shift,
+    }
     for name, dump_path in zip(a.names, a.dumps, strict=False):
         d = pickle.loads(Path(dump_path).read_bytes())
         ef = [int(g) for g in d["ef"]]
@@ -888,10 +893,10 @@ def cmd_aim(a) -> None:
         plan = plan_camera(traj, src_w=src_w, src_h=src_h, depth01=depth)
         dx, gt_ours, gt_ref = [], [], []
         for g in range(g0, g1):
-            if not active(g) or g + lag not in aim:
+            if not active(g) or g + a.aim_shift not in aim:
                 continue
             cx, cy, _ = plan[g - g0]
-            ax, ay = aim[g + lag]
+            ax, ay = aim[g + a.aim_shift]
             dx.append(abs(cx - ax))
             if g in balls:
                 bx, by = balls[g]
@@ -975,6 +980,13 @@ def main() -> None:
     m.add_argument("--game-dir", required=True)
     m.add_argument("--dumps", nargs="+", required=True)
     m.add_argument("--names", nargs="+", required=True)
+    m.add_argument(
+        "--aim-shift",
+        type=int,
+        default=0,
+        help="compare our frame g with aim frame g+shift. Default 0: both cameras are "
+        "graded at the frame viewers see; the best GT-correlation lag is reported only",
+    )
     m.add_argument("--out", default=None)
     c = sub.add_parser("clicks")
     c.add_argument("--props", required=True)
