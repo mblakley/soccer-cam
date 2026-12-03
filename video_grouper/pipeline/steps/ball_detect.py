@@ -22,6 +22,12 @@ model-tiering notes):
 
 The artifact records where the model came from (``model``), so ``ball_select``
 can find the selector that ships inside the same model version.
+
+When field_detect found no field (its polygon is the neutral full frame,
+``"found": false``), or the model needs metric field geometry the outline
+cannot give, detection does not run: the step writes a valid, empty
+candidates artifact and a warning, and the pipeline goes on to a neutral camera
+path and the rendered video.
 """
 
 from __future__ import annotations
@@ -42,6 +48,7 @@ from video_grouper.inference.ball_detector import (
     BoxFormat,
     create_session,
     detect_video_candidates,
+    model_input_channels,
 )
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -97,19 +104,70 @@ class BallDetectStepConfig(BaseModel):
     detect_target_width: int | None = None
 
 
-def _load_polygon(path: str | None) -> np.ndarray | None:
+NO_FIELD_WARNING = "no field found, so no ball detection ran"
+NO_GEOMETRY_WARNING = (
+    "the field outline does not give the geometry this model needs, so no ball "
+    "detection ran"
+)
+
+
+def _load_field(path: str | None) -> tuple[np.ndarray | None, bool]:
+    """(polygon, found). ``found`` is False for field_detect's neutral
+    full-frame polygon (``"found": false``)."""
     if not path:
-        return None
+        return None, False
     try:
         with open(path, encoding="utf-8") as f:
             payload = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError) as e:
         logger.warning("detect: field polygon %s unusable (%s)", path, e)
-        return None
+        return None, False
     poly = payload.get("polygon")
     if not poly or len(poly) < 3:
-        return None
-    return np.asarray(poly, float)
+        return None, False
+    return np.asarray(poly, float), payload.get("found", True) is not False
+
+
+def _write_empty_candidates(
+    video_path: str,
+    output_json_path: str,
+    cfg: BallDetectStepConfig,
+    reason: str,
+    model_info: dict | None = None,
+) -> None:
+    """A valid candidates/2 artifact with no candidates: "found no ball".
+
+    Carries the video's real size, rate and frame count, so ball_select makes a
+    full-length (empty) trajectory and the camera path covers the whole video.
+    """
+    import av
+
+    with av.open(video_path) as container:
+        stream = container.streams.video[0]
+        fps = float(stream.average_rate) if stream.average_rate else 20.0
+        n_frames = int(stream.frames or 0)
+        if n_frames <= 0:
+            if stream.duration is not None and stream.time_base is not None:
+                seconds = float(stream.duration * stream.time_base)
+            elif container.duration is not None:
+                seconds = container.duration / av.time_base
+            else:
+                seconds = 0.0
+            n_frames = int(round(seconds * fps))
+        artifact: dict[str, Any] = {
+            "schema": "candidates/2",
+            "stride": cfg.detect_frame_interval,
+            "src_w": int(stream.codec_context.width),
+            "src_h": int(stream.codec_context.height),
+            "fps": fps,
+            "n_frames": max(n_frames, 1),
+            "frames": {},
+            "skipped": reason,
+        }
+    if model_info:
+        artifact["model"] = model_info
+    with open(output_json_path, "w", encoding="utf-8") as f:
+        json.dump(artifact, f)
 
 
 def _run_detection_with_session(
@@ -171,11 +229,25 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         in_path = Path(cast(str, manifest.get("input_path")))
         detections_path = in_path.with_name("detections.json")
 
-        polygon = _load_polygon(manifest.get("field_polygon_path"))
+        polygon, found = _load_field(manifest.get("field_polygon_path"))
         if polygon is None:
+            # A pipeline without field_detect (or a deleted artifact) is a
+            # configuration error, not "no field": field_detect always writes
+            # a polygon, the neutral full frame when it finds no field.
             raise RuntimeError("detect: missing field polygon. Run field_detect first.")
+        if not found:
+            await self._skip(manifest, in_path, detections_path, NO_FIELD_WARNING)
+            return True
 
         session, model_info = await self._open_model(ctx)
+        if model_input_channels(session) == 4:
+            from video_grouper.inference.world_geometry import build_field_geometry
+
+            if not build_field_geometry(polygon).valid:
+                await self._skip(
+                    manifest, in_path, detections_path, NO_GEOMETRY_WARNING, model_info
+                )
+                return True
 
         count = await asyncio.to_thread(
             _run_detection_with_session,
@@ -189,6 +261,27 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         logger.info("detect: wrote %d candidate frames to %s", count, detections_path)
         manifest.put("detections_path", str(detections_path))
         return True
+
+    async def _skip(
+        self,
+        manifest: PipelineManifest,
+        in_path: Path,
+        detections_path: Path,
+        reason: str,
+        model_info: dict | None = None,
+    ) -> None:
+        """Write the empty result and say why: finding no ball is a valid result."""
+        await asyncio.to_thread(
+            _write_empty_candidates,
+            str(in_path),
+            str(detections_path),
+            self.config,
+            reason,
+            model_info,
+        )
+        logger.warning("detect: %s; wrote an empty %s", reason, detections_path)
+        manifest.warn(reason)
+        manifest.put("detections_path", str(detections_path))
 
     async def _open_model(self, ctx: StepContext) -> tuple[Any, dict]:
         """Pick the model source and open it -> (session, artifact ``model`` info)."""

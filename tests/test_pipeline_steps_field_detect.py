@@ -128,23 +128,8 @@ async def test_field_detect_writes_polygon_and_manifest(tmp_path, monkeypatch):
     assert len(payload["polygon"]) == 10
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("result", [None, ([[0, 0]] * 9, 0.9)])
-async def test_field_detect_requires_ten_points(tmp_path, monkeypatch, result):
-    monkeypatch.setattr(
-        "video_grouper.pipeline.steps.field_detect.create_field_session",
-        lambda *a: object(),
-    )
-    monkeypatch.setattr(
-        "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
-        lambda *a: result,
-    )
-    manifest = _manifest(tmp_path)
-    with pytest.raises(RuntimeError, match="10-point field polygon"):
-        await create_step("field_detect", {"model_path": "f.onnx"}).run(
-            manifest, _ctx(tmp_path)
-        )
-    assert manifest.get("field_polygon_path") is None
+# No usable polygon no longer fails the step: it writes the neutral full-frame
+# polygon with a warning. See tests/test_pipeline_neutral_defaults.py.
 
 
 def test_render_defaults_to_full_frame_polygon():

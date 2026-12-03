@@ -1027,6 +1027,15 @@ def _render_pipeline_steps(steps: list[dict]) -> str:
             f'<div class="hint wrap-anywhere"><span class="err">'
             f"{html.escape(failed['step_id'])}: {html.escape(err)}</span></div>"
         )
+    # Steps that completed with a neutral fallback ("field not found; used the
+    # full frame") say so, so a finished video isn't mistaken for a full one.
+    for step in steps:
+        warning = step.get("warning")
+        if step["status"] == "complete" and warning:
+            err_html += (
+                '<div class="hint wrap-anywhere">'
+                f"{html.escape(step['step_id'])}: {html.escape(str(warning))}</div>"
+            )
     return f'<div class="row hint">{"".join(badges)}</div>{err_html}'
 
 
