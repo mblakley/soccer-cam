@@ -52,7 +52,7 @@ def _make_group(tmp_path):
     return storage, group
 
 
-async def _run(tmp_path, already, status=None):
+async def _run(tmp_path, already, status=None, during_upload=None):
     storage, group = _make_group(tmp_path)
     if status is not None:
         (group / "state.json").write_text(
@@ -67,6 +67,8 @@ async def _run(tmp_path, already, status=None):
 
     def fake_upload(path, title, description, privacy_status=None, playlist_id=None):
         uploaded.append(os.path.basename(path))
+        if during_upload is not None:
+            during_upload(group)
         return "NEWID-" + os.path.basename(path)
 
     cfg = MagicMock()
@@ -172,4 +174,56 @@ async def test_a_successful_retry_uploads_the_processed_video_once(tmp_path):
     assert ok is True
     assert uploaded == ["g.mp4"]
     assert recorded == {"raw": "FULLFIELD", "processed": "NEWID-g.mp4"}
+    assert _status(tmp_path) == "complete"
+
+
+@pytest.mark.parametrize("status", ["pipeline_queued_reprocess", "pipeline_cancelled"])
+@pytest.mark.asyncio
+async def test_a_queued_or_cancelled_run_uploads_only_the_full_field_video(
+    tmp_path, status
+):
+    """A retry queued before this upload starts moves the group off
+    ``pipeline_failed``, but its render is not done: the file at the processed
+    path is still the failed run's. Only the full-field video goes up, and the
+    status is left for the retry."""
+    ok, uploaded, recorded, _ = await _run(tmp_path, already=None, status=status)
+    assert ok is True
+    assert uploaded == ["g-raw.mp4"]
+    assert "processed" not in recorded
+    assert _status(tmp_path) == status
+
+
+@pytest.mark.asyncio
+async def test_a_running_pipeline_uploads_only_the_full_field_video(tmp_path):
+    def running(_group):
+        return True
+
+    with patch("video_grouper.pipeline.reprocess.is_pipeline_running", running):
+        ok, uploaded, _, _ = await _run(tmp_path, already=None, status="trimmed")
+    assert ok is True
+    assert uploaded == ["g-raw.mp4"]
+    assert _status(tmp_path) == "trimmed"
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_finishes_during_the_full_field_upload_is_uploaded(
+    tmp_path,
+):
+    """The retry completes while the hour-long full-field upload runs. Its own
+    upload request is dropped (this task holds the queue slot), so this task
+    uploads the processed video before it ends."""
+
+    def retry_completes(group):
+        state = json.loads((group / "state.json").read_text(encoding="utf-8"))
+        if state["status"] == "pipeline_failed":
+            state["status"] = "pipeline_complete"
+            (group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    ok, uploaded, recorded, ids = await _run(
+        tmp_path, already=None, status="pipeline_failed", during_upload=retry_completes
+    )
+    assert ok is True
+    assert uploaded == ["g-raw.mp4", "g.mp4"]
+    assert recorded == {"raw": "NEWID-g-raw.mp4", "processed": "NEWID-g.mp4"}
+    assert ids == ("NEWID-g.mp4", "NEWID-g-raw.mp4")
     assert _status(tmp_path) == "complete"
