@@ -83,5 +83,5 @@ champion-J exports cleanly to ONNX (4.2 MB, dynamic H/W). **No accuracy was trad
   `HeatmapNet(out_ch=2)` multi-task foundation · `EXP-13/14` tracker tapped out · `EXP-16/17/18` speed.
 - Test suite green (49 world-model tests); lint/format clean.
 
-**One-line takeaway:** *We beat the reference model now, and we can run it fast enough on your laptop's iGPU. The next
+**One-line takeaway:** *We beat the app's framing on clip-1 now, and we can run it fast enough on your laptop's iGPU. The next
 win is the detector — bring the labels.*
