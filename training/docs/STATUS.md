@@ -1674,7 +1674,7 @@ IoU-mAP is meaningless. **v4 is now a ball-center HEATMAP + multi-frame detector
 - **Blocked on human far-ball labels.** Far-label tool (annotation server `:8650`, Tailscale
   `trainer.goat-rattlesnake.ts.net`) was rebuilt **gap-centric** ("ball went far and got lost"
   frames): sets `heat_0527_segA/b/c/d` (~362 gap frames)
-  await labels; `irondequoit` (162) = eval GT. Tool: pre-seeds reference-model hints, `F` jumps gap-to-gap, arrow
+  await labels; `irondequoit` (162) = eval GT. Tool: shows each set's pre-seeded reference-model hints (manifests are built outside the server), `F` jumps gap-to-gap, arrow
   marker, full-height strips.
 - Field polygons human-edited via the unified, **resolution-aware** `annotate.html` field editor
   (`/api/field-boundary` now serves the 7680×2160 v4 clips from `D:/training_data/v4_fields`).

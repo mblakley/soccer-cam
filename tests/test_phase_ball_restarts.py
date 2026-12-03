@@ -3,7 +3,8 @@
 A restart is the tracked point still for ~1.5 s and then moving off. Single-video games
 read the app's ``<video>.mp4.jsonl`` {t, xy} camera-framing sidecar, a proxy for the
 ball's position; per-segment games (a ``game.json`` with
-segments) read the game's ``ball_track.jsonl`` {seg, f, x, y, conf}.
+segments) fall back to the game's ``ball_track.jsonl`` {seg, f, x, y, conf} when the sidecar
+has fewer than 100 points.
 """
 
 from __future__ import annotations
