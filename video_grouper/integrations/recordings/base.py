@@ -77,6 +77,13 @@ class IRecordingSink(Provider, ABC):
         True iff the sink recorded it. Not supported by default."""
         return False
 
+    async def video_available(
+        self, group_dir: str, video_url: str, *, recording_ref: str | None = None
+    ) -> bool:
+        """A video reported unavailable plays again (the claim was released):
+        undo ``video_unavailable``. True iff the sink recorded it."""
+        return False
+
     @abstractmethod
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         """The game's phase boundaries (``{times:{kickoff,...}, ok, source}``).
