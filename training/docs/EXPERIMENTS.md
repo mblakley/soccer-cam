@@ -2538,7 +2538,7 @@ full candidate × ball-state Viterbi (§3b) with out-of-frame ballistic coast.
 
 ## EXP-BALL-30: track-audit adjudication — labels vindicated; "teleports" are AERIAL balls the tracker fumbles (2026-07-06)
 
-**Method:** label-queue builder `--criteria diverge` (track-audit sets, Mark's design): per game, flag
+**Method:** label-queue builder `--criteria diverge` (builder since removed; track-audit sets, Mark's design): per game, flag
 (a) human-label-vs-track disagreements >10 m, (b) raw-selection world jumps >2.5 m/frame (`teleport`),
 (c) sustained miss runs — each with ±2 dump-step context frames; hint marker = the track's own position.
 Mark labeled 3 full games (Chili, Pittsford 05.07, Lakefront) + 2 partial. Adjudication = meters between
@@ -4020,7 +4020,7 @@ Scratch on the server (`G:\ballresearch\<run>\exp_ball_10.py` + `exp_ball_10_sel
 `spc_normal1` (top-1 R15 0.153, ceiling 0.66) — but that GT turned out to be geometrically **far-third only**
 (all 113 balls y 7–392 of 2160). So the named "selection collapse" was only ever proven on FAR play. Mark
 labeled a clean **mid/near** GT on the 6/15 Heat game — `heat_0615_normlowconf1` (84 ball labels, EXP-BALL-05's
-hard-NORMAL low-conf set; every frame was pre-seeded with a hint from a reference model, which he accepted or
+hard-NORMAL set; every frame was pre-seeded with a hint from a reference model, which he accepted or
 corrected). Is the collapse FAR-ONLY (→ system is close to the reference model in bulk mid/near play) or
 WHOLE-GAME (→ selector overhaul mandatory)?
 
@@ -4095,7 +4095,7 @@ collapse (0.27 recovery / 0.22 R15) matches the reference-label detector's far c
 far-vs-near *trend* is robust; the absolute mid/near reference-label number is still unmeasured. (2) **The reference-model baseline
 is RAW DETECTION, not VIEWPORT** — the 6/15 render crashed, so there is no tracked-camera baseline; the "reference model"
 row here equals det top-1 (it is the same stream). The strong reference-model viewport baseline (0.748 on `spc_normal1`)
-has no 6/15 analogue. (3) **GT y-distribution** — genuinely mid/near (median 680, 21% far) but it is a *low-conf*
+has no 6/15 analogue. (3) **GT y-distribution** — genuinely mid/near (median 680, 21% far) but it is an
 active-learning set of hard cases, so it over-samples hard/ambiguous mid/near cases vs a
 random mid/near sample — if anything that BIASES the recovery numbers DOWN, strengthening the FAR-ONLY verdict.
 (4) **Meters** via the valid 6/15 homography (reproj OK); px-R40 numbers (much lower, e.g. top-1 7/84) are a
@@ -4232,7 +4232,7 @@ NOT a near/mid-field discrimination test. (EXP-BALL-03 assumed this stretch was 
 | split (GT) | n | det top-1 R10 | det top-1 R15 | det ceil R10 | det ceil R15 | reference-viewport R15 | reference-rawDet R15 |
 |---|---|---|---|---|---|---|---|
 | **NORMAL_clean** (human `spc_normal1`) | 111 | 0.072 | **0.153** | 0.604 | **0.658** | **0.748** | 0.000 |
-| NORMAL_confounded (reference-proxy, from curve N=4 = same clean GT) | 111 | 0.072 | 0.153 | 0.604 | 0.658 | 0.748 | — |
+| NORMAL at curve N=4 (human `spc_normal1`, same GT as the row above) | 111 | 0.072 | 0.153 | 0.604 | 0.658 | 0.748 | — |
 | NORMAL_confounded ORIGINAL (curve **N=1**, pre-label proxy, n=283) | 283 | 0.028 | 0.155 | 0.367 | 0.629 | 0.958 | — |
 | HARD (human far, curve N=4) | 236 | 0.339 | 0.356 | 0.593 | 0.712 | 0.110 | 0.411 |
 
@@ -4377,7 +4377,7 @@ calibration effect.
 **Artifacts:** `G:/ballresearch/<run>/contrast_cmp/` — 12 ball crops (`{PRE,POST}cal_*_cy*.png`), 2 context
 crops (`*_CONTEXT_*.png`), `picks.json`, `crop_index.json` (per-crop metrics).
 
-## EXP-BALL-05: 6/15 hard-NORMAL low-conf active-learning label set `heat_0615_normlowconf1` (2026-06-24)
+## EXP-BALL-05: 6/15 hard-NORMAL active-learning label set `heat_0615_normlowconf1` (2026-06-24)
 
 **Status:** DONE — set built + served + vision-verified. Additive, CPU-only; did NOT disturb the running
 curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished naturally during this work,
@@ -4420,7 +4420,7 @@ far/seeded gate, so every selected frame is reachable today; the pre-seeded hint
 (use the **U / "Next unlabeled"** sweep — these are NORMAL, not far; C to accept the pre-seeded hint, click to
 correct, N not-visible, O out-of-play).
 
-**Conclusion:** 116-frame hard-NORMAL low-conf AL set built on the real 6/15 game, complementing the FAR
+**Conclusion:** 116-frame hard-NORMAL AL set built on the real 6/15 game, complementing the FAR
 `heat_0615_gaps1` set. Once labeled it gives the first human GT on the detector's actual failure mode
 (normal-field discrimination) for a production Reolink game — the highest-value labeling available now.
 
