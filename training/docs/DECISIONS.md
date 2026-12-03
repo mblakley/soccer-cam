@@ -104,15 +104,14 @@ trained on it more than halves v2's mean pixel error (19.2 vs 54.2 px) and its p
 the no-field frames fixed that and made the field outline more accurate too.
 
 
-## 2026-12-03: Training-label records are kept in the repository only in neutral terms
+## 2026-12-03: How training-label provenance is described in this repository
 
-**Decision:** Training-label records in this repository describe labels as human-set or as produced by our
-own models. Where one of our models was trained on another model's outputs, the record says "labels from a
-reference model" and nothing more. Material on training from other models' outputs, and on third-party
-label sources, lives in the private archive, not in the repository.
+**Decision:** Records describe where a training label came from, truthfully, in one of three ways:
+"human-set" for a placement a person made; a hint that a person reviewed or corrected is described as
+exactly that; and a machine-generated target from another model is "labels from a reference model".
+Records keep measured results. Material removed from these records under this rule is kept privately.
 
-**Why:** This is a public repository. The records stay truthful about where labels came from without
-carrying third-party material.
+**Why:** This is a public repository; the provenance terms stay truthful and consistent.
 
 ---
 
@@ -1152,7 +1151,7 @@ family gaming PC and games preempt everything, incl. one crash under combined lo
 ## 2026-07-17: Crop-store indexes are IMMUTABLE and VERSIONED — no in-place mutation, every run records its data (Mark: blocking, before all further experiments)
 
 **Trigger:** EXP-BALL-55 — the hn5 chain mutated `crops_reolink/index.json` in place (−480
-GT-guarded negatives, +782 corroboration negatives), so an entire three-lever experiment batch
+GT-guarded negatives, +782 hn5 negatives), so an entire three-lever experiment batch
 (EXP-BALL-51/52/53) silently trained on hn5's data while comparing itself against hn4's baseline.
 ~3 GPU-days of results voided; recovery was only possible because the miner happened to leave an
 ad-hoc backup (`index.prehn5.json`).
@@ -1232,9 +1231,8 @@ the full *decode*, not the full read — still ~an order of magnitude less decod
 
 **The decision.** We train OUR ball **detector** (HeatmapNet) and run it through OUR **existing** tracker
 (`world_model.reranker.track_ball`) to produce the viewport. We do **not** train a viewport/end-to-end model.
-The detector's training labels were labels from a reference model, with human ball labels overriding them,
-restricted to active play and in-field frames. Measured basis: EXP-BALL-16. The detailed label-generation
-record moved to the private archive.
+The detector's training labels were labels from a reference model, with human ball labels overriding them.
+Measured basis: EXP-BALL-16.
 
 ---
 
@@ -1438,8 +1436,8 @@ per-band selection success is 0.27 far / 0.57 mid / 0.71 near — **near/mid arg
 any tracking**. The only hole is the far third. Far is *not* a tracker problem: our shipped meters-Viterbi/
 Kalman adds nothing on far (0.153→0.153) and its teleport gate hard-forbids the correct far candidate 82.5%
 of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A dumb far-follow
-with **no selection intelligence** — argmax → ~3 s recency-weighted pixel-space moving average, no
-rejection — **doubles** our far recall (0.153→0.342) but caps there: an oracle
+with **no selection intelligence** — per-frame argmax → a simple pixel-space temporal smoother, no
+outlier rejection — **doubles** our far recall (0.153→0.342) but caps there: an oracle
 *perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same smoother (smoothing
 is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
 
@@ -1477,8 +1475,8 @@ seconds→frames with.
   `game_phases`). It is read by the standard accessor `gamedata_sources.play_windows()` and directly by the
   training pipeline (`iter_run.py` crop gate, `orchestrator.py` curve eligibility). No new side-file was
   created — that would have violated the "one canonical store, never invent side-files" rule.
-- **Key = `guzzetta__2026.06.15_vs_Irondequoit`** (the `ball_ref` archive-dir name), NOT the registry id
-  `heat__…`. Every existing entry is keyed by the archive-dir name, and `iter_run.py`/`orchestrator.py` do an
+- **Key = `guzzetta__2026.06.15_vs_Irondequoit`** (the private detections archive's directory name), NOT the registry id
+  `heat__…`. Every existing entry is keyed by that directory name, and `iter_run.py`/`orchestrator.py` do an
   **exact-key** lookup on that name. Heat archives carry the legacy `guzzetta__` prefix. The registry-id
   fallback in `gamedata_sources.play_windows()` (token-overlap ≥4) still resolves `heat__…away` to this entry
   unambiguously (overlap 5; the 6/04 sibling is overlap 3 and has `windows:null`).

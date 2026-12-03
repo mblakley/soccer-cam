@@ -243,9 +243,10 @@ DECISIONS/EXPERIMENTS as applicable); nothing stranded (nothing uncommitted or u
 other repositories' internal trackers or item numbers, no business matters (pricing, plans,
 strategy, release-readiness reviews of other products), and no reverse-engineering material beyond
 what the repository already documents. This project is always in a released state; there is no
-"launch" here. No references to training on another model's outputs or to third-party models as a
-label source: describe training labels as human-set or as our own models' outputs (or "labels from
-a reference model").
+"launch" here. Describe where training labels came from truthfully and without naming third-party
+models: "human-set" for placements a person made; a hint a person reviewed or corrected is described
+as exactly that; machine-generated targets from another model are "labels from a reference model".
+How such labels were generated is not recorded here.
 
 **History.** History was rewritten on 2026-11-28. Any clone or worktree created before then must be
 re-cloned or hard-reset to the rewritten remote before use, and no branch or commit from before that

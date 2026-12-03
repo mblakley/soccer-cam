@@ -30,8 +30,8 @@ Status: `pending` (awaiting extraction) → `gt` (true ball positions verified) 
 | 5 | heat__2026.05.31_vs_Spencerport | 14:45 | 14:57 | ? | **dumped — awaiting label** | `spc_clip5.json` (59 frames). `?set=spc_clip5`. |
 
 Score a dumped+labelled clip with: `python -m training.world_model.clip_eval --peaks spc_clipN.json
---labels labels.json --reference reference_clipN.json` (peaks + the reference viewport sidecar on the box at `G:\ballresearch\`,
-labels at `D:\training_data\far_label\spc_clipN\labels.json`).
+--labels labels.json --reference <viewport_json>`, where `<viewport_json>` is the clip's viewport file
+(peaks + viewport files on the box at `G:\ballresearch\`, labels at `D:\training_data\far_label\spc_clipN\labels.json`).
 
 ## Games still to source (held-out Reolink, field polygon on disk → turnkey)
 - `heat__2026.05.07 vs Pittsford`
