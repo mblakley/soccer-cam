@@ -1513,7 +1513,7 @@ data-scaling study.
 
 ### 2026-06-24 — Built 6/15 hard-NORMAL active-learning set `heat_0615_normlowconf1` (EXP-DIST-05)
 - **The detector's bottleneck is NORMAL play, not far balls** — the corrected curve's rows show it:
-  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) vs the reference model 0.958 (circular, EXP-DIST-08) / 0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
+  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the reference model's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the reference model's viewport 0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
 - **Built `heat_0615_normlowconf1` (116 frames)**: mid/near-field (NORMAL band) frames from 6/15's active
