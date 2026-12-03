@@ -1,6 +1,22 @@
 # Current Status
 
-*Last updated: 2026-12-02 — Scheduled uploads keep the selected Team Tech Tools game.*
+*Last updated: 2026-12-02 — One camera can route recordings across team schedules.*
+
+## 2026-12-02 — Share a camera across selected Team Tech Tools teams
+
+In **Settings → TTT → Recording team**, select the teams that share this
+installation. A recording with a single game overlapping its captured spans
+uses that team and game. Soccer Cam checks the selected schedules before
+assigning footage. When games overlap, the Status page offers a game picker.
+The choice survives restart. Soccer Cam verifies the registered camera and
+team before upload, and Team Tech Tools rechecks the game at publication.
+
+In a signed-in local rehearsal, two successive recordings from one camera
+attached automatically to different teams. A third stayed local until the
+manager chose one of the overlapping games on the mobile Status page. The
+worker kept all 150 generated frames for each recording. The YouTube result
+was simulated, and local TTT verified the camera, team and game for every
+publication. The worker requires the paired exact-game TTT API.
 
 ## 2026-12-02 — Keep a scheduled upload available for review
 

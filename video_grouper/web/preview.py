@@ -284,7 +284,33 @@ def render_all() -> dict[str, str]:
     pages["recording-team.html"] = chrome.notice_page(
         "Soccer Cam",
         "Recording team",
-        setup_router._render_ttt_body(ttt_status, teams, "team-2", manage=True),
+        setup_router._render_ttt_body(
+            ttt_status, teams, "team-2", manage=True, shared_team_ids=list(teams)
+        ),
+    )
+    group = "2026.08.22-09.30.00"
+    from video_grouper.web.auth_server import _scheduled_game_form
+
+    pages["choose-game.html"] = chrome.notice_page(
+        "Soccer Cam",
+        "Choose a game",
+        f"<p>Recording <code>{group}</code></p>"
+        + _scheduled_game_form(
+            f"/recordings/{group}/game",
+            [
+                {
+                    "ttt_team_id": team_id,
+                    "game_id": f"game-{index}",
+                    "team_name": team_name,
+                    "opponent_name": opponent,
+                    "start_time": "2026-08-22T09:45:00",
+                    "location": "Elm Park",
+                }
+                for index, ((team_id, team_name), opponent) in enumerate(
+                    zip(teams.items(), ("Riverside", "Westvale"), strict=True)
+                )
+            ],
+        ),
     )
 
     # Tally states, so all four are reviewable side by side.
@@ -313,6 +339,11 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ("setup.html", "Setup wizard — camera step", "/setup/camera"),
             ("setup-team.html", "Setup wizard — recording team", "/setup/ttt"),
             ("recording-team.html", "Recording team settings", "/setup/ttt/team"),
+            (
+                "choose-game.html",
+                "Choose a game",
+                "/recordings/2026.08.22-09.30.00/game",
+            ),
             ("stitch.html", "Seam calibration", "/stitch"),
             ("signed-in.html", "Signed in", "after OAuth"),
         ],

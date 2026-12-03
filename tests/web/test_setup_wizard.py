@@ -94,6 +94,28 @@ def test_setup_and_settings_save_only_a_managed_recording_team(
     assert response.headers["location"] == "/config?saved=1"
     assert load_config(config_path).ttt.team_id == "team-1"
 
+    shared_path = "/setup/ttt/shared-teams"
+    assert "Share this camera across teams" in client.get("/setup/ttt/team").text
+    for rejected in (["team-1", "team-1"], ["team-2", "unmanaged"]):
+        response = client.post(shared_path, data={"team_ids": rejected})
+        assert response.status_code == 422
+        assert load_config(config_path).ttt.shared_team_ids == []
+    shared = client.post(
+        shared_path,
+        data={"team_ids": ["team-2", "team-1"]},
+        follow_redirects=False,
+    )
+    assert shared.status_code == 303
+    assert load_config(config_path).ttt.shared_team_ids == ["team-2", "team-1"]
+    assert 'value="team-2" checked' in client.get("/setup/ttt/team").text
+    single = client.post(
+        "/setup/ttt/team",
+        data={"team_id": "team-1"},
+        follow_redirects=False,
+    )
+    assert single.status_code == 303
+    assert load_config(config_path).ttt.shared_team_ids == []
+
     config = load_config(config_path)
     config.ttt.api_base_url = "https://other-team-tech-tools.example.invalid"
     save_config(config, config_path)

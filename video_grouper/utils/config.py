@@ -501,6 +501,8 @@ class TTTConfig(BaseModel):
     # The team receiving new recordings on this install. A blank value can
     # be inferred only for an account with exactly one managed team.
     team_id: str = ""
+    # When set, every listed team's schedule must be checked before routing.
+    shared_team_ids: list[str] = Field(default_factory=list)
     email: str = ""
     password: str = ""
     clip_request_poll_interval: int = 60
@@ -524,11 +526,11 @@ class TTTConfig(BaseModel):
     auth_server_bind: str = "127.0.0.1"
     auth_server_port: int = 8765
 
-    @field_validator("plugin_signing_public_keys", mode="before")
+    @field_validator("plugin_signing_public_keys", "shared_team_ids", mode="before")
     @classmethod
     def _parse_str_list(cls, v):
         """Round-trip the list through INI: save_config writes
-        ``str(list)`` (e.g. ``"['key1', 'key2']"``); on reload
+        ``str(list)`` (e.g. ``"['id1', 'id2']"``); on reload
         configparser returns that as a string. Parse it back to a list
         so reload doesn't fail validation.
         """

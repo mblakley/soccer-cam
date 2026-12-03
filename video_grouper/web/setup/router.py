@@ -685,6 +685,7 @@ def _render_ttt_body(
     *,
     manage: bool = False,
     message: str = "",
+    shared_team_ids: list[str] | None = None,
 ) -> str:
     path = "/setup/ttt/team" if manage else "/setup/ttt"
     nav = (
@@ -711,7 +712,9 @@ def _render_ttt_body(
                     f'<option value="{html.escape(team_id)}"{selected}>'
                     f"{html.escape(name or team_id)}</option>"
                 )
-            label = "Save recording team" if manage else "Use this team and continue"
+            label = "Use one team" if shared_team_ids else "Save recording team"
+            if not manage:
+                label = "Use this team and continue"
             content += (
                 "<p>Choose which team receives recordings from this installation "
                 "and provides the schedule for game matching.</p>"
@@ -720,6 +723,28 @@ def _render_ttt_body(
                 f'<select id="ttt-team" name="team_id" required>{"".join(options)}</select> '
                 f'<button type="submit" class="btn">{label}</button></form>'
             )
+            if manage and (len(choices) > 1 or shared_team_ids):
+                sharing = set(shared_team_ids or [])
+                boxes = []
+                for team_id, name in sorted(
+                    choices.items(), key=lambda item: item[1].casefold()
+                ):
+                    checked = " checked" if team_id in sharing else ""
+                    boxes.append(
+                        '<label><input type="checkbox" name="team_ids" '
+                        f'value="{html.escape(team_id)}"{checked}> '
+                        f"{html.escape(name or team_id)}</label>"
+                    )
+                if not sharing.issubset(choices):
+                    content += '<p class="warn">Some saved teams are unavailable. Select the teams this camera should use.</p>'
+                content += (
+                    '<form method="post" action="/setup/ttt/shared-teams" class="col">'
+                    "<fieldset><legend>Share this camera across teams</legend>"
+                    '<p class="muted">Select at least two teams. Soccer Cam checks their '
+                    "schedules and asks you to choose a game when they overlap.</p>"
+                    f'<div class="col">{"".join(boxes)}</div></fieldset>'
+                    '<button type="submit" class="btn">Save shared teams</button></form>'
+                )
         elif choices is None:
             content += (
                 '<p class="warn">Team choices are unavailable. Try again when Team Tech Tools is reachable.</p>'
@@ -1790,9 +1815,15 @@ def build_router(
         manage: bool = False,
         status_code: int = 200,
         message: str = "",
+        shared_team_ids: list[str] | None = None,
     ) -> HTMLResponse:
         body = _render_ttt_body(
-            status, choices, configured_id, manage=manage, message=message
+            status,
+            choices,
+            configured_id,
+            manage=manage,
+            message=message,
+            shared_team_ids=shared_team_ids,
         )
         page = (
             chrome.notice_page("Soccer Cam", "Recording team", body)
@@ -1857,7 +1888,11 @@ def build_router(
             return _team_settings_reloading()
         status = _ttt_status(service_storage)
         return _ttt_page(
-            status, _ttt_teams(service_storage, status), config.ttt.team_id, manage=True
+            status,
+            _ttt_teams(service_storage, status),
+            config.ttt.team_id,
+            manage=True,
+            shared_team_ids=config.ttt.shared_team_ids,
         )
 
     @router.post("/ttt/team", response_class=HTMLResponse)
@@ -1877,8 +1912,38 @@ def build_router(
                 manage=True,
                 status_code=422,
                 message="Choose a team you manage.",
+                shared_team_ids=config.ttt.shared_team_ids,
             )
         config.ttt.team_id = team_id
+        config.ttt.shared_team_ids = []
+        return _save_team_settings(config, status, choices)
+
+    @router.post("/ttt/shared-teams", response_class=HTMLResponse)
+    def ttt_shared_teams_save(team_ids: list[str] | None = Form(None)) -> Response:
+        config = _existing_config()
+        if config is None:
+            raise HTTPException(status_code=404, detail="Finish initial setup first.")
+        if not _team_settings_ready(config):
+            return _team_settings_reloading()
+        status = _ttt_status(service_storage)
+        choices = _ttt_teams(service_storage, status)
+        selected = list(dict.fromkeys(team_ids or []))
+        if choices is None or len(selected) < 2 or not set(selected).issubset(choices):
+            return _ttt_page(
+                status,
+                choices,
+                config.ttt.team_id,
+                manage=True,
+                status_code=422,
+                message="Choose at least two teams you manage.",
+                shared_team_ids=config.ttt.shared_team_ids,
+            )
+        config.ttt.shared_team_ids = selected
+        return _save_team_settings(config, status, choices)
+
+    def _save_team_settings(
+        config: Config, status: dict, choices: dict[str, str]
+    ) -> Response:
         config.ttt.enabled = True
         try:
             save_config(config, config_path)
@@ -1887,10 +1952,11 @@ def build_router(
             return _ttt_page(
                 status,
                 choices,
-                team_id,
+                config.ttt.team_id,
                 manage=True,
                 status_code=500,
-                message="Could not save the recording team. Check storage access and try again.",
+                message="Could not save recording teams. Check storage access and try again.",
+                shared_team_ids=config.ttt.shared_team_ids,
             )
         return RedirectResponse(url="/config?saved=1", status_code=303)
 
@@ -2193,6 +2259,7 @@ def _build_config(
     team_id = getattr(state, "ttt_team_id", "")
     if team_id:
         data["TTT"]["team_id"] = team_id
+        data["TTT"]["shared_team_ids"] = []
         data["TTT"]["enabled"] = True
 
     # Storage: the path only. Replacing the section would reset min_free_gb.

@@ -199,6 +199,90 @@ async def test_unattended_matching_uses_footage_instead_of_the_group_clock_bound
     assert service.find_game_for_recording(start, end, **options) is None
 
 
+@pytest.mark.asyncio
+async def test_shared_camera_checks_every_schedule_and_keeps_review_required(tmp_path):
+    group = tmp_path / "2026.06.01-10.00.00"
+    group.mkdir()
+    state = DirectoryState(str(group), str(tmp_path))
+    start, end = datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11)
+    await state.add_file("camera.mp4", RecordingFile(start, end, "camera.mp4"))
+    await state.update_group_status("combined")
+    combined = group / "combined.mp4"
+    combined.write_bytes(b"fixture")
+    save_media_spans(
+        str(combined),
+        [
+            {
+                "file_name": "camera.mp4",
+                "source_offset": 0.0,
+                "video_start": 0.0,
+                "duration": 3600.0,
+            }
+        ],
+    )
+    client = _mk_client()
+    client.api_base_url = "http://127.0.0.1:59836"
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-1", "team_name": "First"},
+        {"team_id": "team-2", "team_name": "Second"},
+        {"team_id": "not-selected", "team_name": "Unrelated"},
+    ]
+    game = {
+        "game_id": "derby",
+        "start_time": "2026-06-01T14:00:00Z",
+        "end_time": "2026-06-01T15:00:00Z",
+    }
+    outcomes = {"team-1": [game], "team-2": ConnectionError("unavailable")}
+
+    def schedule(team, **_):
+        result = outcomes[team]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    client.get_schedule.side_effect = schedule
+    config = MagicMock()
+    config.app.timezone = "America/New_York"
+    config.recording.min_duration = 60
+    config.ttt.shared_team_ids = ["team-1", "team-2"]
+    service = _mk_service(tmp_path, client, config)
+
+    assert service.select_shared_game(str(group)) is None
+    assert not DirectoryState(str(group)).ttt_shared_game
+    assert [item.args[0] for item in client.get_schedule.call_args_list] == [
+        "team-1",
+        "team-2",
+    ]
+
+    outcomes["team-2"] = [game]
+    assert service.select_shared_game(str(group)) is None
+    assert DirectoryState(str(group)).ttt_game_review_required
+    assert {g["ttt_team_id"] for g in service.shared_games_for_review(str(group))} == {
+        "team-1",
+        "team-2",
+    }
+
+    outcomes["team-1"] = []
+    assert service.select_shared_game(str(group)) is None
+    assert (
+        service.select_shared_game(
+            str(group), reviewed_team="team-1", reviewed_game="derby"
+        )
+        is None
+    )
+    chosen = service.select_shared_game(
+        str(group), reviewed_team="team-2", reviewed_game="derby"
+    )
+    assert chosen["ttt_team_id"] == "team-2"
+    assert chosen["game_id"] == "derby"
+
+    client.get_schedule.reset_mock(side_effect=True)
+    client.get_schedule.side_effect = ConnectionError("offline after choosing")
+    restarted = _mk_service(tmp_path, client, config)
+    assert restarted.select_shared_game(str(group)) == chosen
+    client.get_schedule.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # find_game_for_recording()
 # ---------------------------------------------------------------------------

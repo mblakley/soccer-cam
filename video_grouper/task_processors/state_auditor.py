@@ -303,6 +303,11 @@ class StateAuditor(PollingProcessor):
                         await dir_state.update_group_status("not_a_game")
                         return
 
+                    if self.match_info_service.requires_schedule_choice is True:
+                        if self.video_processor:
+                            await self.video_processor._on_combine_complete(group_dir)
+                        return
+
                     # Check if we're waiting for user input via NTFY queue processor
                     is_waiting = False
                     waiting_task_type = None
