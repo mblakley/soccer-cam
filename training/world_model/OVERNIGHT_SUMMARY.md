@@ -1,6 +1,6 @@
 # Overnight summary — ball world-model (2026-06-16 → morning)
 
-**Headline:** the world-model **beats the reference model decisively** on the hardest clip, and there is a **measured
+**Headline:** the world-model **beats the app's framing decisively** on the hardest clip, and there is a **measured
 speed path that meets your overnight budget on the real base hardware (this laptop's iGPU)**. Accuracy is
 now **candidate-limited** (needs a better/ball-vs-person-aware detector), not tracker-limited — that's the
 one lever left, and it's the thing the new labels unlock. Everything below is committed on
@@ -17,11 +17,11 @@ action-prior). Config: static_thresh 0.3, action_pull 0.6, vel_decay 0.8.
 | game | argmax raw J | **world-model** | app framing |
 |---|---|---|---|
 | **Spencerport clip-1** (4:45, human GT, the app's framing totally lost it) | 0.23 | **0.66 @R400 / 0.45 @R200** | **0.014** |
-| Irondequoit (human GT) | 0.39 | **0.87 @R400** | 0.74* |
+| Irondequoit (human GT) | 0.39 | **0.87 @R400** | —* |
 | Fairport (reference-model evaluation proxy) | 0.42 | **0.77 @R400** | — |
 
-*Irondequoit reference model 0.74 is at exact R=20; the world-model 0.87 is viewport-scale R=400. On clip-1 the
-world-model points the viewport at the ball's area **66%** of the time where **the reference model sat at frame-center,
+*Irondequoit has no app-framing score; the reference model's raw detections score 0.74 at exact R=20 (not comparable with the world-model's viewport-scale R=400). On clip-1 the
+world-model points the viewport at the ball's area **66%** of the time where **the app's framing sat at frame-center,
 ~2850px off (0.014)**.
 
 ## 2. Accuracy experiments tonight (EXP-13/14) — the tracker is tapped out
