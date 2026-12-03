@@ -42,7 +42,7 @@ def render_getting_started(config: Config) -> str:
         (
             "watch",
             "Watch it process",
-            "A laptop ready to play the test video of the lawn.",
+            "A laptop ready to play a test video of someone rolling a soccer ball.",
             f"Open Status to follow the download and processing. {destination}",
         ),
     )
