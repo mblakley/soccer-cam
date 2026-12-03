@@ -904,7 +904,7 @@ ext-div = arm-vs-champion divergence frames (selects arm failures by constructio
 3. **Champion vs the app's camera framing on the Dahua holdout: the app's framing wins decisively on this
    failure-mode set** (ev5v18, sign p≈0.011; 0.759 vs 0.542). Cross-camera product
    transfer remains unsolved — consistent with the interpolation headline, NOT
-   contradicting the frozen Reolink benchmark ("we crush the reference model" was primary-family).
+   contradicting the frozen Reolink benchmark ("we crush the app's framing" was primary-family).
 4. **All three mg arms beat the champion on Pittsford** (0.63–0.66 vs 0.45 on the
    original set) — a DATA effect (ctrl shows it too; arm-independent): Dahua in
    training closes most of the Dahua viewport gap. Coverage is the lever, again.
@@ -2360,7 +2360,7 @@ grass/spectators while the play is elsewhere).
 
 **Reconciliation of the Dahua picture (all three findings together):**
 1. The reference model's raw per-frame DETECTOR is noisy on Dahua (confident grass FPs, EXP-DIST-36) — BUT
-2. The reference model's final VIEWPORT is GOOD (its tracking/smoothing overcomes the detector noise, stays on
+2. The app's final VIEWPORT is GOOD (it stays on
    the play) — so the app viewport is a VALID product-level reference even though its raw
    detections are not a valid GT.
 3. OUR viewport is genuinely WORSE on Dahua: our detector candidates land on the far-side crowd/
@@ -4322,7 +4322,7 @@ close to the N=1 proxy-GT number (0.155). The two differ in both checkpoint (N=1
 human), so this does not isolate the effect of cleaning the GT; it does show the detector's normal number is
 low on clean GT too. The proxy's circularity did
 affect the **comparison**: the app viewport's 0.958 on the proxy is circular (the proxy GT was gated on that same viewport), and its score on clean GT
-is 0.748 (a different stream on a different set, so the size of the inflation is not isolated). The
+is 0.748 (a different scoring set, so the size of the inflation is not isolated). The
 ceiling moved 0.629 (N=1, proxy) → 0.658 (N=4, human); with both checkpoint and GT changed, the cause is not isolated. So the headline "the reference-label detector collapses on normal-ish play while
 the app's framing scores far higher" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
 artifact** (ceiling 0.658 ≫ top-1 0.153). Caveat to weigh next: `spc_normal1` turned out to be far-third GT,
@@ -4452,7 +4452,7 @@ curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished natur
 5408/5408), or Mark's `heat_0615_gaps1`/far labeling. Scratch on the server (`G:\ballresearch\`); only docs
 are repo-resident.
 
-**Why (the bottleneck this targets):** our detector wins on FAR/hard balls but COLLAPSES on NORMAL play —
+**Why (the bottleneck this targets):** as read at the time, our detector beat the app's framing on FAR/hard balls (the reference model's raw detections, 0.411, stay ahead) but scored low on the NORMAL split (later found to be far-third only, EXP-DIST-08) —
 the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the app viewport 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
 active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-DIST-03 normal-eval fix:

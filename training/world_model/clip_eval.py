@@ -3,7 +3,7 @@
 The gold-standard validation (``reference_loses_ball.md``): for a clip Mark flagged
 where the app's framing visibly loses the ball, we dump per-frame J peaks + MOG2 motion
 blobs (``<set>.json``), Mark labels the true ball position via the far-label app
-(``labels.json``), and we compare the world-model track to the reference model's logged
+(``labels.json``), and we compare the world-model track to the app's logged
 viewport (the clip's viewport file) on the viewport-area metric (recall at a radius sweep up to
 R=400, the rendered-crop scale, per *viewport/area recall is the real metric*).
 
