@@ -146,6 +146,7 @@ class StateAuditor(PollingProcessor):
             # Only after a full pass — a failed listdir retries cleanup
             # on the next poll instead of silently never sweeping.
             self._startup_cleanup_done = True
+            await self._check_published_videos()
 
         except Exception as e:
             logger.error(f"STATE_AUDITOR: Error during directory audit: {e}")
@@ -498,6 +499,17 @@ class StateAuditor(PollingProcessor):
             await self.match_info_service.ntfy_service.process_combined_directory(
                 group_dir, combined_path
             )
+
+    async def _check_published_videos(self) -> None:
+        """Published videos can still be blocked by YouTube later (a Content
+        ID claim): the upload processor re-checks the ones that are due."""
+        upload = getattr(self.video_processor, "upload_processor", None)
+        if not (self.config.youtube.enabled and upload):
+            return
+        try:
+            await upload.check_published_videos()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("STATE_AUDITOR: published-video check failed: %s", e)
 
     async def _queue_upload(self, group_dir: str) -> None:
         """Queue a YouTube upload for a directory if YouTube is enabled."""

@@ -75,6 +75,14 @@ soccer-cam asks YouTube whether each video plays, and only then marks the game
   (often the full-field one) is still published; the blocked one is not. If you
   get the claim released in YouTube Studio, soccer-cam notices within 6 hours and
   publishes the game by itself.
+- **YouTube blocked it after it was published:** a claim can arrive hours or
+  days later. soccer-cam checks each published video every 6 hours for 7 days
+  (the list is `youtube_published_watch.json` in the storage folder, so archiving
+  the group doesn't stop it). A video YouTube now blocks is marked unavailable in
+  Team Tech Tools, whose game page then says "Video unavailable (blocked by
+  YouTube)" instead of showing the player, and you get one NTFY notification. A
+  blocked video is checked for 30 days; if the claim is released in that time,
+  soccer-cam publishes it again and the game page plays it.
 
 
 ## Video Processing Seems Slow

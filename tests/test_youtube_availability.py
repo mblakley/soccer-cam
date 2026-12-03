@@ -11,6 +11,7 @@ YouTube is mocked throughout: ``check_availability`` reads canned
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -684,3 +685,193 @@ async def test_a_cleared_block_leaves_upload_blocked_while_the_other_processes(
     state = _state(group, storage)
     assert state.status == "pipeline_complete"
     assert state.get_youtube_availability()["outcome"] == "waiting"
+
+
+# --- a published video YouTube blocks later -------------------------------------
+
+HOUR = 3600
+
+
+async def _check_watch(storage, youtube, now, ntfy=None, sink=None):
+    """Run the state auditor's published-video check with a fake YouTube."""
+    config = MagicMock()
+    config.youtube.enabled = True
+    processor = UploadProcessor(str(storage), config, ntfy_service=ntfy)
+    processor.recordings = sink or FakeRecordingSink()
+    paths = (str(storage / "client_secret.json"), str(storage / "tok.json"))
+    with (
+        patch(
+            "video_grouper.utils.youtube_upload.get_youtube_paths", return_value=paths
+        ),
+        patch(
+            "video_grouper.utils.youtube_upload.YouTubeUploader", return_value=youtube
+        ),
+    ):
+        await processor.check_published_videos(now=now)
+    return processor.recordings
+
+
+def _watch(storage):
+    from video_grouper.models.published_video_watch import PublishedVideoWatch
+
+    return PublishedVideoWatch(str(storage)).entries()
+
+
+@pytest.mark.asyncio
+async def test_a_published_video_blocked_later_is_reported_unavailable_then_restored(
+    tmp_path, monkeypatch
+):
+    import shutil
+
+    monkeypatch.setattr(FakeRecordingSink, "recording_ref", lambda self, g: "REC-1")
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    published_at = time.time()
+    entry = _watch(storage)[group.name]
+    assert entry["recording_ref"] == "REC-1"
+    assert {k: v["id"] for k, v in entry["videos"].items()} == {
+        "processed": "TRACKED",
+        "raw": "FULLFIELD",
+    }
+    # Archiving removes the group's folder: the watch does not need it.
+    shutil.rmtree(group)
+    ntfy = AsyncMock()
+
+    # Not due yet: YouTube is not asked.
+    youtube.checks.clear()
+    await _check_watch(storage, youtube, published_at + HOUR, ntfy)
+    assert youtube.checks == []
+
+    # A Content ID claim six hours later.
+    youtube.items["TRACKED"] = CLAIMED
+    sink = await _check_watch(storage, youtube, published_at + 6 * HOUR + 1, ntfy)
+    assert [(u, ref) for _, u, _, ref in sink.unavailable] == [
+        ("https://youtu.be/TRACKED", "REC-1")
+    ]
+    assert "Content ID claim" in sink.unavailable[0][2]
+    assert ntfy.send_notification.await_count == 1
+    assert sink.published_videos == []
+
+    # Still claimed at the next check: not reported or notified again.
+    sink = await _check_watch(storage, youtube, published_at + 12 * HOUR + 2, ntfy)
+    assert sink.unavailable == []
+    assert ntfy.send_notification.await_count == 1
+
+    # The claim is released: the video is published again, which undoes the mark.
+    youtube.items["TRACKED"] = PLAYS
+    sink = await _check_watch(storage, youtube, published_at + 18 * HOUR + 3, ntfy)
+    assert [u for _, u, _ in sink.published_videos] == ["https://youtu.be/TRACKED"]
+    assert sink.full_field_videos == [None]
+    assert _watch(storage)[group.name]["videos"]["processed"]["unavailable"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_unavailable_report_is_retried_without_notifying_again(
+    tmp_path, monkeypatch
+):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    t0 = time.time()
+    youtube.items["FULLFIELD"] = BLOCKED_EVERYWHERE
+    ntfy = AsyncMock()
+
+    offline = FakeRecordingSink()
+    monkeypatch.setattr(offline, "video_unavailable", AsyncMock(return_value=False))
+    await _check_watch(storage, youtube, t0 + 6 * HOUR + 1, ntfy, sink=offline)
+    assert ntfy.send_notification.await_count == 1
+
+    sink = await _check_watch(storage, youtube, t0 + 12 * HOUR + 2, ntfy)
+    assert [u for _, u, _, _ in sink.unavailable] == ["https://youtu.be/FULLFIELD"]
+    assert ntfy.send_notification.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_still_processing_or_unreadable_is_not_a_late_block(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    # The tracked video is being re-processed; the full-field lookup fails.
+    youtube.check_availability = lambda vid: (
+        availability_from_item(TRANSCODING) if vid == "TRACKED" else yt_task_unknown()
+    )
+    sink = await _check_watch(storage, youtube, time.time() + 6 * HOUR + 1)
+    assert sink.unavailable == []
+
+
+def test_the_watch_ends_after_a_week_or_a_month_for_a_blocked_video(tmp_path):
+    from video_grouper.models.published_video_watch import (
+        PUBLISHED_WATCH_SECONDS,
+        UNAVAILABLE_WATCH_SECONDS,
+        PublishedVideoWatch,
+    )
+
+    watch = PublishedVideoWatch(str(tmp_path))
+    watch.add(str(tmp_path / "a"), {"raw": "A"}, None, None, now=0)
+    watch.add(str(tmp_path / "b"), {"raw": "B"}, None, None, now=0)
+    entry = watch.entries()["b"]
+    entry["videos"]["raw"]["unavailable"] = "blocked"
+    watch.update("b", entry)
+
+    assert set(watch.due(PUBLISHED_WATCH_SECONDS + 1)) == {"b"}
+    assert set(watch.entries()) == {"b"}
+    assert watch.due(UNAVAILABLE_WATCH_SECONDS + 1) == {}
+    assert watch.entries() == {}
+
+
+def test_the_ttt_sink_marks_the_video_unavailable_by_recording_id():
+    from video_grouper.integrations.recordings.sources.ttt import TTTRecordingSink
+
+    sink = TTTRecordingSink.__new__(TTTRecordingSink)
+    sink._client = MagicMock()
+    sink._client.mark_recording_video_unavailable.return_value = {"marked": 1}
+    sink._signed_in = AsyncMock(return_value=True)
+
+    ok = asyncio.run(
+        sink.video_unavailable(
+            "/gone/group", "https://youtu.be/V", "blocked", recording_ref="REC-9"
+        )
+    )
+
+    assert ok is True
+    sink._client.mark_recording_video_unavailable.assert_called_once_with(
+        "REC-9", "https://youtu.be/V", "blocked"
+    )
+
+
+def test_ttt_client_posts_to_the_video_unavailable_endpoint():
+    from video_grouper.api_integrations.ttt_api import TTTApiClient
+
+    client = TTTApiClient.__new__(TTTApiClient)
+    client.api_base_url = "https://ttt.example"
+    client._request = MagicMock(return_value={"marked": 1})
+
+    client.mark_recording_video_unavailable("REC-9", "https://youtu.be/V", "x" * 400)
+
+    method, url = client._request.call_args.args
+    assert method == "POST"
+    assert url == (
+        "https://ttt.example/api/internal/device-link/recordings/REC-9/video-unavailable"
+    )
+    body = client._request.call_args.kwargs["json"]
+    assert body["video_url"] == "https://youtu.be/V" and len(body["reason"]) == 300
+
+
+@pytest.mark.asyncio
+async def test_every_audit_pass_asks_for_the_due_published_video_checks(tmp_path):
+    auditor = _auditor(tmp_path)
+    auditor._startup_cleanup_done = True
+    check = auditor.video_processor.upload_processor.check_published_videos = (
+        AsyncMock()
+    )
+
+    await auditor.discover_work()
+    check.assert_awaited_once()
+
+    auditor.config.youtube.enabled = False
+    await auditor.discover_work()
+    check.assert_awaited_once()  # YouTube off: nothing to check

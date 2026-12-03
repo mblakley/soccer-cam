@@ -20,6 +20,9 @@ class FakeRecordingSink(IRecordingSink):
         self.full_field_videos: list[str | None] = []
         self.phase_payloads: list[tuple[str, dict[str, Any]]] = []
         self.verdicts: list[tuple[str, str, str]] = []
+        # (group_dir, video_url, reason, recording_ref) per video_unavailable().
+        self.unavailable: list[tuple[str, str, str, str | None]] = []
+        self.refs: dict[str, str] = {}
         self._accept_phases = accept_phases
 
     @classmethod
@@ -44,6 +47,20 @@ class FakeRecordingSink(IRecordingSink):
     ) -> None:
         self.published_videos.append((group_dir, video_url, recorded_at))
         self.full_field_videos.append(full_field_video_url)
+
+    def recording_ref(self, group_dir: str) -> str | None:
+        return self.refs.get(group_dir)
+
+    async def video_unavailable(
+        self,
+        group_dir: str,
+        video_url: str,
+        reason: str,
+        *,
+        recording_ref: str | None = None,
+    ) -> bool:
+        self.unavailable.append((group_dir, video_url, reason, recording_ref))
+        return True
 
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         self.phase_payloads.append((group_dir, payload))

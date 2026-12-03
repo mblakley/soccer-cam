@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import time
 from typing import Any
 
 from video_grouper.integrations.recordings import IRecordingSink, StepReport
@@ -8,6 +10,7 @@ from video_grouper.utils.config import Config
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
 from .tasks.upload import BaseUploadTask
+from .tasks.upload.youtube_upload_task import _KIND_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +172,11 @@ class UploadProcessor(QueueProcessor):
                     await self.recordings.published(
                         group_dir, yt_url, recorded_at, full_field_video_url=raw_url
                     )
+                    self._watch_published(
+                        group_dir,
+                        {"processed": yt_video_id, "raw": raw_video_id},
+                        recorded_at,
+                    )
 
                 # Hand the finished group straight to the archive queue.
                 # Pushed inline here rather than left for a periodic sweep to
@@ -262,6 +270,7 @@ class UploadProcessor(QueueProcessor):
                     f"https://youtu.be/{full_field}" if full_field else None
                 ),
             )
+            self._watch_published(group_dir, ready, recorded_at)
         if item.youtube_newly_blocked and self.ntfy_service:
             try:
                 await self.ntfy_service.send_notification(
@@ -272,6 +281,114 @@ class UploadProcessor(QueueProcessor):
                 logger.warning(
                     "UPLOAD: could not send blocked-video notification: %s", ntfy_err
                 )
+
+    def _watch_published(self, group_dir: str, videos: dict, recorded_at) -> None:
+        """Keep checking the published videos for a late block (see
+        check_published_videos). Best-effort: never fails the upload."""
+        try:
+            from video_grouper.models.published_video_watch import (
+                PublishedVideoWatch,
+            )
+
+            PublishedVideoWatch(self.storage_path).add(
+                group_dir,
+                {kind: vid for kind, vid in videos.items() if vid},
+                recorded_at,
+                self.recordings.recording_ref(group_dir),
+                time.time(),
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("UPLOAD: could not watch %s on YouTube: %s", group_dir, e)
+
+    async def check_published_videos(self, now: float | None = None) -> None:
+        """Ask YouTube again about published videos whose check is due.
+
+        A video YouTube now blocks (a late Content ID claim) is reported to
+        the recording sink as unavailable, and the camera manager is told
+        once. One that plays again (a released claim) is published again,
+        which undoes it. Called by the state auditor on every pass; costs
+        nothing until a check is due (every 6 hours, for 7 days after
+        publication, 30 if a video is blocked).
+        """
+        from video_grouper.models.published_video_watch import (
+            PUBLISHED_RECHECK_SECONDS,
+            PublishedVideoWatch,
+        )
+        from video_grouper.utils.youtube_upload import (
+            YouTubeUploader,
+            get_youtube_paths,
+        )
+
+        now = time.time() if now is None else now
+        watch = PublishedVideoWatch(self.storage_path)
+        try:
+            due = watch.due(now)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("UPLOAD: could not read the YouTube watch list: %s", e)
+            return
+        if not due:
+            return
+        uploader = YouTubeUploader(*get_youtube_paths(self.storage_path))
+        for key, entry in due.items():
+            group_dir = entry.get("group_dir") or key
+            ref = entry.get("recording_ref")
+            replay: dict[str, str] = {}
+            for kind, video in (entry.get("videos") or {}).items():
+                vid = video.get("id")
+                if not vid:
+                    continue
+                url = f"https://youtu.be/{vid}"
+                result = await asyncio.to_thread(uploader.check_availability, vid)
+                if result.playable:
+                    if video.get("unavailable") or video.get("notified"):
+                        replay[kind] = url
+                    continue
+                if not result.settled:
+                    continue  # still processing, or the lookup failed
+                reason = f"YouTube: {_KIND_LABELS.get(kind, kind)}: {result.reason}"
+                if not video.get("unavailable"):
+                    if await self.recordings.video_unavailable(
+                        group_dir, url, reason, recording_ref=ref
+                    ):
+                        video["unavailable"] = reason
+                if not video.get("notified"):
+                    video["notified"] = reason
+                    await self._notify_blocked(key, reason)
+            if replay:
+                recorded_at = _parse_time(entry.get("recorded_at"))
+                if recorded_at is not None:
+                    await self.recordings.published(
+                        group_dir,
+                        replay.get("processed"),
+                        recorded_at,
+                        full_field_video_url=replay.get("raw"),
+                    )
+                    for kind in replay:
+                        entry["videos"][kind]["unavailable"] = None
+                        entry["videos"][kind]["notified"] = None
+                    logger.info(
+                        "UPLOAD: %s plays on YouTube again; published again", key
+                    )
+            entry["next_check"] = now + PUBLISHED_RECHECK_SECONDS
+            try:
+                watch.update(key, entry)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("UPLOAD: could not save the YouTube watch: %s", e)
+
+    async def _notify_blocked(self, group: str, reason: str) -> None:
+        logger.error("UPLOAD: %s was blocked after publishing. %s", group, reason)
+        if not self.ntfy_service:
+            return
+        try:
+            await self.ntfy_service.send_notification(
+                title="YouTube video blocked",
+                message=f"{group}: {reason} (it was already published; the "
+                "game page now says it is unavailable)",
+            )
+        except Exception as ntfy_err:  # noqa: BLE001
+            logger.warning(
+                "UPLOAD: could not send blocked-video notification: %s", ntfy_err
+            )
 
     def get_item_key(self, item: BaseUploadTask) -> str:
         """Get unique key for a BaseUploadTask."""
@@ -297,6 +414,15 @@ def _youtube_recheck_not_due(item: BaseUploadTask, group_dir: str) -> bool:
         return youtube_recheck_not_due(group_dir)
     except Exception:  # noqa: BLE001 -- unreadable state: just run the task
         return False
+
+
+def _parse_time(value):
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _first_recording_start(group_dir: str):
