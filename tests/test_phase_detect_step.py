@@ -104,7 +104,10 @@ async def test_phase_detect_writes_artifact_manifest_and_state(tmp_path, monkeyp
     }
     captured = {}
 
-    def fake_detect_phases(video_path, polygon, *, step=12.0, person_model=None):
+    def fake_detect_phases(
+        video_path, polygon, *, step=12.0, person_model=None, half_length_minutes=None
+    ):
+        captured["half_length_minutes"] = half_length_minutes
         captured["video_path"] = video_path
         captured["polygon"] = polygon
         captured["step"] = step
@@ -216,3 +219,23 @@ async def test_phase_detect_missing_person_model_degrades(tmp_path, monkeypatch)
     assert payload["ok"] is False
     assert payload["times"] == {}
     assert payload["reasons"] == ["no_person_model"]
+
+
+@pytest.mark.asyncio
+async def test_phase_detect_passes_the_planned_half_length(tmp_path, monkeypatch):
+    """The half length the schedule wrote to match_info.ini reaches the detector."""
+    (tmp_path / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = A\nhalf_length_minutes = 25\n", encoding="utf-8"
+    )
+    captured = {}
+
+    def fake_detect_phases(video_path, polygon, **kwargs):
+        captured.update(kwargs)
+        return None
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.phase_detect.detect_phases", fake_detect_phases
+    )
+    manifest = _manifest_with_polygon(tmp_path)
+    assert await create_step("phase_detect", {}).run(manifest, _ctx(tmp_path))
+    assert captured["half_length_minutes"] == 25

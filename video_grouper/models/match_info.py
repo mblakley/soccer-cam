@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+from video_grouper.schedule.base import parse_half_length
 from video_grouper.utils.paths import (
     get_match_info_dist_path,
     get_match_info_path,
@@ -32,6 +33,9 @@ class MatchInfo:
     # The TTT game this recording was matched to (TTT schedule source only). Reported back to
     # TTT so the video attaches to that game instead of TTT re-matching on time.
     ttt_game_id: str = ""
+    # Planned length of one half in minutes (from the schedule; None = unknown).
+    # The phase detector checks and anchors its fit against it when known.
+    half_length_minutes: int | None = None
 
     def __hash__(self):
         """Make MatchInfo hashable so it can be used in sets and as dictionary keys."""
@@ -80,6 +84,9 @@ class MatchInfo:
                 start_time_offset=config.get("MATCH", "start_time_offset", fallback=""),
                 total_duration=config.get("MATCH", "total_duration", fallback=""),
                 ttt_game_id=config.get("MATCH", "ttt_game_id", fallback=""),
+                half_length_minutes=parse_half_length(
+                    config.get("MATCH", "half_length_minutes", fallback=None)
+                ),
             )
         except (configparser.Error, KeyError) as e:
             logger.error(f"Error creating MatchInfo from config: {e}")
@@ -212,6 +219,14 @@ class MatchInfo:
                     config["MATCH"]["ttt_game_id"] = team_info["ttt_game_id"]
                 else:
                     config["MATCH"].pop("ttt_game_id", None)
+
+            # Same for the half length: "" from a schedule match clears it.
+            if "half_length_minutes" in team_info:
+                minutes = parse_half_length(team_info["half_length_minutes"])
+                if minutes:
+                    config["MATCH"]["half_length_minutes"] = str(minutes)
+                else:
+                    config["MATCH"].pop("half_length_minutes", None)
 
         # Ensure required fields exist with default values if not set
         if "my_team_name" not in config["MATCH"]:
@@ -423,6 +438,8 @@ class MatchInfo:
         )
         if self.ttt_game_id:
             config["MATCH"]["ttt_game_id"] = self.ttt_game_id
+        if self.half_length_minutes:
+            config["MATCH"]["half_length_minutes"] = str(self.half_length_minutes)
 
         with open(match_info_path, "w") as f:
             config.write(f)
@@ -430,3 +447,22 @@ class MatchInfo:
         logger.info(
             f"Saved match_info.ini with start_time_offset: {self.start_time_offset}"
         )
+
+
+def half_length_for_group(group_dir: str) -> int | None:
+    """The planned half length recorded in a group's match_info.ini, or None.
+
+    Quiet and never raises: a missing file or value just means "unknown", and
+    the phase detector then keeps its default checks."""
+    path = os.path.join(group_dir, "match_info.ini")
+    if not os.path.exists(path):
+        return None
+    config = configparser.ConfigParser()
+    try:
+        config.read(path)
+        return parse_half_length(
+            config.get("MATCH", "half_length_minutes", fallback=None)
+        )
+    except (configparser.Error, OSError) as e:
+        logger.debug("Could not read half length from %s: %s", path, e)
+        return None
