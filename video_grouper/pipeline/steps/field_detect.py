@@ -54,7 +54,7 @@ logger = logging.getLogger(__name__)
 # The openly published field model (GPL-3.0), pinned by sha256.
 PUBLIC_MODEL_URL = (
     "https://github.com/mblakley/soccer-cam/releases/download/"
-    "field-outline-v3.0.0/model.onnx"
+    "field-outline-v3.0.0/field_outline_v3.onnx"
 )
 PUBLIC_MODEL_SHA256 = "88953b77a54261c8e0b9ace8eaf35a48f67467d19a91b5489e058fbb16251203"
 
