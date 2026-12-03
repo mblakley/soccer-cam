@@ -1288,7 +1288,7 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
   `G:\ballresearch\build_sidecars.py` (idempotent, mtime-gated, `--require-done` so only marathon-complete detections
   convert; writes sidecars + `README.measurements.md` provenance next to each video on F:). **Format follows the locked
   DECISIONS.md table** (flat fields), NOT the older `{seg,f,v}`/`{seg,f,d}` sketch in the build-order list below:
-  `app camera-framing sidecar {seg,f,x,y}` (the app's camera center), `reference-detection sidecar {seg,f,x,y,conf}` **one row per
+  converted camera-framing file `{seg,f,x,y}` (a research conversion of the app's camera center; not the app-native `<video>.mp4.jsonl` `{t,xy}` the phase detector reads), `reference-detection sidecar {seg,f,x,y,conf}` **one row per
   candidate**, `ball_track.jsonl {seg,f,x,y}` (gamedata `track.jsonl` was already this shape). Global→(seg,f) via
   `game.json segments[].global_offset` (viewport keys 1-based → `g0=k-1`; detections keys 0-based global → `g0=k`).
   **Coverage: viewport 55, detections 28 (= marathon-`.done`; tail auto-finalizes as the marathon completes — re-run is
@@ -1388,7 +1388,7 @@ Build order (precious/at-risk data first; verify each on a sample game before bu
 2. **`ball_labels.jsonl` consolidator** — `D:\training_data\far_label\*\labels.json` (27 sets) → per-game next to video,
    `{seg,f,a,p,src,set,ts}`, provenance preserved. Gets the precious human labels off transient D:. Merge gamedata
    `labels.jsonl`.
-3. **the app camera-framing sidecar** — convert the 61 app viewport (camera-framing) dumps → next to video `{seg,f,v}`.
+3. **converted camera-framing file** (research conversion, not the app-native `.mp4.jsonl`) — convert the 61 app viewport (camera-framing) dumps → next to video `{seg,f,v}`.
 4. **the reference-detection sidecar** — convert marathon `detections.json` → next to video `{seg,f,d:[[x,y,conf]]}` (run on
    completed games; finalize when marathon hits 72/72).
 5. **`ball_track.jsonl`** — migrate gamedata `track.jsonl` → next to video.
