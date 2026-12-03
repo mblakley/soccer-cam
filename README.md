@@ -213,4 +213,6 @@ For detailed architecture documentation, see [video_grouper/docs/README.md](vide
 
 ## License
 
-MIT
+soccer-cam is licensed under the [GNU General Public License v3.0](LICENSE). Bundled
+third-party components keep their own licenses; see
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
