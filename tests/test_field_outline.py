@@ -333,3 +333,31 @@ def test_load_samples_rejects_no_field_with_scores(tmp_path):
     _write_label(tmp_path, "camera__2025.01.16_13.34.59", "b", "no_field")
     with pytest.raises(ValueError, match="zero scores"):
         load_samples(tmp_path)
+
+
+def test_validation_counts_no_field_gate_and_skips_its_iou():
+    """A no-field frame scores the gate, not IoU; a field frame scores IoU."""
+    import pytest
+
+    torch = pytest.importorskip("torch")
+
+    from training.cli.train_field_outline import _run_epoch
+
+    ring = torch.tensor(_ring(), dtype=torch.float32)
+
+    class _Stub(torch.nn.Module):
+        def forward(self, x):  # every frame: the ring, all points confident
+            b = x.shape[0]
+            return ring.expand(b, -1, -1).clone(), torch.ones(b, 10)
+
+    batch = {
+        "image": torch.zeros(2, 3, 8, 8),
+        "kpts": torch.stack([ring, torch.zeros(10, 2)]),
+        "scores": torch.stack([torch.ones(10), torch.zeros(10)]),
+        "coord_valid": torch.stack(
+            [torch.ones(10, dtype=torch.bool), torch.zeros(10, dtype=torch.bool)]
+        ),
+    }
+    stats = _run_epoch(_Stub(), [batch], "cpu")
+    assert stats["iou"] > 0.99  # the field frame only
+    assert stats["no_field_gate"] == 1.0  # the no-field frame was accepted

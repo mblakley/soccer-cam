@@ -34,7 +34,12 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from training.field_outline import INPUT_H, INPUT_W
+from training.field_outline import (
+    INPUT_H,
+    INPUT_W,
+    KPT_SCORE_MIN,
+    MIN_CONFIDENT_KPTS,
+)
 from training.field_outline.dataset import (
     build_datasets,
     cluster_weights,
@@ -89,6 +94,7 @@ def _run_epoch(model, loader, device, optimizer=None, score_weight=0.25):
     tot_loss = tot_coord = tot_score = 0.0
     px_sum = px_n = 0.0
     iou_sum = iou_n = 0
+    neg_pass = neg_n = 0
     n_batches = 0
 
     for batch in loader:
@@ -118,7 +124,15 @@ def _run_epoch(model, loader, device, optimizer=None, score_weight=0.25):
                 px_n += float(valid.sum())
             pk = pred_k.detach().cpu().numpy()
             tk = kpts.detach().cpu().numpy()
+            ps = pred_s.detach().cpu().numpy()
+            no_field = (scores.sum(dim=1) == 0).cpu().numpy()
             for i in range(pk.shape[0]):
+                if no_field[i]:  # no polygon to score; count gate false-accepts
+                    neg_n += 1
+                    neg_pass += int(
+                        (ps[i] >= KPT_SCORE_MIN).sum() >= MIN_CONFIDENT_KPTS
+                    )
+                    continue
                 iou_sum += polygon_iou(pk[i], tk[i])
                 iou_n += 1
 
@@ -129,6 +143,7 @@ def _run_epoch(model, loader, device, optimizer=None, score_weight=0.25):
         "score": tot_score / nb,
         "px_err": px_sum / px_n if px_n else float("nan"),
         "iou": iou_sum / iou_n if iou_n else float("nan"),
+        "no_field_gate": neg_pass / neg_n if neg_n else float("nan"),
     }
 
 
@@ -248,6 +263,7 @@ def main() -> None:
                 "train_score",
                 "val_px_err",
                 "val_iou",
+                "val_no_field_gate",
                 "lr",
             ]
         )
@@ -259,7 +275,9 @@ def main() -> None:
         len(train_ds),
         len(val_ds),
     )
-    best_metric = float("inf")
+    # Lexicographic: fewest gate passes on no-field frames first, then pixel
+    # error. A model that outlines a field where there is none is not usable.
+    best_metric: tuple[float, float] = (float("inf"), float("inf"))
     best_epoch = -1
     since_improve = 0
 
@@ -267,10 +285,12 @@ def main() -> None:
         tr = _run_epoch(model, train_loader, device, optimizer, args.score_weight)
         if val_loader:
             va = _run_epoch(model, val_loader, device, None, args.score_weight)
-            monitor = va["px_err"]
+            nf = va["no_field_gate"]
+            monitor = (0.0 if np.isnan(nf) else nf, va["px_err"])
         else:
             va = {"px_err": float("nan"), "iou": float("nan")}
-            monitor = tr["loss"]
+            va["no_field_gate"] = float("nan")
+            monitor = (0.0, tr["loss"])
         sched.step()
         lr = optimizer.param_groups[0]["lr"]
 
@@ -283,17 +303,20 @@ def main() -> None:
                     f"{tr['score']:.5f}",
                     f"{va['px_err']:.3f}",
                     f"{va['iou']:.4f}",
+                    f"{va['no_field_gate']:.3f}",
                     f"{lr:.2e}",
                 ]
             )
         logger.info(
-            "epoch %3d/%d  train_loss=%.4f coord=%.4f  val_px_err=%.2f val_iou=%.3f",
+            "epoch %3d/%d  train_loss=%.4f coord=%.4f  val_px_err=%.2f val_iou=%.3f "
+            "val_no_field_gate=%.3f",
             epoch,
             args.epochs,
             tr["loss"],
             tr["coord"],
             va["px_err"],
             va["iou"],
+            va["no_field_gate"],
         )
 
         ckpt = {
@@ -302,6 +325,7 @@ def main() -> None:
             "epoch": epoch,
             "val_px_err": va["px_err"],
             "val_iou": va["iou"],
+            "val_no_field_gate": va["no_field_gate"],
         }
         torch.save(ckpt, run_dir / "weights" / "last.pt")
         if monitor < best_metric:
@@ -314,9 +338,10 @@ def main() -> None:
                 break
 
     logger.info(
-        "Done. best epoch=%d metric=%.4f  weights=%s",
+        "Done. best epoch=%d no_field_gate=%.3f px_err=%.3f  weights=%s",
         best_epoch,
-        best_metric,
+        best_metric[0],
+        best_metric[1],
         run_dir / "weights" / "best.pt",
     )
 
