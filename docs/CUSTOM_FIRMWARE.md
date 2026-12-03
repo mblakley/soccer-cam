@@ -2,7 +2,7 @@
 
 Soccer Cam works with the Duo 3 on its stock firmware. Owners can also run a
 custom build from a separate project,
-[reolink-duo3-firmware](https://github.com/mblakley/reolink-duo3-firmware):
+[reolink-duo3-tweaks](https://github.com/mblakley/reolink-duo3-tweaks):
 higher bitrate, recording that switches itself on away from home, and the
 camera side of seam calibration. That repository holds the build scripts and
 the notes; Soccer Cam contains none of it. Its `docs/STOCK_VS_CUSTOM.md`

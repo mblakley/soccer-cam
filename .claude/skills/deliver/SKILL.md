@@ -22,7 +22,7 @@ gate fails, fix the root cause; never skip or weaken it.
 - Read `training/docs/STATUS.md`; DECISIONS/EXPERIMENTS entries for the area (don't redo a failed
   approach); the code path end to end. Rules for the area load when you open its files
   (`.claude/rules/training.md`). Camera firmware is its own repository
-  (reolink-duo3-firmware) with its own rules.
+  (reolink-duo3-tweaks) with its own rules.
 - Anything checkable gets checked, not assumed (root `CLAUDE.md` rule 7): camera state, server
   state, a third-party tool's behavior.
 - Write a one-screen plan: files, tests, how you'll verify where it runs, time estimate.
