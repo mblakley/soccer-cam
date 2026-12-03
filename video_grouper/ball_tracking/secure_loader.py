@@ -7,6 +7,7 @@ import hashlib
 import importlib
 import json
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -44,6 +45,16 @@ except ImportError:
 
 class SecureLoaderError(Exception):
     """Raised when a model cannot be loaded for any reason."""
+
+
+class NoEntitledModelError(SecureLoaderError):
+    """The account has no licensed model to offer here: the request was refused
+    (not entitled), no compatible version exists, the version was withdrawn, or
+    the licence offered a tier the caller did not ask for.
+
+    Distinct from every other failure (network, signature, download, decrypt) so
+    a caller can fall back to another model source on this one only.
+    """
 
 
 @dataclass
@@ -246,6 +257,13 @@ def _download_artifact(url: str, http_client: httpx.Client | None = None) -> byt
             raise SecureLoaderError(
                 f"Artifact download failed ({type(exc).__name__})"
             ) from None
+        if resp.status_code in (401, 403):
+            # A presigned link that outlived its few minutes answers 403.
+            raise SecureLoaderError(
+                f"Artifact download was refused (HTTP {resp.status_code}); the "
+                "download link may have expired. Run again to re-acquire the "
+                "licence and a fresh link."
+            )
         if resp.status_code >= 400:
             raise SecureLoaderError(
                 f"Artifact download failed (HTTP {resp.status_code})"
@@ -271,19 +289,78 @@ class SecureLoader:
         public_keys: list[str],
         http_client: httpx.Client | None = None,
         state_storage_path: str | None = None,
+        cache: Any = None,
     ):
         self._entitlements = entitlements
         self._public_keys = list(public_keys)
         self._http = http_client
+        # Optional ModelCache for the encrypted artifact (ciphertext only).
+        self._cache = cache
         # When set, every successful acquire is recorded for the tray UI.
         self._state_storage_path = state_storage_path
+
+    def _fetch_artifact(self, manifest: dict) -> bytes:
+        """The encrypted artifact's bytes, from the cache or the network.
+
+        With a manifest ``artifact_sha256`` and a cache, a cached copy that
+        still hashes right is used without any network call; otherwise the
+        download is verified and cached (ciphertext only). Without a sha256
+        nothing is cached.
+        """
+        from video_grouper.ball_tracking.model_cache import (
+            ModelCacheError,
+            normalize_sha256,
+        )
+
+        raw_sha = manifest.get("artifact_sha256")
+        sha = normalize_sha256(raw_sha)
+        if raw_sha and sha is None:
+            raise SecureLoaderError("License manifest has a malformed artifact_sha256")
+        group = str(manifest.get("model_key") or "licensed")
+
+        if sha and self._cache is not None:
+            hit = self._cache.lookup(sha, ".enc", group)
+            if hit is not None:
+                try:
+                    data = hit.read_bytes()
+                except OSError:
+                    data = None
+                # Re-hash what was actually read: the file may change after lookup.
+                if data is not None and hashlib.sha256(data).hexdigest() == sha:
+                    logger.info("Using cached model artifact %s", hit.name)
+                    return data
+
+        artifact_url = manifest.get("artifact_url")
+        if not artifact_url:
+            raise SecureLoaderError("License manifest missing artifact_url")
+        artifact_bytes = _download_artifact(artifact_url, self._http)
+
+        if sha:
+            if hashlib.sha256(artifact_bytes).hexdigest() != sha:
+                raise SecureLoaderError(
+                    "Artifact SHA-256 does not match license manifest"
+                )
+            if self._cache is not None:
+                try:
+                    self._cache.store_bytes(sha, ".enc", group, artifact_bytes)
+                except (OSError, ModelCacheError) as exc:
+                    # A cache that can't be written costs a re-download next
+                    # time, nothing more; the bytes in hand are verified.
+                    logger.warning("Could not cache the model artifact: %s", exc)
+        return artifact_bytes
 
     def acquire(
         self,
         model_key: str,
         channel: str | None = None,
         pipeline_version: str | None = None,
+        allowed_tiers: Collection[str] | None = None,
     ) -> LoadedModel:
+        """Licence, fetch, verify, decrypt and load ``model_key``.
+
+        ``allowed_tiers`` (e.g. ``{"premium"}``) stops before any download when
+        the licence offers another tier, raising :class:`NoEntitledModelError`.
+        """
         if not self._entitlements.available:
             raise SecureLoaderError(
                 "No entitlements provider is signed in (sign in to Team Tech "
@@ -296,6 +373,9 @@ class SecureLoader:
             )
         except Exception as exc:
             status = getattr(exc, "status_code", None)
+            error_type = SecureLoaderError
+            if status in (403, 404, 410):
+                error_type = NoEntitledModelError
             if status == 403:
                 reason = "provider denied the license request"
                 body = (
@@ -307,9 +387,11 @@ class SecureLoader:
                     reason = "account is not entitled to this model"
             elif status == 404:
                 reason = "no compatible version was found"
+            elif status == 410:
+                reason = "the offered version has been withdrawn"
             else:
                 reason = str(exc)
-            raise SecureLoaderError(
+            raise error_type(
                 f"Could not acquire license for {model_key}: {reason}. "
                 "A local model can be supplied with model_path."
             ) from exc
@@ -320,18 +402,13 @@ class SecureLoader:
 
         manifest = _verify_license(license_response, self._public_keys, user_id)
 
-        artifact_url = manifest.get("artifact_url")
-        if not artifact_url:
-            raise SecureLoaderError("License manifest missing artifact_url")
-        artifact_bytes = _download_artifact(artifact_url, self._http)
+        if allowed_tiers is not None and manifest.get("tier") not in allowed_tiers:
+            raise NoEntitledModelError(
+                f"The licence for {model_key} is tier {manifest.get('tier')!r}, "
+                f"not one of {sorted(allowed_tiers)}"
+            )
 
-        sha = manifest.get("artifact_sha256")
-        if sha:
-            actual = hashlib.sha256(artifact_bytes).hexdigest()
-            if actual != sha:
-                raise SecureLoaderError(
-                    "Artifact SHA-256 does not match license manifest"
-                )
+        artifact_bytes = self._fetch_artifact(manifest)
 
         plaintext = _decrypt_artifact(
             artifact_bytes,

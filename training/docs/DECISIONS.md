@@ -3178,3 +3178,31 @@ per-recording state.
 Selection uses the configured or embedded learned selector when available. With
 no selector, rank in-field candidates above a confidence floor, giving a small
 bonus near the previous pick. A missed sample breaks continuity and interpolation.
+
+## Decision: detect falls back to an openly licensed public model; downloaded models are cached by sha256 (2026-12-03)
+
+**What.** With no model configured, `ball_detect` now picks: `model_path` (always wins) → a
+licensed model, but only when the signed-in account's licence is premium tier → the **public
+model**, a soccer-cam release asset (`public-model-v0.1.0/model.onnx`) pinned by sha256 in
+`ball_detect.py`. Downloads go to `<storage>/model_cache/`, keyed by sha256, two most recently
+used versions per model kept (`video_grouper/ball_tracking/model_cache.py`).
+
+**Why.**
+- The public model is a fine-tuned Ultralytics YOLO model, so it is AGPL-3.0. AGPL forbids
+  further restrictions on the recipient, so it is published unencrypted, with its licence,
+  checkpoint and provenance on the release, and needs no account or key. It replaces the
+  encrypted copy of the same weights that was offered through a licence.
+- The licensed path asks for `allowed_tiers={"premium"}` and stops before downloading when
+  the licence offers another tier; only a refusal (403/404/410 or another tier) falls back to
+  the public model. Network, signature, download and decrypt failures still stop the step:
+  a premium install never silently runs a different model.
+- Caching: a licensed model used to be downloaded on every run (45–100 MB). The cache keeps
+  the **encrypted** artifact only, so nothing plaintext of a licensed model reaches disk; a
+  licence is still requested each run. Every read re-hashes the file (a corrupt one is
+  deleted and downloaded again); writes are temp-file + rename. A manifest with no
+  `artifact_sha256` is never cached, and a download that doesn't match its sha256 is a hard
+  failure.
+
+**Rejected.** Falling back to the public model on any licensing error (hides real failures
+from premium installs); caching decrypted plaintext (defeats the in-memory-only rule);
+an unpinned "latest" public URL (an unverified download would be loaded).
