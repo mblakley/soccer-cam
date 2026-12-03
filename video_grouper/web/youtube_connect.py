@@ -193,15 +193,20 @@ _STATUS_JS = """(function() {
   var box = document.getElementById('quota-status');
   var terms = document.getElementById('quota-terms');
   var done = document.getElementById('quota-done');
+  var retry = document.getElementById('quota-retry');
   function tick() {
     fetch('/auth/youtube/quota/status', {credentials: 'same-origin'})
       .then(function(r) { return r.json(); })
       .then(function(s) {
-        box.textContent = s.message || s.phase;
+        var message = s.message || s.phase;
+        // The box is a live region: rewriting it every poll would repeat it.
+        if (box.textContent !== message) box.textContent = message;
         terms.hidden = s.phase !== 'needs_terms';
         if (s.done) {
+          var ready = s.phase === 'ready';
           done.hidden = false;
-          box.className = s.phase === 'ready' ? 'ok' : 'warn';
+          retry.hidden = ready;
+          box.className = ready ? 'ok' : 'warn';
           return;
         }
         setTimeout(tick, 2000);
@@ -471,13 +476,14 @@ def build_router(storage_path: str) -> APIRouter:
             not prov.status["done"] or not conn["quota_project"]
         ):
             body = (
-                '<p id="quota-status" class="muted">Starting&hellip;</p>'
+                '<p id="quota-status" class="muted" role="status">Starting&hellip;</p>'
                 '<p id="quota-terms" hidden>'
                 f'<a class="btn" href="{TERMS_URL}" target="_blank" rel="noopener">'
                 "Open Google Cloud to accept the Terms</a></p>"
                 f'<p id="quota-done" hidden><a class="btn" href="{back}">Continue</a>'
-                f' <a class="btn btn-ghost" href="/auth/youtube/quota/start?return_to={back}">'
-                "Try again</a></p>"
+                ' <span id="quota-retry" hidden><a class="btn btn-ghost" '
+                f'href="/auth/youtube/quota/start?return_to={back}">'
+                "Try again</a></span></p>"
             )
             js = _STATUS_JS
         elif conn["quota_project"]:
