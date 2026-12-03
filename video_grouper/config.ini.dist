@@ -152,11 +152,14 @@ type = field_detect
 # Field-outline model — finds the playing-field boundary polygon once per game
 # so the track step can drop off-field ball detections and the render step can
 # level + frame the virtual camera to the field. The homegrown pipeline requires
-# a ten-point outline. Signed-in installs request field_outline by default.
-#   model_key  : a TTT-provided model (requires a free TTT account)
+# a ten-point outline. First match wins:
 #   model_path : a community / bring-your-own local model (no TTT account)
-# model_key = field_outline
+#   model_key  : a TTT-provided licensed model (requires a TTT account)
+#   otherwise  : the openly published public model, downloaded once, checked
+#                against its pinned sha256 and cached (no account needed).
+#                Set public_model_url empty to turn it off.
 # model_path = /path/to/model.onnx
+# model_key = <model-key>
 # field_sample_frames = 7    ; frames sampled to pick the best polygon
 # field_min_keypoints = 6    ; confident keypoints a frame needs to qualify
 

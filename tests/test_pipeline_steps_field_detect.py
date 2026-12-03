@@ -61,11 +61,217 @@ def test_sample_times_degenerate_durations():
 
 
 @pytest.mark.asyncio
-async def test_field_detect_requires_an_outline_model(tmp_path):
+async def test_field_detect_requires_a_model_when_the_public_one_is_off(tmp_path):
     manifest = _manifest(tmp_path)
-    with pytest.raises(RuntimeError, match="field_outline.*model_path"):
-        await create_step("field_detect", {}).run(manifest, _ctx(tmp_path))
+    step = create_step("field_detect", {"public_model_url": ""})
+    with pytest.raises(RuntimeError, match="no field model is configured"):
+        await step.run(manifest, _ctx(tmp_path))
     assert manifest.get("field_polygon_path") is None
+
+
+def _fake_polygon(monkeypatch):
+    polygon = [[float(i * 100), float(100 + (i % 5))] for i in range(10)]
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
+        lambda *args: (polygon, 0.8),
+    )
+
+
+def _record_sessions(monkeypatch, opened):
+    def fake_create_session(model_path, use_gpu=False):
+        opened.append(str(model_path))
+        return object()
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        fake_create_session,
+    )
+
+
+def _no_licence(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("no licence may be requested")
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.build_secure_loader_session",
+        refuse,
+    )
+
+
+@pytest.mark.asyncio
+async def test_field_detect_defaults_to_the_public_model(tmp_path, monkeypatch):
+    """Nothing configured: the pinned public model is fetched through the cache
+    and loaded from its cached path; no licence is requested."""
+    from video_grouper.pipeline.steps.field_detect import (
+        PUBLIC_MODEL_SHA256,
+        PUBLIC_MODEL_URL,
+    )
+
+    fetched = {}
+    cached = tmp_path / "model_cache" / f"{PUBLIC_MODEL_SHA256}.onnx"
+
+    def fake_fetch(url, sha, cache, group):
+        fetched.update(url=url, sha=sha, root=cache.root, group=group)
+        return cached
+
+    monkeypatch.setattr(
+        "video_grouper.ball_tracking.model_cache.fetch_public_model", fake_fetch
+    )
+    opened: list[str] = []
+    _record_sessions(monkeypatch, opened)
+    _fake_polygon(monkeypatch)
+    _no_licence(monkeypatch)
+
+    manifest = _manifest(tmp_path)
+    step = create_step("field_detect", {"device": "cpu"})
+    assert await step.run(manifest, _ctx(tmp_path)) is True
+
+    assert fetched == {
+        "url": PUBLIC_MODEL_URL,
+        "sha": PUBLIC_MODEL_SHA256,
+        "root": tmp_path / "model_cache",
+        "group": "public-field",
+    }
+    assert opened == [str(cached)]
+    payload = json.loads((tmp_path / "field_polygon.json").read_text("utf-8"))
+    assert payload["source"] == "public"
+
+
+@pytest.mark.asyncio
+async def test_field_detect_public_model_downloads_verifies_and_caches(
+    tmp_path, monkeypatch
+):
+    """End to end through the real cache: the first run downloads and verifies
+    the file, the second is served from the cache without the network."""
+    import hashlib
+
+    import httpx
+
+    body = b"public field model bytes"
+    sha = hashlib.sha256(body).hexdigest()
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return httpx.Response(200, content=body)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "httpx.Client",
+        lambda *a, **k: real_client(transport=httpx.MockTransport(handler)),
+    )
+    opened: list[str] = []
+    _record_sessions(monkeypatch, opened)
+    _fake_polygon(monkeypatch)
+    _no_licence(monkeypatch)
+    config = {
+        "device": "cpu",
+        "public_model_url": "https://example.invalid/model.onnx",
+        "public_model_sha256": sha,
+    }
+
+    for _ in range(2):
+        step = create_step("field_detect", config)
+        assert await step.run(_manifest(tmp_path), _ctx(tmp_path)) is True
+
+    assert requests == ["https://example.invalid/model.onnx"]  # downloaded once
+    cached = tmp_path / "model_cache" / f"{sha}.onnx"
+    assert cached.read_bytes() == body
+    assert opened == [str(cached), str(cached)]
+
+
+@pytest.mark.asyncio
+async def test_field_detect_public_model_hash_mismatch_is_fatal(tmp_path, monkeypatch):
+    import httpx
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "httpx.Client",
+        lambda *a, **k: real_client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, content=b"tampered")
+            )
+        ),
+    )
+    opened: list[str] = []
+    _record_sessions(monkeypatch, opened)
+    _no_licence(monkeypatch)
+    step = create_step(
+        "field_detect",
+        {
+            "public_model_url": "https://example.invalid/m.onnx",
+            "public_model_sha256": "a" * 64,
+        },
+    )
+    manifest = _manifest(tmp_path)
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        await step.run(manifest, _ctx(tmp_path))
+    assert opened == []
+    assert manifest.get("field_polygon_path") is None
+    assert not list((tmp_path / "model_cache").glob("*.onnx"))
+
+
+@pytest.mark.asyncio
+async def test_field_detect_public_model_needs_a_pinned_sha(tmp_path, monkeypatch):
+    _no_licence(monkeypatch)
+    step = create_step("field_detect", {"public_model_sha256": "not-a-hash"})
+    with pytest.raises(RuntimeError, match="public_model_sha256"):
+        await step.run(_manifest(tmp_path), _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_field_detect_explicit_model_key_is_licensed(tmp_path, monkeypatch):
+    """An explicit model_key is always the licensed path; the public model is
+    not consulted, and a licensing failure is not hidden by it."""
+    calls = []
+
+    def fake_licensed(step_name, key, channel, pipeline_version, ctx):
+        calls.append((step_name, key, channel))
+        return object()
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.build_secure_loader_session",
+        fake_licensed,
+    )
+
+    def no_public(*a, **k):
+        raise AssertionError("the public model must not be fetched")
+
+    monkeypatch.setattr(
+        "video_grouper.ball_tracking.model_cache.fetch_public_model", no_public
+    )
+    _fake_polygon(monkeypatch)
+    step = create_step(
+        "field_detect", {"model_key": "<model-key>", "field_detect_channel": "beta"}
+    )
+    assert await step.run(_manifest(tmp_path), _ctx(tmp_path)) is True
+    assert calls == [("field_detect", "<model-key>", "beta")]
+    payload = json.loads((tmp_path / "field_polygon.json").read_text("utf-8"))
+    assert payload["source"] == "model_key"
+
+    def failing(*a, **k):
+        raise RuntimeError("licence refused")
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.build_secure_loader_session",
+        failing,
+    )
+    with pytest.raises(RuntimeError, match="licence refused"):
+        await step.run(_manifest(tmp_path), _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_field_detect_model_path_beats_model_key(tmp_path, monkeypatch):
+    opened: list[str] = []
+    _record_sessions(monkeypatch, opened)
+    _fake_polygon(monkeypatch)
+    _no_licence(monkeypatch)
+    step = create_step(
+        "field_detect",
+        {"model_path": "local.onnx", "model_key": "<model-key>", "device": "cpu"},
+    )
+    assert await step.run(_manifest(tmp_path), _ctx(tmp_path)) is True
+    assert opened == ["local.onnx"]
 
 
 @pytest.mark.asyncio
