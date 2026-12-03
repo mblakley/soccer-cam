@@ -313,6 +313,21 @@ class TTTRecordingSink(IRecordingSink):
             logger.warning("TTT: marking %s unavailable failed: %s", video_url, e)
             return False
 
+    async def video_available(
+        self, group_dir: str, video_url: str, *, recording_ref: str | None = None
+    ) -> bool:
+        recording_id = recording_ref or self.recording_ref(group_dir)
+        if not recording_id or not await self._signed_in():
+            return False
+        try:
+            result = await asyncio.to_thread(
+                self._client.mark_recording_video_available, recording_id, video_url
+            )
+            return result is not None
+        except Exception as e:
+            logger.warning("TTT: marking %s available failed: %s", video_url, e)
+            return False
+
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         fields = phases_to_session_fields(payload)
         return bool(fields) and await self._write_session(group_dir, fields)

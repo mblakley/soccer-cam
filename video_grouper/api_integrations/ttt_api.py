@@ -1139,6 +1139,19 @@ class TTTApiClient:
             "POST", url, json={"video_url": video_url, "reason": reason[:300]}
         )
 
+    def mark_recording_video_available(
+        self, recording_id: str, video_url: str
+    ) -> dict[str, Any] | None:
+        """Undo mark_recording_video_unavailable: the video plays again.
+
+        POST {api_base_url}/api/internal/device-link/recordings/{recording_id}/video-available
+        """
+        url = (
+            f"{self.api_base_url}/api/internal/device-link/recordings/"
+            f"{recording_id}/video-available"
+        )
+        return self._request("POST", url, json={"video_url": video_url})
+
     def enhanced_heartbeat(
         self, service_id: str, metrics: dict
     ) -> dict[str, Any] | None:

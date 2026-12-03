@@ -9,16 +9,25 @@ are watched from one small file in the storage folder instead:
 Each entry is one group, by folder name::
 
     {"group_dir": "<abs path>", "recording_ref": "<sink's id or null>",
-     "recorded_at": "<iso>", "watch_until": <ts>, "next_check": <ts>,
-     "videos": {"processed": {"id": "...", "unavailable": null | "<reason>"},
+     "recorded_at": "<iso>", "next_check": <ts>,
+     "videos": {"processed": {"id": "...", "published_at": <ts>,
+                              "blocked": null | "<reason>",
+                              "reported": false, "notified": false},
                 "raw": {...}}}
 
-The upload processor writes it when it publishes and reads it when the
-state auditor asks for due checks (UploadProcessor.check_published_videos).
+``blocked`` is what the last check found; ``reported`` says the recording
+sink recorded it, ``notified`` that the camera manager was told. A video is
+watched for 7 days after it was published, 30 once it is found blocked.
+
+The upload processor writes entries when it publishes and updates them
+when the state auditor asks for due checks
+(UploadProcessor.check_published_videos). Updates merge per video under the
+file lock, so a check never overwrites a video published meanwhile.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -33,9 +42,22 @@ WATCH_FILE_NAME = "youtube_published_watch.json"
 # How long after publication a video is checked for a late block, and how often.
 PUBLISHED_WATCH_SECONDS = 7 * 24 * 60 * 60
 PUBLISHED_RECHECK_SECONDS = 6 * 60 * 60
-# A video already reported unavailable is checked this long after publication,
-# so a claim released within it publishes the video again.
+# Sooner when YouTube could not be asked (signed out, network): a block found
+# late in the week still gets reported.
+UNREADABLE_RECHECK_SECONDS = 30 * 60
+# A video found blocked is checked this long after publication, so a claim
+# released within it is undone.
 UNAVAILABLE_WATCH_SECONDS = 30 * 24 * 60 * 60
+
+
+def _new_video(video_id: str, now: float) -> dict[str, Any]:
+    return {
+        "id": video_id,
+        "published_at": now,
+        "blocked": None,
+        "reported": False,
+        "notified": False,
+    }
 
 
 class PublishedVideoWatch:
@@ -72,10 +94,10 @@ class PublishedVideoWatch:
         recording_ref: str | None,
         now: float,
     ) -> None:
-        """Start (or extend) watching the group's published ``videos`` (kind -> id).
+        """Watch the group's published ``videos`` (kind -> id) from ``now``.
 
-        A video published again (a released claim) keeps its entry and loses
-        its unavailable mark."""
+        A video published again (the group path publishes it once it plays)
+        starts a fresh watch: whatever was blocked before plays now."""
         if not videos:
             return
         key = os.path.basename(os.path.normpath(group_dir))
@@ -83,7 +105,6 @@ class PublishedVideoWatch:
             groups = self._load()
             entry = groups.get(key) or {
                 "group_dir": group_dir,
-                "watch_until": now + PUBLISHED_WATCH_SECONDS,
                 "next_check": now + PUBLISHED_RECHECK_SECONDS,
                 "videos": {},
             }
@@ -91,32 +112,63 @@ class PublishedVideoWatch:
             if recorded_at is not None:
                 entry["recorded_at"] = recorded_at.isoformat()
             for kind, video_id in videos.items():
-                entry["videos"][kind] = {"id": video_id, "unavailable": None}
+                entry["videos"][kind] = _new_video(video_id, now)
             groups[key] = entry
             self._save(groups)
 
     def due(self, now: float) -> dict[str, Any]:
-        """Entries whose next check is due; expired entries are dropped."""
+        """Copies of the entries whose next check is due. Videos past their
+        watch are dropped first, and groups with none left."""
         with FileLock(self.path):
             groups = self._load()
-            kept = {k: e for k, e in groups.items() if not _expired(e, now)}
-            if len(kept) != len(groups):
-                self._save(kept)
-        return {k: e for k, e in kept.items() if float(e.get("next_check", 0)) <= now}
-
-    def update(self, key: str, entry: dict[str, Any]) -> None:
-        with FileLock(self.path):
-            groups = self._load()
-            if key in groups:
-                groups[key] = entry
+            changed = False
+            for key in list(groups):
+                videos = groups[key].get("videos") or {}
+                alive = {k: v for k, v in videos.items() if not _expired(v, now)}
+                if len(alive) != len(videos):
+                    changed = True
+                if alive:
+                    groups[key]["videos"] = alive
+                else:
+                    del groups[key]
+            if changed:
                 self._save(groups)
+        return {
+            k: copy.deepcopy(e)
+            for k, e in groups.items()
+            if _as_float(e.get("next_check")) <= now
+        }
+
+    def apply(
+        self, key: str, changes: dict[str, dict[str, Any]], next_check: float
+    ) -> None:
+        """Merge one check's findings: per video, only the fields in
+        ``changes[kind]``, and only if that video's id is still the one that
+        was checked (``changes[kind]["id"]``)."""
+        with FileLock(self.path):
+            groups = self._load()
+            entry = groups.get(key)
+            if entry is None:
+                return
+            videos = entry.get("videos") or {}
+            for kind, fields in changes.items():
+                current = videos.get(kind)
+                if current is None or current.get("id") != fields.get("id"):
+                    continue  # published again meanwhile: its fresh watch wins
+                current.update(fields)
+            entry["next_check"] = next_check
+            self._save(groups)
 
 
-def _expired(entry: dict[str, Any], now: float) -> bool:
+def _as_float(value: Any) -> float:
     try:
-        until = float(entry.get("watch_until", 0))
+        return float(value)
     except (TypeError, ValueError):
-        return True
-    if any(v.get("unavailable") for v in (entry.get("videos") or {}).values()):
-        until += UNAVAILABLE_WATCH_SECONDS - PUBLISHED_WATCH_SECONDS
-    return now > until
+        return 0.0
+
+
+def _expired(video: dict[str, Any], now: float) -> bool:
+    window = (
+        UNAVAILABLE_WATCH_SECONDS if video.get("blocked") else PUBLISHED_WATCH_SECONDS
+    )
+    return now > _as_float(video.get("published_at")) + window

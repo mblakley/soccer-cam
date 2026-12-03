@@ -305,16 +305,19 @@ class UploadProcessor(QueueProcessor):
 
         A video YouTube now blocks (a late Content ID claim) is reported to
         the recording sink as unavailable, and the camera manager is told
-        once. One that plays again (a released claim) is published again,
-        which undoes it. Called by the state auditor on every pass; costs
-        nothing until a check is due (every 6 hours, for 7 days after
-        publication, 30 if a video is blocked).
+        once; either is retried at the next check until it succeeds. One
+        that plays again (a released claim) is reported available again.
+        Called by the state auditor on every pass; costs nothing until a
+        check is due (every 6 hours; 7 days after publication, 30 once
+        blocked).
         """
         from video_grouper.models.published_video_watch import (
             PUBLISHED_RECHECK_SECONDS,
+            UNREADABLE_RECHECK_SECONDS,
             PublishedVideoWatch,
         )
         from video_grouper.utils.youtube_upload import (
+            VideoAvailability,
             YouTubeUploader,
             get_youtube_paths,
         )
@@ -322,73 +325,93 @@ class UploadProcessor(QueueProcessor):
         now = time.time() if now is None else now
         watch = PublishedVideoWatch(self.storage_path)
         try:
-            due = watch.due(now)
+            due = await asyncio.to_thread(watch.due, now)
         except Exception as e:  # noqa: BLE001
             logger.warning("UPLOAD: could not read the YouTube watch list: %s", e)
             return
         if not due:
             return
         uploader = YouTubeUploader(*get_youtube_paths(self.storage_path))
+
+        async def lookup(video_id: str) -> VideoAvailability:
+            try:
+                return await asyncio.to_thread(uploader.check_availability, video_id)
+            except Exception as e:  # noqa: BLE001 -- e.g. a broken token file
+                return VideoAvailability("unknown", str(e))
+
         for key, entry in due.items():
             group_dir = entry.get("group_dir") or key
             ref = entry.get("recording_ref")
-            replay: dict[str, str] = {}
+            unreadable = False
+            changes: dict[str, dict] = {}
             for kind, video in (entry.get("videos") or {}).items():
                 vid = video.get("id")
                 if not vid:
                     continue
                 url = f"https://youtu.be/{vid}"
-                result = await asyncio.to_thread(uploader.check_availability, vid)
+                result = await lookup(vid)
                 if result.playable:
-                    if video.get("unavailable") or video.get("notified"):
-                        replay[kind] = url
+                    if video.get("blocked") and (
+                        not video.get("reported")
+                        or await self.recordings.video_available(
+                            group_dir, url, recording_ref=ref
+                        )
+                    ):
+                        logger.info("UPLOAD: %s plays on YouTube again", url)
+                        changes[kind] = {
+                            "id": vid,
+                            "blocked": None,
+                            "reported": False,
+                            "notified": False,
+                        }
                     continue
                 if not result.settled:
+                    unreadable |= result.state == "unknown"
                     continue  # still processing, or the lookup failed
                 reason = f"YouTube: {_KIND_LABELS.get(kind, kind)}: {result.reason}"
-                if not video.get("unavailable"):
-                    if await self.recordings.video_unavailable(
+                change: dict = {"id": vid, "blocked": reason}
+                reported = bool(video.get("reported"))
+                if not reported:
+                    reported = await self.recordings.video_unavailable(
                         group_dir, url, reason, recording_ref=ref
-                    ):
-                        video["unavailable"] = reason
+                    )
+                    change["reported"] = reported
                 if not video.get("notified"):
-                    video["notified"] = reason
-                    await self._notify_blocked(key, reason)
-            if replay:
-                recorded_at = _parse_time(entry.get("recorded_at"))
-                if recorded_at is not None:
-                    await self.recordings.published(
-                        group_dir,
-                        replay.get("processed"),
-                        recorded_at,
-                        full_field_video_url=replay.get("raw"),
+                    change["notified"] = await self._notify_blocked(
+                        key, reason, reported
                     )
-                    for kind in replay:
-                        entry["videos"][kind]["unavailable"] = None
-                        entry["videos"][kind]["notified"] = None
-                    logger.info(
-                        "UPLOAD: %s plays on YouTube again; published again", key
-                    )
-            entry["next_check"] = now + PUBLISHED_RECHECK_SECONDS
+                changes[kind] = change
+            delay = (
+                UNREADABLE_RECHECK_SECONDS if unreadable else PUBLISHED_RECHECK_SECONDS
+            )
             try:
-                watch.update(key, entry)
+                await asyncio.to_thread(watch.apply, key, changes, now + delay)
             except Exception as e:  # noqa: BLE001
                 logger.warning("UPLOAD: could not save the YouTube watch: %s", e)
 
-    async def _notify_blocked(self, group: str, reason: str) -> None:
+    async def _notify_blocked(self, group: str, reason: str, reported: bool) -> bool:
+        """Tell the camera manager; True once that is done (or there's no one
+        to tell), so a failed send is tried again at the next check."""
         logger.error("UPLOAD: %s was blocked after publishing. %s", group, reason)
         if not self.ntfy_service:
-            return
+            return True
+        page = (
+            "the game page now says it is unavailable"
+            if reported
+            else "the game page could not be told yet"
+        )
         try:
-            await self.ntfy_service.send_notification(
-                title="YouTube video blocked",
-                message=f"{group}: {reason} (it was already published; the "
-                "game page now says it is unavailable)",
+            return bool(
+                await self.ntfy_service.send_notification(
+                    title="YouTube video blocked",
+                    message=f"{group}: {reason} (it was already published; {page})",
+                )
             )
         except Exception as ntfy_err:  # noqa: BLE001
             logger.warning(
                 "UPLOAD: could not send blocked-video notification: %s", ntfy_err
             )
+            return False
 
     def get_item_key(self, item: BaseUploadTask) -> str:
         """Get unique key for a BaseUploadTask."""
@@ -414,15 +437,6 @@ def _youtube_recheck_not_due(item: BaseUploadTask, group_dir: str) -> bool:
         return youtube_recheck_not_due(group_dir)
     except Exception:  # noqa: BLE001 -- unreadable state: just run the task
         return False
-
-
-def _parse_time(value):
-    from datetime import datetime
-
-    try:
-        return datetime.fromisoformat(value) if value else None
-    except (TypeError, ValueError):
-        return None
 
 
 def _first_recording_start(group_dir: str):
