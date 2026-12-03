@@ -3697,9 +3697,8 @@ non-empty kickoff frame.
 **Hypothesis:** Mark's 27 human `game_state` sets (now in `game.json`, aligned (seg,f) space) can supervise a phase
 detector (no upload offset / fps drift, unlike play_windows). Features were derived from a reference model's
 outputs; the targets were the human phase annotations.
-**Method:** box-scratch `G:\ballresearch\train_phase_model.py`. 19 games with human phases + those features, per
-10s window. numpy multinomial logistic-regression emission + **duration-constrained segmental DP** (learned per-phase
-min/max + Gaussian length prior). Leave-one-game-out. (Whistle dropped — corrupt-audio decode + EXP-012 already showed
+**Method:** a small phase model over those features, evaluated leave-one-game-out on the 19 games with human
+phases. (Whistle dropped — corrupt-audio decode + EXP-012 already showed
 it's noisy.)
 **Result (LOO MAE, minutes):** kickoff 5.2 · HT-start 4.8 · 2H-start 5.2 · **game-end 2.3** · overall **4.4** (4.1 with
 per-boundary calibration). game-end within-2m 12/19; kickoff/HT/2H ~5/19. Stable across feature/DP/calibration variants.
@@ -4267,7 +4266,7 @@ throughout and was not touched; this re-score ran entirely on CPU from the cache
 doc is repo-resident.
 
 **Question (carried from EXP-DIST-03 / the two 2026-06-24 DECISIONS entries):** the curve's NORMAL split was a
-confounded reference-derived proxy (the reference-model dets conf≥0.40 + viewport-x±500, no Y / no on-field test → ~45%
+confounded reference-derived proxy (confident reference-model detections near the app viewport, no on-field test → ~45%
 off-field, ceiling-capped, circular vs the reference model). Mark has now FULLY labeled the clean human set `spc_normal1`
 (`D:\training_data\far_label\spc_normal1\labels.json`: **113 `ball` + 26 `not_visible`, all `source:human`,
 submitted 14:03–14:15 UTC today**). How much of the reported "NORMAL R15 ≈ 0.15 collapse" is a real model gap
@@ -4314,7 +4313,7 @@ this clean GT — on these frames its highest-conf raw output is a low-conf (0.2
 the far-right (~6058,609) while the true ball is at (3500,100). Its raw top-1 scores 0.000 here while the app's
 **viewport** (the app's camera centre, a different stream) is the fair baseline for what the app delivers:
 its camera centre is within ~15–25 m of the human-labelled far ball (R15 0.748). The confounded proxy's `ac_R15=0.958` was the
-circular artifact: its GT was reference detections at conf≥0.40 gated on the app viewport, and the app viewport was then scored against that GT.
+circular artifact: its GT was confident reference-model detections near the app viewport, and the app viewport was then scored against that GT.
 
 **VERDICT — was the 0.15 collapse an artifact? NO, the detector's normal number is REAL, not an eval
 artifact.** On Mark's clean human GT the detector's normal/far-play top-1 R15 is **0.153** — statistically
@@ -4483,7 +4482,7 @@ far/seeded gate, so every selected frame is reachable today; the pre-seeded hint
   finished cleanly on its own (DONE, 5408/5408). curve.jsonl unchanged by this work (N=1,2 rows pre-existing).
 
 **Ready-to-click URL for Mark:**
-`https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_normlowconf1`
+`https://<annotation-server>/static/far-label.html?set=heat_0615_normlowconf1`
 (use the **U / "Next unlabeled"** sweep — these are NORMAL, not far; C to accept the pre-seeded hint, click to
 correct, N not-visible, O out-of-play).
 
@@ -4544,7 +4543,7 @@ truth. The full `heat_0615_gaps1` rebuild will exclude non-active frames with no
 Scratch lives in `G:\ballresearch\<run>\` (NOT in repo). Does NOT disturb the running corrected curve.
 
 **Problem (carried from EXP-DIST-02):** the curve's NORMAL split is confounded. NORMAL GT =
-reference-detector dets (conf≥0.40, viewport-x±500, **no Y, no on-field test**); of 283 such "normal" balls
+confident reference-model detections near the app viewport (**no on-field test**); of 283 such "normal" balls
 **128 (45%) are off-field and/or outside the eroded eval band-mask** (EXP-DIST-02; an earlier version of
 this entry said "120 (42%) inside the field polygon", which conflicts with that count) → the detector is
 structurally unable to fire on ~45% of
@@ -4575,7 +4574,7 @@ or is a NEW label set needed?
   spc_clip3 (ends 9447) and spc_clip4 (starts 10909), full app viewport coverage (camera pans the
   whole field, vp_x 2134–7024), so the stretch was expected to be near/mid-field normal play (EXP-DIST-08: the labelled balls turned out
   to be far-third only). URL for Mark:
-  `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=spc_normal1`. Verified
+  `https://<annotation-server>/static/far-label.html?set=spc_normal1`. Verified
   `GET /api/far-label/spc_normal1` → 200 with 141 frames on the live server (PID 7520, jared clone).
 - **Wired the NORMAL split to prefer human `spc_normal*` labels** in `iter_run.py` AND `reeval_clean.py`
   (server scratch): HARD ingestion now excludes `spc_normal*`; NORMAL GT uses human `spc_normal*` labels
@@ -4622,8 +4621,8 @@ archived reference-labelled games and evals in **meters** on the held-out Spence
    labels** (+992 human overrides, 94,215 hard-negative false-fires). Confirmed the fix end-to-end
    before relaunch.
 4. **Found the NORMAL-split eval is confounded** (the headline metric was partly an artifact): the
-   curve's NORMAL GT = reference-detector dets conf≥0.40 corroborated only by viewport-x within 500px —
-   **no Y constraint, no on-field test.** Of 283 normal GT balls, **128 (45%) are off-field and/or fall
+   curve's NORMAL GT = confident reference-model detections near the app viewport —
+   **no on-field test.** Of 283 normal GT balls, **128 (45%) are off-field and/or fall
    outside the eroded eval band-mask** (cluster at the far-right sideline corner, x 6826–7430). So the
    detector is structurally unable to fire on ~45% of "normal" targets → ceiling capped at ~0.55,
    independent of model quality. HARD (human) GT is clean (92% in-mask) and trustworthy.
