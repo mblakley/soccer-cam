@@ -211,9 +211,15 @@ class _YouTube:
         self.uploads: list[str] = []
         self.checks: list[str] = []
 
+    reject: set = frozenset()  # ids YouTube rejects right after the upload
+
     def upload_video(self, path, title, description, **kwargs):
         vid = "TRACKED" if not path.endswith("-raw.mp4") else "FULLFIELD"
         self.uploads.append(vid)
+        if vid in self.reject:
+            from video_grouper.utils.youtube_upload import YouTubeUploadRejectedError
+
+            raise YouTubeUploadRejectedError(f"YouTube rejected {vid}", video_id=vid)
         return vid
 
     def get_or_create_playlist(self, *args, **kwargs):
@@ -468,3 +474,110 @@ async def test_auditor_requeues_a_blocked_group_only_when_a_check_is_due(tmp_pat
     )
     await auditor._audit_directory(str(group))
     add_work.assert_awaited_once()
+
+
+# --- review follow-ups ------------------------------------------------------------
+
+
+def _due(group, storage, **changes):
+    state = _state(group, storage)
+    record = state.get_youtube_availability()
+    state.set_youtube_availability({**record, "next_check": time.time() - 1, **changes})
+
+
+@pytest.mark.asyncio
+async def test_a_claim_found_during_the_upload_is_blocked_not_reuploaded(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    youtube.reject = {"TRACKED"}
+
+    sink, _ = await _process(storage, group, youtube)
+
+    state = _state(group, storage)
+    assert state.status == UPLOAD_BLOCKED_STATUS
+    assert state.get_uploaded_videos() == {"processed": "TRACKED", "raw": "FULLFIELD"}
+    assert _upload_steps(sink)[-1].status == "failed"
+    _due(group, storage)
+    await _process(storage, group, youtube)
+    assert youtube.uploads == ["TRACKED", "FULLFIELD"]  # never sent twice
+
+
+@pytest.mark.asyncio
+async def test_a_block_is_reported_at_once_while_the_other_video_processes(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": TRANSCODING})
+    ntfy = MagicMock()
+    ntfy.send_notification = AsyncMock()
+
+    sink, _ = await _process(storage, group, youtube, ntfy=ntfy)
+
+    state = _state(group, storage)
+    assert state.status == UPLOAD_BLOCKED_STATUS
+    assert _upload_steps(sink)[-1].status == "failed"
+    ntfy.send_notification.assert_awaited_once()
+    assert sink.published_videos == []
+    record = state.get_youtube_availability()
+    # The processing one keeps the quick re-check...
+    assert record["next_check"] - record["checked_at"] == (
+        yt_task.YOUTUBE_RECHECK_EARLY_SECONDS
+    )
+    # ...and is published once it plays; the blocked one is not.
+    youtube.items["FULLFIELD"] = PLAYS
+    _due(group, storage)
+    sink2, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert sink2.published_videos[0][1] is None
+    assert sink2.full_field_videos == ["https://youtu.be/FULLFIELD"]
+    ntfy.send_notification.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_status_lookups_failing_for_a_day_do_not_flag_the_game(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+
+    youtube.check_availability = lambda vid: (
+        availability_from_item(youtube.items[vid])
+        if vid == "FULLFIELD"
+        else yt_task_unknown()
+    )
+    day = yt_task.YOUTUBE_PROCESSING_LIMIT_SECONDS
+    _due(group, storage, since=time.time() - day - 1)
+    sink, _ = await _process(storage, group, youtube)
+
+    state = _state(group, storage)
+    assert state.status == "pipeline_complete"
+    assert _upload_steps(sink)[-1].status == "running"
+    assert "could not read" in state.error_message
+
+
+def yt_task_unknown():
+    from video_grouper.utils.youtube_upload import VideoAvailability
+
+    return VideoAvailability("unknown", "could not read its status: network down")
+
+
+@pytest.mark.asyncio
+async def test_a_recheck_needs_no_local_video_files(tmp_path):
+    import shutil
+
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+
+    # Disk space was freed: the videos and match info are gone locally.
+    for child in group.iterdir():
+        if child.is_dir():
+            shutil.rmtree(child)
+    (group / "match_info.ini").unlink()
+    youtube.items["TRACKED"] = PLAYS
+    _due(group, storage)
+    sink, playlists = await _process(storage, group, youtube)
+
+    assert _state(group, storage).status == "complete"
+    assert sink.published_videos[0][1] == "https://youtu.be/TRACKED"
+    playlists.assert_not_called()
