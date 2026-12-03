@@ -19,8 +19,9 @@ page.
 | `auto_update = true` | At startup and then hourly, the service asks for the latest release. When a newer one exists it downloads the installer and installs it once no work is running. | `api.github.com` and GitHub's release download servers ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | Your IP address and ordinary request headers. No account, identifier or file. |
 | `auto_update = false` | No check is made. A check runs only when you press **Check for updates now** on the dashboard; a newer release is then downloaded and waits for you to install it. | The same, only when you ask. | The same. |
 
-Installs that do not come through the Windows installer, such as Docker or a
-source checkout, start with `auto_update = true` until you change it.
+Installs that skip that question, such as Docker, a source checkout or a
+silent (`/S`) Windows install, start with `auto_update = true` until you change
+it.
 
 ## What runs on its own
 

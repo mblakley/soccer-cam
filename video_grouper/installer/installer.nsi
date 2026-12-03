@@ -342,6 +342,12 @@ Section "Install" SecInstall
 
     !insertmacro WritePhase "scheduled-task-registered"
 
+    ; The update-check choice from the privacy page (privacy_page.nsh).
+    ; Written BEFORE the service starts: the service applies it to
+    ; config.ini as it starts, ahead of its first update check, so a "no"
+    ; is honoured from the very first start.
+    !insertmacro WriteUpdateChoice
+
     ; Start the service so the FastAPI wizard at :8765 is reachable
     ; before the tray opens the browser. Skip in silent mode so /S
     ; CI runs stay headless. (Silent installs also happen during
@@ -403,11 +409,6 @@ Section "Install" SecInstall
     ; and leaves the old directory behind -- and the auto-updater runs the
     ; installer with no /D, so it is the upgrade path that hits this.
     WriteRegStr HKLM "Software\${APPNAME}" "Install_Dir" "$INSTDIR"
-
-    ; The update-check choice from the privacy page (privacy_page.nsh). The
-    ; service applies it to config.ini at its next start.
-    !insertmacro WriteUpdateChoice
-
     !insertmacro WritePhase "complete"
 SectionEnd
 

@@ -388,6 +388,22 @@ class TestCheckOff:
         assert proc._pending_version == "0.3.7"
 
     @pytest.mark.asyncio
+    async def test_the_next_tick_keeps_a_requested_checks_outcome(self, tmp_path):
+        """The dashboard shows the requested check's result, not "disabled"."""
+        proc = self._proc(tmp_path, auto_update=False)
+        proc.request_immediate_check()
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            MockMgr.return_value = _make_manager_mock(tmp_path)
+            await proc.discover_work()
+            outcome = proc._last_check_outcome
+            await proc.discover_work()
+        assert outcome != "disabled"
+        assert proc._last_check_outcome == outcome
+        assert proc.build_status().pending_version == "0.3.7"
+
+    @pytest.mark.asyncio
     async def test_scheduled_checks_run_when_auto_update_is_on(self, tmp_path):
         proc = self._proc(tmp_path, auto_update=True)
         with patch(

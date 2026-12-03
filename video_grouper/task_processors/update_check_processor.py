@@ -111,6 +111,7 @@ class UpdateCheckProcessor(PollingProcessor):
         # Set by request_immediate_check(): a check the user asked for runs
         # even when scheduled checks are off (auto_update=false).
         self._manual_check_requested = False
+        self._check_off_logged = False
         self._status_lock = asyncio.Lock()
         self._last_check_at: float | None = None
         self._last_check_outcome: str | None = None
@@ -170,19 +171,25 @@ class UpdateCheckProcessor(PollingProcessor):
 
         With ``auto_update = false`` there is no scheduled check at all: no
         request leaves this computer until the user asks for one with
-        ``POST /api/update/check-now``. A user-requested check stages the
+        ``POST /api/update/check-now`` (the dashboard's Check for updates
+        now button). A user-requested check stages the
         update and waits for ``/api/update/apply`` as before.
         """
         manual = self._manual_check_requested
         self._manual_check_requested = False
         if not self.config.app.auto_update and not manual:
-            if self._last_check_outcome != "disabled":
+            if not self._check_off_logged:
                 logger.info(
                     "update check is off (auto_update=false); "
                     "checking only when asked from the dashboard"
                 )
-            self._last_check_outcome = "disabled"
+                self._check_off_logged = True
+            # Keep a requested check's outcome (and staged update) on show;
+            # "disabled" only stands in when nothing has been checked yet.
+            if self._last_check_at is None:
+                self._last_check_outcome = "disabled"
             return
+        self._check_off_logged = False
         await self._run_one_check()
 
     async def _run_one_check(self) -> None:
