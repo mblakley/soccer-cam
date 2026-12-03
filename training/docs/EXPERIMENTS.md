@@ -823,7 +823,7 @@ ruler ratio per (m).2; viewport tier = Pittsford-human 640 GT views (500 div-sam
 | mg_ctrl | 0.644 / 294px | 0.630 / 299px | 0.693 / 222px |
 | mg_geo | 0.636 / 294px | 0.622 / 293px | 0.686 / 356px |
 | mg_norm | 0.662 / 290px | 0.638 / 294px | 0.750 / 232px |
-| **Reference model** | **0.759 / 207px** | 0.708 / 211px | 0.943 / 126px |
+| **App viewport (camera framing)** | **0.759 / 207px** | 0.708 / 211px | 0.943 / 126px |
 
 Set composition caveats: div-sampled (failure-mode-weighted, (h): 56% stoppage);
 ext-div = arm-vs-champion divergence frames (selects arm failures by construction).
@@ -837,7 +837,7 @@ ext-div = arm-vs-champion divergence frames (selects arm failures by constructio
    absorbs the size-conditioning damage that destroyed raw argmax. This is the
    (k).2 divergence measurement: the detector-tier veto stands formally, but what
    the pipeline consumes is far more robust than the argmax rows implied.
-3. **Champion vs the reference model on the Dahua holdout: the reference model wins decisively on this
+3. **Champion vs the app's camera framing on the Dahua holdout: the app's framing wins decisively on this
    failure-mode set** (ev5v18, sign p≈0.011; 0.759 vs 0.542). Cross-camera product
    transfer remains unsolved — consistent with the interpolation headline, NOT
    contradicting the frozen Reolink benchmark ("we crush the reference model" was primary-family).
@@ -961,7 +961,7 @@ gap=64). SPC instrument capacity: 7-8 far events, 4-5 near events.
 | 58: σ5 REJECTED | 3 reads incl. ceiling 0.913 vs 0.965 (CIs overlap) | stands on **direction across three reads**; no single read resolvable |
 | 59: diff5 ordering-worse | ceiling tie + argmax 0.122 vs 0.261 | ceiling-parity **stands**; argmax gap **never resolvable** (68-addendum event p=0.55) |
 | 61: ph1v2 "costs nothing" | ceiling 0.957 vs 0.965 | ceiling claim **stands** — BUT far-argmax 0.104[0.02,0.15] vs ctrl 0.261[0.16,0.43] is the **only CI-SEPARATED pair in the table**: v2 person-cotraining damaged far ORDERING. Flag for any future ph1 revival. |
-| 62: viewport crushes the reference model | 0.683 vs 0.050 R15m | **stands, effect >> any band** |
+| 62: our viewport crushes the app's framing | 0.683 vs 0.050 R15m | **stands, effect >> any band** |
 | 63: stab opt-in | all pairs overlap | "no-harm" **stands on ceiling-parity**; stab-lean was **never resolvable** |
 | 64/65: selector fd/db closed | product-chain R15m halvings | stands on **large-delta direction**; CIs not yet computed at selector layer (future) |
 | 67: gray3geo seesaw | argmax CIs overlap | **downgraded same-day** (CI addendum) to suggestive |
@@ -1276,7 +1276,7 @@ was measuring the old research tracker (``track_ball``) instead. Full-chain repl
 scored on Mark's bar (planned viewport vs the app viewport on GT frames, capture = ball inside the
 view):
 
-| GT frames | OUR capture | Reference model capture | ref-missed frames -> OUR capture |
+| GT frames | OUR capture | App viewport capture | ref-missed frames -> OUR capture |
 |---|---|---|---|
 | Spencerport clip (hn4 cands, 134 GT, adversarial for the reference) | 0.724 (med 96 px) | 0.060 | 126 -> **0.730** |
 | WHOLE windy Fairport (hn2 cands, 206 GT) | **0.971** | 0.243 | 156 -> **0.962** |
@@ -3694,7 +3694,7 @@ control far-weight=0}** = 6 runs. Eval on the clean held-out Spencerport `spc_no
 the hard split, meters R10/R15, vs the app viewport 0.748. Results in `recall.jsonl` (2 rows: K4, K0).
 
 **Result (mean ± std over 3 seeds):**
-| split | K4 far-weight | K0 control | Reference model |
+| split | K4 far-weight | K0 control | App viewport |
 |---|---|---|---|
 | hard R15 | 0.239 ± 0.093 | **0.348 ± 0.018** | 0.11 |
 | hard R10 | 0.163 | **0.277** | — |
@@ -3879,9 +3879,9 @@ baseline did NOT "jump toward 0.748" (it reached 0.342, ~2.2× below) and did NO
 teleport selector was over-engineered for far play and a radically simpler smoothing baseline roughly
 DOUBLES far recall — so **simplify the shipped tracker on the far band** (ship the simple baseline, or at
 minimum drop the teleport gate, behind a far-band flag); but **(b)** that only buys ~0.15→0.34, and the oracle
-proves the wall to 0.748 is **NOT more selection work** — even a perfect selector through this (or any) smoother
-plateaus far below, because our detector's far top-1 is only 13.5 % ball-centred (median 25.6 m off). **The
-only path to reference-class far performance is detector far-RECALL** (raise the per-frame top-1/ceiling
+shows that through this smoothing baseline even a perfect selector drops from 0.811 to 0.369, so more selection
+work through it does not help; our detector's far top-1 is only 13.5 % ball-centred (median 25.6 m off). **Our
+judgement: the main remaining lever is detector far-RECALL** (raise the per-frame top-1/ceiling
 quality), which is exactly what the venue-diversity curve + the new far-label sets target — NOT additional
 selection engineering. Selection simplification is a real, cheap, modest win to bank; detector far-recall is
 the lever that actually closes the gap.
@@ -4257,7 +4257,7 @@ artifact.** On Mark's clean human GT the detector's normal/far-play top-1 R15 is
 close to the N=1 proxy-GT number (0.155). The two differ in both checkpoint (N=1 vs N=4) and GT (proxy vs
 human), so this does not isolate the effect of cleaning the GT; it does show the detector's normal number is
 low on clean GT too. The proxy's circularity did
-affect the **comparison**: the reference model's 0.958 on the proxy is circular, and its honest viewport score on clean GT
+affect the **comparison**: the app viewport's 0.958 on the proxy is circular (the proxy GT was gated on that same viewport), and its score on clean GT
 is 0.748 (a different stream on a different set, so the size of the inflation is not isolated). The
 ceiling moved 0.629 (N=1, proxy) → 0.658 (N=4, human); with both checkpoint and GT changed, the cause is not isolated. So the headline "the reference-label detector collapses on normal-ish play while
 the app's framing scores far higher" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
@@ -4389,7 +4389,7 @@ curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished natur
 are repo-resident.
 
 **Why (the bottleneck this targets):** our detector wins on FAR/hard balls but COLLAPSES on NORMAL play —
-the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the reference model's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
+the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
 active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-DIST-03 normal-eval fix:
 not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real production game (6/15 Reolink,
@@ -4486,7 +4486,7 @@ this entry said "120 (42%) inside the field polygon", which conflicts with that 
 structurally unable to fire on ~45% of
 "normal" targets and the NORMAL ceiling is capped ~0.55 regardless of model quality. So the NORMAL number
 is partly an artifact, not a real weakness. (HARD/far split is clean — 236 human far-label frames, ≈92%
-in-mask — and trustworthy: detector R15 ≈ 0.39 vs the reference model 0.11.)
+in-mask — and trustworthy: detector R15 ≈ 0.39 vs the app viewport 0.11; the reference model's raw detections score 0.411 there, EXP-DIST-08.)
 
 **Question for this session:** can Mark's EXISTING hand-labels stand in as honest continuous NORMAL-play GT,
 or is a NEW label set needed?
@@ -4567,7 +4567,7 @@ archived reference-labelled games and evals in **meters** on the held-out Spence
 **Result:** Prior curve quarantined to `curve.jsonl.buggy4games_20260624_081941`. Corrected curve
 relaunched 2026-06-24 08:19 via the detached orchestrator; N=1 confirmed training (GPU 27–72% util,
 loss 0.012 @ step 2k). HARD numbers from the buggy curve already show the **real, trustworthy** signal:
-detector R15 ≈ 0.39 vs **the reference model 0.11** on hard/far balls — our detector beats the reference model there. NORMAL
+detector R15 ≈ 0.39 vs **the app viewport 0.11** on hard/far balls — our detector beats the app's framing there (the reference model's raw detections score 0.411, EXP-DIST-08). NORMAL
 numbers from the buggy curve are NOT interpretable (4-game training + confounded GT).
 
 **Conclusion:** The venue-diversity question is **still open** — it was never honestly tested (curve

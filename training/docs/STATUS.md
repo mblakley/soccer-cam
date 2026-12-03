@@ -544,7 +544,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   (seg7/seg11 sets built from a 1 Hz excursion scan, vision-verified active play; first seg15/16
   attempt hit the post-whistle bench period — Mark caught it).
 - **Whole-game windy Fairport vs the reference model** (hn2 dump replay, 82 reachable GT): OUR 0.683 R15m /
-  1.3 m median vs the app viewport 0.050 / 47 m. Wind breaks the reference model far harder than us.
+  1.3 m median vs the app viewport 0.050 / 47 m. Wind breaks the app's framing far harder than our viewport.
 - **sig50 (σ=5): rejected** on three reads (EXP-DIST-58); σ=4 confirmed. Laptop DirectML eval
   path certified against server anchors to the digit.
 - **diff5: ceiling ties hn4 (0.965 far), far ordering worse** (EXP-DIST-59) — encodings don't pay
@@ -1495,7 +1495,7 @@ data-scaling study.
 
 ### 2026-06-24 — Built 6/15 hard-NORMAL active-learning set `heat_0615_normlowconf1` (EXP-DIST-05)
 - **The detector's bottleneck is NORMAL play, not far balls** — the corrected curve's rows show it:
-  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the reference model's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
+  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
 - **Built `heat_0615_normlowconf1` (116 frames)**: mid/near-field (NORMAL band) frames from 6/15's active
@@ -1610,7 +1610,7 @@ data-scaling study.
   8,16. N=1 verified: GPU 27–72% util, 1.7 GB VRAM, loss 0.012 @ step 2k. It reuses 4 cached crop dirs
   and decodes the other 12 games (~35 min/game) → a multi-hour autonomous job. **GPU was idle (4%) and
   the reference model was NOT running** when launched — no contention; 10 GB/16 GB RAM free.
-- **Trustworthy result so far (HARD/far split, human GT):** detector R15 ≈ **0.39 vs the reference model 0.11** —
+- **Trustworthy result so far (HARD/far split, human GT):** detector R15 ≈ **0.39 vs the app viewport 0.11** (reference raw detections 0.411, EXP-DIST-08) —
   the detector **beats the reference model on hard/far balls** (this held across the buggy curve too; HARD GT is clean,
   92% in eval mask). The NORMAL collapse number from the old curve is **not interpretable** (4-game train
   + confounded GT).
