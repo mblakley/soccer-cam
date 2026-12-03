@@ -119,6 +119,7 @@ def evaluate(models: dict[str, _Model], samples) -> list[dict]:
             "jpg": s.jpg,
             "label": s.kpts,
             "valid": valid,
+            "negative": not bool(s.gate_pass) and not s.scores.any(),
             "pred": {},
         }
         for name, m in models.items():
@@ -135,8 +136,15 @@ def evaluate(models: dict[str, _Model], samples) -> list[dict]:
 
 
 def summarize(records: list[dict], name: str) -> dict:
+    negatives = [r for r in records if r["negative"]]
+    records = [r for r in records if not r["negative"]]
+    no_field = (
+        float(np.mean([r["pred"][name]["gate"] for r in negatives]))
+        if negatives
+        else float("nan")
+    )
     if not records:
-        return {}
+        return {"n": 0, "n_no_field": len(negatives), "no_field_gate_pass": no_field}
     errs = [r["pred"][name]["per_pt_err"][r["valid"]] for r in records]
     errs = np.concatenate(errs) if errs else np.array([])
     ious = np.array([r["pred"][name]["iou"] for r in records])
@@ -149,6 +157,8 @@ def summarize(records: list[dict], name: str) -> dict:
         "iou_ge90": float((ious >= 0.90).mean()),
         "gate_pass": float(np.mean([r["pred"][name]["gate"] for r in records])),
         "mean_conf_pts": float(np.mean([r["pred"][name]["n_conf"] for r in records])),
+        "n_no_field": len(negatives),
+        "no_field_gate_pass": no_field,
     }
 
 
@@ -218,14 +228,15 @@ def main() -> None:
             f"{name:>6} (epoch {m.epoch}): n={s['n']} px_mean={s['px_mean']:.2f} "
             f"px_median={s['px_median']:.2f} px_p95={s['px_p95']:.2f} "
             f"iou={s['iou_mean']:.3f} iou>=.90={s['iou_ge90']:.2f} "
-            f"gate_pass={s['gate_pass']:.2f} conf_pts={s['mean_conf_pts']:.1f}"
+            f"gate_pass={s['gate_pass']:.2f} conf_pts={s['mean_conf_pts']:.1f} "
+            f"no_field_n={s['n_no_field']} no_field_gate_pass={s['no_field_gate_pass']:.2f}"
         )
     names = list(models)
     if len(names) >= 2:
         a, b = names[0], names[1]
         agree = float(
             np.mean([r["pred"][a]["gate"] == r["pred"][b]["gate"] for r in records])
-        )
+        )  # over every frame, field and no-field
         out["gate_agreement"] = {f"{a}~{b}": agree}
         print(f"gate agreement {a} vs {b}: {agree:.3f}")
 
@@ -236,6 +247,8 @@ def main() -> None:
         print(f"\n=== per {title} ===")
         out[f"per_{title}"] = {}
         for g in sorted(groups):
+            if all(r["negative"] for r in groups[g]):
+                continue
             row = {n: summarize(groups[g], n) for n in names}
             out[f"per_{title}"][g] = row
             cells = "  ".join(
@@ -249,6 +262,8 @@ def main() -> None:
         pp = np.zeros(NUM_KEYPOINTS)
         cnt = np.zeros(NUM_KEYPOINTS)
         for r in records:
+            if r["negative"]:
+                continue
             pp += np.where(r["valid"], r["pred"][n]["per_pt_err"], 0.0)
             cnt += r["valid"]
         per_pt = [float(pp[i] / cnt[i]) if cnt[i] else None for i in range(10)]

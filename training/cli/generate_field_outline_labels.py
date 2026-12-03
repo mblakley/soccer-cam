@@ -47,6 +47,7 @@ import numpy as np
 from training.field_outline import (
     HUMAN_LABEL_SOURCES,
     LABEL_SCHEMA_VERSION,
+    NO_FIELD_LABEL_SOURCE,
     NUM_KEYPOINTS,
 )
 
@@ -398,6 +399,45 @@ def process_game(game: HumanGame, args) -> dict:
     }
 
 
+def process_negative(reg: dict, args) -> dict:
+    """Write all-zero "no field" labels for a recording with no pitch in view."""
+    gid = reg["game_id"]
+    vd = Path(reg["path"])
+    if vd.is_file():
+        vd = vd.parent
+    videos = sorted(p for p in vd.glob("*") if p.suffix.lower() in _VIDEO_EXTS)
+    labels_dir = args.output_root / "labels" / gid
+    frames_dir = args.output_root / "frames" / gid
+    written = 0
+    for frame_bgr, vname, t_sec in sample_frames(videos, args.negative_frames):
+        h, w = frame_bgr.shape[:2]
+        stem = f"{Path(vname).stem}_t{int(t_sec):06d}"
+        stored_w, stored_h = _store_frame(frame_bgr, frames_dir / f"{stem}.jpg")
+        label = {
+            "schema_version": LABEL_SCHEMA_VERSION,
+            "game_id": gid,
+            "team": "none",
+            "venue": venue_key(gid),
+            "camera": _camera_of(reg.get("video_format"), w),
+            "source_video": vname,
+            "timestamp_sec": round(t_sec, 2),
+            "orig_w": w,
+            "orig_h": h,
+            "stored_w": stored_w,
+            "stored_h": stored_h,
+            "keypoints_norm": [[0.0, 0.0]] * NUM_KEYPOINTS,
+            "scores": [0.0] * NUM_KEYPOINTS,
+            "mean_score": 0.0,
+            "gate_pass": False,
+            "label_source": NO_FIELD_LABEL_SOURCE,
+            "created_at": time.time(),
+        }
+        labels_dir.mkdir(parents=True, exist_ok=True)
+        (labels_dir / f"{stem}.json").write_text(json.dumps(label), encoding="utf-8")
+        written += 1
+    return {"game_id": gid, "written": written, "negative": True}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Build field-outline labels from human-set game.json polygons"
@@ -408,6 +448,13 @@ def main() -> None:
     parser.add_argument("--render-overlays", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--only", nargs="*", default=None, help="game ids to build")
+    parser.add_argument(
+        "--negative-games",
+        nargs="*",
+        default=[],
+        help="registry ids of recordings with no pitch in view (reviewed by a person)",
+    )
+    parser.add_argument("--negative-frames", type=int, default=12)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
@@ -445,6 +492,19 @@ def main() -> None:
         "games": results,
         "skipped": [{"game_id": g, "reason": r} for g, r in skipped],
     }
+    (args.output_root / "dataset_index.json").write_text(
+        json.dumps(index, indent=2), encoding="utf-8"
+    )
+    reg_by_id = {
+        r["game_id"]: r for r in json.loads(args.registry.read_text(encoding="utf-8"))
+    }
+    for gid in args.negative_games:
+        if gid not in reg_by_id:
+            raise SystemExit(f"--negative-games: {gid} not in the registry")
+        r = process_negative(reg_by_id[gid], args)
+        logger.info("%s: %s", gid, r)
+        results.append(r)
+    index["games"] = results
     (args.output_root / "dataset_index.json").write_text(
         json.dumps(index, indent=2), encoding="utf-8"
     )

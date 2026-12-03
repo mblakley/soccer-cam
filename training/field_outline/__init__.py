@@ -36,6 +36,11 @@ MIN_CONFIDENT_KPTS = 6
 # or confirmed in the field editors. Loading anything else is a hard error.
 HUMAN_LABEL_SOURCES = frozenset({"human", "human_field_edit"})
 
+# Negative frames: footage with no pitch in view (camera at home or being set
+# up), chosen from recordings a person reviewed. They carry no coordinates and
+# all-zero scores, so they only teach the score head to say "no field".
+NO_FIELD_LABEL_SOURCE = "no_field"
+
 # Bumped whenever the on-disk label JSON schema changes.
 LABEL_SCHEMA_VERSION = 2
 
