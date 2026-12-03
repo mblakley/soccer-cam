@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
-# Autocam-derived defaults
+# Tracker defaults
 DEFAULT_CONF_THRESHOLD = 0.45
 BUFFER_SECONDS = 3.0
 POSITION_EMA = 0.975  # 97.5% previous + 2.5% new (very smooth)

@@ -70,8 +70,7 @@ for unentitled / unauthenticated users — the loader surfaces this as
 
 ## Out of scope for Phase 3
 
-- **`homegrown` ball-tracking provider** — the actual AutoCam-replacement
-  provider that consumes a `LoadedModel` and produces broadcast video.
+- **`homegrown` ball-tracking provider** — the provider that consumes a `LoadedModel` and produces broadcast video.
   That's a separate ML problem (the YOLO detector + camera-following
   logic), not a licensing/security concern.
 - **Tray UI tier-downshift notification** — the loader exposes `tier` on

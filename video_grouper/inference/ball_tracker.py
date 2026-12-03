@@ -79,7 +79,7 @@ class RerankConfig:
     free teleports near the camera. ``phys_sigma_px=0`` drops the noise term, leaving
     a pure ball-speed gate."""
 
-    alpha: float = 1.0  # detector-score weight (raised 0.3->1.0 for the distilled detector, EXP-DIST-20)
+    alpha: float = 1.0  # detector-score weight (raised 0.3->1.0 for the heatmap detector, EXP-DIST-20)
     static_w: float = 2.0  # static-persistence penalty weight (the dominant lever)
     size_cont_w: float = (
         0.0  # size-CONTINUITY penalty (Mark 2026-07-13). A ball's apparent
@@ -139,7 +139,7 @@ class RerankConfig:
     # right area) and the game ball comes back to it. Does not touch the OOB / aerial
     # re-entry (those are genuine travel with their own bonuses). Cross-validated on
     # both held-out games: Spencerport ball-in-view .799->.830, far-swings-we-lose
-    # (SET A vs AutoCam) 52->36; Irondequoit neutral (no regression). ON by default.
+    # (SET A vs the reference model) 52->36; Irondequoit neutral (no regression). ON by default.
     reacq_dist_w: float = 0.07  # cost per meter re-acquiring beyond reacq_free_m
     reacq_free_m: float = (
         6.0  # free re-acquisition radius around the in-field loss point
@@ -152,8 +152,8 @@ class RerankConfig:
     # physical candidate->candidate gate does NOT cover miss->re-acquisition, so this
     # hard-forbids it. Cap = ball_vmax * miss-duration + base, ceilinged at cap_max.
     # OOB / aerial travel is exempt (their own re-entry cones handle legit far travel).
-    # cap_max tuned on the AutoCam-containment metric (Spencerport v6, stride-4): 30 was
-    # too tight (over-blocks legit far re-acquisitions after long misses — AutoCam-agree
+    # cap_max tuned on the reference-viewport containment metric (Spencerport v6, stride-4): 30 was
+    # too tight (over-blocks legit far re-acquisitions after long misses — reference-agree
     # .334->.252); 60 kills the 0:28 teleport swing (13474px->1085px, off-field 58->0)
     # while nudging agreement up (.334->.340). Duration-scaled below the ceiling.
     reacq_cap_base_m: float = 8.0  # slack over the ball-speed bound (m)
@@ -1019,8 +1019,8 @@ def track_ball(
     ball position at EVERY frame index in the track span (occluded frames coasted), in source
     pixels — the stable per-frame signal the broadcast renderer's "follow the ball" needs.
 
-    Held-out Spencerport (AutoCam-loses-ball clips, viewport scale R=15 m): **0.58** (leave-
-    one-clip-out CV 0.56), vs AutoCam ~0. This is the ceiling of the single-camera context
+    Held-out Spencerport (clips where the reference model loses the ball, viewport scale R=15 m):
+    **0.58** (leave-one-clip-out CV 0.56), vs the reference model ~0. This is the ceiling of the single-camera context
     tracker — detection augmentation and learned appearance discrimination were both shown not
     to help (see DECISIONS.md D1/D4); the intelligence is here, in context.
 
