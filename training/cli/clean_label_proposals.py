@@ -109,7 +109,7 @@ def tiles(rect, tile: int, overlap: int):
 class RFDETRLabeler:
     def __init__(self, floor: float):
         from rfdetr import RFDETRBase  # noqa: PLC0415
-        from rfdetr.util.coco_classes import COCO_CLASSES  # noqa: PLC0415
+        from rfdetr.assets.coco_classes import COCO_CLASSES  # noqa: PLC0415
 
         self.model = RFDETRBase()
         self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
@@ -165,21 +165,25 @@ class OWLv2Labeler(_HFTextLabeler):
         )
 
     def detect(self, imgs):
-        out = []
-        for (
-            im
-        ) in imgs:  # OWLv2 pads to square; tiles are square so target size = tile size
-            inp = self.proc(text=[[self.query]], images=im, return_tensors="pt").to(
-                self.dev
-            )
-            with self.torch.no_grad():
-                o = self.model(**inp)
-            h, w = im.shape[:2]
-            r = self.proc.post_process_object_detection(
-                o, threshold=self.floor, target_sizes=self.torch.tensor([[h, w]])
-            )[0]
-            out.append(self._boxes_to_rows(r["boxes"].cpu(), r["scores"].cpu()))
-        return out
+        # OWLv2 pads to square; tiles are square so target size = tile size
+        imgs = list(imgs)
+        inp = self.proc(
+            text=[[self.query]] * len(imgs), images=imgs, return_tensors="pt"
+        ).to(self.dev)
+        with (
+            self.torch.no_grad(),
+            self.torch.autocast("cuda", dtype=self.torch.float16),
+        ):
+            o = self.model(**inp)
+        rs = self.proc.post_process_grounded_object_detection(
+            o,
+            threshold=self.floor,
+            target_sizes=[im.shape[:2] for im in imgs],
+        )
+        return [
+            self._boxes_to_rows(r["boxes"].float().cpu(), r["scores"].float().cpu())
+            for r in rs
+        ]
 
 
 class GDINOLabeler(_HFTextLabeler):
@@ -199,23 +203,26 @@ class GDINOLabeler(_HFTextLabeler):
         )
 
     def detect(self, imgs):
-        out = []
-        for im in imgs:
-            inp = self.proc(images=im, text=self.query, return_tensors="pt").to(
-                self.dev
-            )
-            with self.torch.no_grad():
-                o = self.model(**inp)
-            h, w = im.shape[:2]
-            r = self.proc.post_process_grounded_object_detection(
-                o,
-                inp.input_ids,
-                threshold=self.floor,
-                text_threshold=self.floor,
-                target_sizes=[(h, w)],
-            )[0]
-            out.append(self._boxes_to_rows(r["boxes"].cpu(), r["scores"].cpu()))
-        return out
+        imgs = list(imgs)
+        inp = self.proc(
+            images=imgs, text=[self.query] * len(imgs), return_tensors="pt"
+        ).to(self.dev)
+        with (
+            self.torch.no_grad(),
+            self.torch.autocast("cuda", dtype=self.torch.float16),
+        ):
+            o = self.model(**inp)
+        rs = self.proc.post_process_grounded_object_detection(
+            o,
+            inp.input_ids,
+            threshold=self.floor,
+            text_threshold=self.floor,
+            target_sizes=[im.shape[:2] for im in imgs],
+        )
+        return [
+            self._boxes_to_rows(r["boxes"].float().cpu(), r["scores"].float().cpu())
+            for r in rs
+        ]
 
 
 LABELERS = {
