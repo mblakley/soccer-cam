@@ -13,11 +13,12 @@ same harness scores every clip in the registry. Inputs (all SOURCE-pixel coords)
 - ``--peaks <set>.json``   ``{lo, hi, polygon, frames:{idx:{j:[[x,y,s]..], m:[[x,y,area]..]}}}``
 - ``--labels labels.json`` far-label GT: ``[{frame_idx, action, x, y}]`` (action
   ``ball`` = positioned GT; ``not_visible`` = occluded, no position, excluded from recall)
-- ``--reference <viewport_json>`` (optional)  ``{frame: [x, y]}`` reference viewport — the
+- ``--reference VIEWPORT`` (optional)  ``{frame: [x, y]}`` reference viewport — the
   clip's viewport file
 
+    VIEWPORT=path/to/the/clip/viewport.json   # the clip's viewport file
     python -m training.world_model.clip_eval --peaks spc_clip1.json \
-        --labels labels.json --reference <viewport_json>
+        --labels labels.json --reference "$VIEWPORT"
 
 Pure numpy. No GPU — candidates are precomputed by the dump harness.
 """

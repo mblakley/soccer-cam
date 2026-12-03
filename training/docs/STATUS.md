@@ -893,8 +893,7 @@ unreachable anchor = no-op). Both unit-tested.
 pre-registered gate on Spencerport (argmax near −0.17 / far +0.03); Iron improved (+0.18 both) but
 n=27. Knockouts: score family carries the signal; geometry features venue-overfit at this scale
 (removing them HELPS far). Depth-percentile rescoring also tested → wash-to-negative (sweep_tracker
-DEPTH-CAL rows). Two chain bugs found+fixed on the way: reference/dump stride-phase mismatch (reference
-now interpolates onto the ef grid) and a Windows drive-colon CLI separator.
+DEPTH-CAL rows). Two chain bugs found+fixed on the way: reference/dump stride-phase mismatch (fixed) and a Windows drive-colon CLI separator.
 
 **PIVOT EXECUTED per plan: B-track primary. `selector_hn3_chain` RUNNING** (launched 17:42): mine
 round-3 hard negatives with hn2 (first live run of the segment-decode miner) → fine-tune
@@ -1404,8 +1403,8 @@ developed in-repo (generic data plumbing — `training/data_prep/`), synced to t
 ## OVERNIGHT AUTONOMOUS RUN (2026-06-26) — summary
 
 - **Reference-model detection pass** over the trainable games ran on the server, producing the per-video
-  reference-detection sidecars. A preprocessing bug was found and fixed on the way: a hardcoded `1600x448`
-  resize squished 4096x1800 Dahua frames ~36% vertically; the affected outputs were regenerated (EXP-DIST-15;
+  reference-detection sidecars. A preprocessing bug was found and fixed on the way: an aspect-distorting
+  resize squished Dahua frames vertically; the affected outputs were regenerated (EXP-DIST-15;
   the isotropic-everywhere rule is in DECISIONS 2026-06-26).
 - **recall_train finished — EXP-DIST-14:** far-band loss weighting is NEGATIVE. Abandon loss-weighting; the
   lever is venue DIVERSITY.
@@ -1419,7 +1418,7 @@ The detailed run log moved to the private archive.
 ## Active focus: targeted far-RECALL training experiment (EXP-DIST-13); data-scaling curve halted at 4 rows
 
 Branch: `feat/homegrown-ball-detector`. All curve runtime lives in **server scratch
-`G:\ballresearch\`** (per CLAUDE.md: no one-off scripts in the OSS repo); only generic data-prep code is
+`<research-dir>\`** (per CLAUDE.md: no one-off scripts in the OSS repo); only generic data-prep code is
 repo-resident. The v4-heatmap focus below is still the architecture — the data-scaling curve is its
 data-scaling study.
 
@@ -1447,7 +1446,7 @@ data-scaling study.
   (0.153→0.153) and Kalman *hurts* — its 6 m/frame teleport gate hard-forbids the correct far candidate as an
   "impossible jump" (82.5% of recoverable misses; median forbidden displacement 67 m, because far m/px is
   0.09–0.19) (EXP-DIST-11). A dumb far-follow has **no selection intelligence** — per-frame argmax →
-  a simple *pixel*-space temporal smoother, no candidate set, no outlier rejection.
+  a simple *pixel*-space temporal smoother, no candidate set, no tracker.
 - **Decisive test (EXP-DIST-12):** the dumb pixel-smoother **more than doubles** our shipped tracker on far
   (0.153 → 0.342) and beats both Viterbi variants — but caps there. Oracle decomp: a *perfect* per-frame
   selector = **0.811** with no smoothing, collapses to **0.369** through the same smoother (smoothing is
@@ -1458,30 +1457,27 @@ data-scaling study.
   engineering is warranted.** (2) **Banked, not yet shipped:** simplify the far-band selector to the dumb
   pixel-smoother (or at minimum drop the teleport gate behind a far-band flag) for a cheap ~2.2× far win —
   **gated on a near/mid no-regression check** that needs a continuous near/mid candidate stream (GPU/decode →
-  post-curve). (3) **Flagged for a post-curve detector experiment:** does running our detector at the
-  reference model's operating input width raise far argmax? (Conflicting notes on that width; resolve against
-  the private archive before trusting either.)
+  post-curve). (3) **Flagged for a post-curve detector experiment:** does a different operating input
+  resolution for our detector raise far argmax?
 - All five experiments CPU-only; the data-scaling **curve (N=8) was confirmed byte-undisturbed** throughout.
   Committed EXP-DIST-08..12 to EXPERIMENTS.md (`c7d64db`→`8bb567e`), branch not pushed.
 
 ### 2026-06-24 — Rebuilt 6/15 FAR set `heat_0615_gaps1` GAME-WIDE from complete dets — Mark's 51 labels preserved
-- **`heat_0615_gaps1` was only the early game** (53 frames, built from a *partial* detection snapshot at
-  ~frames 0–15980). Now that `detect_0615.py` is **DONE (5408/5408, `det0615\ball_dets_0615.json`)**, rebuilt
-  it GAME-WIDE: far (cy≤700) + gap/lost-far + low-conf-far across the WHOLE active-play game.
-- **191 frames total** (was 53): **142 newly-added** game-wide candidate frames (reason mix: 88 lowconf+far,
-  28 lowconf+far+gap, 15 far, 7 far+gap, 4 lowconf±gap) + **49 force-included** Mark-labeled frames not already
-  candidates (2 of his 51 were already selected). **108 reference-seeded** (pre-seeded top-1 as the hint;
-  gap-only frames center-seeded). Selection: Mark's canonical `play_windows.json` window gate
-  `[1902,49459)∪[58117,105714)` + the human-tightened polygon (`field_polygon_0615.json`, `human_field_edit`)
-  + detection-density active refine + temporal-spread (best-score per bin, span 320–98440).
+- **`heat_0615_gaps1` was only the early game** (53 frames, built while the 6/15 reference-model detection
+  pass was still partial, ~frames 0–15980). Now that the pass is **DONE (5408/5408)**, rebuilt it GAME-WIDE:
+  far, lost-far and low-confidence far frames across the WHOLE active-play game.
+- **191 frames total** (was 53): **142 newly-added** game-wide frames + **49 force-included** Mark-labeled
+  frames not already selected (2 of his 51 were already selected). **108 frames are pre-seeded with a hint
+  from a reference model** (Mark accepts or corrects it); the rest carry no reference hint and Mark sets the
+  position. Frames are gated to Mark's active-play windows `[1902,49459)∪[58117,105714)` and the
+  human-tightened polygon, spread across the game (span 320–98440).
 - **MARK'S 51 LABELS PRESERVED (the critical constraint).** `labels.json` is owned by the SERVER (keyed by
   `frame_idx`, written only by the `/result` POST), NOT the builder — the builder clears ONLY `strips/` and
   rewrites `manifest.json`, never `labels.json`. **All 51 of Mark's labeled `frame_idx` are force-included in
   the new manifest** (read from `labels.json` at build time and forced into the selection so each labeled
   frame's strip is re-decoded and shows as done, not orphaned). New builder
-  `G:\ballresearch\build_0615_set_gamewide.py` (copy; reads a `ball_dets_0615_gapsfull_snap.json`
-  snapshot; **seek-based PyAV decode** ~3 min vs ~15 min sequential; existing `build_0615_set*.py` +
-  `heat_0615_normlowconf1` untouched). Defensive `labels.json` backup kept at
+  `<research-dir>\build_0615_set_gamewide.py` (copy; **seek-based PyAV decode** ~3 min vs ~15 min
+  sequential; existing `build_0615_set*.py` + `heat_0615_normlowconf1` untouched). Defensive `labels.json` backup kept at
   `det0615\heat_0615_gaps1_labels.bak_*.json`.
 - **Verified live (no restart):** `labels.json` byte-identical (51 labels, 9851 B, LastWrite unchanged).
   `GET /api/far-label/heat_0615_gaps1` → 200, **n_frames=191, labeled=51, n_mark_labeled=51**; list shows
@@ -1502,14 +1498,12 @@ data-scaling study.
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field where the reference model is
   genuinely uncertain (low-conf) — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
-- **Built `heat_0615_normlowconf1` (116 frames)** from the now-COMPLETE game-wide CPU reference-model dets
-  (`det0615\ball_dets_0615.json`, snapshotted first). Selection: **NORMAL band cy>700** (excludes the far
-  third the existing FAR sets cover at cy≤~480-700) + **low conf [0.08,0.40)** (above the 0.05 floor, below
-  the reference model's ~0.40 confident threshold) + ambiguous (close 2nd candidate); gated to Mark's active-play
-  windows; **excluded the 53 `heat_0615_gaps1` frames** to avoid dup labeling; temporal-spread for game-wide
-  diversity (span 1980-102120). Yields: 1073 NORMAL-band → 464 NORMAL&low-conf → 116 selected. The reference model top-1 is
-  the pre-seeded hint (legacy manifests use an older key for the flag; `hint_conf` recorded). New builder
-  `G:\ballresearch\build_0615_normlowconf.py` (copy; existing builders + `heat_0615_gaps1` untouched).
+- **Built `heat_0615_normlowconf1` (116 frames)** from the now-COMPLETE game-wide reference-model detection
+  pass over 6/15: mid/near-field (NORMAL band) frames inside Mark's active-play windows where the reference
+  model's detection was low-confidence or ambiguous; **excluded the 53 `heat_0615_gaps1` frames** to avoid
+  dup labeling; spread across the game (span 1980-102120). Every frame is **pre-seeded with a hint from a
+  reference model**, which Mark accepts or corrects. New builder `<research-dir>\build_0615_normlowconf.py`
+  (copy; existing builders + `heat_0615_gaps1` untouched).
 - **Manifest `band:"normal"`, `far_cut:0`** so the labeler classifies NO frame as "far" — these are reached
   via the **Next-unlabeled (U)** sweep / the pending auto-advance fix, NOT the far (F) sweep (every frame is
   reachable today via `gotoUnlabeled`, which has no far/seeded gate; the pre-seeded hint still renders).
@@ -1528,7 +1522,7 @@ data-scaling study.
   - `frame.jpg` — full-res 7680x2160 active-play frame (frame ~50000, t=2523.4s, mid first-half),
     extracted CPU-only via **PyAV** (no GPU; curve untouched).
   - `polygon.json` — the auto polygon pre-loaded as the draggable starting shape (10 pts), copied from
-    scratch `G:\ballresearch\det0615\field_polygon_0615.json`, **source kept
+    scratch `<research-dir>\det0615\field_polygon_0615.json`, **source kept
     `auto_field_detection_unverified`** so Mark's first Save flips it to `human_field_edit`.
   - `meta.json` — `{game_id, src_w:7680, src_h:2160, canonical_paths:[the scratch polygon JSON]}`.
 - **Editor (the SAME annotate.html field editor, v4 branch on port 8650, served live by uvicorn from
@@ -1549,7 +1543,7 @@ data-scaling study.
   scratch `det0615\field_polygon_0615.json` is updated **automatically on Save** (that's why it's the
   canonical path). The far-label builders (`build_0615_set*.py`) read that scratch file at build time, so a
   rebuild picks it up with no extra sync. **Still manual:** if 6/15 has already been archived to
-  the private detections archive (as `guzzetta__2026.06.15_vs_Irondequoit`) with a baked-in field polygon, re-copy the
+  `<archive-dir>\guzzetta__2026.06.15_vs_Irondequoit\` with a baked-in field polygon, re-copy the
   tightened polygon there too (the curve's crop builder reads the archived copy). Until then, nothing else
   to sync — the v4_fields store is itself on the resolver path.
 
@@ -1557,7 +1551,7 @@ data-scaling study.
 - **Persisted Mark's exact active-play windows** for `heat__2026.06.15_vs_Irondequoit_away` in the EXISTING
   canonical store **`G:\ballresearch\play_windows.json`** (the 2026 active-play store consumed by
   `gamedata_sources.play_windows()` / `iter_run.py` / `orchestrator.py`; 2024-25 games use `manifest.db`
-  `game_phases`). Keyed **`guzzetta__2026.06.15_vs_Irondequoit`** (the private detections archive's directory convention
+  `game_phases`). Keyed **`guzzetta__2026.06.15_vs_Irondequoit`** (the private archive's directory convention
   every existing entry uses; Heat archives carry the legacy `guzzetta__` prefix). Frames computed at the
   raw video's **true 19.815 fps** (verified `average_rate=19.8149`, 108160 frames) — NOT the `FPS=20` proxy
   the other 2026 entries use: kickoff f1902, halftime [49459,58117), game-end f105714 → ACTIVE PLAY
@@ -1568,7 +1562,7 @@ data-scaling study.
   halftime/post-game is hard-excluded. **NOT re-run** — the full rebuild waits for `detect_0615.py`; the
   partial set Mark is labeling is untouched. Backups `build_0615_set*.py.bak_winsgate_*`.
 - **Training-data path needs NO code change:** `iter_run.py` already gates crops with `inplay(base+f)` from
-  this same JSON, so once 6/15 is archived to the private detections archive
+  this same JSON, so once 6/15 archives to `<archive-dir>\guzzetta__2026.06.15_vs_Irondequoit\`
   the curve selection + crop builder arm automatically.
 - **Verified (read-only):** dry-run mask f1000✗ f5000✓ f52000✗ f70000✓ f106000✗ all PASS (half-open
   boundaries); the builder's active-set on the LIVE partial detections dropped exactly the 96 pre-kickoff
@@ -1585,28 +1579,28 @@ data-scaling study.
 - **NOT yet trainable — no detections.** The reference-model detection run **crashed on 6/15**;
   its sidecar is empty. So there is **no reference-label archive entry** and **no `F:\gamedata`
   labels** for this game — it is invisible to the running curve (`iter_run.py`/`orchestrator.py` select
-  from the private detections archive + `gamedata.py has_labels`). **Verified the orchestrator + iter_run
+  from `<archive-dir>\` + `gamedata.py has_labels`). **Verified the orchestrator + iter_run
   were still running and curve.jsonl unchanged after this work** — purely additive.
 - **Why it matters (see GAMES.md):** 6/15 is the **FIRST game shot after the 2026-06-15 Reolink contrast
   calibration** (DECISIONS 2026-06-15) — high-value for far-ball detection IF the calibration helped.
   Prioritise it for detections + a pre/post-calibration far-ball-contrast comparison once labeled.
 - **ACTION to make it trainable:** a post-curve reference-model detection run (→
-  the private detections archive) **or** human far-labels — do NOT contend with the curve's CUDA job.
+  `<archive-dir>\<game>\`) **or** human far-labels — do NOT contend with the curve's CUDA job.
 
 ### 2026-06-24 — Built 6/15 far-label CONFIRM set `heat_0615_gaps1` from PARTIAL CPU detections (curve untouched)
 - **Built a 53-frame high-value far-label set from the in-progress CPU reference-model detection job**
-  (`detect_0615.py`, stride-20, still running — covered ~frames 0–15980 / 800 sampled at build time).
+  (`detect_0615.py`, still running — covered ~frames 0–15980 at build time).
   Set: `D:\training_data\far_label\heat_0615_gaps1\` (53 strips + `manifest.json`), served at
   `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_gaps1`
   (`GET /api/far-label/heat_0615_gaps1` → 200, 53 frames; `/strip/{i}` ~5.6 MB full-frame JPEGs).
-  Reason mix: 40 far, plus lowconf/gap; **43 reference-seeded (Mark confirms hint), 10 gap (Mark labels)**.
+  **43 frames pre-seeded with a hint from a reference model (Mark accepts or corrects it), 10 with no hint
+  (Mark sets the position)**.
   Confirmations persist by `frame_idx` in the server's `labels`, so the later game-wide rebuild loses nothing.
 - **Field polygon was NOT empty** — `det0615\field_polygon_0615.json` already held a valid 10-pt human
   field edit (`source: human_field_edit`); vision-checked against a 6/15 frame, traces the field tightly.
   No ONNX/approx polygon needed.
-- **Builder:** `build_0615_set_partial.py` (copy of `build_0615_set.py`, TARGET 160→60, reads a snapshot
-  `ball_dets_0615_snap.json` not the live file, and **seek-based decode** instead of sequential — 56 s vs
-  ~15 min for the full clip). All CPU (`G:\v4bench\wt\.venv`); **GPU curve never touched.**
+- **Builder:** `build_0615_set_partial.py` (copy of `build_0615_set.py`, **seek-based decode** instead of
+  sequential — 56 s vs ~15 min for the full clip). All CPU (`G:\v4bench\wt\.venv`); **GPU curve never touched.**
 - **Verified after the work:** `orchestrator.py` (3620), `iter_run.py` (15576), and `detect_0615.py` (3628)
   all still alive; `detect_progress.json` advanced 700→900 across the session; `curve_gpu.flag=2` unchanged.
 
@@ -1621,7 +1615,7 @@ data-scaling study.
   games. A DRYRUN of the current code on all 16 → **140 segment-games / 52,367 labels** (vs the buggy
   44 / 20,303). The polygon fix the previous session made is real; it just landed *after* the curve ran.
 - **CORRECTED CURVE RE-LAUNCHED + CONFIRMED TRAINING** (2026-06-24 08:19): detached orchestrator
-  (`G:\ballresearch\orchestrator.py`, console log `orchestrator.console.log`) advancing N=1,2,4,
+  (`<research-dir>\orchestrator.py`, console log `orchestrator.console.log`) advancing N=1,2,4,
   8,16. N=1 verified: GPU 27–72% util, 1.7 GB VRAM, loss 0.012 @ step 2k. It reuses 4 cached crop dirs
   and decodes the other 12 games (~35 min/game) → a multi-hour autonomous job. **GPU was idle (4%) and
   the reference model was NOT running** when launched — no contention; 10 GB/16 GB RAM free.
@@ -1650,7 +1644,7 @@ data-scaling study.
   out-of-play; ~141 clicks) to make the venue-diversity NORMAL number interpretable for the first time.
 
 ### What to check next (for the next session / Mark)
-1. **Curve progress:** `Get-Content G:\ballresearch\curve.jsonl` (rows append as each N finishes;
+1. **Curve progress:** `Get-Content <research-dir>\curve.jsonl` (rows append as each N finishes;
    N=2/4/8/16 build crops first so they take longer). Confirm each `iter_N{N}.log` shows
    `train roots (N games)` = the full count (NOT 4) — that's the bug's signature.
 2. **Orchestrator alive:** `Get-CimInstance Win32_Process -Filter "Name='python.exe'"` | grep
@@ -1686,8 +1680,8 @@ IoU-mAP is meaningless. **v4 is now a ball-center HEATMAP + multi-frame detector
   `training/data_prep/heatmap_dataset.py`, `training/train_v4_heatmap.py`, `tests/test_heatmap.py`.
   Eval = center-distance far-recall vs the reference model 74% (Irondequoit held out).
 - **Blocked on human far-ball labels.** Far-label tool (annotation server `:8650`, Tailscale
-  `trainer.goat-rattlesnake.ts.net`) was rebuilt **gap-centric** (conf≥0.5 trajectory → velocity-
-  extrapolated "ball went far and got lost" frames): sets `heat_0527_segA/b/c/d` (~362 gap frames)
+  `trainer.goat-rattlesnake.ts.net`) was rebuilt **gap-centric** ("ball went far and got lost"
+  frames): sets `heat_0527_segA/b/c/d` (~362 gap frames)
   await labels; `irondequoit` (162) = eval GT. Tool: pre-seeds reference-model hints, `F` jumps gap-to-gap, arrow
   marker, full-height strips.
 - Field polygons human-edited via the unified, **resolution-aware** `annotate.html` field editor
@@ -1725,7 +1719,7 @@ training/eval program on the 1060 (venv `G:\pipeline_work\fk\.venv`, `torch\lib`
 - **`train_v4.py` scaffold**: warped entry, persistent workers (the `workers=0` fix), v4 config.
   Not run until the warped dataset writer (`data_prep/warped_dataset.py`) lands.
 - **`target_width` is a swept speed/accuracy knob** (DECISIONS 2026-06-15): the 1280 warp default
-  crushes far balls below the reference model's resolution — sweep {3264,5120,7680}, pick the lowest that beats
+  crushes far balls to too few pixels — sweep {3264,5120,7680}, pick the lowest that beats
   the reference model on far balls; match train+infer resolution.
 - **Benchmark sources confirmed** on F: — Reolink `heat__2026.05.27_vs_Chili_Vortex_away` (20 segs)
   + Dahua `flash__2024.05.01_vs_RNYFC_away`. Registry: **23 trainable Reolink games, all
