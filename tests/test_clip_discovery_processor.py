@@ -624,3 +624,24 @@ async def test_one_broken_recording_does_not_stop_the_others(tmp_path):
 
     assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
     assert clips.tasks[0].trimmed_video_path == str(raw)
+
+
+@pytest.mark.asyncio
+async def test_a_clip_keeps_the_upload_privacy_the_server_asked_for(tmp_path):
+    _stage_group(tmp_path, "complete", broadcast=True)
+    api = FakeMomentApi()
+    api.add_tag("tag-unlisted")
+    api.tags["tag-unlisted"]["upload_privacy"] = "unlisted"
+    api.add_tag("tag-default1")
+    api.add_tag("tag-unknown1")
+    api.tags["tag-unknown1"]["upload_privacy"] = "everyone"
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    privacy = {t.tag_id: t.privacy_status for t in clips.tasks}
+    assert privacy == {
+        "tag-unlisted": "unlisted",
+        "tag-default1": None,  # the configured [YOUTUBE] privacy_status applies
+        "tag-unknown1": None,  # an unknown value is never sent to YouTube
+    }
