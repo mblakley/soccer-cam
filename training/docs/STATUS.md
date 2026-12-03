@@ -1569,7 +1569,7 @@ data-scaling study.
   (now 103 games; backups `game_registry.json.bak_*` kept) with `trainable=false`, `has_labels=false`,
   and a new `detections_status` note = **pending**.
 - **NOT yet trainable — no detections.** The app's processing run **crashed on 6/15**;
-  its `.mp4.jsonl` camera-framing sidecar is empty, and no separate detection run existed yet. So there is **no reference-label archive entry** and **no `F:\gamedata`
+  its `.mp4.jsonl` camera-framing sidecar covers only the first 54.5 s (f1–1078), and no separate detection run existed yet. So there is **no reference-label archive entry** and **no `F:\gamedata`
   labels** for this game — it is invisible to the running curve. **Verified the orchestrator + iter_run
   were still running and curve.jsonl unchanged after this work** — purely additive.
 - **Why it matters (see GAMES.md):** 6/15 is the **FIRST game shot after the 2026-06-15 Reolink contrast
