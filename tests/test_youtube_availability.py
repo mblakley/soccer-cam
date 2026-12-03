@@ -1,0 +1,470 @@
+"""A game is published only once YouTube will actually play its videos.
+
+Observed 2026-12-03 (installed build 1309): an upload that YouTube's Content
+ID blocked, or that was still transcoding, was reported to TTT as attached
+("still transcoding after 180s; treating as uploaded"), the group was marked
+complete, and TTT showed a video that does not play.
+
+YouTube is mocked throughout: ``check_availability`` reads canned
+``videos.list`` items through the real ``availability_from_item``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from video_grouper.integrations.recordings.fake import FakeRecordingSink
+from video_grouper.models import DirectoryState
+from video_grouper.models.directory_state import (
+    SETTLED_GROUP_STATUSES,
+    UPLOAD_BLOCKED_STATUS,
+)
+from video_grouper.models.recording_file import RecordingFile
+from video_grouper.task_processors.tasks.upload import youtube_upload_task as yt_task
+from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
+    YoutubeUploadTask,
+    youtube_recheck_not_due,
+)
+from video_grouper.task_processors.upload_processor import UploadProcessor
+from video_grouper.utils.youtube_upload import (
+    YouTubeUploader,
+    availability_from_item,
+)
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    yield None
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():
+    yield None
+
+
+# --- canned videos.list items -------------------------------------------------
+
+PLAYS = {
+    "status": {"uploadStatus": "processed"},
+    "processingDetails": {"processingStatus": "succeeded"},
+    "contentDetails": {},
+}
+TRANSCODING = {
+    "status": {"uploadStatus": "uploaded"},
+    "processingDetails": {"processingStatus": "processing"},
+}
+CLAIMED = {"status": {"uploadStatus": "rejected", "rejectionReason": "claim"}}
+BLOCKED_EVERYWHERE = {
+    "status": {"uploadStatus": "processed"},
+    "processingDetails": {"processingStatus": "succeeded"},
+    "contentDetails": {"regionRestriction": {"allowed": []}},
+}
+
+
+# --- availability_from_item ---------------------------------------------------
+
+
+def test_a_processed_video_plays():
+    a = availability_from_item(PLAYS)
+    assert a.state == "ready" and a.playable and a.settled
+
+
+def test_a_video_still_transcoding_is_processing():
+    a = availability_from_item(TRANSCODING)
+    assert a.state == "processing" and not a.playable and not a.settled
+
+
+def test_processed_upload_with_processing_details_still_running_is_processing():
+    item = {
+        "status": {"uploadStatus": "processed"},
+        "processingDetails": {"processingStatus": "processing"},
+    }
+    assert availability_from_item(item).state == "processing"
+
+
+def test_a_content_id_claim_blocks_it_with_the_reason():
+    a = availability_from_item(CLAIMED)
+    assert a.state == "blocked" and a.settled
+    assert "Content ID" in a.reason
+
+
+def test_an_unknown_rejection_reason_is_still_named():
+    a = availability_from_item(
+        {"status": {"uploadStatus": "rejected", "rejectionReason": "newThing"}}
+    )
+    assert a.state == "blocked" and "newThing" in a.reason
+
+
+def test_failed_processing_blocks_it():
+    a = availability_from_item(
+        {
+            "status": {"uploadStatus": "uploaded"},
+            "processingDetails": {
+                "processingStatus": "failed",
+                "processingFailureReason": "transcodeFailed",
+            },
+        }
+    )
+    assert a.state == "blocked" and "transcodeFailed" in a.reason
+
+
+def test_a_failed_upload_blocks_it():
+    a = availability_from_item(
+        {"status": {"uploadStatus": "failed", "failureReason": "codec"}}
+    )
+    assert a.state == "blocked" and "codec" in a.reason
+
+
+def test_an_empty_allow_list_blocks_it_everywhere():
+    a = availability_from_item(BLOCKED_EVERYWHERE)
+    assert a.state == "blocked" and "every country" in a.reason
+
+
+def test_a_partial_region_block_still_plays_and_says_where():
+    item = {**PLAYS, "contentDetails": {"regionRestriction": {"blocked": ["DE"]}}}
+    a = availability_from_item(item)
+    assert a.state == "ready" and "DE" in a.reason
+
+
+def test_a_missing_or_deleted_video_is_gone():
+    assert availability_from_item(None).state == "gone"
+    assert availability_from_item({"status": {"uploadStatus": "deleted"}}).state == (
+        "gone"
+    )
+
+
+# --- YouTubeUploader.check_availability (mocked API client) -------------------
+
+
+def _uploader_with(response=None, error=None):
+    uploader = YouTubeUploader.__new__(YouTubeUploader)
+    call = uploader.youtube = MagicMock()
+    request = call.videos.return_value.list.return_value
+    if error is not None:
+        request.execute.side_effect = error
+    else:
+        request.execute.return_value = response
+    return uploader
+
+
+def test_check_availability_asks_for_processing_and_region_details():
+    uploader = _uploader_with({"items": [PLAYS]})
+    assert uploader.check_availability("VID").state == "ready"
+    kwargs = uploader.youtube.videos.return_value.list.call_args.kwargs
+    assert kwargs["id"] == "VID"
+    assert set(kwargs["part"].split(",")) == {
+        "status",
+        "processingDetails",
+        "contentDetails",
+    }
+
+
+def test_check_availability_reports_unknown_when_youtube_cannot_be_asked():
+    a = _uploader_with(error=RuntimeError("network down")).check_availability("V")
+    assert a.state == "unknown" and not a.settled
+
+
+def test_check_availability_reports_gone_when_youtube_has_no_such_video():
+    assert _uploader_with({"items": []}).check_availability("V").state == "gone"
+
+
+# --- the whole upload, through the processor ---------------------------------
+
+
+def _make_group(tmp_path):
+    storage = tmp_path
+    group = storage / "2026.11.29-10.00.00"
+    videos = group / "2026.11.29 - Team vs Opp (Venue)"
+    videos.mkdir(parents=True)
+    (videos / "g-raw.mp4").write_bytes(b"x" * 16)
+    (videos / "g.mp4").write_bytes(b"x" * 16)
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Team\nopponent_team_name = Opp\n"
+        "location = Venue\nstart_time_offset = 00:00\ntotal_duration = \n",
+        encoding="utf-8",
+    )
+    (storage / "client_secret.json").write_text("{}", encoding="utf-8")
+    return storage, group
+
+
+async def _prepare_state(group, storage):
+    state = DirectoryState(str(group), str(storage))
+    start = datetime(2026, 11, 29, 10, 0, 0)
+    await state.add_file(
+        str(group / "a.dav"),
+        RecordingFile(start, start, str(group / "a.dav"), status="trimmed"),
+    )
+    await state.update_group_status("pipeline_complete")
+
+
+class _YouTube:
+    """Fake YouTubeUploader: uploads succeed, statuses come from ``items``."""
+
+    def __init__(self, items: dict):
+        self.items = items
+        self.uploads: list[str] = []
+        self.checks: list[str] = []
+
+    def upload_video(self, path, title, description, **kwargs):
+        vid = "TRACKED" if not path.endswith("-raw.mp4") else "FULLFIELD"
+        self.uploads.append(vid)
+        return vid
+
+    def get_or_create_playlist(self, *args, **kwargs):
+        return "PLID"
+
+    def check_availability(self, video_id):
+        self.checks.append(video_id)
+        return availability_from_item(self.items.get(video_id))
+
+
+async def _process(storage, group, youtube, ntfy=None):
+    config = MagicMock()
+    config.youtube.enabled = True
+    config.youtube.use_mock = False
+    config.youtube.privacy_status = "unlisted"
+    processor = UploadProcessor(str(storage), config, ntfy_service=ntfy)
+    sink = processor.recordings = FakeRecordingSink()
+    paths = (str(storage / "client_secret.json"), str(storage / "tok.json"))
+    with (
+        patch(
+            "video_grouper.utils.youtube_upload.ensure_valid_token",
+            return_value=(True, "ok"),
+        ),
+        patch(
+            "video_grouper.utils.youtube_upload.get_youtube_paths", return_value=paths
+        ),
+        patch(
+            "video_grouper.utils.youtube_upload.YouTubeUploader", return_value=youtube
+        ),
+        patch.object(
+            YoutubeUploadTask,
+            "_get_playlist_names",
+            return_value=("Processed PL", "Raw PL"),
+        ) as playlists,
+        patch("video_grouper.web.auth_status.clear_auth_needed"),
+    ):
+        await processor.process_item(YoutubeUploadTask(group_dir=str(group)))
+    return sink, playlists
+
+
+def _state(group, storage):
+    return DirectoryState(str(group), str(storage))
+
+
+def _upload_steps(sink):
+    return [r for _, r in sink.steps if r.step_id == "upload"]
+
+
+@pytest.mark.asyncio
+async def test_videos_that_play_are_published_and_the_group_completes(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+
+    sink, _ = await _process(storage, group, youtube)
+
+    assert _state(group, storage).status == "complete"
+    assert _upload_steps(sink)[-1].status == "complete"
+    assert sink.published_videos[0][1] == "https://youtu.be/TRACKED"
+    assert sink.full_field_videos == ["https://youtu.be/FULLFIELD"]
+    assert _state(group, storage).get_youtube_availability() is None
+
+
+@pytest.mark.asyncio
+async def test_a_video_still_transcoding_is_not_published_and_is_rechecked(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+
+    sink, _ = await _process(storage, group, youtube)
+
+    state = _state(group, storage)
+    # Not complete, not published: TTT must not get a link that won't play.
+    assert state.status == "pipeline_complete"
+    assert "still processing" in state.error_message
+    assert sink.published_videos == []
+    step = _upload_steps(sink)[-1]
+    assert step.status == "running"
+    assert "still processing" in step.error
+    assert step.artifacts["youtube_status"] == "processing"
+    assert "youtube_url" not in step.artifacts
+    # Next check is scheduled a few minutes out, and until then the group
+    # costs nothing: no YouTube call, no TTT report.
+    record = state.get_youtube_availability()
+    assert record["outcome"] == "waiting"
+    assert record["videos"]["processed"]["state"] == "processing"
+    assert youtube_recheck_not_due(str(group))
+    sink_again, _ = await _process(storage, group, youtube)
+    assert sink_again.steps == []
+    assert youtube.checks == ["TRACKED", "FULLFIELD"]
+
+    # YouTube finishes; at the next due check the game publishes, with no
+    # second upload and no playlist question.
+    youtube.items["TRACKED"] = PLAYS
+    state.set_youtube_availability({**record, "next_check": time.time() - 1})
+    sink_done, playlists = await _process(storage, group, youtube)
+    assert youtube.uploads == ["TRACKED", "FULLFIELD"]
+    playlists.assert_not_called()
+    assert _state(group, storage).status == "complete"
+    assert sink_done.published_videos[0][1] == "https://youtu.be/TRACKED"
+    assert sink_done.full_field_videos == ["https://youtu.be/FULLFIELD"]
+    assert _upload_steps(sink_done)[-1].status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_a_content_id_block_flags_the_group_and_publishes_only_what_plays(
+    tmp_path,
+):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    ntfy = MagicMock()
+    ntfy.send_notification = AsyncMock()
+
+    sink, _ = await _process(storage, group, youtube, ntfy=ntfy)
+
+    state = _state(group, storage)
+    assert state.status == UPLOAD_BLOCKED_STATUS
+    assert "ball-following video" in state.error_message
+    assert "Content ID" in state.error_message
+    step = _upload_steps(sink)[-1]
+    assert step.status == "failed"
+    assert "Content ID" in step.error
+    assert step.artifacts["youtube_status"] == "blocked"
+    # Only the full-field video plays, so only it is attached.
+    assert [v for _, v, _ in sink.published_videos] == [None]
+    assert sink.full_field_videos == ["https://youtu.be/FULLFIELD"]
+    ntfy.send_notification.assert_awaited_once()
+    assert "Content ID" in ntfy.send_notification.await_args.kwargs["message"]
+
+    # A blocked group is past downloading, and the camera manager is told once.
+    assert UPLOAD_BLOCKED_STATUS in SETTLED_GROUP_STATUSES
+    record = state.get_youtube_availability()
+    state.set_youtube_availability({**record, "next_check": time.time() - 1})
+    await _process(storage, group, youtube, ntfy=ntfy)
+    ntfy.send_notification.assert_awaited_once()
+
+    # The claim is released (a dispute won): the next check publishes it.
+    youtube.items["TRACKED"] = PLAYS
+    record = _state(group, storage).get_youtube_availability()
+    _state(group, storage).set_youtube_availability(
+        {**record, "next_check": time.time() - 1}
+    )
+    sink_done, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert _state(group, storage).status == "complete"
+    assert sink_done.published_videos[0][1] == "https://youtu.be/TRACKED"
+    assert youtube.uploads == ["TRACKED", "FULLFIELD"]
+
+
+@pytest.mark.asyncio
+async def test_nothing_plays_so_nothing_is_published(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": BLOCKED_EVERYWHERE})
+
+    sink, _ = await _process(storage, group, youtube)
+
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
+    assert sink.published_videos == []
+    assert _upload_steps(sink)[-1].status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_video_processing_for_a_day_is_flagged(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+
+    state = _state(group, storage)
+    record = state.get_youtube_availability()
+    day = yt_task.YOUTUBE_PROCESSING_LIMIT_SECONDS
+    state.set_youtube_availability(
+        {**record, "since": time.time() - day - 1, "next_check": time.time() - 1}
+    )
+    sink, _ = await _process(storage, group, youtube)
+
+    state = _state(group, storage)
+    assert state.status == UPLOAD_BLOCKED_STATUS
+    assert "after 24 hours" in state.error_message
+    assert _upload_steps(sink)[-1].status == "failed"
+    assert sink.published_videos[0][1] is None  # the full-field one plays
+    assert state.get_youtube_availability()["next_check"] > time.time() + 3600
+
+
+@pytest.mark.asyncio
+async def test_recheck_backs_off_after_the_first_hour(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    state = _state(group, storage)
+    record = state.get_youtube_availability()
+    first_wait = record["next_check"] - record["checked_at"]
+    assert first_wait == yt_task.YOUTUBE_RECHECK_EARLY_SECONDS
+
+    state.set_youtube_availability(
+        {**record, "since": time.time() - 2 * 3600, "next_check": time.time() - 1}
+    )
+    await _process(storage, group, youtube)
+    record = _state(group, storage).get_youtube_availability()
+    assert record["next_check"] - record["checked_at"] == (
+        yt_task.YOUTUBE_RECHECK_SECONDS
+    )
+
+
+def test_an_unreadable_availability_record_never_blocks_the_upload(tmp_path):
+    storage, group = _make_group(tmp_path)
+    state_file = group / "state.json"
+    state_file.write_text(
+        json.dumps({"files": {}, "youtube_availability": {"next_check": "soon"}}),
+        encoding="utf-8",
+    )
+    assert youtube_recheck_not_due(str(group)) is False
+    assert os.path.exists(state_file)
+
+
+# --- the state auditor --------------------------------------------------------
+
+
+def _auditor(storage):
+    from video_grouper.task_processors.state_auditor import StateAuditor
+
+    auditor = StateAuditor.__new__(StateAuditor)
+    auditor.storage_path = str(storage)
+    auditor.config = MagicMock()
+    auditor.config.youtube.enabled = True
+    auditor.video_processor = MagicMock()
+    auditor.video_processor.upload_processor.add_work = AsyncMock()
+    return auditor
+
+
+@pytest.mark.asyncio
+async def test_auditor_requeues_a_blocked_group_only_when_a_check_is_due(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    state = _state(group, storage)
+    await state.update_group_status(UPLOAD_BLOCKED_STATUS, "YouTube: claimed")
+    state.set_youtube_availability(
+        {"outcome": "blocked", "next_check": time.time() + 600}
+    )
+    auditor = _auditor(storage)
+    add_work = auditor.video_processor.upload_processor.add_work
+
+    with patch.object(auditor, "_queue_upload", wraps=auditor._queue_upload) as queue:
+        await auditor._audit_directory(str(group))
+    queue.assert_awaited_once()  # upload_blocked is audited for re-checks...
+    add_work.assert_not_awaited()  # ...but nothing is queued before it's due
+
+    state.set_youtube_availability(
+        {"outcome": "blocked", "next_check": time.time() - 1}
+    )
+    await auditor._audit_directory(str(group))
+    add_work.assert_awaited_once()

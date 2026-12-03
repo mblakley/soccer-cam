@@ -69,6 +69,13 @@ class UploadProcessor(QueueProcessor):
             # working directory (only the Windows service runs from storage).
             group_dir = str(_group_path(item.get_item_path(), self.storage_path))
 
+            if _youtube_recheck_not_due(item, group_dir):
+                # Uploaded and waiting on YouTube; the state auditor re-queues
+                # it every minute, but the next check isn't due. Nothing to
+                # do and nothing new to report.
+                logger.debug("UPLOAD: %s waits on YouTube; not due", group_dir)
+                return
+
             await self.recordings.progress(
                 group_dir,
                 StepReport(
@@ -185,6 +192,10 @@ class UploadProcessor(QueueProcessor):
                             item.get_item_path(),
                             e,
                         )
+            elif getattr(item, "youtube_outcome", None) in ("waiting", "blocked"):
+                await self._report_not_playable(item, group_dir)
+            elif getattr(item, "youtube_outcome", None) == "not_due":
+                pass
             else:
                 logger.error(f"UPLOAD: Task execution failed: {item}")
                 await self.recordings.progress(
@@ -204,6 +215,64 @@ class UploadProcessor(QueueProcessor):
                 raise  # Let base processor handle quota errors
             logger.error(f"UPLOAD: Error processing task {item}: {e}")
 
+    async def _report_not_playable(self, item: BaseUploadTask, group_dir: str) -> None:
+        """The videos are uploaded but YouTube will not play (all of) them yet.
+
+        Still processing: the upload step stays "running", with the reason.
+        Blocked: the step "failed" with the reason, the camera manager is told
+        once, and only the videos that do play are published -- never a link
+        to a video that won't play.
+        """
+        outcome = item.youtube_outcome
+        reason = item.youtube_reason
+        ready = item.youtube_ready_ids or {}
+        ids = {
+            "processed": getattr(item, "youtube_video_id", None),
+            "raw": getattr(item, "raw_youtube_video_id", None),
+        }
+        await self.recordings.progress(
+            group_dir,
+            StepReport(
+                step_id="upload",
+                step_type="upload",
+                label="YouTube Upload",
+                status="running" if outcome == "waiting" else "failed",
+                error=reason,
+                # No youtube_url here: a sink treats that as the playable
+                # video. Ids only, with YouTube's state for each.
+                artifacts={
+                    "youtube_status": "processing"
+                    if outcome == "waiting"
+                    else "blocked",
+                    "youtube_video_ids": {k: v for k, v in ids.items() if v},
+                },
+            ),
+        )
+        if outcome != "blocked":
+            return
+        recorded_at = _first_recording_start(group_dir)
+        tracked = ready.get("processed")
+        full_field = ready.get("raw")
+        if (tracked or full_field) and recorded_at is not None:
+            await self.recordings.published(
+                group_dir,
+                f"https://youtu.be/{tracked}" if tracked else None,
+                recorded_at,
+                full_field_video_url=(
+                    f"https://youtu.be/{full_field}" if full_field else None
+                ),
+            )
+        if item.youtube_newly_blocked and self.ntfy_service:
+            try:
+                await self.ntfy_service.send_notification(
+                    title="YouTube video blocked",
+                    message=f"{item.get_item_path()}: {reason}",
+                )
+            except Exception as ntfy_err:  # noqa: BLE001
+                logger.warning(
+                    "UPLOAD: could not send blocked-video notification: %s", ntfy_err
+                )
+
     def get_item_key(self, item: BaseUploadTask) -> str:
         """Get unique key for a BaseUploadTask."""
         return f"{item.task_type}:{item.get_item_path()}"
@@ -214,6 +283,20 @@ def _group_path(group_dir: str, storage_path: str):
     from video_grouper.utils.paths import resolve_path
 
     return resolve_path(group_dir, storage_path)
+
+
+def _youtube_recheck_not_due(item: BaseUploadTask, group_dir: str) -> bool:
+    from .tasks.upload.youtube_upload_task import (
+        YoutubeUploadTask,
+        youtube_recheck_not_due,
+    )
+
+    if not isinstance(item, YoutubeUploadTask):
+        return False
+    try:
+        return youtube_recheck_not_due(group_dir)
+    except Exception:  # noqa: BLE001 -- unreadable state: just run the task
+        return False
 
 
 def _first_recording_start(group_dir: str):

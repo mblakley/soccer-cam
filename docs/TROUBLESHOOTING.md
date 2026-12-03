@@ -57,6 +57,25 @@ Several things can cause upload failures:
 - **Missing credentials (own Google Cloud client only):** If you use your own OAuth client instead of Connect YouTube, make sure `client_secret.json` is present in your `youtube/` directory.
 - **Upload interrupted:** If an upload is cut short (network drop, app restart, etc.), the file will be retried up to 3 times automatically.
 
+### Uploaded, but not published yet
+
+An upload finishing is not the same as the video playing. After the upload,
+soccer-cam asks YouTube whether each video plays, and only then marks the game
+`complete` and reports it to Team Tech Tools.
+
+- **YouTube is still processing it:** normal for a long game. The dashboard shows
+  the group's error text "still processing", and Team Tech Tools shows the upload
+  step as running. soccer-cam asks YouTube again every 5 minutes for the first
+  hour, then every 30 minutes, and publishes the game as soon as it plays. Nothing
+  is uploaded twice. After 24 hours of processing the game is flagged as below.
+- **YouTube blocked it (`upload_blocked`):** usually a Content ID claim on music
+  heard in the video, or another rejection. The group's status becomes
+  `upload_blocked` with the reason, Team Tech Tools shows the upload step as failed
+  with the same reason, and you get one NTFY notification. A video that does play
+  (often the full-field one) is still published; the blocked one is not. If you
+  get the claim released in YouTube Studio, soccer-cam notices within 6 hours and
+  publishes the game by itself.
+
 
 ## Video Processing Seems Slow
 
