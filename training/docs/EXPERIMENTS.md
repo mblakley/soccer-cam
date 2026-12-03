@@ -2965,7 +2965,7 @@ Cross-game validation (Irondequoit, held-out) running.
 
 ## EXP-DIST-18: the app's "viewport/sidecar" is camera FRAMING, not ball detection — real bar reset (2026-07-01)
 
-Chasing "beat the reference model" needs a valid bar. The app's viewport sidecar starts at x=3840,y=1080 = exact
+Chasing "beat the reference model" needs a valid bar. The converted camera-framing file starts at x=3840,y=1080 = exact
 frame-center of 7680×2160 (constant for the first frames) — it's the app's camera **pan center** (frames a wide
 region), not the ball. The `<processed>.mp4.jsonl` sidecar `xy` is the same camera-framing signal (R15m
 **0.022**, median **53 m** vs GT — a working camera is not 53 m from the ball; it frames a region with
@@ -3037,8 +3037,8 @@ loses), scored in meters (diagnostic CLIs, removed from the repository; private 
 
 So the reference model's detector **finds** the far ball 97% of the time, and the existing tracker over the
 same detections reaches 0.77. The app's viewport is a different measurement — camera framing, not a ball
-track — and scores 0.15 on these frames. The viewport-vs-GT error is random-direction (mean [418,245] vs std
-[1931,418]) → the framing genuinely points elsewhere on these frames, not a coordinate bug. **Conclusion:
+track — and scored 0.15 on these frames (that viewport score was later found invalid — see "The viewport
+baseline is BROKEN" below and EXP-DIST-18). **Conclusion:
 detection is fine, picking the ball among the detections is what matters, and the existing tracker already
 does it.** Dense tracker-vs-viewport agreement across whole games is low (median
 13–50 m) because the viewport is a loose camera-centre, not a tight ball track — reinforces the above.

@@ -651,7 +651,7 @@ max speed is bounded); (b) **free full-band MOG2 motion every frame** — a fast
 strong motion blob, so an escape is caught and the ROI re-centres; (c) **full-band J re-acquire** when
 lost (rare, amortized). To build into the ROI deployment path.
 
-**Q2 — render too zoomed out.** Default `render_zoom_scale=0.90` (reference-matched) is ~42° HFOV — far too
+**Q2 — render too zoomed out.** Default `render_zoom_scale=0.90` is ~42° HFOV — far too
 wide for a deep-corner ball. Lowering to 0.65 (~30°) / 0.50 (~24°) zooms in. Key coupling surfaced:
 **zoom tightness is limited by track accuracy** — at ~24° the current track's ~300 px wobble pushes the
 action to the frame edge. So a *cleaner, tighter* broadcast zoom is another thing the detector accuracy

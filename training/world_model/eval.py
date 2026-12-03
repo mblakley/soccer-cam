@@ -11,8 +11,8 @@ source-coord ground truth):
    the reference model: a GT ball counts as recalled if the predicted ball position that
    frame is within ``radius_px`` (R=20px). Reports the same splits as the heatmap
    session's ``hm_fulleval.py``: ``all``, ``veryfar`` (gt cy <= threshold), and
-   ``refmissed`` (the frames the reference model missed — recall > 0 here = beating it
-   on the hard far balls), plus ``false_fire`` (a confident prediction in the wrong
+   ``refmissed`` (the frames the reference model missed, at any distance — recall > 0
+   here = recovering balls it missed), plus ``false_fire`` (a confident prediction in the wrong
    place).
 
 Baselines to compare on the same metric:
@@ -84,7 +84,7 @@ def evaluate_recall(
         radius_px: hit radius R (default 20, matching the reference eval).
         far_y_threshold: GT with ``y <= threshold`` are the ``veryfar`` split.
         refmissed_frames: frames the reference model missed; recall on this subset
-            is the headline "beat the reference on the hard far balls".
+            measures recovery of balls it missed (any distance).
 
     Returns:
         A :class:`RecallResult`.
