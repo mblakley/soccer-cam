@@ -366,7 +366,7 @@ it. Scored vs GT (R=400 viewport):
 
 | method | R200 | R400 | median dist-to-ball |
 |---|---|---|---|
-| **Reference model** (its logged viewport xy) | 0.00 | **0.01** | **2852 px** (lost; sat at frame centre) |
+| **App framing** (its logged viewport xy) | 0.00 | **0.01** | **2852 px** (lost; sat at frame centre) |
 | world-model **fused** (causal + action) | 0.36 | **0.41** | **474 px** |
 | world-model causal-only | 0.08 | 0.15 | 749 px |
 | argmax raw J | 0.21 | 0.23 | 1192 px |
@@ -393,7 +393,7 @@ Remaining gap (0.52 vs 0.93 ceiling) is the greedy tracker's selection — the P
 
 Closing the 0.52→0.93-ceiling gap on Spencerport clip-1. First built the turnkey clip-scoring harness
 (`clip_eval.py`, generalising `iron_eval` to the far-label format) and **reproduced EXP-8 exactly**
-(the reference model 0.014, fused 0.521 @R400, ceiling 1.00@400/0.97@200). Then a per-frame miss audit found the
+(app framing 0.014, fused 0.521 @R400, ceiling 1.00@400/0.97@200). Then a per-frame miss audit found the
 selection failure is concrete:
 
 - **Detector false-positives, not tracker weakness.** champion-J fires **persistent high-score (0.81–0.96)
@@ -429,7 +429,7 @@ deleting ball candidates in FP cells). Cross-game (anti-overfit, same params):
 | Irondequoit (human GT) | 0.672 | 0.672 | 0.870 | 0.870 |
 
 **No regression anywhere, +0.05–0.19 on 2 of 3** (Irondequoit's J has no persistent-FP problem → correctly
-untouched). Median dist-to-ball on clip-1 **347→258px**. Decisively still beats the reference model (0.534 vs 0.014).
+untouched). Median dist-to-ball on clip-1 **347→258px**. Decisively still beats the app's framing (0.534 vs 0.014).
 **Residual wall = detector discrimination** (dim ball vs bright linesman/players): the next real lever is
 candidate-level — the geometric **size prior** (far ball ~8px vs 50px person; needs the detector to emit
 size → re-dump) and the **two-stage candidate→classifier** (Phase-1 R3), NOT a smarter tracker over the
@@ -600,7 +600,7 @@ recoverable** (the ball IS in the fused candidates ≤400 every missed frame) an
 the current candidate quality**; the residual gap is data-association the tracker can't resolve without
 knowing *which* candidate is the ball. So the next accuracy lever is the **detector/measurements** (better
 candidates / a ball-vs-person-aware net — the GPU work for when more labels land), not more tracker
-tuning. The pipeline already beats the reference model decisively (clip1 0.66 vs 0.014), so per Mark's steer the next
+tuning. The pipeline already beats the app's framing decisively (clip1 0.66 vs 0.014), so per Mark's steer the next
 focus is **speed** (EXP-16+). Note clip1 is the hardest excerpt (cold-start in an 18s window); mid-game,
 recall is higher (Iron 0.87 is more representative). All runs logged to `overnight_experiments.jsonl`.
 

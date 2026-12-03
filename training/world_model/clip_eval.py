@@ -1,4 +1,4 @@
-"""Score the world-model on a hard-ball clip vs human GT and a app viewport.
+"""Score the world-model on a hard-ball clip vs human GT and the app viewport.
 
 The gold-standard validation (``reference_loses_ball.md``): for a clip Mark flagged
 where the reference model visibly loses the ball, we dump per-frame J peaks + MOG2 motion
@@ -205,7 +205,7 @@ def main() -> None:
     if A.reference:
         ac = load_reference(A.reference)
         report(
-            "reference (logged viewport)",
+            "app viewport (logged)",
             {f: ac[f] for f in ac if f in {g[0] for g in gt}},
             gt,
         )

@@ -30,7 +30,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
   Δ≥0.10 block, 100% diffuse). Pattern-4 claims cite the viewport tier; detector-tier
   event enrichment is the fix if a detector null must ever stand alone.
 - **Champions:** detector hn4 (far-CEILING 0.965), selector v7. **Cross-camera reality:
-  the reference model beats our champion on the Dahua holdout failure-mode set (0.759 vs 0.542) —
+  the app's camera framing beats our champion's viewport on the Dahua holdout failure-mode set (0.759 vs 0.542) —
   Dahua transfer is open; Dahua training data closes most of it (arm ctrl 0.644).**
 - **VIEWPORT MATCH IS THE OBJECTIVE (07-24 (k)).** Detector rows VETO, never PROMOTE;
   decisive detector-vs-viewport conflicts → viewport wins + EXPERIMENTS entry; every lever
