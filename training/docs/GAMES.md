@@ -28,8 +28,8 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
 - **App sidecar coverage:** 39/47 confirmed-polygon Dahua
   games have a `*.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball detections
   (EXP-DIST-18); thin outliers at the time of this audit:
-  `heat__2024.05.31_vs_Fairport_home` (167 lines), `flash__2025.06.14_vs_Vestal_home` (1,761) (STATUS records a
-  different count for these files, from another observation).
+  `heat__2024.05.31_vs_Fairport_home` (167 lines), `flash__2025.06.14_vs_Vestal_home` (1,761) (STATUS records
+  a different count for these files; the records do not say why).
 
 ---
 
