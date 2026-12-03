@@ -236,28 +236,9 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             )
             return self._licensed(cfg.model_key, loaded, ctx)
 
-        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
-
-        entitlements = ctx.entitlements
-        if entitlements is not None and entitlements.available:
-            try:
-                loaded = await asyncio.to_thread(
-                    acquire_licensed_model,
-                    self.name,
-                    DEFAULT_MODEL_KEY,
-                    cfg.detect_channel,
-                    cfg.detect_pipeline_version,
-                    ctx,
-                    {"premium"},
-                )
-            except NoEntitledModelError as exc:
-                if not cfg.public_model_url:
-                    raise
-                logger.info(
-                    "detect: no premium model (%s); using the public model", exc
-                )
-            else:
-                return self._licensed(DEFAULT_MODEL_KEY, loaded, ctx)
+        loaded = await asyncio.to_thread(self._premium_if_entitled, ctx)
+        if loaded is not None:
+            return self._licensed(DEFAULT_MODEL_KEY, loaded, ctx)
 
         if not cfg.public_model_url:
             raise RuntimeError(
@@ -265,6 +246,34 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 "model, set model_path to a local .onnx, or set public_model_url."
             )
         return await self._open_public_model(ctx)
+
+    def _premium_if_entitled(self, ctx: StepContext) -> Any:
+        """The premium licensed model if a signed-in account has one, else None.
+
+        Runs in a worker thread: asking the provider whether it is signed in can
+        block. Only "no premium model here" returns None; every other licensing
+        failure propagates.
+        """
+        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
+
+        cfg = self.config
+        entitlements = ctx.entitlements
+        if entitlements is None or not entitlements.available:
+            return None
+        try:
+            return acquire_licensed_model(
+                self.name,
+                DEFAULT_MODEL_KEY,
+                cfg.detect_channel,
+                cfg.detect_pipeline_version,
+                ctx,
+                {"premium"},
+            )
+        except NoEntitledModelError as exc:
+            if not cfg.public_model_url:
+                raise
+            logger.info("detect: no premium model (%s); using the public model", exc)
+            return None
 
     async def _open_public_model(self, ctx: StepContext) -> tuple[Any, dict]:
         from video_grouper.ball_tracking.model_cache import (
