@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_KEEP = 2
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_NAME_RE = re.compile(r"^[0-9a-f]{64}\.[a-z0-9]{1,8}$")
 _INDEX = "index.json"
 _CHUNK = 1 << 20
 
@@ -100,7 +101,7 @@ class ModelCache:
             logger.warning("model cache: %s is corrupt; discarding it", path.name)
             self._unlink(path)
             return None
-        self._touch(group, path.name)
+        self._update_index(group, path.name, prune=False)
         return path
 
     # -- write ---------------------------------------------------------------
@@ -158,12 +159,18 @@ class ModelCache:
                 write(f)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, final)
+            try:
+                os.replace(tmp, final)
+            except PermissionError:
+                # Windows: another process published the same entry and has it
+                # open. Content-addressed, so an intact file there is ours too.
+                if not (final.is_file() and _sha256_file(final) == sha):
+                    raise
+                self._unlink(tmp)
         except BaseException:
             self._unlink(tmp)
             raise
-        self._touch(group, final.name)
-        self._prune(group)
+        self._update_index(group, final.name, prune=True)
         return final
 
     # -- bookkeeping ---------------------------------------------------------
@@ -175,14 +182,19 @@ class ModelCache:
             return {}
         if not isinstance(raw, dict):
             return {}
+        # Only names this cache could have written: never a path, never a
+        # file outside the cache directory, whatever the index says.
         return {
-            g: {n: float(t) for n, t in entries.items() if isinstance(t, int | float)}
+            g: {
+                n: float(t)
+                for n, t in entries.items()
+                if _NAME_RE.match(n) and isinstance(t, int | float)
+            }
             for g, entries in raw.items()
-            if isinstance(entries, dict)
+            if isinstance(g, str) and isinstance(entries, dict)
         }
 
     def _write_index(self, index: dict[str, dict[str, float]]) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".index-", dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -192,24 +204,34 @@ class ModelCache:
             self._unlink(Path(tmp_name))
             logger.warning("model cache: cannot update index (%s)", exc)
 
-    def _touch(self, group: str, name: str) -> None:
-        index = self._read_index()
-        index.setdefault(group, {})[name] = time.time()
-        self._write_index(index)
+    def _update_index(self, group: str, name: str, prune: bool) -> None:
+        """Record ``name`` as just used by ``group`` (and prune), under a lock.
 
-    def _prune(self, group: str) -> None:
-        index = self._read_index()
+        The lock serialises processes sharing the cache, so one never drops
+        another's entry. Bookkeeping is best-effort: if the lock can't be had,
+        the entry simply isn't recorded (it is then never pruned).
+        """
+        from video_grouper.utils.locking import FileLock
+
+        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            with FileLock(str(self.root / _INDEX), timeout=10):
+                index = self._read_index()
+                index.setdefault(group, {})[name] = time.time()
+                if prune:
+                    self._prune(index, group)
+                self._write_index(index)
+        except TimeoutError:
+            logger.warning("model cache: index busy; %s not recorded", name)
+
+    def _prune(self, index: dict[str, dict[str, float]], group: str) -> None:
         entries = index.get(group, {})
         newest_first = sorted(entries, key=lambda n: entries[n], reverse=True)
-        stale = newest_first[self.keep :]
-        if not stale:
-            return
-        for name in stale:
+        for name in newest_first[self.keep :]:
             del entries[name]
             # Another group may still use the same file (same sha256).
             if not any(name in other for other in index.values()):
                 self._unlink(self.root / name)
-        self._write_index(index)
 
     @staticmethod
     def _unlink(path: Path) -> None:

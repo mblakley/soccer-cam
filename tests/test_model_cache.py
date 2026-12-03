@@ -208,3 +208,49 @@ class TestFetchPublicModel:
             fetch_public_model(
                 self.URL, "", ModelCache(tmp_path), http_client=MagicMock()
             )
+
+
+class TestHardening:
+    def test_index_entries_cannot_point_outside_the_cache(self, tmp_path):
+        import json
+
+        root = tmp_path / "cache"
+        root.mkdir()
+        victim = tmp_path / "config.ini"
+        victim.write_text("keep me")
+        (root / "index.json").write_text(
+            json.dumps(
+                {"m": {"../config.ini": 0, str(victim): 0, "x" * 64 + ".enc": 0}}
+            )
+        )
+        cache = ModelCache(root, keep=1)
+        cache.store_bytes(_sha(b"new"), ".enc", "m", b"new")
+        assert victim.read_text() == "keep me"
+        index = json.loads((root / "index.json").read_text())
+        assert list(index["m"]) == [f"{_sha(b'new')}.enc"]
+
+    def test_replace_race_with_identical_file_is_success(self, tmp_path, monkeypatch):
+        import video_grouper.ball_tracking.model_cache as mc
+
+        data = b"same content"
+        cache = ModelCache(tmp_path)
+        final = cache.path_for(_sha(data), ".enc")
+        tmp_path.mkdir(exist_ok=True)
+        final.write_bytes(data)  # the other process won the race
+
+        def locked(src, dst):
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(mc.os, "replace", locked)
+        assert cache.store_bytes(_sha(data), ".enc", "m", data) == final
+        assert not list(tmp_path.glob(".partial-*"))
+
+    def test_replace_failure_without_valid_file_raises(self, tmp_path, monkeypatch):
+        import video_grouper.ball_tracking.model_cache as mc
+
+        monkeypatch.setattr(
+            mc.os, "replace", lambda s, d: (_ for _ in ()).throw(PermissionError("x"))
+        )
+        with pytest.raises(PermissionError):
+            ModelCache(tmp_path).store_bytes(_sha(b"d"), ".enc", "m", b"d")
+        assert not list(tmp_path.glob(".partial-*"))
