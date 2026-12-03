@@ -25,8 +25,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from video_grouper.utils.config import Config
+from video_grouper.utils.config import CameraConfig, Config
 from video_grouper.web import chrome
+from video_grouper.web.setup.getting_started import render_getting_started
 
 # Representative live state: one connected camera, work in flight, so the
 # tally shows its recording state rather than an empty page's hairline.
@@ -200,6 +201,17 @@ def render_all() -> dict[str, str]:
     }.items():
         dash = dash.replace(placeholder, value)
 
+    recording_config = _sample_config()
+    recording_config.cameras.append(
+        CameraConfig(
+            name="Field cam",
+            type="reolink",
+            device_ip="192.168.1.50",
+            username="admin",
+            password="",
+        )
+    )
+    recording_config.youtube.enabled = True
     pages = {
         "dashboard.html": chrome.page(
             "Status",
@@ -220,6 +232,7 @@ def render_all() -> dict[str, str]:
             "Find the camera on your network, or enter it yourself.",
             setup_router._camera_body(_CameraState()),
         ),
+        "setup-getting-started.html": render_getting_started(recording_config),
         "signed-in.html": auth_server._SUCCESS_PAGE,
         "sign-in-failed.html": auth_server._error_page(
             "The identity provider rejected the sign-in. Check that the "
@@ -297,6 +310,7 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ("dashboard.html", "Status", "/"),
             ("config.html", "Settings", "/config"),
             ("setup.html", "Setup wizard — camera step", "/setup/camera"),
+            ("setup-getting-started.html", "Getting started", "/setup/getting-started"),
             ("stitch.html", "Seam calibration", "/stitch"),
             ("signed-in.html", "Signed in", "after OAuth"),
         ],
@@ -374,12 +388,19 @@ def write_to(out: Path) -> Path:
     """Render every page into ``out`` alongside the stylesheet."""
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy(chrome.STATIC_DIR / "soccer-cam.css", out / "soccer-cam.css")
+    shutil.copytree(
+        chrome.STATIC_DIR / "first-recording",
+        out / "first-recording",
+        dirs_exist_ok=True,
+    )
     pages = render_all()
     pages["index.html"] = _index(list(pages))
     for name, html in pages.items():
         # Rewrite the absolute stylesheet path for file/static serving, and
         # drop auto-refresh so pages hold still while you look at them.
         html = html.replace("/static/soccer-cam.css", "soccer-cam.css")
+        html = html.replace("/static/first-recording/", "first-recording/")
+        html = html.replace('href="/#games"', 'href="dashboard.html#games"')
         html = html.replace('<meta http-equiv="refresh" content="10">', "")
         # Point the topbar at the rendered files so the preview is browsable
         # -- otherwise every page's nav 404s on a static server, which is
