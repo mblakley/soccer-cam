@@ -9,7 +9,8 @@ no candidates are left out of the ceiling). Both are computed only over
 labelled frames where the tracker produced output, so the ceiling bounds selection on those
 frames, not on the whole game.
 
-    python -m training.cli.eval_detector --ckpt <research-dir>/runs/hm_reolink/best.pt \
+    # RESEARCH_DIR = your research scratch directory
+    python -m training.cli.eval_detector --ckpt $RESEARCH_DIR/runs/hm_reolink/best.pt \
         --game-dir "F:/Heat_2013s/2026.05.31 - vs Spencerport gold 2 (away)" --base 24
 """
 
