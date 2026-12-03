@@ -11,6 +11,9 @@ frame of it.
 Per-point score targets are visibility, not a model's confidence: ``1.0`` for a
 point inside the frame and ``0.0`` for one the person placed outside it.
 
+Frames where the camera is not in the game's labelled pose (setup,
+teardown, re-aimed) are dropped by an image-similarity check (no model).
+
 Excluded: games the registry excludes, raw ``camera__`` captures, rendered
 (``processed``) videos, games whose polygon is marked excluded, and anything
 that is not exactly 10 points.
@@ -56,6 +59,12 @@ STORE_MAX_WIDTH = 1920
 JPEG_QUALITY = 90
 
 _VIDEO_EXTS = (".mp4", ".mov", ".mkv")
+
+# A frame is kept only when the camera is in the game's labelled pose:
+# structural similarity to the game's medoid frame (the frame most similar to
+# all the others) of at least this. Setup/teardown frames (camera in hand,
+# indoors, aimed elsewhere) score <= ~0.55; same-pose frames ~0.8-0.95.
+POSE_MIN_SIMILARITY = 0.6
 
 
 @dataclass
@@ -289,6 +298,38 @@ def draw_overlay(frame_bgr: np.ndarray, kpts_norm: list[list[float]]) -> np.ndar
     return img
 
 
+def _pose_feature(jpg: Path) -> np.ndarray:
+    """Blurred gradient magnitude of a small grayscale copy, z-normalized."""
+    g = cv2.cvtColor(cv2.imread(str(jpg)), cv2.COLOR_BGR2GRAY)
+    g = cv2.resize(g, (320, 160), interpolation=cv2.INTER_AREA).astype(np.float32)
+    gx = cv2.Sobel(g, cv2.CV_32F, 1, 0)
+    gy = cv2.Sobel(g, cv2.CV_32F, 0, 1)
+    m = cv2.GaussianBlur(np.hypot(gx, gy), (0, 0), 2.0)
+    return ((m - m.mean()) / (m.std() + 1e-6)).ravel()
+
+
+def pose_similarities(features: np.ndarray) -> np.ndarray:
+    """Similarity of each frame to the medoid frame (rows = frames)."""
+    sim = features @ features.T / features.shape[1]
+    medoid = int(np.argmax(np.median(sim, axis=1)))
+    return sim[medoid]
+
+
+def drop_off_pose_frames(labels_dir: Path, frames_dir: Path) -> list[dict]:
+    """Delete frames (and labels) not in the game's labelled camera pose."""
+    jpgs = sorted(frames_dir.glob("*.jpg"))
+    if len(jpgs) < 3:
+        return []
+    sims = pose_similarities(np.stack([_pose_feature(j) for j in jpgs]))
+    dropped = []
+    for jpg, sim in zip(jpgs, sims, strict=False):
+        if sim < POSE_MIN_SIMILARITY:
+            jpg.unlink()
+            (labels_dir / f"{jpg.stem}.json").unlink(missing_ok=True)
+            dropped.append({"frame": jpg.stem, "similarity": round(float(sim), 3)})
+    return dropped
+
+
 def process_game(game: HumanGame, args) -> dict:
     labels_dir = args.output_root / "labels" / game.game_id
     frames_dir = args.output_root / "frames" / game.game_id
@@ -346,7 +387,12 @@ def process_game(game: HumanGame, args) -> dict:
             scale = min(1.0, 1600 / img.shape[1])
             img = cv2.resize(img, None, fx=scale, fy=scale)
             cv2.imwrite(str(ov), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
-    return {"game_id": game.game_id, "written": written}
+    dropped = drop_off_pose_frames(labels_dir, frames_dir)
+    return {
+        "game_id": game.game_id,
+        "written": written - len(dropped),
+        "dropped_off_pose": dropped,
+    }
 
 
 def main() -> None:
