@@ -342,8 +342,9 @@ def capture(host: str, **kw: Any) -> LayerPair:
 
     The pull itself runs on the camera's probe shell, so it lives with the
     custom firmware (`seam_capture.py`) and is loaded only when the add-on is
-    enabled (`video_grouper.stitch.addon`). Without it this raises, and the
-    page's `auto` source falls back to an archived dump.
+    enabled (`video_grouper.stitch.addon`). Without it this raises
+    `LayerCaptureError` saying how to enable the add-on; the page's `auto`
+    source then tries an archived dump only when the request names one (`path`).
     """
     from video_grouper.stitch import addon
 
