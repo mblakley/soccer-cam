@@ -62,6 +62,8 @@ stateDiagram-v2
     trimmed --> autocam_complete: autocam processing (optional)
     autocam_complete --> complete: uploaded to YouTube
     trimmed --> complete: uploaded to YouTube (no autocam)
+    autocam_complete --> upload_blocked: uploaded, but YouTube will not play it
+    upload_blocked --> complete: YouTube plays it (claim released)
 
     combined --> not_a_game: user says no game in recording
 ```
