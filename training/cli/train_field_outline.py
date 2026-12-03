@@ -160,6 +160,11 @@ def main() -> None:
         help="game ids whose placement clusters are held out as the test split",
     )
     parser.add_argument(
+        "--no-iou-merge",
+        action="store_true",
+        help="cluster placements by (team, venue) only; no polygon-IoU merging",
+    )
+    parser.add_argument(
         "--limit-frames", type=int, default=0, help="smoke: cap train frames"
     )
     parser.add_argument(
@@ -172,7 +177,7 @@ def main() -> None:
     np.random.seed(args.seed)
 
     train_ds, val_ds, _test_ds, split = build_datasets(
-        args.dataset_root, args.seed, args.test_games
+        args.dataset_root, args.seed, args.test_games, iou_merge=not args.no_iou_merge
     )
 
     if args.no_aug:

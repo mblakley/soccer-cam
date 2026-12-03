@@ -111,11 +111,13 @@ def polygon_iou(
     return inter / union if union else 0.0
 
 
-def build_clusters(samples: list[Sample]) -> dict[str, dict]:
+def build_clusters(samples: list[Sample], iou_merge: bool = True) -> dict[str, dict]:
     """Assign ``sample.cluster`` and return cluster_id -> info.
 
-    Initial clusters are unique ``(team, venue)`` keys; same-team clusters
-    whose median polygons overlap (IoU > threshold) are merged.
+    Initial clusters are unique ``(team, venue)`` keys; with ``iou_merge``,
+    same-team clusters whose median polygons overlap (IoU > threshold) are
+    merged. Fisheye views of different fields can exceed the threshold and
+    chain together, so human-polygon datasets cluster by key only.
     """
     keys = sorted({(s.team, s.venue) for s in samples})
     by_key: dict[tuple, list[Sample]] = defaultdict(list)
@@ -134,7 +136,7 @@ def build_clusters(samples: list[Sample]) -> dict[str, dict]:
 
     for i, ki in enumerate(keys):
         for kj in keys[i + 1 :]:
-            if ki[0] != kj[0]:  # never merge across teams
+            if not iou_merge or ki[0] != kj[0]:  # never merge across teams
                 continue
             if medians[ki] is None or medians[kj] is None:
                 continue
@@ -301,7 +303,10 @@ def cluster_weights(samples: list[Sample]):
 
 
 def build_datasets(
-    dataset_root: Path, seed: int = 1234, test_games: list[str] | None = None
+    dataset_root: Path,
+    seed: int = 1234,
+    test_games: list[str] | None = None,
+    iou_merge: bool = True,
 ) -> tuple[FieldOutlineDataset, FieldOutlineDataset, FieldOutlineDataset, dict]:
     """Load samples, cluster, split, and return (train, val, test, split).
 
@@ -311,7 +316,7 @@ def build_datasets(
     samples = load_samples(dataset_root)
     if not samples:
         raise RuntimeError(f"No samples under {dataset_root}")
-    cluster_info = build_clusters(samples)
+    cluster_info = build_clusters(samples, iou_merge=iou_merge)
     wanted = set(test_games or [])
     test_clusters = frozenset(s.cluster for s in samples if s.game_id in wanted)
     missing = wanted - {s.game_id for s in samples}

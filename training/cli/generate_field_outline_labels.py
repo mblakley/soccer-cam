@@ -36,6 +36,7 @@ import argparse
 import json
 import logging
 import math
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,6 +92,8 @@ def venue_key(game_id: str) -> str:
     parts = rest.split("_", 1)
     tail = parts[1] if len(parts) > 1 else rest
     tail = tail.lower()
+    # Recording-time and game-number suffixes name the same field.
+    tail = re.sub(r"(_\d{1,2}\.\d{2}|_g\d+)$", "", tail)
     if tail.endswith("_home") or "_home_" in tail:
         return "home"
     return tail

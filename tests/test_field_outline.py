@@ -261,6 +261,11 @@ def test_venue_key_groups_home_games():
     assert venue_key("flash__2025.05.07_vs_RNY_home") == "home"
     assert venue_key("heat__2026.05.30_vs_Fairport_away") == "vs_fairport_away"
     assert venue_key("heat__2024.07.20_Clarence_Tournament") == "clarence_tournament"
+    assert (
+        venue_key("heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28")
+        == "vs_pittsford_mustangs_away"
+    )
+    assert venue_key("heat__2025.07.13_Niagara_Tournament_G3") == "niagara_tournament"
 
 
 def test_make_split_forced_test_clusters():
@@ -297,3 +302,10 @@ def test_pose_similarity_flags_the_outlier():
     sims = pose_similarities(feats)
     assert (sims[:5] > 0.9).all()
     assert sims[5] < 0.3
+
+
+def test_build_clusters_without_iou_merge_keeps_keys_apart():
+    samples = _samples("heat", "Davis Park", _ring(0.20, 0.80)) + _samples(
+        "heat", "Davis Park Field 2", _ring(0.21, 0.79)
+    )
+    assert len(build_clusters(samples, iou_merge=False)) == 2
