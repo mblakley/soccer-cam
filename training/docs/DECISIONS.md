@@ -1404,11 +1404,12 @@ deferred N=16 reuses it rather than rebuilding 2h of crops.
 detector + `track_ball` against the reference model on clean human GT and decomposed the loss. Findings: the
 "~5× worse than the reference model" headline was a **far-third measurement artifact** (the held-out GT was entirely the
 far sliver, and the reference-model baseline was circular). On clean GT the honest reference-model viewport is 0.748, and
-per-band selection success is 0.27 far / 0.57 mid / 0.71 near — **near/mid argmax is already ≈ the reference model before
-any tracking**. The only hole is the far third. Far is *not* a tracker problem: our shipped meters-Viterbi/
+the reference model's raw detector's per-band selection success on Irondequoit 06.15 is 0.27 far / 0.57 mid / 0.71 near
+(EXP-BALL-10) — selection gets harder with distance; our detector's mid/near selection on that game was not measured.
+The far third is where the gap was measured. Far is *not* a tracker problem: our shipped meters-Viterbi/
 Kalman adds nothing on far (0.153→0.153) and its teleport gate hard-forbids the correct far candidate 82.5%
 of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A simple
-smoothing baseline **doubles** our far recall (0.153→0.342) but caps there: an oracle
+smoothing baseline **doubles** our far recall (0.153→0.342; a variant reached 0.369): an oracle
 *perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same baseline (the
 baseline is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
 
@@ -1625,7 +1626,7 @@ far-recall) stands as the recorded bbox baseline.
 **Context:** `field_warp.build_field_warp` resizes the warped band horizontally to `target_width`
 (vertical scaled by the same `target_width/src_w` ratio). The module default
 `DEFAULT_TARGET_WIDTH=1280` is a 6× horizontal downscale from 7680 → a ~0.08 MP image that crushes a
-far ball from ~8.5px to ~1.4px — far too few pixels to beat the reference model on far balls. The earlier "~0.08 MP / fits-on-G:" sizing came from this default and was wrong.
+far ball from ~8.5px to ~1.4px — too few pixels for reliable far-ball detection. The earlier "~0.08 MP / fits-on-G:" sizing came from this default and was wrong.
 
 **Decisions:**
 - **`target_width` is the central speed/accuracy trade-off, not a fixed value.** Ideal is high-res
