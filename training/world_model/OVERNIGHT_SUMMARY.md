@@ -14,9 +14,9 @@ one lever left, and it's the thing the new labels unlock. Everything below is co
 Pipeline: `suppress_static_candidates → mask_person_candidates → causal_track_fused` (static-aware,
 action-prior). Config: static_thresh 0.3, action_pull 0.6, vel_decay 0.8.
 
-| game | argmax raw J | **world-model** | reference |
+| game | argmax raw J | **world-model** | app framing |
 |---|---|---|---|
-| **Spencerport clip-1** (4:45, human GT, the reference model totally lost it) | 0.23 | **0.66 @R400 / 0.45 @R200** | **0.014** |
+| **Spencerport clip-1** (4:45, human GT, the app's framing totally lost it) | 0.23 | **0.66 @R400 / 0.45 @R200** | **0.014** |
 | Irondequoit (human GT) | 0.39 | **0.87 @R400** | 0.74* |
 | Fairport (reference-model evaluation proxy) | 0.42 | **0.77 @R400** | — |
 

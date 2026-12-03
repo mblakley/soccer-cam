@@ -145,7 +145,7 @@ def main() -> None:
 
     suppressed, static_cells = suppress_static_candidates(frame_lists)
     print(
-        f"\nReference model: veryfar 0.74 @R={int(r)} (exact). Area recall @200/@400 is the real target. "
+        f"\nReference model baseline (recorded): veryfar 0.74 @R=20. Area recall @200/@400 is the real target. "
         f"(suppressed {len(static_cells)} static background cells)"
     )
     print(f"results (veryfar recall at radius = {radii} px):")
