@@ -1355,7 +1355,7 @@ derived/droppable; they existed only for the retired tiling pipeline). Per-game 
 | `ball_labels.jsonl` | human GT + visibility (**precious**) | `{"seg","f","a","p":[x,y],"src","set","ts"}` (`p` only when a=ball)  a∈ball\|not_visible\|out_of_play |
 | `ball_track.jsonl` | canonical selected ball path | `{"seg","f","x","y"}` |
 | reference-detection sidecar | reference-model raw ball-detection candidates | `{"seg","f","x","y","conf"}` (1 row/candidate) |
-| app camera-framing sidecar | the app's camera center (camera framing) | `{"seg","f","x","y"}` |
+| converted camera-framing file | research conversion of the app's camera center (not the app-native `.mp4.jsonl` `{t,xy}`) | `{"seg","f","x","y"}` |
 | `homegrown_detections.jsonl` | (future) our detector | `{"seg","f","x","y","conf","model"}` |
 | `homegrown_viewport.jsonl` | (future) our camera center | `{"seg","f","x","y","model"}` |
 
@@ -1373,7 +1373,7 @@ never be orphaned from its source; 100% on the F: permanent archive.
 
 **Migration (incremental, additive-first):** (1) switch the running #27 marathon to append
 the reference-detection sidecar into each video dir (also removes the whole-file-rewrite risk for the 3-4 day run);
-(2) convert the 61 `viewport.json` → the app camera-framing sidecar; (3) consolidate the 27 `D:\far_label` sets →
+(2) convert the 61 `viewport.json` → the converted camera-framing file; (3) consolidate the 27 `D:\far_label` sets →
 per-game `ball_labels.jsonl` (carry `src`/`set`/`ts` provenance — gets the precious human labels off transient D:);
 (4) migrate `F:\gamedata\` `labels`/`track` jsonl next to the video and **repoint `gamedata.py` + DATA_INVENTORY.md**;
 (5) stop writing measurements to manifest.db. Do additive writes first; defer deletions/repointing until verified.
@@ -1542,7 +1542,7 @@ correctly feed HARD and are NOT usable as normal-play GT. So no existing human n
 **Decision:** The honest NORMAL split uses **human normal-play labels**, collected with the same far-label
 tool that produced `spc_clip*`. Concretely:
 - New set **`spc_normal1`** = Spencerport frames 9460–10020 (141 frames, every-4th) — a continuous
-  near/mid-field active-play stretch inside the eval window [7900,11500], in the gap between spc_clip3 and
+  active-play stretch, expected to be near/mid-field (EXP-BALL-08 found its labels far-third only), inside the eval window [7900,11500], in the gap between spc_clip3 and
   spc_clip4. Built by the canonical `G:\ballresearch\farlabel_clip.py`; served by the running annotation
   server from `D:\training_data\far_label\spc_normal1\`.
 - **Naming convention:** `spc_normal*` = human NORMAL-play GT; `spc_clip*` / `spc_diverge` /
@@ -1619,7 +1619,7 @@ not settable via the HTTP API on this model, limiting direct exposure control.
 **Context:** The first real eval killed the bbox approach. A nano bbox detector trained on the
 reference-detector bootstrap at TW=3264, evaluated center-distance vs Mark's human far-ball ground
 truth (162 balls): **far-recall 12% @ conf0.05 (precision 22%)**, vs the reference detector's
-**74% far-recall / 76% precision**. Two structural causes: (a) at TW=3264 the far ball is ~3.6px —
+**74% far-recall / 76% overall recall**. Two structural causes: (a) at TW=3264 the far ball is ~3.6px —
 at/below the detector's smallest stride (8px) and meaningless for IoU-mAP (a 2px miss → IoU≈0);
 (b) the bootstrap training labels (from the reference detector) miss far balls, so there's little
 far-ball signal to learn. Bbox regression is the wrong tool for a 3–8px ball.
