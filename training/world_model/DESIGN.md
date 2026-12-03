@@ -324,20 +324,20 @@ validation is next, but the lever is validated.
 ### EXP-6 (2026-06-16): cross-game generalization — causal tracker holds on a 2nd game, same params
 
 Validated on `heat__2026.06.06_vs_Fairport_away` seg9 (a different game/field, not in J's training; 99
-far balls; **GT = labels from a reference model**, so this tests generalization of the *improvement*, not beating
+far balls; **scored against labels from a reference model — an evaluation proxy, not ground truth**, so this tests generalization of the *improvement*, not beating
 the reference model). With the **same Irondequoit-tuned params**:
 
 | far balls @R400 | argmax (raw J) | causal tracker | fused (+action) |
 |---|---|---|---|
 | Irondequoit (human GT) | 0.39 | 0.74 | 0.87 |
-| **Fairport (reference-model GT)** | **0.42** | **0.82** | 0.73 |
+| **Fairport (reference-model evaluation proxy)** | **0.42** | **0.82** | 0.73 |
 
 The causal tracker's lift — **argmax→causal +0.38–0.43 @R400 on *both* games** — is not Irondequoit-
 specific; params transfer. It turns noisy per-frame J into a coherent track matching the reference model **82% vs
 argmax 42%**. Two notes: (1) Fairport's J candidate-recall is already ~0.95 (reference-model labels = easy
 detected balls), so the action prior (which fills J *gaps*) is unneeded and slightly **hurts** here —
-it's **situational**, so it should be applied adaptively (gate it on appearance reliability). (2) reference-model-
-only GT can't test beating the reference model on its misses — that still needs human-GT clips.
+it's **situational**, so it should be applied adaptively (gate it on appearance reliability). (2) a reference-model evaluation proxy
+can't test beating the reference model on its misses — that still needs human-GT clips.
 
 ### EXP-7 (2026-06-16): adaptive action-prior fusion is open work — causal is the robust default
 
@@ -425,7 +425,7 @@ deleting ball candidates in FP cells). Cross-game (anti-overfit, same params):
 | game (far balls @R) | base @200 | **SA @200** | base @400 | **SA @400** |
 |---|---|---|---|---|
 | **Spencerport clip-1** (human GT) | 0.260 | **0.452** | 0.521 | **0.534** |
-| Fairport seg9 (reference-model GT) | 0.707 | **0.758** | 0.707 | **0.768** |
+| Fairport seg9 (reference-model evaluation proxy) | 0.707 | **0.758** | 0.707 | **0.768** |
 | Irondequoit (human GT) | 0.672 | 0.672 | 0.870 | 0.870 |
 
 **No regression anywhere, +0.05–0.19 on 2 of 3** (Irondequoit's J has no persistent-FP problem → correctly
@@ -510,7 +510,7 @@ precise position, player-action (MOG2 motion) for the ball's area.** **The bottl
 priors (CPU-side), not the detector** — so beating the reference model may not need expensive GPU detector training
 at all; the 4070 is held in reserve. **Caveats:** EXP-6 confirms the causal-tracker
 improvement **generalizes to a 2nd game** (Fairport, same params: argmax→causal +0.40 @R400), so it is
-not Irondequoit-specific — but that 2nd game has reference-model-only GT, so **beating the reference model *on its misses*
+not Irondequoit-specific — but that 2nd game is scored only against a reference-model evaluation proxy, so **beating the reference model *on its misses*
 across games still needs human-GT clips** (your reference-loses-ball timestamps). The action prior is
 **situational** (helps on hard/sparse far balls; gate it on appearance reliability).
 

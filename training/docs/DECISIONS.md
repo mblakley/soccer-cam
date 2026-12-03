@@ -1341,7 +1341,7 @@ keyed-dir `labels.jsonl`/`track.jsonl`; `D:\training_data\far_label\…\labels.j
 **transient** D: tier; `manifest.db` ball tables) — fragmented, some off the F: archive, easy to orphan.
 
 **Verified facts:** all 103 registry games have their `path` (video dir) **on F:** and present on disk
-(`F:\Flash_2013s\<game>\`, `F:\Heat_2012s\<game>\`). The reference model already writes its sidecar next to the video as
+(`F:\Flash_2013s\<game>\`, `F:\Heat_2012s\<game>\`). The app already writes its camera-framing sidecar next to the video as
 `<processed>.mp4.jsonl`. The existing `gamedata` store already uses a clean per-segment jsonl schema
 `{"seg","f","x","y","qa"}` (`labels.jsonl`) / `{"seg","f","x","y"}` (`track.jsonl`) read by `gamedata.py` (`gd`).
 
@@ -1355,7 +1355,7 @@ derived/droppable; they existed only for the retired tiling pipeline). Per-game 
 | `ball_labels.jsonl` | human GT + visibility (**precious**) | `{"seg","f","x","y","a","src","set","ts"}`  a∈ball\|not_visible\|out_of_play |
 | `ball_track.jsonl` | canonical selected ball path | `{"seg","f","x","y"}` |
 | reference-detection sidecar | reference-model raw ball-detection candidates | `{"seg","f","x","y","conf"}` (1 row/candidate) |
-| reference-viewport sidecar | reference-model camera center | `{"seg","f","x","y"}` |
+| app camera-framing sidecar | the app's camera center (camera framing) | `{"seg","f","x","y"}` |
 | `homegrown_detections.jsonl` | (future) our detector | `{"seg","f","x","y","conf","model"}` |
 | `homegrown_viewport.jsonl` | (future) our camera center | `{"seg","f","x","y","model"}` |
 
@@ -1373,7 +1373,7 @@ never be orphaned from its source; 100% on the F: permanent archive.
 
 **Migration (incremental, additive-first):** (1) switch the running #27 marathon to append
 the reference-detection sidecar into each video dir (also removes the whole-file-rewrite risk for the 3-4 day run);
-(2) convert the 61 `viewport.json` → the reference-viewport sidecar; (3) consolidate the 27 `D:\far_label` sets →
+(2) convert the 61 `viewport.json` → the app camera-framing sidecar; (3) consolidate the 27 `D:\far_label` sets →
 per-game `ball_labels.jsonl` (carry `src`/`set`/`ts` provenance — gets the precious human labels off transient D:);
 (4) migrate `F:\gamedata\` `labels`/`track` jsonl next to the video and **repoint `gamedata.py` + DATA_INVENTORY.md**;
 (5) stop writing measurements to manifest.db. Do additive writes first; defer deletions/repointing until verified.
@@ -1382,21 +1382,19 @@ per-game `ball_labels.jsonl` (carry `src`/`set`/`ts` provenance — gets the pre
 than a `measurements\` subdir. Retiring manifest.db is a go-forward stance for the *measurement streams*; a full
 sweep of all manifest.db readers/writers (field_boundary, game_phases) is a separate follow-up, not this change.
 
-## 2026-06-26: Split preprocessing — label generation, our dewarp for training, meters for eval
+## 2026-06-26: Split preprocessing — our dewarp for training, meters for eval
 
-**Decision (Mark, 2026-06-26):** label generation, detector training, and evaluation each use the
-preprocessing that suits them instead of one shared resize. Detector training runs on our own
+**Decision (Mark, 2026-06-26):** detector training and evaluation each use the preprocessing that suits
+them instead of one shared resize. Detector training runs on our own
 perspective-normalized / dewarped crops with **isotropic** per-camera ball-scale normalization. Evaluation
 is scored **in meters on the field plane** (`geom.image_to_world`), which is invariant to either side's pixel
 preprocessing, so preprocessing cannot bias a comparison.
 
 **Guardrails:**
-- **Isotropic everywhere is a hard rule** — any aspect-distorting resize is banned in all stages. An
-  aspect-distorting resize in the label-generation run squished Dahua frames vertically and put ~16% of
+- **Isotropic everywhere is a hard rule** — any aspect-distorting resize is banned in all of this repository's
+  preprocessing stages. An aspect-distorting resize that squished Dahua frames vertically put ~16% of
   confident top-1 detections on the WRONG object (EXP-DIST-15). Per-camera normalization must scale, never squish.
 - Shipped-model export stays **fixed-shape fp32** (ORT graph-fusion / DML-iGPU efficiency; Pascal fp16 is crippled).
-
-The label-generation detail moved to the private archive.
 
 ## 2026-06-25: Halt the data-scaling curve at 4 rows; pivot to the recall experiment; defer N=16
 
@@ -1434,18 +1432,17 @@ far sliver, and the reference-model baseline was circular). On clean GT the hone
 per-band selection success is 0.27 far / 0.57 mid / 0.71 near — **near/mid argmax is already ≈ the reference model before
 any tracking**. The only hole is the far third. Far is *not* a tracker problem: our shipped meters-Viterbi/
 Kalman adds nothing on far (0.153→0.153) and its teleport gate hard-forbids the correct far candidate 82.5%
-of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A dumb far-follow
-with **no selection intelligence** — per-frame argmax → a simple pixel-space temporal smoother, no
-tracker — **doubles** our far recall (0.153→0.342) but caps there: an oracle
-*perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same smoother (smoothing
-is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
+of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A simple
+smoothing baseline **doubles** our far recall (0.153→0.342) but caps there: an oracle
+*perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same baseline (the
+baseline is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
 
 **Decision:**
 - **No more selection/tracker engineering as the path to the far gap.** It is characterized and near its
   ceiling. The dominant remaining wall is **detector far-RECALL** — getting the ball to be the argmax — which
   the venue-diversity data-scaling curve and the new far-label sets directly target. That is the primary lever.
-- **Bank, but do not yet ship, the far-band simplification:** replace the far-band selector with the dumb
-  pixel-smoother (or minimally drop the teleport gate behind a far-band flag) for a cheap ~2.2× far win. It is
+- **Bank, but do not yet ship, the far-band simplification:** replace the far-band selector with the simple
+  smoothing baseline (or minimally drop the teleport gate behind a far-band flag) for a cheap ~2.2× far win. It is
   **gated on a near/mid no-regression A/B**, which needs a continuous near/mid candidate stream (GPU/decode →
   post-curve). The shipped `reranker.py` default stays untouched until that check passes. Geometric evidence
   (the fix scales the budget by local m/px, which collapses 4–15× from far to near with a `max(scale,1)`
@@ -1732,13 +1729,13 @@ GT-derived: kickoff `<15s` ⇒ start-truncated; end `>fulldur−15s` ⇒ end-tru
 **Decisions:**
 - **Direct 10-keypoint regression** — not heatmaps, segmentation, or YOLO-pose; the exported graph keeps the existing `field_detector` I/O.
 - **ResNet18 backbone + dual heads** (20-dim coords, 10-dim scores); ImageNet normalization is baked into `forward` so the net takes the same `[0,1]` RGB input `field_detector` already feeds — the exported `.onnx` is a **drop-in** with zero downstream changes. `mobilenet_v3_small` kept as a fallback flag if ResNet18 memorizes.
-- **Score head trained on per-point label confidence** (soft-target BCE), preserving the `mean(scores) >= 0.70` gate semantics that downstream code relies on.
-- **Store every labelled frame** — never discard low-score/indoor frames at generation (irrecoverable, and they train the score head). The coordinate loss is gated at train time to in-frame, score≥0.5 points.
+- **Score head preserves the `mean(scores) >= 0.70` gate semantics** that downstream code relies on.
+- **Store every labelled frame** — never discard low-score/indoor frames (irrecoverable).
 - **Split by placement (team, venue), never by frame.** The camera is fixed per game, so a frame-level split leaks. Same-named venues across teams stay separate (Flash-"Home" ≠ Heat-"Home"); identical same-team fields merge by median-polygon IoU > 0.85.
 - **Augmentation is the primary overfitting defense** (~20 distinct placements): random crop + aspect jitter, horizontal flip with keypoint index remap, photometric, synthetic occlusion.
 - **Reolink only** (7680×2160). Dahua 4096×1800 footage is excluded for camera-geometry consistency.
 
-**Trade-off:** A model trained on labels from another model can be no better than those labels. Human-set polygons (the existing `"source":"human"` flow) are the path past that.
+**Trade-off:** A model trained on labels from another model can be no better than those labels. Human-corrected polygons (the existing `"source":"human"` flow) are the path past that.
 
 ---
 

@@ -8,7 +8,7 @@ from the GT ball to the nearest of our detections on that frame). Both are compu
 labelled frames where the tracker produced output, so the ceiling bounds selection on those
 frames, not on the whole game.
 
-    python -m training.cli.eval_detector --ckpt G:/ballresearch/runs/hm_reolink/best.pt \
+    python -m training.cli.eval_detector --ckpt <research-dir>/runs/hm_reolink/best.pt \
         --game-dir "F:/Heat_2013s/2026.05.31 - vs Spencerport gold 2 (away)" --base 24
 """
 

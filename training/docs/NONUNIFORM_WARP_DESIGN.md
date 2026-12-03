@@ -69,9 +69,9 @@ zero cost in any of the three areas below. Prefer it.
 **Yes, substantially.** Three existing decisions bear directly on this and must not be re-litigated:
 
 - **`training/docs/DECISIONS.md:1235-1236` — "Isotropic everywhere is a hard rule now."** Any
-  aspect-distorting resize is banned in all three preprocessing stages. Earned by **EXP-DIST-15**
-  (`EXPERIMENTS.md:2892-2918`): an aspect-distorting resize in the label-generation run squished
-  Dahua frames vertically and flipped **~16% of confident top-1 detections onto a different object**, with a
+  aspect-distorting resize is banned in this repository's preprocessing. Earned by **EXP-DIST-15**
+  (`EXPERIMENTS.md:2892-2918`): an aspect-distorting resize that squished
+  Dahua frames vertically flipped **~16% of confident top-1 detections onto a different object**, with a
   systematic −8.1 px bias **[R]**. A horizontal-only mesh is locally aspect-distorting by
   construction and violates this rule as specified.
 - **`training/docs/V4_EXPERIMENT_TRACKER.md:36-42` — the W0/W1/W2 warp bake-off.** W1

@@ -13,7 +13,7 @@ Held-out games MUST be excluded (``--exclude`` regex) so the eval isn't leaked. 
 clip from its manifest (self-contained coord system) and writes crops in the ``HeatmapCropDataset``
 format ({file, x, y|null, split}) so the existing trainer consumes them unchanged.
 
-    python -m training.cli.build_human_crops --out G:/ballresearch/crops_reolink
+    python -m training.cli.build_human_crops --out <research-dir>/crops_reolink
 """
 
 from __future__ import annotations

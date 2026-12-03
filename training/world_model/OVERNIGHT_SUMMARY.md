@@ -18,7 +18,7 @@ action-prior). Config: static_thresh 0.3, action_pull 0.6, vel_decay 0.8.
 |---|---|---|---|
 | **Spencerport clip-1** (4:45, human GT, the reference model totally lost it) | 0.23 | **0.66 @R400 / 0.45 @R200** | **0.014** |
 | Irondequoit (human GT) | 0.39 | **0.87 @R400** | 0.74* |
-| Fairport (reference-model GT) | 0.42 | **0.77 @R400** | — |
+| Fairport (reference-model evaluation proxy) | 0.42 | **0.77 @R400** | — |
 
 *Irondequoit reference model 0.74 is at exact R=20; the world-model 0.87 is viewport-scale R=400. On clip-1 the
 world-model points the viewport at the ball's area **66%** of the time where **the reference model sat at frame-center,
