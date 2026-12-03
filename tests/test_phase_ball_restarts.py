@@ -1,7 +1,8 @@
 """Ball-restart signal for phase detection: which ball inputs it reads.
 
-A restart is the ball still for ~1.5 s and then moving off. Single-video games read
-the ``<video>.mp4.jsonl`` {t, xy} sidecar; per-segment games (a ``game.json`` with
+A restart is the tracked point still for ~1.5 s and then moving off. Single-video games
+read the app's ``<video>.mp4.jsonl`` {t, xy} camera-framing sidecar, a proxy for the
+ball's position; per-segment games (a ``game.json`` with
 segments) read the game's ``ball_track.jsonl`` {seg, f, x, y, conf}.
 """
 
