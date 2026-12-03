@@ -42,8 +42,9 @@ band entirely and could never be detected OR counted. Measured impact:
 
 **Fix (engine v2 = `heatmap_exp_v2.py`):** raise the polygon far edge by `--far_margin` (default 430) for
 BOTH band crop and mask, so far/airborne balls stay in-band. Verified 2026-06-16: val denominators are now
-`all` n=**162**, `veryfar` n=**131** (matches the reference model exactly), `refmissed` n=**39**. **Recall is now an
-honest, apples-to-apples comparison vs the reference model's 74% veryfar.** Numbers will look lower than B's inflated
+`all` n=**162**, `veryfar` n=**131** (matches the reference model exactly), `refmissed` n=**39**. **The denominators now
+match the reference model's** (its 74% veryfar is a full-frame score; this crop-eval measures localization
+in a GT-centred window, a different task). Numbers will look lower than B's inflated
 50% but are measured on the full, hard set including the 53 balls we were hiding.
 
 **Engine v2 also:** (2) `--labels combined` = dense labels from a reference model (near/mid bulk) + the user's 70 far-ball
@@ -77,7 +78,7 @@ C onward use engine v2: fixed band (all=162, **veryfar=131 = the reference model
 | G | aug2 | 1e-4 | 24 | 40 | 0.735 | 0.71 | **0.641** (25/39) | base24 → refmissed jumps; veryfar lags; fp 22 |
 | H | aug2 | 1e-4 | 16 | — | 0.716 | 0.733 | 0.513 | sigma8 (bigger blob) — no gain |
 | I | aug3 | 1e-4 | 16 | — | 0.679 | 0.725 | 0.538 | +cutout — slightly hurt |
-| **J** | **aug2** | **5e-4** | **24** | — | 0.753 | **0.779** | **0.641** (25/39) | **CHAMPION: best crop-eval veryfar AND best refmissed (recovers 25/39 balls the reference model missed)**; fp 16 |
+| **J** | **aug2** | **5e-4** | **24** | — | 0.753 | **0.779** | **0.641** (25/39) | **CHAMPION: best refmissed, near-best crop-eval veryfar (E 0.786) (recovers 25/39 balls the reference model missed)**; fp 16 |
 
 _The reference model baseline (honest, full set): all 0.76 (123/162), **veryfar 0.74 (97/131)**, refmissed 0 (by def)._
 

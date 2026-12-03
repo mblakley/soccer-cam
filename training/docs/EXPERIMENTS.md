@@ -2912,8 +2912,8 @@ the ball off-center). So BOTH are camera framing, **NOT the reference model's ba
 **Valid bars (meters vs human GT, held-out Spencerport):**
 - The reference model DETECTIONS → OUR tracker: **far 0.809, near+medium 0.978** (overall 0.845) — the real "beat the reference model on detection"
   target (same tracker both sides).
-- OUR candidate ceiling: **far 0.933, near 1.0** — EXCEEDS the reference model's, so the goal is achievable: the ball
-  is in our candidates more often than the reference model's detections realize; the residual is SELECTION/SCORE.
+- OUR candidate ceiling: **far 0.933, near 1.0** — above the reference detections' score through our tracker
+  (0.809 far): the ball is in our candidates more often than that pipeline finds it; the residual is SELECTION/SCORE.
 - OUR detector→tracker now (post teleport fix): far 0.618, near 0.222.
 
 **Targets:** far **> 0.809**, near+medium **≥ 0.978**. The near gap (0.222 vs 1.0 ceiling; even argmax 0.244) is
