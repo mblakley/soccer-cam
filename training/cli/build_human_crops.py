@@ -6,8 +6,8 @@ the human signal on the hard cases:
   * ``ball``        -> POSITIVE crop (Gaussian at the ball position a person set or confirmed).
   * ``obscured``    -> NEGATIVE crop at the human best-guess position (the ball is behind a player —
                        the detector must NOT fire there; teaches "that player is not the ball").
-  * ``not_visible`` / ``out_of_play`` -> NEGATIVE crop at the frame's pre-seeded hint position
-                                        (the person judged no ball there, so the hint was a false fire).
+  * ``not_visible`` / ``out_of_play`` -> NEGATIVE crop (the person judged the ball not
+                                        visible or out of play on that frame).
 
 Held-out games MUST be excluded (``--exclude`` regex) so the eval isn't leaked. Decodes each set's
 clip from its manifest (self-contained coord system) and writes crops in the ``HeatmapCropDataset``

@@ -76,4 +76,4 @@ The pipeline was ALREADY near-optimal. Tonight's exhaustive search:
   action-density prior(0.5) + Kalman RTS = R15 0.580** (0.595 w/ fusion @3x cost). vs the reference model ~0.
 - The remaining 42% gap is FUNDAMENTAL: dim appearance-ambiguous ball + occlusion (clip3
   recall-limited) + players co-located with the ball. No technique tonight moved it
-  materially. This is the ceiling of the single-camera context-tracker approach.
+  materially (on these five clips).
