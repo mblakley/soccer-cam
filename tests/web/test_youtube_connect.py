@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
+import subprocess
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -313,6 +315,57 @@ def test_quota_page_explains_before_asking(client, publisher, tmp_path):
     resp = client.get("/auth/youtube/quota")
     assert "Set up YouTube quota" in resp.text
     assert "never saves it" in resp.text
+
+
+# A stand-in for the page: just the elements the status script touches. The
+# script runs one poll; the stubbed setTimeout stops it there.
+_PAGE_HARNESS = """
+const els = {};
+const make = () => ({hidden: true, textContent: '', className: ''});
+global.document = {getElementById: (id) => (els[id] = els[id] || make())};
+global.setTimeout = () => {};
+global.fetch = async () => ({json: async () => (STATUS)});
+SCRIPT
+setImmediate(() => console.log(JSON.stringify(els)));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page script")
+@pytest.mark.parametrize(
+    ("phase", "done", "terms", "buttons", "retry"),
+    [
+        ("needs_terms", False, True, False, False),
+        ("ready", True, False, True, False),
+        ("failed", True, False, True, True),
+    ],
+)
+def test_quota_status_script_shows_the_right_controls(
+    phase, done, terms, buttons, retry
+):
+    status = json.dumps({"phase": phase, "done": done, "message": "m"})
+    script = _PAGE_HARNESS.replace("STATUS", status).replace(
+        "SCRIPT", youtube_connect._STATUS_JS
+    )
+    result = subprocess.run(
+        ["node", "-"], input=script, capture_output=True, text=True, check=True
+    )
+    els = json.loads(result.stdout)
+    assert els["quota-status"]["textContent"] == "m"
+    assert (not els["quota-terms"]["hidden"]) is terms
+    assert (not els["quota-done"]["hidden"]) is buttons
+    visible_retry = buttons and not els["quota-retry"]["hidden"]
+    assert visible_retry is retry
+
+
+def test_quota_progress_is_announced(client, publisher, tmp_path, monkeypatch):
+    _write_publisher_token(tmp_path)
+
+    class _Running:
+        status = {"phase": "creating", "done": False, "message": "m"}
+
+    monkeypatch.setitem(youtube_connect._job, "provisioner", _Running())
+    resp = client.get("/auth/youtube/quota")
+    assert 'id="quota-status" class="muted" role="status"' in resp.text
 
 
 # ---------------------------------------------------------------- wizard
