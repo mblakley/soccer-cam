@@ -13,6 +13,7 @@ past the quota with two games still unuploaded.
 
 from __future__ import annotations
 
+import json
 import os
 from unittest.mock import MagicMock, patch
 
@@ -51,8 +52,12 @@ def _make_group(tmp_path):
     return storage, group
 
 
-async def _run(tmp_path, already):
+async def _run(tmp_path, already, status=None):
     storage, group = _make_group(tmp_path)
+    if status is not None:
+        (group / "state.json").write_text(
+            json.dumps({"status": status, "files": {}}), encoding="utf-8"
+        )
     if already:
         st = DirectoryState(str(group), str(storage))
         for kind, vid in already.items():
@@ -137,3 +142,34 @@ async def test_ids_already_on_youtube_are_still_exposed(tmp_path):
     assert ok is True
     assert uploaded == []
     assert ids == ("A", "B")
+
+
+def _status(tmp_path):
+    return DirectoryState(str(tmp_path / "2026.07.11-10.56.44"), str(tmp_path)).status
+
+
+@pytest.mark.asyncio
+async def test_failed_processing_uploads_only_the_full_field_video(tmp_path):
+    """Processing failed: the full-field video still goes up. The file at the
+    processed path (a partial render, possibly) does not, and the group stays
+    ``pipeline_failed`` so it can be retried and is not archived."""
+    ok, uploaded, recorded, ids = await _run(
+        tmp_path, already=None, status="pipeline_failed"
+    )
+    assert ok is True
+    assert uploaded == ["g-raw.mp4"]
+    assert recorded == {"raw": "NEWID-g-raw.mp4"}
+    assert ids == (None, "NEWID-g-raw.mp4")
+    assert _status(tmp_path) == "pipeline_failed"
+
+
+@pytest.mark.asyncio
+async def test_a_successful_retry_uploads_the_processed_video_once(tmp_path):
+    """After a retry completes processing, only the processed video is new."""
+    ok, uploaded, recorded, _ = await _run(
+        tmp_path, already={"raw": "FULLFIELD"}, status="pipeline_complete"
+    )
+    assert ok is True
+    assert uploaded == ["g.mp4"]
+    assert recorded == {"raw": "FULLFIELD", "processed": "NEWID-g.mp4"}
+    assert _status(tmp_path) == "complete"
