@@ -206,6 +206,24 @@ SCHEDULE_SOURCES = collect_submodules("video_grouper.schedule")
 # The optional camera add-on (shell access to custom firmware) is deliberately
 # not bundled: it is loaded from a firmware checkout only when enabled.
 STITCH_MODULES = collect_submodules("video_grouper.stitch")
+# The add-on's modules are loaded from outside the bundle, so PyInstaller never
+# sees what they import. The standard-library modules they use must be bundled
+# anyway, or enabling the add-on fails at import in the installed service.
+CAMERA_ADDON_STDLIB = [
+    "contextlib",
+    "functools",
+    "hashlib",
+    "http.server",
+    "socket",
+    "socketserver",
+    "struct",
+    "tempfile",
+    "threading",
+    "urllib.error",
+    "urllib.parse",
+    "urllib.request",
+    "zlib",
+]
 
 # The model loader's compiled module (build_native_loader.py builds it in place
 # before this spec runs). secure_loader imports it inside a try, falling back to
@@ -220,6 +238,7 @@ a_service = Analysis(
     hiddenimports=INTEGRATION_SOURCES
     + SCHEDULE_SOURCES
     + STITCH_MODULES
+    + CAMERA_ADDON_STDLIB
     + NATIVE_LOADER,
     hookspath=[],
     hooksconfig={},

@@ -250,6 +250,15 @@ def test_service_bundle_names_the_seam_toolkit_modules(build):
     assert _TOOLKIT_MODULES <= hidden, sorted(_TOOLKIT_MODULES - hidden)
 
 
+def test_service_bundle_has_the_stdlib_the_camera_addon_imports(build):
+    """The add-on is loaded from a checkout outside the bundle, so what it
+    imports is invisible to PyInstaller. Its HTTP capture server and camera
+    requests must still import in the installed service."""
+    hidden = set(build.service.kwargs["hiddenimports"])
+    needed = {"http.server", "socketserver", "urllib.request", "socket"}
+    assert needed <= hidden, sorted(needed - hidden)
+
+
 def test_no_bundle_carries_the_camera_addon(build):
     """The camera add-on (root-shell access to custom firmware) is never
     installed: none of its modules goes into either bundle."""
