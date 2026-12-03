@@ -32,10 +32,12 @@ Status: `pending` (awaiting extraction) → `gt` (true ball positions verified) 
 Score a dumped+labelled clip with:
 
 ```bash
-# Run from the directory holding the clip's peaks and labels files.
-VIEWPORT=path/to/the/clip/viewport.json   # template: set to your clip's viewport file
-python -m training.world_model.clip_eval --peaks spc_clipN.json \
-    --labels labels.json --reference "$VIEWPORT"
+# Run from the repository root; set the three paths to your clip's files (templates).
+PEAKS=path/to/spc_clipN.json
+LABELS=path/to/spc_clipN/labels.json
+VIEWPORT=path/to/the/clip/viewport.json
+python -m training.world_model.clip_eval --peaks "$PEAKS" \
+    --labels "$LABELS" --reference "$VIEWPORT"
 ```
 
 (peaks + viewport files on the box at `G:\ballresearch\`, labels at `D:\training_data\far_label\spc_clipN\labels.json`).

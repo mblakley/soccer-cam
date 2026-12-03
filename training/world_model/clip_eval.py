@@ -16,10 +16,12 @@ same harness scores every clip in the registry. Inputs (all SOURCE-pixel coords)
 - ``--reference VIEWPORT`` (optional)  ``{frame: [x, y]}`` reference viewport — the
   clip's viewport file
 
-    # Run from the directory holding the clip's peaks and labels files.
-    VIEWPORT=path/to/the/clip/viewport.json   # template: set to your clip's viewport file
-    python -m training.world_model.clip_eval --peaks spc_clip1.json \
-        --labels labels.json --reference "$VIEWPORT"
+    # Run from the repository root; set the three paths to your clip's files (templates).
+    PEAKS=path/to/spc_clip1.json
+    LABELS=path/to/spc_clip1/labels.json
+    VIEWPORT=path/to/the/clip/viewport.json
+    python -m training.world_model.clip_eval --peaks "$PEAKS" \
+        --labels "$LABELS" --reference "$VIEWPORT"
 
 Pure numpy. No GPU — candidates are precomputed by the dump harness.
 """
