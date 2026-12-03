@@ -185,8 +185,13 @@ def test_short_app_sidecar_falls_back_to_the_ball_track(tmp_path):
         ],
     )
 
-    events, _center = ball_restarts(str(tmp_path), gj)
+    with_short_sidecar = ball_restarts(str(tmp_path), gj)
+    (tmp_path / "game.mp4.jsonl").unlink()
+    track_only = ball_restarts(str(tmp_path), gj)
 
+    events, _center = with_short_sidecar
     assert events
+    # The short sidecar is discarded: the result is exactly the track-only result.
+    assert with_short_sidecar == track_only
     # Restart comes from the track: segment offset 6000 frames = 600 s.
-    assert any(t > 600.0 for t, _x, _y in events)
+    assert all(t > 600.0 for t, _x, _y in events)

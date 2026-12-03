@@ -1324,7 +1324,7 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
   polygons removed, `field_polygon_note` set, flagged needs-manual; **3 failed** = tournament/raw-basis games whose
   game.json middle segment is a synthetic `combined`/raw stem the resolver can't map to a file (Saratoga, Hershey, GUFC).
   **Verification page (live, Tailscale-served):** overlay gallery at
-  `https://trainer.goat-rattlesnake.ts.net/static/field_review/index.html` (staged into the running annotation server's
+  `https://<annotation-server>/static/field_review/index.html` (staged into the running annotation server's
   `training/static/`). NOTE: the in-browser Field/Phases **editors in `annotate.html` are legacy-store-bound**
   (`manifest.db` on D: + `v4_fields`, need tiles for the canvas) so they don't show the new sidecar-store games — for
   drag-edit verification they'd need repointing to `game.json` (follow-up). For now the gallery is view+approve.
@@ -1336,7 +1336,7 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
   router + `training/static/field-edit.html`): in-browser drag-edit of the 10-pt polygon for ANY registry game, reading/
   writing the canonical sidecars (background frame decoded from the video; save -> `source=human_field_edit`,
   `verified=true`). Lists all 103 (65 verified / 10 auto-unverified / none / exclude). Live at
-  **`https://trainer.goat-rattlesnake.ts.net/static/field-edit.html`** (`/api/fieldv2/*`). Deployed additively into the
+  **`https://<annotation-server>/static/field-edit.html`** (`/api/fieldv2/*`). Deployed additively into the
   jared annotation checkout (new router file + one `include_router` line, backup `.bak_fieldv2`).
   **INCIDENT (resolved):** first deploy imported `cv2` at module load, but the annotation venv has **av+PIL, no opencv** ->
   crashed the server import -> ~5 min outage. Recovered (reverted append + restart); refixed to **PyAV (`frame.to_image`) +
@@ -1368,7 +1368,7 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
   (skipped Pittsford 5/07 -- registry target is a 1,740-frame fragment vs 88-min GT). Built a `game.json`-backed
   **phase editor** (`/api/phasesv2/*` in `field_edit_v2.py` + `training/static/phase-edit.html`): scrub the 5 boundaries
   against decoded frames (`/frame?g=`), save -> `source=human`. Live at
-  **`https://trainer.goat-rattlesnake.ts.net/static/phase-edit.html`**; lists 103 (27 manifest-verified, 6 pw seeds, rest
+  **`https://<annotation-server>/static/phase-edit.html`**; lists 103 (27 manifest-verified, 6 pw seeds, rest
   none). Durable on jared branch (`c5db752`). Tools: box-scratch `map_pw_phases.py`.
 - **(2026-06-28) WHISTLE + 40-min phase detector — the 10s-precision solution (EXP-PHASE-02).** Mark's idea: ref whistle
   marks HT/end; halves are 40 min (Guzzetta/heat 2026). Self-calibrating detector (`G:\ballresearch\whistle_phases2.py`):
@@ -1487,7 +1487,7 @@ data-scaling study.
   frames (320, 10000). **Vision-checked NEW far frame 18680** (far, pre-seeded hint): small far ball
   high on the field near the far touchline, the reference-model hint crosshair on it, inside the green polygon — exactly
   the reference-weak far case the set targets.
-- **Ready-to-click URL:** `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_gaps1`
+- **Ready-to-click URL:** `https://<annotation-server>/static/far-label.html?set=heat_0615_gaps1`
   (140 frames still unlabeled; F far-sweep / click ball / N not-visible / O out-of-play).
 - **All protected jobs alive + undisturbed afterward** (CPU-only build): orchestrator (3620, running N=4),
   iter_run (280, N=4 worker), `detect_0610.py` (6900, advancing 300/5736), annotation 8642 (9688) — no
@@ -1505,7 +1505,7 @@ data-scaling study.
 - **Manifest `band:"normal"`, `far_cut:0`** so the labeler classifies NO frame as "far" — these are reached
   via the **Next-unlabeled (U)** sweep / the pending auto-advance fix, NOT the far (F) sweep (every frame is
   reachable today via `gotoUnlabeled`, which has no far/seeded gate; the pre-seeded hint still renders).
-- **Ready-to-click URL:** `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_normlowconf1`
+- **Ready-to-click URL:** `https://<annotation-server>/static/far-label.html?set=heat_0615_normlowconf1`
   (use **U / "Next unlabeled"**; C accept the pre-seeded hint, click to correct, N not-visible, O out-of-play).
 - **Verified live (no restart):** `GET /api/far-label/heat_0615_normlowconf1` → 200, 116 frames, band=normal;
   listed in `/api/far-label`; `/strip/{i}` → 200 ~5.4 MB. **Vision-checked 4 strips** (hint+polygon overlay):
@@ -1529,7 +1529,7 @@ data-scaling study.
   matches. **No restart needed** — the resolver re-scans the dir on every request; verified the new game
   appears live.
 - **Ready-to-click URL:**
-  `http://trainer.goat-rattlesnake.ts.net:8650/static/annotate.html#field/heat__2026.06.15_vs_Irondequoit_away`
+  `http://<annotation-server>:8650/static/annotate.html#field/heat__2026.06.15_vs_Irondequoit_away`
   (the Tailscale **root `https://...` maps to port 8642**, the OLD checkout WITHOUT v4 support — must use
   **`:8650` over http**, the v4 editor's direct tailnet bind).
 - **Verified end-to-end (live, read-only):** list shows 6/15; GET polygon → 200, 10 pts, src_w/h 7680/2160,
@@ -1582,7 +1582,7 @@ data-scaling study.
 - **Built a 53-frame high-value far-label set from the in-progress CPU reference-model detection job**
   (`detect_0615.py`, still running — covered ~frames 0–15980 at build time).
   Set: `D:\training_data\far_label\heat_0615_gaps1\` (53 strips + `manifest.json`), served at
-  `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_gaps1`
+  `https://<annotation-server>/static/far-label.html?set=heat_0615_gaps1`
   (`GET /api/far-label/heat_0615_gaps1` → 200, 53 frames; `/strip/{i}` ~5.6 MB full-frame JPEGs).
   **43 frames pre-seeded with a hint from a reference model (Mark accepts or corrects it), 10 with no hint
   (Mark sets the position)**.
@@ -1615,7 +1615,7 @@ data-scaling study.
   92% in eval mask). The NORMAL collapse number from the old curve is **not interpretable** (4-game train
   + confounded GT).
 - **NORMAL eval is confounded (must fix before believing any normal number):** the curve's NORMAL GT =
-  the reference-model dets conf≥0.40 + viewport-x within 500 px, with **no Y / no on-field test** → **45% (128/283)
+  confident reference-model detections near the app viewport, with **no on-field test** → **45% (128/283)
   off-field or outside the eroded eval band-mask**, capping the ceiling ~0.55 regardless of the model.
   A CPU-only `reeval_clean.py` (server scratch) re-scores with an on-field + in-band NORMAL GT
   to separate artifact from real weakness.
@@ -1627,7 +1627,7 @@ data-scaling study.
   (141 frames, Spencerport 9460–10020 — an active-play stretch in the eval window, expected to be near/mid-field (EXP-BALL-08: its labels are
   far-third only), in the
   clean gap between spc_clip3 and spc_clip4)** with the canonical `farlabel_clip.py`; served live at
-  `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=spc_normal1` (GET /api/far-label/
+  `https://<annotation-server>/static/far-label.html?set=spc_normal1` (GET /api/far-label/
   spc_normal1 → 200, 141 frames). Wired `iter_run.py` + `reeval_clean.py` so the NORMAL split prefers
   human `spc_normal*` labels (HARD excludes `spc_normal*`), falling back to the reference model proxy only until
   labeled — so the running curve is NOT broken, and the moment Mark labels `spc_normal1` the next N (and
@@ -1672,7 +1672,7 @@ IoU-mAP is meaningless. **v4 is now a ball-center HEATMAP + multi-frame detector
   `training/data_prep/heatmap_dataset.py`, `training/train_v4_heatmap.py`, `tests/test_heatmap.py`.
   Eval = center-distance far-recall vs the reference model 74% (Irondequoit held out).
 - **Blocked on human far-ball labels.** Far-label tool (annotation server `:8650`, Tailscale
-  `trainer.goat-rattlesnake.ts.net`) was rebuilt **gap-centric** ("ball went far and got lost"
+  the annotation server) was rebuilt **gap-centric** ("ball went far and got lost"
   frames): sets `heat_0527_segA/b/c/d` (~362 gap frames)
   await labels; `irondequoit` (162) = eval GT. Tool: shows each set's pre-seeded reference-model hints (manifests are built outside the server), `F` jumps gap-to-gap, arrow
   marker, full-height strips.
@@ -1779,8 +1779,8 @@ and registered:
 
 GPU server **DESKTOP-5L867J8** (GTX 1060 6GB; CUDA visible from WinRM). Footage + CUDA are
 local there — run training there, not on this dev box. Credential: CliXml at
-`%LOCALAPPDATA%\credentials\desktop5l-training.xml` (user `DESKTOP-5L867J8\training`).
-T:\ = `\\DESKTOP-5L867J8\video\test\`. Bash tool strips Windows backslashes — use `/c/...`.
+`%LOCALAPPDATA%\credentials\desktop5l-training.xml` (the server's training account).
+T:\ = the training server's video share (test folder). Bash tool strips Windows backslashes — use `/c/...`.
 
 ### Processes (server + remote workers)
 
@@ -1789,7 +1789,7 @@ T:\ = `\\DESKTOP-5L867J8\video\test\`. Bash tool strips Windows backslashes — 
 | PipelineAPI | Server | 8643 | FastAPI, sole SQLite accessor for registry + work queue |
 | PipelineOrchestrator | Server | — | Populates work queues via API every 60s |
 | PipelineWorker | Server | — | Pulls stage/tile/QA/review tasks |
-| AnnotationServer | Server | 8642 | Human review UI (Tailscale: trainer.goat-rattlesnake.ts.net) |
+| AnnotationServer | Server | 8642 | Human review UI (on the private tailnet) |
 | PipelineWorker | jared-laptop | — | Tile/label/train (RTX 4070, CUDA) |
 | PipelineWorker | FORTNITE-OP | — | Label/tile (RTX 3060 Ti), yields for games |
 
