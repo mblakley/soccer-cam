@@ -330,9 +330,9 @@ async def test_no_field_still_renders_the_dewarped_video(tmp_path, monkeypatch):
     with av.open(str(out)) as rendered:
         stream = rendered.streams.video[0]
         assert (stream.width, stream.height) == (160, 90)
-        # Render drops the decoder's last buffered frames at end of stream
-        # (it skips the flush packet) -- existing behaviour, not this change.
-        assert sum(1 for _ in rendered.decode(stream)) >= N_FRAMES - 3
+        # Every frame: render decodes the end-of-stream flush, which holds the
+        # last frames (all of them, for a very short clip).
+        assert sum(1 for _ in rendered.decode(stream)) == N_FRAMES
 
     steps = {
         r["step_id"]: r
@@ -453,3 +453,59 @@ async def test_a_geometry_model_without_field_geometry_finds_nothing(
     art = json.loads((tmp_path / "detections.json").read_text("utf-8"))
     assert art["frames"] == {} and art["model"]["path"] == "b.onnx"
     assert manifest.take_warnings() == [NO_GEOMETRY_WARNING]
+
+
+@pytest.mark.asyncio
+async def test_phase_detect_with_no_field_records_no_phases(tmp_path, monkeypatch):
+    def must_not_run(*a, **k):  # pragma: no cover
+        raise AssertionError("phase detection ran with no field")
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.phase_detect.detect_phases", must_not_run
+    )
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
+    )
+    manifest.put("field_polygon_path", _polygon_file(tmp_path, found=False))
+
+    ok = await create_step("phase_detect", {}).run(manifest, _ctx(tmp_path))
+
+    assert ok is True
+    payload = json.loads((tmp_path / "phases.json").read_text("utf-8"))
+    assert payload["ok"] is False and payload["reasons"] == ["field_not_found"]
+    assert manifest.take_warnings() == ["no field found; game phases not detected"]
+
+
+def test_game_start_does_not_trust_a_not_found_field(tmp_path):
+    from video_grouper.task_processors.phase_game_start import _load_field_polygon
+
+    _polygon_file(tmp_path, found=False)
+    assert _load_field_polygon(str(tmp_path), str(tmp_path / "combined.mp4")) is None
+    _polygon_file(tmp_path, found=True)
+    assert _load_field_polygon(str(tmp_path), str(tmp_path / "combined.mp4"))
+
+
+@pytest.mark.asyncio
+async def test_frames_without_candidates_need_no_selector(tmp_path, monkeypatch):
+    """A found field where no ball was seen: frames exist, all empty. The
+    selector (possibly a licensed model) is not needed to select nothing."""
+
+    def must_not_resolve(*a, **k):  # pragma: no cover
+        raise AssertionError("selector resolved with nothing to select")
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.ball_select.BallSelectStep._resolve_selector",
+        must_not_resolve,
+    )
+    _candidates(tmp_path, {"0": [], "4": []})
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
+    )
+    manifest.put("detections_path", str(tmp_path / "detections.json"))
+    manifest.put("field_polygon_path", _polygon_file(tmp_path, found=True))
+
+    ok = await create_step("ball_select", {}).run(manifest, _ctx(tmp_path))
+
+    assert ok is True
+    traj = json.loads((tmp_path / "trajectory.json").read_text("utf-8"))
+    assert traj == [None] * N_FRAMES

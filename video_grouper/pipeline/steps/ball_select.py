@@ -115,6 +115,11 @@ def _read_candidates(detections_path: str) -> dict:
     return art
 
 
+def _has_candidates(art: dict) -> bool:
+    """Any candidate in any frame? (Frames can be present with no rows.)"""
+    return any(rows for rows in (art.get("frames") or {}).values())
+
+
 NO_GEOMETRY_WARNING = (
     "the field outline does not give the geometry the learned selector needs; "
     "used the in-field score heuristic"
@@ -143,7 +148,7 @@ def _run_selection(
     by_g = {int(g): rows for g, rows in art["frames"].items()}
     ef = sorted(by_g)
     n_frames = int(art.get("n_frames", ef[-1] + 1 if ef else 0))
-    if not ef or not field_found:
+    if not _has_candidates(art) or not field_found:
         logger.info("select: no candidates to select from; no ball in any frame")
         with open(output_json_path, "w", encoding="utf-8") as f:
             json.dump([None] * max(n_frames, 1), f)
@@ -311,7 +316,7 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
         # Nothing to select from: no selector is needed (or licensed).
         selector = (
             await asyncio.to_thread(self._resolve_selector, art.get("model") or {}, ctx)
-            if art.get("frames")
+            if _has_candidates(art)
             else None
         )
         populated = await asyncio.to_thread(

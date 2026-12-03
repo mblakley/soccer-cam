@@ -154,6 +154,10 @@ def _write_empty_candidates(
             else:
                 seconds = 0.0
             n_frames = int(round(seconds * fps))
+        if n_frames <= 0:
+            # No frame count or duration in the metadata: count the packets
+            # (no decoding), so the camera path still covers the whole video.
+            n_frames = sum(1 for p in container.demux(stream) if p.dts is not None)
         artifact: dict[str, Any] = {
             "schema": "candidates/2",
             "stride": cfg.detect_frame_interval,
