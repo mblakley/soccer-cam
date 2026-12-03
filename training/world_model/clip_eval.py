@@ -16,7 +16,7 @@ same harness scores every clip in the registry. Inputs (all SOURCE-pixel coords)
 - ``--reference VIEWPORT`` (optional)  ``{frame: [x, y]}`` reference viewport — the
   clip's viewport file
 
-    VIEWPORT=path/to/the/clip/viewport.json   # the clip's viewport file
+    VIEWPORT=path/to/the/clip/viewport.json   # template: set to your clip's viewport file
     python -m training.world_model.clip_eval --peaks spc_clip1.json \
         --labels labels.json --reference "$VIEWPORT"
 

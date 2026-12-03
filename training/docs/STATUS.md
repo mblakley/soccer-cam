@@ -537,7 +537,8 @@ bullet, and the 2026-11-28 section above is the current state.*
 - **Phase 0b audit (07-22): human Dahua labels ≈ ZERO** (reolink 4,227 clicks/74 sets + ~1,613 in
   legacy-named reolink sets; dahua 4 clicks). → Dahua training labels = **labels from a reference model** (Mark's
   call). **39/47 confirmed-polygon Dahua games have
-  reference-model detection sidecars** (~100–550k det-lines each) — ample. **Aerial labels: NONE exist**
+  the app's `*.mp4.jsonl` sidecar** (mostly ~60–550k lines each, two thin outliers; the audit counted these lines as detections, but
+  the sidecar is the app's camera framing, not ball detections — EXP-BALL-18). **Aerial labels: NONE exist**
   (no kick-criteria sets ever labeled) → aerial is a thesis note this round, not a gate.
   Full numbers: `G:\ballresearch\geodet\audit.{log,json}`.
 - **Polygon store is CLEAN (prerequisite done):** every non-excluded game passes the geometry
@@ -749,7 +750,8 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   phys σ5 + bridge 2): **Spc NEAR .602→.707 (v4→v5), FAR ~.58, benchmark-human .782, 23 loss
   windows**. Iron re-scored on Mark's new 270-label our-loss GT (adversarially placed ON our failure
   windows — expected to read low): bench-h .571, 10 loss windows.
-- **Best-of viewport benchmark live** (`build_viewport_benchmark` + `replay_fullgame --benchmark`, tools since removed;
+- **Best-of viewport benchmark live** (`build_viewport_benchmark` + `replay_fullgame --benchmark`; the builder and the `--benchmark` option
+  have since been removed;
   Mark's design): tier-A human labels + tier-B labels from a reference model (calibrated
   .94-1.00, EXP-BALL-33); benchmarks + per-game scorecards across all 17 games; hybrid verdict:
   static_w=2 free win, alpha rejected (doubles teleports).
@@ -798,7 +800,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   builder default committed to MAIN 68960e3 and deployed).
 - **`selector_candidate_marathon` RUNNING** (task; waits for the PNG regen to free the decoder, then
   15 games, labeled-first order): `training/cli/dump_game_candidates.py` (cd7864a) — active-play
-  stride-8 grid aligned 0-mod-8 (exact reference-grid intersection), resumable 1500-frame chunks →
+  stride-8 candidate grid aligned 0-mod-8, resumable 1500-frame chunks →
   `G:allresearch\selectorullgame\<game_id>\{meta.json, part_*.pkl}`, detector = hn2 (frozen
   champion). **ETA ~5-10 h/game ⇒ 3-6 days; ntfy every 3 games + completion.** Consumers when done:
   static-distractor objects per game (+review galleries), selection-level supervision at scale
@@ -882,10 +884,10 @@ AND near vs 0.264/0.467 (hn2 raw argmax), both games.**
 
 **Phase 0d viewport-loader audit — PASS on the untrimmed case (3/3):** vision-audited RNYFC
 (`G:\ballresearch\selector\viewport_audit.py` → `vp_audit_rnyfc\*.jpg`): source-panorama crop at
-the reference-viewport sidecar (x,y) vs the `-once-processed.mp4` frame at the same global index — all 3
+the app's camera-framing sidecar (x,y) vs the `-once-processed.mp4` frame at the same global index — all 3
 samples pose-exact (same instant), crosshair on the framed action. So (seg,f)→global mapping +
 pan-center semantics are RIGHT for main-dir processed videos. **REMAINING:** the trimmed-basis case
-(Reolink games whose reference-model render sits in the upload subdir on a start-trimmed axis, e.g. held-out
+(Reolink games whose app render sits in the upload subdir on a start-trimmed axis, e.g. held-out
 Spencerport `bu14---...-05-31-2026.mp4` + `.jsonl`, `match_info.ini start_time_offset`) — audit after
 0a frees the Spencerport segments. Do NOT trust Spencerport viewport math until that passes.
 
@@ -1305,7 +1307,7 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
   `G:\ballresearch\build_sidecars.py` (idempotent, mtime-gated, `--require-done` so only marathon-complete detections
   convert; writes sidecars + `README.measurements.md` provenance next to each video on F:). **Format follows the locked
   DECISIONS.md table** (flat fields), NOT the older `{seg,f,v}`/`{seg,f,d}` sketch in the build-order list below:
-  `reference-viewport sidecar {seg,f,x,y}` (camera center), `reference-detection sidecar {seg,f,x,y,conf}` **one row per
+  `app camera-framing sidecar {seg,f,x,y}` (the app's camera center), `reference-detection sidecar {seg,f,x,y,conf}` **one row per
   candidate**, `ball_track.jsonl {seg,f,x,y}` (gamedata `track.jsonl` was already this shape). Global→(seg,f) via
   `game.json segments[].global_offset` (viewport keys 1-based → `g0=k-1`; detections keys 0-based global → `g0=k`).
   **Coverage: viewport 55, detections 28 (= marathon-`.done`; tail auto-finalizes as the marathon completes — re-run is
@@ -1322,9 +1324,9 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
   - `flash__2026.05.10_vs_Upper_90_FC_home_11.19` — genuine **32-second fragment** (640 frames, single seg `11:19:10–11:19:42`);
     marathon ran it (inferred 160) but the ball model fired once → `det_frames=1`. **Curation call: exclude or merge** into the
     main `...Upper_90_FC_home` game (it's in the DATA_INVENTORY held-out list — should not be).
-  - Thin viewports — `heat__2024.05.31_vs_Fairport_home` (82) + `flash__2025.06.14_vs_Vestal_home` (841): the reference model
-    `-once-processed.mp4.jsonl` sidecars were **truncated** (only 82/841 per-frame lines). Conversion is faithful; viewport
-    needs a **reference-model re-run**. Detections are unaffected (marathon regenerates them; heat__2024.05.31 in progress now).
+  - Thin viewports — `heat__2024.05.31_vs_Fairport_home` (82) + `flash__2025.06.14_vs_Vestal_home` (841): the app's
+    `-once-processed.mp4.jsonl` camera-framing sidecars were **truncated** (only 82/841 per-frame lines). Conversion is
+    faithful; the viewport needs the app's processing **re-run** on these games. Detections are unaffected (marathon regenerates them; heat__2024.05.31 in progress now).
   - Marathon: **28/72 `.done`** (Python `os.listdir` authoritative; the live probe's `Get-ChildItem` had under-counted to 19),
     in-progress `heat__2024.05.31_vs_Fairport_home`, prefetch active.
   NEXT: rebuild incomplete `game.json`s (re-ffprobe); `play_windows.json` phase fallback; repoint `gamedata.py` +
@@ -1405,7 +1407,7 @@ Build order (precious/at-risk data first; verify each on a sample game before bu
 2. **`ball_labels.jsonl` consolidator** — `D:\training_data\far_label\*\labels.json` (27 sets) → per-game next to video,
    `{seg,f,a,p,src,set,ts}`, provenance preserved. Gets the precious human labels off transient D:. Merge gamedata
    `labels.jsonl`.
-3. **the reference-viewport sidecar** — convert the 61 reference-model viewport dumps → next to video `{seg,f,v}`.
+3. **the app camera-framing sidecar** — convert the 61 app viewport (camera-framing) dumps → next to video `{seg,f,v}`.
 4. **the reference-detection sidecar** — convert marathon `detections.json` → next to video `{seg,f,d:[[x,y,conf]]}` (run on
    completed games; finalize when marathon hits 72/72).
 5. **`ball_track.jsonl`** — migrate gamedata `track.jsonl` → next to video.
@@ -1421,13 +1423,12 @@ developed in-repo (generic data plumbing — `training/data_prep/`), synced to t
 
 ## OVERNIGHT AUTONOMOUS RUN (2026-06-26) — summary
 
-- **Reference-model detection pass** over the trainable games ran on the server, producing the per-video
-  reference-detection sidecars. A preprocessing bug was found and fixed on the way: an aspect-distorting
-  resize squished Dahua frames vertically; the affected outputs were regenerated (EXP-BALL-15;
-  the isotropic-everywhere rule is in DECISIONS 2026-06-26).
+- **EXP-BALL-15:** an aspect-distorting resize that squishes Dahua frames vertically puts ~16% of confident
+  top-1 detections on a different object (the isotropic-everywhere rule for this repository's preprocessing
+  is in DECISIONS 2026-06-26).
 - **recall_train finished — EXP-BALL-14:** far-band loss weighting is NEGATIVE. Abandon loss-weighting; the
   lever is venue DIVERSITY.
-- **Viewport index** built for 61 registry games.
+- **Viewport index** (the app's camera framing) built for 61 registry games.
 - **Corrupt-segment scan:** results taken under heavy decode load were unreliable; 06.08 remains the only
   CONFIRMED-corrupt game. Re-run the scan on an idle box before trusting it.
 - **N=16 curve rerun** stays queued (reuse `crops_game` + 06.08 decode-skip; low value — flat curve).
@@ -1464,17 +1465,16 @@ data-scaling study.
 - **Far is NOT a tracker problem.** Our shipped meters-Viterbi/Kalman `track_ball` adds nothing on far
   (0.153→0.153) and Kalman *hurts* — its 6 m/frame teleport gate hard-forbids the correct far candidate as an
   "impossible jump" (82.5% of recoverable misses; median forbidden displacement 67 m, because far m/px is
-  0.09–0.19) (EXP-BALL-11). A dumb far-follow has **no selection intelligence** — per-frame argmax →
-  a simple *pixel*-space temporal smoother, no candidate set, no tracker.
-- **Decisive test (EXP-BALL-12):** the dumb pixel-smoother **more than doubles** our shipped tracker on far
+  0.09–0.19) (EXP-BALL-11).
+- **Decisive test (EXP-BALL-12):** a simple smoothing baseline **more than doubles** our shipped tracker on far
   (0.153 → 0.342) and beats both Viterbi variants — but caps there. Oracle decomp: a *perfect* per-frame
-  selector = **0.811** with no smoothing, collapses to **0.369** through the same smoother (smoothing is
-  a ~16–19 m floor by construction); our smoother (0.342) already sits on it. Our detector's far argmax is only
+  selector = **0.811** with no smoothing, collapses to **0.369** through the same baseline (the baseline is
+  a ~16–19 m floor); our detector through it (0.342) already sits on it. Our detector's far argmax is only
   **13.5 % ball-centered** (median 25.6 m off).
 - **Verdict / where work goes now:** (1) **Detector far-RECALL is the dominant remaining wall** — the venue-
   diversity curve + new far-label sets are the *only* path to reference-class far; **no more selection
-  engineering is warranted.** (2) **Banked, not yet shipped:** simplify the far-band selector to the dumb
-  pixel-smoother (or at minimum drop the teleport gate behind a far-band flag) for a cheap ~2.2× far win —
+  engineering is warranted.** (2) **Banked, not yet shipped:** simplify the far-band selector to the simple
+  smoothing baseline (or at minimum drop the teleport gate behind a far-band flag) for a cheap ~2.2× far win —
   **gated on a near/mid no-regression check** that needs a continuous near/mid candidate stream (GPU/decode →
   post-curve). (3) **Flagged for a post-curve detector experiment:** does a different operating input
   resolution for our detector raise far argmax?
@@ -1573,13 +1573,11 @@ data-scaling study.
   the other 2026 entries use: kickoff f1902, halftime [49459,58117), game-end f105714 → ACTIVE PLAY
   `[1902,49459) ∪ [58117,105714)` (88% kept). Backup `play_windows.json.bak_0615_*`.
 - **Wired into the far-label builders** `build_0615_set.py` (full) + `build_0615_set_partial.py`: added an
-  AUTHORITATIVE window gate (`active &= {f: inplay(f)}`, reading the canonical windows) right after the
-  detection-density `active` set, so the density/motion proxy only refines within Mark's windows and warmup/
-  halftime/post-game is hard-excluded. **NOT re-run** — the full rebuild waits for `detect_0615.py`; the
+  AUTHORITATIVE window gate (`active &= {f: inplay(f)}`, reading the canonical windows), so warmup/
+  halftime/post-game outside Mark's windows is hard-excluded. **NOT re-run** — the full rebuild waits for `detect_0615.py`; the
   partial set Mark is labeling is untouched. Backups `build_0615_set*.py.bak_winsgate_*`.
 - **Verified (read-only):** dry-run mask f1000✗ f5000✓ f52000✗ f70000✓ f106000✗ all PASS (half-open
-  boundaries); the builder's active-set on the LIVE partial detections dropped exactly the 96 pre-kickoff
-  warmup frames (0–1900). **All three protected jobs still alive** afterward (orchestrator 3620, iter_run
+  boundaries). **All three protected jobs still alive** afterward (orchestrator 3620, iter_run
   15576, detect_0615 3628; detect advanced 25980→27980; `curve_gpu.flag=2` unchanged).
 
 ### 2026-06-24 — Added 6/15 Irondequoit game to the archive (pending detections; additive, curve untouched)
@@ -1591,8 +1589,7 @@ data-scaling study.
   and a new `detections_status` note = **pending**.
 - **NOT yet trainable — no detections.** The app's processing run **crashed on 6/15**;
   its `.mp4.jsonl` camera-framing sidecar is empty, and no separate detection run existed yet. So there is **no reference-label archive entry** and **no `F:\gamedata`
-  labels** for this game — it is invisible to the running curve (`iter_run.py`/`orchestrator.py` select
-  from `<archive-dir>\` + `gamedata.py has_labels`). **Verified the orchestrator + iter_run
+  labels** for this game — it is invisible to the running curve. **Verified the orchestrator + iter_run
   were still running and curve.jsonl unchanged after this work** — purely additive.
 - **Why it matters (see GAMES.md):** 6/15 is the **FIRST game shot after the 2026-06-15 Reolink contrast
   calibration** (DECISIONS 2026-06-15) — high-value for far-ball detection IF the calibration helped.
@@ -1701,7 +1698,9 @@ IoU-mAP is meaningless. **v4 is now a ball-center HEATMAP + multi-frame detector
 - Edge budget: 90 min @ 20 fps in <24 h = 1.25 fps; the heatmap net runs far faster on CPU
   (ONNX/CoreML/TFLite). Optimize for accuracy, not speed.
 ### OVERNIGHT 2026-06-16 — trained + evaluated; full record in `V4_HEATMAP_EXPERIMENTS.md`
-Mark labeled far balls on `heat_0527_segA` (62) + `_d` (8) + rejected 34 reference-model FPs. Ran the heatmap
+Mark reviewed far balls on `heat_0527_segA` (62) + `_d` (8) in a tool pre-seeded with reference-model hints
+(the record does not distinguish accepted hints from corrected or newly placed positions) and rejected 34
+reference-model FPs. Ran the heatmap
 training/eval program on the 1060 (venv `G:\pipeline_work\fk\.venv`, `torch\lib` on PATH). Key outcomes:
 - **Root-cause bug fixed (committed):** the field band was cropped at the ground far line with no upward
   margin → ~33% of very-far GT balls were cropped out (uncountable). Fixed: band built from the
