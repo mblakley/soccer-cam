@@ -9,7 +9,7 @@ crop) + polygon-mask + multi-frame heatmap U-Net (`training/models/heatmap_net.p
 - `all` — vs the reference model 76% (123/162)
 - `veryfar` (gt cy≤450) — vs the reference model 74% (97/131)
 - `refmissed` — the balls the reference model MISSED (gt not within R of a reference-model detection). **Recall here > 0
-  = recovering balls the reference model couldn't get = beating the reference model on the hard far balls.** This is the headline.
+  = recovering balls the reference model couldn't get** (at any distance; `veryfar` is the far-ball comparison).
 
 **Training data (no new human labels available overnight):** labels from a reference model on the
 four 05-27 segments (~1,100 balls) — near/mid + the far balls the reference model *does* get.

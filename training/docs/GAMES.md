@@ -217,7 +217,8 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   Reolink game (e.g. 06-04 Irondequoit, same opponent/camera) once labels exist.
 - **Why no viewport:** the app's run on this game **failed on 2026-06-15** (GPU contention on the
   server); its per-segment `.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball
-  detections (EXP-BALL-18) — is empty (0 bytes), so there is no usable viewport for this game, and with no
+  detections (EXP-BALL-18) — stops when the run crashed: it covers only frames 1–1078 (the first 54.5 s;
+  56,648 bytes, checked 2026-12-03; EXP-BALL-10), so there is no usable viewport for this game, and with no
   ball positions either it was **not yet trainable**. A separate detection run on this game is recorded in
   EXP-BALL-10.
 - **Next step to make it trainable (as of 2026-06-24):** human far-labels with the canonical far-label tool.
