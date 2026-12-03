@@ -15,6 +15,14 @@ look for it:
 A local model_path takes precedence. Signed-in installs request the configured
 model_key or field_outline by default. Downstream heatmap detection and world
 geometry require a complete ten-point outline.
+
+When the model cannot produce a polygon worth trusting (too few confident
+keypoints -- e.g. footage with no pitch in it), the step does not fail the pipeline. It writes the
+neutral polygon -- the whole frame, "the field is everywhere" -- marked
+``"found": false``, and records a warning. Downstream steps read the flag:
+ball detection finds nothing (an empty, valid result), the camera holds a
+neutral wide view, and render still produces the dewarped video. Only real
+errors fail the step: an unreadable video or a model that cannot be loaded.
 """
 
 from __future__ import annotations
@@ -42,6 +50,26 @@ from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps.licensed_model import build_secure_loader_session
 
 logger = logging.getLogger(__name__)
+
+FIELD_NOT_FOUND_WARNING = "field not found; used the full frame"
+
+
+def full_frame_polygon(width: int, height: int) -> list[list[float]]:
+    """The neutral 10-point outline: the frame's own border, in the model's
+    keypoint order (near sideline 0-4 left to right along the bottom edge, far
+    sideline 5-9 right to left along the top edge)."""
+    w, h = float(width), float(height)
+    near = [[w * i / 4.0, h] for i in range(5)]
+    far = [[w * (4 - i) / 4.0, 0.0] for i in range(5)]
+    return near + far
+
+
+def _video_size(video_path: str) -> tuple[int, int]:
+    import av
+
+    with av.open(video_path) as container:
+        cc = container.streams.video[0].codec_context
+        return int(cc.width), int(cc.height)
 
 
 class FieldDetectStepConfig(BaseModel):
@@ -128,7 +156,7 @@ def _detect_field_polygon(
         container.close()
 
     if not per_frame:
-        return None
+        raise RuntimeError(f"field_detect: could not decode any frame of {video_path}")
     agg = aggregate_keypoints(
         per_frame, score_threshold, min_confident_frames, fallback_to_best
     )
@@ -195,25 +223,40 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
             cfg.field_min_confident_frames,
             cfg.field_fallback_to_best,
         )
+        why = None
         if result is None or len(result[0]) != 10:
-            raise RuntimeError(
-                "field_detect: the field-outline model could not produce the required "
-                "10-point field polygon. Check the recording and field model."
-            )
-        polygon, mean_score = result
+            why = "the field-outline model found no trustworthy 10-point outline"
 
         polygon_path = in_path.with_name("field_polygon.json")
-        payload = {
-            "polygon": polygon,
-            "source": source,
-            "mean_score": round(mean_score, 4),
-        }
+        if why is None:
+            assert result is not None
+            polygon, mean_score = result
+            payload: dict[str, Any] = {
+                "polygon": polygon,
+                "found": True,
+                "source": source,
+                "mean_score": round(mean_score, 4),
+            }
+        else:
+            # Not a failure: the neutral element. The field is everywhere, the
+            # pipeline goes on, and the warning says what happened.
+            width, height = await asyncio.to_thread(_video_size, str(in_path))
+            polygon = full_frame_polygon(width, height)
+            mean_score = 0.0
+            payload = {
+                "polygon": polygon,
+                "found": False,
+                "source": "full_frame",
+                "reason": why,
+            }
+            logger.warning("field_detect: %s (%s)", FIELD_NOT_FOUND_WARNING, why)
+            manifest.warn(FIELD_NOT_FOUND_WARNING)
         with open(polygon_path, "w", encoding="utf-8") as f:
             json.dump(payload, f)
         logger.info(
             "field_detect: %d-point polygon (source=%s, mean_score=%.2f) -> %s",
             len(polygon),
-            source,
+            payload["source"],
             mean_score,
             polygon_path,
         )

@@ -47,6 +47,23 @@ class PipelineManifest:
     def __init__(self, path: str, data: dict):
         self.path = path
         self.data = data
+        # Warnings the running step raised with warn(); the runner moves them
+        # onto the step's record when the step completes.
+        self._pending_warnings: list[str] = []
+
+    def warn(self, message: str) -> None:
+        """Record a warning for the step that is running now.
+
+        For a step that could not do its job fully but produced a neutral
+        result the pipeline can continue with (e.g. "field not found; used the
+        full frame"). The step still completes; the warning is shown with it.
+        """
+        self._pending_warnings.append(message)
+
+    def take_warnings(self) -> list[str]:
+        """Return and clear the running step's warnings."""
+        out, self._pending_warnings = self._pending_warnings, []
+        return out
 
     # ------------------------------------------------------------------
     # Construction / persistence
@@ -175,6 +192,7 @@ class PipelineManifest:
                 "started_at": _now(),
                 "finished_at": None,
                 "error": None,
+                "warning": None,
             }
         )
         self.save()
@@ -184,10 +202,13 @@ class PipelineManifest:
         step_id: str,
         produced: dict[str, str] | None = None,
         step_type: str | None = None,
+        warning: str | None = None,
     ) -> None:
         rec = self._upsert(step_id, step_type or step_id)
         produced = produced or {}
         rec.update({"status": "complete", "finished_at": _now(), "produced": produced})
+        if warning:
+            rec["warning"] = warning
         self.data["artifacts"].update(produced)
         self.save()
 

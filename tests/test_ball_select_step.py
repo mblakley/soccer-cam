@@ -106,7 +106,7 @@ def test_select_rejects_wrong_schema(tmp_path):
         )
 
 
-def test_select_requires_valid_homography(tmp_path):
+def test_select_without_homography_falls_back_to_the_heuristic(tmp_path):
     det = tmp_path / "detections.json"
     _write_candidates(det)
     poly = tmp_path / "field.json"
@@ -114,10 +114,18 @@ def test_select_requires_valid_homography(tmp_path):
     net = tmp_path / "sel.npz"
     _write_selector_npz(net, len(FEATURE_NAMES))
     cfg = BallSelectStepConfig(select_model_path=str(net))
-    with pytest.raises(RuntimeError, match="homography"):
-        _run_selection(
-            _read_candidates(str(det)), str(poly), str(tmp_path / "t.json"), cfg
-        )
+    warnings: list[str] = []
+    _run_selection(
+        _read_candidates(str(det)),
+        str(poly),
+        str(tmp_path / "t.json"),
+        cfg,
+        warnings=warnings,
+    )
+    # The learned selector needs world meters; without them the step degrades
+    # to the in-field heuristic and says so, instead of failing the pipeline.
+    assert warnings and "heuristic" in warnings[0]
+    assert (tmp_path / "t.json").exists()
 
 
 def test_step_registered():

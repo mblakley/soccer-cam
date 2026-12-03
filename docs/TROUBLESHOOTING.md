@@ -58,6 +58,15 @@ Several things can cause upload failures:
 - **Upload interrupted:** If an upload is cut short (network drop, app restart, etc.), the file will be retried up to 3 times automatically.
 
 
+## "field not found; used the full frame"
+
+The ball-following video was made, but the field-outline model found no pitch in the
+recording (for example, a test recording made indoors). The pipeline continues with the
+whole frame as the field: no ball is searched for, and the virtual camera holds a steady,
+centred wide view. Each step that took a fallback shows its warning on the dashboard under
+the recording's status. If you see this on a real game, check that the camera can see the
+whole pitch.
+
 ## Video Processing Seems Slow
 
 Video processing involves two main steps, both of which are generally fast:

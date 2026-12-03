@@ -453,7 +453,7 @@ def apply_restart(
 def pipeline_step_statuses(group_dir: Path) -> list[dict]:
     """The per-step records from ``pipeline_state.json``, in run order.
 
-    Each entry is ``{"step_id", "status", "error"}``. Returns ``[]`` when the
+    Each entry is ``{"step_id", "status", "error", "warning"}``. Returns ``[]`` when the
     pipeline has not run for this group or the file cannot be read.
     """
     path = pipeline_state_path(group_dir)
@@ -474,6 +474,7 @@ def pipeline_step_statuses(group_dir: Path) -> list[dict]:
                 "step_id": str(rec["step_id"]),
                 "status": str(rec.get("status") or "pending"),
                 "error": rec.get("error"),
+                "warning": rec.get("warning"),
             }
         )
     return out

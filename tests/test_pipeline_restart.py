@@ -230,8 +230,13 @@ def test_pipeline_step_statuses_reads_manifest_in_order(tmp_path):
     data["steps"][1]["error"] = "decoder exploded"
     (g / "pipeline_state.json").write_text(json.dumps(data))
     assert pipeline_step_statuses(g) == [
-        {"step_id": "a", "status": "complete", "error": None},
-        {"step_id": "b", "status": "failed", "error": "decoder exploded"},
+        {"step_id": "a", "status": "complete", "error": None, "warning": None},
+        {
+            "step_id": "b",
+            "status": "failed",
+            "error": "decoder exploded",
+            "warning": None,
+        },
     ]
 
 
