@@ -130,14 +130,14 @@ async def test_a_camera_set_up_without_a_serial_has_it_learned(tmp_path):
         name="field",
         config=_cam_config(serial=""),
         get_device_info=AsyncMock(
-            return_value={"serial_number": "SN-1", "mac_address": "ec:71:db:44:56:12"}
+            return_value={"serial_number": "SN-1", "mac_address": "ec:71:db:00:00:01"}
         ),
     )
     assert relocate.known_serial(camera.config, str(tmp_path)) == ""
     assert await relocate.check_identity(camera, str(tmp_path)) == "ok"
     assert relocate.known_serial(camera.config, str(tmp_path)) == "SN-1"
     stored = json.loads((tmp_path / relocate.IDENTITY_FILE).read_text())
-    assert stored == {"field": {"serial": "SN-1", "mac": "ec:71:db:44:56:12"}}
+    assert stored == {"field": {"serial": "SN-1", "mac": "ec:71:db:00:00:01"}}
 
 
 @pytest.mark.asyncio
@@ -278,11 +278,11 @@ async def test_a_known_mac_means_exactly_one_login():
         DiscoveredDevice(ip="192.168.1.55", vendor="Reolink"),
         serials={"192.168.1.30": "SN-OTHER", "192.168.1.55": "SN-1"},
     )
-    table = {"192.168.1.30": "aa:aa:aa:aa:aa:aa", "192.168.1.55": "ec:71:db:44:56:12"}
+    table = {"192.168.1.30": "aa:aa:aa:aa:aa:aa", "192.168.1.55": "ec:71:db:00:00:01"}
     ip = await relocate.find_camera(
         _cam_config(),
         "SN-1",
-        "EC-71-DB-44-56-12",  # as Windows writes it
+        "EC-71-DB-00-00-01",  # as Windows writes it
         discover=discover,
         identify=identify,
         neighbours=lambda: table,
@@ -300,7 +300,7 @@ async def test_a_known_mac_not_on_the_network_means_no_login_at_all():
     ip = await relocate.find_camera(
         _cam_config(),
         "SN-1",
-        "ec:71:db:44:56:12",
+        "ec:71:db:00:00:01",
         discover=discover,
         identify=identify,
         neighbours=lambda: {"192.168.1.30": "aa:aa:aa:aa:aa:aa"},
@@ -377,18 +377,18 @@ def test_neighbour_tables_are_read_in_windows_and_linux_formats():
 Interface: 192.168.86.50 --- 0x5
   Internet Address      Physical Address      Type
   192.168.86.1          a4-91-b1-00-00-01     dynamic
-  192.168.86.22         ec-71-db-44-56-12     dynamic
+  192.168.86.22         ec-71-db-00-00-01     dynamic
   192.168.86.255        ff-ff-ff-ff-ff-ff     static
 """
     linux = """IP address       HW type     Flags       HW address            Mask     Device
-192.168.86.22    0x1         0x2         ec:71:db:44:56:12     *        eth0
+192.168.86.22    0x1         0x2         ec:71:db:00:00:01     *        eth0
 192.168.86.9     0x1         0x0         00:00:00:00:00:00     *        eth0
 """
     assert relocate.parse_neighbours(windows) == {
         "192.168.86.1": "a4:91:b1:00:00:01",
-        "192.168.86.22": "ec:71:db:44:56:12",
+        "192.168.86.22": "ec:71:db:00:00:01",
     }
-    assert relocate.parse_neighbours(linux) == {"192.168.86.22": "ec:71:db:44:56:12"}
+    assert relocate.parse_neighbours(linux) == {"192.168.86.22": "ec:71:db:00:00:01"}
 
 
 # ── review fixes ─────────────────────────────────────────────────────
@@ -396,7 +396,7 @@ Interface: 192.168.86.50 --- 0x5
 
 @pytest.mark.asyncio
 async def test_a_device_whose_mac_contradicts_the_setup_mac_is_not_recorded(tmp_path):
-    cfg = _cam_config(serial="").model_copy(update={"mac": "ec:71:db:44:56:12"})
+    cfg = _cam_config(serial="").model_copy(update={"mac": "ec:71:db:00:00:01"})
     camera = SimpleNamespace(
         name="field",
         config=cfg,
@@ -488,7 +488,7 @@ async def test_an_unreadable_neighbour_table_falls_back_to_the_capped_probe():
     ip = await relocate.find_camera(
         _cam_config(),
         "SN-1",
-        "ec:71:db:44:56:12",
+        "ec:71:db:00:00:01",
         discover=discover,
         identify=identify,
         neighbours=dict,  # nothing could be read
