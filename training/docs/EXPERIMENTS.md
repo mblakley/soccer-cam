@@ -1969,7 +1969,7 @@ CONFIDENCE discriminates). Then VISION-inspected a sample frame from the 4 harde
 **Ranking (our_finds_ref / ref_conf):** worst Lakefront-Sullivan 06.06 (0.633/0.464), Cleveland 05.09
 (0.688/0.381), Pittsford 06.01 (0.703/0.439), West Seneca 05.31 (0.706/0.501), Cuyahoga 03.21
 (0.722/**0.298** — lowest conf of any game), Fairport 05.30 (0.753/0.385); easiest Pittsford 05.07
-(0.902/0.714). Held-out Iron 06.15 is ABSENT (the reference model crashed 06-15 → no detections) but is the true
+(0.902/0.714). Held-out Iron 06.15 is ABSENT (it is not in the detections archive this ranking reads) but is the true
 worst by GT (ceiling 0.35).
 
 **Visual diagnosis — low confidence is THREE distinct causes, and only ONE is lighting:**
@@ -2976,11 +2976,11 @@ same detections reaches 0.77. The app's viewport is a different measurement — 
 track — and scores 0.15 on these frames. The viewport-vs-GT error is random-direction (mean [418,245] vs std
 [1931,418]) → the framing genuinely points elsewhere on these frames, not a coordinate bug. **Conclusion:
 detection is fine, picking the ball among the detections is what matters, and the existing tracker already
-does it.** Training labels: labels from a reference model, with human labels overriding
-them. Dense tracker-vs-viewport agreement across whole games is low (median
+does it.** Dense tracker-vs-viewport agreement across whole games is low (median
 13–50 m) because the viewport is a loose camera-centre, not a tight ball track — reinforces the above.
 
-**Method.** Labels as above → `build_heatmap_crops` (NVDEC) → HeatmapNet base24. Held-out `heat__2026.05.31_vs_Spencerport`
+**Method.** Training labels: labels from a reference model, with human labels overriding them →
+`build_heatmap_crops` (NVDEC) → HeatmapNet base24. Held-out `heat__2026.05.31_vs_Spencerport`
 (545 GT). Crop vision-gate caught 3 label bugs pre-training (warm-up, off-field, Dahua noise).
 Reolink-primary first build (2024 Dahua = noisy detection + no GT anchor).
 
@@ -4407,11 +4407,11 @@ far/seeded gate, so every selected frame is reachable today; the pre-seeded hint
 - `GET http://127.0.0.1:8642/api/far-label/heat_0615_normlowconf1` → 200, n_frames=116, band=normal,
   far_cut=0; set appears in `/api/far-label` list; `/strip/{i}` for first/mid/last → 200 image/jpeg ~5.4 MB.
 - **Vision check (per the verify-label-semantics rule):** overlaid the seeded hint + tightened polygon +
-  NORM_Y line on 4 frames spread across conf+time and Read them. Confirmed: all hints in the NORMAL mid/near
+  NORM_Y line on 4 frames spread across the game and Read them. Confirmed: all hints in the NORMAL mid/near
   band, on-field, inside the human polygon; hard cases — f1980's hint
   fires on a yellow-shirt player while the true ball sits far-right on the ground (a real FP-on-person the
   labeler will correct); f29280 at a player's feet/shadow; f70900 at a player by the corner
-  flag; f102120 (0.305) in a goalmouth scramble. These ARE the discrimination-bottleneck cases = the point.
+  flag; f102120 in a goalmouth scramble. These ARE the discrimination-bottleneck cases = the point.
 - All protected jobs alive after the work: orchestrator (3620), iter_run/curve (280), and detect_0615
   finished cleanly on its own (DONE, 5408/5408). curve.jsonl unchanged by this work (N=1,2 rows pre-existing).
 
@@ -4504,7 +4504,8 @@ or is a NEW label set needed?
   from `D:\training_data\far_label\`). Stretch = **Spencerport frames 9460–10020** (sample=4 → 141 frames)
   — a continuous active-play segment INSIDE the curve's eval window [7900,11500], in the clean gap between
   spc_clip3 (ends 9447) and spc_clip4 (starts 10909), full reference-model viewport coverage (camera pans the
-  whole field, vp_x 2134–7024), so the ball travels through near/mid field = normal play. URL for Mark:
+  whole field, vp_x 2134–7024), so the stretch was expected to be near/mid-field normal play (EXP-DIST-08: the labelled balls turned out
+  to be far-third only). URL for Mark:
   `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=spc_normal1`. Verified
   `GET /api/far-label/spc_normal1` → 200 with 141 frames on the live server (PID 7520, jared clone).
 - **Wired the NORMAL split to prefer human `spc_normal*` labels** in `iter_run.py` AND `reeval_clean.py`
