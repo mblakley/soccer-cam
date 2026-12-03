@@ -38,6 +38,9 @@ def cmd_tiles(a) -> None:
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
     )
+    from training.data_prep.warped_dataset import (  # noqa: PLC0415
+        resolve_video_rotation,
+    )
     from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
 
     keep = set(a.games) | set(a.val)
@@ -78,7 +81,7 @@ def cmd_tiles(a) -> None:
             Path(gm["video"]).parent,
             cfg["segments"],
             frames,
-            cfg.get("video_rotation", 0),
+            resolve_video_rotation(gm["video"], cfg.get("video_rotation")),
         ):
             h, w = bgr.shape[:2]
             bx, by = labels[g]
@@ -145,6 +148,16 @@ def cmd_tiles(a) -> None:
         f"tiles: train {len(coco['train']['images'])} imgs / {len(coco['train']['annotations'])} balls, "
         f"valid {len(coco['valid']['images'])} / {len(coco['valid']['annotations'])} -> {out}"
     )
+
+
+def _video(game_dir: Path) -> str:
+    """The game's video file (rotation lookup only), as build_reference_label_dataset resolves it."""
+    from training.cli.build_reference_label_dataset import game_config  # noqa: PLC0415
+
+    gc = game_config(game_dir)
+    if not gc:
+        raise SystemExit(f"no usable game.json/video in {game_dir}")
+    return gc["video"]
 
 
 def cmd_train_rfdetr(a) -> None:
@@ -291,6 +304,9 @@ def cmd_bench(a) -> None:
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
     )
+    from training.data_prep.warped_dataset import (  # noqa: PLC0415
+        resolve_video_rotation,
+    )
 
     gd = Path(a.game_dir)
     gj = clp.load_game(gd)
@@ -305,7 +321,10 @@ def cmd_bench(a) -> None:
     imgs = [
         bgr
         for _, bgr in iter_frames_from_segments(
-            gd, segs, frames, gj.get("video_rotation", 0)
+            gd,
+            segs,
+            frames,
+            resolve_video_rotation(_video(gd), gj.get("video_rotation")),
         )
     ]
     res: dict = {"arm": a.arm, "frames": len(imgs)}
@@ -351,20 +370,31 @@ def _bench_fn(a, dev, gj):
         )
         from training.world_model.eval import extract_peaks  # noqa: PLC0415
 
-        model, _ = load_detector_checkpoint(a.weights, device=dev)
+        model, meta = load_detector_checkpoint(a.weights, device=dev)
         poly = gj["field_polygon"]
         state: dict = {}
 
         def run(bgr):
+            # same per-frame work as eval_detector: dewarp+mask, 3-frame stack (+geo plane), band
+            # inference, peaks. Frames are benchmarked in isolation, so the stack repeats one frame.
             if "warp" not in state:
                 h, w = bgr.shape[:2]
                 fp = _far_margin_polygon(poly, 400.0)
                 warp = _native_iso_warp(fp, w, h, None)
                 mask = np.zeros(warp.shape, np.uint8)
                 cv2.fillPoly(mask, [warp.points(fp).astype(np.int32)], 255)
-                state.update(warp=warp, mask=mask)
+                geo = None
+                if meta.get("encoding") == "gray3geo":
+                    from video_grouper.inference.ball_detector import (  # noqa: PLC0415
+                        band_geo_plane,
+                    )
+
+                    geo = band_geo_plane(np.asarray(poly, float), warp)
+                state.update(warp=warp, mask=mask, geo=geo)
             g = _dewarp_mask_gray(bgr, state["warp"], state["mask"], None)
             stack = np.stack((g, g, g), 0).astype(np.float32) / 255.0
+            if state["geo"] is not None:
+                stack = np.concatenate([stack, state["geo"][None]], axis=0)
             hm = infer_band(model, dev, stack, 2560, 256)
             return extract_peaks(hm, top_k=24, threshold=0.1, min_distance=3)
 
