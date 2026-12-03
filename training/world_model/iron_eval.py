@@ -3,14 +3,14 @@
 Loads the ``iron_peaks.json`` produced by the dump harness (per-frame top-K
 champion-J heatmap peaks in SOURCE coords + GT + splits for the Irondequoit
 held-out clip) and compares, on the honest center-distance metric (R=20px,
-splits all/veryfar/acmissed):
+splits all/veryfar/refmissed):
 
 - **per-frame argmax** — what champion-J's full-frame search does (the wall:
   veryfar ~0.29, false-fire ~76%);
 - **world-model track-before-detect** — keeps the top-K peaks and decodes the
   single physically-consistent trajectory (this module's hypothesis);
 
-against the **AutoCam baseline (veryfar 0.74)**. A meaningful lift of veryfar
+against the **reference-model baseline (veryfar 0.74)**. A meaningful lift of veryfar
 recall from ~0.29 toward/past 0.74 proves the world-model spine before any GPU
 training. No GPU needed here — peaks are precomputed.
 
@@ -28,7 +28,7 @@ from training.world_model.measurements import suppress_static_candidates
 from training.world_model.tbd import Candidate, TBDConfig, run_tbd
 from training.world_model.tracker import TrackerConfig, causal_track
 
-AUTOCAM = {"all": 0.76, "veryfar": 0.74, "acmissed": 0.0}
+REFERENCE = {"all": 0.76, "veryfar": 0.74, "refmissed": 0.0}
 
 
 def _load(path: str):
@@ -44,8 +44,8 @@ def _load(path: str):
             [Candidate(float(p[0]), float(p[1]), float(p[2])) for p in peaks]
         )
     gt = [(int(f), float(v[0]), float(v[1])) for f, v in data["gt"].items()]
-    acmissed = {int(f) for f, v in data["split"].items() if bool(v[1])}
-    return data, lo, hi, frame_lists, gt, acmissed
+    refmissed = {int(f) for f, v in data["split"].items() if bool(v[1])}
+    return data, lo, hi, frame_lists, gt, refmissed
 
 
 def _argmax_predictions(frames_raw: dict, gt: list[tuple[int, float, float]]):
@@ -92,13 +92,13 @@ def main() -> None:
     )
     A = ap.parse_args()
 
-    data, lo, hi, frame_lists, gt, acmissed = _load(A.peaks)
+    data, lo, hi, frame_lists, gt, refmissed = _load(A.peaks)
     r = float(data.get("match_r", 20.0))
     far_y = float(data.get("veryfar_cy", 450.0))
     n_peaks = sum(len(f) for f in frame_lists)
     print(
         f"loaded {A.peaks}: frames {lo}..{hi} ({len(frame_lists)}), "
-        f"{n_peaks} peaks, {len(gt)} GT, {len(acmissed)} acmissed, "
+        f"{n_peaks} peaks, {len(gt)} GT, {len(refmissed)} refmissed, "
         f"R={r}, veryfar_cy={far_y}, {data.get('ms_per_frame')}ms/frame inference"
     )
 
@@ -115,7 +115,7 @@ def main() -> None:
 
     # What actually matters is "is the viewport looking at the ball's AREA", not
     # pixel-exact detection. The rendered crop is large, so report veryfar recall
-    # across a radius sweep from exact (R=20, AutoCam's 0.74 reference) up to
+    # across a radius sweep from exact (R=20, the reference model's 0.74) up to
     # viewport-scale (R=400) -- area recall is the metric the renderer cares about.
     radii = [int(r), 50, 100, 200, 400]
 
@@ -127,7 +127,7 @@ def main() -> None:
                 gt,
                 radius_px=float(rad),
                 far_y_threshold=far_y,
-                acmissed_frames=acmissed,
+                refmissed_frames=refmissed,
             )
             cells.append(f"@{rad}={res.recall_veryfar:.3f}")
         base = evaluate_recall(
@@ -135,17 +135,17 @@ def main() -> None:
             gt,
             radius_px=float(r),
             far_y_threshold=far_y,
-            acmissed_frames=acmissed,
+            refmissed_frames=refmissed,
         )
         print(
             f"  {name:28s} veryfar "
             + " ".join(cells)
-            + f"  | acmissed@{int(r)}={base.recall_acmissed:.3f} ff={base.false_fire}"
+            + f"  | refmissed@{int(r)}={base.recall_refmissed:.3f} ff={base.false_fire}"
         )
 
     suppressed, static_cells = suppress_static_candidates(frame_lists)
     print(
-        f"\nAutoCam ref: veryfar 0.74 @R={int(r)} (exact). Area recall @200/@400 is the real target. "
+        f"\nReference model: veryfar 0.74 @R={int(r)} (exact). Area recall @200/@400 is the real target. "
         f"(suppressed {len(static_cells)} static background cells)"
     )
     print(f"results (veryfar recall at radius = {radii} px):")

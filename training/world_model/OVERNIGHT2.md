@@ -2,7 +2,7 @@
 
 Baseline at start (held-out Spencerport, clips 1-4 unless noted):
 - Detector: no-aug, ceiling 0.716 (R5m), top1 0.163.
-- Pipeline: re-ranker + action-prior(0.5) + Kalman = **R15 0.580**, R10 0.461, R5 0.342. AutoCam ~0.
+- Pipeline: re-ranker + action-prior(0.5) + Kalman = **R15 0.580**, R10 0.461, R5 0.342. The reference model ~0.
 
 Decision recorded: **augmentation is a dead end** (every variant incl. realistic track-shift
 lowers the detector ceiling; pipeline is recall-bound). Use no-aug + context tracker.
@@ -63,7 +63,7 @@ emission/transition; re-gating by its own first pass adds no information.
 - + action-density prior(0.5):           0.543
 - + Kalman RTS smoother (FINAL):         0.580
 - Leave-one-clip-out CV (honest):        **0.561** (action_w=0.5 generalizes; ~2pt overfit)
-The tracker layer ~doubles brightness (0.331 -> 0.561 CV). vs AutoCam ~0 on these clips.
+The tracker layer ~doubles brightness (0.331 -> 0.561 CV). vs the reference model ~0 on these clips.
 
 ## CONCLUSION (verified, all on held-out clips 1-4)
 The pipeline was ALREADY near-optimal. Tonight's exhaustive search:
@@ -73,7 +73,7 @@ The pipeline was ALREADY near-optimal. Tonight's exhaustive search:
 - Everything else NEUTRAL-or-NEGATIVE: box-y prior, convergence prior, motion-blob size,
   Kalman q/r, top-K recall, and R3 appearance (doesn't generalize).
 - **Best reliable config: no-aug detector + re-ranker(static+motion+meters-smooth) +
-  action-density prior(0.5) + Kalman RTS = R15 0.580** (0.595 w/ fusion @3x cost). vs AutoCam ~0.
+  action-density prior(0.5) + Kalman RTS = R15 0.580** (0.595 w/ fusion @3x cost). vs the reference model ~0.
 - The remaining 42% gap is FUNDAMENTAL: dim appearance-ambiguous ball + occlusion (clip3
   recall-limited) + players co-located with the ball. No technique tonight moved it
   materially. This is the ceiling of the single-camera context-tracker approach.

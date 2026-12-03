@@ -8,10 +8,10 @@ detector" = **v4**, and the older tiled detector = v3/v2. See DECISIONS.md (2026
 
 > ⚠ **`target_width` correction (2026-06-15).** Earlier text here cited "~0.08 MP" warped frames and
 > "fits on G:". That was an artifact of `field_warp`'s `DEFAULT_TARGET_WIDTH=1280` (a 6× horizontal
-> downscale that crushes far balls to ~1.4px — below AutoCam's ~3264 working width). v4 sets
+> downscale that crushes far balls to ~1.4px — below the reference model's ~3264 working width). v4 sets
 > `target_width` ≈ **5120–7680** → warped frames are **~1.2–2.7 MP** (far field full-res; near field
 > vertically compressed). `target_width` is the swept speed/accuracy knob (pick the lowest TW that
-> still beats AutoCam on far balls; match train+infer resolution). The pre-decoded warped set is
+> still beats the reference model on far balls; match train+infer resolution). The pre-decoded warped set is
 > hundreds of GB→>1 TB, so it does NOT fit on G: — shard-rotation streaming is required.
 
 ## Why
@@ -76,16 +76,8 @@ Dahua's higher game count).
 **No tiles.** v3 trains on warped full frames, one image per sampled frame (not 21 tiles) — smaller, more sequential
 data than the v2 tile packs.
 
-**Reolink (no existing ball labels) — bootstrap + human gap-fill, the path to exceeding the reference:**
-1. Run the **reference ball detector** on each Reolink game → its raw per-frame detections are the **baseline labels**
-   (it nails the easy/near balls, so it does the bulk of labeling for free). Use raw detections, NOT the smoothed
-   camera-target sidecar — the detection *gaps* are the signal.
-2. Track + **far-ball-mine** (velocity-gap heuristic): flag the moments the ball went to the far touchline and the
-   reference lost it.
-3. The **web helper** presents those prioritized gaps; the human labels only the far balls the reference missed.
-4. Baseline (reference, where right) + human far-ball labels (where the reference is wrong) = a label set that
-   **exceeds the reference on far balls**. (The reference detector is RE-adjacent — it runs in the F:/storage
-   workspace, never the repo; only the resulting ball coordinates feed training.)
+**Reolink (no existing ball labels):** training labels are labels from a reference model, with human far-ball
+labels (collected in the far-gap **web helper**) overriding them.
 
 **Dahua (already has human-verified labels):** map the existing verified ball positions into warped-frame coords via
 `field_warp.warp_points` — no re-labeling.
@@ -113,8 +105,8 @@ Run on the server (`training/experiments/perspective_warp.py`), inputs staged on
    align — i.e. Dahua is valid supplemental data.
 
 Success → justifies the full retrain on warped, row-0-included, Reolink-inclusive data with the v3 config. The
-quantitative "beats the reference on far balls" check is run separately and archived to F: (it invokes a
-reverse-engineered reference detector and must not live in this repo).
+quantitative "beats the reference on far balls" check is run separately and archived to F: (it depends on a
+reference model that does not live in this repo).
 
 ## Experiment v1 findings (2026-06-14) — refines the levers
 
@@ -125,12 +117,12 @@ Ran `perspective_warp.py` on the Reolink 05-27 game. Key results:
   frames), not a low sideline camera — so far and near balls are nearly the same (tiny) size. **The "downscale the
   near field" half of the idea buys little here.**
 - **The field is a narrow band.** Only ~600px of the 2160 vertical is field; the rest is sky/trees/**spectators**.
-- **Far balls are tiny everywhere** (~5px at AutoCam's 3264 width; ~8px at 5120; ~12px at full 7680).
+- **Far balls are tiny everywhere** (~5px at the reference model's 3264 width; ~8px at 5120; ~12px at full 7680).
 - **No-tiles is overwhelmingly cheaper:** a single full-frame pass on the cropped band is **~4–35%** of the 21-tile
   (8.6 MP) cost depending on target width.
 - **Measurement caveat:** only 74 mid-field balls could be measured — our detector produces *no far-ball detections
   to measure* (the recall problem is self-reinforcing). A true far-gradient number needs ground-truth far positions
-  (archived to F:, RE) or a geometric derivation from the homography.
+  (archived to F:) or a geometric derivation from the homography.
 
 **Revised lever priority (replaces the near-compression emphasis above):**
 1. **Crop to the field band** (~600–800px strip) — drops sky/trees/spectators → fraction of the compute AND removes
