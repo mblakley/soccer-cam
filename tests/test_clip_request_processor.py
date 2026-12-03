@@ -392,6 +392,46 @@ class TestProcessRequestDispatch:
         assert work.calls == []
 
     @pytest.mark.asyncio
+    async def test_registered_request_stops_when_the_claim_names_another_source(
+        self, tmp_path
+    ):
+        group = "2026.04.01-10.00.00"
+        storage = tmp_path / "storage"
+        _stage_recording(storage, group)
+        scope = {
+            "endpoint": "https://api.example.test",
+            "team_id": "team",
+            "camera_id": "camera",
+        }
+        (storage / group / "state.json").write_text(
+            json.dumps(
+                {
+                    "status": "complete",
+                    "ttt_recording_id": "capture",
+                    "ttt_recording_scope": scope,
+                }
+            )
+        )
+        source = {
+            "recording_group_dir": group,
+            "recording_id": "capture",
+            "team_id": "team",
+            "camera_id": "camera",
+        }
+        req = _make_request(recording_group_dir=group)
+        req["recording_source"] = source
+        changed = {**req, "recording_source": {**source, "recording_id": "other"}}
+        work = FakeWorkSource(claims={req["id"]: changed})
+        proc = _make_processor(storage, work=work)
+        proc.config.archive.path = ""
+        proc.config.teams = {}
+        proc.config.ttt.api_base_url = scope["endpoint"]
+        with patch.object(proc, "_extract_segments", new=AsyncMock()) as cut:
+            await proc._process_request(req)
+        cut.assert_not_awaited()
+        assert [call.verb for call in work.calls] == ["claim"]
+
+    @pytest.mark.asyncio
     async def test_missing_segment_leaves_request_open(self, tmp_path):
         _stage_recording(tmp_path, "game-x")
         work = FakeWorkSource()
