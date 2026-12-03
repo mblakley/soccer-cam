@@ -27,6 +27,7 @@ from video_grouper.utils.config import (
     save_config,
 )
 from video_grouper.web import chrome
+from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
     cookie_name,
     discard,
@@ -1075,13 +1076,20 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
     @router.get("/welcome", response_class=HTMLResponse)
     def welcome(request: Request) -> HTMLResponse:
         token, _ = _get_or_create(request)
+        first_recording_link = (
+            '<a class="btn btn-ghost" href="/setup/getting-started">'
+            "First recording guide</a>"
+            if _finished_config() is not None
+            else ""
+        )
         body = (
             "<p>This wizard walks through the minimum config to get "
             "Soccer-Cam recording: where to store videos and one camera "
             "to poll. After you finish, integrations (YouTube, NTFY, "
             "PlayMetrics, TeamSnap) and any advanced settings live on "
             '<a href="/config">Settings</a>.</p>'
-            '<p><a class="btn" href="/setup/storage">Get started</a></p>'
+            '<p class="row"><a class="btn" href="/setup/storage">Get started</a>'
+            f"{first_recording_link}</p>"
         )
         resp = HTMLResponse(
             _page(
@@ -1099,6 +1107,13 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             samesite="lax",
         )
         return resp
+
+    @router.get("/getting-started", response_class=HTMLResponse)
+    def getting_started() -> Response:
+        config = _finished_config()
+        if config is None:
+            return RedirectResponse(url="/setup/welcome", status_code=303)
+        return HTMLResponse(render_getting_started(config))
 
     @router.get("/storage", response_class=HTMLResponse)
     def storage_get(request: Request) -> HTMLResponse:
@@ -1905,8 +1920,12 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             ) from exc
 
         discard(token)
-        # Land on /config so the user can immediately tweak integrations.
-        resp = RedirectResponse(url="/config?saved=1", status_code=303)
+        target = (
+            "/config?saved=1"
+            if existing is not None and existing.setup.onboarding_completed
+            else "/setup/getting-started"
+        )
+        resp = RedirectResponse(url=target, status_code=303)
         resp.delete_cookie(cookie_name())
         return resp
 
