@@ -129,8 +129,15 @@ ENV PATH="/app/.venv/bin:${PATH}"
 # Fail the image build if the service would fall back to the Python loader.
 RUN python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'compiled model loader missing from the image'; print('native loader:', s._native.__file__)"
 
-RUN printf '"""Version information for Soccer-Cam."""\nVERSION = "%s"\nBUILD_NUMBER = "%s"\nFULL_VERSION = f"{VERSION}+{BUILD_NUMBER}"\n__version__ = VERSION\n__version_full__ = FULL_VERSION\n' \
-        "${VERSION}" "${BUILD_NUMBER}" > /app/video_grouper/version.py
+# Stamp the build's version into the checked-in module, keeping everything else
+# it defines (the app imports its functions). The import fails the image build
+# if either line was not replaced.
+RUN sed -i \
+        -e "s/^VERSION = .*/VERSION = \"${VERSION}\"/" \
+        -e "s/^BUILD_NUMBER = .*/BUILD_NUMBER = \"${BUILD_NUMBER}\"/" \
+        /app/video_grouper/version.py && \
+    python -c "import sys; from video_grouper import version as v; assert v.get_full_version() == '+'.join(sys.argv[1:]), v.get_full_version()" \
+        "${VERSION}" "${BUILD_NUMBER}"
 
 ENV VERSION=${VERSION}
 ENV BUILD_NUMBER=${BUILD_NUMBER}
