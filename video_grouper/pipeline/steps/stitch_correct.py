@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 # This step is FIRST in the homegrown preset chain (see pipeline/presets.py), so
 # whatever it throws away is thrown away for the detector, tracker and renderer
 # too. The camera's daily-driver encode is 7680x2160 H.265 at 20 fps / 20480
-# kbps — its hardware ceiling (reolink-duo3-firmware docs/PATCHING_GUIDE.md
+# kbps — its hardware ceiling (reolink-duo3-tweaks docs/PATCHING_GUIDE.md
 # step 7). Re-encoding to h264 with no bit_rate set hands the whole panorama to
 # PyAV's default rate control (~1 Mbps at any resolution), an order-of-magnitude
 # cut that would cost more than the seam repair gains. So: carry the source's
@@ -59,7 +59,7 @@ _FALLBACK_CODEC = "h264"
 _FALLBACK_BITS_PER_PIXEL = 20_480_000 / (7680 * 2160 * 20)
 
 # Only reached if the source reports no frame rate either. 20 fps is the Duo 3's
-# real hardware ceiling (reolink-duo3-firmware docs/FIRMWARE_PATCH_NOTES.md).
+# real hardware ceiling (reolink-duo3-tweaks docs/FIRMWARE_PATCH_NOTES.md).
 _FALLBACK_FPS = 20.0
 
 

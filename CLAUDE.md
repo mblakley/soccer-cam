@@ -78,7 +78,7 @@ Moved to `.claude/rules/training.md` (loads automatically when you open a `train
 **Read it before any training, server (`DESKTOP-5L867J8`), or worker task** — it holds the storage
 rules (F:/D:/G:, never C: for temp), the pull-local-process-push rule, pipeline-state audit checks,
 and the one canonical worker-deploy procedure. Camera firmware work lives in its own repository,
-https://github.com/mblakley/reolink-duo3-firmware, with its own rules.
+https://github.com/mblakley/reolink-duo3-tweaks, with its own rules.
 
 ## Build & Development Commands
 

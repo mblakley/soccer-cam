@@ -1,7 +1,7 @@
 """Gates on the camera-side seam correction: compose, never generate.
 
 The unit under test is `video_grouper.stitch.lut2d`. The custom firmware
-(reolink-duo3-firmware) carries its own copy and the on-camera composer
+(reolink-duo3-tweaks) carries its own copy and the on-camera composer
 (`lut2d_ioctl.c`); keeping that composer in step with this module is that
 repository's job.
 

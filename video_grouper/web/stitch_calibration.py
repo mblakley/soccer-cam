@@ -1,6 +1,6 @@
 """Human-in-the-loop stitch-seam calibration, at ``/stitch``.
 
-Workflow B of ``reolink-duo3-firmware docs/STITCH_CALIBRATION.md``: get a
+Workflow B of ``reolink-duo3-tweaks docs/STITCH_CALIBRATION.md``: get a
 panorama frame, let an operator slide the two halves into registration by eye
 while the seam metric scores every candidate curve, and send the result back.
 The curve the operator authors **is** the calibration artifact -- there is no

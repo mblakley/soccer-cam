@@ -6,7 +6,7 @@
 
 ## 2026-12-03 — Camera firmware moves to its own repository
 
-`reolink-firmware-patching/` is now https://github.com/mblakley/reolink-duo3-firmware,
+`reolink-firmware-patching/` is now https://github.com/mblakley/reolink-duo3-tweaks,
 split out with its history. Soccer Cam keeps no firmware code; it reads a custom
 build's `build.txt` manifest (contract: `docs/CUSTOM_FIRMWARE.md`) and loads the
 optional seam-calibration camera add-on from a checkout of that repository. Path
@@ -184,7 +184,7 @@ confidence floor and a small proximity bonus. A missed sample breaks interpolati
 
 ## 2026-11-29 — CAMERA FIRMWARE: one builder, the root shell is opt-in, the hook's snapshot leaves the SD card
 
-- **One recommended builder: `reolink-duo3-firmware/builds/build_soccercam.sh`** (Mark: seam
+- **One recommended builder: `reolink-duo3-tweaks/builds/build_soccercam.sh`** (Mark: seam
   calibration should be part of the custom firmware, not a separate build). It is the old
   `build_stitchcal.sh`, renamed: download unlock, bitrate cap, free-space reserve, home/away
   recording with rollover, power-cut recovery, seam calibration, and the two closing checks (boot
@@ -234,7 +234,7 @@ confidence floor and a small proximity bonus. A missed sample breaks interpolati
 - **Build 4926 flashed (Mark: "get this camera running the latest") and is what the camera runs.** It
   carries every review fix that 4925 lacked, plus the two below. `build.txt` names it, both daemons
   have the md5 of the source and are running, clean `dmesg`, not recording, encoder at its normal
-  rate. Record: `reolink-duo3-firmware/builds/BUILD_LOG.md`, EXP-ENC-13.
+  rate. Record: `reolink-duo3-tweaks/builds/BUILD_LOG.md`, EXP-ENC-13.
 - **The detector's false accept is closed (EXP-ENC-13).** A third check: the frame is run again
   moved down 180 rows, and the far line must move with it. Real pitches do (0.53–1.59 of the
   shift on 72 frames from all 24 recorded 2026 games); a blank frame, sky, a room or a TV across
@@ -295,7 +295,7 @@ bullets are in the order things happened.
 
 - **Build 4923 flashed (Mark's go-ahead); superseded the same day.** Pre-flight 20/20, `build.txt`
   named it, all processes up, clean `dmesg`, the 4922 daemon-logging defect is gone. Record:
-  `reolink-duo3-firmware/builds/BUILD_LOG.md`, EXP-ENC-09.
+  `reolink-duo3-tweaks/builds/BUILD_LOG.md`, EXP-ENC-09.
 - **On the real kernel:** windows on separate indexes hold independently (shown in the picture);
   out-of-range indexes are refused and nothing crashes; **where two windows overlap the lower index
   wins**, so a staircase must put the most specific window on the lowest index.
@@ -394,7 +394,7 @@ camera later said otherwise it is noted in brackets; the evening session is the 
 bullet, and the 2026-11-28 section above is the current state.*
 
 - Goal (Mark): less blockiness in the far field. Camera was disconnected this session, so this is
-  the offline half. Record: `reolink-duo3-firmware/docs/FAR_FIELD_BITS.md`; EXP-ENC-01.
+  the offline half. Record: `reolink-duo3-tweaks/docs/FAR_FIELD_BITS.md`; EXP-ENC-01.
 - **Measured on two archived away games** (Lakefront 06-10, Niagara Falls 07-12, full 5-min
   segments): the main stream sits AT the cap (20.6–20.7 Mbps), a keyframe arrives every 20 frames,
   and **keyframes take 34–39 % of all bits**. Far-field detail drops 15 % across each 1 s keyframe
@@ -470,7 +470,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   Question: now that the Duo 3's 257×257 VPE warp mesh can be read/written at runtime, should we
   resample the panorama non-uniformly to buy far-ball detail ahead of the 20 Mbps encoder ceiling?
 - **Answer: no.** Decoded the archived factory mesh (`F:\archive\duo3_stitch\dumps\lut\lut_vpe0.bin`;
-  parse validated against the ranges in `reolink-duo3-firmware/vpe/README.md`). Horizontal
+  parse validated against the ranges in `reolink-duo3-tweaks/vpe/README.md`). Horizontal
   source-sampling rate over the field band is **0.63–1.04 src px per dst px** — i.e. the far field
   is **already upsampled**, and **≤4%** additional real sensor detail exists anywhere. Magnification
   beyond that is interpolation. The far ball is ~4 px because of distance and lens, not the mesh.
