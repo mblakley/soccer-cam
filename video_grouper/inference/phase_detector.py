@@ -400,6 +400,7 @@ def ball_restarts(base, gj=None, poly_src=None):
     # upright => rotate 180 when that puts more points inside the field. Rows are deduped to the
     # max-conf point per frame. Maps {seg,f} -> global sec via global_offset/fps.
     if len(T) < 100 and gj:
+        T, X, Y = [], [], []  # a too-short sidecar is unusable; read the track alone
         segs0 = gj.get("segments") or []
         segmap = {
             s.get("seg"): (
@@ -468,7 +469,7 @@ def ball_restarts(base, gj=None, poly_src=None):
                 and np.hypot(X[i : i + MW] - sx, Y[i : i + MW] - sy).max() > 180
             ):
                 ev.append((float(T[i]), sx, sy))
-                i += int(5 * fps)
+                i += max(1, int(5 * fps))  # fps < 0.2 must still advance
                 continue
         i += 1
     if not ev:
