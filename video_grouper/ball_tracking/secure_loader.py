@@ -299,16 +299,15 @@ class SecureLoader:
         # When set, every successful acquire is recorded for the tray UI.
         self._state_storage_path = state_storage_path
 
-    def _fetch_artifact(self, manifest: dict) -> bytes:
-        """The encrypted artifact's bytes, from the cache or the network.
+    def _fetch_artifact(self, manifest: dict) -> tuple[bytes, bool]:
+        """The encrypted artifact's bytes, and whether they came from the cache.
 
         With a manifest ``artifact_sha256`` and a cache, a cached copy that
-        still hashes right is used without any network call; otherwise the
-        download is verified and cached (ciphertext only). Without a sha256
-        nothing is cached.
+        still hashes right is used without any network call. A download is
+        verified against the sha256 here but cached only by :meth:`_cache_artifact`,
+        after it has decrypted: only authenticated ciphertext is ever cached.
         """
         from video_grouper.ball_tracking.model_cache import (
-            ModelCacheError,
             normalize_sha256,
         )
 
@@ -328,26 +327,34 @@ class SecureLoader:
                 # Re-hash what was actually read: the file may change after lookup.
                 if data is not None and hashlib.sha256(data).hexdigest() == sha:
                     logger.info("Using cached model artifact %s", hit.name)
-                    return data
+                    return data, True
 
         artifact_url = manifest.get("artifact_url")
         if not artifact_url:
             raise SecureLoaderError("License manifest missing artifact_url")
         artifact_bytes = _download_artifact(artifact_url, self._http)
 
-        if sha:
-            if hashlib.sha256(artifact_bytes).hexdigest() != sha:
-                raise SecureLoaderError(
-                    "Artifact SHA-256 does not match license manifest"
-                )
-            if self._cache is not None:
-                try:
-                    self._cache.store_bytes(sha, ".enc", group, artifact_bytes)
-                except (OSError, ModelCacheError) as exc:
-                    # A cache that can't be written costs a re-download next
-                    # time, nothing more; the bytes in hand are verified.
-                    logger.warning("Could not cache the model artifact: %s", exc)
-        return artifact_bytes
+        if sha and hashlib.sha256(artifact_bytes).hexdigest() != sha:
+            raise SecureLoaderError("Artifact SHA-256 does not match license manifest")
+        return artifact_bytes, False
+
+    def _cache_artifact(self, manifest: dict, artifact_bytes: bytes) -> None:
+        """Cache a downloaded artifact that has just decrypted successfully."""
+        from video_grouper.ball_tracking.model_cache import (
+            ModelCacheError,
+            normalize_sha256,
+        )
+
+        sha = normalize_sha256(manifest.get("artifact_sha256"))
+        if self._cache is None or sha is None:
+            return
+        group = str(manifest.get("model_key") or "licensed")
+        try:
+            self._cache.store_bytes(sha, ".enc", group, artifact_bytes)
+        except (OSError, ModelCacheError) as exc:
+            # A cache that can't be written costs a re-download next time,
+            # nothing more; the bytes in hand are verified.
+            logger.warning("Could not cache the model artifact: %s", exc)
 
     def acquire(
         self,
@@ -408,7 +415,7 @@ class SecureLoader:
                 f"not one of {sorted(allowed_tiers)}"
             )
 
-        artifact_bytes = self._fetch_artifact(manifest)
+        artifact_bytes, from_cache = self._fetch_artifact(manifest)
 
         plaintext = _decrypt_artifact(
             artifact_bytes,
@@ -416,6 +423,8 @@ class SecureLoader:
             manifest["model_key"],
             manifest["model_version"],
         )
+        if not from_cache:
+            self._cache_artifact(manifest, artifact_bytes)
 
         providers = _select_providers()
         try:

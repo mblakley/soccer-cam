@@ -630,3 +630,26 @@ class TestAllowedTiers:
         with pytest.raises(SecureLoaderError) as exc:
             SecureLoader(ent, ["abcd"], http_client=MagicMock()).acquire(MODEL_KEY)
         assert not isinstance(exc.value, NoEntitledModelError)
+
+
+def test_artifact_that_fails_to_decrypt_is_not_cached(monkeypatch, tmp_path):
+    """A download whose hash matches the manifest but doesn't decrypt (e.g. a
+    mis-published file) must not land in the cache."""
+    from video_grouper.ball_tracking.model_cache import ModelCache
+
+    priv, pub_hex = _gen_keypair()
+    good_key = b"\x42" * 32
+    artifact = _build_artifact(b"PLAINTEXT", good_key)
+    # Licence hands out the wrong content key -> GCM tag check fails.
+    license_response = _build_license_response(priv, artifact, b"\x43" * 32)
+    _fake_session_factory(monkeypatch)
+    cache = ModelCache(tmp_path / "cache")
+    loader = SecureLoader(
+        _make_ttt_client(license_response),
+        [pub_hex],
+        http_client=_make_http_client(artifact),
+        cache=cache,
+    )
+    with pytest.raises(SecureLoaderError):
+        loader.acquire(MODEL_KEY)
+    assert not list((tmp_path / "cache").glob("*.enc"))
