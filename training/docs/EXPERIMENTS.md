@@ -1898,7 +1898,8 @@ on that store teaches the detector to SUPPRESS the ball.
 **Two guards added (both verified before any training).**
 - `--use-gt` (GT-guard): mine only on HUMAN-GT frames, using the true ball as the exclusion centre.
   Verified min 83px from GT, 0 violations, 480 clean crops; vision-gated.
-- A second, scalable negative set without human GT (method in the private archive; tooling removed from
+- A second, scalable negative set without human GT, built with the help of a reference model's outputs
+  (method in the private archive; tooling removed from
   the repository), over the 15 training games. Held-out Spencerport/Irondequoit excluded.
 
 **hn4 = from-scratch on `crops_reolink` (old `hardmine` negs REMOVED) + 480 GT-guarded
@@ -3095,7 +3096,7 @@ FOR TRIMMING this is workable: 9 trim-correct + 06.04/06.10 (small & EARLY -> th
 them safe) = 11/14 auto-trim-safe; 03.21/05.30-Fair/05.30-West -> NTFY (and 05.30-Fair/West can't be
 usefully auto-trimmed anyway -- their detected KO is a warm-up whistle ~4.5min early, so trim=KO-4min
 collapses to ~0). **The real unlock is a reliable KICKOFF ball-restart** (ball placed static at the
-center circle, then kicked) from the HOMEGROWN ball detector -- the reference model's ball can't provide it, but
+center circle, then kicked) from the HOMEGROWN ball detector -- the app's camera framing (used as a ball-position proxy) can't provide it, but
 the in-house detector (once accurate) can, and that's the definitive KO signal these games need.
 
 ---

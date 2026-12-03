@@ -73,7 +73,7 @@ C onward use engine v2: fixed band (all=162, **veryfar=131 = the reference model
 |-----|-----|----|----|--------|-----|---------|----------|-------|
 | A | no | — | 16 | — | 0.29 | 0.38\* | 0.00 | v1 broken-band; \*soft 78-ball subset, not comparable |
 | B | aug1 | — | 16 | — | 0.53 | 0.50\* | 0.13\* | v1 broken-band; \*soft subset; photometric aug helped |
-| C | aug1 | 0 | 16 | 35 | 0.722 | 0.718 | 0.513 | honest denom; combined labels; just under the reference model |
+| C | aug1 | 0 | 16 | 35 | 0.722 | 0.718 | 0.513 | honest denom; combined labels (crop-eval; not comparable to the reference model's full-frame score) |
 | **E** | aug2 | 0 | 16 | 30 | 0.753 | **0.786** | 0.462 (18/39) | best veryfar; lowest fp (11/111) |
 | G | aug2 | 1e-4 | 24 | 40 | 0.735 | 0.71 | **0.641** (25/39) | base24 → refmissed jumps; veryfar lags; fp 22 |
 | H | aug2 | 1e-4 | 16 | — | 0.716 | 0.733 | 0.513 | sigma8 (bigger blob) — no gain |
