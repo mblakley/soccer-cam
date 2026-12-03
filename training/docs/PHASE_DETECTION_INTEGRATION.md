@@ -214,8 +214,8 @@ combine done (combined.mp4)
 1. **Detector deps in the production bundle.** Confirm the `phase_detect` step's `requires`
    (onnxruntime/cv2/av + person model) and that `field_detect` runs before it in the default pipeline.
    Whistle-only is the floor; KO leans on field-polygon + (optional) ball sidecar.
-2. **Ball sidecar timing.** The detector's KO/2H lean on AutoCam ball restarts. At the phase-detect
-   stage the AutoCam sidecar may not exist yet → confirm ordering, or run KO on whistle+player-curve
+2. **Ball sidecar timing.** The detector's KO/2H lean on ball restarts read from the ball sidecar
+   (the `autocam_gui` provider's per-frame output). At the phase-detect stage that sidecar may not exist yet → confirm ordering, or run KO on whistle+player-curve
    only when the sidecar is absent (degraded but workable).
 3. **Verify trigger transport.** Reuse the reprocess queue, the generic `pending-commands` channel, or
    a new `pipeline_questions` batch? Confirm which is cleanest for "verify N transitions at once."

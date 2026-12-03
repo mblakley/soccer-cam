@@ -8,15 +8,15 @@ source-coord ground truth):
    candidate ``(x, y, score)`` local maxima (NMS by ``min_distance``), the input
    the world-model's track-before-detect consumes.
 2. :func:`evaluate_recall` — the honest full-frame metric used to compare against
-   AutoCam: a GT ball counts as recalled if the predicted ball position that
+   the reference model: a GT ball counts as recalled if the predicted ball position that
    frame is within ``radius_px`` (R=20px). Reports the same splits as the heatmap
    session's ``hm_fulleval.py``: ``all``, ``veryfar`` (gt cy <= threshold), and
-   ``acmissed`` (the frames AutoCam missed — recall > 0 here = beating AutoCam on
-   the hard far balls), plus ``false_fire`` (a confident prediction in the wrong
+   ``acmissed`` (the frames the reference model missed — recall > 0 here = beating it
+   on the hard far balls), plus ``false_fire`` (a confident prediction in the wrong
    place).
 
 Baselines to compare on the same metric:
-- AutoCam (honest full set): all 0.76, **veryfar 0.74**, acmissed 0 (by def).
+- Reference model (honest full set): all 0.76, **veryfar 0.74**, acmissed 0 (by def).
 - Per-frame argmax of champion-J: veryfar ~0.29, false_fire 76% (the wall the
   world-model is meant to break).
 
@@ -81,10 +81,10 @@ def evaluate_recall(
             no prediction (counts as a miss).
         gt: ground-truth balls as ``(frame_idx, x, y)`` in the same coord space
             (one ball per frame — the single game ball).
-        radius_px: hit radius R (default 20, matching AutoCam eval).
+        radius_px: hit radius R (default 20, matching the reference eval).
         far_y_threshold: GT with ``y <= threshold`` are the ``veryfar`` split.
-        acmissed_frames: frames AutoCam missed; recall on this subset is the
-            headline "beat AutoCam on the hard far balls".
+        acmissed_frames: frames the reference model missed; recall on this subset
+            is the headline "beat the reference on the hard far balls".
 
     Returns:
         A :class:`RecallResult`.

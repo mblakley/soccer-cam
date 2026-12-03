@@ -10,7 +10,7 @@ splits all/veryfar/acmissed):
 - **world-model track-before-detect** — keeps the top-K peaks and decodes the
   single physically-consistent trajectory (this module's hypothesis);
 
-against the **AutoCam baseline (veryfar 0.74)**. A meaningful lift of veryfar
+against the **reference-model baseline (veryfar 0.74)**. A meaningful lift of veryfar
 recall from ~0.29 toward/past 0.74 proves the world-model spine before any GPU
 training. No GPU needed here — peaks are precomputed.
 
@@ -28,7 +28,7 @@ from training.world_model.measurements import suppress_static_candidates
 from training.world_model.tbd import Candidate, TBDConfig, run_tbd
 from training.world_model.tracker import TrackerConfig, causal_track
 
-AUTOCAM = {"all": 0.76, "veryfar": 0.74, "acmissed": 0.0}
+REFERENCE = {"all": 0.76, "veryfar": 0.74, "acmissed": 0.0}
 
 
 def _load(path: str):
@@ -115,7 +115,7 @@ def main() -> None:
 
     # What actually matters is "is the viewport looking at the ball's AREA", not
     # pixel-exact detection. The rendered crop is large, so report veryfar recall
-    # across a radius sweep from exact (R=20, AutoCam's 0.74 reference) up to
+    # across a radius sweep from exact (R=20, the reference model's 0.74) up to
     # viewport-scale (R=400) -- area recall is the metric the renderer cares about.
     radii = [int(r), 50, 100, 200, 400]
 
@@ -145,7 +145,7 @@ def main() -> None:
 
     suppressed, static_cells = suppress_static_candidates(frame_lists)
     print(
-        f"\nAutoCam ref: veryfar 0.74 @R={int(r)} (exact). Area recall @200/@400 is the real target. "
+        f"\nReference model: veryfar 0.74 @R={int(r)} (exact). Area recall @200/@400 is the real target. "
         f"(suppressed {len(static_cells)} static background cells)"
     )
     print(f"results (veryfar recall at radius = {radii} px):")

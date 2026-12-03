@@ -77,10 +77,10 @@
   <button id="bReset" class="ghost">Reset zoom <kbd>0</kbd></button>
 </div>
 <p class="hint">
-  Pre-seeded with AutoCam's labels — near balls are trusted as-is. Press <kbd>F</kbd> to jump to the next
+  Pre-seeded with automatic hints; far balls and frames without a hint need review. Press <kbd>F</kbd> to jump to the next
   <b>far ball to review</b>. The arrow points at the marked ball from below-left (tip stops short so the ball
-  stays visible): purple = AutoCam-seeded (unreviewed), pink = you confirmed.
-  <b>Click</b> the ball to fix it, or <kbd>C</kbd> to accept AutoCam's guess (both auto-advance to the next far ball).
+  stays visible): purple = seeded hint (unreviewed), pink = you confirmed.
+  <b>Click</b> the ball to fix it, or <kbd>C</kbd> to accept the hint (both auto-advance to the next far ball).
   <kbd>N</kbd> not visible, <kbd>O</kbd> out of play. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
   (dashed yellow circle). <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
   several allowed, no auto-advance; <kbd>D</kbd>/<kbd>Esc</kbd> exits — then still judge the game ball itself).
@@ -125,7 +125,7 @@ function show(){
   document.getElementById("stage").style.display=""; document.querySelector(".bar").style.display="flex";
   document.getElementById("frameLbl").textContent=`frame ${f.frame_idx}`;
   const kl=document.getElementById("kindLbl");
-  kl.textContent=f.autocam?"AutoCam hint":"GAP (missed)"; kl.className="pill "+(f.autocam?"ac":"gap");
+  kl.textContent=f.seeded?"hint":"GAP (missed)"; kl.className="pill "+(f.seeded?"ac":"gap");
   const n=frames.length, done=Object.keys(labels).length;
   document.getElementById("progLbl").textContent=`${done} / ${n}`;
   document.getElementById("progBar").style.width=(100*done/n)+"%";
@@ -203,7 +203,7 @@ function draw(){
   } else if (lab && lab.action==="ball" && lab.x!=null){
     arrowMark(lab.x-f.crop_x0, lab.y-f.crop_y0, lab.source==="human"?"var(--color-record)":"#9b59ff", false, k);
   } else if (!lab || lab.action==="none"){  // "none" = only decoys marked, game ball unjudged
-    arrowMark(f.hint_x-f.crop_x0, f.hint_y-f.crop_y0, f.autocam?"var(--color-success)":"var(--color-warning)", true, k);
+    arrowMark(f.hint_x-f.crop_x0, f.hint_y-f.crop_y0, f.seeded?"var(--color-success)":"var(--color-warning)", true, k);
   }
   if (lab && lab.distractors){  // decoy balls = NOT the game ball (identity negatives)
     for (const d of lab.distractors) xMark(d[0]-f.crop_x0, d[1]-f.crop_y0, "var(--color-warning)", k);
@@ -284,7 +284,7 @@ function prev(){ if(cur>0){ cur--; show(); } }
 function gotoUnlabeled(){ const i=firstUnlabeled(); if(labels[frames[i].frame_idx]) finish(); else { cur=i; show(); } }
 function isFar(f){ return f.hint_y <= FARY; }
 // action "none" = only decoys marked so far — the game ball itself still needs judging
-function needsReview(f){ const l=labels[f.frame_idx]; return (!l || l.source!=="human" || l.action==="none") && (isFar(f) || f.autocam===false); }
+function needsReview(f){ const l=labels[f.frame_idx]; return (!l || l.source!=="human" || l.action==="none") && (isFar(f) || !f.seeded); }
 function gotoFar(){ for(let k=1;k<=frames.length;k++){ const i=(cur+k)%frames.length; if(needsReview(frames[i])){ cur=i; show(); return; } } finish(); }
 // After labeling, advance to the next far/gap frame needing review; if none remain,
 // fall back to sweeping any still-unlabeled frame (so NORMAL-ball sets, which the far

@@ -2,7 +2,7 @@
 
 Branch `research/ball-world-model`. Parallel, different-angle track to the per-frame
 heatmap detector on `feat/perspective-normalized-detector`. External literature survey +
-AutoCam comparison numbers live on `F:\archive\ball-detection-research\` (kept off the OSS
+reference-model comparison numbers live on `F:\archive\ball-detection-research\` (kept off the OSS
 repo per policy); this doc holds **our** architecture and decisions.
 
 ## Thesis
@@ -14,7 +14,7 @@ speed (drag), gravity + bounce, lives in the field polygon + 3-D dome, persists 
 leaves only via near-boundary restarts/goals — and the scene contains **other identical-looking
 balls** (sideline jugglers, bench balls, adjacent-field games) that **only context, not pixels, can
 reject**. The heatmap session proved a per-frame detector localizes well in a window (0.78 far-recall
-> AutoCam 0.74) but collapses on full-frame search (0.29, 76% false-fire) and that a greedy tracker
+> the reference model 0.74) but collapses on full-frame search (0.29, 76% false-fire) and that a greedy tracker
 can't rescue it. The world-model uses the levers it lacked: size-at-location prior, single-object
 global trajectory, occlusion persistence, full-likelihood track-before-detect.
 
@@ -29,7 +29,7 @@ global trajectory, occlusion persistence, full-likelihood track-before-detect.
 | Eval: peak extraction + center-distance/area recall + canonical comparison | `eval.py`, `iron_eval.py` | ✅ done |
 | Game-ball ROLE / handoff state machine | `game_ball.py` | ✅ done (Phase-2) |
 | Virtual rectilinear "broadcast camera" views | reuse `dewarp_tiles.py` | planned (needs GPU phase) |
-| Multi-game LOGO eval (held-out human GT) | — | blocked on 2nd-game GT / AutoCam-loses-ball clips |
+| Multi-game LOGO eval (held-out human GT) | — | blocked on 2nd-game GT / reference-loses-ball clips |
 
 All CPU, no GPU, **36 tests** green. Inference chain: `suppress_static_candidates` →
 `causal_track_fused` (appearance + action) → `track_game_ball` (role/handoff).
@@ -113,7 +113,7 @@ ball, a player cluster across the field) actually breaks the shot.
 
 **Decision.** The primary metric is **area recall** — is the ball within the rendered viewport (≈ a few
 hundred px) — plus **area stability** (a smooth track that doesn't jump areas). Pixel-exact recall
-(R=20, AutoCam's 0.74) is kept only as a precision *diagnostic*. `iron_eval.py` reports veryfar recall
+(R=20, the reference model's 0.74) is kept only as a precision *diagnostic*. `iron_eval.py` reports veryfar recall
 across a radius sweep (R = 20/50/100/200/400) so we read the area metric directly; R≈200-400 is the
 renderer-relevant target. Implication: J's *adjacent-player/line* false-fires (near the ball) are largely
 harmless at viewport scale — the world-model's job narrows to preventing **wrong-area** jumps and keeping
@@ -136,7 +136,7 @@ we don't need long runs to read signal.
 
 **Protocol (locked in):**
 1. **Split by game, never by frame. Leave-one-game-out (LOGO).** A frozen held-out game list — including
-   the AutoCam-loses-ball + distractor clips — that never appears in training. Report per-held-out-game.
+   the reference-loses-ball + distractor clips — that never appears in training. Report per-held-out-game.
 2. **Tiny trainable surface, short schedule.** Fine-tune a small/pretrained detector (DeepBall/WASB),
    frozen backbone + small head, few epochs, **early-stop on a held-out game**, not held-out frames.
 3. **Iterate the analytic world-model on cached peaks (no GPU).** Precompute detector peaks once per
@@ -154,7 +154,7 @@ we don't need long runs to read signal.
 ### EXP-1 (2026-06-16): decisive pre-GPU — world-model TBD over champion-J's heatmaps
 
 **Question:** does wrapping the *existing* champion-J heatmaps in the world-model (track-before-detect
-+ physics) lift full-frame far-recall from the per-frame-argmax wall toward AutoCam's 0.74, with **no
++ physics) lift full-frame far-recall from the per-frame-argmax wall toward the reference model's 0.74, with **no
 retraining**? If yes, the spine is proven before any GPU training.
 
 **Setup (isolated, on the idle GTX 1060 server `DESKTOP-5L867J8`):** `G:\ballresearch\dump_iron_peaks.py`
@@ -164,7 +164,7 @@ peaks per frame** (not the global argmax) for every frame of the held-out Ironde
 consecutive-frame peaks and scores center-distance recall (R=20, splits all/veryfar/acmissed).
 
 **Baselines (from the session's `hm_fulleval_results.jsonl`, same 162/131/39 GT):**
-- AutoCam: all 0.76, **veryfar 0.74**, acmissed 0.0.
+- The reference model: all 0.76, **veryfar 0.74**, acmissed 0.0.
 - champion-J full-frame *search* (global argmax): veryfar **0.07–0.30** (settings-dependent), false-fire ~76%.
 - champion-J *track_oracle* (window anchored on the prev-frame GT — the greedy ceiling): **veryfar 0.473**.
 - champion-J *gated_track* (real causal tracker): veryfar **0.0** (locks onto the strongest distractor).
@@ -225,7 +225,7 @@ field (8 vs ~50 px) but not in the far field, which is exactly where the recall 
 > rescue J — far-ball viewport area-recall 0.39 → 0.84. The text below is kept as the honest record of
 > which levers failed (global-MAP, size prior) and the one that helped (static suppression).
 
-Across both experiments, on the hardest split (far balls — where AutoCam also fails), **no cheap analytic
+Across both experiments, on the hardest split (far balls — where the reference model also fails), **no cheap analytic
 lever rescues recall**: motion-only TBD locks on static background (fixed by suppression) then coasts
 (no coherent trajectory); the size prior is useless-to-harmful (far field size-collapse). The single
 real win is **fixed-camera static-suppression**, which lifts the *simple argmax* area-recall 0.39 → 0.46
@@ -263,7 +263,7 @@ Two findings overturn the interim pessimism:
 
 At viewport scale the world-model lifts far-ball area-recall **0.39 → 0.74–0.84** — near the
 candidate-recall ceiling, i.e. it recovers nearly every frame where the ball is detectable at all, on J's
-existing heatmap with **no retraining**, and recovers **15% of the balls AutoCam missed** (acmissed@20
+existing heatmap with **no retraining**, and recovers **15% of the balls the reference model missed** (acmissed@20
 0.0 → 0.154). **"Continuity beats appearance" confirmed:** `pick=closest` >> `pick=score`. (The committed
 `iron_eval` uses the **restart-safe** suppression default → 0.305 / 0.557 / **0.740**; the 0.84 row uses
 more aggressive static suppression, safe only on no-restart clips.)
@@ -324,20 +324,20 @@ validation is next, but the lever is validated.
 ### EXP-6 (2026-06-16): cross-game generalization — causal tracker holds on a 2nd game, same params
 
 Validated on `heat__2026.06.06_vs_Fairport_away` seg9 (a different game/field, not in J's training; 99
-far balls; **GT = AutoCam labels**, so this tests generalization of the *improvement*, not beating
-AutoCam). With the **same Irondequoit-tuned params**:
+far balls; **GT = labels from a reference model**, so this tests generalization of the *improvement*, not beating
+the reference model). With the **same Irondequoit-tuned params**:
 
 | far balls @R400 | argmax (raw J) | causal tracker | fused (+action) |
 |---|---|---|---|
 | Irondequoit (human GT) | 0.39 | 0.74 | 0.87 |
-| **Fairport (AutoCam GT)** | **0.42** | **0.82** | 0.73 |
+| **Fairport (reference-model GT)** | **0.42** | **0.82** | 0.73 |
 
 The causal tracker's lift — **argmax→causal +0.38–0.43 @R400 on *both* games** — is not Irondequoit-
-specific; params transfer. It turns noisy per-frame J into a coherent track matching AutoCam **82% vs
-argmax 42%**. Two notes: (1) Fairport's J candidate-recall is already ~0.95 (AutoCam labels = easy
+specific; params transfer. It turns noisy per-frame J into a coherent track matching the reference model **82% vs
+argmax 42%**. Two notes: (1) Fairport's J candidate-recall is already ~0.95 (reference-model labels = easy
 detected balls), so the action prior (which fills J *gaps*) is unneeded and slightly **hurts** here —
-it's **situational**, so it should be applied adaptively (gate it on appearance reliability). (2) AutoCam-
-only GT can't test beating AutoCam on its misses — that still needs human-GT clips.
+it's **situational**, so it should be applied adaptively (gate it on appearance reliability). (2) reference-model-
+only GT can't test beating the reference model on its misses — that still needs human-GT clips.
 
 ### EXP-7 (2026-06-16): adaptive action-prior fusion is open work — causal is the robust default
 
@@ -357,28 +357,28 @@ default that generalises; the action prior is an **explicit opt-in** for hard fa
 adaptive switch (likely needing a real detector-confidence signal, not the tracker's own hit-rate) is
 deferred.
 
-### EXP-8 (2026-06-16): REAL AutoCam-loses-ball clip — decisive win vs AutoCam, on human GT
+### EXP-8 (2026-06-16): REAL reference-loses-ball clip — decisive win vs the reference model, on human GT
 
 First gold-standard validation on a real clip Mark flagged (Spencerport 4:45–5:03), with **human ground
 truth** he labelled via the far-label tool (88 frames: 73 visible ball + 15 player-occluded). The ball is
-ultra-far in the corner (y≈159–229) and frequently occluded — the worst case, which is why AutoCam lost
+ultra-far in the corner (y≈159–229) and frequently occluded — the worst case, which is why the reference model lost
 it. Scored vs GT (R=400 viewport):
 
 | method | R200 | R400 | median dist-to-ball |
 |---|---|---|---|
-| **AutoCam** (its logged viewport xy) | 0.00 | **0.01** | **2852 px** (lost; sat at frame centre) |
+| **Reference model** (its logged viewport xy) | 0.00 | **0.01** | **2852 px** (lost; sat at frame centre) |
 | world-model **fused** (causal + action) | 0.36 | **0.41** | **474 px** |
 | world-model causal-only | 0.08 | 0.15 | 749 px |
 | argmax raw J | 0.21 | 0.23 | 1192 px |
 
-**The world-model decisively beats AutoCam where AutoCam fails** — 0.41 vs 0.01 @R400, and 6× closer to
-the ball. AutoCam's viewport sat ~2850px off (defaulted to centre); the world-model held the ball's area
+**The world-model decisively beats the reference model where the reference model fails** — 0.41 vs 0.01 @R400, and 6× closer to
+the ball. The reference model's viewport sat ~2850px off (defaulted to centre); the world-model held the ball's area
 41% of the time. The action prior is essential here (causal-only 0.15 → fused 0.41) — exactly the hard
 far-ball recovery it's for. **But the fused candidates contain the ball 97% @R200**, so the tracker
 realises only ~0.41 of a ~1.0 ceiling: on this hard clip the bottleneck is the **tracker's selection**
 (greedy acquisition locks on a brighter player distractor), not detection — large CPU-only headroom for
 the Phase-2 multi-hypothesis tracker. Validation pipeline (dump → far-label set → human GT → score vs
-AutoCam) is now turnkey for the rest of Mark's clips.
+the reference model) is now turnkey for the rest of Mark's clips.
 
 **Fix from EXP-8 — motion-protected suppression (`measurements.suppress_static_candidates(..., motion=)`):**
 the diagnostics showed my static-suppression was *deleting the nearly-static deep-corner ball as
@@ -393,7 +393,7 @@ Remaining gap (0.52 vs 0.93 ceiling) is the greedy tracker's selection — the P
 
 Closing the 0.52→0.93-ceiling gap on Spencerport clip-1. First built the turnkey clip-scoring harness
 (`clip_eval.py`, generalising `iron_eval` to the far-label format) and **reproduced EXP-8 exactly**
-(AutoCam 0.014, fused 0.521 @R400, ceiling 1.00@400/0.97@200). Then a per-frame miss audit found the
+(the reference model 0.014, fused 0.521 @R400, ceiling 1.00@400/0.97@200). Then a per-frame miss audit found the
 selection failure is concrete:
 
 - **Detector false-positives, not tracker weakness.** champion-J fires **persistent high-score (0.81–0.96)
@@ -425,11 +425,11 @@ deleting ball candidates in FP cells). Cross-game (anti-overfit, same params):
 | game (far balls @R) | base @200 | **SA @200** | base @400 | **SA @400** |
 |---|---|---|---|---|
 | **Spencerport clip-1** (human GT) | 0.260 | **0.452** | 0.521 | **0.534** |
-| Fairport seg9 (AutoCam GT) | 0.707 | **0.758** | 0.707 | **0.768** |
+| Fairport seg9 (reference-model GT) | 0.707 | **0.758** | 0.707 | **0.768** |
 | Irondequoit (human GT) | 0.672 | 0.672 | 0.870 | 0.870 |
 
 **No regression anywhere, +0.05–0.19 on 2 of 3** (Irondequoit's J has no persistent-FP problem → correctly
-untouched). Median dist-to-ball on clip-1 **347→258px**. Decisively still beats AutoCam (0.534 vs 0.014).
+untouched). Median dist-to-ball on clip-1 **347→258px**. Decisively still beats the reference model (0.534 vs 0.014).
 **Residual wall = detector discrimination** (dim ball vs bright linesman/players): the next real lever is
 candidate-level — the geometric **size prior** (far ball ~8px vs 50px person; needs the detector to emit
 size → re-dump) and the **two-stage candidate→classifier** (Phase-1 R3), NOT a smarter tracker over the
@@ -504,14 +504,14 @@ scripts (`yolo_persons.py`) live in the box workspace, not the repo.
 
 The strategy is **proven promising before any GPU training.** On champion-J's existing detector, the
 world-model lifts far-ball **viewport area-recall from 0.39 (argmax) → 0.74 (causal tracker) → 0.87
-(+ action prior)** on the hardest clip, and recovers ~15% of the balls AutoCam misses — entirely CPU,
+(+ action prior)** on the hardest clip, and recovers ~15% of the balls the reference model misses — entirely CPU,
 no retraining. Two cheap complementary training-free signals carry it: **appearance (J heatmap) for
 precise position, player-action (MOG2 motion) for the ball's area.** **The bottleneck is the tracker +
-priors (CPU-side), not the detector** — so beating AutoCam may not need expensive GPU detector training
+priors (CPU-side), not the detector** — so beating the reference model may not need expensive GPU detector training
 at all; the 4070 is held in reserve. **Caveats:** EXP-6 confirms the causal-tracker
 improvement **generalizes to a 2nd game** (Fairport, same params: argmax→causal +0.40 @R400), so it is
-not Irondequoit-specific — but that 2nd game has AutoCam-only GT, so **beating AutoCam *on its misses*
-across games still needs human-GT clips** (your AutoCam-loses-ball timestamps). The action prior is
+not Irondequoit-specific — but that 2nd game has reference-model-only GT, so **beating the reference model *on its misses*
+across games still needs human-GT clips** (your reference-loses-ball timestamps). The action prior is
 **situational** (helps on hard/sparse far balls; gate it on appearance reliability).
 
 **Refinement (EXP-9):** On the hardest *real* human-GT clip the residual gap (0.53 vs 1.0 ceiling) is
@@ -600,7 +600,7 @@ recoverable** (the ball IS in the fused candidates ≤400 every missed frame) an
 the current candidate quality**; the residual gap is data-association the tracker can't resolve without
 knowing *which* candidate is the ball. So the next accuracy lever is the **detector/measurements** (better
 candidates / a ball-vs-person-aware net — the GPU work for when more labels land), not more tracker
-tuning. The pipeline already beats AutoCam decisively (clip1 0.66 vs 0.014), so per Mark's steer the next
+tuning. The pipeline already beats the reference model decisively (clip1 0.66 vs 0.014), so per Mark's steer the next
 focus is **speed** (EXP-16+). Note clip1 is the hardest excerpt (cold-start in an 18s window); mid-game,
 recall is higher (Iron 0.87 is more representative). All runs logged to `overnight_experiments.jsonl`.
 
@@ -624,7 +624,7 @@ ROI **preserves recall by construction**: the tracker already only selects candi
 re-acquire (amortized). The ball is slow (≤21.5 px/frame), so a 320–448 px window has large margin.
 
 **EXP-17 iGPU is the real deployment target — and it clears the floor.** `onnxruntime-directml` sees the
-Intel Iris Xe **even over this remote session** (the RDP-hides-GPU gotcha that kills AutoCam's GL path
+Intel Iris Xe **even over this remote session** (the RDP-hides-GPU gotcha that breaks GL paths
 does NOT block DirectML). ROI 320–448 px = **4.8–13.3 fps**, comfortably above the 3.3 fps floor. champion-J
 exports cleanly to ONNX (4.2 MB, dynamic H/W, opset 17).
 
@@ -651,13 +651,13 @@ max speed is bounded); (b) **free full-band MOG2 motion every frame** — a fast
 strong motion blob, so an escape is caught and the ROI re-centres; (c) **full-band J re-acquire** when
 lost (rare, amortized). To build into the ROI deployment path.
 
-**Q2 — render too zoomed out.** Default `render_zoom_scale=0.90` (AutoCam-matched) is ~42° HFOV — far too
+**Q2 — render too zoomed out.** Default `render_zoom_scale=0.90` (reference-matched) is ~42° HFOV — far too
 wide for a deep-corner ball. Lowering to 0.65 (~30°) / 0.50 (~24°) zooms in. Key coupling surfaced:
 **zoom tightness is limited by track accuracy** — at ~24° the current track's ~300 px wobble pushes the
 action to the frame edge. So a *cleaner, tighter* broadcast zoom is another thing the detector accuracy
 improvement buys. Also: clip-1's deep-corner ball is the **worst case for visibility** (tiny far speck in
 open grass ahead of the play); mid/near plays show the ball far larger at the same zoom. Shipped z65
-render + the z65 world-model-vs-AutoCam comparison to Mark.
+render + the z65 world-model-vs-reference comparison to Mark.
 
 ### EXP-20 (2026-06-17): metric (meters) eval — the source-px recall was FLATTERING the far field
 
@@ -675,14 +675,14 @@ So `@R400` at this far corner ≈ **within 13 m** — a third of the field. The 
 flattered. Honest recall, distance **in meters on the field plane** (`evaluate_recall_metric`, via the
 homography), clip-1 73 far balls:
 
-| within | world-model | AutoCam |
+| within | world-model | reference |
 |---|---|---|
 | 2 m | 0.19 | 0.00 |
 | 5 m | **0.26** | 0.00 |
 | 12 m | 0.55 | 0.00 |
 | **median miss** | **11.5 m** | **79.6 m** |
 
-**Two-sided truth:** the world-model still **crushes AutoCam** (never within 12 m; 79.6 m off median —
+**Two-sided truth:** the world-model still **crushes the reference model** (never within 12 m; 79.6 m off median —
 fully lost), **but its own absolute accuracy at the far corner is loose** (~11.5 m median, within 5 m only
 26%). A few px of detector/geometry error at a deep corner blows up to ~10 m on the field — which is why
 the render doesn't look locked on. **Decision: meters is the metric we live by from now** (`@R*px`
@@ -774,9 +774,9 @@ patch before pasting. Needs the user's new labels (more games) for variety; the 
 
 ### EXP-24 (2026-06-17): multi-clip validation — the tracker does NOT generalize; the detector is the only path
 
-Mark labelled Spencerport clips 2–5. Scored all 5 in **meters** (world-model vs AutoCam):
+Mark labelled Spencerport clips 2–5. Scored all 5 in **meters** (world-model vs the reference model):
 
-| clip | world-model med | AutoCam med | candidate ceiling <5m |
+| clip | world-model med | reference med | candidate ceiling <5m |
 |---|---|---|---|
 | 1 | **10 m** | 80 m | 0.86 |
 | 2 | 31 m | **25 m** | 0.85 |
@@ -784,7 +784,7 @@ Mark labelled Spencerport clips 2–5. Scored all 5 in **meters** (world-model v
 | 4 | 50 m | **37 m** | 0.88 |
 | 5 | 104 m | **25 m** | 0.86 |
 
-**The world-model is WORSE than AutoCam on 4 of 5 clips.** Clip-1 only won because AutoCam *totally*
+**The world-model is WORSE than the reference model on 4 of 5 clips.** Clip-1 only won because the reference model *totally*
 failed there (the favorable case that earlier looked like a general win — it wasn't). The candidate ceiling
 is 0.66–0.88 everywhere (the ball IS detected within 5 m), so this is a pure **selection failure**.
 
