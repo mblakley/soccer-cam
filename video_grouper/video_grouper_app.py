@@ -90,6 +90,10 @@ class SoccerCamApp:
         except ImportError:
             pass  # Mock services not available, continue with real services
 
+        # Before any model loads: no ONNX Runtime platform telemetry.
+        from video_grouper.inference.ort_privacy import disable_ort_telemetry
+
+        disable_ort_telemetry()
         self.config = config
         self.storage_path = os.path.abspath(config.storage.path)
         logger.info(f"Using storage path: {self.storage_path}")

@@ -220,8 +220,9 @@ for team roles and how releases are built and approved.
 
 ## Privacy
 
-soccer-cam checks GitHub for updates by default. The [privacy policy](PRIVACY.md)
-lists every network connection it makes and which ones you can turn off.
+soccer-cam checks GitHub for updates only if you choose automatic updates (the
+Windows installer asks). The [privacy policy](PRIVACY.md) lists every network
+connection it makes and which ones you can turn off.
 
 ## License
 

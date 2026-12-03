@@ -57,11 +57,13 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${COMPANYNAME}"
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "Welcome to ${DISPLAYNAME} ${FULL_VERSION} Setup"
-!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${FULL_VERSION} on your computer.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${FULL_VERSION} on your computer: a Windows service that starts with Windows, and a task that starts the tray icon when you sign in.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
 
 ; Pages (simplified - configuration is handled by the onboarding wizard)
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
+!include "privacy_page.nsh"
+Page custom PrivacyPageShow PrivacyPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -401,6 +403,10 @@ Section "Install" SecInstall
     ; and leaves the old directory behind -- and the auto-updater runs the
     ; installer with no /D, so it is the upgrade path that hits this.
     WriteRegStr HKLM "Software\${APPNAME}" "Install_Dir" "$INSTDIR"
+
+    ; The update-check choice from the privacy page (privacy_page.nsh). The
+    ; service applies it to config.ini at its next start.
+    !insertmacro WriteUpdateChoice
 
     !insertmacro WritePhase "complete"
 SectionEnd

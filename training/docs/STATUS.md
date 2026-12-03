@@ -2,6 +2,18 @@
 
 *Last updated: 2026-12-02 — setup ends in an illustrated first-recording guide.*
 
+
+## 2026-12-03 — Privacy: update check by choice, local fonts, no ONNX Runtime telemetry
+
+- The Windows installer has a page that says it installs a Windows service and a logon
+  task, and asks whether to check for updates (neither answer preselected). The answer
+  reaches `[APP] auto_update` through the registry at the service's next start.
+- `auto_update = false` now means no scheduled check at all; a requested check
+  (`POST /api/update/check-now`) still runs once and waits for approval to install.
+- Dashboard fonts are served from `web/static/fonts` (OFL licences beside them).
+- ONNX Runtime telemetry events are disabled at startup and wherever the runtime is
+  imported. PRIVACY.md is updated to match.
+
 ## 2026-12-02 — First-recording guide after setup
 
 Finishing setup for the first time opens `/setup/getting-started`: four illustrated

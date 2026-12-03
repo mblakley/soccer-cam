@@ -346,3 +346,55 @@ class TestNsisMarkerConsumption:
         processor._consume_nsis_marker()
         status = processor.build_status()
         assert status.nsis_phase_from_last_install == "complete"
+
+
+class TestCheckOff:
+    """``auto_update = false`` turns off the check itself, not only the install."""
+
+    def _proc(self, tmp_path, auto_update):
+        return UpdateCheckProcessor(
+            storage_path=str(tmp_path),
+            config=_make_config(auto_update=auto_update),
+            current_version="0.3.6",
+            quiescence_check=_always_idle,
+        )
+
+    @pytest.mark.asyncio
+    async def test_no_request_leaves_when_auto_update_is_off(self, tmp_path):
+        proc = self._proc(tmp_path, auto_update=False)
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            await proc.discover_work()
+            await proc.discover_work()
+        MockMgr.assert_not_called()
+        assert proc._last_check_outcome == "disabled"
+        assert proc._pending_version is None
+
+    @pytest.mark.asyncio
+    async def test_a_check_the_user_asks_for_still_runs_and_waits(self, tmp_path):
+        proc = self._proc(tmp_path, auto_update=False)
+        proc.request_immediate_check()
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = _make_manager_mock(tmp_path)
+            MockMgr.return_value = instance
+            await proc.discover_work()
+            # Only the one requested check: the next scheduled tick is off again.
+            await proc.discover_work()
+        assert MockMgr.call_count == 1
+        instance.spawn_installer.assert_not_called()
+        assert proc._pending_version == "0.3.7"
+
+    @pytest.mark.asyncio
+    async def test_scheduled_checks_run_when_auto_update_is_on(self, tmp_path):
+        proc = self._proc(tmp_path, auto_update=True)
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = _make_manager_mock(tmp_path)
+            instance.check_for_updates = AsyncMock(return_value=(False, None))
+            MockMgr.return_value = instance
+            await proc.discover_work()
+        MockMgr.assert_called_once()
