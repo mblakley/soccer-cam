@@ -300,7 +300,10 @@ async def rehearse(root: Path) -> int:
     rec = register(camera_a, install_a, GROUP)
     twin = register(camera_b, install_b, GROUP)  # the conflicting folder name
     lost = register(camera_a, install_a, LOST_GROUP)
-    for recording, group in ((rec, GROUP), (lost, LOST_GROUP)):
+    for recording, group, video in (
+        (rec, GROUP, "fieldkeptA1"),
+        (lost, LOST_GROUP, "fieldlostB2"),
+    ):
         http(
             "POST",
             f"{TTT}/api/internal/device-link/auto-match-video",
@@ -311,7 +314,7 @@ async def rehearse(root: Path) -> int:
                 "recording_id": recording,
                 "recording_group_dir": group,
                 "recorded_at": "2026-11-28T14:30:00Z",
-                "full_field_video_url": "https://youtu.be/YC8G8cx4AD0",
+                "full_field_video_url": f"https://youtu.be/{video}",
             },
         )
     listed = http(
