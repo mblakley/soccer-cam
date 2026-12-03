@@ -430,6 +430,49 @@ h3 {
   margin: 0 0 16px;
 }
 
+.first-recording-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+  counter-reset: recording-step;
+}
+
+.first-recording-steps > li {
+  counter-increment: recording-step;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.first-recording-steps img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  background: var(--color-bg-tertiary);
+}
+
+.first-recording-steps li > div {
+  padding: 16px 20px;
+}
+
+.first-recording-steps h2 {
+  margin: 0 0 6px;
+}
+
+.first-recording-steps h2::before {
+  content: counter(recording-step) ". ";
+  color: var(--color-text-secondary);
+}
+
+.first-recording-steps p {
+  margin: 0;
+}
+
 .panel--record {
   border-left: 3px solid var(--color-record);
 }

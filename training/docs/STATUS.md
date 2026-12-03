@@ -1,6 +1,13 @@
 # Current Status
 
-*Last updated: 2026-11-30 — heatmap and YOLO ball detectors share a frame interface.*
+*Last updated: 2026-12-02 — setup ends in an illustrated first-recording guide.*
+
+## 2026-12-02 — First-recording guide after setup
+
+Finishing setup for the first time opens `/setup/getting-started`: four illustrated
+steps for a short test recording at home, with a fallback for a recording that is
+waiting for game details. The Setup welcome page links back to it. Later setup saves
+still land on Settings. The illustrations are local WebP files, not screenshots.
 
 ## 2026-11-30 — Ball detection accepts heatmap and post-NMS box models
 
