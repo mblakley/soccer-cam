@@ -14,8 +14,9 @@ Output layout (``--out`` directory):
 
 Chunks that already exist are SKIPPED — kill/resume safe at chunk granularity.
 
+    # RESEARCH_DIR = your research scratch directory
     python -m training.cli.dump_game_candidates \
-      --ckpt <research-dir>/runs/hm_reolink_hn2/best.pt \
+      --ckpt $RESEARCH_DIR/runs/hm_reolink_hn2/best.pt \
       --game-dir "F:/Heat_2012s/2026.05.27 - vs Chili Vortex (away)" \
       --out G:/ballresearch/selector/fullgame/chili
 """
