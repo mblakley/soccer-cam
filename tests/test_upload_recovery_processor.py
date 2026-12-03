@@ -67,3 +67,34 @@ async def test_a_group_completed_by_a_retry_is_queued_again(tmp_path):
     )
     await proc.discover_work()
     assert _queued(upload) == ["game", "game"]
+
+
+@pytest.mark.asyncio
+async def test_a_group_already_in_the_upload_queue_is_not_counted(tmp_path):
+    """The group's full-field upload is still running when its retry completes:
+    add_work would drop the request, so recovery must look again next poll."""
+    _group(tmp_path, "game", {"status": "pipeline_complete"})
+    proc, upload = _processor(tmp_path)
+    upload.get_item_key = lambda task: task.group_dir
+    upload._queued_items = {"game"}
+    await proc.discover_work()
+    assert _queued(upload) == []
+
+    upload._queued_items = set()
+    await proc.discover_work()
+    assert _queued(upload) == ["game"]
+
+
+@pytest.mark.asyncio
+async def test_an_upload_that_failed_quietly_is_queued_again_later(tmp_path):
+    """A failed upload leaves the group unfinished; it is retried after the
+    backoff, not every poll and not never."""
+    _group(tmp_path, "game", {"status": "pipeline_failed"})
+    proc, upload = _processor(tmp_path)
+    await proc.discover_work()
+    await proc.discover_work()
+    assert _queued(upload) == ["game"]
+
+    proc.RETRY_AFTER_SEC = 0
+    await proc.discover_work()
+    assert _queued(upload) == ["game", "game"]
