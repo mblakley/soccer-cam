@@ -1020,9 +1020,8 @@ def track_ball(
     pixels — the stable per-frame signal the broadcast renderer's "follow the ball" needs.
 
     Held-out Spencerport (clips where the reference model loses the ball, viewport scale R=15 m):
-    **0.58** (leave-one-clip-out CV 0.56), vs the reference model ~0. This is the ceiling of the single-camera context
-    tracker — detection augmentation and learned appearance discrimination were both shown not
-    to help (see DECISIONS.md D1/D4); the intelligence is here, in context.
+    **0.58** (leave-one-clip-out CV 0.56), vs the reference model ~0, on five selected clips. Detection augmentation and learned
+    appearance discrimination were both tested and did not improve on it (see DECISIONS.md D1/D4); the intelligence is here, in context.
 
     Args:
         frames: per-frame detector candidates (``frames[t]`` = list of :class:`Candidate`).

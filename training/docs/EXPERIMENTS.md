@@ -2974,13 +2974,13 @@ the ball off-center). So BOTH are camera framing, **NOT the reference model's ba
 (EXP-DIST-08/16) — that number was the viewport too.
 
 **Valid bars (meters vs human GT, held-out Spencerport):**
-- The reference model DETECTIONS → OUR tracker: **far 0.845, near 0.978** — the real "beat the reference model on detection"
+- The reference model DETECTIONS → OUR tracker: **far 0.809, near+medium 0.978** (overall 0.845) — the real "beat the reference model on detection"
   target (same tracker both sides).
 - OUR candidate ceiling: **far 0.933, near 1.0** — EXCEEDS the reference model's, so the goal is achievable: the ball
   is in our candidates more often than the reference model's detections realize; the residual is SELECTION/SCORE.
 - OUR detector→tracker now (post teleport fix): far 0.618, near 0.222.
 
-**Targets:** far **> 0.845**, near **≥ 0.978**. The near gap (0.222 vs 1.0 ceiling; even argmax 0.244) is
+**Targets:** far **> 0.809**, near+medium **≥ 0.978**. The near gap (0.222 vs 1.0 ceiling; even argmax 0.244) is
 a detector-SCORE problem — near distractors (players) outscore the near ball. → hard-negative fine-tune
 (EXP-DIST-19, running overnight) is the lever for BOTH far and near.
 
@@ -4317,8 +4317,9 @@ circular artifact: it scored the reference model against balls the reference mod
 
 **VERDICT — was the 0.15 collapse an artifact? NO, the detector's normal number is REAL, not an eval
 artifact.** On Mark's clean human GT the detector's normal/far-play top-1 R15 is **0.153** — statistically
-indistinguishable from the "confounded collapse" number (0.155 at N=1, 0.153 at N=4). Cleaning the GT did
-**not** materially raise the detector's number (Δ ≈ 0.00). What the artifact *did* distort was the
+close to the N=1 proxy-GT number (0.155). The two differ in both checkpoint (N=1 vs N=4) and GT (proxy vs
+human), so this does not isolate the effect of cleaning the GT; it does show the detector's normal number is
+low on clean GT too. What the artifact *did* distort was the
 **comparison**: it inflated the reference model's apparent edge (circular `ac_R15` 0.958 vs the honest viewport 0.748) and
 slightly depressed the ceiling (0.629 → 0.658). So the headline "the reference-label detector collapses on normal-ish play while
 the reference model wins" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
@@ -4643,7 +4644,7 @@ never trust the curve row alone.
 ## EXP-008: Field-boundary model pipeline (2026-06-11)
 
 **Hypothesis:** A small in-house CNN can predict the 10-point field polygon closely enough — IoU ≥ 0.90 vs the reference labels, gate agreement ≥ 90%, per-point error ≤ ~8px in 768×384 — to serve as a drop-in ONNX for the field step.
-**Training labels:** labels from a reference model over Reolink footage. **Model:** ResNet18 dual-head, placement split, heavy augmentation; exported to ONNX with the field step's I/O signature (parity checked).. Corpus: ~33 Reolink games (7680×2160) from `D:/soccer-cam-storage`, ~9 venues, Heat-heavy plus a few Flash; Dahua footage excluded.
+**Training labels:** labels from a reference model over Reolink footage. **Model:** ResNet18 dual-head, placement split, heavy augmentation; exported to ONNX with the field step's I/O signature (parity checked). Corpus: ~33 Reolink games (7680×2160) from `D:/soccer-cam-storage`, ~9 venues, Heat-heavy plus a few Flash; Dahua footage excluded.
 **Result (2026-06-12, GPU server):** 1,000 labels from a reference model over 21 Reolink games → 8 placement clusters (1 Flash + 7 Heat), split train=688 / val=66 / test=246. ResNet18, early-stopped epoch 87 (best epoch 72, val pixel error 15.1 px ≈ 2% of 768 width). Held-out **test** (davis + hilton): overall IoU 0.64, gate-agree 0.84 — but per-cluster: **davis_park IoU 0.79**, **hilton_high_school IoU 0.32**. Export parity vs the reference labels on representative frames: **IoU 0.936, gate-agree 1.00**, mean per-point delta 20.6 px; drop-in through unmodified `field_detector.py` verified (20/20), checkpoint-vs-ONNX deviation 0.25 px.
 **Conclusion:** Works on normal grass venues (davis 0.79, representative-frame parity 0.94) — a viable v1 drop-in. The 0.90 bar is not met *overall* because hilton_high_school is an **American-football turf field** (yard lines, glare) where the reference labels themselves are unreliable (mean_score 0.43, zero gate-pass frames) — out-of-distribution, not a model defect. Per-point: near-center (pt 2) best (9.7 px), intermediates/corners worst (pt 1: 32.9 px). Next: exclude football-field venues or add human-corrected labels for anomalous venues; more venues would raise the floor. Winning backbone: resnet18. (Later status: the v2 field model was trained on labels from a reference model; it is not open-released, and v3 — human-set polygons only — replaces it.)
 **Artifacts:** under `F:/training_checkpoints/field_outline/`, run `training/runs/field_kpts_v1/`.
