@@ -174,7 +174,28 @@ def _segment_videos(game: HumanGame) -> list[Path]:
             )
             if hits:
                 out.append(hits[0])
+    if not out:
+        fallback = editor_fallback_footage(game.video_dir)
+        if fallback is not None:
+            out.append(fallback)
     return out
+
+
+def editor_fallback_footage(video_dir: Path) -> Path | None:
+    """The file the field editor shows when no segment file matches.
+
+    Mirrors ``training.field_edit_v2._any_footage`` exactly (same glob, same
+    order, same name filter), so frames come from the footage the person set
+    the polygon on — a tournament folder can hold games on different fields.
+    """
+    import glob
+    import os
+
+    for cand in glob.glob(os.path.join(str(video_dir), "**", "*.mp4"), recursive=True):
+        b = os.path.basename(cand).lower()
+        if any(k in b for k in ("[f]", "_ch", "recm09", "raw", "combined")):
+            return Path(cand)
+    return None
 
 
 def sample_frames(videos: list[Path], n_frames: int):
@@ -277,8 +298,11 @@ def process_game(game: HumanGame, args) -> dict:
     seg_w = game.segments[len(game.segments) // 2].get("w") if game.segments else None
     seg_h = game.segments[len(game.segments) // 2].get("h") if game.segments else None
     written = 0
-    overlay_done = False
-    for frame_bgr, vname, t_sec in sample_frames(videos, args.frames_per_game):
+    n_total = args.frames_per_game
+    overlay_at = {0, n_total // 2, n_total - 1}  # first / middle / last frame
+    for i, (frame_bgr, vname, t_sec) in enumerate(
+        sample_frames(videos, args.frames_per_game)
+    ):
         if game.rotate_180:
             frame_bgr = cv2.rotate(frame_bgr, cv2.ROTATE_180)
         h, w = frame_bgr.shape[:2]
@@ -315,14 +339,13 @@ def process_game(game: HumanGame, args) -> dict:
         labels_dir.mkdir(parents=True, exist_ok=True)
         (labels_dir / f"{stem}.json").write_text(json.dumps(label), encoding="utf-8")
         written += 1
-        if args.render_overlays and not overlay_done:
-            ov = args.output_root / "overlays" / f"{game.game_id}.jpg"
+        if args.render_overlays and (i in overlay_at or written == 1):
+            ov = args.output_root / "overlays" / f"{game.game_id}__{stem}.jpg"
             ov.parent.mkdir(parents=True, exist_ok=True)
             img = draw_overlay(frame_bgr, kpts)
             scale = min(1.0, 1600 / img.shape[1])
             img = cv2.resize(img, None, fx=scale, fy=scale)
             cv2.imwrite(str(ov), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
-            overlay_done = True
     return {"game_id": game.game_id, "written": written}
 
 
