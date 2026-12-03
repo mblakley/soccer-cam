@@ -283,10 +283,10 @@ function next(){ if(cur<frames.length-1){ cur++; show(); } else finish(); }
 function prev(){ if(cur>0){ cur--; show(); } }
 function gotoUnlabeled(){ const i=firstUnlabeled(); if(labels[frames[i].frame_idx]) finish(); else { cur=i; show(); } }
 function isFar(f){ return f.hint_y <= FARY; }
-// legacy manifests use an older key for the seeded flag
-function isSeeded(f){ return f.seeded ?? f.autocam; }
+// legacy manifests use an older key for the seeded flag; a frame with neither flag has no hint
+function isSeeded(f){ return Boolean(f.seeded ?? f.autocam ?? false); }
 // action "none" = only decoys marked so far — the game ball itself still needs judging
-function needsReview(f){ const l=labels[f.frame_idx]; return (!l || l.source!=="human" || l.action==="none") && (isFar(f) || isSeeded(f)===false); }
+function needsReview(f){ const l=labels[f.frame_idx]; return (!l || l.source!=="human" || l.action==="none") && (isFar(f) || !isSeeded(f)); }
 function gotoFar(){ for(let k=1;k<=frames.length;k++){ const i=(cur+k)%frames.length; if(needsReview(frames[i])){ cur=i; show(); return; } } finish(); }
 // After labeling, advance to the next far/gap frame needing review; if none remain,
 // fall back to sweeping any still-unlabeled frame (so NORMAL-ball sets, which the far

@@ -55,15 +55,15 @@ megapixels (compute) + shard GB/frame (I/O).
 
 | ID | Hypothesis | Config | Metric | Status | Result |
 |----|-----------|--------|--------|--------|--------|
-| E1 | Establish real source-ball appearance (size/shape vs position) | reference coords, field-masked, conf>0.6, blob-filtered, 3000 frames | size/aspect vs (depth,x) | **done (inconclusive)** | **80% of reference detections are OUT of field (4171/5240 = FPs on sky/trees/spectators).** In-field balls are 2-4px → too few-pixel to measure shape (aspect on 4px = noise); near-ball segmentation failed. ⇒ can't down-select warps by pixel proxy. Field mask is mandatory for any bootstrap labels. |
-| E2 | Pick best warp EMPIRICALLY (pixel proxy too noisy) | W0/W1[/W2] × TW, trained, recall vs the reference model | recall vs the reference model | **revised → train** | pivot: generate pre-warped standard YOLO datasets per warp×TW + bootstrap labels (field-masked reference dets + Dahua clean labels); train on fleet; compare. Simplest trainer path = standard ultralytics on pre-warped jpg+txt (no custom loader needed for v1). |
+| E1 | Establish real source-ball appearance (size/shape vs position) | reference coords, field-masked, conf>0.6, blob-filtered, 3000 frames | size/aspect vs (depth,x) | **done (inconclusive)** | **80% of reference detections are OUT of field (4171/5240 = FPs on sky/trees/spectators).** In-field balls are 2-4px → too few-pixel to measure shape (aspect on 4px = noise); near-ball segmentation failed. ⇒ can't down-select warps by pixel proxy. |
+| E2 | Pick best warp EMPIRICALLY (pixel proxy too noisy) | W0/W1[/W2] × TW, trained, recall vs the reference model | recall vs the reference model | **revised → train** | pivot: generate pre-warped standard YOLO datasets per warp×TW + labels from a reference model (Reolink) + Dahua clean labels; train on fleet; compare. Simplest trainer path = standard ultralytics on pre-warped jpg+txt (no custom loader needed for v1). |
 | E3 | Confirm each survivor feeds the GPU >80% util + iter timing | io_benchmark per config | util, ms/iter, GB/frame | partial | 1060 too slow for yolo26l (smoke >18min); move compute to 4070/3060Ti |
 | E4 | Reolink far-ball ground truth (the gate) | run_ball_detector → far_ball_miner → warped web helper → human | far-ball labels | todo | Reolink = 0 labels |
 | E5 | Train v4 per surviving warp×TW; beat the reference-model far-recall | train_v4 on 4070 + 3060Ti (fan via queue) | far-recall vs the reference model, per camera | baseline reviewed | **HONEST baseline (Mark frame-by-frame review): 35 FPs / 174 → 139 real → 73% coverage, 80% precision @conf0.25** (the 91% was 20% phantoms: shoes/heads/ref-flag/trees/netting/occlusion). v4 target = beat 73% coverage with far fewer phantoms. FP list saved. |
 
 ### Baseline review findings (2026-06-15, Mark frame-by-frame on `irondequoit_ac_review_zoom.mp4`)
 35 FP frames: 60,120,136,144,232,264,268,272,300,304,312,328,332,336,340,348,352,356,380,384,392,396,400,412,440,512,520,528,568,572,576,588,592,596,608 (FP-on-people/objects + occlusion + far-goal netting + trees). Analysis vs these labels:
-- **Confidence is THE discriminator** (real median 0.84 vs FP 0.39). conf≥0.50 → 95% precision keeping 122/139 reals; conf≥0.55 → 97%. **⇒ bootstrap labels use conf≥0.50** (FP pollution 20%→~5%), NOT conf 0.25. Regenerate the killed `gen_labels` with conf 0.5.
+- **Confidence is THE discriminator** (real median 0.84 vs FP 0.39). conf≥0.50 → 95% precision keeping 122/139 reals; conf≥0.55 → 97%.
 - **Field mask is NOT a useful FP filter here, and warns of a warp bug:** 108/139 *real* balls sit ABOVE the detected far touchline (real cy≈303 vs polygon far edge ≈391). ⇒ **the warp band (y_top from the polygon) would CLIP far-corner balls** — extend the far band ≥~90px above the touchline (track_field_margin 50px is too small). Investigate before warping.
 - **Static-location clustering fails** (reals cluster more than FPs — the ball dwells in the far corner).
 | E6 | Joint Dahua+Reolink generalizes (held-out camera) | camera-balanced joint train | per-camera recall, held-out | todo | — |
@@ -132,14 +132,14 @@ earlier "field mask backfires" was an artifact of the wrong/too-low polygon.
   unmeasurable by pixel proxy. **Pivot: stop trying to pick the warp analytically — generate
   pre-warped YOLO datasets per warp×TW and compare trained recall vs the reference model.** Next build:
   `warped_dataset.py` (warp variants W0 crop+iso / W1 aniso + map ball coords → standard YOLO
-  jpg+txt) and a label bootstrap (field-masked reference dets for Reolink + Dahua's clean labels).
+  jpg+txt) and labels (labels from a reference model for Reolink + Dahua's clean labels).
   Then fan training across the 4070/3060Ti and eval. Note: train_v4's custom-trainer scaffold is
   not needed for v1 — pre-warped jpg+txt trains with the stock ultralytics trainer.
 - **2026-06-15 (data pipeline unblocked)** — Built+validated `warped_dataset.py` (W0 crop+iso /
-  W1 aniso + YOLO generator + field-masked bootstrap). **seg00 (warmup) banned from all use.**
+  W1 aniso + YOLO generator + label bootstrap). **seg00 (warmup) banned from all use.**
   Resolved the field-polygon blocker via a keypoint model + `field_detector`.
   Now-autonomous path to a real train→eval cycle: (1) per-game field polygon via the keypoint model;
-  (2) in-game Reolink labels from a reference model on in-game segments, field-masked; (3) Dahua labels
+  (2) in-game Reolink labels from a reference model on in-game segments; (3) Dahua labels
   from manifests; (4) generate W0/W1×TW warped datasets; (5) train on 4070/3060Ti; (6) eval on the
   Irondequoit clip vs the reference-model baseline. No remaining hard external blocker except training-GPU
   speed (1060 slow; 4070/3060Ti are the trainers).

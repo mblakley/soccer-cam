@@ -370,9 +370,10 @@ def ball_restarts(base, gj=None, poly_src=None):
 
     Source priority, robust to header/short lines + missing keys (never raises):
       1) the AutoCam app's <video>.mp4.jsonl with {t, xy} (already on the game timeline, seconds);
-      2) dahua-segment games: autocam_detections.jsonl {seg, f, x, y, conf} (per-segment frame,
-         raw space) -> global seconds via segment global_offset/fps, made upright by the auto-
-         detected 180 flip; ball_track.jsonl (empty for these games) is the fallback."""
+      2) per-segment games (``gj`` given): the game's ball_track.jsonl {seg, f, x, y(, conf)}
+         (per-segment frame, raw space) -> global seconds via segment global_offset/fps, made
+         upright by the auto-detected 180 flip. Single-video callers (the pipeline's
+         ``detect_phases``) never pass ``gj`` and use source 1 only."""
     T, X, Y = [], [], []
     # --- path 1: {t, xy} global-seconds sidecar (reolink) ---
     for f in glob.glob(
@@ -393,11 +394,10 @@ def ball_restarts(base, gj=None, poly_src=None):
             Y.append(float(xy[1]))
         if len(T) >= 100:
             break
-    # --- path 2: per-segment dahua detections {seg,f,x,y(,conf)} -> global seconds, made upright ---
-    # The per-segment detections were produced on the raw (inverted) video so x,y are in RAW space; field_polygon is upright
-    # => rotate 180 when video_rotation is +/-180. Primary source autocam_detections.jsonl (raw
-    # per-frame ball candidates, deduped to the max-conf detection per frame); ball_track.jsonl
-    # (empty for these games) is the fallback. Maps {seg,f} -> global sec via global_offset/fps.
+    # --- path 2: per-segment ball track {seg,f,x,y(,conf)} -> global seconds, made upright ---
+    # The per-segment track is in the raw (possibly inverted) video's space; field_polygon is
+    # upright => rotate 180 when that puts more points inside the field. Rows are deduped to the
+    # max-conf point per frame. Maps {seg,f} -> global sec via global_offset/fps.
     if len(T) < 100 and gj:
         segs0 = gj.get("segments") or []
         segmap = {
@@ -409,13 +409,8 @@ def ball_restarts(base, gj=None, poly_src=None):
         }
         Wg = int(segs0[0]["w"]) if segs0 else 0
         Hg = int(segs0[0]["h"]) if segs0 else 0
-        det = os.path.join(base, "autocam_detections.jsonl")
         bt = os.path.join(base, "ball_track.jsonl")
-        src = (
-            det
-            if (os.path.exists(det) and os.path.getsize(det) > 0)
-            else (bt if os.path.exists(bt) else None)
-        )
+        src = bt if (os.path.exists(bt) and os.path.getsize(bt) > 0) else None
         if src:
             best = {}  # (seg,f) -> (x,y,conf), keep the highest-conf detection per frame
             for ln in open(src, encoding="utf-8"):
@@ -427,9 +422,7 @@ def ball_restarts(base, gj=None, poly_src=None):
                 if seg not in segmap or fr is None or x is None or y is None:
                     continue
                 conf = float(r.get("conf", 1.0))
-                if (
-                    conf < 0.3
-                ):  # drop low-confidence noise (the sidecar keeps candidates down to 0.05)
+                if conf < 0.3:  # drop low-confidence points
                     continue
                 k = (seg, fr)
                 if k not in best or conf > best[k][2]:
@@ -503,7 +496,7 @@ def compute_signals(
     decoded frame size (player-curve in-field test); ``poly_src`` is the upright field polygon in
     source px (ball-restart orientation auto-detect + fusion's center-circle reference). ``base`` is
     the archive folder ball_restarts searches for the ball sidecar (defaults to the video's own
-    directory); ``gj`` is the dahua game.json enabling the per-segment detection path. Reolink /
+    directory); ``gj`` is the dahua game.json enabling the per-segment ball-track path. Reolink /
     single-video callers leave gj=None and rely on the {t,xy} sidecar. ``person_model`` overrides the
     YOLO person-model path (else env / bundled — see ``resolve_person_model``).
 
