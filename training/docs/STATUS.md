@@ -801,7 +801,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 - **`selector_candidate_marathon` RUNNING** (task; waits for the PNG regen to free the decoder, then
   15 games, labeled-first order): `training/cli/dump_game_candidates.py` (cd7864a) — active-play
   stride-8 candidate grid aligned 0-mod-8, resumable 1500-frame chunks →
-  `G:allresearch\selectorullgame\<game_id>\{meta.json, part_*.pkl}`, detector = hn2 (frozen
+  `G:\ballresearch\selector\fullgame\<game_id>\{meta.json, part_*.pkl}`, detector = hn2 (frozen
   champion). **ETA ~5-10 h/game ⇒ 3-6 days; ntfy every 3 games + completion.** Consumers when done:
   static-distractor objects per game (+review galleries), selection-level supervision at scale
   (selector re-open conditions, EXP-BALL-24), hard negatives for B.
@@ -811,7 +811,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 
 - **Phase 0c decode migration FORMALLY VALIDATED (byte-exact):** streaming `build_human_crops`
   rebuild of Fairport 05.30 == production store 137/137 crops, worst mean-abs 0.000/255
-  (`G:allresearch\selector\check_0c.log`). All four Phase-0 gates now PASS (0a byte-exact eval,
+  (`G:\ballresearch\selector\check_0c.log`). All four Phase-0 gates now PASS (0a byte-exact eval,
   0b rank diagnostic, 0c crop rebuild, 0d viewport alignment both layouts).
 - **Candidate overlays LIVE on all 15 priority sets** (2,114 frames, 100% injected, API-verified) —
   Mark labeling with dots; one click/frame = listwise identity supervision.
@@ -1458,7 +1458,8 @@ data-scaling study.
   with the fixed video. The recall run does NOT use 06.08, so it sidesteps the crash entirely.
 
 ### 2026-06-24 — SYNTHESIS: the gap is FAR-ONLY and DETECTOR-bound; selection thread closed (EXP-BALL-08..12)
-- **The whole "5× worse than the reference model" was a far-third measurement artifact.** Re-scoring on clean human GT
+- **The "5× worse than the reference model" headline was measured on far-third-only GT.** The gap holds on clean human
+  GT (`spc_normal1`: our tracker 0.153 vs reference viewport 0.748, EXP-BALL-09) but that sample covers only far-third play. Re-scoring
   with the circular reference-model baseline removed (EXP-BALL-08): honest reference model = **0.748** viewport (not 0.958).
   The reference model's raw detector's per-band selection success on 06.15 climbs **0.27 far → 0.57 mid → 0.71
   near** (EXP-BALL-10); our detector's mid/near selection there was not measured. The measured gap is the **far third**.
@@ -1743,7 +1744,7 @@ training/eval program on the 1060 (venv `G:\pipeline_work\fk\.venv`, `torch\lib`
 
 ### Done (field-outline filter — the prerequisite for v3)
 The in-house **field_outline v2** keypoint model (ResNet18, 10 kpts, resolution-agnostic,
-trained on labels from a reference model; not open-released; v3 replaces it) is trained, validated, exported, published,
+trained on labels from a reference model; its weights are not openly released — the published asset below is encrypted; v3 replaces it) is trained, validated, exported, published,
 and registered:
 - Trained on the full reference-labelled corpus: **53 games (dahua 1092 + reolink 592 + other 41
   frames), 1725 trainable frames**, orientation read from the game registry (not detected).
