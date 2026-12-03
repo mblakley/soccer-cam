@@ -241,10 +241,12 @@ async def _run_detector(
     from functools import partial
 
     from video_grouper.inference.phase_detector import detect_phases
+    from video_grouper.models.match_info import half_length_for_group
 
     polygon = _load_field_polygon(group_dir, combined_video_path)
     if not polygon:
         return None
+    half_length = half_length_for_group(group_dir)
     return await asyncio.to_thread(
         partial(
             detect_phases,
@@ -253,6 +255,7 @@ async def _run_detector(
             truncated_start=truncated_start,
             truncated_end=truncated_end,
             anchors=anchors,
+            half_length_minutes=half_length,
         )
     )
 

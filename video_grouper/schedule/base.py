@@ -20,6 +20,21 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, ClassVar
 
+# A half shorter or longer than this is not a real setting (TTT allows 1-120).
+HALF_LENGTH_RANGE_MINUTES = (1, 120)
+
+
+def parse_half_length(value: Any) -> int | None:
+    """A half length in whole minutes, or None when absent or not plausible."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        minutes = int(str(value).strip())
+    except ValueError:
+        return None
+    lo, hi = HALF_LENGTH_RANGE_MINUTES
+    return minutes if lo <= minutes <= hi else None
+
 
 @dataclass(frozen=True)
 class ScheduledGame:
@@ -40,6 +55,10 @@ class ScheduledGame:
     # match_info.ini and reported to TTT with the recording, so the video
     # attaches to that game instead of TTT re-matching on time.
     ttt_game_id: str = ""
+    # The planned length of one half in minutes, when the source knows it
+    # (TTT: the coach's setting). The phase detector uses it in place of its
+    # adult-length defaults; None keeps those defaults.
+    half_length_minutes: int | None = None
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def to_match_info(self) -> dict[str, str]:
@@ -55,6 +74,10 @@ class ScheduledGame:
         # Always present: "" means "not a TTT game", which clears an id left by
         # an earlier match of the same recording.
         info["ttt_game_id"] = self.ttt_game_id
+        # Likewise always present: "" clears a half length from an earlier match.
+        info["half_length_minutes"] = (
+            str(self.half_length_minutes) if self.half_length_minutes else ""
+        )
         return info
 
 

@@ -3178,3 +3178,33 @@ per-recording state.
 Selection uses the configured or embedded learned selector when available. With
 no selector, rank in-field candidates above a confidence floor, giving a small
 bonus near the previous pick. A missed sample breaks continuity and interpolation.
+
+## Decision: the phase detector checks its fit against the scheduled half length when it has one (2026-12-03)
+
+**Context.** The sanity gate in `phase_detector._fuse_core` assumed adult-length games: a
+2nd half of 15-50 min and halves within 3 min of each other. Youth halves (25, 30, or 12 min
+for the youngest) and normal stoppage time fail it, and nothing told the detector how long
+a half should be. TTT's camera schedule now carries the coach's `half_length_minutes`.
+
+**Decision.** The value goes TTT schedule -> `ScheduledGame.half_length_minutes` ->
+`match_info.ini [MATCH] half_length_minutes` -> `detect_phases(half_length_minutes=...)`
+(both the `phase_detect` step and the game-start resolver read it from the group's
+match_info.ini). When it is known:
+
+- **Gate:** each half must lie within half +/- max(5 min, 15% of half) (`PHASE_HALF_TOL_MIN`,
+  `PHASE_HALF_TOL_FRAC`). This replaces the 15-50 min range and the 3-min asymmetry check.
+  The break range (2.5-18 min) is unchanged; it does not depend on the half length.
+- **End prior:** the full-time whistle is searched from (half - tol) after the 2nd-half
+  kickoff, preferring whistles no later than (half + tol). With no whistle at all and a
+  player-curve end that disagrees with the plan, the end is the 2nd-half kickoff + half.
+- **Kickoff prior:** the symmetric prior (halftime - observed 2nd half) stays while the
+  observed 2nd half agrees with the plan, since it carries the same stoppage time as the
+  1st. When they disagree, it becomes halftime - half.
+
+When the value is absent, every path is unchanged (`tests/test_phase_half_length.py`
+asserts it, and the golden fixtures in `test_phase_fusion.py` still match).
+
+**Not validated on real games.** The tolerance comes from synthetic tests, not a scorecard
+run: no labelled game in the phase scorecard has a recorded half length yet. Re-score once
+some do.
+

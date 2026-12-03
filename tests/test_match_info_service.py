@@ -152,6 +152,7 @@ class TestScheduledGame:
             "date": "2026-06-01",
             "time": "11:00",
             "ttt_game_id": "",
+            "half_length_minutes": "",
         }
 
     def test_a_known_ttt_game_id_is_written(self):

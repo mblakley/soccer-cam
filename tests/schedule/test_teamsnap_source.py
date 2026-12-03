@@ -39,6 +39,7 @@ class TestTeamSnapSource:
             "opponent_team_name": "Rivals",
             "location": "Field 3",
             "ttt_game_id": "",
+            "half_length_minutes": "",
         }
 
     def test_follows_the_service_enabled_flag(self):

@@ -2,6 +2,16 @@
 
 *Last updated: 2026-12-02 — setup ends in an illustrated first-recording guide.*
 
+
+## 2026-12-03 — Phase detection uses the scheduled half length
+
+- TTT's camera schedule `half_length_minutes` is now written to `match_info.ini` and passed
+  to the phase detector by the `phase_detect` step and the game-start resolver.
+- When it is known, the sanity gate checks each half against it (+/- max(5 min, 15%))
+  instead of the adult 15-50 min / 3-min asymmetry defaults, and it anchors the full-time
+  search and the kickoff/end priors. No value = no change. See DECISIONS 2026-12-03.
+- Not yet scored on real games with a known half length (none labelled yet).
+
 ## 2026-12-02 — First-recording guide after setup
 
 Finishing setup for the first time opens `/setup/getting-started`: four illustrated
