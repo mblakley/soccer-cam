@@ -12,7 +12,7 @@ both and ``ball_select`` uses it when no ``select_model_path`` is set. The
 embedded copy is read back through onnxruntime and must be byte-identical.
 
     python -m training.cli.export_ball_detector \
-      --ckpt G:/ballresearch/runs/hm_reolink_hn2/best.pt \
+      --ckpt <research-dir>/runs/hm_reolink_hn2/best.pt \
       --out G:/ballresearch/selector/models/ball_detector_hn2.onnx
 """
 

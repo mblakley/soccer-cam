@@ -160,12 +160,12 @@ measure" had biased v1 flat.)
 Far balls top out at ~8.5px native (an information ceiling — can't upscale detail in); the warp + wide far field put
 more pixels on them than a uniform downscale would, which is the headroom to beat the reference.
 
-## Far-ball label mining (velocity-gap heuristic) — how we exceed the reference
+## Far-ball label mining (velocity-gap heuristic)
 
-Critical realization: the reference tracker **also misses far balls**, so its detector cannot be our ground truth
-for the far field (the experiment-v2 gradient is biased to balls it could find; the true far gradient is steeper).
-The only way to get far-ball labels — and to train a model that sees *farther than the reference* — is to find the
-moments no detector fires and have a **human** label them.
+Critical realization: detectors **miss many far balls**, so detector output cannot be our ground truth
+for the far field (the experiment-v2 gradient is biased to balls a detector could find; the true far gradient is
+steeper). The only way to get far-ball labels is to find the moments no detector fires and have a **human** label
+them.
 
 **The miner (validated on 05-27):** track the ball; for each detection **gap**, look at the pre-gap velocity. If the
 ball was **moving toward the far touchline** (upward, `vy < 0`) and was last seen in the **far field** (upper rows),
