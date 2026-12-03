@@ -2454,7 +2454,7 @@ meters are projection-noise-dominated and were retired after a vision check (EXP
    losses; a genuine partial reads mid. T3 window semantics: agree >= 0.9 both-tracking, <= 0.15 loss.
 2. Sampling the reference model's behavior on Spencerport found loss modes EVERYWHERE the telemetry looked
    interesting: fast-pan chases, far-side blindness, and a 16 s referee-follow. Its own VIEWPORT is far
-   weaker than its detections (the 0.845 far bar is dets->OUR tracker) — the viewport-vs-viewport
+   weaker than its detections (the dets->OUR tracker bar is 0.809 far / 0.845 overall) — the viewport-vs-viewport
    product comparison is a lower bar on this game than detection metrics implied.
 3. Mining lesson (Mark): "viewport follows own detections" self-selects parked balls; add a detection
    PATH-LENGTH floor to find dynamic-tracking windows. The two found (250-270 m travel, 0.8-0.96
@@ -2870,7 +2870,7 @@ loosening generalizes — far 0.455→0.727. (3) The tracker adds real value —
 more). **Corrected:** the single-game optimum (a0.3, mj40, v20) was **Spencerport-overfit** — on Iron it
 gives far 0.455 vs 0.727 at the tighter a1.0/mj25, and **α=1.0 beats α=0.3 decisively** (the hard-neg
 detector's scores are now worth trusting). → robust default set to **α=1.0, mj=25, v=12** (Spc far
-0.648/near 0.189; Iron far 0.545–0.727/near 0.312). Far cross-validated ~0.55–0.73 (target 0.845 — closer,
+0.648/near 0.189; Iron far 0.545–0.727/near 0.312). Far cross-validated ~0.55–0.73 (target 0.809 — closer,
 not there); NEAR still ~0.19–0.31 (target 0.978) — the open frontier (EXP-DIST-19).
 
 ## EXP-DIST-19: hard-neg fine-tune (modest far gain) + near is a TWO-part problem (2026-07-02)
@@ -2896,7 +2896,7 @@ not enough. (b) **global-path tracker** — argmax (0.378) beats every tracker c
 single global-smooth Viterbi sacrifices the minority near-excursions (90 near vs 330 far) to keep the far
 track smooth. Neither yields to a config tweak. → the near fix needs a **near-focused detector pass**
 (more near GT / near-distractor hard-negs) AND a **non-global-single-path selector** (mode-aware /
-per-frame-competitive — the world-model). Far (0.648, target 0.845) is candidate-quality-limited.
+per-frame-competitive — the world-model). Far (0.648, target 0.809) is candidate-quality-limited.
 Cross-game validation (Irondequoit, held-out) running.
 
 ## EXP-DIST-18: the app's "viewport/sidecar" is camera FRAMING, not ball detection — real bar reset (2026-07-01)
@@ -2949,7 +2949,7 @@ and `static_w=2.0` stayed best (raising alpha / cutting static both hurt); Kalma
 size & support priors hurt/null. Shipped as the `RerankConfig` default.
 
 **Still open:** (1) far 0.618 < ceiling 0.933 — our candidates are noisier than the reference model's
-(reference-dets→our-tracker 0.845); cleaner scores (hard-negatives) is the next
+(reference-dets→our-tracker 0.809 far); cleaner scores (hard-negatives) is the next
 far lever. (2) NEAR 0.222 ≪ 1.0 ceiling and ≈ argmax — a single global-smooth path can't cheaply follow
 far↔near excursions; needs per-frame trust / mode-aware selection (the world-model). (3) Validate
 mj40/v20 across the held-out span before fully trusting the new default (sweep-optimum on one game).
@@ -4064,7 +4064,7 @@ transparency check.
 | **detector candidate ceiling (top-12)** R15 | **0.845** (71/84) | 0.833 (15/18) | 0.814 (35/43) | 0.913 (21/23) |
 | candidate ceiling (top-20) R15 | 0.905 (76/84) | 0.889 (16/18) | 0.907 (39/43) | 0.913 (21/23) |
 | **Reference model (RAW DETECTION = det top-1)** R15 | 0.464 | 0.222 | 0.465 | 0.652 |
-| Reference model VIEWPORT (tracked) | N/A — render crashed @ f1078, no GT overlap |
+| App camera framing (viewport) | N/A — render crashed @ f1078, no GT overlap |
 | **selection success P(top-1 hit \| ball in top-12)** R15 | 0.549 (39/71) | **0.267** (4/15) | 0.571 (20/35) | **0.714** (15/21) |
 | nearest-candidate median (detection floor) | 2.4 m | 3.1 m | 3.5 m | 0.5 m |
 
@@ -4256,8 +4256,8 @@ artifact.** On Mark's clean human GT the detector's normal/far-play top-1 R15 is
 close to the N=1 proxy-GT number (0.155). The two differ in both checkpoint (N=1 vs N=4) and GT (proxy vs
 human), so this does not isolate the effect of cleaning the GT; it does show the detector's normal number is
 low on clean GT too. What the artifact *did* distort was the
-**comparison**: it inflated the reference model's apparent edge (circular `ac_R15` 0.958 vs the honest viewport 0.748) and
-slightly depressed the ceiling (0.629 → 0.658). So the headline "the reference-label detector collapses on normal-ish play while
+**comparison**: it inflated the reference model's apparent edge (circular `ac_R15` 0.958 vs the honest viewport 0.748). The
+ceiling moved 0.629 (N=1, proxy) → 0.658 (N=4, human); with both checkpoint and GT changed, the cause is not isolated. So the headline "the reference-label detector collapses on normal-ish play while
 the reference model wins" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
 artifact** (ceiling 0.658 ≫ top-1 0.153). Caveat to weigh next: `spc_normal1` turned out to be far-third GT,
 so this confirms the collapse on FAR-ish play but still leaves true near/mid-field discrimination only

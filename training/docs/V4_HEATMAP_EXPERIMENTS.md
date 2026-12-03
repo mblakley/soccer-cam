@@ -77,11 +77,11 @@ C onward use engine v2: fixed band (all=162, **veryfar=131 = the reference model
 | G | aug2 | 1e-4 | 24 | 40 | 0.735 | 0.71 | **0.641** (25/39) | base24 → refmissed jumps; veryfar lags; fp 22 |
 | H | aug2 | 1e-4 | 16 | — | 0.716 | 0.733 | 0.513 | sigma8 (bigger blob) — no gain |
 | I | aug3 | 1e-4 | 16 | — | 0.679 | 0.725 | 0.538 | +cutout — slightly hurt |
-| **J** | **aug2** | **5e-4** | **24** | — | 0.753 | **0.779** | **0.641** (25/39) | **CHAMPION: beats the reference model veryfar AND best refmissed (recovers 25/39 balls the reference model missed)**; fp 16 |
+| **J** | **aug2** | **5e-4** | **24** | — | 0.753 | **0.779** | **0.641** (25/39) | **CHAMPION: best crop-eval veryfar AND best refmissed (recovers 25/39 balls the reference model missed)**; fp 16 |
 
 _The reference model baseline (honest, full set): all 0.76 (123/162), **veryfar 0.74 (97/131)**, refmissed 0 (by def)._
 
-**Champion = J** (base24, aug2 blur+illum, wd 5e-4, sigma6): veryfar 0.779 > the reference model 0.74, and **refmissed
+**Champion = J** (base24, aug2 blur+illum, wd 5e-4, sigma6): crop-eval veryfar 0.779 (the reference model's 0.74 is a full-frame score, a different task), and **refmissed
 0.641** — recovers 25 of the 39 balls (64%, all distances) the reference model missed. E edges veryfar (0.786) at much lower
 refmissed (0.46); J's capacity + weight-decay wins the *far-ball* goal. Cutout (I) and sigma8 (H) didn't help.
 
