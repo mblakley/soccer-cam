@@ -11,7 +11,7 @@ Design constraints on the features (each backed by a documented negative result)
 
 - **NO appearance** (learned appearance discrimination collapses held-out).
 - **NO track-history kinematics** (exposure bias: at train time the history would be
-  the label track's clean positions, at inference the model's own imperfect one). Only
+  the clean label track, at inference the model's own imperfect track). Only
   per-frame + SYMMETRIC-window features — the pipeline is offline, so looking at
   t±1, t±2 is legal and identical at train and inference.
 - Score enters as rank/percentile (in-frame and within the game's depth band), not

@@ -543,7 +543,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   (seg7/seg11 sets built from a 1 Hz excursion scan, vision-verified active play; first seg15/16
   attempt hit the post-whistle bench period — Mark caught it).
 - **Whole-game windy Fairport vs the reference model** (hn2 dump replay, 82 reachable GT): OUR 0.683 R15m /
-  1.3 m median vs the reference model viewport 0.050 / 47 m. Wind breaks the reference model far harder than us.
+  1.3 m median vs the reference-model viewport 0.050 / 47 m. Wind breaks the reference model far harder than us.
 - **sig50 (σ=5): rejected** on three reads (EXP-DIST-58); σ=4 confirmed. Laptop DirectML eval
   path certified against server anchors to the digit.
 - **diff5: ceiling ties hn4 (0.965 far), far ordering worse** (EXP-DIST-59) — encodings don't pay
@@ -613,7 +613,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   `EncodingPrelude` computes `(g_t, g_{t-1}-g_{t-2}, g_t-g_{t-1})` IN-GRAPH — the ONNX contract stays
   raw gray frames, `ball_detector.py` untouched; `load_detector_checkpoint()` (geometry inferred from
   the state dict, encoding from ckpt metadata, `--base` mismatch = hard error) now used by trainer
-  resume, export, eval_detector, dump_game_candidates, mine_hard_negatives. `--input-encoding
+  resume, export, eval_detector, dump_game_candidates, mine_hard_negatives (tool since removed). `--input-encoding
   {gray3,diff3}`, default byte-identical (tested: gray3 prelude is the literal identity).
 - **POCs (laptop, real Spencerport footage):** (1) export CLI round-trip of a diff3 ckpt — parity
   5.96e-08, Sub/Concat ops in-graph, input still `frames (1,3,h,w)` dynamic, metadata_props stamped;
@@ -730,8 +730,8 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   phys σ5 + bridge 2): **Spc NEAR .602→.707 (v4→v5), FAR ~.58, benchmark-human .782, 23 loss
   windows**. Iron re-scored on Mark's new 270-label our-loss GT (adversarially placed ON our failure
   windows — expected to read low): bench-h .571, 10 loss windows.
-- **Best-of viewport benchmark live** (`build_viewport_benchmark` + `replay_fullgame --benchmark`,
-  Mark's design): tier-A human labels + tier-B the reference model self-consistent detections (calibrated
+- **Best-of viewport benchmark live** (`build_viewport_benchmark` + `replay_fullgame --benchmark`, tools since removed;
+  Mark's design): tier-A human labels + tier-B reference-model self-consistent detections (calibrated
   .94-1.00, EXP-DIST-33); benchmarks + per-game scorecards across all 17 games; hybrid verdict:
   static_w=2 free win, alpha rejected (doubles teleports).
 - Instrument calibration (EXP-DIST-33), physics transitions (EXP-DIST-32: teleports 1328→18),
@@ -759,7 +759,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 - **Marathon 9/15** (Pittsford 06.01 in flight; ~4-5 h/game, completion ETA July 7 evening; server-side
   stall monitor `selector_marathon_monitor` ticking, 0 stalls). Supervision built for all 8 complete
   games: **25,813 frames / 942 gold / 333 none** (`sel_labels_*_full.json`).
-- **Selector v2 trained at 8-game scale** (`kill_test_selector` now takes fullgame dirs; held-out guard
+- **Selector v2 trained at 8-game scale** (`kill_test_selector` (tool since removed) now takes fullgame dirs; held-out guard
   refuses Spencerport 05.31 / Irondequoit 06.15 in training pairs). First run was poisoned by TWO
   train/eval feature mismatches — stride (cont_* per-step vs per-frame) and size_ratio (train lacks
   sizes, eval has them). Both fixed (`297c363`, stride-invariant meters-per-frame + per-feature
@@ -808,7 +808,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   blue=top-5) — RUNNING over the 15 priority sets (task `selector_inject_sets`, ETA ~10:30).
   Labeling priorities for Mark: held-out Spencerport sets first (seg10/hard/seg3 + spc_hard_review +
   spc_tracker_uncertain1), then the 7 training-game `__hard` sets + heat_0527_c + heat_0615_lowconf.
-- **Static-distractor mining (Mark's idea) VALIDATED** (`mine_static_distractors`, cb6fde2): on OUR
+- **Static-distractor mining (Mark's idea) VALIDATED** (`mine_static_distractors`, cb6fde2; tool since removed): on OUR
   held-out Spc dump — **13 label-confirmed static distractor objects, top one in 98% of frames**
   (1,717 dets) — a large share of the rank-11+ burial, confirmed by existing clicks alone. The reference model's
   own det stream has ~none (its precision IS the selection gap, localized). Tiered output; static
@@ -824,7 +824,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 ## 2026-07-03 (later) — ball-selector iteration STARTED (branch `feat/ball-selector`)
 
 Plan approved by Mark: **selection-level supervision** (dense selector supervision = labels from a
-reference model snapped onto OUR candidates, human labels as gold overlay) + listwise learned emission + person/play-
+reference model, with human labels overriding them) + listwise learned emission + person/play-
 density head + ball-state machine + uncertainty-aware viewport; success bar unchanged (SELECTED far
 >0.845 / near ≥0.978, then track continuity + viewport-divergence vs the reference model). Branch
 `feat/ball-selector` off `origin/feat/homegrown-ball-detector`, dedicated worktree
@@ -837,9 +837,9 @@ density head + ball-state machine + uncertainty-aware viewport; success bar unch
 flat at every threshold = saturated raw scores. Full numbers in EXPERIMENTS.md EXP-DIST-22.
 Also fixed 3 stale unit tests on the branch (Reolink image-setting count, field_detect fake signature).
 
-**Phase 0c decode migration COMMITTED (7475c67):** `build_heatmap_crops` + `mine_hard_negatives` now
+**Phase 0c decode migration COMMITTED (7475c67):** `build_heatmap_crops` + `mine_hard_negatives` (tool since removed) now
 stream label windows via `iter_frames_from_segments` (non-combined bases = one synthetic segment);
-`build_human_crops`/`build_far_label_queue` switched dict → streaming. ruff + 1501 unit tests green.
+`build_human_crops`/`build_far_label_queue` (tool since removed) switched dict → streaming. ruff + 1501 unit tests green.
 STILL TO VERIFY server-side: rebuild one game's crops (Fairport) and compare vs the old store —
 queued behind the 0a eval job (GPU/decode contention).
 
@@ -853,8 +853,8 @@ is still queued as the formal check).
 **Phase 1 KILL-TEST HARNESS BUILT + CHAIN RUNNING (0ed39a1; task `selector_kill_chain`, no time
 limit).** New: `world_model/selector_features.py` (14 context dims, knockout families),
 `models/selector_net.py` (listwise softmax over K+1, pooled none-logit, temperature-calibrated, lazy
-torch), a selector-label builder (labels from a reference model snapped onto OUR candidate dumps,
-stability-filtered, human gold ×20, active-play gated — plumbing-verified on real Spencerport data:
+torch), a selector-label builder (labels from a reference model, with human labels overriding them —
+plumbing-verified on real Spencerport data:
 12,313 → 393 supervised dump frames) and a kill-test trainer (learned-argmax + rerank-emission replay +
 knockout sweep); both removed from the repository (private archive). Chain: dump Cleveland + Chili with
 `hm_reolink_hn2` (~80 min each, measured) → build labels → kill test on held-out spc/iron hn2 dumps.
@@ -928,8 +928,8 @@ the private archive. Repo-side takeaways:
   Real target = **find THE game ball as ONE continuous track** (identity + continuity through occlusion),
   measured by track length/continuity — not per-frame hit rate. → **task #17 (world-model/selector).**
 - **Raw-segment decode infra landed** (`data_prep/segment_decode.py`; see EXP-DIST-21 / DECISIONS
-  2026-07-02). Wired into `build_far_label_queue`, `build_human_crops`, `eval_detector`. STILL TODO:
-  `heatmap_dataset.build_heatmap_crops` + `mine_hard_negatives`; validate refactored `eval_detector`
+  2026-07-02). Wired into `build_far_label_queue` (tool since removed), `build_human_crops`, `eval_detector`. STILL TODO:
+  `heatmap_dataset.build_heatmap_crops` + `mine_hard_negatives` (tool since removed); validate refactored `eval_detector`
   against the old-code candidate dump; switch the two queue/crop builders from dict → streaming.
 
 ## Homegrown ball detector — first training round (2026-06-30)
@@ -964,8 +964,9 @@ plus a watcher that early-stops training at a val-recall plateau (no new best fo
 **UTF-16BE** (`Get-Content -Encoding BigEndianUnicode`). Branch `feat/homegrown-ball-detector`.
 
 **Success bar (Mark, restated 2026-07-01):** OUR `detector→tracker` must **match the reference model on
-near+medium balls and beat it on far**, scored per band (ALL / NEAR+MED / FAR) together with our per-frame
-candidate ceiling.
+near+medium balls and beat it on far**. `eval_detector` reports, per band (ALL / NEAR+MED / FAR), our
+detector→tracker hit rate and our per-frame candidate ceiling; the reference-model comparison numbers
+are in EXP-DIST-16.
 
 **RESULT (2026-07-01) — goal NOT met; clear diagnosis (EXP-DIST-16 for the table).** Held-out
 Spencerport: OUR detector→tracker R15m **0.24** (median 51 m) — does NOT follow the ball. Our detector
@@ -1387,7 +1388,7 @@ Build order (precious/at-risk data first; verify each on a sample game before bu
 2. **`ball_labels.jsonl` consolidator** — `D:\training_data\far_label\*\labels.json` (27 sets) → per-game next to video,
    `{seg,f,a,p,src,set,ts}`, provenance preserved. Gets the precious human labels off transient D:. Merge gamedata
    `labels.jsonl`.
-3. **the reference-viewport sidecar** — convert the 61 the reference-model viewport dump → next to video `{seg,f,v}`.
+3. **the reference-viewport sidecar** — convert the 61 reference-model viewport dumps → next to video `{seg,f,v}`.
 4. **the reference-detection sidecar** — convert marathon `detections.json` → next to video `{seg,f,d:[[x,y,conf]]}` (run on
    completed games; finalize when marathon hits 72/72).
 5. **`ball_track.jsonl`** — migrate gamedata `track.jsonl` → next to video.
@@ -1488,7 +1489,7 @@ data-scaling study.
   191/51 (and `heat_0615_normlowconf1` still 116/4, untouched). **All 51 Mark `frame_idx` present in the new
   manifest, 0 orphaned labels.** `/strip/{i}` → 200 ~5.5 MB for new far frames (16300, 18680, 98440) + Mark
   frames (320, 10000). **Vision-checked NEW far frame 18680** (lowconf+far, seeded=true): small far ball
-  high on the field near the far touchline, the reference model hint crosshair on it, inside the green polygon — exactly
+  high on the field near the far touchline, the reference-model hint crosshair on it, inside the green polygon — exactly
   the reference-weak far case the set targets.
 - **Ready-to-click URL:** `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_gaps1`
   (140 frames still unlabeled; F far-sweep / click ball / N not-visible / O out-of-play).
@@ -1502,7 +1503,7 @@ data-scaling study.
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field where the reference model is
   genuinely uncertain (low-conf) — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
-- **Built `heat_0615_normlowconf1` (116 frames)** from the now-COMPLETE game-wide CPU the reference model dets
+- **Built `heat_0615_normlowconf1` (116 frames)** from the now-COMPLETE game-wide CPU reference-model dets
   (`det0615\ball_dets_0615.json`, snapshotted first). Selection: **NORMAL band cy>700** (excludes the far
   third the existing FAR sets cover at cy≤~480-700) + **low conf [0.08,0.40)** (above the 0.05 floor, below
   the reference model's ~0.40 confident threshold) + ambiguous (close 2nd candidate); gated to Mark's active-play
@@ -1512,7 +1513,7 @@ data-scaling study.
   `G:\ballresearch\build_0615_normlowconf.py` (copy; existing builders + `heat_0615_gaps1` untouched).
 - **Manifest `band:"normal"`, `far_cut:0`** so the labeler classifies NO frame as "far" — these are reached
   via the **Next-unlabeled (U)** sweep / the pending auto-advance fix, NOT the far (F) sweep (every frame is
-  reachable today via `gotoUnlabeled`, which has no far/reference gate; the reference model hint still renders).
+  reachable today via `gotoUnlabeled`, which has no far/reference gate; the reference-model hint still renders).
 - **Ready-to-click URL:** `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_normlowconf1`
   (use **U / "Next unlabeled"**; C accept the seeded guess, click to correct, N not-visible, O out-of-play).
 - **Verified live (no restart):** `GET /api/far-label/heat_0615_normlowconf1` → 200, 116 frames, band=normal;
@@ -1594,7 +1595,7 @@ data-scaling study.
   `F:\archive\ball_ref\<game>\`) **or** human far-labels — do NOT contend with the curve's CUDA job.
 
 ### 2026-06-24 — Built 6/15 far-label CONFIRM set `heat_0615_gaps1` from PARTIAL CPU detections (curve untouched)
-- **Built a 53-frame high-value far-label set from the in-progress CPU the reference model detection job**
+- **Built a 53-frame high-value far-label set from the in-progress CPU reference-model detection job**
   (`detect_0615.py`, stride-20, still running — covered ~frames 0–15980 / 800 sampled at build time).
   Set: `D:\training_data\far_label\heat_0615_gaps1\` (53 strips + `manifest.json`), served at
   `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_gaps1`
@@ -1630,7 +1631,7 @@ data-scaling study.
   92% in eval mask). The NORMAL collapse number from the old curve is **not interpretable** (4-game train
   + confounded GT).
 - **NORMAL eval is confounded (must fix before believing any normal number):** the curve's NORMAL GT =
-  the reference model dets conf≥0.40 + viewport-x within 500 px, with **no Y / no on-field test** → **45% (128/283)
+  the reference-model dets conf≥0.40 + viewport-x within 500 px, with **no Y / no on-field test** → **45% (128/283)
   off-field or outside the eroded eval band-mask**, capping the ceiling ~0.55 regardless of the model.
   A CPU-only `reeval_clean.py` (server scratch) re-scores with an on-field + in-band NORMAL GT
   to separate artifact from real weakness.
@@ -1695,7 +1696,7 @@ IoU-mAP is meaningless. **v4 is now a ball-center HEATMAP + multi-frame detector
 - Edge budget: 90 min @ 20 fps in <24 h = 1.25 fps; the heatmap net runs far faster on CPU
   (ONNX/CoreML/TFLite). Optimize for accuracy, not speed.
 ### OVERNIGHT 2026-06-16 — trained + evaluated; full record in `V4_HEATMAP_EXPERIMENTS.md`
-Mark labeled far balls on `heat_0527_segA` (62) + `_d` (8) + rejected 34 the reference model FPs. Ran the heatmap
+Mark labeled far balls on `heat_0527_segA` (62) + `_d` (8) + rejected 34 reference-model FPs. Ran the heatmap
 training/eval program on the 1060 (venv `G:\pipeline_work\fk\.venv`, `torch\lib` on PATH). Key outcomes:
 - **Root-cause bug fixed (committed):** the field band was cropped at the ground far line with no upward
   margin → ~33% of very-far GT balls were cropped out (uncountable). Fixed: band built from the

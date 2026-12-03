@@ -1733,8 +1733,8 @@ async def get_field_boundary_panoramic(
 # ------------------------------------------------------------------
 # Self-contained click-to-locate labeler for FAR balls — the hard cases where no
 # automatic detection can stand in for ground truth. Each "set" is a
-# directory under FAR_LABEL_DIR with a manifest.json (built by the far-label
-# builder from a raw clip + far_ball_miner) and pre-extracted far-field crop
+# directory under FAR_LABEL_DIR with a manifest.json (produced outside this
+# server; existing sets are served as-is) and pre-extracted far-field crop
 # strips. Labels are collected in SOURCE pixel coords and stored next to the set.
 # Independent of the tile-pack/manifest system (clips aren't tiled).
 

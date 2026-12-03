@@ -1136,7 +1136,7 @@ ad-hoc backup (`index.prehn5.json`).
 - `index_vN.json` snapshots are IMMUTABLE and content-addressed (16-hex sha of the canonical
   JSON); freezing identical content twice returns the same version. Never edited, never deleted.
 - `index.json` remains the CURRENT alias (all existing readers keep working), but every mutator
-  (`mine_hard_negatives`, `build_human_crops`) pins the store BEFORE and AFTER its write, and
+  (`mine_hard_negatives` (tool since removed), `build_human_crops`) pins the store BEFORE and AFTER its write, and
   `build_heatmap_crops` freezes v1 at creation — both sides of any change are recoverable forever.
 - Every consumer pins provenance automatically: `HeatmapCropDataset` freezes+records
   `(index_version, index_sha)` on construction; `train_v4_heatmap` prints a `DATA:` line at startup
@@ -1199,7 +1199,7 @@ to raw-segment frame `f` (0.00 diff, incl. cross-segment).
 **Decision.** Extract wanted frames from the **raw per-segment clips** via `data_prep/segment_decode`
 (`global = segment.global_offset + f`; GOP=20 / VFR-aware keyframe-seek + presentation-order PTS
 matching). Frame-exact, corruption-isolated per segment, and fast (decode ~one GOP per label). Applies
-to `build_far_label_queue` and `build_human_crops`; replaces the earlier stop-at-corruption stopgap.
+to `build_far_label_queue` (tool since removed) and `build_human_crops`; replaces the earlier stop-at-corruption stopgap.
 **Trade-off.** Building the per-segment PTS map demuxes the whole clip (I/O), so the win is avoiding
 the full *decode*, not the full read — still ~an order of magnitude less decode work than sequential.
 
@@ -1939,7 +1939,7 @@ Label sources are tracked separately so we can always compare model performance 
 - Only human verification of the trajectory confirms ground truth
 - Retraining is valuable when track gaps exist that new labels could fill
 - The flywheel naturally converges: longer tracks → fewer gaps → fewer human reviews → less retraining needed → done
-**Trade-off:** Harder to measure automatically than mAP. Requires trajectory building + human review to evaluate. But it's the metric that actually matters for the reference use case.
+**Trade-off:** Harder to measure automatically than mAP. Requires trajectory building + human review to evaluate. But it's the metric that actually matters for the automated camera-framing use case.
 
 ## 2026-07-01: Phase-detection trim backup decoupled from the NTFY buffer (60s)
 

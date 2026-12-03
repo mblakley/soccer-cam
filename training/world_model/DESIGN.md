@@ -161,10 +161,10 @@ retraining**? If yes, the spine is proven before any GPU training.
 reuses J's exact warp/mask/model (`hm_J.pt`, base24) READ-ONLY from `G:\v4bench`, but stores the **top-12
 peaks per frame** (not the global argmax) for every frame of the held-out Irondequoit clip (705 frames,
 ~1.7 s/frame on the 1060). `iron_eval.py` then runs the per-frame-argmax baseline vs `run_tbd` over the
-consecutive-frame peaks and scores center-distance recall (R=20, splits all/veryfar/acmissed).
+consecutive-frame peaks and scores center-distance recall (R=20, splits all/veryfar/refmissed).
 
 **Baselines (from the session's `hm_fulleval_results.jsonl`, same 162/131/39 GT):**
-- The reference model: all 0.76, **veryfar 0.74**, acmissed 0.0.
+- The reference model: all 0.76, **veryfar 0.74**, refmissed 0.0.
 - champion-J full-frame *search* (global argmax): veryfar **0.07–0.30** (settings-dependent), false-fire ~76%.
 - champion-J *track_oracle* (window anchored on the prev-frame GT — the greedy ceiling): **veryfar 0.473**.
 - champion-J *gated_track* (real causal tracker): veryfar **0.0** (locks onto the strongest distractor).
@@ -263,7 +263,7 @@ Two findings overturn the interim pessimism:
 
 At viewport scale the world-model lifts far-ball area-recall **0.39 → 0.74–0.84** — near the
 candidate-recall ceiling, i.e. it recovers nearly every frame where the ball is detectable at all, on J's
-existing heatmap with **no retraining**, and recovers **15% of the balls the reference model missed** (acmissed@20
+existing heatmap with **no retraining**, and recovers **15% of the balls the reference model missed** (refmissed@20
 0.0 → 0.154). **"Continuity beats appearance" confirmed:** `pick=closest` >> `pick=score`. (The committed
 `iron_eval` uses the **restart-safe** suppression default → 0.305 / 0.557 / **0.740**; the 0.84 row uses
 more aggressive static suppression, safe only on no-restart clips.)
