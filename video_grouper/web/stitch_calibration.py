@@ -2368,6 +2368,9 @@ function applyState(st) {
   if (ms === 'running') setTimeout(pollState, 2000);
   $('apply').disabled = !st.has_snapshot || !st.camera_addon;
   $('dryrun').disabled = !st.camera_addon;
+  // Reading the camera's installed state needs the add-on too.
+  S.cameraAddon = !!st.camera_addon;
+  if (!S.cameraAddon) $('camread').disabled = true;
   $('save').disabled = !st.has_snapshot;
   renderSteps(); renderFreshness(); draw();
 }
@@ -2420,7 +2423,7 @@ function snap() {
       $('dockstate').textContent = 'live snapshot ' + new Date().toLocaleTimeString();
       loadFrame(res.j);
       // Start the session from the camera's real calibration, not from zero.
-      if (!S.cameraCal) readCamera(true);
+      if (!S.cameraCal && S.cameraAddon) readCamera(true);
     }).catch(function (e) { $('snap').disabled = false; $('dockstate').textContent = String(e); });
 }
 
