@@ -95,10 +95,10 @@ edges being aligned would read as residual that no drag can null.
 
 from __future__ import annotations
 
+import html
 import importlib
 import json
 import logging
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -143,73 +143,48 @@ ANCHOR_ROWS = (0, 540, 1080, 1620, 2159)
 _MAX_ABS_DX = 64.0  # lut2d refuses beyond this; refuse here too rather than later
 
 
-def _vpe_dir() -> Path | None:
-    """Locate the firmware-side calibration toolkit.
-
-    It lives outside the installed package (``reolink-firmware-patching/`` is
-    firmware territory and is excluded from mypy and from the wheel), so it is
-    found by path rather than imported as a module. Three layouts: a source
-    checkout, the Docker image (``/app/reolink-firmware-patching``, the same
-    relative position), and a PyInstaller bundle that carried the modules in as
-    data under ``<bundle root>/vpe`` (with ``stitch_apply``'s one helper beside
-    it in ``<bundle root>/runtime``). ``SoccerCam.spec`` and the Dockerfile name
-    the files; ``tests/test_pyinstaller_spec_split.py`` checks they agree.
-    """
-    here = Path(__file__).resolve()
-    candidates = [
-        here.parents[2] / "reolink-firmware-patching" / "vpe",
-        Path(getattr(sys, "_MEIPASS", "")) / "vpe"
-        if hasattr(sys, "_MEIPASS")
-        else None,
-    ]
-    for candidate in candidates:
-        if candidate is not None and (candidate / "seam_metric.py").exists():
-            return candidate
-    return None
-
-
 _toolkit_cache: dict[str, Any] = {}
 
 
 def load_toolkit() -> dict[str, Any]:
-    """Import `seam_metric` / `seam_vertical` / `stitch_apply`, or explain why not.
+    """The seam toolkit (`video_grouper.stitch`) plus the optional camera add-on.
 
-    Returns a dict with ``metric``, ``vertical`` and ``camera`` (module or None)
-    plus ``errors``. The page degrades rather than 500s: the metric and the
-    camera surface fail independently, and an operator with neither can still
-    read the documentation the page carries.
+    Returns a dict with ``metric``, ``vertical``, ``echo``, ``layers`` and
+    ``camera`` (the stock Snap/GetStitch calls), ``calibration`` (the add-on's
+    `stitch_apply`, or None), ``errors``, and ``addon_note``: why the add-on is
+    off and how to enable it, or None. The page degrades rather than 500s.
     """
     if _toolkit_cache:
         return _toolkit_cache
+    from video_grouper.stitch import addon
+
     out: dict[str, Any] = {
         "metric": None,
         "camera": None,
         "vertical": None,
         "echo": None,
         "layers": None,
+        "calibration": None,
+        "addon_note": None,
         "errors": [],
     }
-    vpe = _vpe_dir()
-    if vpe is None:
-        out["errors"].append(
-            "the seam-calibration toolkit (reolink-firmware-patching/vpe) is not "
-            "on this install -- reinstall Soccer-Cam, or run from a source checkout"
-        )
-        _toolkit_cache.update(out)
-        return out
-    if str(vpe) not in sys.path:
-        sys.path.insert(0, str(vpe))
     for key, name in (
         ("metric", "seam_metric"),
         ("vertical", "seam_vertical"),
         ("echo", "seam_echo"),
-        ("camera", "stitch_apply"),
+        ("camera", "camera_api"),
         ("layers", "seam_layers"),
     ):
         try:
-            out[key] = importlib.import_module(name)
+            out[key] = importlib.import_module(f"video_grouper.stitch.{name}")
         except Exception as exc:  # noqa: BLE001 -- any import failure degrades
             out["errors"].append(f"{name}: {exc}")
+    out["addon_note"] = addon.check()
+    if out["addon_note"] is None:
+        try:
+            out["calibration"] = addon.load("stitch_apply")
+        except Exception as exc:  # noqa: BLE001 -- a broken add-on is just off
+            out["addon_note"] = f"The camera add-on did not load: {exc}"
     _toolkit_cache.update(out)
     return out
 
@@ -1391,7 +1366,7 @@ def build_router(config_path: Path, storage_path: Path | None = None) -> APIRout
         A mesh dump plus two 267 KB SD reads; seconds, not milliseconds, and it
         must not sit inside `/stitch/state`, which the page polls.
         """
-        camera_mod = load_toolkit()["camera"]
+        camera_mod = load_toolkit()["calibration"]
         try:
             state = camera_mod.read_calibration(host)
             payload = state.to_api()
@@ -1431,9 +1406,10 @@ def build_router(config_path: Path, storage_path: Path | None = None) -> APIRout
         apply it twice. The mesh's honest contribution is its own per-row shape,
         which is what `profile` carries.
         """
-        camera_mod = load_toolkit()["camera"]
+        toolkit = load_toolkit()
+        camera_mod = toolkit["calibration"]
         if camera_mod is None:
-            raise HTTPException(503, "stitch_apply is not importable")
+            raise HTTPException(503, toolkit["addon_note"])
         cam = _reolink_camera(config_path)
         host = _camera_host(cam)
         with _session.lock:
@@ -1471,9 +1447,10 @@ def build_router(config_path: Path, storage_path: Path | None = None) -> APIRout
                 "the pipeline from the saved profile, and sending it to the "
                 "camera as well is the double-correction. Save, don't apply.",
             )
-        camera_mod = load_toolkit()["camera"]
+        toolkit = load_toolkit()
+        camera_mod = toolkit["calibration"]
         if camera_mod is None:
-            raise HTTPException(503, "stitch_apply is not importable")
+            raise HTTPException(503, toolkit["addon_note"])
         cam = _reolink_camera(config_path)
         with _session.lock:
             camera_name = _session.camera_name or cam.name
@@ -1570,6 +1547,7 @@ def _state_payload() -> dict:
             "width": SCENE_W,
         },
         "last_apply": _session.last_apply,
+        "camera_addon": load_toolkit()["calibration"] is not None,
         "auto": _session.auto,
         "auto_state": _session.auto_state,
         "auto_error": _session.auto_error,
@@ -1597,7 +1575,11 @@ def _render_page(toolkit: dict) -> str:
             '<div class="banner banner--bad"><strong>Calibration toolkit '
             f"unavailable</strong><ul>{items}</ul></div>"
         )
-    return _PAGE.replace("__BANNER__", banner)
+    note = toolkit.get("addon_note")
+    addon_html = (
+        f'<p class="hint" id="addonnote">{html.escape(note)}</p>' if note else ""
+    )
+    return _PAGE.replace("__BANNER__", banner).replace("__ADDON_NOTE__", addon_html)
 
 
 _STYLE = """
@@ -2384,7 +2366,8 @@ function applyState(st) {
   if (st.baseline) { S.baseline = st.baseline; S.metrics = S.metrics || st.baseline; renderMetrics(); }
   S.ready = (ms === 'ready');
   if (ms === 'running') setTimeout(pollState, 2000);
-  $('apply').disabled = !st.has_snapshot;
+  $('apply').disabled = !st.has_snapshot || !st.camera_addon;
+  $('dryrun').disabled = !st.camera_addon;
   $('save').disabled = !st.has_snapshot;
   renderSteps(); renderFreshness(); draw();
 }
@@ -3693,6 +3676,7 @@ __BANNER__
         <button class="btn btn-danger" id="apply">Apply to camera</button>
         <span class="mono" id="applystate"></span>
       </div>
+      __ADDON_NOTE__
       <p class="faint">Apply sets the vendor scalars first and only then writes a mesh composed
         onto the baseline they produce &mdash; <span class="mono">SetStitch</span> re-runs the
         camera's own mesh optimiser and destroys anything written before it. Afterwards a fresh

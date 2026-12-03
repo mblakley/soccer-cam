@@ -101,7 +101,7 @@ until the objective is shown to respond to the parameter being solved for, and
 no count-and-coverage gate can stand in for that.
 
 CLI:
-    python stitch_solver.py <frame.jpg> [more.jpg ...] [--seam-x=N] [--json]
+    python -m video_grouper.stitch.stitch_solver <frame.jpg> [more.jpg ...] [--seam-x=N] [--json]
                             [--validate] [--sweep]
 Exit 0 on a fit, 1 on a refusal (with the measurement report), 2 on usage.
 """
@@ -114,14 +114,13 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from lut2d import FRAC_SCALE, MAX_ABS_DX_PX  # noqa: E402
-from seam_metric import (  # noqa: E402
+from video_grouper.stitch.lut2d import FRAC_SCALE, MAX_ABS_DX_PX
+from video_grouper.stitch.seam_metric import (
     BLEND_W,
     SEAM_X,
     SHOULDER_W,
@@ -586,7 +585,7 @@ def solve(
     """
     band = band or default_band(source_height)
     per_frame = per_frame if per_frame is not None else [len(observations)]
-    cov_info = (
+    cov_info: dict[str, Any] = (
         coverage_of(observations, band, n_frames, per_frame)
         if observations
         else {
@@ -983,12 +982,8 @@ def apply_anchors_downstream(
 
     Deliberately the real `video_grouper.utils.stitch_remap` and not a local
     reimplementation: this is the check that the emitted sign is the sign that
-    module consumes, and a private copy of the shift would prove nothing. The
-    import is lazy and path-relative for the same reason `stitch_apply.py`
-    reaches into `runtime/` -- this directory is a standalone script tree, not
-    a package, and must stay importable without the app installed.
+    module consumes, and a private copy of the shift would prove nothing.
     """
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from video_grouper.utils.stitch_remap import (
         StitchProfile,
         apply_shift_to_frame_rgb,

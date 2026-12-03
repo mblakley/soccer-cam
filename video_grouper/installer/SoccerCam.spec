@@ -185,29 +185,6 @@ WEB_STATIC_DATAS = [
     )
 ]
 
-# The seam-calibration page (``/stitch``) imports a toolkit that lives outside
-# the package, in ``reolink-firmware-patching/``; ``web/stitch_calibration.py``
-# finds it by path (a source checkout, or ``<bundle root>/vpe`` when frozen).
-# Only the modules the page imports travel, with the one runtime helper
-# ``stitch_apply`` loads from ``<bundle root>/runtime`` -- not the firmware
-# images, builds, device scripts or analysis tools beside them. Their
-# third-party imports (numpy, cv2) are already in the service. The standard
-# library modules they use that nothing else imports are named in
-# ``hiddenimports`` below. Docker copies the same files (video_grouper/Dockerfile);
-# tests/test_pyinstaller_spec_split.py keeps the lists honest.
-_FIRMWARE_DIR = os.path.join(PROJECT_ROOT, "reolink-firmware-patching")
-STITCH_TOOLKIT_DATAS = [
-    (os.path.join(_FIRMWARE_DIR, "vpe", name), "vpe")
-    for name in (
-        "lut2d.py",
-        "seam_echo.py",
-        "seam_layers.py",
-        "seam_metric.py",
-        "seam_vertical.py",
-        "stitch_apply.py",
-    )
-] + [(os.path.join(_FIRMWARE_DIR, "runtime", "camsh.py"), "runtime")]
-STITCH_TOOLKIT_STDLIB = ["http.server", "socketserver", "urllib.request"]
 
 # Integration ports pick their implementation by scanning each port's
 # ``sources`` package at runtime (integrations/registry.py, pkgutil). Nothing
@@ -224,6 +201,12 @@ INTEGRATION_SOURCES = collect_submodules("video_grouper.integrations")
 # schedule source.
 SCHEDULE_SOURCES = collect_submodules("video_grouper.schedule")
 
+# The seam-calibration page (``/stitch``) imports ``video_grouper.stitch``'s
+# modules by name (web/stitch_calibration.py, importlib), so name them here.
+# The optional camera add-on (shell access to custom firmware) is deliberately
+# not bundled: it is loaded from a firmware checkout only when enabled.
+STITCH_MODULES = collect_submodules("video_grouper.stitch")
+
 # The model loader's compiled module (build_native_loader.py builds it in place
 # before this spec runs). secure_loader imports it inside a try, falling back to
 # pure Python, so name it here; the build workflow fails if it is not bundled.
@@ -233,10 +216,10 @@ a_service = Analysis(
     [SERVICE_MAIN],
     pathex=[],
     binaries=[],
-    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS + STITCH_TOOLKIT_DATAS,
+    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS,
     hiddenimports=INTEGRATION_SOURCES
     + SCHEDULE_SOURCES
-    + STITCH_TOOLKIT_STDLIB
+    + STITCH_MODULES
     + NATIVE_LOADER,
     hookspath=[],
     hooksconfig={},
