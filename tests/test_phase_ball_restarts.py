@@ -166,3 +166,27 @@ def test_app_sidecar_takes_precedence_over_the_ball_track(tmp_path):
 
     assert events
     assert all(t < 60.0 for t, _x, _y in events)
+
+
+def test_short_app_sidecar_falls_back_to_the_ball_track(tmp_path):
+    """A sidecar with fewer than 100 points is not enough; the ball track is read."""
+    _write_jsonl(
+        tmp_path / "game.mp4.jsonl",
+        [{"t": i / FPS, "xy": [1000.0, 500.0]} for i in range(20)],
+    )
+    gj = {
+        "segments": [{"seg": "s1", "global_offset": 6000, "fps": FPS, "w": W, "h": H}]
+    }
+    _write_jsonl(
+        tmp_path / "ball_track.jsonl",
+        [
+            {"seg": "s1", "f": i, "x": x, "y": y, "conf": 0.9}
+            for i, (x, y) in enumerate(_path())
+        ],
+    )
+
+    events, _center = ball_restarts(str(tmp_path), gj)
+
+    assert events
+    # Restart comes from the track: segment offset 6000 frames = 600 s.
+    assert any(t > 600.0 for t, _x, _y in events)
