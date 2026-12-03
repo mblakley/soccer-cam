@@ -190,6 +190,7 @@ def main() -> None:
     parser.add_argument("--num-overlays", type=int, default=40)
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--device", default=None)
+    parser.add_argument("--no-iou-merge", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
@@ -200,7 +201,9 @@ def main() -> None:
             raise SystemExit(f"--model needs NAME=PATH, got {spec!r}")
         models[name] = _Model(Path(path), args.device)
 
-    train_ds, val_ds, test_ds, _ = build_datasets(args.dataset_root, args.seed)
+    train_ds, val_ds, test_ds, _ = build_datasets(
+        args.dataset_root, args.seed, iou_merge=not args.no_iou_merge
+    )
     ds = {"train": train_ds, "val": val_ds, "test": test_ds}[args.split]
     if not len(ds):
         raise SystemExit(f"Split {args.split!r} is empty")
