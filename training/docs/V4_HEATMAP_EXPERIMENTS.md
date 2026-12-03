@@ -96,7 +96,7 @@ band→source `(bx, by+y_top)`, and measures top-1 search recall + false-fire + 
   recall proof holds at native res; **edge-feasibility does NOT yet.** Reframes the goal: beat the reference model
   far-recall *at a deployable CPU speed*. Paths: (a) lower `target_width` (fewer px, smaller balls →
   recall/speed sweep, next), (b) temporal ROI tracking (full-frame only to (re)acquire, cheap local
-  window otherwise — the realistic deployment mode the reference model uses). Per-frame full-frame is the worst case.
+  window otherwise — a realistic deployment mode). Per-frame full-frame is the worst case.
 ### ⚠⚠ FULL-FRAME RESULT (2026-06-16) — the crop-eval was MISLEADING; we do NOT yet beat the reference model
 Full 131-set, global-peak search, J (champion), thr 0.5:
 - **veryfar top1 0.29 (38/131)**, top3 0.42 (55/131) — vs the reference model **0.74**. **We LOSE on the real task.**

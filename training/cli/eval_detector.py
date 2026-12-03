@@ -112,8 +112,8 @@ def main() -> None:
     ap.add_argument(
         "--no-infield-gate",
         action="store_true",
-        help="disable in-field candidate gating (default: gate — the training labels were in-field "
-        "filtered, so ungated eval peaks flood the tracker with off-field distractors)",
+        help="disable in-field candidate gating (default: gate — ungated eval peaks flood the "
+        "tracker with off-field distractors)",
     )
     ap.add_argument(
         "--infield-margin",
