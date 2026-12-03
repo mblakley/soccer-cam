@@ -544,7 +544,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   (seg7/seg11 sets built from a 1 Hz excursion scan, vision-verified active play; first seg15/16
   attempt hit the post-whistle bench period — Mark caught it).
 - **Whole-game windy Fairport vs the reference model** (hn2 dump replay, 82 reachable GT): OUR 0.683 R15m /
-  1.3 m median vs the reference-model viewport 0.050 / 47 m. Wind breaks the reference model far harder than us.
+  1.3 m median vs the app viewport 0.050 / 47 m. Wind breaks the reference model far harder than us.
 - **sig50 (σ=5): rejected** on three reads (EXP-DIST-58); σ=4 confirmed. Laptop DirectML eval
   path certified against server anchors to the digit.
 - **diff5: ceiling ties hn4 (0.965 far), far ordering worse** (EXP-DIST-59) — encodings don't pay
@@ -1440,8 +1440,8 @@ data-scaling study.
 
 ### 2026-06-24 — SYNTHESIS: the gap is FAR-ONLY and DETECTOR-bound; selection thread closed (EXP-DIST-08..12)
 - **The "5× worse than the reference model" headline was measured on far-third-only GT.** The gap holds on clean human
-  GT (`spc_normal1`: our tracker 0.153 vs reference viewport 0.748, EXP-DIST-09) but that sample covers only far-third play. Re-scoring
-  with the circular reference-model baseline removed (EXP-DIST-08): honest reference model = **0.748** viewport (not 0.958).
+  GT (`spc_normal1`: our tracker 0.153 vs app viewport 0.748, EXP-DIST-09) but that sample covers only far-third play. Re-scoring
+  with the circular reference-model baseline removed (EXP-DIST-08): honest baseline = **0.748** app viewport (not 0.958).
   The reference model's raw detector's per-band selection success on 06.15 climbs **0.27 far → 0.57 mid → 0.71
   near** (EXP-DIST-10); our detector's mid/near selection there was not measured. The measured gap is the **far third**.
 - **Far is NOT a tracker problem.** Our shipped meters-Viterbi/Kalman `track_ball` adds nothing on far
@@ -1495,7 +1495,7 @@ data-scaling study.
 
 ### 2026-06-24 — Built 6/15 hard-NORMAL active-learning set `heat_0615_normlowconf1` (EXP-DIST-05)
 - **The detector's bottleneck is NORMAL play, not far balls** — the corrected curve's rows show it:
-  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the reference model's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the reference model's viewport 0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
+  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the reference model's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
 - **Built `heat_0615_normlowconf1` (116 frames)**: mid/near-field (NORMAL band) frames from 6/15's active

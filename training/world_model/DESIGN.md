@@ -372,7 +372,7 @@ it. Scored vs GT (R=400 viewport):
 | argmax raw J | 0.21 | 0.23 | 1192 px |
 
 **The world-model decisively beats the reference model where the reference model fails** — 0.41 vs 0.01 @R400, and 6× closer to
-the ball. The reference model's viewport sat ~2850px off (defaulted to centre); the world-model held the ball's area
+the ball. The app's viewport sat ~2850px off (defaulted to centre); the world-model held the ball's area
 41% of the time. The action prior is essential here (causal-only 0.15 → fused 0.41) — exactly the hard
 far-ball recovery it's for. **But the fused candidates contain the ball 97% @R200**, so the tracker
 realises only ~0.41 of a ~1.0 ceiling: on this hard clip the bottleneck is the **tracker's selection**

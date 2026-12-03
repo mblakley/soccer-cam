@@ -807,7 +807,7 @@ the same 21-game multi-geometry store (label-identical twins); referee =
 compose_verdict (final rule set @ 4a0d63e (now 566cfd0), hierarchy per (i)/(j)/(k)); instruments
 SPC-18k / SPC-134 / FAIR-6k^ / IRON-18k* (stress), each reported WITH its measured
 ruler ratio per (m).2; viewport tier = Pittsford-human 640 GT views (500 div-sampled
-+ 140 blind ext-div) + the reference-model viewport.
++ 140 blind ext-div) + the app viewport.
 
 **DETECTOR TIER (12/12 pkls; ratios: SPC 0.78, FAIR 2.54, IRON 1.07):**
 - geo vs ctrl: SPC rows zero (SPC-134 argmax +0.261, pm=0.060, HARD strata 0.618 vs
@@ -1273,7 +1273,7 @@ Mark: temporal coherence is THE feature of a game ball — why untapped? Investi
 The product stack (learned listwise selector v7 -> Viterbi ``rerank`` with physics transitions,
 miss state, aerial bridge, OOB pin -> Kalman RTS -> planner) already implements it; the CAMPAIGN
 was measuring the old research tracker (``track_ball``) instead. Full-chain replay on cached dumps,
-scored on Mark's bar (planned viewport vs the reference-model viewport on GT frames, capture = ball inside the
+scored on Mark's bar (planned viewport vs the app viewport on GT frames, capture = ball inside the
 view):
 
 | GT frames | OUR capture | Reference model capture | ref-missed frames -> OUR capture |
@@ -2077,7 +2077,7 @@ selector once chosen. **Data:** `band_diag.py`, `v5v6.py` (server; both since re
 looks the same DIRECTION as the reference model's per-frame ball target (captures the action). Validate against
 the reference model's dense coordinates; human GT overrides where it exists.
 
-**The reference (fresh aim, not the broken legacy file):** the per-game legacy reference viewport sidecar
+**The reference (fresh aim, not the broken legacy file):** the per-game legacy app viewport sidecar
 is corrupt (near-constant center, corr 0.28 vs GT). Instead used a FRESH per-frame reference
 ball-target track for held-out Spencerport 05.31 (details in the private archive): 80,464 per-frame
 `{xy}` targets in source px (7680×2160). Validation: **aim↔GT corr 0.773** (offset 5) — the fresh
@@ -2281,14 +2281,14 @@ tested) but is NOT the behind-goal fix.** The real fix would be a SECOND, target
 beyond the exit edge at the TRAINED scale, triggered by the OOB state — not band expansion. Parked:
 behind-goal is a small fraction of losses, field-only is strong; revisit after more GT / if priority.
 
-## EXP-DIST-37: Dahua VIEWPORT-to-viewport — the reference model's viewport is good, OURS drifts (the real gap is ours) (2026-07-10)
+## EXP-DIST-37: Dahua VIEWPORT-to-viewport — the app's viewport is good, OURS drifts (the real gap is ours) (2026-07-10)
 
 **Trigger (Mark, the more important question):** forget the contaminated detector GT — does our
-FINAL viewport match the reference model's viewport on Dahua? Both are per-frame source-pixel camera centers,
+FINAL viewport match the app's viewport on Dahua? Both are per-frame source-pixel camera centers,
 verified 1:1 aligned (EXP-DIST-36); compare directly over active play. No ball GT needed.
 
 **Result — NO, and the gap is ours.** Chili-Dahua, active play, n=77,513 overlapping frames:
-our-native-vs-reference-viewport center distance **median 41 m (765 px)**, only 8.3% within 15 m
+our-native-vs-app-viewport center distance **median 41 m (765 px)**, only 8.3% within 15 m
 (norm-7680 slightly worse: 49 m). Vision-adjudicated (both viewports drawn as boxes): the reference model's
 viewport is on the play in every sampled frame; OURS matches on ~1/3 (e.g. g=108074 both dead-on)
 but on the rest DRIFTS onto the far-side crowd / tents (g=65093, 76720 — our box aimed at empty
@@ -2297,7 +2297,7 @@ grass/spectators while the play is elsewhere).
 **Reconciliation of the Dahua picture (all three findings together):**
 1. The reference model's raw per-frame DETECTOR is noisy on Dahua (confident grass FPs, EXP-DIST-36) — BUT
 2. The reference model's final VIEWPORT is GOOD (its tracking/smoothing overcomes the detector noise, stays on
-   the play) — so the reference-model viewport is a VALID product-level reference even though its raw
+   the play) — so the app viewport is a VALID product-level reference even though its raw
    detections are not a valid GT.
 3. OUR viewport is genuinely WORSE on Dahua: our detector candidates land on the far-side crowd/
    tents (the bright distractors), the tracker follows them, the viewport drifts. **This is a real
@@ -2761,11 +2761,11 @@ TRAINING (which hard-neg rounds demonstrably do: hn2 near argmax 0.30→0.467).
 
 ## EXP-DIST-23: viewport-loader alignment audit — PASS, viewport math unblocked (2026-07-03)
 
-**Why.** EXP-DIST-16 flagged all reference-viewport comparisons as untrustworthy (loader misalignment
+**Why.** EXP-DIST-16 flagged all app-viewport comparisons as untrustworthy (loader misalignment
 suspected). The selector iteration's acceptance protocol (T3) is a mathematical our-viewport-vs-
-reference-viewport comparison, so alignment had to be established first.
+app-viewport comparison, so alignment had to be established first.
 
-**Method.** Box-scratch `G:\ballresearch\selector\viewport_audit.py`: sample the reference viewport sidecar
+**Method.** Box-scratch `G:\ballresearch\selector\viewport_audit.py`: sample the app viewport sidecar
 rows at 25/50/75% of a game; composite (a) the source panorama cropped at the sidecar `(x,y)` with a
 crosshair vs (b) the reference-rendered video frame at the same global index (and at candidate trim
 offsets). Vision-verified panel-by-panel.
@@ -3691,7 +3691,7 @@ ball as its argmax more often → higher far-recall. (The EXP-DIST-13 recipe, ru
 **Method:** `G:\ballresearch\<run>\recall_train.py` on the GPU box. base=24 HeatmapNet, 58 training games
 (N=8 curve games + the 6/15 human-label game, 232 ball labels), 30k steps, **3 seeds × {K4 far-weight=4, K0
 control far-weight=0}** = 6 runs. Eval on the clean held-out Spencerport `spc_normal1` (normal/far-third) +
-the hard split, meters R10/R15, vs the reference-model viewport 0.748. Results in `recall.jsonl` (2 rows: K4, K0).
+the hard split, meters R10/R15, vs the app viewport 0.748. Results in `recall.jsonl` (2 rows: K4, K0).
 
 **Result (mean ± std over 3 seeds):**
 | split | K4 far-weight | K0 control | Reference model |
@@ -3707,7 +3707,7 @@ splits AND has far lower variance (hard std 0.018 vs 0.093; the K4 seeds swing 0
 up-weighting is harmful, not helpful — it destabilizes training without improving far-recall. The candidate
 ceiling is unchanged (~0.72–0.75), confirming (again, per EXP-DIST-08..12) the bottleneck is **selection /
 detector-recall**, not the loss shaping. K0's hard 0.348 ≈ the prior curve baseline (~0.39); normal 0.069
-remains ~10× below the reference model's 0.748 → the far/normal gap is NOT closable by a loss tweak.
+remains ~10× below the app viewport's 0.748 → the far/normal gap is NOT closable by a loss tweak.
 
 **Implication / next:** abandon far-band loss weighting. The lever is **data — venue diversity** (more games).
 Do NOT re-try loss-weighting variants
@@ -3763,13 +3763,13 @@ runner, not the live `iter_run.py`):**
 
 **Eval = identical to the curve (apples-to-apples).** Same held-out Spencerport stretch `spc_stretch_s1.json`
 + `spc_poly.json`, frames 7900–11500, HARD = human far labels, NORMAL = human `spc_normal*`, metric =
-`world_model.eval.evaluate_recall_metric` in METERS at R10/R15, reference baseline from the reference viewport file —
+`world_model.eval.evaluate_recall_metric` in METERS at R10/R15, reference baseline from the app viewport file —
 reused VERBATIM from `iter_run.py`/`variant_train.py` (the recall runner shares the eval block). **CRITICAL:
 `spc_normal1` (Spencerport) is the HELD-OUT eval and is asserted OUT of training** in both the repo entry
 (`assemble_games` Spencerport-token guard + post-build assert) and the server runner (explicit exclusion +
 assert), so no eval frame can leak into training.
 
-**Baseline to beat (same eval):** best curve row HARD R15 ~0.33–0.39, NORMAL R15 ~0.155, the reference-model viewport
+**Baseline to beat (same eval):** best curve row HARD R15 ~0.33–0.39, NORMAL R15 ~0.155, the app viewport
 HARD 0.11 / NORMAL 0.748.
 
 **D1/D4 clearance (does this re-tread a failed experiment? NO — checked against the V4 heatmap failures):**
@@ -3817,7 +3817,7 @@ repo-resident. `CUDA_VISIBLE_DEVICES=-1` — zero GPU compute, cached continuous
 decode.
 
 **Question (the decisive test EXP-DIST-08→11 set up):** every selector we tried is Viterbi-family (track_ball
-0.153, perspective-scaled Viterbi 0.216) — all far below the reference viewport (0.748) and the candidate
+0.153, perspective-scaled Viterbi 0.216) — all far below the app viewport (0.748) and the candidate
 ceiling (~0.81). We had NOT tried a far-follow outside the Viterbi family: a simple smoothing baseline. Run it on OUR
 detector's far output and find its ceiling: is selection the wall (→ jumps toward 0.748) or is our detector's
 far output the wall (→ stays ~0.15–0.22)?
@@ -3844,7 +3844,7 @@ more (FULL R15 0.342 → 0.369).
 | perspective-scaled Viterbi (EXP-DIST-11) | 0.189 | 0.216 | 46.5 | 24/111 |
 | **simple smoothing baseline (frozen config)** | **0.117** | **0.342** | **19.1** | **38/111** |
 | simple smoothing baseline, optional variant | 0.189 | 0.369 | 19.6 | 41/111 |
-| Reference model viewport | 0.694 | 0.748 | 6.9 | 83/111 |
+| App viewport (camera framing) | 0.694 | 0.748 | 6.9 | 83/111 |
 
 **DECOMPOSITION (`exp_dist_12_diag.py`) — feed the SAME baseline three inputs (isolates baseline vs detector):**
 
@@ -3869,9 +3869,9 @@ Our detector's top-1 meters-err to GT: median **25.6 m**, p25 17, p75 33; only *
    baseline *lags and averages away* the ball's true far position (it trades
    point precision for smoothness), so even given perfect detections it lands ~16 m off. Our detector-fed
    baseline (0.342) is already near that baseline-imposed ceiling (~0.37–0.41). The baseline is not a path to a
-   precise far point; the reference model's 0.748 is its **viewport** score (camera centre within ~15 m of the ball — a framing measure, not a point estimate), a
-   much looser target than a point estimate, fed by a detector whose far **recall** is far higher than ours
-   (its argmax-err median ≫ better; ours is 25.6 m / 13.5 % in-15 m).
+   precise far point; the app viewport's 0.748 is its **viewport** score (camera centre within ~15 m of the ball — a framing measure, not a point estimate), a
+   much looser target than a point estimate.
+   (Our detector's argmax-err median is 25.6 m / 13.5 % in-15 m.)
 
 **THE EXPLICIT DECISION — it is BOTH, but the dominant remaining wall is the DETECTOR, not the selector.** The
 baseline did NOT "jump toward 0.748" (it reached 0.342, ~2.2× below) and did NOT merely "stay ~0.15–0.22"
@@ -3992,7 +3992,7 @@ Pixel-space association (Vb) did NOT beat it (0.153) → the fix is "scale the m
 
 **CONCLUSION / honest read:** the hypothesis is CONFIRMED and points cleanly to a perspective-variance-weighted
 association fix that gives a real but **modest** far gain (0.153→0.216). It is NOT a solution: 0.216 is still
-~3.5× below the strong reference viewport (0.748) and well below the candidate ceiling (~0.81). Loosening the
+~3.5× below the strong app viewport (0.748) and well below the candidate ceiling (~0.81). Loosening the
 association recovers a fraction of the recoverable far misses but **selection remains the dominant unsolved far
 bottleneck**, and the evidence points to higher detector RECALL as the real far lever. **Recommended next experiments, ranked:**
 (1) **detector far-recall** is lever #1 (raise the ceiling, not just selection) — the venue-diversity curve +
@@ -4096,7 +4096,7 @@ reference-label checkpoint; a true reference-label-detector-vs-reference-model h
 collapse (0.27 recovery / 0.22 R15) matches the reference-label detector's far collapse on `spc_normal1` (0.22 / 0.153), so the
 far-vs-near *trend* is robust; the absolute mid/near reference-label number is still unmeasured. (2) **The reference-model baseline
 is RAW DETECTION, not VIEWPORT** — the 6/15 render crashed, so there is no tracked-camera baseline; the "reference model"
-row here equals det top-1 (it is the same stream). The strong reference-model viewport baseline (0.748 on `spc_normal1`)
+row here equals det top-1 (it is the same stream). The strong app viewport baseline (0.748 on `spc_normal1`)
 has no 6/15 analogue. (3) **GT y-distribution** — genuinely mid/near (median 680, 21% far) but it is an
 active-learning set of hard cases, so it over-samples hard/ambiguous mid/near cases vs a
 random mid/near sample — if anything that BIASES the recovery numbers DOWN, strengthening the FAR-ONLY verdict.
@@ -4119,11 +4119,11 @@ server (`G:\ballresearch\<run>\exp_dist_09.py` + `exp_dist_09.json`, diagnostic 
 is repo-resident. `CUDA_VISIBLE_DEVICES="-1"` — zero GPU compute, candidate stream only, no video decode.
 
 **Question (Mark's standing one, carried from EXP-DIST-08):** EXP-DIST-08 pinned the detector's clean-GT loss
-on **selection** (per-frame top-1 R15 0.153 vs candidate ceiling 0.658, vs the reference-model viewport 0.748). What does
+on **selection** (per-frame top-1 R15 0.153 vs candidate ceiling 0.658, vs the app viewport 0.748). What does
 the FULL system — detector + the `track_ball` temporal selector (`world_model/reranker.py`:
 action_density_prior → rerank[static-persistence + motion-support + meters-smooth Viterbi] → kalman RTS +
 occlusion-coast) — deliver on this SAME clean human `spc_normal1` GT (111 far-third balls, Spencerport,
-meters), head-to-head vs the reference model's 0.748? track_ball caps ~0.58 on the 5 cherry-picked reference-loses clips;
+meters), head-to-head vs the app viewport's 0.748? track_ball caps ~0.58 on the 5 cherry-picked reference-loses clips;
 it had never been scored on this continuous clean GT.
 
 **Continuity path taken (path 2 — tracker over continuous stream, score on labeled frames):** the
@@ -4155,7 +4155,7 @@ this: the gap is enormous on either detector.
 | **detector + track_ball (THIS, champion-J stream)** | **0.135** | **0.153** | **47.3** |
 | detector candidate ceiling (N=4, EXP-DIST-08) | 0.604 | 0.658 | — |
 | detector candidate ceiling (THIS stream, top-12) | 0.595 | 0.811 | — |
-| Reference model viewport | 0.694 | 0.748 | 6.9 |
+| App viewport (camera framing) | 0.694 | 0.748 | 6.9 |
 
 **Diagnostic (`diag_09.py`) — WHY tracking barely moves:**
 - bare `rerank` (pre-Kalman) R15 = **0.180**; adding `kalman_smooth` RTS/coast → R15 **0.153** (and median
@@ -4176,7 +4176,7 @@ three.** On the clean continuous `spc_normal1` far GT, detector + `track_ball` d
 (R10 0.135, median 47 m). It does **not** close the selection gap — it improves on per-frame argmax by only
 ~0.02 R15 (argmax 0.135 → tracked 0.153) and stays far below the candidate ceiling (0.811 this stream / 0.658
 N=4): the tracker is leaving ≥0.5 of recoverable recall on the table, the SAME selection failure EXP-DIST-08
-named. It does **not** approach the reference model's viewport 0.748 (it is ~5× worse; the reference model median 6.9 m vs tracked
+named. It does **not** approach the app viewport's 0.748 (it is ~5× worse; the app viewport median 6.9 m vs tracked
 47 m). It does **not** exceed the per-frame ceiling (tracking across no-candidate frames does not net-recover
 here — bare rerank 0.18 is the high-water mark and Kalman coast slightly hurts recall). And it is **consistent
 with — actually well BELOW — the prior "track_ball maxed ~0.58" claim**: that 0.58 was on 5 hand-picked
@@ -4215,7 +4215,7 @@ decode of the 8K H.265 stretch **segfaults** (0xC0000005) on this box, so re-sco
 `spc_eval_cache` (rebuilt via the proven sequential-PyAV `build_eval_cache.py` to cover all 113 spc_normal1
 frames; 626 want-frames, 8.5 min, exit 0). Scored top-1 (argmax) + candidate ceiling (top-12 peaks) for the
 detector, the reference model's own raw max-conf **detection** (`spc_normal_dets.json`), and the reference model's **viewport**
-(the reference viewport file, = where the camera actually pointed), all in METERS via `evaluate_recall_metric`.
+(the app viewport file, = where the camera actually pointed), all in METERS via `evaluate_recall_metric`.
 
 **KEY TIMELINE FINDING — the curve already self-corrected at N=4.** N=1 (eval 10:03) and N=2 (11:52) ran
 *before* the labels existed → confounded proxy. **N=4 finished at 14:59, AFTER labeling (14:15)**, so the
@@ -4231,7 +4231,7 @@ NOT a near/mid-field discrimination test. (EXP-DIST-03 assumed this stretch was 
 
 **Results (N=4 checkpoint, meters):**
 
-| split (GT) | n | det top-1 R10 | det top-1 R15 | det ceil R10 | det ceil R15 | reference-viewport R15 | reference-rawDet R15 |
+| split (GT) | n | det top-1 R10 | det top-1 R15 | det ceil R10 | det ceil R15 | app-viewport R15 | reference-rawDet R15 |
 |---|---|---|---|---|---|---|---|
 | **NORMAL_clean** (human `spc_normal1`) | 111 | 0.072 | **0.153** | 0.604 | **0.658** | **0.748** | 0.000 |
 | NORMAL at curve N=4 (human `spc_normal1`, same GT as the row above) | 111 | 0.072 | 0.153 | 0.604 | 0.658 | 0.748 | — |
@@ -4239,10 +4239,10 @@ NOT a near/mid-field discrimination test. (EXP-DIST-03 assumed this stretch was 
 | HARD (human far, curve N=4) | 236 | 0.339 | 0.356 | 0.593 | 0.712 | 0.110 | 0.411 |
 
 **Decomposition on the CLEAN GT (N=4):** detector top-1 R15 = **0.153**, candidate ceiling R15 = **0.658**,
-the reference model (viewport) R15 = **0.748**. So of the gap to a perfect 1.0: detection ceiling loses 0.34 (the ball is
+the app viewport R15 = **0.748**. So of the gap to a perfect 1.0: detection ceiling loses 0.34 (the ball is
 in the candidate top-12 only 66% of the time) and **selection loses another 0.50** (ceiling 0.658 → top-1
 0.153) — selection (picking the ball OUT of the candidates) is by far the dominant failure, exactly as the
-prior "selection is the unsolved bottleneck" finding said. The reference model's viewport (0.748) beats the detector's
+prior "selection is the unsolved bottleneck" finding said. The app's viewport (0.748) beats the detector's
 top-1 (0.153) **and** its ceiling (0.658) on this clean far GT.
 
 **reference-baseline nuance (important, non-circular):** the reference model's *raw max-conf detection* scores **0.000** on
@@ -4260,7 +4260,7 @@ low on clean GT too. The proxy's circularity did
 affect the **comparison**: the reference model's 0.958 on the proxy is circular, and its honest viewport score on clean GT
 is 0.748 (a different stream on a different set, so the size of the inflation is not isolated). The
 ceiling moved 0.629 (N=1, proxy) → 0.658 (N=4, human); with both checkpoint and GT changed, the cause is not isolated. So the headline "the reference-label detector collapses on normal-ish play while
-the reference model wins" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
+the app's framing scores far higher" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
 artifact** (ceiling 0.658 ≫ top-1 0.153). Caveat to weigh next: `spc_normal1` turned out to be far-third GT,
 so this confirms the collapse on FAR-ish play but still leaves true near/mid-field discrimination only
 partially tested — the hard-NORMAL human set `heat_0615_normlowconf1` (EXP-DIST-05, mid/near band) is the GT
@@ -4389,7 +4389,7 @@ curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished natur
 are repo-resident.
 
 **Why (the bottleneck this targets):** our detector wins on FAR/hard balls but COLLAPSES on NORMAL play —
-the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the reference model's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the reference model's viewport 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
+the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the reference model's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
 active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-DIST-03 normal-eval fix:
 not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real production game (6/15 Reolink,
@@ -4508,7 +4508,7 @@ or is a NEW label set needed?
   (`G:\ballresearch\farlabel_clip.py`, full-frame strips + manifest the running annotation server serves
   from `D:\training_data\far_label\`). Stretch = **Spencerport frames 9460–10020** (sample=4 → 141 frames)
   — a continuous active-play segment INSIDE the curve's eval window [7900,11500], in the clean gap between
-  spc_clip3 (ends 9447) and spc_clip4 (starts 10909), full reference-model viewport coverage (camera pans the
+  spc_clip3 (ends 9447) and spc_clip4 (starts 10909), full app viewport coverage (camera pans the
   whole field, vp_x 2134–7024), so the stretch was expected to be near/mid-field normal play (EXP-DIST-08: the labelled balls turned out
   to be far-third only). URL for Mark:
   `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=spc_normal1`. Verified

@@ -1,4 +1,4 @@
-"""Score the world-model on a hard-ball clip vs human GT and a reference viewport.
+"""Score the world-model on a hard-ball clip vs human GT and a app viewport.
 
 The gold-standard validation (``reference_loses_ball.md``): for a clip Mark flagged
 where the reference model visibly loses the ball, we dump per-frame J peaks + MOG2 motion
@@ -13,7 +13,7 @@ same harness scores every clip in the registry. Inputs (all SOURCE-pixel coords)
 - ``--peaks <set>.json``   ``{lo, hi, polygon, frames:{idx:{j:[[x,y,s]..], m:[[x,y,area]..]}}}``
 - ``--labels labels.json`` far-label GT: ``[{frame_idx, action, x, y}]`` (action
   ``ball`` = positioned GT; ``not_visible`` = occluded, no position, excluded from recall)
-- ``--reference VIEWPORT`` (optional)  ``{frame: [x, y]}`` reference viewport — the
+- ``--reference VIEWPORT`` (optional)  ``{frame: [x, y]}`` app viewport — the
   clip's viewport file
 
     # Bash, run from the repository root; set the three paths to your clip's files (templates).
@@ -158,7 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--reference",
         default="",
-        help="the clip's viewport file: {frame: [x, y]} reference viewport",
+        help="the clip's viewport file: {frame: [x, y]} app viewport",
     )
     # Hidden alias so previously saved commands keep working.
     ap.add_argument("--autocam", dest="reference", help=argparse.SUPPRESS)
