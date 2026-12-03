@@ -146,6 +146,13 @@ class YoutubeUploadTask(BaseUploadTask):
                 # it at the last check, and the next one is not due yet.
                 self.youtube_outcome = "not_due"
                 return False
+            if _waiting_on_youtube(resolved_group_dir):
+                # Every video is on YouTube already; only its answer is
+                # pending. Re-check with the saved ids -- no playlist names,
+                # no match info and no local video files are needed.
+                return await self._recheck_only(
+                    resolved_group_dir, storage_path, credentials_file, token_file
+                )
             logger.info(
                 f"Starting YouTube upload for {self.group_dir} (resolved: {resolved_group_dir})"
             )
@@ -165,24 +172,17 @@ class YoutubeUploadTask(BaseUploadTask):
                 logger.error(f"Could not load match info from {match_info_path}")
                 return False
 
-            # A group waiting on YouTube has every video uploaded already, so
-            # this run only re-checks YouTube: it needs no playlist names (and
-            # must not ask the user for one).
-            if _waiting_on_youtube(resolved_group_dir):
-                processed_playlist_name = raw_playlist_name = None
-            else:
-                (
-                    processed_playlist_name,
-                    raw_playlist_name,
-                ) = await self._get_playlist_names(
-                    match_info, youtube_config, ntfy_service, storage_path, teams
+            # Get playlist names using coordination logic
+            processed_playlist_name, raw_playlist_name = await self._get_playlist_names(
+                match_info, youtube_config, ntfy_service, storage_path, teams
+            )
+
+            # If we don't have playlist names and a request was sent, skip for now
+            if not processed_playlist_name and not raw_playlist_name:
+                logger.info(
+                    f"Waiting for playlist name response for {resolved_group_dir}"
                 )
-                # No playlist names and a request was sent: skip for now
-                if not processed_playlist_name and not raw_playlist_name:
-                    logger.info(
-                        f"Waiting for playlist name response for {resolved_group_dir}"
-                    )
-                    return False  # Will be retried later
+                return False  # Will be retried later
 
             privacy_status = youtube_config.privacy_status
             uploader = YouTubeUploader(credentials_file, token_file)
@@ -257,8 +257,8 @@ class YoutubeUploadTask(BaseUploadTask):
                         description,
                     )
 
-                video_id = await asyncio.to_thread(
-                    uploader.upload_video,
+                video_id = await self._upload(
+                    uploader,
                     processed_video_path,
                     title,
                     description,
@@ -297,8 +297,8 @@ class YoutubeUploadTask(BaseUploadTask):
                         description,
                     )
 
-                video_id = await asyncio.to_thread(
-                    uploader.upload_video,
+                video_id = await self._upload(
+                    uploader,
                     raw_video_path,
                     title,
                     description,
@@ -322,23 +322,7 @@ class YoutubeUploadTask(BaseUploadTask):
                 # whose videos play is complete (and reported as published).
                 if not await self._check_availability(uploader, _state):
                     return False
-                # Mark directory as fully complete
-                try:
-                    from video_grouper.models import DirectoryState
-
-                    resolved = str(resolve_path(self.group_dir, storage_path))
-                    dir_state = DirectoryState(resolved, storage_path)
-                    await dir_state.update_group_status("complete")
-                    logger.info(
-                        f"YOUTUBE_UPLOAD: Updated state to 'complete' for {self.group_dir}"
-                    )
-                except Exception as state_err:
-                    logger.warning(
-                        f"YOUTUBE_UPLOAD: Could not update state: {state_err}"
-                    )
-                logger.info(
-                    f"YOUTUBE_UPLOAD: Task completed successfully for {self.group_dir}"
-                )
+                await self._mark_complete(storage_path)
                 return True
             else:
                 logger.error(f"Failed to upload videos for {self.group_dir} to YouTube")
@@ -361,6 +345,52 @@ class YoutubeUploadTask(BaseUploadTask):
                 raise  # The processor holds (quota) or fails (rejected) it
             logger.error(f"Error during YouTube upload for {self.group_dir}: {e}")
             return False
+
+    @staticmethod
+    async def _upload(uploader, path: str, *args, **kwargs) -> str | None:
+        """Upload one video. A video YouTube rejects right after the upload
+        (e.g. a Content ID claim) still has an id: return it, so it is recorded
+        and reported as blocked instead of being uploaded again."""
+        from video_grouper.utils.youtube_upload import YouTubeUploadRejectedError
+
+        try:
+            return await asyncio.to_thread(uploader.upload_video, path, *args, **kwargs)
+        except YouTubeUploadRejectedError as rejected:
+            if not rejected.video_id:
+                raise
+            logger.error("YOUTUBE_UPLOAD: %s", rejected)
+            return rejected.video_id
+
+    async def _mark_complete(self, storage_path: str) -> None:
+        try:
+            resolved = str(resolve_path(self.group_dir, storage_path))
+            await DirectoryState(resolved, storage_path).update_group_status("complete")
+            logger.info(
+                f"YOUTUBE_UPLOAD: Updated state to 'complete' for {self.group_dir}"
+            )
+        except Exception as state_err:
+            logger.warning(f"YOUTUBE_UPLOAD: Could not update state: {state_err}")
+        logger.info(f"YOUTUBE_UPLOAD: Task completed successfully for {self.group_dir}")
+
+    async def _recheck_only(
+        self,
+        resolved_group_dir: str,
+        storage_path: str,
+        credentials_file: str,
+        token_file: str,
+    ) -> bool:
+        """Ask YouTube again about videos already uploaded; publish if they play."""
+        from video_grouper.utils.youtube_upload import YouTubeUploader
+
+        state = DirectoryState(resolved_group_dir, storage_path)
+        ids = state.get_uploaded_videos()
+        self.youtube_video_id = ids.get("processed")
+        self.raw_youtube_video_id = ids.get("raw")
+        uploader = YouTubeUploader(credentials_file, token_file)
+        if not await self._check_availability(uploader, state):
+            return False
+        await self._mark_complete(storage_path)
+        return True
 
     async def _check_availability(self, uploader, state: DirectoryState) -> bool:
         """Ask YouTube whether the uploaded videos play; record the answer.
@@ -399,20 +429,28 @@ class YoutubeUploadTask(BaseUploadTask):
         except (TypeError, ValueError):
             since = now
         waiting = [k for k, r in results.items() if not r.settled]
-        over_limit = now - since >= YOUTUBE_PROCESSING_LIMIT_SECONDS
+        # Only YouTube saying "still processing" counts toward the limit: a
+        # status we could not read (network, quota) says nothing about it.
+        over_limit = (
+            any(r.state == "processing" for r in results.values())
+            and now - since >= YOUTUBE_PROCESSING_LIMIT_SECONDS
+        )
+        blocked = [k for k, r in results.items() if r.settled and not r.playable]
         if waiting and not over_limit:
-            outcome = "waiting"
             early = now - since < YOUTUBE_EARLY_WINDOW_SECONDS
             delay = YOUTUBE_RECHECK_EARLY_SECONDS if early else YOUTUBE_RECHECK_SECONDS
         else:
-            outcome = "blocked"
             delay = YOUTUBE_BLOCKED_RECHECK_SECONDS
+        # A video YouTube has blocked is reported as blocked at once, even
+        # while the other one is still processing (that one keeps the quick
+        # re-check, and publishes when it plays).
+        outcome = "blocked" if blocked or over_limit else "waiting"
         reasons = []
         for kind, r in results.items():
             if r.playable:
                 continue
             why = r.reason
-            if kind in waiting and over_limit:
+            if r.state == "processing" and over_limit:
                 hours = YOUTUBE_PROCESSING_LIMIT_SECONDS // 3600
                 why = f"YouTube is still processing it after {hours} hours"
             reasons.append(f"{_KIND_LABELS.get(kind, kind)}: {why}")

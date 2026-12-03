@@ -31,9 +31,15 @@ class YouTubeUploadRejectedError(Exception):
     """YouTube processed the upload and rejected it (duplicate, copyright,
     length, ...). Sending the same file again gets the same answer, so this is
     never retried: the queue fails the item instead of re-uploading a whole
-    game up to three times."""
+    game up to three times.
 
-    pass
+    ``video_id`` is the rejected video's id when YouTube gave one (the upload
+    itself went through), so the caller can record it instead of uploading the
+    same file again."""
+
+    def __init__(self, message: str, video_id: str | None = None):
+        super().__init__(message)
+        self.video_id = video_id
 
 
 class YouTubeChannelNotVerifiedError(YouTubeQuotaError):
@@ -766,7 +772,8 @@ class YouTubeUploader:
                 reason = status.get("rejectionReason") or status.get("failureReason")
                 raise YouTubeUploadRejectedError(
                     f"YouTube {state} video {video_id}: {reason}. Not retrying: "
-                    "the same file would get the same answer."
+                    "the same file would get the same answer.",
+                    video_id=video_id,
                 )
         if ever_seen:
             return "present"
