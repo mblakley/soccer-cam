@@ -1622,6 +1622,95 @@ def _letterbox(frame, profile: ClipProfile):
     return av.VideoFrame.from_ndarray(canvas, format="rgb24").reformat(format="yuv420p")
 
 
+class _AudioOut:
+    """A clip's audio track, placed on the clip's own timeline and encoded as it
+    arrives (so memory stays bounded however long the clip): a gap in the
+    source becomes silence where it is, audio before the clip's start is
+    dropped, and the track is padded with silence or cut to ``n_samples``."""
+
+    #: A gap or overlap shorter than this is timestamp jitter, not a gap.
+    JITTER_S = 0.05
+
+    def __init__(self, out, stream, sample_rate: int, n_samples: int):
+        import numpy as np
+
+        self._np = np
+        self.out, self.stream = out, stream
+        self.sample_rate, self.n_samples = sample_rate, n_samples
+        self.frame_size = stream.codec_context.frame_size or 1024
+        self.buf = np.zeros((2, 0), dtype=np.float32)
+        self.placed = 0  # samples on the timeline so far (encoded + buffered)
+        self.encoded = 0
+
+    @property
+    def full(self) -> bool:
+        return self.placed >= self.n_samples
+
+    def place(self, rel_sec: float, data) -> None:
+        """``data`` (2 x n float32) starts ``rel_sec`` after the clip's start."""
+        np = self._np
+        target = int(round(rel_sec * self.sample_rate))
+        jitter = int(self.JITTER_S * self.sample_rate)
+        if target > self.placed + jitter:
+            self._silence(target - self.placed)
+        elif target < self.placed - jitter or (self.placed == 0 and target < 0):
+            data = data[:, self.placed - target :]
+        if data.shape[1]:
+            self._append(np.ascontiguousarray(data, dtype=np.float32))
+
+    def finish(self) -> None:
+        self._silence(self.n_samples - self.placed)
+        if self.buf.shape[1]:
+            self._encode(self.buf)
+            self.buf = self.buf[:, :0]
+        for pkt in self.stream.encode(None):
+            self.out.mux(pkt)
+
+    def _silence(self, n: int) -> None:
+        step = self.frame_size * 32
+        while n > 0 and not self.full:
+            chunk = min(n, step)
+            self._append(self._np.zeros((2, chunk), dtype=self._np.float32))
+            n -= chunk
+
+    def _append(self, data) -> None:
+        room = self.n_samples - self.placed
+        if room <= 0:
+            return
+        data = data[:, :room]
+        self.placed += data.shape[1]
+        self.buf = self._np.concatenate([self.buf, data], axis=1)
+        whole = self.buf.shape[1] - self.buf.shape[1] % self.frame_size
+        if whole:
+            self._encode(self.buf[:, :whole])
+            self.buf = self.buf[:, whole:]
+
+    def _encode(self, data) -> None:
+        from fractions import Fraction
+
+        for offset in range(0, data.shape[1], self.frame_size):
+            chunk = self._np.ascontiguousarray(
+                data[:, offset : offset + self.frame_size]
+            )
+            frame = av.AudioFrame.from_ndarray(chunk, format="fltp", layout="stereo")
+            frame.sample_rate = self.sample_rate
+            frame.pts = self.encoded
+            frame.time_base = Fraction(1, self.sample_rate)
+            self.encoded += chunk.shape[1]
+            for pkt in self.stream.encode(frame):
+                self.out.mux(pkt)
+
+
+def _playback_origin(container, stream) -> float:
+    """Where a file's timeline starts, in seconds: clip times are measured from
+    here, not from timestamp 0 (some files start at a later timestamp)."""
+    if stream.start_time is not None and stream.time_base:
+        return float(stream.start_time * stream.time_base)
+    if container.start_time is not None:
+        return container.start_time / 1_000_000
+    return 0.0
+
+
 def _normalise_clip_sync(
     input_path: str,
     start_sec: float,
@@ -1629,17 +1718,17 @@ def _normalise_clip_sync(
     output_path: str,
     profile: ClipProfile,
 ) -> bool:
-    """Cut ``[start_sec, end_sec)`` of ``input_path`` and re-encode it to
-    ``profile`` (H.264 yuv420p at a constant frame rate, stereo AAC)."""
+    """Cut ``[start_sec, end_sec)`` of ``input_path`` (seconds from the start of
+    its timeline) and re-encode it to ``profile``: H.264 yuv420p at a constant
+    frame rate with no B-frames, and stereo AAC that ends with the video."""
     from fractions import Fraction
-
-    import numpy as np
 
     duration = end_sec - start_sec
     if duration <= 0:
         raise ValueError(f"non-positive clip length: {start_sec}-{end_sec}")
     n_frames = max(1, round(duration * profile.fps))
-    n_samples = round(duration * profile.sample_rate)
+    # The audio ends exactly where the video does.
+    n_samples = round(n_frames * profile.sample_rate / profile.fps)
 
     with (
         av_open_read(input_path) as inp,
@@ -1647,27 +1736,26 @@ def _normalise_clip_sync(
     ):
         vin = inp.streams.video[0]
         ain = inp.streams.audio[0] if inp.streams.audio else None
+        t0 = _playback_origin(inp, vin) + start_sec
+        t1 = t0 + duration
+        source_frame = 1.0 / float(vin.average_rate or profile.fps)
 
         vout = out.add_stream("libx264", rate=profile.fps)
         vout.width, vout.height = profile.width, profile.height
         vout.pix_fmt = "yuv420p"
-        vout.options = {"preset": "fast", "crf": "20"}
-
+        # No B-frames: each clip then starts at DTS 0, and combine_videos (which
+        # shifts by the first DTS) joins clips without a gap at every seam.
+        vout.options = {"preset": "fast", "crf": "20", "bf": "0"}
         aout = out.add_stream("aac", rate=profile.sample_rate, layout="stereo")
         aout.bit_rate = 128000
-        resampler = av.AudioResampler(
-            format="fltp", layout="stereo", rate=profile.sample_rate
-        )
         # Both encoders are opened before the first packet is muxed: the MP4
         # header is written then, and needs the AAC encoder's extradata.
         vout.codec_context.open(strict=False)
         aout.codec_context.open(strict=False)
-        frame_size = aout.codec_context.frame_size or 1024
-
-        # Audio is gathered as planar samples, trimmed to the window, then
-        # encoded in encoder-sized frames with exact pts.
-        audio_buf = np.zeros((2, 0), dtype=np.float32)
-        audio_started = False
+        audio = _AudioOut(out, aout, profile.sample_rate, n_samples)
+        resampler = av.AudioResampler(
+            format="fltp", layout="stereo", rate=profile.sample_rate
+        )
 
         def emit_video(frame, index: int) -> None:
             out_frame = _letterbox(frame, profile)
@@ -1676,17 +1764,17 @@ def _normalise_clip_sync(
             for pkt in vout.encode(out_frame):
                 out.mux(pkt)
 
-        target_pts = int(start_sec / vin.time_base) if vin.time_base else 0
-        inp.seek(max(0, target_pts), stream=vin, backward=True, any_frame=False)
+        if vin.time_base:
+            inp.seek(max(0, int(t0 / vin.time_base)), stream=vin, backward=True)
 
         emitted = 0
+        in_window = False  # a source frame fell inside the clip
         last_video_time = None
-        pending = None  # last decoded frame at/before the next output instant
+        pending = None  # latest decoded frame at/before the next output instant
         video_done = False
-        audio_done = ain is None
         streams = [vin] + ([ain] if ain is not None else [])
         for packet in inp.demux(streams):
-            if video_done and audio_done:
+            if video_done and (ain is None or audio.full):
                 break
             try:
                 frames = packet.decode()
@@ -1695,10 +1783,10 @@ def _normalise_clip_sync(
             for frame in frames:
                 if frame.time is None:
                     continue
-                rel = frame.time - start_sec
+                rel = frame.time - t0
                 if packet.stream is vin and not video_done:
-                    # Constant frame rate: output instant k/fps shows the
-                    # latest source frame at or before it.
+                    # Constant frame rate: output instant k/fps shows the latest
+                    # source frame at or before it.
                     while (
                         pending is not None
                         and emitted < n_frames
@@ -1708,51 +1796,36 @@ def _normalise_clip_sync(
                         emitted += 1
                     pending = frame
                     last_video_time = frame.time
+                    if -source_frame <= rel < duration:
+                        in_window = True
                     if rel >= duration:
                         video_done = True
-                elif packet.stream is ain and not audio_done:
+                elif packet.stream is ain and not audio.full:
                     if rel + frame.samples / (frame.sample_rate or 1) <= 0:
                         continue
                     for res in resampler.resample(frame):
-                        data = res.to_ndarray().reshape(2, -1).astype(np.float32)
-                        if not audio_started:
-                            lead = int(round(-min(0.0, rel) * profile.sample_rate))
-                            data = data[:, lead:]
-                            audio_started = True
-                        audio_buf = np.concatenate([audio_buf, data], axis=1)
-                    if audio_buf.shape[1] >= n_samples:
-                        audio_done = True
-        # The last frame may be held over the final instants (frame-rate
-        # rounding), but a source that stops well short of the clip is a
-        # wrong or truncated file, not a clip to pad with a frozen frame.
-        if last_video_time is None or last_video_time < end_sec - _CLIP_END_SLACK_S:
+                        audio.place(rel, res.to_ndarray().reshape(2, -1))
+                        rel += res.samples / profile.sample_rate
+
+        # The final frame may be held over the last instants (frame-rate
+        # rounding), but a source that has no frame in the clip, or stops well
+        # short of its end, is a wrong or truncated file, not a clip to fill with
+        # a frozen frame.
+        if (
+            not in_window
+            or last_video_time is None
+            or last_video_time < t1 - _CLIP_END_SLACK_S
+        ):
             raise RuntimeError(
                 f"no video frames between {start_sec}s and {end_sec}s "
-                f"(source video ends at {last_video_time or 0:.1f}s)"
+                f"(source video ends at {(last_video_time or 0) - (t0 - start_sec):.1f}s)"
             )
         while pending is not None and emitted < n_frames:
             emit_video(pending, emitted)
             emitted += 1
         for pkt in vout.encode(None):
             out.mux(pkt)
-
-        # Trim or pad (silence) the audio to the clip's exact length.
-        audio = audio_buf[:, :n_samples]
-        if audio.shape[1] < n_samples:
-            audio = np.concatenate(
-                [audio, np.zeros((2, n_samples - audio.shape[1]), dtype=np.float32)],
-                axis=1,
-            )
-        for offset in range(0, n_samples, frame_size):
-            chunk = np.ascontiguousarray(audio[:, offset : offset + frame_size])
-            af = av.AudioFrame.from_ndarray(chunk, format="fltp", layout="stereo")
-            af.sample_rate = profile.sample_rate
-            af.pts = offset
-            af.time_base = Fraction(1, profile.sample_rate)
-            for pkt in aout.encode(af):
-                out.mux(pkt)
-        for pkt in aout.encode(None):
-            out.mux(pkt)
+        audio.finish()
     return True
 
 
@@ -1766,9 +1839,13 @@ async def normalise_clip(
 ) -> str:
     """Cut a clip and re-encode it to ``profile`` (see :class:`ClipProfile`).
 
-    Writes to a temp file first, then renames, so a crash never leaves a
-    partial MP4 at ``output_path``. Raises on failure."""
-    temp_output = output_path + ".tmp"
+    Writes to a uniquely named temp file beside ``output_path``, then renames,
+    so a crash never leaves a partial MP4 there. Raises on failure. On a
+    timeout the encoding thread can't be stopped and may still hold its temp
+    file; the caller's temp directory cleanup removes it."""
+    import uuid
+
+    temp_output = f"{output_path}.{uuid.uuid4().hex[:8]}.tmp"
     try:
         await _run_in_thread_with_timeout(
             _normalise_clip_sync,
@@ -1779,8 +1856,8 @@ async def normalise_clip(
             profile,
             timeout=timeout,
         )
+        os.replace(temp_output, output_path)
     except BaseException:
         _cleanup_temp(temp_output)
         raise
-    os.replace(temp_output, output_path)
     return output_path

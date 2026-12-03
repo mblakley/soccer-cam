@@ -1268,3 +1268,27 @@ async def test_a_clip_before_a_partial_imports_start_is_left_out(
     (result,) = _only(work, "complete")
     assert "before the start of the imported file" in result["unrenderable_reason"]
     assert [c[1:] for c in stub_normalise] == [(900.0, 920.0)]
+
+
+@pytest.mark.asyncio
+async def test_when_every_imported_clip_fails_to_cut_the_claimed_reel_fails(
+    tmp_path, stub_combine_videos
+):
+    # Found only after the claim (the files looked fine): the render fails, saying why.
+    _import(tmp_path)
+
+    async def _broken(src, start, end, dst, profile):
+        raise RuntimeError("corrupt")
+
+    mod = "video_grouper.task_processors.highlight_reel_processor"
+    work = _work({"reel-z": [_external_clip(0), _external_clip(1, start=200, end=210)]})
+    processor = _make_processor(tmp_path, work=work)
+    with (
+        patch(f"{mod}.normalise_clip", side_effect=_broken),
+        patch(f"{mod}.media_duration_seconds", return_value=5400.0),
+        patch(f"{mod}.probe_clip_profile", return_value=ClipProfile(64, 36)),
+    ):
+        await _drain(processor, {"id": "reel-z", "status": "pending"})
+
+    assert work.called("complete") == []
+    assert "couldn't be cut from its imported video" in str(_only(work, "fail"))
