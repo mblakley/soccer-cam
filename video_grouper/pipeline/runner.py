@@ -297,6 +297,11 @@ class PipelineRunner:
             if culprit is not None:
                 # Attribute to the final step so resume re-runs it.
                 manifest.mark_failed(culprit.step_id, msg, step_type=culprit.type)
+                # Report it like any step failure, so the reason reaches the
+                # camera manager and not only this machine's log.
+                await self._report_step(
+                    culprit.step_id, culprit.type, "failed", error=msg
+                )
             logger.error("pipeline: %s", msg)
             return PipelineResult(
                 "failed",

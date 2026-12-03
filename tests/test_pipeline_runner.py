@@ -450,3 +450,16 @@ async def test_a_failed_step_is_reported_failed(tmp_path):
     )
     assert not result.ok
     assert sink.step_statuses()[-1] == ("x", "failed")
+
+
+@pytest.mark.asyncio
+async def test_a_missing_final_output_is_reported_failed_with_its_reason(tmp_path):
+    from video_grouper.integrations.recordings.fake import FakeRecordingSink
+
+    sink = FakeRecordingSink()
+    result = await PipelineRunner([_spec("a", "t_a")], recordings=sink).run(
+        str(tmp_path / "g.mp4"), str(tmp_path / "o.mp4"), _ctx(tmp_path)
+    )
+    assert not result.ok
+    assert sink.step_statuses()[-1] == ("a", "failed")
+    assert "missing or empty" in sink.steps[-1][1].error

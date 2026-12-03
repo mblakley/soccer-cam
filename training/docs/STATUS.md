@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-02 — setup ends in an illustrated first-recording guide.*
+*Last updated: 2026-12-03 — a processing failure no longer holds back the full-field video.*
+
+## 2026-12-03 — Full field uploads when processing fails
+
+A failed processing step (Tracked) used to stop the game before upload: only a
+complete run queued the YouTube upload. Now a failed run still queues it. The
+upload sends the full-field video and reports it as usual, and skips the
+processed one, even if a partial render sits at its path. The group stays
+`pipeline_failed`, with the failed step and its reason on the dashboard and in
+the step report, so it can be retried and is not archived. A successful retry
+uploads the processed video once and completes the group. The upload recovery
+poller also picks up a failed group whose full-field video is not yet up (the
+tray runtime has no upload processor of its own), and queues it again once a
+retry completes it.
 
 ## 2026-12-02 — First-recording guide after setup
 

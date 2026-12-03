@@ -171,6 +171,12 @@ class YoutubeUploadTask(BaseUploadTask):
 
             _state = _DirState(str(resolved_group_dir), storage_path)
             already = _state.get_uploaded_videos()
+            # A recording whose processing failed still gets its full-field
+            # video. The processed (Tracked) one is skipped even if a file sits
+            # at its path: a failed run can leave a partial render there. The
+            # same holds while a retry is queued or running -- its render is
+            # not finished yet.
+            tracked_failed = _tracked_not_ready(_state.status, resolved_group_dir)
 
             # googleapiclient is sync; without asyncio.to_thread the
             # 60-90 minute resumable upload would block this event loop,
@@ -186,6 +192,12 @@ class YoutubeUploadTask(BaseUploadTask):
                     already["processed"],
                 )
                 self.youtube_video_id = already["processed"]
+            elif tracked_failed:
+                logger.info(
+                    "Skipping processed video for %s: processing failed; "
+                    "uploading the full-field video only",
+                    self.group_dir,
+                )
             elif processed_video_path and os.path.exists(processed_video_path):
                 logger.info(f"Uploading processed video: {processed_video_path}")
                 title = match_info.get_youtube_title("processed")
@@ -255,6 +267,38 @@ class YoutubeUploadTask(BaseUploadTask):
                     self.raw_youtube_video_id = video_id
                     _state.record_uploaded_video("raw", video_id)
 
+            if success and tracked_failed:
+                # Leave the group's status alone: it stays retryable from the
+                # dashboard, and the archive step (which takes only
+                # ``complete`` groups) keeps the source for that retry. A
+                # successful retry queues this task again for the processed
+                # video; the full-field one is then skipped as uploaded.
+                #
+                # A retry can finish while this full-field upload runs (it
+                # takes an hour or more). Its own upload request is dropped
+                # then, because this task holds the group's queue slot, so
+                # check once more and upload the processed video now.
+                if not _tracked_not_ready(
+                    _DirState(str(resolved_group_dir), storage_path).status,
+                    resolved_group_dir,
+                ):
+                    logger.info(
+                        "YOUTUBE_UPLOAD: processing of %s finished during the "
+                        "full-field upload; uploading the processed video",
+                        self.group_dir,
+                    )
+                    return await self.execute(
+                        youtube_config=youtube_config,
+                        ntfy_service=ntfy_service,
+                        storage_path=storage_path,
+                        teams=teams,
+                    )
+                logger.info(
+                    "YOUTUBE_UPLOAD: uploaded the full-field video for %s; "
+                    "processing failed, so the group stays retryable",
+                    self.group_dir,
+                )
+                return True
             if success:
                 logger.info(
                     f"Successfully uploaded videos for {self.group_dir} to YouTube"
@@ -429,3 +473,29 @@ class YoutubeUploadTask(BaseUploadTask):
             Deserialized YoutubeUploadTask instance
         """
         return cls.from_dict(data)
+
+
+#: Group statuses at which the processed video must not be uploaded: the run
+#: failed or was cancelled (a partial render may sit at its path), or a retry
+#: is queued and will replace it.
+_TRACKED_NOT_READY_STATUSES = frozenset(
+    {"pipeline_failed", "pipeline_cancelled", "pipeline_queued_reprocess"}
+)
+
+
+def _tracked_not_ready(status: str | None, group_dir) -> bool:
+    """Whether only the full-field video may be uploaded for this group now."""
+    if status in _TRACKED_NOT_READY_STATUSES:
+        return True
+    if status in ("pipeline_complete", "ball_tracking_complete", "complete"):
+        # The run finished; a step a crash left marked "running" in the
+        # runner's state file must not hold the upload back.
+        return False
+    from pathlib import Path
+
+    from video_grouper.pipeline.reprocess import is_pipeline_running
+
+    try:
+        return is_pipeline_running(Path(group_dir))
+    except Exception:  # noqa: BLE001 -- unreadable run state: trust the status
+        return False

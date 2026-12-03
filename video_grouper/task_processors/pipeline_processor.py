@@ -3,7 +3,9 @@
 Drains the PIPELINE queue, runs each game through its configured
 :class:`~video_grouper.pipeline.runner.PipelineRunner`, and on a *complete* run
 flips the group's ``state.json`` to ``pipeline_complete`` and (when YouTube is
-enabled) hands off to the upload processor.
+enabled) hands off to the upload processor. A *failed* run marks the group
+``pipeline_failed`` and still hands it to the upload processor, which then
+uploads only the full-field video.
 
 It runs in one of two runtimes:
 
@@ -231,6 +233,16 @@ class PipelineProcessor(QueueProcessor):
                     result.error,
                 )
                 await self._mark_failed(item, result.error)
+                # A failed processing step does not hold back the full-field
+                # video: it uploads and is reported as usual, and the upload
+                # skips the processed video (see YoutubeUploadTask).
+                if self.config.youtube.enabled:
+                    logger.info(
+                        "PIPELINE: queuing full-field upload for %s despite "
+                        "the processing failure",
+                        item.group_dir.name,
+                    )
+                    await self._add_to_youtube_queue(item.group_dir)
         except Exception as e:
             logger.error("PIPELINE: error processing task %s: %s", item, e)
 
