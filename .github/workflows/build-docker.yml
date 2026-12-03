@@ -93,3 +93,25 @@ jobs:
     - name: Check the image carries the seam-calibration toolkit
       run: |
         docker run --rm --entrypoint python           "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"           -c "from video_grouper.web import stitch_calibration as s; t = s.load_toolkit(); assert not t['errors'], t['errors']; print('toolkit ok:', s._vpe_dir())"
+
+    # Start the image with its own command, as a first boot with no config and
+    # no network, and wait for the dashboard. An import error or any other
+    # startup failure fails the job.
+    - name: Smoke-test the image's startup
+      run: |
+        image="${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"
+        docker run -d --name smoke --network none "$image"
+        trap 'docker logs smoke; docker rm -f smoke > /dev/null' EXIT
+        for attempt in $(seq 1 60); do
+          if [ "$(docker inspect -f '{{.State.Running}}' smoke)" != "true" ]; then
+            echo "::error::the container exited during startup"
+            exit 1
+          fi
+          if docker exec smoke python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/static/soccer-cam.css', timeout=5)" 2> /dev/null; then
+            docker exec smoke python -c "from video_grouper.version import get_full_version as v; assert v() == '${VERSION}+${BUILD_NUMBER}', v(); print('started: dashboard answered, version', v())"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "::error::the dashboard did not answer within the startup window"
+        exit 1
