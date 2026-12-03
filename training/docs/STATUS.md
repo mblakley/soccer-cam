@@ -1445,7 +1445,7 @@ data-scaling study.
   The reference model's raw detector's per-band selection success on 06.15 climbs **0.27 far → 0.57 mid → 0.71
   near** (EXP-DIST-10); our detector's mid/near selection there was not measured. The measured gap is the **far third**.
 - **Far is NOT a tracker problem.** Our shipped meters-Viterbi/Kalman `track_ball` adds nothing on far
-  (0.153→0.153) and Kalman *hurts* — its 6 m/frame teleport gate hard-forbids the correct far candidate as an
+  (0.153→0.153) and the tracker *hurts* — its Viterbi stage's 6 m/frame teleport gate hard-forbids the correct far candidate as an
   "impossible jump" (82.5% of recoverable misses; median forbidden displacement 67 m, because far m/px is
   0.09–0.19) (EXP-DIST-11).
 - **Decisive test (EXP-DIST-12):** a simple smoothing baseline **more than doubles** our shipped tracker on far
@@ -1495,7 +1495,7 @@ data-scaling study.
 
 ### 2026-06-24 — Built 6/15 hard-NORMAL active-learning set `heat_0615_normlowconf1` (EXP-DIST-05)
 - **The detector's bottleneck is NORMAL play, not far balls** — the corrected curve's rows show it:
-  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
+  NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386/0.22 vs the app viewport 0.11. So
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
 - **Built `heat_0615_normlowconf1` (116 frames)**: mid/near-field (NORMAL band) frames from 6/15's active
@@ -1611,7 +1611,7 @@ data-scaling study.
   and decodes the other 12 games (~35 min/game) → a multi-hour autonomous job. **GPU was idle (4%) and
   the reference model was NOT running** when launched — no contention; 10 GB/16 GB RAM free.
 - **Trustworthy result so far (HARD/far split, human GT):** detector R15 ≈ **0.39 vs the app viewport 0.11** (reference raw detections 0.411, EXP-DIST-08) —
-  the detector **beats the reference model on hard/far balls** (this held across the buggy curve too; HARD GT is clean,
+  the detector **beats the app's framing on hard/far balls** (the reference model's raw detections, 0.411, remain slightly ahead; this held across the buggy curve too; HARD GT is clean,
   92% in eval mask). The NORMAL collapse number from the old curve is **not interpretable** (4-game train
   + confounded GT).
 - **NORMAL eval is confounded (must fix before believing any normal number):** the curve's NORMAL GT =

@@ -2765,7 +2765,7 @@ TRAINING (which hard-neg rounds demonstrably do: hn2 near argmax 0.30→0.467).
 suspected). The selector iteration's acceptance protocol (T3) is a mathematical our-viewport-vs-
 app-viewport comparison, so alignment had to be established first.
 
-**Method.** Box-scratch `G:\ballresearch\selector\viewport_audit.py`: sample the app viewport sidecar
+**Method.** Box-scratch `G:\ballresearch\selector\viewport_audit.py`: sample the converted camera-framing file
 rows at 25/50/75% of a game; composite (a) the source panorama cropped at the sidecar `(x,y)` with a
 crosshair vs (b) the reference-rendered video frame at the same global index (and at candidate trim
 offsets). Vision-verified panel-by-panel.
@@ -4214,7 +4214,7 @@ vs an eval artifact?
 decode of the 8K H.265 stretch **segfaults** (0xC0000005) on this box, so re-scored from the pre-decoded
 `spc_eval_cache` (rebuilt via the proven sequential-PyAV `build_eval_cache.py` to cover all 113 spc_normal1
 frames; 626 want-frames, 8.5 min, exit 0). Scored top-1 (argmax) + candidate ceiling (top-12 peaks) for the
-detector, the reference model's own raw max-conf **detection** (`spc_normal_dets.json`), and the reference model's **viewport**
+detector, the reference model's own raw max-conf **detection** (`spc_normal_dets.json`), and the app's **viewport**
 (the app viewport file, = where the camera actually pointed), all in METERS via `evaluate_recall_metric`.
 
 **KEY TIMELINE FINDING — the curve already self-corrected at N=4.** N=1 (eval 10:03) and N=2 (11:52) ran
@@ -4250,7 +4250,7 @@ this clean GT — on these frames its highest-conf raw output is a low-conf (0.2
 the far-right (~6058,609) while the true ball is at (3500,100). Its raw top-1 scores 0.000 here while the app's
 **viewport** (the app's camera centre, a different stream) is the fair baseline for what the app delivers:
 its camera centre is within ~15–25 m of the human-labelled far ball (R15 0.748). The confounded proxy's `ac_R15=0.958` was the
-circular artifact: it scored the reference model against balls the reference model itself detected at conf≥0.40.
+circular artifact: its GT was reference detections at conf≥0.40 gated on the app viewport, and the app viewport was then scored against that GT.
 
 **VERDICT — was the 0.15 collapse an artifact? NO, the detector's normal number is REAL, not an eval
 artifact.** On Mark's clean human GT the detector's normal/far-play top-1 R15 is **0.153** — statistically
@@ -4389,7 +4389,7 @@ curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished natur
 are repo-resident.
 
 **Why (the bottleneck this targets):** our detector wins on FAR/hard balls but COLLAPSES on NORMAL play —
-the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
+the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the app viewport 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
 active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-DIST-03 normal-eval fix:
 not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real production game (6/15 Reolink,
