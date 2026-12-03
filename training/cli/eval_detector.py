@@ -72,9 +72,70 @@ def _hits(errs, radii):
     } | {"n": len(errs), "median_m": round(float(np.median(errs)), 1)}
 
 
+def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
+    """Pre-computed candidates (any detector) -> ``frames_cands`` on the eval grid, through the
+    SAME in-field and size gates as the checkpoint path. Only frames the detector actually ran on
+    (``_frame`` rows) enter the grid. Returns ``(frames_cands, stab, shifts, warp)``."""
+    rows: dict[int, list] = {}
+    ran: set[int] = set()
+    for ln in Path(args.cands_jsonl).read_text().splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        if "_frame" in r:
+            ran.add(int(r["_frame"]))
+        elif r.get("seg") in offs:
+            rows.setdefault(offs[r["seg"]] + int(r["f"]), []).append(r)
+    grid = set(eval_frames)
+    frames_cands: dict[int, list] = {}
+    for g in sorted(ran & grid):
+        cands = []
+        for r in sorted(rows.get(g, []), key=lambda r: -float(r["conf"]))[: args.top_k]:
+            sx, sy, sc = float(r["x"]), float(r["y"]), float(r["conf"])
+            if sc < args.thr:
+                continue
+            if not args.no_infield_gate and not bool(
+                geom.is_in_support(
+                    np.asarray([(sx, sy)], float), margin_px=args.infield_margin
+                )[0]
+            ):
+                continue
+            observed = float(r["d"]) if r.get("d") is not None else None
+            if not args.no_size_gate and observed is not None:
+                expected = float(
+                    geom.expected_ball_diameter_px(np.asarray([(sx, sy)], float))[0]
+                )
+                if expected > 0 and observed > args.size_max_ratio * expected:
+                    continue
+            cands.append(Candidate(x=sx, y=sy, score=sc, size_px=observed))
+        frames_cands[g] = cands
+    missing = len(grid) - len(frames_cands)
+    print(
+        f"candidates from {args.cands_jsonl}: {len(frames_cands)} grid frames "
+        f"({missing} grid frames the detector did not run on)",
+        flush=True,
+    )
+    return frames_cands, None, {}, None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", required=True)
+    ap.add_argument(
+        "--ckpt",
+        default=None,
+        help="HeatmapNet checkpoint (or give --cands-jsonl for any other detector)",
+    )
+    ap.add_argument(
+        "--cands-jsonl",
+        default=None,
+        help="score PRE-COMPUTED candidates instead of running a checkpoint: rows "
+        "{seg,f,x,y,conf[,d]} (d = detector box diameter, source px, feeds the size "
+        "gate) plus {_frame: g} rows for every frame the detector ran on. Same "
+        "gates, tracker and scoring as the checkpoint path (architecture comparisons)",
+    )
+    ap.add_argument(
+        "--json-out", default=None, help="also write the band summaries as JSON"
+    )
     ap.add_argument("--game-dir", required=True)
     ap.add_argument(
         "--base",
@@ -175,6 +236,10 @@ def main() -> None:
         "rows keep raw GT — they ran on raw frames). EXP-BALL-57.",
     )
     args = ap.parse_args()
+    if (args.ckpt is None) == (args.cands_jsonl is None):
+        raise SystemExit("give exactly one of --ckpt / --cands-jsonl")
+    if args.cands_jsonl is not None and args.stabilize:
+        raise SystemExit("--stabilize needs the checkpoint path (decoded bands)")
 
     import cv2
     import torch
@@ -258,85 +323,99 @@ def main() -> None:
         flush=True,
     )
 
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
-    # encoding from its metadata — an explicit --base mismatch is a hard error.
-    model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
+    import time
 
-    vrot = resolve_video_rotation(video, gj.get("video_rotation"))
-    from training.data_prep.segment_decode import iter_frames_from_segments
+    t_det = time.time()
+    if args.cands_jsonl is not None:
+        frames_cands, stab, shifts, warp = _load_cands_jsonl(
+            args, offs, eval_frames, geom, Candidate
+        )
+    else:
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
+        # encoding from its metadata — an explicit --base mismatch is a hard error.
+        model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
 
-    game_dir = Path(video).parent
-    segments = gj["segments"]
-    want = set(eval_frames)
-    # Stream the 3-frame band ({f-2,f-1,f}) for each eval frame from the RAW per-segment clips instead
-    # of decoding the whole combined video (which scored ~1500 stride-frames by grinding all ~13k
-    # frames). Frame-exact, corruption-isolated, memory-light (one frame at a time).
-    band_globals: set[int] = set()
-    for f in want:
-        band_globals.update((max(0, f - 2), max(0, f - 1), f))
+        vrot = resolve_video_rotation(video, gj.get("video_rotation"))
+        from training.data_prep.segment_decode import iter_frames_from_segments
 
-    frames_cands: dict[int, list] = {}
-    band_gray: dict[int, np.ndarray] = {}
-    warp = None
-    mask = None
-    geo_plane = None  # gray3geo: per-game geometry plane (band px expected size)
-    stab = BandStabilizer() if args.stabilize else None
-    shifts: dict[int, tuple[float, float]] = {}
-    for f, img in iter_frames_from_segments(
-        game_dir, segments, band_globals, vrot, hwaccel=not args.no_hwaccel
-    ):
-        if warp is None:
-            sh, sw = img.shape[:2]
-            far_poly = _far_margin_polygon(poly, 400.0)
-            warp = _native_iso_warp(far_poly, sw, sh, args.target_width)
-            mpoly = warp.points(far_poly).astype(np.int32)
-            mask = np.zeros(warp.shape, np.uint8)
-            cv2.fillPoly(mask, [mpoly], 255)
-            if _meta["encoding"] == "gray3geo":
-                from video_grouper.inference.ball_detector import band_geo_plane
+        game_dir = Path(video).parent
+        segments = gj["segments"]
+        want = set(eval_frames)
+        # Stream the 3-frame band ({f-2,f-1,f}) for each eval frame from the RAW per-segment clips instead
+        # of decoding the whole combined video (which scored ~1500 stride-frames by grinding all ~13k
+        # frames). Frame-exact, corruption-isolated, memory-light (one frame at a time).
+        band_globals: set[int] = set()
+        for f in want:
+            band_globals.update((max(0, f - 2), max(0, f - 1), f))
 
-                geo_plane = band_geo_plane(np.asarray(poly, float), warp)
-                if args.geo_scale != 1.0:
-                    geo_plane = np.clip(geo_plane * args.geo_scale, 0.0, 1.0)
-        band_gray[f] = _dewarp_mask_gray(img, warp, mask, stab)
-        if stab is not None:
-            shifts[f] = stab.last
-        if f in want:
-            g0 = band_gray[f]
-            g1 = band_gray.get(f - 1, g0)
-            g2 = band_gray.get(f - 2, g1)
-            stack = np.stack((g2, g1, g0), 0).astype(np.float32) / 255.0
-            if geo_plane is not None:
-                stack = np.concatenate([stack, geo_plane[None]], axis=0)
-            hm = infer_band(model, dev, stack, args.tile_w, args.overlap)
-            cands = []
-            for hx, hy, sc in extract_peaks(
-                hm, top_k=args.top_k, threshold=args.thr, min_distance=args.min_distance
-            ):
-                sx = hx / warp.scale
-                sy = hy / warp.scale_y + warp.y_top
-                if not args.no_infield_gate and not bool(
-                    geom.is_in_support(
-                        np.asarray([(sx, sy)], float), margin_px=args.infield_margin
-                    )[0]
+        frames_cands: dict[int, list] = {}
+        band_gray: dict[int, np.ndarray] = {}
+        warp = None
+        mask = None
+        geo_plane = None  # gray3geo: per-game geometry plane (band px expected size)
+        stab = BandStabilizer() if args.stabilize else None
+        shifts: dict[int, tuple[float, float]] = {}
+        for f, img in iter_frames_from_segments(
+            game_dir, segments, band_globals, vrot, hwaccel=not args.no_hwaccel
+        ):
+            if warp is None:
+                sh, sw = img.shape[:2]
+                far_poly = _far_margin_polygon(poly, 400.0)
+                warp = _native_iso_warp(far_poly, sw, sh, args.target_width)
+                mpoly = warp.points(far_poly).astype(np.int32)
+                mask = np.zeros(warp.shape, np.uint8)
+                cv2.fillPoly(mask, [mpoly], 255)
+                if _meta["encoding"] == "gray3geo":
+                    from video_grouper.inference.ball_detector import band_geo_plane
+
+                    geo_plane = band_geo_plane(np.asarray(poly, float), warp)
+                    if args.geo_scale != 1.0:
+                        geo_plane = np.clip(geo_plane * args.geo_scale, 0.0, 1.0)
+            band_gray[f] = _dewarp_mask_gray(img, warp, mask, stab)
+            if stab is not None:
+                shifts[f] = stab.last
+            if f in want:
+                g0 = band_gray[f]
+                g1 = band_gray.get(f - 1, g0)
+                g2 = band_gray.get(f - 2, g1)
+                stack = np.stack((g2, g1, g0), 0).astype(np.float32) / 255.0
+                if geo_plane is not None:
+                    stack = np.concatenate([stack, geo_plane[None]], axis=0)
+                hm = infer_band(model, dev, stack, args.tile_w, args.overlap)
+                cands = []
+                for hx, hy, sc in extract_peaks(
+                    hm,
+                    top_k=args.top_k,
+                    threshold=args.thr,
+                    min_distance=args.min_distance,
                 ):
-                    continue
-                observed = (
-                    _blob_diam(g0, int(hx), int(hy), args.size_win)
-                    / max(warp.diameter_scale, 1e-6)
-                )  # observed apparent diameter, source px (for the size gate + the dump)
-                if not args.no_size_gate:
-                    expected = float(
-                        geom.expected_ball_diameter_px(np.asarray([(sx, sy)], float))[0]
-                    )
-                    if expected > 0 and observed > args.size_max_ratio * expected:
-                        continue  # too big for its field location — a player/structure, not the ball
-                cands.append(Candidate(x=sx, y=sy, score=sc, size_px=observed))
-            frames_cands[f] = cands
-        for k in [k for k in band_gray if k < f - 2]:
-            del band_gray[k]
-    print(f"ran detector on {len(frames_cands)} frames", flush=True)
+                    sx = hx / warp.scale
+                    sy = hy / warp.scale_y + warp.y_top
+                    if not args.no_infield_gate and not bool(
+                        geom.is_in_support(
+                            np.asarray([(sx, sy)], float), margin_px=args.infield_margin
+                        )[0]
+                    ):
+                        continue
+                    observed = (
+                        _blob_diam(g0, int(hx), int(hy), args.size_win)
+                        / max(warp.diameter_scale, 1e-6)
+                    )  # observed apparent diameter, source px (for the size gate + the dump)
+                    if not args.no_size_gate:
+                        expected = float(
+                            geom.expected_ball_diameter_px(
+                                np.asarray([(sx, sy)], float)
+                            )[0]
+                        )
+                        if expected > 0 and observed > args.size_max_ratio * expected:
+                            continue  # too big for its field location — a player/structure, not the ball
+                    cands.append(Candidate(x=sx, y=sy, score=sc, size_px=observed))
+                frames_cands[f] = cands
+            for k in [k for k in band_gray if k < f - 2]:
+                del band_gray[k]
+        print(f"ran detector on {len(frames_cands)} frames", flush=True)
+    det_s = time.time() - t_det
 
     # existing tracker over OUR detector's candidates. frame_gaps[t] = gap INTO t (backward diff).
     ef = sorted(frames_cands)
@@ -433,7 +512,17 @@ def main() -> None:
         if fidx[near] in ac_track:
             aw = geom.image_to_world(np.asarray([ac_track[fidx[near]]], float))[0]
             ace = float(np.linalg.norm(aw - gw_raw))
-        rows.append((size, our, vpe, ce, ace))
+        top = max(cands, key=lambda c: c.score) if cands else None
+        am = (
+            float(
+                np.linalg.norm(
+                    geom.image_to_world(np.asarray([(top.x, top.y)], float))[0] - gw
+                )
+            )
+            if top is not None
+            else 1e9  # no candidate = argmax miss
+        )
+        rows.append((size, our, vpe, ce, ace, am))
 
     def _col(rws, i):
         return [r[i] for r in rws if r[i] is not None]
@@ -457,10 +546,35 @@ def main() -> None:
             print(f"    AutoCam dets -> OUR trk : {_hits(_col(rws, 4), args.radii)}")
         if any(r[3] is not None for r in rws):
             print(f"    OUR candidate ceiling   : {_hits(_col(rws, 3), args.radii)}")
+        print(f"    OUR top-1 (argmax)      : {_hits(_col(rws, 5), args.radii)}")
 
     _band("ALL", rows)
     _band("NEAR+MED", near_rows)
     _band("FAR", far_rows)
+    n_frames = len(frames_cands)
+    print(
+        f"\n  tracked GT {len(rows)}/{len(balls)} (coverage); detector stage "
+        f"{det_s:.0f}s over {n_frames} frames",
+        flush=True,
+    )
+    if args.json_out:
+        summary = {
+            "game_id": gj["game_id"],
+            "source": args.ckpt or args.cands_jsonl,
+            "span": [lo, hi],
+            "stride": args.stride,
+            "gt_in_span": len(balls),
+            "gt_tracked": len(rows),
+            "det_seconds": round(det_s, 1),
+            "det_frames": n_frames,
+        }
+        for title, rws in (("all", rows), ("near_med", near_rows), ("far", far_rows)):
+            summary[title] = {
+                "tracker": _hits(_col(rws, 1), args.radii),
+                "ceiling": _hits(_col(rws, 3), args.radii),
+                "argmax": _hits(_col(rws, 5), args.radii),
+            }
+        Path(args.json_out).write_text(json.dumps(summary, indent=1))
 
 
 if __name__ == "__main__":

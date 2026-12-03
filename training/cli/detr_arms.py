@@ -1,0 +1,444 @@
+"""Box-detector arms for the ball-detector architecture comparison, trained on the SAME labels.
+
+The heatmap detector trains on 3-frame dewarped crops built by ``build_reference_label_dataset``; the
+box-detector arms get the identical per-frame ball labels (``build_reference_label_games`` with the same
+candidate source, human-GT filter, hold-out and val game) cut into single-frame RGB tiles with a
+ball box sized from field geometry. Subcommands:
+
+``tiles``        labels -> COCO tile dataset (``train/ valid/ test/`` + ``_annotations.coco.json``)
+``train-rfdetr`` fine-tune RF-DETR (Apache-2.0 sizes only) on the tiles
+``train-dfine``  fine-tune D-FINE (transformers port, Apache-2.0) on the tiles
+``bench``        detection ms/frame on GPU and CPU for one arm, plus model file size
+
+Inference for evaluation goes through ``clean_label_proposals propose --frames grid`` (tiled over
+the field band) and then ``eval_detector --cands-jsonl``, so every arm meets the same gates,
+tracker and scoring. Run on the GPU box::
+
+    python -m training.cli.detr_arms tiles --detections-dir G:/.../dets_k1 \
+        --games <train ids> --val <val id> --holdout <eval id> --out G:/.../tiles
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+
+TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
+
+
+def cmd_tiles(a) -> None:
+    import cv2  # noqa: PLC0415
+
+    from training.cli.build_reference_label_dataset import find_configs  # noqa: PLC0415
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        iter_frames_from_segments,
+    )
+    from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
+
+    keep = set(a.games) | set(a.val)
+    cfgs = [
+        c
+        for c in find_configs(a.roots, Path(a.detections_dir), a.human_src)
+        if c["game_id"] in keep and c["game_id"] not in set(a.holdout)
+    ]
+    missing = keep - {c["game_id"] for c in cfgs}
+    if missing:
+        raise SystemExit(f"games not found: {sorted(missing)}")
+    for c in cfgs:
+        c["split"] = "val" if c["game_id"] in a.val else "train"
+    games = dd.build_reference_label_games(cfgs, base_stride=a.base_stride, report=True)
+    out = Path(a.out)
+    rng = np.random.default_rng(0)
+    coco = {
+        s: {"images": [], "annotations": [], "categories": []}
+        for s in ("train", "valid")
+    }
+    for s in coco:
+        coco[s]["categories"] = [{"id": 0, "name": "ball", "supercategory": "none"}]
+        (out / s).mkdir(parents=True, exist_ok=True)
+    n_img = n_ann = 0
+    cfg_by_id = {c["game_id"]: c for c in cfgs}
+    for gm in games:
+        cfg = cfg_by_id[gm["game_id"]]
+        split = "valid" if gm["split"] == "val" else "train"
+        geom = build_field_geometry(np.asarray(gm["polygon"], float))
+        labels = gm["labels"]
+        frames = sorted(labels)
+        if a.max_per_game and len(frames) > a.max_per_game:
+            frames = sorted(rng.choice(frames, a.max_per_game, replace=False).tolist())
+        poly = np.asarray(gm["polygon"], float)
+        y_lo, y_hi = int(poly[:, 1].min()) - 160, int(poly[:, 1].max()) + 60
+        print(f"{gm['game_id']} [{split}]: {len(frames)} labelled frames", flush=True)
+        for g, bgr in iter_frames_from_segments(
+            Path(gm["video"]).parent,
+            cfg["segments"],
+            frames,
+            cfg.get("video_rotation", 0),
+        ):
+            h, w = bgr.shape[:2]
+            bx, by = labels[g]
+            diam = float(
+                geom.expected_ball_diameter_px(np.asarray([(bx, by)], float))[0]
+            )
+            side = max(a.min_box, 1.2 * diam)
+            tiles = []
+            # positive: ball at a random position inside the tile (not always centred)
+            ox = int(np.clip(bx - rng.uniform(0.15, 0.85) * TILE, 0, w - TILE))
+            oy = int(np.clip(by - rng.uniform(0.15, 0.85) * TILE, 0, h - TILE))
+            tiles.append((ox, oy, True))
+            # negative: same frame (one game ball), field band, clear of the ball
+            for _ in range(a.neg_per_frame):
+                for _try in range(20):
+                    nx = int(rng.uniform(0, w - TILE))
+                    ny = int(rng.uniform(max(0, y_lo), max(1, min(h, y_hi) - TILE)))
+                    if not (
+                        nx - 40 <= bx <= nx + TILE + 40
+                        and ny - 40 <= by <= ny + TILE + 40
+                    ):
+                        tiles.append((nx, ny, False))
+                        break
+            for ox, oy, pos in tiles:
+                fname = f"{gm['game_id']}_{g}_{ox}_{oy}.jpg"
+                cv2.imwrite(
+                    str(out / split / fname),
+                    bgr[oy : oy + TILE, ox : ox + TILE],
+                    [cv2.IMWRITE_JPEG_QUALITY, 95],
+                )
+                coco[split]["images"].append(
+                    {"id": n_img, "file_name": fname, "width": TILE, "height": TILE}
+                )
+                if pos:
+                    x0, y0 = bx - ox - side / 2, by - oy - side / 2
+                    coco[split]["annotations"].append(
+                        {
+                            "id": n_ann,
+                            "image_id": n_img,
+                            "category_id": 0,
+                            "bbox": [
+                                round(x0, 1),
+                                round(y0, 1),
+                                round(side, 1),
+                                round(side, 1),
+                            ],
+                            "area": round(side * side, 1),
+                            "iscrowd": 0,
+                        }
+                    )
+                    n_ann += 1
+                n_img += 1
+    for s, d in coco.items():
+        (out / s / "_annotations.coco.json").write_text(json.dumps(d))
+    # the rfdetr trainer expects a test split; it is the val split (held-out game stays held out)
+    test = out / "test"
+    test.mkdir(exist_ok=True)
+    for im in coco["valid"]["images"]:
+        dst = test / im["file_name"]
+        if not dst.exists():
+            dst.write_bytes((out / "valid" / im["file_name"]).read_bytes())
+    (test / "_annotations.coco.json").write_text(json.dumps(coco["valid"]))
+    print(
+        f"tiles: train {len(coco['train']['images'])} imgs / {len(coco['train']['annotations'])} balls, "
+        f"valid {len(coco['valid']['images'])} / {len(coco['valid']['annotations'])} -> {out}"
+    )
+
+
+def cmd_train_rfdetr(a) -> None:
+    import rfdetr  # noqa: PLC0415
+
+    model = getattr(rfdetr, f"RFDETR{a.variant}")(resolution=TILE)
+    model.train(
+        dataset_dir=a.tiles,
+        epochs=a.epochs,
+        batch_size=a.batch,
+        grad_accum_steps=a.accum,
+        lr=a.lr,
+        output_dir=a.out,
+        early_stopping=True,
+        num_workers=2,
+    )
+
+
+def _dfine_val_recall(
+    model, proc, dev, val_dir: Path, thr: float, radius: float
+) -> float:
+    import torch  # noqa: PLC0415
+    from PIL import Image  # noqa: PLC0415
+
+    d = json.loads((val_dir / "_annotations.coco.json").read_text())
+    by_img: dict[int, list] = {}
+    for an in d["annotations"]:
+        by_img.setdefault(an["image_id"], []).append(an["bbox"])
+    hit = n = 0
+    for im in d["images"]:
+        if im["id"] not in by_img:
+            continue
+        img = Image.open(val_dir / im["file_name"]).convert("RGB")
+        inp = proc(images=img, return_tensors="pt").to(dev)
+        with torch.no_grad():
+            o = model(**inp)
+        r = proc.post_process_object_detection(
+            o, threshold=thr, target_sizes=[(TILE, TILE)]
+        )[0]
+        boxes = r["boxes"].tolist()
+        for bx, by, bw, bh in by_img[im["id"]]:
+            cx, cy = bx + bw / 2, by + bh / 2
+            n += 1
+            hit += any(
+                abs((b[0] + b[2]) / 2 - cx) <= radius
+                and abs((b[1] + b[3]) / 2 - cy) <= radius
+                for b in boxes
+            )
+    return hit / n if n else 0.0
+
+
+def cmd_train_dfine(a) -> None:
+    import torch  # noqa: PLC0415
+    from PIL import Image  # noqa: PLC0415
+    from transformers import (  # noqa: PLC0415
+        AutoImageProcessor,
+        AutoModelForObjectDetection,
+    )
+
+    torch.manual_seed(0)
+    dev = "cuda"
+    proc = AutoImageProcessor.from_pretrained(a.base_model)
+    model = AutoModelForObjectDetection.from_pretrained(
+        a.base_model,
+        id2label={0: "ball"},
+        label2id={"ball": 0},
+        ignore_mismatched_sizes=True,
+    ).to(dev)
+    tiles = Path(a.tiles)
+    d = json.loads((tiles / "train" / "_annotations.coco.json").read_text())
+    anns: dict[int, list] = {}
+    for an in d["annotations"]:
+        anns.setdefault(an["image_id"], []).append(an)
+    imgs = d["images"]
+    params = [
+        {
+            "params": [p for n, p in model.named_parameters() if "backbone" in n],
+            "lr": a.lr * 0.1,
+        },
+        {
+            "params": [p for n, p in model.named_parameters() if "backbone" not in n],
+            "lr": a.lr,
+        },
+    ]
+    opt = torch.optim.AdamW(params, weight_decay=1e-4)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    best = -1.0
+    rng = np.random.default_rng(0)
+    epoch = 0
+    log = []
+    while epoch < a.epochs and time.time() - t0 < a.max_minutes * 60:
+        model.train()
+        order = rng.permutation(len(imgs))
+        tot = 0.0
+        for i in range(0, len(order) - a.batch + 1, a.batch):
+            batch = [imgs[j] for j in order[i : i + a.batch]]
+            ims = [
+                Image.open(tiles / "train" / b["file_name"]).convert("RGB")
+                for b in batch
+            ]
+            targets = [
+                {"image_id": b["id"], "annotations": anns.get(b["id"], [])}
+                for b in batch
+            ]
+            enc = proc(images=ims, annotations=targets, return_tensors="pt")
+            labels = [{k: v.to(dev) for k, v in t.items()} for t in enc["labels"]]
+            loss = model(pixel_values=enc["pixel_values"].to(dev), labels=labels).loss
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 0.1)
+            opt.step()
+            tot += float(loss)
+            if time.time() - t0 > a.max_minutes * 60:
+                break
+        model.eval()
+        rec = _dfine_val_recall(model, proc, dev, tiles / "valid", 0.3, 8.0)
+        epoch += 1
+        log.append(
+            {
+                "epoch": epoch,
+                "loss": round(tot, 2),
+                "val_recall": round(rec, 3),
+                "min": round((time.time() - t0) / 60, 1),
+            }
+        )
+        print(json.dumps(log[-1]), flush=True)
+        if rec > best:
+            best = rec
+            model.save_pretrained(out / "best")
+            proc.save_pretrained(out / "best")
+    (out / "train_log.json").write_text(
+        json.dumps({"best_val_recall": best, "epochs": log}, indent=1)
+    )
+
+
+def cmd_bench(a) -> None:
+    """Detection-only latency for one 8K frame (decode excluded), GPU and CPU, plus model size."""
+    import torch  # noqa: PLC0415
+
+    from training.cli import clean_label_proposals as clp  # noqa: PLC0415
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        iter_frames_from_segments,
+    )
+
+    gd = Path(a.game_dir)
+    gj = clp.load_game(gd)
+    segs = gj["segments"]
+    g0 = int(segs[0]["global_offset"]) + 2000
+    frames = [
+        g
+        for g, _ in zip(
+            range(g0, g0 + a.frames * 40, 40), range(a.frames), strict=False
+        )
+    ]
+    imgs = [
+        bgr
+        for _, bgr in iter_frames_from_segments(
+            gd, segs, frames, gj.get("video_rotation", 0)
+        )
+    ]
+    res: dict = {"arm": a.arm, "frames": len(imgs)}
+    size = 0
+    for p in a.size_paths:
+        pp = Path(p)
+        size += (
+            sum(f.stat().st_size for f in pp.rglob("*") if f.is_file())
+            if pp.is_dir()
+            else pp.stat().st_size
+        )
+    res["model_mb"] = round(size / 1e6, 1)
+    for dev in ("cuda", "cpu"):
+        if dev == "cuda" and not torch.cuda.is_available():
+            continue
+        fn = _bench_fn(a, dev, gj)
+        fn(imgs[0])  # warm-up
+        t = time.time()
+        for im in imgs:
+            fn(im)
+        if dev == "cuda":
+            torch.cuda.synchronize()
+        res[f"ms_per_frame_{dev}"] = round(1000 * (time.time() - t) / len(imgs))
+        print(json.dumps(res), flush=True)
+    if a.out:
+        Path(a.out).write_text(json.dumps(res, indent=1))
+
+
+def _bench_fn(a, dev, gj):
+    import cv2  # noqa: PLC0415
+
+    from training.cli import clean_label_proposals as clp  # noqa: PLC0415
+
+    if a.arm == "heatmap":
+        from training.cli.eval_detector import infer_band  # noqa: PLC0415
+        from training.data_prep.heatmap_dataset import (  # noqa: PLC0415
+            _dewarp_mask_gray,
+            _far_margin_polygon,
+            _native_iso_warp,
+        )
+        from training.models.heatmap_net import (
+            load_detector_checkpoint,  # noqa: PLC0415
+        )
+        from training.world_model.eval import extract_peaks  # noqa: PLC0415
+
+        model, _ = load_detector_checkpoint(a.weights, device=dev)
+        poly = gj["field_polygon"]
+        state: dict = {}
+
+        def run(bgr):
+            if "warp" not in state:
+                h, w = bgr.shape[:2]
+                fp = _far_margin_polygon(poly, 400.0)
+                warp = _native_iso_warp(fp, w, h, None)
+                mask = np.zeros(warp.shape, np.uint8)
+                cv2.fillPoly(mask, [warp.points(fp).astype(np.int32)], 255)
+                state.update(warp=warp, mask=mask)
+            g = _dewarp_mask_gray(bgr, state["warp"], state["mask"], None)
+            stack = np.stack((g, g, g), 0).astype(np.float32) / 255.0
+            hm = infer_band(model, dev, stack, 2560, 256)
+            return extract_peaks(hm, top_k=24, threshold=0.1, min_distance=3)
+
+        return run
+
+    if a.arm == "rfdetr":
+        lab = clp.RFDETRLabeler(0.05, a.weights, a.variant, device=dev)
+    else:
+        lab = clp.DFINELabeler(0.05, a.weights, device=dev)
+    rect = None
+
+    def run(bgr):
+        nonlocal rect
+        h, w = bgr.shape[:2]
+        if rect is None:
+            rect = clp.field_band_rect(gj["field_polygon"], w, h)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        tl = clp.tiles(rect, a.tile, 64)
+        crops = [
+            np.ascontiguousarray(rgb[y : y + a.tile, x : x + a.tile]) for x, y in tl
+        ]
+        for i in range(0, len(crops), 8):
+            lab.detect(crops[i : i + 8])
+
+    return run
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("tiles")
+    t.add_argument("--roots", nargs="+", default=["F:/Heat_2012s", "F:/Flash_2013s"])
+    t.add_argument("--detections-dir", required=True)
+    t.add_argument("--human-src", default="human")
+    t.add_argument("--games", nargs="+", required=True)
+    t.add_argument("--val", nargs="+", required=True)
+    t.add_argument("--holdout", nargs="+", required=True)
+    t.add_argument("--base-stride", type=int, default=4)
+    t.add_argument("--max-per-game", type=int, default=2500)
+    t.add_argument("--neg-per-frame", type=int, default=1)
+    t.add_argument("--min-box", type=float, default=8.0)
+    t.add_argument("--out", required=True)
+    r = sub.add_parser("train-rfdetr")
+    r.add_argument("--tiles", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--variant", default="Small")
+    r.add_argument("--epochs", type=int, default=30)
+    r.add_argument("--batch", type=int, default=4)
+    r.add_argument("--accum", type=int, default=4)
+    r.add_argument("--lr", type=float, default=1e-4)
+    f = sub.add_parser("train-dfine")
+    f.add_argument("--tiles", required=True)
+    f.add_argument("--out", required=True)
+    f.add_argument("--base-model", default="ustc-community/dfine-small-coco")
+    f.add_argument("--epochs", type=int, default=30)
+    f.add_argument("--max-minutes", type=float, default=90.0)
+    f.add_argument("--batch", type=int, default=4)
+    f.add_argument("--lr", type=float, default=1e-4)
+    b = sub.add_parser("bench")
+    b.add_argument("--arm", choices=("heatmap", "rfdetr", "dfine"), required=True)
+    b.add_argument("--weights", default=None)
+    b.add_argument("--variant", default="Base")
+    b.add_argument("--tile", type=int, default=640)
+    b.add_argument("--game-dir", required=True)
+    b.add_argument("--frames", type=int, default=3)
+    b.add_argument("--size-paths", nargs="*", default=[])
+    b.add_argument("--out", default=None)
+    a = ap.parse_args()
+    {
+        "tiles": cmd_tiles,
+        "train-rfdetr": cmd_train_rfdetr,
+        "train-dfine": cmd_train_dfine,
+        "bench": cmd_bench,
+    }[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

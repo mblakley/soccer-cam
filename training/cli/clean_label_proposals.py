@@ -107,12 +107,27 @@ def tiles(rect, tile: int, overlap: int):
 
 
 class RFDETRLabeler:
-    def __init__(self, floor: float):
-        from rfdetr import RFDETRBase  # noqa: PLC0415
+    """COCO-pretrained RF-DETR ("sports ball" class), or a fine-tuned checkpoint
+    (``weights``; every class counts as ball). ``variant`` = rfdetr class suffix."""
+
+    def __init__(
+        self,
+        floor: float,
+        weights: str | None = None,
+        variant: str = "Base",
+        device: str | None = None,
+    ):
+        import rfdetr  # noqa: PLC0415
         from rfdetr.assets.coco_classes import COCO_CLASSES  # noqa: PLC0415
 
-        self.model = RFDETRBase()
-        self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
+        cls = getattr(rfdetr, f"RFDETR{variant}")
+        kw = {"device": device} if device else {}
+        if weights:
+            self.model = cls(pretrain_weights=weights, **kw)
+            self.ball_ids = None
+        else:
+            self.model = cls(**kw)
+            self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
         self.floor = floor
 
     def detect(self, imgs):
@@ -125,8 +140,66 @@ class RFDETRLabeler:
             for (a, b, c, e), conf, cls in zip(
                 d.xyxy, d.confidence, d.class_id, strict=False
             ):
-                if int(cls) in self.ball_ids:
-                    rows.append(((a + c) / 2, (b + e) / 2, float(conf)))
+                if self.ball_ids is None or int(cls) in self.ball_ids:
+                    rows.append(
+                        (
+                            (a + c) / 2,
+                            (b + e) / 2,
+                            float(conf),
+                            float(max(c - a, e - b)),
+                        )
+                    )
+            out.append(rows)
+        return out
+
+
+class DFINELabeler:
+    """D-FINE (transformers port): COCO-pretrained "sports ball", or a fine-tuned directory
+    saved with ``save_pretrained`` (every class counts as ball)."""
+
+    def __init__(
+        self, floor: float, weights: str | None = None, device: str | None = None
+    ):
+        import torch  # noqa: PLC0415
+        from transformers import (  # noqa: PLC0415
+            AutoImageProcessor,
+            AutoModelForObjectDetection,
+        )
+
+        src = weights or "ustc-community/dfine-small-coco"
+        self.torch = torch
+        self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.proc = AutoImageProcessor.from_pretrained(src)
+        self.model = (
+            AutoModelForObjectDetection.from_pretrained(src).to(self.dev).eval()
+        )
+        id2 = self.model.config.id2label
+        self.ball_ids = (
+            None if weights else {int(k) for k, v in id2.items() if v == "sports ball"}
+        )
+        self.floor = floor
+
+    def detect(self, imgs):
+        imgs = list(imgs)
+        inp = self.proc(images=imgs, return_tensors="pt").to(self.dev)
+        with self.torch.no_grad():
+            o = self.model(**inp)
+        rs = self.proc.post_process_object_detection(
+            o, threshold=self.floor, target_sizes=[im.shape[:2] for im in imgs]
+        )
+        out = []
+        for r in rs:
+            rows = []
+            for (a, b, c, e), s, lab in zip(
+                r["boxes"].tolist(),
+                r["scores"].tolist(),
+                r["labels"].tolist(),
+                strict=False,
+            ):
+                if self.ball_ids is None or int(lab) in self.ball_ids:
+                    rows.append(
+                        ((a + c) / 2, (b + e) / 2, float(s), float(max(c - a, e - b)))
+                    )
             out.append(rows)
         return out
 
@@ -148,7 +221,7 @@ class _HFTextLabeler:
             # a ball is small: drop boxes wider than 200 tile px (players / whole-field boxes)
             if c - a > 200 or e - b > 200:
                 continue
-            rows.append(((a + c) / 2, (b + e) / 2, float(s)))
+            rows.append(((a + c) / 2, (b + e) / 2, float(s), float(max(c - a, e - b))))
         return rows
 
 
@@ -222,10 +295,16 @@ class GDINOLabeler(_HFTextLabeler):
         return out
 
 
+# factories take (floor, weights, variant); weights = a fine-tuned checkpoint (detector arms)
 LABELERS = {
-    "rfdetr": lambda floor: RFDETRLabeler(floor),
-    "owlv2": lambda floor: OWLv2Labeler("google/owlv2-base-patch16-ensemble", floor),
-    "gdino": lambda floor: GDINOLabeler("IDEA-Research/grounding-dino-tiny", floor),
+    "rfdetr": lambda floor, w=None, v="Base": RFDETRLabeler(floor, w, v),
+    "dfine": lambda floor, w=None, v=None: DFINELabeler(floor, w),
+    "owlv2": lambda floor, w=None, v=None: OWLv2Labeler(
+        "google/owlv2-base-patch16-ensemble", floor
+    ),
+    "gdino": lambda floor, w=None, v=None: GDINOLabeler(
+        "IDEA-Research/grounding-dino-tiny", floor
+    ),
 }
 
 
@@ -251,7 +330,7 @@ def verify(rgb, rows, verifiers, a) -> list[dict[str, float]]:
     half = a.verify_crop // 2
     sc = a.verify_size / a.verify_crop
     crops, origins = [], []
-    for x, y, _ in rows:
+    for x, y, *_ in rows:
         x0 = int(min(max(0, x - half), w - a.verify_crop))
         y0 = int(min(max(0, y - half), h - a.verify_crop))
         c = rgb[y0 : y0 + a.verify_crop, x0 : x0 + a.verify_crop]
@@ -268,9 +347,9 @@ def verify(rgb, rows, verifiers, a) -> list[dict[str, float]]:
         for i in range(0, len(crops), a.batch):
             for j, dets in enumerate(lab.detect(crops[i : i + a.batch])):
                 k = i + j
-                x, y, _ = rows[k]
+                x, y = rows[k][:2]
                 x0, y0 = origins[k]
-                for cx, cy, s in dets:
+                for cx, cy, s, *_ in dets:
                     if (
                         math.hypot(x0 + cx / sc - x, y0 + cy / sc - y)
                         <= a.verify_radius
@@ -302,6 +381,15 @@ def cmd_propose(a) -> None:
         rng = np.random.default_rng(0)
         if a.max_frames and len(frames) > a.max_frames:
             frames = sorted(rng.choice(frames, a.max_frames, replace=False).tolist())
+    elif a.frames == "grid":
+        # exactly eval_detector's grid: GT (all ball rows, as it loads them) inside the span ->
+        # range(lo - 2, hi + 1, stride), so --cands-jsonl scores the same frames
+        gt_all, _ = dd.load_human_labels(game_dir / "ball_labels.jsonl", offs)
+        span = [g for g in gt_all if a.span_lo <= g <= a.span_hi]
+        if not span:
+            raise SystemExit("no GT in the requested span")
+        lo, hi = min(span), max(span)
+        frames = list(range(lo - 2 if lo >= 2 else 0, hi + 1, a.stride))
     else:
         ranges = dd.active_play_ranges(segs, gj.get("game_state"))
         if not ranges:
@@ -326,7 +414,7 @@ def cmd_propose(a) -> None:
     )
     if not todo:
         return
-    lab = LABELERS[a.labeler](a.floor)
+    lab = LABELERS[a.labeler](a.floor, a.weights, a.variant)
     verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
     rect = field_band_rect(gj["field_polygon"], w, h)
@@ -358,8 +446,9 @@ def cmd_propose(a) -> None:
                             float(x + cx / a.scale),
                             float(y + cy / a.scale),
                             float(s),
+                            float(d / a.scale),
                         )
-                        for cx, cy, s in dets
+                        for cx, cy, s, d in dets
                     ]
             rows = merge(rows, 12.0, a.top_k)
             vscores = (
@@ -367,13 +456,14 @@ def cmd_propose(a) -> None:
             )
             i = max(k for k in range(len(inv)) if inv[k][0] <= g)
             seg, f = inv[i][1], g - inv[i][0]
-            for j, (x, y, s) in enumerate(rows):
+            for j, (x, y, s, d) in enumerate(rows):
                 row = {
                     "seg": seg,
                     "f": f,
                     "x": round(x, 1),
                     "y": round(y, 1),
                     "conf": round(s, 4),
+                    "d": round(d, 1),
                 }
                 if verifiers:
                     v = vscores[j] if j < len(vscores) else {}
@@ -951,7 +1041,21 @@ def main() -> None:
     p.add_argument("--labeler", choices=sorted(LABELERS), required=True)
     p.add_argument("--game-dir", required=True)
     p.add_argument("--out", required=True)
-    p.add_argument("--frames", choices=("gt", "active"), default="gt")
+    p.add_argument(
+        "--frames",
+        choices=("gt", "active", "grid"),
+        default="gt",
+        help="gt = human-GT frames; active = every --stride-th active-play frame; "
+        "grid = eval_detector's eval grid for --span-lo/--span-hi at --stride",
+    )
+    p.add_argument("--span-lo", type=int, default=0)
+    p.add_argument("--span-hi", type=int, default=10**9)
+    p.add_argument(
+        "--weights", default=None, help="fine-tuned checkpoint (rfdetr / dfine arms)"
+    )
+    p.add_argument(
+        "--variant", default="Base", help="rfdetr size: Nano/Small/Medium/Base"
+    )
     p.add_argument(
         "--stride", type=int, default=20, help="--frames active: every Nth frame"
     )
