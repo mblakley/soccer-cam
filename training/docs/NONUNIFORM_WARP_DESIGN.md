@@ -68,7 +68,7 @@ zero cost in any of the three areas below. Prefer it.
 
 **Yes, substantially.** Three existing decisions bear directly on this and must not be re-litigated:
 
-- **`training/docs/DECISIONS.md:1235-1236` — "Isotropic everywhere is a hard rule now."** Any
+- **DECISIONS.md, "2026-06-26: Split preprocessing" — "Isotropic everywhere is a hard rule now."** Any
   aspect-distorting resize is banned in this repository's preprocessing. Earned by **EXP-BALL-15**
   (EXPERIMENTS.md, EXP-BALL-15): an aspect-distorting resize that squished
   Dahua frames vertically flipped **~16% of confident top-1 detections onto a different object**, with a

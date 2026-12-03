@@ -16,7 +16,7 @@ same harness scores every clip in the registry. Inputs (all SOURCE-pixel coords)
 - ``--reference VIEWPORT`` (optional)  ``{frame: [x, y]}`` reference viewport — the
   clip's viewport file
 
-    # Run from the repository root; set the three paths to your clip's files (templates).
+    # Bash, run from the repository root; set the three paths to your clip's files (templates).
     PEAKS=path/to/spc_clip1.json
     LABELS=path/to/spc_clip1/labels.json
     VIEWPORT=path/to/the/clip/viewport.json

@@ -4312,8 +4312,8 @@ top-1 (0.153) **and** its ceiling (0.658) on this clean far GT.
 **reference-baseline nuance (important, non-circular):** the reference model's *raw max-conf detection* scores **0.000** on
 this clean GT — on these frames its highest-conf raw output is a low-conf (0.2–0.5) FALSE POSITIVE parked at
 the far-right (~6058,609) while the true ball is at (3500,100). Its raw top-1 scores 0.000 here while the app's
-**viewport** (camera centre, a different stream) is the fair "what the reference model delivers" baseline,
-and it tracks the true far ball to within ~15–25 m (R15 0.748). The confounded proxy's `ac_R15=0.958` was the
+**viewport** (the app's camera centre, a different stream) is the fair baseline for what the app delivers:
+its camera centre is within ~15–25 m of the human-labelled far ball (R15 0.748). The confounded proxy's `ac_R15=0.958` was the
 circular artifact: it scored the reference model against balls the reference model itself detected at conf≥0.40.
 
 **VERDICT — was the 0.15 collapse an artifact? NO, the detector's normal number is REAL, not an eval

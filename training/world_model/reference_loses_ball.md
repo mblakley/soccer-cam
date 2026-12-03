@@ -12,7 +12,7 @@ Timestamps map **directly** to the trimmed panorama (the `-raw.mp4` is already t
   Guzzetta vs Spencerport gold 2 (Total Sports Experience)\bu14---guzzetta-spencerport-gold-2-total-sports-experience-05-31-2026-raw.mp4`
   (19.481 fps). Frame = clip_time × 19.481. Clip 1 (4:45–5:03) = frames **5552–5902**.
 - **Field polygon:** `D:\training_data\v4_fields\heat__2026.05.31_vs_Spencerport_gold_2_away\polygon.json`.
-- **Reference output:** the 1920×1080 `…05-31-2026.mp4` — the reference model's follow-the-ball output to compare at the same times.
+- **Reference output:** the 1920×1080 `…05-31-2026.mp4` — the app-rendered video to compare at the same times.
 
 Validation per clip: dump J+motion on the frame window (GPU) → world-model track → render follow-the-ball
 → vision-verify the true ball → compare to the reference model's output at the same moment.
