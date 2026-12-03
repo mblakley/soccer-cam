@@ -21,7 +21,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.field_outline import HUMAN_LABEL_SOURCES, NUM_KEYPOINTS
+from training.field_outline import (
+    HUMAN_LABEL_SOURCES,
+    NO_FIELD_LABEL_SOURCE,
+    NUM_KEYPOINTS,
+)
 from training.field_outline.augment import COORD_SCORE_MIN, augment_sample
 
 logger = logging.getLogger(__name__)
@@ -60,7 +64,10 @@ def load_samples(dataset_root: Path) -> list[Sample]:
     samples: list[Sample] = []
     for jf in sorted(labels_root.glob("*/*.json")):
         d = json.loads(jf.read_text(encoding="utf-8"))
-        if d.get("label_source") not in HUMAN_LABEL_SOURCES:
+        if d.get("label_source") == NO_FIELD_LABEL_SOURCE:
+            if any(d["scores"]) or d.get("gate_pass"):
+                raise ValueError(f"{jf}: a no_field label must have zero scores")
+        elif d.get("label_source") not in HUMAN_LABEL_SOURCES:
             raise ValueError(
                 f"{jf}: label_source={d.get('label_source')!r} is not human-set "
                 f"(allowed: {sorted(HUMAN_LABEL_SOURCES)})"

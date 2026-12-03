@@ -309,3 +309,27 @@ def test_build_clusters_without_iou_merge_keeps_keys_apart():
         "heat", "Davis Park Field 2", _ring(0.21, 0.79)
     )
     assert len(build_clusters(samples, iou_merge=False)) == 2
+
+
+def test_load_samples_accepts_no_field_negatives(tmp_path):
+    import json
+
+    from training.field_outline.dataset import load_samples
+
+    _write_label(tmp_path, "heat__2026.06.01_vs_X_away", "a", "human")
+    _write_label(tmp_path, "camera__2025.01.16_13.34.59", "b", "no_field")
+    lj = tmp_path / "labels" / "camera__2025.01.16_13.34.59" / "b.json"
+    d = json.loads(lj.read_text())
+    d.update(scores=[0.0] * 10, gate_pass=False, mean_score=0.0)
+    lj.write_text(json.dumps(d))
+    assert len(load_samples(tmp_path)) == 2
+
+
+def test_load_samples_rejects_no_field_with_scores(tmp_path):
+    import pytest
+
+    from training.field_outline.dataset import load_samples
+
+    _write_label(tmp_path, "camera__2025.01.16_13.34.59", "b", "no_field")
+    with pytest.raises(ValueError, match="zero scores"):
+        load_samples(tmp_path)
