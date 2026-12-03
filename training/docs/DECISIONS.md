@@ -1444,10 +1444,10 @@ seconds→frames with.
 - **Store = the existing `G:\ballresearch\play_windows.json`** — the canonical active-play store for 2026
   games (which have no per-game `manifest.db`; 2024/25 games carry their phases in `manifest.db`
   `game_phases`). It is read by the standard accessor `gamedata_sources.play_windows()` and directly by the
-  training pipeline (`iter_run.py` crop gate, `orchestrator.py` curve eligibility). No new side-file was
+  research training scripts. No new side-file was
   created — that would have violated the "one canonical store, never invent side-files" rule.
 - **Key = `guzzetta__2026.06.15_vs_Irondequoit`** (the private archive's directory name), NOT the registry id
-  `heat__…`. Every existing entry is keyed by that directory name, and `iter_run.py`/`orchestrator.py` do an
+  `heat__…`. Every existing entry is keyed by that directory name, and the research scripts do an
   **exact-key** lookup on that name. Heat archives carry the legacy `guzzetta__` prefix. The registry-id
   fallback in `gamedata_sources.play_windows()` (token-overlap ≥4) still resolves `heat__…away` to this entry
   unambiguously (overlap 5; the 6/04 sibling is overlap 3 and has `windows:null`).
@@ -1710,7 +1710,7 @@ GT-derived: kickoff `<15s` ⇒ start-truncated; end `>fulldur−15s` ⇒ end-tru
 - **Augmentation is the primary overfitting defense** (~20 distinct placements): random crop + aspect jitter, horizontal flip with keypoint index remap, photometric, synthetic occlusion.
 - **Reolink only** (7680×2160). Dahua 4096×1800 footage is excluded for camera-geometry consistency.
 
-**Trade-off:** A model trained on labels from another model can be no better than those labels. Human-corrected polygons (the existing `"source":"human"` flow) are the path past that.
+**Trade-off:** A model trained on labels from another model inherits that model's systematic errors. Human-corrected polygons (the existing `"source":"human"` flow) are the path past that.
 
 ---
 
