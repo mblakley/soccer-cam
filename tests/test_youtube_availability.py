@@ -144,6 +144,7 @@ def test_a_missing_or_deleted_video_is_gone():
 
 def _uploader_with(response=None, error=None):
     uploader = YouTubeUploader.__new__(YouTubeUploader)
+    uploader.skip_upload = False
     call = uploader.youtube = MagicMock()
     request = call.videos.return_value.list.return_value
     if error is not None:
@@ -581,3 +582,105 @@ async def test_a_recheck_needs_no_local_video_files(tmp_path):
     assert _state(group, storage).status == "complete"
     assert sink.published_videos[0][1] == "https://youtu.be/TRACKED"
     playlists.assert_not_called()
+
+
+# --- second review --------------------------------------------------------------
+
+
+def test_check_availability_signs_in_when_it_has_not_uploaded(monkeypatch):
+    uploader = YouTubeUploader.__new__(YouTubeUploader)
+    uploader.skip_upload = False
+    uploader.youtube = None
+    client = MagicMock()
+    client.videos.return_value.list.return_value.execute.return_value = {
+        "items": [PLAYS]
+    }
+
+    def sign_in():
+        uploader.youtube = client
+        return True
+
+    monkeypatch.setattr(uploader, "_authenticate_headless", sign_in, raising=False)
+    assert uploader.check_availability("V").state == "ready"
+
+
+def test_check_availability_in_smoke_test_mode_reports_ready():
+    uploader = YouTubeUploader.__new__(YouTubeUploader)
+    uploader.skip_upload = True
+    uploader.youtube = None
+    assert uploader.check_availability("smoke-abc").playable
+
+
+@pytest.mark.asyncio
+async def test_a_recheck_still_uploads_a_processed_video_that_appeared(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    state = _state(group, storage)
+    state.record_uploaded_video("raw", "FULLFIELD")
+    state.set_youtube_availability({"outcome": "waiting", "next_check": 0})
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+
+    await _process(storage, group, youtube)
+
+    assert youtube.uploads == ["TRACKED"]  # not skipped by the re-check path
+    assert _state(group, storage).status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_failed_lookups_before_processing_do_not_age_the_limit(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+    youtube.check_availability = lambda vid: (
+        yt_task_unknown()
+        if vid == "TRACKED"
+        else availability_from_item(youtube.items[vid])
+    )
+    await _process(storage, group, youtube)
+    day = yt_task.YOUTUBE_PROCESSING_LIMIT_SECONDS
+    _due(group, storage, since=time.time() - day - 1)
+
+    # Lookups work again, and YouTube says "processing": a fresh clock.
+    youtube.check_availability = lambda vid: availability_from_item(youtube.items[vid])
+    await _process(storage, group, youtube)
+
+    state = _state(group, storage)
+    assert state.status == "pipeline_complete"
+    assert state.get_youtube_availability()["outcome"] == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_a_rejection_seen_during_upload_stays_blocked_if_lookup_fails(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"FULLFIELD": PLAYS})
+    youtube.reject = {"TRACKED"}
+    youtube.check_availability = lambda vid: (
+        yt_task_unknown()
+        if vid == "TRACKED"
+        else availability_from_item(youtube.items[vid])
+    )
+
+    sink, _ = await _process(storage, group, youtube)
+
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
+    assert _upload_steps(sink)[-1].status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_cleared_block_leaves_upload_blocked_while_the_other_processes(
+    tmp_path,
+):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": TRANSCODING})
+    await _process(storage, group, youtube)
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
+
+    youtube.items["TRACKED"] = PLAYS  # claim released; full-field still going
+    _due(group, storage)
+    await _process(storage, group, youtube)
+
+    state = _state(group, storage)
+    assert state.status == "pipeline_complete"
+    assert state.get_youtube_availability()["outcome"] == "waiting"

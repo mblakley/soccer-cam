@@ -709,7 +709,15 @@ class YouTubeUploader:
         return status
 
     def check_availability(self, video_id: str) -> VideoAvailability:
-        """Ask YouTube whether *video_id* can be watched yet. Never raises."""
+        """Ask YouTube whether *video_id* can be watched yet. Never raises.
+
+        Signs in headlessly when this uploader has not uploaded anything yet
+        (a re-check in a later run). In smoke-test mode (no real upload) the
+        fake id is reported as playable."""
+        if self.skip_upload:
+            return VideoAvailability("ready", "smoke-test mode: nothing uploaded")
+        if not self.youtube and not self._authenticate_headless():
+            return VideoAvailability("unknown", "could not sign in to YouTube")
         try:
             resp = (
                 self.youtube.videos()
