@@ -20,7 +20,9 @@ camera serves (`video_grouper/cameras/reolink.py`, `ReolinkFirmware`).
    at `/mnt/sda/soccercam/build.txt`. The camera serves it without a login at
    `http://<camera>/downloadfile/soccercam/build.txt`. It holds `key=value`
    lines, for example `variant=`, `pak=`, `netstate=`, `rootshell=` and
-   `roiqp=`. Stock firmware answers 404 there.
+   `roiqp=`. Stock firmware answers 404 there. A manifest counts only if it
+   has a `pak=`, `variant=` or `build=` line; one without any of them is
+   ignored, and the bitrate check below decides.
 2. **The bitrate list**, for custom builds older than the manifest. The
    main stream's highest selectable bitrate is 12288 kbps on stock firmware
    and 20480 kbps on custom firmware.
@@ -29,21 +31,28 @@ Soccer Cam relies on these keys:
 
 | key | meaning to Soccer Cam |
 |---|---|
-| any line present | the camera runs custom firmware |
-| `netstate=` (non-empty) | the camera's own daemon switches recording on and off by network (`manages_recording`) |
+| `pak=`, `variant=` or `build=` (at least one) | the camera runs custom firmware, and the manifest is read |
+| `netstate=` with a non-empty value | the camera's own daemon switches recording on and off by network (`manages_recording`) |
 
-A custom build must keep the manifest path and the `netstate=` key stable, or
-Soccer Cam will treat the camera as stock and change its recording schedule.
+A custom build must keep the manifest path, one of the identifying keys and a
+non-empty `netstate=` value, or Soccer Cam will not see that the camera manages
+its own recording and will change its recording schedule.
 
 ## What changes on custom firmware
 
-- **Recording schedule.** When `netstate=` is present, camera setup leaves
+- **Recording schedule.** When `netstate=` has a value, camera setup leaves
   recording alone: the camera records whenever it is away from the home
   network. Not recording at home is expected, not a fault.
 - **Encoder.** Setup never changes the encoder while a custom build is
   recording, because a change rebuilds the encode path and restarts the stream.
   The highest offered bitrate is 20480 kbps, and the result notes that a later
   build may encode above the rate the camera reports.
+
+- **Files on the SD card are served without a login.** Custom builds open
+  `/downloadfile/` so recordings download quickly. Anyone on the camera's
+  network who can reach it and knows or guesses a recording's path can
+  download that recording without the camera's password. Keep the camera off
+  untrusted networks.
 
 ## Seam calibration: the optional camera add-on
 
