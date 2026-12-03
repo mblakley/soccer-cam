@@ -493,3 +493,140 @@ def test_artifact_download_failure_omits_query_from_traceback(transport_error):
         with pytest.raises(SecureLoaderError) as exc:
             _download_artifact(url, client)
     assert "test-query" not in "".join(traceback.format_exception(exc.value))
+
+
+# ---------------------------------------------------------------------------
+# Ciphertext cache keyed by the manifest's artifact_sha256
+# ---------------------------------------------------------------------------
+
+
+def _cache_setup(monkeypatch, tmp_path, *, with_sha=True, tier="free"):
+    from video_grouper.ball_tracking.model_cache import ModelCache
+
+    priv, pub_hex = _gen_keypair()
+    content_key = b"\x42" * 32
+    plaintext = b"FAKE_ONNX_PLAINTEXT"
+    artifact = _build_artifact(plaintext, content_key)
+    license_response = _build_license_response(priv, artifact, content_key, tier=tier)
+    if not with_sha:
+        import json
+
+        manifest = json.loads(base64.b64decode(license_response["license_token"]))
+        del manifest["artifact_sha256"]
+        manifest_bytes = sl._canonical_json(manifest)
+        license_response["license_token"] = base64.b64encode(manifest_bytes).decode()
+        license_response["license_signature"] = priv.sign(manifest_bytes).hex()
+    session_cls = _fake_session_factory(monkeypatch)
+    cache = ModelCache(tmp_path / "cache")
+    http = _make_http_client(artifact)
+    loader = SecureLoader(
+        _make_ttt_client(license_response), [pub_hex], http_client=http, cache=cache
+    )
+    return loader, http, cache, artifact, plaintext, session_cls
+
+
+class TestArtifactCache:
+    def test_miss_downloads_and_caches_ciphertext_only(self, monkeypatch, tmp_path):
+        loader, http, cache, artifact, plaintext, _ = _cache_setup(
+            monkeypatch, tmp_path
+        )
+        loader.acquire(MODEL_KEY)
+        assert http.get.call_count == 1
+        cached = list((tmp_path / "cache").glob("*.enc"))
+        assert [p.name for p in cached] == [
+            f"{hashlib.sha256(artifact).hexdigest()}.enc"
+        ]
+        assert cached[0].read_bytes() == artifact
+        # Nothing plaintext anywhere in the cache directory.
+        for p in (tmp_path / "cache").iterdir():
+            assert plaintext not in p.read_bytes()
+
+    def test_hit_makes_no_http_call(self, monkeypatch, tmp_path):
+        loader, http, cache, artifact, plaintext, session_cls = _cache_setup(
+            monkeypatch, tmp_path
+        )
+        loader.acquire(MODEL_KEY)
+        http.get.reset_mock()
+        session_cls.reset_mock()
+
+        loaded = loader.acquire(MODEL_KEY)
+
+        http.get.assert_not_called()
+        assert session_cls.call_args.args[0] == plaintext
+        assert loaded.version == VERSION
+
+    def test_corrupt_cache_is_downloaded_again(self, monkeypatch, tmp_path):
+        loader, http, cache, artifact, _, _ = _cache_setup(monkeypatch, tmp_path)
+        loader.acquire(MODEL_KEY)
+        (cached,) = (tmp_path / "cache").glob("*.enc")
+        cached.write_bytes(b"bit rot")
+        http.get.reset_mock()
+
+        loader.acquire(MODEL_KEY)
+
+        assert http.get.call_count == 1
+        assert cached.read_bytes() == artifact
+
+    def test_sha_mismatch_is_hard_failure_and_nothing_cached(
+        self, monkeypatch, tmp_path
+    ):
+        loader, http, cache, artifact, _, _ = _cache_setup(monkeypatch, tmp_path)
+        http.get.return_value.content = artifact[:-1] + b"\x00"
+
+        with pytest.raises(SecureLoaderError, match="SHA-256"):
+            loader.acquire(MODEL_KEY)
+        assert not list((tmp_path / "cache").glob("*.enc"))
+
+    def test_missing_sha_means_no_cache(self, monkeypatch, tmp_path):
+        loader, http, cache, _, plaintext, session_cls = _cache_setup(
+            monkeypatch, tmp_path, with_sha=False
+        )
+        loader.acquire(MODEL_KEY)
+        loader.acquire(MODEL_KEY)
+        assert http.get.call_count == 2
+        assert not (tmp_path / "cache").exists() or not list(
+            (tmp_path / "cache").glob("*.enc")
+        )
+        assert session_cls.call_args.args[0] == plaintext
+
+    def test_expired_presigned_url_says_reacquire(self, monkeypatch, tmp_path):
+        loader, http, *_ = _cache_setup(monkeypatch, tmp_path)
+        http.get.return_value.status_code = 403
+        with pytest.raises(SecureLoaderError, match="re-acquire"):
+            loader.acquire(MODEL_KEY)
+
+
+class TestAllowedTiers:
+    def test_other_tier_stops_before_download(self, monkeypatch, tmp_path):
+        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
+
+        loader, http, *_ = _cache_setup(monkeypatch, tmp_path, tier="free")
+        with pytest.raises(NoEntitledModelError, match="tier"):
+            loader.acquire(MODEL_KEY, allowed_tiers={"premium"})
+        http.get.assert_not_called()
+
+    def test_allowed_tier_loads(self, monkeypatch, tmp_path):
+        loader, *_ = _cache_setup(monkeypatch, tmp_path, tier="premium")
+        assert loader.acquire(MODEL_KEY, allowed_tiers={"premium"}).tier == "premium"
+
+    @pytest.mark.parametrize("status", [403, 404, 410])
+    def test_refusals_are_no_entitled_model(self, status):
+        from video_grouper.api_integrations.ttt_api import TTTApiError
+        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
+
+        ent = FakeEntitlements(licensee=USER_ID)
+        ent.license_model = MagicMock(
+            side_effect=TTTApiError("refused", status_code=status)
+        )
+        with pytest.raises(NoEntitledModelError):
+            SecureLoader(ent, ["abcd"], http_client=MagicMock()).acquire(MODEL_KEY)
+
+    def test_server_error_is_not_no_entitled_model(self):
+        from video_grouper.api_integrations.ttt_api import TTTApiError
+        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
+
+        ent = FakeEntitlements(licensee=USER_ID)
+        ent.license_model = MagicMock(side_effect=TTTApiError("boom", status_code=500))
+        with pytest.raises(SecureLoaderError) as exc:
+            SecureLoader(ent, ["abcd"], http_client=MagicMock()).acquire(MODEL_KEY)
+        assert not isinstance(exc.value, NoEntitledModelError)

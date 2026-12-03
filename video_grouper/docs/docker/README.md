@@ -96,14 +96,18 @@ If your game videos live elsewhere (e.g., a NAS mount), change `STORAGE.path` in
 
 ## Ball detection (homegrown ONNX, GPU-capable)
 
-Soccer-cam ships a homegrown ball-detection provider that runs an ONNX model via onnxruntime. The model is **licensed** — fetched at runtime via Team Tech Tools using the user's account, decrypted in memory, and never written to disk. Premium tier required.
+Soccer-cam ships a homegrown ball-detection provider that runs an ONNX model via onnxruntime. With no model configured, the `detect` step picks one in this order:
+
+1. **`model_path`**: a plain `.onnx` on disk (your own model). Always wins.
+2. **A licensed model**, if a Team Tech Tools account is signed in and licensed for one. It is fetched at runtime, decrypted in memory and never written to disk in plaintext; the encrypted file is cached by its sha256 so each version downloads once. Set `model_key` to always use the licensed model.
+3. **The public model**: an openly licensed model published as a soccer-cam release asset (see that release for its licence and provenance). It is downloaded once, checked against the sha256 pinned in the code, cached and loaded. No account needed.
+
+Downloads are cached in `<STORAGE.path>/model_cache/`; the two most recently used versions of each model are kept.
 
 ### Prerequisites
 
-1. A Team Tech Tools account (`https://teamtechtools.com`) with the ball-detection entitlement.
-2. The encrypted model artifact accessible from where the container runs. Public release URLs:
-   - `https://github.com/mblakley/soccer-cam/releases/download/model-vX.Y.Z/model-vX.Y.Z.enc`
-   - The container fetches this URL automatically — you don't need to download it manually.
+1. Nothing for the public model: the container downloads it on first use.
+2. For a licensed model, a Team Tech Tools account (`https://teamtechtools.com`) licensed for it.
 3. (Optional) An NVIDIA GPU exposed to the container. CPU works too, just slower; see [GPU acceleration](#gpu-acceleration).
 
 ### Configure `config.ini`
@@ -122,8 +126,8 @@ type = stitch_correct
 
 [PIPELINE.detect]
 type = detect
-# Triggers the licensed/encrypted path (vs. local plaintext model_path for testing)
-model_key = premium.video.ball_detection
+# No model setting: licensed model if the account has one, else the public model.
+# model_key = ball_detection   # uncomment to always use the licensed model
 device = cuda:0           # cuda:0 prefers GPU; falls back to CPU automatically. Use 'cpu' to force CPU.
 
 [PIPELINE.track]
@@ -235,7 +239,7 @@ For development, skip TTT and point at a plain ONNX file:
 ```ini
 [PIPELINE.detect]
 type = detect
-model_path = /models/ball_detector.onnx   # plain .onnx, no encryption
+model_path = /models/model.onnx   # plain .onnx, no encryption
 device = cuda:0
 # leave model_key unset
 ```
