@@ -1430,7 +1430,7 @@ deferred N=16 reuses it rather than rebuilding 2h of crops.
 detector + `track_ball` against the reference model on clean human GT and decomposed the loss. Findings: the
 "~5× worse than the reference model" headline was measured on a far-third-only GT sample with a circular reference
 baseline; on clean human GT (`spc_normal1`, EXP-BALL-09) the gap is still large (our tracker 0.153 vs the reference
-viewport 0.748), but the GT was entirely the far sliver, so it says nothing about mid/near play. On clean GT the honest reference-model viewport is 0.748, and
+viewport 0.748), but the GT was entirely the far sliver, so it says nothing about mid/near play. On clean GT the honest app-viewport score is 0.748, and
 the reference model's raw detector's per-band selection success on Irondequoit 06.15 is 0.27 far / 0.57 mid / 0.71 near
 (EXP-BALL-10) — selection gets harder with distance; our detector's mid/near selection on that game was not measured.
 The far third is where the gap was measured. Far is *not* a tracker problem: our shipped meters-Viterbi/
