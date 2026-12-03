@@ -2161,8 +2161,8 @@ POSITION relative to the field outline, not size."
 
 **Queue (label-queue builder `--criteria near`; builder removed from the repository):** the geometric
 ball-size estimate is useless for finding close balls (an airborne ball reads 7.6px; the metric maxes ~23px
-game-wide and doesn't track visual size — the dump stores no actual blob size). Frames were instead chosen by
-POSITION relative to the field outline (near the touchline).
+game-wide and doesn't track visual size — the dump stores no actual blob size). Close-ball frames were instead
+queued (the selection used ball positions from a reference model), and Mark labelled them.
 Consecutive-frame spans were tried but read as duplicates (worsened by an out-of-order manifest bug, now
 fixed: frames always emitted in ascending frame_idx). A separate `--criteria kick` mode for pure-aerial arcs
 was wired but needs the full selector track.
@@ -3078,10 +3078,10 @@ combined signals vs human GT.
   after, KO = HT - (END - 2H)): **1/14** -- combined HT/2H localization is too noisy to anchor from.
 - **The app's camera framing as a ball-position proxy** (both the restart detector AND raw trajectory, read
   from the app's `.mp4.jsonl` camera-framing sidecar): its center "restarts" are
-  scattered mid-play passes, not the kickoff. Raw trajectory around KO: 05.30-Fair's ball settles
-  static pre-KO but the kick is <180px (missed) and post-KO it's the lost-ball PARK; 05.30-West's ball
-  never goes static (warm-up shooting is continuous); 05.31-Spencerport parks at a CORNER after KO
-  (lost-ball park, not center). This framing proxy is unusable as a kickoff signal.
+  scattered mid-play passes, not the kickoff. Framing trajectory around KO: 05.30-Fair's camera center
+  settles static pre-KO but the move is <180px (missed) and post-KO it parks; 05.30-West's camera center
+  never goes static (warm-up shooting is continuous); 05.31-Spencerport's parks at a CORNER after KO
+  (not center). This framing proxy is unusable as a kickoff signal.
 
 **Why the 2 hard games are signal-limited:**
 - 05.30-Fair: the warm-up whistle (1:45, field 0.60x busy) reads MORE like a kickoff than
@@ -4042,7 +4042,7 @@ in a goalmouth scene; far f5900 (y313) = small ball among players upper-third �
   GPU/decode (forbidden — curve owns the GPU; no reference-label 6/15 stream exists; no F: archive entry). So this
   measures **the reference model raw per-frame detector's** top-1 recovery + ceiling on mid/near balls — a DIFFERENT
   detector than EXP-BALL-08's reference-label detector, but the SAME *selection* failure mode (argmax-of-candidates).
-- **The reference model VIEWPORT (tracked, the strong 0.748 baseline in EXP-BALL-08) is UNAVAILABLE for 6/15.** The 6/15
+- **The app's camera framing (viewport; the 0.748 baseline in EXP-BALL-08) is UNAVAILABLE for 6/15.** The 6/15
   broadcast render crashed: the `.mp4.jsonl` viewport sidecar covers only **f1..1078 (t 0–54.5s)** — ZERO
   overlap with the GT frames (3140..102120). So the reference-model baseline here is **RAW DETECTION (argmax)**, which
   is the same stream as "det top-1". (On `spc_normal1` EXP-BALL-08 scored this same reference-raw detection at
