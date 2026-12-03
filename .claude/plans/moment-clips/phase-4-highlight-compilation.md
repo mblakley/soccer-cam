@@ -200,4 +200,41 @@ video_grouper/
 
 ## Decisions Log
 
-(None yet)
+### 2026-12-03: clips from game videos Soccer-Cam didn't record
+
+A manual reel can include clips from a game video on another site (YouTube,
+Veo, Hudl, Trace, ...). Video processing stays on the user's machine, and
+**Soccer-Cam never downloads those videos**:
+
+- **Import, don't download.** The user downloads the game video with the site's
+  own download feature and imports the file on the local `/imports` page
+  (`video_grouper/web/video_imports_page.py`). Soccer-Cam copies it to
+  `<storage>/imports/<video_id>.mp4` (`video_grouper/utils/video_imports.py`,
+  copied under a `.part` name and renamed, so a half copy is never used) and
+  reports the import to TTT (`POST /api/internal/video-imports`, with the file's
+  length and an offset). TTT refuses a file shorter than the clips on that
+  video ("a different or shortened video"), and the local copy is then removed.
+- **Where clips come from.** For a manual reel the work source asks
+  `GET /api/internal/highlights/{id}/clip-sources?machine_id=`; each clip is
+  `kind: soccer_cam` (a recording, as before) or `kind: external` (cut from this
+  install's import, at `t + offset_seconds`). A server without that endpoint
+  (404) gets the old game-clips list. The poll and claim send
+  `external_sources`, so the server knows this install can cut such clips.
+- **Timeline.** A download may not share the online player's timeline, and no
+  provider documents whether it does. Rather than guess, the import records an
+  offset (0 by default): a moment at `t` on the link is at `t + offset` in the
+  file. The length check at import, and again at render (2 s tolerance), catches
+  a wrong or cut-down file; a cut whose source stops more than 1 s short of the
+  clip's end fails rather than padding with a frozen frame.
+- **Left out, not failed.** An external clip with no import, an import too short
+  for it, or one that fails to cut is left out of the render, and the reasons
+  go back with the completed reel (`unrenderable_reason`, first 500 chars). A
+  reel whose clips are all left out is reported as blocked and not claimed. The
+  missing-import reason starts "Import the video for <date> vs <opponent>"; TTT
+  matches that and points the user at the reel page's download instructions.
+- **One format.** Clips from other sources differ in frame size, frame rate and
+  audio, and `combine_videos` stream-copies. A reel with any external clip
+  re-encodes every clip with PyAV (`normalise_clip` in `utils/ffmpeg_utils.py`)
+  to the first clip's frame size (at most 1080 high), letterboxed, 30 fps
+  H.264 yuv420p, and 48 kHz stereo AAC (silence for a silent source). A reel of
+  Soccer-Cam footage only is stream-copied as before.

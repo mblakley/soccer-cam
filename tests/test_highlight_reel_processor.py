@@ -20,6 +20,7 @@ from video_grouper.task_processors.highlight_reel_processor import (
 from video_grouper.task_processors.tasks.ttt.highlight_reel_task import (
     HighlightReelTask,
 )
+from video_grouper.utils.ffmpeg_utils import ClipProfile
 
 
 def _make_config(camera_id: str | None = "cam-xyz"):
@@ -1093,3 +1094,177 @@ def test_no_match_info_means_no_source(tmp_path):
         reel_source_for(str(tmp_path / "game-A"), _make_moment_clip(0, "game-A"))
         is None
     )
+
+
+# ---------------------------------------------------------------------------
+# Clips from other sources: cut from the user's imported copy of the video
+# ---------------------------------------------------------------------------
+
+_VIDEO = "0b8a3f5e-4c1d-4a8e-9f00-1234567890ab"
+
+
+def _external_clip(idx: int, start=100, end=110, offset=0.0, video_id=_VIDEO):
+    return {
+        "id": f"ext-{idx}",
+        "game_clip_id": f"ext-{idx}",
+        "kind": "external",
+        "provider": "youtube",
+        "video_id": video_id,
+        "start_time": start,
+        "end_time": end,
+        "game_date": "2026-10-04",
+        "opponent_name": "Rivals",
+        "imported": {"machine_id": "m-1", "offset_seconds": offset}
+        if offset is not None
+        else None,
+    }
+
+
+def _import(tmp_path, video_id=_VIDEO) -> Path:
+    path = tmp_path / "imports" / f"{video_id}.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x00" * 16)
+    return path
+
+
+@pytest.fixture
+def stub_normalise():
+    """Stub the re-encode: record each cut and write a stand-in file."""
+    cuts: list[tuple[str, float, float]] = []
+
+    async def _fake(src, start, end, dst, profile):
+        cuts.append((Path(src).name, start, end))
+        with open(dst, "wb") as fh:
+            fh.write(b"\x00" * 16)
+        return dst
+
+    mod = "video_grouper.task_processors.highlight_reel_processor"
+    with (
+        patch(f"{mod}.normalise_clip", side_effect=_fake),
+        patch(f"{mod}.media_duration_seconds", return_value=5400.0),
+        patch(f"{mod}.probe_clip_profile", return_value=ClipProfile(1280, 720)),
+    ):
+        yield cuts
+
+
+@pytest.mark.asyncio
+async def test_a_reel_of_only_unimported_videos_is_reported_not_claimed(
+    tmp_path, stub_normalise, stub_combine_videos
+):
+    work = _work({"reel-x": [_external_clip(0), _external_clip(1)]})
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, {"id": "reel-x", "status": "pending"})
+
+    assert work.called("claim") == []
+    reason, _detail = _only(work, "blocked")
+    assert reason == (
+        "Import the video for 2026-10-04 vs Rivals in Soccer-Cam to include this clip."
+    )
+    assert stub_normalise == []
+
+
+@pytest.mark.asyncio
+async def test_an_unimported_clip_is_left_out_and_reported_on_completion(
+    tmp_path, stub_normalise, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    work = _work({"reel-m": [_make_clip(0, "game-A"), _external_clip(1)]})
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, {"id": "reel-m", "status": "pending"})
+
+    (result,) = _only(work, "complete")
+    assert result["unrenderable_reason"].startswith("Import the video for 2026-10-04")
+    # The one Soccer-Cam clip alone: nothing to match, stream-copied as before.
+    assert stub_normalise == []
+    assert stub_trim_video.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_imported_clips_are_cut_at_the_offset_and_every_clip_normalised(
+    tmp_path, stub_normalise, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    _import(tmp_path)
+    work = _work(
+        {
+            "reel-i": [
+                _make_clip(0, "game-A", start=10, end=20),
+                _external_clip(1, start=100, end=110, offset=12.5),
+            ]
+        }
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, {"id": "reel-i", "status": "pending"})
+
+    (result,) = _only(work, "complete")
+    assert result["unrenderable_reason"] is None
+    assert stub_trim_video.call_count == 0  # mixed reel: all re-encoded
+    assert [c[1:] for c in stub_normalise] == [(10.0, 20.0), (112.5, 122.5)]
+    assert stub_normalise[1][0] == f"{_VIDEO}.mp4"
+
+
+@pytest.mark.asyncio
+async def test_an_import_shorter_than_the_clip_leaves_it_out(
+    tmp_path, stub_normalise, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    _import(tmp_path)
+    work = _work(
+        {"reel-s": [_make_clip(0, "game-A"), _external_clip(1, start=5500, end=5510)]}
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, {"id": "reel-s", "status": "pending"})
+
+    (result,) = _only(work, "complete")
+    assert "ends before this clip" in result["unrenderable_reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_clip_that_fails_to_cut_from_its_import_is_left_out(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    _import(tmp_path)
+
+    async def _fake(src, start, end, dst, profile):
+        if Path(src).name.startswith(_VIDEO):
+            raise RuntimeError("corrupt")
+        with open(dst, "wb") as fh:
+            fh.write(b"\x00" * 16)
+        return dst
+
+    mod = "video_grouper.task_processors.highlight_reel_processor"
+    work = _work({"reel-f": [_make_clip(0, "game-A"), _external_clip(1)]})
+    processor = _make_processor(tmp_path, work=work)
+    with (
+        patch(f"{mod}.normalise_clip", side_effect=_fake),
+        patch(f"{mod}.media_duration_seconds", return_value=5400.0),
+        patch(f"{mod}.probe_clip_profile", side_effect=RuntimeError("no probe")),
+    ):
+        await _drain(processor, {"id": "reel-f", "status": "pending"})
+
+    (result,) = _only(work, "complete")
+    assert "couldn't be cut from its imported video" in result["unrenderable_reason"]
+    assert work.called("fail") == []
+
+
+@pytest.mark.asyncio
+async def test_a_clip_before_a_partial_imports_start_is_left_out(
+    tmp_path, stub_normalise, stub_trim_video, stub_combine_videos
+):
+    # The import is the second half: link 2700 s is the file's 0 s.
+    _import(tmp_path)
+    work = _work(
+        {
+            "reel-h": [
+                _external_clip(0, start=60, end=75, offset=-2700),
+                _external_clip(1, start=3600, end=3620, offset=-2700),
+            ]
+        }
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, {"id": "reel-h", "status": "pending"})
+
+    (result,) = _only(work, "complete")
+    assert "before the start of the imported file" in result["unrenderable_reason"]
+    assert [c[1:] for c in stub_normalise] == [(900.0, 920.0)]

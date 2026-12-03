@@ -190,6 +190,35 @@ class MockTTTApiClient:
     def get_highlight_game_clips(self, reel_id: str) -> list[dict[str, Any]]:
         return list(self._highlight_game_clips.get(reel_id, []))
 
+    def get_highlight_clip_sources(
+        self, reel_id: str, machine_id: str
+    ) -> list[dict[str, Any]]:
+        # One install holds everything: every game clip is its own footage.
+        return [
+            {**clip, "game_clip_id": clip.get("id"), "kind": "soccer_cam"}
+            for clip in self._highlight_game_clips.get(reel_id, [])
+        ]
+
+    def list_video_imports(self, machine_id: str) -> list[dict[str, Any]]:
+        return []
+
+    def register_video_import(
+        self,
+        video_id: str,
+        machine_id: str,
+        duration_seconds: float,
+        offset_seconds: float = 0.0,
+    ) -> dict[str, Any]:
+        return {
+            "video_id": video_id,
+            "machine_id": machine_id,
+            "duration_seconds": duration_seconds,
+            "offset_seconds": offset_seconds,
+        }
+
+    def remove_video_import(self, video_id: str, machine_id: str) -> None:
+        return None
+
     def get_highlight_moment_clips(self, reel_id: str) -> list[dict[str, Any]]:
         return list(self._highlight_moment_clips.get(reel_id, []))
 
@@ -246,12 +275,15 @@ class MockTTTApiClient:
         *,
         file_path: str,
         youtube_video_id: str | None,
+        unrenderable_reason: str | None = None,
     ) -> dict[str, Any]:
         for r in self._highlights:
             if r["id"] == reel_id:
                 r["status"] = "ready"
                 r["file_path"] = file_path
                 r["youtube_video_id"] = youtube_video_id
+                if unrenderable_reason:
+                    r["unrenderable_reason"] = unrenderable_reason
                 return r
         return {
             "id": reel_id,
