@@ -166,4 +166,5 @@ opens. That code (`stitch_apply.py`, `seam_capture.py`, `camsh.py`) belongs to
 the firmware, is never bundled in the installer or the Docker image, and is
 loaded only when `SOCCERCAM_CAMERA_ADDON` names a firmware checkout
 (`video_grouper/stitch/addon.py`). Without it the page still measures and saves
-a profile, and says how to enable applying.
+a profile, and says how to enable applying. The contract with the firmware,
+including the `build.txt` manifest, is in `docs/CUSTOM_FIRMWARE.md`.

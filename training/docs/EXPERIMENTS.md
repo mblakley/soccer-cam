@@ -681,7 +681,7 @@ found — the bitrate-only setter clamps rather than rejects, so the refusal is 
 path or behind the ioctl in `kflow_videoenc.ko`. Five further loads of `0x1400000` in `device`
 (`55b2a0`–`55b4cc`) are uncharacterised, and the bitstream buffer is sized from this value. No
 patch built. Two no-flash readings settle the rest: `PATH CONFIG` in `/proc/hdal/venc/info`, and
-`dmesg` after a rejected `SetEnc`. Detail: `reolink-firmware-patching/docs/FAR_FIELD_BITS.md`.
+`dmesg` after a rejected `SetEnc`. Detail: `reolink-duo3-firmware/docs/FAR_FIELD_BITS.md`.
 
 ## EXP-ENC-04: can the field be found on the camera — the outline model in plain C (2026-11-27)
 
@@ -690,7 +690,7 @@ small enough to run on the camera with no runtime.
 
 **Method:** (a) the ONNX model on 5 frames from the middle segment of every 2026 Reolink game,
 predicted top row (min y of far keypoints) and bottom row (max y of near keypoints) against
-`field_polygon`. (b) `reolink-firmware-patching/fieldroi/fieldroi.c`: the network hand-written in C,
+`field_polygon`. (b) `reolink-duo3-firmware/fieldroi/fieldroi.c`: the network hand-written in C,
 weights exported to a flat file; `verify/test_fieldroi.sh` compares it with onnxruntime on the same
 frame, host build and static aarch64 build under qemu.
 
@@ -763,7 +763,7 @@ camera's encoder; per-block QP after the camera's AQ is not readable.
 **Hypothesis:** far-field blockiness is bit starvation, and the stream is at its cap during
 games, so only moving bits can help.
 
-**Method:** `reolink-firmware-patching/verify/stream_quality.py` on archived raw segments
+**Method:** `reolink-duo3-firmware/verify/stream_quality.py` on archived raw segments
 (`F:\Heat_2012s\2026.06.10 - vs Lakefront SC (away)` segment 19:21, `…2026.07.12 - vs Niagara
 Falls…` segment 10:00). Packet sizes for the keyframe split (exact, no decode); 100 decoded frames
 from 2:00 for per-region blockiness (step energy on the 8/16/32/64 px coding grid over step energy
@@ -788,7 +788,7 @@ venc_params` returns nothing for hevc), so QP is not read directly.
 largest single consumer is the 1 s keyframe cadence, which is a setting (`gop`, API range 1–2),
 not firmware. Try `gop=2` before the ROI window. Both are untested on hardware; the on-camera
 protocol, including the rate-limited-scene precondition, is in
-`reolink-firmware-patching/docs/FAR_FIELD_BITS.md`. Two games, one segment each: enough to rank
+`reolink-duo3-firmware/docs/FAR_FIELD_BITS.md`. Two games, one segment each: enough to rank
 the levers, not a distribution.
 
 ## EXP-DIST-72: PHASE 2 COMPOSED VERDICT — three-arm multi-geometry decisive experiment (2026-07-24)
@@ -4790,7 +4790,7 @@ with height, and a walking figure disagrees with itself.
 never applying; null baked into `measure()` (0/325 control candidates accepted
 vs 12–18 at the seam on the same archive frames); chroma reported per candidate.
 Every hand-verified case refuses and says what would fix it: a flat single-height
-target. Full write-up: `reolink-firmware-patching/docs/STITCH_CALIBRATION.md` §15.
+target. Full write-up: `reolink-duo3-firmware/docs/STITCH_CALIBRATION.md` §15.
 
 
 ---
@@ -4833,4 +4833,4 @@ a small sample can switch off is not a null.
 and `anchors_from_measurement` raises unconditionally; the UI has no adopt control. Colour gating was
 necessary but insufficient - a fix must discriminate a **ghost** from a **step**, which is new work
 with its own acceptance bar. Shards: `F:/archive/duo3_stitch/harvest/report_shards_dense/` (78
-`.npz`). Full write-up: `reolink-firmware-patching/docs/STITCH_CALIBRATION.md` section 15.5.
+`.npz`). Full write-up: `reolink-duo3-firmware/docs/STITCH_CALIBRATION.md` section 15.5.

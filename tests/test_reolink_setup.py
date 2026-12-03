@@ -121,7 +121,7 @@ class FakeReolink:
         self.link = {
             "activeLink": "LAN",
             "type": "DHCP",
-            "mac": "ec:71:db:44:56:12",
+            "mac": "ec:71:db:00:00:01",
             "static": {
                 "ip": "192.168.86.22",
                 "mask": "255.255.255.0",
@@ -470,7 +470,7 @@ async def test_network_keeps_the_current_address_fixed(tmp_path):
         "192.168.86.1",
     )
     assert (
-        "reserve 192.168.86.22 for this camera (MAC ec:71:db:44:56:12)" in plan.summary
+        "reserve 192.168.86.22 for this camera (MAC ec:71:db:00:00:01)" in plan.summary
     )
     assert fake.set_cmds() == []
 

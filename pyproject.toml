@@ -141,7 +141,6 @@ line-ending = "auto"
 "training/**/*.py" = ["B007", "B023", "UP031"]
 # Firmware reverse-engineering scripts: short-lived debug tools, percent
 # format is fine.
-"reolink-firmware-patching/**/*.py" = ["UP031"]
 
 [tool.mypy]
 # Type-check video_grouper/ as the production target. tools/ is one-off
@@ -165,7 +164,6 @@ no_implicit_optional = false
 exclude = [
     "tools/",
     "training/",
-    "reolink-firmware-patching/",
     "scripts/",
     # Local PyInstaller build output (gitignored) sits inside the package dir;
     # without this a machine with a local build fails the gate on vendored cv2.

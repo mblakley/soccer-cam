@@ -1,7 +1,9 @@
 """Gates on the camera-side seam correction: compose, never generate.
 
 The unit under test is `video_grouper.stitch.lut2d`. The custom firmware
-carries its own copy for the camera's build inputs.
+(reolink-duo3-firmware) carries its own copy and the on-camera composer
+(`lut2d_ioctl.c`); keeping that composer in step with this module is that
+repository's job.
 
 No real factory mesh is committed: a dump is calibration data for one physical
 camera, not source. These tests
@@ -15,9 +17,6 @@ the scaling omitted.
 from __future__ import annotations
 
 import math
-import shutil
-import subprocess
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -349,66 +348,3 @@ def test_quantise_rounds_halves_away_from_zero():
     assert quantise(0.375) == 2
     assert quantise(0.625) == 3
     assert quantise(1.0) == 4
-
-
-# -- the on-camera composer must not drift from this one ----------------------
-
-
-@pytest.mark.integration
-def test_c_composer_is_byte_identical_to_the_python_one(tmp_path):
-    """`lut2d_ioctl compose` is what actually runs at boot; this module is what
-    the calibration tool runs off-camera. If they ever disagree, the mesh a
-    calibration was validated with is not the mesh the camera restores."""
-    c_source = (
-        Path(__file__).resolve().parents[1]
-        / "reolink-firmware-patching"
-        / "vpe"
-        / "lut2d_ioctl.c"
-    )
-    if not c_source.is_file():
-        pytest.skip("the firmware's lut2d_ioctl.c is not in this checkout")
-    cc = shutil.which("gcc") or shutil.which("cc")
-    if cc is None:
-        pytest.skip("no C compiler on PATH")
-    binary = tmp_path / "lut2d_ioctl"
-    try:
-        build = subprocess.run(
-            [cc, "-O2", "-o", str(binary), str(c_source), "-lm"],
-            capture_output=True,
-            text=True,
-        )
-    except OSError as e:  # a `gcc` on PATH that is a shim for another OS
-        pytest.skip(f"C compiler on PATH is not runnable here: {e}")
-    assert build.returncode == 0, build.stderr
-
-    # the C tool is compiled for the camera's mesh dimension only
-    factory = synthetic_factory(257)
-    fac_path = tmp_path / "factory.bin"
-    fac_path.write_bytes(factory.to_bytes())
-
-    anchors = [(0.0, -6.0), (1080.0, 0.5), (2159.0, 6.0)]
-    text = format_anchors(
-        anchors, calibration_id="xcheck", baseline_crc32=crc32(factory)
-    )
-    anch_path = tmp_path / "anchors.txt"
-    anch_path.write_text(text)
-    out_path = tmp_path / "out.bin"
-
-    run = subprocess.run(
-        [
-            str(binary),
-            "compose",
-            str(fac_path),
-            str(anch_path),
-            str(out_path),
-            "--require-baseline",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-
-    py_out, st = compose_from_anchors_file(factory, text, require_baseline=True)
-    c_out = Lut2D.from_bytes(out_path.read_bytes())
-    assert c_out.entries == py_out.entries, "C and Python composers have drifted"
-    assert crc32(c_out) == st.result_crc32
