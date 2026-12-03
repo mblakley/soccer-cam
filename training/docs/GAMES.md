@@ -25,8 +25,9 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   `flash__2026.05.10_vs_Upper_90_FC_home_11.19` — each has a same-date sibling entry that IS the real
   game. `heat__2025.07.12` has NO game footage at all. All `camera__*` entries are raw captures,
   auto-hidden from the field-edit picker.
-- **Reference-model detection coverage (for the geometry-conditioned detector):** 39/47 confirmed-polygon Dahua
-  games have `*.mp4.jsonl` detections; thin outliers: `heat__2024.05.31_vs_Fairport_home` (167 lines),
+- **Reference-app sidecar coverage (for the geometry-conditioned detector):** 39/47 confirmed-polygon Dahua
+  games have a `*.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball detections
+  (EXP-BALL-18); thin outliers: `heat__2024.05.31_vs_Fairport_home` (167 lines),
   `flash__2025.06.14_vs_Vestal_home` (1,761).
 
 ---
@@ -214,11 +215,13 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   far-ball contrast** — exactly the far-field separability the v4 heatmap detector is bottlenecked on.
   Worth prioritising for detections + a side-by-side far-ball-contrast comparison vs a pre-calibration
   Reolink game (e.g. 06-04 Irondequoit, same opponent/camera) once labels exist.
-- **Why no detections:** the reference-model detection run **failed on 2026-06-15** (GPU contention on the
-  server); the per-segment `.mp4.jsonl` sidecar is empty (0 bytes). No ball
-  detections were produced, so the game is **not yet trainable**.
+- **Why no viewport:** the reference app's run on this game **failed on 2026-06-15** (GPU contention on the
+  server); its per-segment `.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball
+  detections (EXP-BALL-18) — is empty (0 bytes), so there is no usable viewport for this game, and with no
+  ball positions either it was **not yet trainable**. A separate detection run on this game is recorded in
+  EXP-BALL-10.
 - **Next step to make it trainable:** human far-labels with the canonical far-label tool (or a
-  reference-model detection run, archived privately). Do NOT run detection on the shared GPU while
+  separate detection run). Do NOT run detection on the shared GPU while
   another training run is using CUDA.
 - **Update 2026-07-12 — GOLDEN HOUR is a DETECTOR wall (EXP-BALL-43; supersedes the "no detections /
   not labeled" status above):** this is now a HELD-OUT eval game. Our HeatmapNet candidate dump exists

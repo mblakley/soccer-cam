@@ -113,3 +113,30 @@ def test_without_game_json_the_track_is_not_used(tmp_path):
     _write_jsonl(tmp_path / "ball_track.jsonl", rows)
 
     assert ball_restarts(str(tmp_path)) == (None, None)
+
+
+def test_per_segment_frames_map_to_the_game_timeline(tmp_path):
+    """Segment 2 starts 600 frames (60 s at 10 fps) into the game."""
+    gj = {
+        "segments": [
+            {"seg": "s1", "global_offset": 0, "fps": FPS, "w": W, "h": H},
+            {"seg": "s2", "global_offset": 600, "fps": FPS, "w": W, "h": H},
+        ]
+    }
+    # Segment 1: the ball keeps moving (no restart). Segment 2: still, then moving off.
+    rows = [
+        {"seg": "s1", "f": i, "x": 500.0 + 30.0 * i, "y": 900.0, "conf": 0.9}
+        for i in range(60)
+    ]
+    rows += [
+        {"seg": "s2", "f": i, "x": x, "y": y, "conf": 0.9}
+        for i, (x, y) in enumerate(_path())
+    ]
+    _write_jsonl(tmp_path / "ball_track.jsonl", rows)
+
+    events, center = ball_restarts(str(tmp_path), gj)
+
+    assert events
+    # Segment 2's ball moves off at its frame 50 = game time 65 s.
+    assert all(60.0 < t < 65.0 for t, _x, _y in events)
+    assert abs(center[0] - 1000) < 1 and abs(center[1] - 500) < 1

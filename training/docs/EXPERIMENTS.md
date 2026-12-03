@@ -2226,15 +2226,13 @@ source dims + on-ball corr vs that game's reference detection sidecar before wri
 detector drops big close balls (out of its far-trained scale). Fix = more near GT, "based on
 POSITION relative to the field outline, not size."
 
-**Miner (label-queue builder `--criteria near`, rewritten; builder removed from the repository):** the geometric ball-size estimate is
-useless (an airborne ball reads 7.6px; the metric maxes ~23px game-wide and doesn't track visual
-size — the dump stores no actual blob size). Replaced with POSITION: gate the reference-snap ball by
-depth to the near touchline (`--near-depth 0.55`, 1=touchline) and rank by image-y (frontmost=biggest,
-where the touchline meets the frame edge). Reference-backed only (a no-reference near candidate is a near
-PLAYER, not a ball). `--near-span` (default 1) — spans were tried but read as duplicates (near-identical
-consecutive frames, worsened by an out-of-order manifest bug, now fixed: frames always emitted in
-ascending frame_idx). A separate `--criteria kick` (fast in-field exit + gap, wide bracketed window)
-is wired for the pure-aerial arcs but needs the full selector track.
+**Queue (label-queue builder `--criteria near`; builder removed from the repository):** the geometric
+ball-size estimate is useless for finding close balls (an airborne ball reads 7.6px; the metric maxes ~23px
+game-wide and doesn't track visual size — the dump stores no actual blob size). Frames were instead chosen by
+POSITION relative to the field outline (near the touchline), using ball positions from a reference model.
+Consecutive-frame spans were tried but read as duplicates (worsened by an out-of-order manifest bug, now
+fixed: frames always emitted in ascending frame_idx). A separate `--criteria kick` mode for pure-aerial arcs
+was wired but needs the full selector track.
 
 **Result:** Mark labeled **500 close balls + 15 not_visible + 6 obscured + 2 out_of_play across 14
 training venues** (12 sets 100%), ~207 of them `near_misrank` (the detector demoted the ball below a
@@ -2923,7 +2921,8 @@ misalignment — a wrong frame is 30–80). Wired into both CLIs.
 
 Every labeled Reolink game except Spencerport was IN the reference-label training set (Cleveland=val, rest=train),
 so the only clean 2nd held-out game is **Irondequoit 06.15** (no reference detections → excluded from the
-build → genuinely held-out; n=27 GT in span, so noisy but directional). Dumped with the hard-neg model,
+reference-label build → held out from this detector; its human-label sets had been training data in the
+earlier EXP-BALL-14 recall run, 2026-06-26; n=27 GT in span, so noisy but directional). Dumped with the hard-neg model,
 swept:
 
 | config | ALL | NEAR | FAR |
@@ -3731,14 +3730,14 @@ precision. Untested refinement: isolate the period-end whistle by **duration/lou
 
 ---
 
-## EXP-BALL-15: does the label-generation run's 448-anisotropic squish corrupt Dahua labels? — YES, ~16% (2026-06-26)
+## EXP-BALL-15: does the label-generation run's anisotropic input squish corrupt Dahua labels? — YES, ~16% (2026-06-26)
 
-**Question:** the label-generation run (labels from a reference model) used one hardcoded anisotropic input
-resize for every game; on Dahua (4096x1800, 50 of 73 trainable games) that is a 36% vertical squish. Does it
+**Question:** the label-generation run (labels from a reference model) used one fixed, aspect-distorting input
+resize for every game, which squished Dahua frames (50 of 73 trainable games) vertically. Does it
 materially move the detected ball?
 
 **Method:** 300 real frames from a done Dahua game (`flash__2024.05.10_vs_NY_Rush_away`), the same frames run
-with the squished input vs an isotropic, padded input; compared top-1 in source px.
+with the squished input vs an aspect-preserving input; compared top-1 in source px.
 
 **Result:** top-1 agrees within 15 px on **84%** of frames (median 1.1 px), but on **~16%** the top-1 flips to a
 **different object** (confident on both sides), plus a −8 px
@@ -3808,10 +3807,13 @@ NORMAL ~0.155) on the SAME held-out Spencerport eval the curve uses.
 
 **Levers (all opt-in flags; the running curve is byte-unaffected because they default OFF and live in a NEW
 runner, not the live `iter_run.py`):**
-1. **Merge Mark's fresh human-override labels.** Two 6/15-game (`guzzetta__2026.06.15_vs_Irondequoit`) sets,
+1. **Merge Mark's fresh human labels.** Two 6/15-game (`guzzetta__2026.06.15_vs_Irondequoit`) sets,
    verified counts (`action=="ball" and x is not None`): `heat_0615_normlowconf1` = **84 ball** (mid/near hard
-   discrimination, the normal-field FP-on-player/shadow/goalmouth cases), `heat_0615_gaps1` = **153 ball**
-   (far, game-wide). 6/15 is wired as a TRAINING game from its raw clip + the human-tightened polygon
+   discrimination, the normal-field FP-on-player/shadow/goalmouth cases; every frame was pre-seeded with a hint
+   from a reference model that Mark accepted or corrected — the record does not split the 84 by which),
+   `heat_0615_gaps1` = **153 ball** (far, game-wide; a mix of hint-seeded frames Mark accepted or corrected and
+   frames with no hint where Mark set the position). For this recall run (and its EXP-BALL-14 result) 6/15 is
+   wired as a TRAINING game from its raw clip + the human-tightened polygon
    `det0615/field_polygon_0615.json` (`source: human_field_edit`) gated to Mark's active-play windows. NOTE:
    6/15 is not in the per-game label archive, so it is wired as a **human-label game** (labels = the
    two sets' clicks on the raw `…-raw.mp4`, decoded by global frame_idx — exactly the `build_heatmap_crops`
@@ -3884,8 +3886,8 @@ decode.
 **Question (the decisive test EXP-BALL-08→11 set up):** every selector we tried is Viterbi-family (track_ball
 0.153, perspective-scaled Viterbi 0.216) — all far below the reference viewport (0.748) and the candidate
 ceiling (~0.81). We had NOT tried a far-follow that is **NOT a tracker**: the per-frame **TOP-1 (argmax)**
-detection fed into a simple temporal smoother in **PIXEL space**, with **NO candidate set, NO
-association, NO outlier/teleport gate** (far jumps are chased, not gated). Run it on OUR
+detection fed into a simple temporal smoother in **PIXEL space**, with **no candidate set and no tracker**
+(in particular, no teleport gate). Run it on OUR
 detector's far argmax and find its ceiling: is selection the wall (→ jumps toward 0.748) or is our detector's
 far argmax the wall (→ stays ~0.15–0.22)?
 
@@ -3894,15 +3896,14 @@ far argmax the wall (→ stays ~0.15–0.22)?
 clean human `spc_normal1` GT (n=111, deduped vs HARD far), meters via `spc_poly.json` →
 `build_field_geometry` → `evaluate_recall_metric` (identical to EXP-BALL-08/09/11). Per frame: input =
 the **single highest-score J-peak** (argmax — NO top-12 set, NO association), smoothed over time in source
-pixels, carrying the last position forward on detection gaps. The smoother's knobs (window length, smoothing
-strength) were swept on a **DEV half** of the GT only (frames <9712, n=55); the single best config is frozen
+pixels. The smoother's parameters were swept on a **DEV half** of the GT only (frames <9712, n=55); the single best config is frozen
 and re-scored on the held-out TEST half (n=56) and on FULL (n=111).
 
 **Frozen config (chosen on DEV, then frozen):** DEV R15 0.382; an untuned starting config gives DEV 0.291 /
-FULL 0.279 (our argmax is noisy, so it wants a slightly shorter window + lighter smoothing). **Sensitivity is
+FULL 0.279. **Sensitivity is
 benign:** over the 3×3 grid neighbourhood of the frozen config, FULL R15 ranges only 0.279–0.351 (spread
-0.072) — a broad, flat optimum, not a knife-edge tune. An optional variant that loosens smoothing when the
-recent points are spread out adds a little more (FULL R15 0.342 → 0.369).
+0.072) — a broad, flat optimum, not a knife-edge tune. An optional variant of the smoother adds a little
+more (FULL R15 0.342 → 0.369).
 
 **COMPARISON TABLE (spc far stream, clean human `spc_normal1` GT, meters, hits/N):**
 
@@ -3928,7 +3929,7 @@ Detector argmax meters-err to GT: median **25.6 m**, p25 17, p75 33; only **13.5
 
 **KEY READ — BOTH knobs move, but neither reaches the reference model; the decomposition explains why.**
 1. **The selection ALGORITHM was genuinely hurting us on far.** Replacing the meters-Viterbi + teleport gate
-   with a dumb pixel time-average **more than doubles R15: 0.153 → 0.342** (and beats the EXP-BALL-11
+   with the dumb pixel-space smoother **more than doubles R15: 0.153 → 0.342** (and beats the EXP-BALL-11
    perspective-scaled fix 0.216). The Viterbi/teleport machinery was actively *suppressing* recoverable far
    recall (it traps on a distractor and forbids re-acquiring the ball — EXP-BALL-11). So a chunk of the far
    collapse was a selection-algorithm artifact, recoverable by simplifying. Median err also drops 47→19 m.
@@ -3945,7 +3946,7 @@ Detector argmax meters-err to GT: median **25.6 m**, p25 17, p75 33; only **13.5
 **THE EXPLICIT DECISION — it is BOTH, but the dominant remaining wall is the DETECTOR, not the selector.** The
 dumb smoother did NOT "jump toward 0.748" (it reached 0.342, ~2.2× below) and did NOT merely "stay ~0.15–0.22"
 (it cleanly beat both Viterbi variants). The honest read is two-part: **(a)** the shipped meters-Viterbi/
-teleport selector was over-engineered for far play and a radically simpler pixel-space recency-average roughly
+teleport selector was over-engineered for far play and a radically simpler pixel-space smoother roughly
 DOUBLES far recall — so **simplify the shipped tracker on the far band** (ship the dumb pixel-smoother, or at
 minimum drop the teleport gate, behind a far-band flag); but **(b)** that only buys ~0.15→0.34, and the oracle
 proves the wall to 0.748 is **NOT more selection work** — even a perfect selector through this (or any) smoother
@@ -3970,11 +3971,11 @@ impossible teleport" pathology cannot arise (a few px of motion = tenths of a me
 construction the fix is far-band-only and cannot manufacture far-style distractor jumps near/mid; an empirical
 confirmation awaits a continuous near/mid candidate stream.
 
-**BONUS hypothesis (flagged, NOT tested — no GPU inference run):** far recall may partly depend on the
-detector's **operating input scale** (full-frame inference at a reduced width vs OUR detector's input resolution).
-Our far argmax centring (13.5 % in-15 m, median 25.6 m) is the binding wall; whether matching that operating
-input scale would raise OUR detector's far argmax is a plausible **detector-side experiment for a future
-session** (it would need GPU inference, so it is only a hypothesis here, not a result).
+**BONUS hypothesis (flagged, NOT tested — no GPU inference run):** far recall may partly depend on OUR
+detector's **operating input resolution**. Our far argmax centring (13.5 % in-15 m, median 25.6 m) is the
+binding wall; whether a different input resolution would raise OUR detector's far argmax is a plausible
+**detector-side experiment for a future session** (it would need GPU inference, so it is only a hypothesis
+here, not a result).
 
 **Caveats (unchanged from EXP-BALL-08/09/11):** candidate stream is champion-J (the only CONTINUOUS far dump;
 no continuous reference-label far stream exists without GPU/decode), so this measures the dumb smoother on champion-J's
@@ -4090,8 +4091,9 @@ Scratch on the server (`G:\ballresearch\<run>\exp_ball_10.py` + `exp_ball_10_sel
 **Question (Mark's standing one, the gap EXP-BALL-08/09 left open):** EXP-BALL-08/09 measured the detector on
 `spc_normal1` (top-1 R15 0.153, ceiling 0.66) — but that GT turned out to be geometrically **far-third only**
 (all 113 balls y 7–392 of 2160). So the named "selection collapse" was only ever proven on FAR play. Mark
-hand-labeled a clean **mid/near** GT on the 6/15 Heat game — `heat_0615_normlowconf1` (84 ball labels, EXP-BALL-05's
-hard-NORMAL low-conf set). Is the collapse FAR-ONLY (→ system is close to the reference model in bulk mid/near play) or
+labeled a clean **mid/near** GT on the 6/15 Heat game — `heat_0615_normlowconf1` (84 ball labels, EXP-BALL-05's
+hard-NORMAL low-conf set; every frame was pre-seeded with a hint from a reference model, which he accepted or
+corrected). Is the collapse FAR-ONLY (→ system is close to the reference model in bulk mid/near play) or
 WHOLE-GAME (→ selector overhaul mandatory)?
 
 **GT — genuinely mid/near (the contrast that makes this informative):** `heat_0615_normlowconf1\labels.json`
@@ -4461,30 +4463,15 @@ the corrected curve's own rows now show it directly: NORMAL R15 = 0.155 (N=1) / 
 active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field where
 the reference model is genuinely uncertain (low-conf). This is the producer side of the EXP-BALL-03 normal-eval fix:
 not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real production game (6/15 Reolink,
-first post-contrast-calibration game).
+first post-contrast-calibration game). (6/15's labels were training data in the EXP-BALL-13/14 recall run of
+2026-06-26; from EXP-BALL-20, 2026-07-02, 6/15 is a held-out evaluation game.)
 
-**Method:**
-- Inputs (server): game-wide CPU reference-model ball dets `G:\ballresearch\<run>\det0615\ball_dets_0615.json`
-  (`{frame:[[cx,cy,conf],...]}`, source px 7680x2160) — SNAPSHOT-copied to `ball_dets_0615_normlc_snap.json`
-  before reading (no mid-write read); the HUMAN-tightened field polygon
-  `det0615\field_polygon_0615.json` (`source: human_field_edit`); the canonical active-play windows
-  `G:\ballresearch\play_windows.json` key `guzzetta__2026.06.15_vs_Irondequoit` = `[1902,49459) ∪ [58117,105714)`.
-- New builder `G:\ballresearch\<run>\build_0615_normlowconf.py` (a COPY of the gap builder; existing
-  `build_0615_set*.py` and the `heat_0615_gaps1` set untouched). Selection: top-1 (on-field-preferred)
-  detection per frame; **NORMAL band cy > 700** (excludes the far third, where the existing FAR sets live at
-  cy ≤ ~480-700); **LOW CONF conf ∈ [0.08, 0.40)** (above the 0.05 floor, below the reference model's ~0.40 confident
-  threshold); also flagged "ambiguous" frames (a 2nd on-field candidate within 0.12 conf and ≥1200 px away =
-  no clear winner). Gated to active play; excluded the 53 `heat_0615_gaps1` frame_idx to avoid dup labeling.
-  Temporal-spread subsample (best-score per bin) for game-wide diversity. The top-1 detection is the
-  pre-seeded hint (`hint_conf` recorded) so Mark confirms with C / clicks to correct.
-
-**Thresholds used + yield at each (from the snapshot, 5200 det frames at build time):**
-- active-play frames (excl far-third filtering + excl gaps1): 4624
-- on-field top-1: 3856 → **NORMAL band (cy>700, on-field): 1073**
-- **NORMAL & low-conf [0.08,0.40): 464** (of which also ambiguous: 123); NORMAL & ambiguous-only (conf≥0.40): 7
-- NORMAL-band conf histogram (cumulative): ≤0.10 → 24, ≤0.15 → 107, ≤0.20 → 215, ≤0.30 → 364, ≤0.40 → 475
-- pool 471 → temporal-spread subsample (TARGET=200 bins) → **116 selected**, reason mix 42 normlowconf /
-  73 normlowconf+ambig / 1 norm+ambig; cy 701-1930 (all > 700), conf 0.090-0.519, frame span 1980-102120.
+**Method:** candidate frames came from a game-wide reference-model detection pass over 6/15: mid/near-field
+(NORMAL band, below the far third the existing FAR sets cover) frames inside Mark's active-play windows
+(`[1902,49459) ∪ [58117,105714)`) and the human-tightened field polygon, where the reference model's detection
+was low-confidence or ambiguous. The 53 `heat_0615_gaps1` frames were excluded to avoid duplicate labeling,
+and the pool was subsampled across the game for diversity → **116 frames** (frame span 1980-102120). Every
+frame is **pre-seeded with a hint from a reference model**; Mark accepts it (C) or corrects it by clicking.
 
 **Output:** `D:\training_data\far_label\heat_0615_normlowconf1\` — 116 full-frame (7680x2160) strips
 (~5.4 MB each) + `manifest.json`. Manifest marks `band:"normal"` and **`far_cut:0`** so the labeler classifies
@@ -4709,7 +4696,7 @@ never trust the curve row alone.
 ## EXP-004: ONNX trajectory gap mining (2026-03-29)
 
 **Hypothesis:** When ONNX detects a ball in r0 in frames N and N+2 but not N+1, the ball is likely still there in N+1 — the model just missed it.
-**Method:** `exp1_onnx_gaps.py` — trajectory linking on r0 labels, find frames where detections are missing between linked positions, interpolate expected position.
+**Method:** `exp1_onnx_gaps.py` — finds frames with no detection between linked detections in the r0 labels (labels from a reference model).
 **Result:** 11,425 gap candidates across 9 games (avg 1,269/game).
 **Conclusion:** Gaps are real and frequent. Most gaps are 1-3 frames — brief occlusions or model uncertainty. Provides high-quality training targets.
 **Data:** `F:/training_data/experiments/exp1_onnx_gaps.json`
@@ -4743,9 +4730,9 @@ never trust the curve row alone.
 ## EXP-000: Label filtering heuristics (2026-03-22)
 
 **Hypothesis:** Simple geometry filters can remove obvious false detections from ONNX bootstrap labels.
-**Method:** `label_filters.py` — aspect ratio 0.5-2.0, width 0.008-0.06 normalized, edge clipping.
+**Method:** `label_filters.py` — simple geometry filters on the labels from a reference model.
 **Result:** 568K → 488K files, 759K → 606K detections (20% removed).
-**Follow-up:** Trajectory validator removed additional 24% (606K → 462K), keeping only detections in trajectories ≥3 frames.
+**Follow-up:** Trajectory validator removed an additional 24% (606K → 462K).
 **Code:** `training/data_prep/label_filters.py`, `training/data_prep/trajectory_validator.py`
 
 ## EXP-PHASE-17: human-confirmed truncation re-run (NTFY overload) (2026-07-02)

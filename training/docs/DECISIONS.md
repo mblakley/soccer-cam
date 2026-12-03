@@ -1392,9 +1392,9 @@ is scored **in meters on the field plane** (`geom.image_to_world`), which is inv
 preprocessing, so preprocessing cannot bias a comparison.
 
 **Guardrails:**
-- **Isotropic everywhere is a hard rule** — any aspect-distorting resize is banned in all stages. A
-  hardcoded `1600x448` resize squished 4096x1800 Dahua frames ~36% vertically and put ~16% of confident
-  top-1 detections on the WRONG object (EXP-BALL-15). Per-camera normalization must scale, never squish.
+- **Isotropic everywhere is a hard rule** — any aspect-distorting resize is banned in all stages. An
+  aspect-distorting resize in the label-generation run squished Dahua frames vertically and put ~16% of
+  confident top-1 detections on the WRONG object (EXP-BALL-15). Per-camera normalization must scale, never squish.
 - Shipped-model export stays **fixed-shape fp32** (ORT graph-fusion / DML-iGPU efficiency; Pascal fp16 is crippled).
 
 The label-generation detail moved to the private archive.
@@ -1437,7 +1437,7 @@ any tracking**. The only hole is the far third. Far is *not* a tracker problem: 
 Kalman adds nothing on far (0.153→0.153) and its teleport gate hard-forbids the correct far candidate 82.5%
 of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A dumb far-follow
 with **no selection intelligence** — per-frame argmax → a simple pixel-space temporal smoother, no
-outlier rejection — **doubles** our far recall (0.153→0.342) but caps there: an oracle
+tracker — **doubles** our far recall (0.153→0.342) but caps there: an oracle
 *perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same smoother (smoothing
 is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
 
@@ -1451,8 +1451,8 @@ is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centere
   post-curve). The shipped `reranker.py` default stays untouched until that check passes. Geometric evidence
   (the fix scales the budget by local m/px, which collapses 4–15× from far to near with a `max(scale,1)`
   guard) says it cannot loosen near/mid association — but we verify empirically before shipping.
-- **Open a post-curve detector experiment:** test whether matching the reference detector's operating input
-  width raises our far argmax (resolve the conflicting width notes in the private archive first).
+- **Open a post-curve detector experiment:** test whether a different operating input resolution for our
+  detector raises its far argmax.
 
 **Why:** The decomposition is unambiguous — every downstream selector/smoother is capped by how often the ball
 is the per-frame argmax, and ours is 13.5% on far. Spending more on selection chases a ~0.06–0.19 residual
@@ -1475,7 +1475,7 @@ seconds→frames with.
   `game_phases`). It is read by the standard accessor `gamedata_sources.play_windows()` and directly by the
   training pipeline (`iter_run.py` crop gate, `orchestrator.py` curve eligibility). No new side-file was
   created — that would have violated the "one canonical store, never invent side-files" rule.
-- **Key = `guzzetta__2026.06.15_vs_Irondequoit`** (the private detections archive's directory name), NOT the registry id
+- **Key = `guzzetta__2026.06.15_vs_Irondequoit`** (the private archive's directory name), NOT the registry id
   `heat__…`. Every existing entry is keyed by that directory name, and `iter_run.py`/`orchestrator.py` do an
   **exact-key** lookup on that name. Heat archives carry the legacy `guzzetta__` prefix. The registry-id
   fallback in `gamedata_sources.play_windows()` (token-overlap ≥4) still resolves `heat__…away` to this entry
@@ -1495,7 +1495,7 @@ it: the proxy is an acknowledged approximation, and active-play gating is robust
 
 ## 2026-06-24: Invalid data-scaling curve is quarantined + regenerated, not trusted
 
-**Context:** The data-scaling curve (`G:\ballresearch\curve.jsonl`, N=1..16) was produced
+**Context:** The data-scaling curve (`<research-dir>\curve.jsonl`, N=1..16) was produced
 by a stale `iter_run.py` that silently trained on only ~4 games at every N (12/16 games hit a now-deleted
 `"NO polygon … skip"` path). The metric was flat — but because of the bug, not because venue diversity
 fails to help. A previous session believed the polygon fix had de-risked the curve; the fix was real but
@@ -1654,14 +1654,13 @@ far-recall) stands as the recorded bbox baseline.
 **Context:** `field_warp.build_field_warp` resizes the warped band horizontally to `target_width`
 (vertical scaled by the same `target_width/src_w` ratio). The module default
 `DEFAULT_TARGET_WIDTH=1280` is a 6× horizontal downscale from 7680 → a ~0.08 MP image that crushes a
-far ball from ~8.5px to ~1.4px — **below the reference model's ~3264 working width**, so it cannot beat the reference model
-on far balls. The earlier "~0.08 MP / fits-on-G:" sizing came from this default and was wrong.
+far ball from ~8.5px to ~1.4px — far too few pixels to beat the reference model on far balls. The earlier "~0.08 MP / fits-on-G:" sizing came from this default and was wrong.
 
 **Decisions:**
 - **`target_width` is the central speed/accuracy trade-off, not a fixed value.** Ideal is high-res
   (TW≈5120–7680 → ~1.2–2.7 MP warped frames; far field full-res, near field vertically compressed).
   We **sweep** TW ∈ {3264, 5120, 7680} and pick the **lowest** that still **beats the reference model on
-  far-ball recall** at acceptable speed (floor ≈ the reference model's 3264).
+  far-ball recall** at acceptable speed.
 - **Match train + infer resolution.** Training at one TW and inferring at a lower one shrinks balls
   below the learned scale → under-detection (train-test resolution discrepancy / FixRes). Compare
   matched `(train@TW, infer@TW)` pairs; explore downscaling via a short FixRes fine-tune at the

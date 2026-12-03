@@ -24,9 +24,11 @@ from pathlib import Path
 
 import numpy as np
 
-# Spencerport 05.31 + Irondequoit 06.15 are EVAL-ONLY, never trained. Matched against
-# the game dir (lowercased). "irondequoit" alone is NOT a held-out token — Irondequoit
-# 06.04 is a legitimate training game.
+# Spencerport 05.31 + Irondequoit 06.15 are the held-out eval games for the selector work
+# (EXP-BALL-20 onward); before that, Irondequoit 06.15's human labels were training data in
+# the 2026-06-26 recall run (EXP-BALL-14). Matched against the game dir (lowercased).
+# "irondequoit" alone is NOT a held-out token — Irondequoit 06.04 is a legitimate
+# training game.
 HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
 
 
