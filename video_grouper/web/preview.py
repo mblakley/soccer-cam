@@ -393,6 +393,7 @@ def write_to(out: Path) -> Path:
         out / "first-recording",
         dirs_exist_ok=True,
     )
+    shutil.copytree(chrome.STATIC_DIR / "fonts", out / "fonts", dirs_exist_ok=True)
     pages = render_all()
     pages["index.html"] = _index(list(pages))
     for name, html in pages.items():
@@ -400,6 +401,7 @@ def write_to(out: Path) -> Path:
         # drop auto-refresh so pages hold still while you look at them.
         html = html.replace("/static/soccer-cam.css", "soccer-cam.css")
         html = html.replace("/static/first-recording/", "first-recording/")
+        html = html.replace("/static/fonts/", "fonts/")
         html = html.replace('href="/#games"', 'href="dashboard.html#games"')
         html = html.replace('<meta http-equiv="refresh" content="10">', "")
         # Point the topbar at the rendered files so the preview is browsable

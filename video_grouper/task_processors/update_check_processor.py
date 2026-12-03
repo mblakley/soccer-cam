@@ -16,7 +16,9 @@ The terminal step is gated by ``config.app.auto_update``:
     processor spawns ``SoccerCamSetup.exe /S`` detached and
     triggers a clean service shutdown. NSIS takes over and brings
     the new service + tray back up.
-  - ``false``: stop after verify. The artifact stays on disk under
+  - ``false``: no scheduled check at all (no request to GitHub) until
+    the user asks for one (``POST /api/update/check-now``). A requested
+    check stops after verify. The artifact stays on disk under
     ``pending_download_path``; the tray polls
     ``/api/update/status``, surfaces "Install v...", and the user's
     click drives ``POST /api/update/apply`` which calls
@@ -106,6 +108,9 @@ class UpdateCheckProcessor(PollingProcessor):
         # avoids a forced termination mid-coroutine.
         self.shutdown_callback = shutdown_callback
         self._immediate_check = asyncio.Event()
+        # Set by request_immediate_check(): a check the user asked for runs
+        # even when scheduled checks are off (auto_update=false).
+        self._manual_check_requested = False
         self._status_lock = asyncio.Lock()
         self._last_check_at: float | None = None
         self._last_check_outcome: str | None = None
@@ -161,7 +166,23 @@ class UpdateCheckProcessor(PollingProcessor):
         append_entry(self.storage_path, entry)
 
     async def discover_work(self) -> None:
-        """One check cycle. Called by the polling loop."""
+        """One check cycle. Called by the polling loop.
+
+        With ``auto_update = false`` there is no scheduled check at all: no
+        request leaves this computer until the user asks for one with
+        ``POST /api/update/check-now``. A user-requested check stages the
+        update and waits for ``/api/update/apply`` as before.
+        """
+        manual = self._manual_check_requested
+        self._manual_check_requested = False
+        if not self.config.app.auto_update and not manual:
+            if self._last_check_outcome != "disabled":
+                logger.info(
+                    "update check is off (auto_update=false); "
+                    "checking only when asked (POST /api/update/check-now)"
+                )
+            self._last_check_outcome = "disabled"
+            return
         await self._run_one_check()
 
     async def _run_one_check(self) -> None:
@@ -383,8 +404,9 @@ class UpdateCheckProcessor(PollingProcessor):
 
         Wired to ``POST /api/update/check-now``. Idempotent — multiple
         calls during a single sleep window collapse to one extra
-        check.
+        check. A requested check runs even when ``auto_update`` is off.
         """
+        self._manual_check_requested = True
         self._immediate_check.set()
 
     async def _run(self) -> None:

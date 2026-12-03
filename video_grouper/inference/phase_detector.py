@@ -30,6 +30,10 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from video_grouper.inference.ort_privacy import disable_ort_telemetry
+
+disable_ort_telemetry(ort)
+
 PLAY_THR = 5  # >= this many in-field persons => play
 # END-whistle loudness gate: the full-time whistle must be at least this multiple of the p75 frame
 # loudness. Wind resonating through the mic at the ref's pitch makes a faint, pitch-wandering
