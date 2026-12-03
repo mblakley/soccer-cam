@@ -77,7 +77,10 @@ class TestClipProcessorUploadOffThread:
 
     @pytest.mark.asyncio
     async def test_upload_releases_event_loop(self, tmp_path):
-        from video_grouper.task_processors.clip_processor import ClipProcessor
+        from video_grouper.task_processors.clip_processor import (
+            ClipProcessor,
+            UploadLedger,
+        )
 
         def blocking_upload(*args, **kwargs):
             time.sleep(_BLOCK_SECONDS)
@@ -94,12 +97,13 @@ class TestClipProcessorUploadOffThread:
         processor = ClipProcessor.__new__(ClipProcessor)
         processor.youtube_uploader = uploader
         processor.config = config
+        processor.upload_ledger = UploadLedger(str(tmp_path))
 
         video = tmp_path / "clip.mp4"
         video.write_bytes(b"x" * 1024)
 
         result, ticks = await _run_heartbeat_while(
-            processor._upload_to_youtube(str(video), "title", "desc")
+            processor._upload_to_youtube("clip:c1", str(video), "title", "desc")
         )
         assert result == "fake_video_id"
         assert ticks >= _HEARTBEAT_MIN_TICKS, (
