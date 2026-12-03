@@ -1409,7 +1409,7 @@ the reference model's raw detector's per-band selection success on Irondequoit 0
 The far third is where the gap was measured. Far is *not* a tracker problem: our shipped meters-Viterbi/
 Kalman adds nothing on far (0.153→0.153) and its teleport gate hard-forbids the correct far candidate 82.5%
 of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A simple
-smoothing baseline **doubles** our far recall (0.153→0.342; a variant reached 0.369): an oracle
+smoothing baseline **doubles** our far recall (0.153→0.342 on our detector; an optional variant of it reached 0.369 on the same input): an oracle
 *perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same baseline (the
 baseline is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
 
