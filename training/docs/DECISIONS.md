@@ -3129,7 +3129,7 @@ setting was written.
   write.
 - **Apply:** every group read back as already set or left as is. The network group was read but
   not written.
-- **Summary and save:** the saved `config.ini` held the camera with `serial = 00326417514496` and
+- **Summary and save:** the saved `config.ini` held the camera with `serial = <the camera's serial>` and
   `mac = ec:71:db:00:00:01`.
 - **Re-run:** "Add a camera" (suggested name `camera2`), then the same camera. The settings step
   said "This is your camera default; setup updates it rather than adding another."
