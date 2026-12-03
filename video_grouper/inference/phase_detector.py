@@ -368,7 +368,7 @@ def ball_restarts(base, gj=None, poly_src=None):
     Returns (events[(t,x,y)], center_xy); center = densest restart-spot cluster. poly_src is the
     upright field polygon in source px (used to auto-detect dahua detection orientation).
 
-    Source priority, robust to header/short lines + missing keys (never raises):
+    Source priority, skipping header/short lines, malformed JSON and missing keys:
       1) the AutoCam app's <video>.mp4.jsonl with {t, xy} (already on the game timeline, seconds);
       2) only when source 1 gives fewer than 100 points and ``gj`` is given (per-segment
          games): the game's ball_track.jsonl {seg, f, x, y(, conf)}

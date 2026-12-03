@@ -1352,7 +1352,7 @@ derived/droppable; they existed only for the retired tiling pipeline). Per-game 
 | file | content | schema (one record per line) |
 |---|---|---|
 | `game.json` | meta (NOT jsonl) | game_id, team, camera, segments[], w/h/fps, field polygon, play_windows, schema_version |
-| `ball_labels.jsonl` | human GT + visibility (**precious**) | `{"seg","f","x","y","a","src","set","ts"}`  a∈ball\|not_visible\|out_of_play |
+| `ball_labels.jsonl` | human GT + visibility (**precious**) | `{"seg","f","a","p":[x,y],"src","set","ts"}` (`p` only when a=ball)  a∈ball\|not_visible\|out_of_play |
 | `ball_track.jsonl` | canonical selected ball path | `{"seg","f","x","y"}` |
 | reference-detection sidecar | reference-model raw ball-detection candidates | `{"seg","f","x","y","conf"}` (1 row/candidate) |
 | app camera-framing sidecar | the app's camera center (camera framing) | `{"seg","f","x","y"}` |
