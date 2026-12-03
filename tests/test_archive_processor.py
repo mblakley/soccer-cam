@@ -867,6 +867,44 @@ class TestDestinationIsUniquePerGroup:
         assert not os.path.exists(second)
 
     @pytest.mark.asyncio
+    async def test_two_installs_same_named_captures_get_their_own_folders(
+        self, temp_storage, archive_root, tmp_path
+    ):
+        """Two installs sharing one archive root can each have a group named for the
+        same start time. Their markers name different TTT recordings, so the second
+        is another capture, not a retry of the first: it never overwrites the first's
+        archive, and each folder names its own recording."""
+        name = "2026.07.12-10.00.00"
+        other_storage = tmp_path / "second-install"
+        other_storage.mkdir()
+        first = await _make_group(temp_storage, name, payload=b"A" * 4096)
+        second = await _make_group(str(other_storage), name, payload=b"B" * 8192)
+        for group, recording in ((first, "rec-install-1"), (second, "rec-install-2")):
+            state_path = Path(group, "state.json")
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state["ttt_recording_id"] = recording
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        for group in (first, second):
+            assert await ArchiveTask(group_dir=group).execute(
+                archive_root=archive_root, watermark=WATERMARK_PAST
+            )
+
+        folders = {
+            "2026.07.12 - vs Kenmore (away)": ("rec-install-1", b"A" * 4096),
+            "2026.07.12 - vs Kenmore (away) (2)": ("rec-install-2", b"B" * 8192),
+        }
+        for folder, (recording, payload) in folders.items():
+            marker = json.loads(
+                Path(archive_root, folder, ".soccer-cam-archive.json").read_text()
+            )
+            assert (marker["source_group"], marker["ttt_recording_id"]) == (
+                name,
+                recording,
+            )
+            assert Path(_archived_copy(archive_root, folder)).read_bytes() == payload
+
+    @pytest.mark.asyncio
     async def test_an_unmarked_existing_folder_is_left_alone(
         self, temp_storage, archive_root
     ):

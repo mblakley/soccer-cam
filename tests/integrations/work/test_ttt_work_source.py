@@ -217,6 +217,66 @@ async def test_legacy_queue_still_works_when_the_recorded_route_is_missing():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError("timed out"), json.JSONDecodeError("not JSON", "<html>", 0)],
+)
+async def test_legacy_work_survives_any_recorded_queue_failure(failure):
+    # A timeout, or an older deployment answering the new path with an HTML page.
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.return_value = [{"id": "old"}]
+    client.get_recorded_clip_requests.side_effect = failure
+    (item,) = await source.pending([CLIP])
+    assert item.id == "old"
+
+
+@pytest.mark.asyncio
+async def test_recorded_work_survives_a_legacy_queue_failure():
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.side_effect = TTTApiError("down", status_code=502)
+    client.get_recorded_clip_requests.return_value = [
+        {"id": "exact", "recording_source": {"recording_id": "capture"}}
+    ]
+    (item,) = await source.pending([CLIP])
+    assert item.id == "exact"
+
+
+@pytest.mark.asyncio
+async def test_clip_poll_fails_only_when_every_queue_fails(caplog):
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.side_effect = TTTApiError("down", status_code=502)
+    client.get_recorded_clip_requests.side_effect = TimeoutError("timed out")
+    with caplog.at_level(logging.ERROR):
+        assert await source.pending([CLIP]) == []
+    assert "clip poll raised" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_blocked_recorded_clip_hands_the_claim_back():
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    item = _item(CLIP, {"recording_source": {"recording_id": "capture"}})
+    await source.blocked(item, "footage no longer verifiable")
+    client.release_recorded_clip_request.assert_called_once_with(
+        "w-1", "install", "capture"
+    )
+    # Already cancelled, fulfilled or reassigned: nothing left to hand back.
+    for status in (404, 409):
+        client.release_recorded_clip_request.side_effect = TTTApiError(
+            "gone", status_code=status
+        )
+        await source.blocked(item, "again")
+    client.release_recorded_clip_request.side_effect = TTTApiError(
+        "down", status_code=502
+    )
+    with pytest.raises(TTTApiError):
+        await source.blocked(item, "again")
+
+
+@pytest.mark.asyncio
 async def test_claim_clip_already_started_is_ours_to_continue():
     source, client = _source()
     detail = "Cannot start a request with status 'in_progress'. Must be 'pending'."

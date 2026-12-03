@@ -195,10 +195,14 @@ def resolve_registered_source(
             if state_path.parent != folder or match_path.parent != folder:
                 return None
             if archived:
+                # The marker binds the folder to one capture: the same group name
+                # can come from another install archiving into this root.
                 marker = (folder / ARCHIVE_MARKER).resolve(strict=True)
+                claimed = json.loads(marker.read_text())
                 if (
                     marker.parent != folder
-                    or json.loads(marker.read_text())["source_group"] != group
+                    or claimed["source_group"] != group
+                    or claimed.get("ttt_recording_id") != recording_id
                 ):
                     return None
             data = json.loads(state_path.read_text())
