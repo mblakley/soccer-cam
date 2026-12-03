@@ -121,9 +121,13 @@ class ClipRequestProcessor(QueueProcessor):
             if source is not None:
                 if claimed.get("recording_source") != source:
                     logger.warning("TTT changed the source for clip request %s", req_id)
+                    await self._release(work_item, "TTT returned another source")
                     return
                 source_path = await self._verified_source(source)
                 if not source_path:
+                    # The footage went away while the claim was in flight (an archive
+                    # reclaim, say): give the claim back rather than hold it.
+                    await self._release(work_item, "footage no longer verifiable")
                     return
                 req = claimed
 
@@ -138,6 +142,10 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.error(
                     f"Request {req_id} is missing clips: extracted {len(clip_paths)} of {len(segments)}"
                 )
+                if source is not None:
+                    # The same footage and segments fail the same way on every poll
+                    # (a segment past the end of the video): hand it back once.
+                    await self._release(work_item, "segments could not be cut")
                 return
 
             # Dispatch on delivery method
@@ -182,6 +190,13 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(f"Error processing clip request {req_id}: {e}", exc_info=True)
         finally:
             self._cleanup_temp_files(clip_paths, upload_paths)
+
+    async def _release(self, work_item: WorkItem, reason: str) -> None:
+        """Give a claimed exact-recording request back for manual fulfilment."""
+        try:
+            await self.work.blocked(work_item, reason)
+        except Exception as e:
+            logger.error(f"Failed to release clip request {work_item.id}: {e}")
 
     async def _upload_via_drive(
         self, req: dict, clip_paths: list[str]

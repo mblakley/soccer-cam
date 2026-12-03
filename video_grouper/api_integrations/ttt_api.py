@@ -584,6 +584,18 @@ class TTTApiClient:
             params={"machine_id": machine_id, "recording_id": recording_id},
         )
 
+    def release_recorded_clip_request(
+        self, request_id: str, machine_id: str, recording_id: str
+    ) -> Any:
+        """Hand a claimed request back: this install can't cut it after all, so the
+        camera manager fulfils it by hand."""
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/release"
+        return self._request(
+            "PATCH",
+            url,
+            params={"machine_id": machine_id, "recording_id": recording_id},
+        )
+
     def fulfill_recorded_clip_request(
         self,
         request_id: str,

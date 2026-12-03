@@ -166,17 +166,33 @@ class TTTWorkSource(IWorkSource):
 
     def _list(self, kind: str) -> Any:
         if kind == CLIP:
-            legacy = self._client.get_pending_clip_requests() or []
-            machine_id = self._machine()
-            if not machine_id:
-                return legacy
+            # Two independent queues: one failing (an older TTT without the recorded
+            # route, a timeout, a non-JSON reply) never drops the other's work.
+            failures: list[Exception] = []
             try:
-                recorded = self._client.get_recorded_clip_requests(machine_id)
-            except TTTApiError as exc:
-                if exc.status_code != 404:
+                legacy = list(self._client.get_pending_clip_requests() or [])
+            except Exception as exc:
+                logger.warning("TTT: clip request queue unavailable: %s", exc)
+                failures.append(exc)
+                legacy = []
+            machine_id = self._machine()
+            recorded: list[Any] = []
+            if machine_id:
+                try:
+                    rows = self._client.get_recorded_clip_requests(machine_id)
+                    if rows and not isinstance(rows, list):
+                        raise TTTApiError("Unexpected recorded clip queue response")
+                    recorded = list(rows or [])
+                except TTTApiError as exc:
+                    if exc.status_code != 404:
+                        logger.warning("TTT: recorded clip queue unavailable: %s", exc)
+                        failures.append(exc)
+                except Exception as exc:
                     logger.warning("TTT: recorded clip queue unavailable: %s", exc)
-                return legacy
-            return [*legacy, *(recorded or [])]
+                    failures.append(exc)
+            if len(failures) == (2 if machine_id else 1):
+                raise failures[0]  # every queue failed: the poller logs it as a failure
+            return [*legacy, *recorded]
         if kind == HIGHLIGHT_REEL:
             return self._pending_reels()
         if kind == PROCESS_RECORDING:
@@ -339,6 +355,30 @@ class TTTWorkSource(IWorkSource):
     async def blocked(
         self, item: WorkItem, reason: str, detail: dict[str, Any] | None = None
     ) -> None:
+        if item.kind == CLIP and item.payload.get("recording_source") is not None:
+            # A claimed exact-recording request this install can't cut after all: hand it
+            # back for manual fulfilment (TTT drops its source machine, so it isn't listed
+            # to any install again).
+            source = item.payload["recording_source"]
+            machine_id = self._machine()
+            recording_id = (
+                source.get("recording_id") if isinstance(source, dict) else None
+            )
+            if not machine_id or not recording_id:
+                return
+            logger.info("TTT: releasing clip request %s: %s", item.id, reason)
+            try:
+                await asyncio.to_thread(
+                    self._client.release_recorded_clip_request,
+                    item.id,
+                    machine_id,
+                    recording_id,
+                )
+            except TTTApiError as exc:
+                # 404/409: no longer ours to release (cancelled, fulfilled, reassigned).
+                if exc.status_code not in (404, 409):
+                    raise
+            return
         if item.kind == HIGHLIGHT_REEL:
             await asyncio.to_thread(
                 self._client.report_blocker, item.id, self._camera_for(item), reason
