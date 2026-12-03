@@ -2,7 +2,8 @@
 
 Scans the storage tree on an interval for groups at a completion status —
 ``ball_tracking_complete`` (legacy path) or ``pipeline_complete`` (the
-config-driven pipeline) — and enqueues a ``YoutubeUploadTask`` to the
+config-driven pipeline) — or at ``pipeline_failed`` with the full-field video
+not yet uploaded, and enqueues a ``YoutubeUploadTask`` to the
 shared ``UploadProcessor``. This is the cross-app handoff point for
 tray-driven setups (autocam), where processing runs in the tray (which has
 no ``UploadProcessor``) and only flips state.json.
@@ -62,10 +63,17 @@ class UploadRecoveryProcessor(PollingProcessor):
             # Accept BOTH completion statuses: ``ball_tracking_complete``
             # (legacy path) and ``pipeline_complete`` (config-driven pipeline).
             if status in ("ball_tracking_complete", "pipeline_complete"):
-                await self._recover_upload(group_dir)
+                await self._recover_upload(group_dir, status)
+            elif status == "pipeline_failed" and not _full_field_uploaded(
+                group_dir, self.storage_path
+            ):
+                # Processing failed, but the full-field video still uploads.
+                await self._recover_upload(group_dir, status)
 
-    async def _recover_upload(self, group_dir: Path) -> None:
-        key = str(group_dir)
+    async def _recover_upload(self, group_dir: Path, status: str) -> None:
+        # Keyed by status too: a group recovered while ``pipeline_failed``
+        # (full-field only) must be queued again once a retry completes it.
+        key = f"{group_dir}|{status}"
         if key in self._recovered:
             return
         from .tasks.upload import YoutubeUploadTask
@@ -75,3 +83,17 @@ class UploadRecoveryProcessor(PollingProcessor):
         await self.upload_processor.add_work(task)
         self._recovered.add(key)
         logger.info("UPLOAD_RECOVERY: queued YouTube upload for %s", group_dir.name)
+
+
+def _full_field_uploaded(group_dir: Path, storage_path: str) -> bool:
+    """Whether the group's full-field video is already on YouTube."""
+    from video_grouper.models import DirectoryState
+
+    try:
+        return bool(
+            DirectoryState(str(group_dir), storage_path)
+            .get_uploaded_videos()
+            .get("raw")
+        )
+    except Exception:  # noqa: BLE001 -- unreadable state: let the upload decide
+        return False

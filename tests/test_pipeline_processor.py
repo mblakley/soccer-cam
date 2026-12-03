@@ -118,6 +118,47 @@ class TestProcessItem:
         assert state["status"] == "pipeline_failed"
         assert state["pipeline_error"] == "boom"
 
+    @pytest.mark.asyncio
+    async def test_failed_still_queues_the_full_field_upload(
+        self, storage_path, group_dir
+    ):
+        """A failed processing step must not hold back the full-field video."""
+        cfg = _make_config(youtube_enabled=True)
+        upload = MagicMock()
+        upload.add_work = AsyncMock()
+        proc = PipelineProcessor(
+            storage_path=str(storage_path),
+            config=cfg,
+            upload_processor=upload,
+            runtime="service",
+        )
+        with _patch_runner(
+            PipelineResult("failed", failed_step="render", error="out of memory")
+        ):
+            await proc.process_item(_make_task(group_dir))
+        upload.add_work.assert_awaited_once()
+        queued = upload.add_work.await_args.args[0]
+        assert queued.group_dir == group_dir.name
+        state = json.loads((group_dir / "state.json").read_text())
+        assert state["status"] == "pipeline_failed"
+        assert state["pipeline_error"] == "out of memory"
+
+    @pytest.mark.asyncio
+    async def test_failed_queues_no_upload_when_youtube_is_off(
+        self, storage_path, group_dir
+    ):
+        upload = MagicMock()
+        upload.add_work = AsyncMock()
+        proc = PipelineProcessor(
+            storage_path=str(storage_path),
+            config=_make_config(youtube_enabled=False),
+            upload_processor=upload,
+            runtime="service",
+        )
+        with _patch_runner(PipelineResult("failed", failed_step="render", error="x")):
+            await proc.process_item(_make_task(group_dir))
+        upload.add_work.assert_not_awaited()
+
 
 class TestProcessItemPrecheck:
     """process_item must skip groups already past completion — a stale task

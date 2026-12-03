@@ -171,6 +171,10 @@ class YoutubeUploadTask(BaseUploadTask):
 
             _state = _DirState(str(resolved_group_dir), storage_path)
             already = _state.get_uploaded_videos()
+            # A recording whose processing failed still gets its full-field
+            # video. The processed (Tracked) one is skipped even if a file sits
+            # at its path: a failed run can leave a partial render there.
+            tracked_failed = _state.status == "pipeline_failed"
 
             # googleapiclient is sync; without asyncio.to_thread the
             # 60-90 minute resumable upload would block this event loop,
@@ -186,6 +190,12 @@ class YoutubeUploadTask(BaseUploadTask):
                     already["processed"],
                 )
                 self.youtube_video_id = already["processed"]
+            elif tracked_failed:
+                logger.info(
+                    "Skipping processed video for %s: processing failed; "
+                    "uploading the full-field video only",
+                    self.group_dir,
+                )
             elif processed_video_path and os.path.exists(processed_video_path):
                 logger.info(f"Uploading processed video: {processed_video_path}")
                 title = match_info.get_youtube_title("processed")
@@ -255,6 +265,18 @@ class YoutubeUploadTask(BaseUploadTask):
                     self.raw_youtube_video_id = video_id
                     _state.record_uploaded_video("raw", video_id)
 
+            if success and tracked_failed:
+                # Leave the group at pipeline_failed: it stays retryable from
+                # the dashboard, and the archive step (which takes only
+                # ``complete`` groups) keeps the source for that retry. A
+                # successful retry queues this task again for the processed
+                # video; the full-field one is then skipped as uploaded.
+                logger.info(
+                    "YOUTUBE_UPLOAD: uploaded the full-field video for %s; "
+                    "processing failed, so the group stays retryable",
+                    self.group_dir,
+                )
+                return True
             if success:
                 logger.info(
                     f"Successfully uploaded videos for {self.group_dir} to YouTube"
