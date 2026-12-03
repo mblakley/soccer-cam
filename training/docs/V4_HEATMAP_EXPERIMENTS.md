@@ -11,10 +11,10 @@ crop) + polygon-mask + multi-frame heatmap U-Net (`training/models/heatmap_net.p
 - `refmissed` — the balls the reference model MISSED (gt not within R of a reference-model detection). **Recall here > 0
   = recovering balls the reference model couldn't get = beating the reference model on the hard far balls.** This is the headline.
 
-**Training data (no new human labels available overnight):** labels from a reference model — dense conf≥0.5 in-field
-detections on the four 05-27 segments (~1,100 balls) — near/mid + the far balls the reference model *does* get.
+**Training data (no new human labels available overnight):** labels from a reference model on the
+four 05-27 segments (~1,100 balls) — near/mid + the far balls the reference model *does* get.
 Irondequoit held out for eval. Far-ball signal beyond the reference model comes from: motion (multi-frame),
-gap pseudo-labels (velocity-extrapolated), and self-training — the experiment axes below.
+far-gap labels, and self-training on our own model's outputs — the experiment axes below.
 
 ## Key finding (2026-06-16): THE ARCHITECTURE WORKS — train-fit recall = 84%
 EXP-A (crop128/sigma6/focal) fit its own 05-27 training crops at **84% (169/200)** — the heatmap +
@@ -58,10 +58,10 @@ Loss → ~0 while recall 0 — blank-heatmap minimum (~2–80 ball px in 65,536)
 1. **Break the collapse** — crop∈{96,128}, sigma∈{4,6,9}, loss∈{focal,wbce}, lr∈{1e-3,3e-3}. Gate:
    crop-eval recall > 0 and full-frame `all` recall climbing.
 2. **Match the reference model on easy** — best of (1), more epochs; gate: `all`/`veryfar` recall approaches 74%.
-3. **Beat the reference model on far** — add (a) explicit motion channel (frame-diff), (b) gap pseudo-labels
-   (velocity-extrapolated far positions as training targets), (c) self-training (net's far hits →
+3. **Beat the reference model on far** — add (a) explicit motion channel (frame-diff), (b) far-gap labels,
+   (c) self-training (net's far hits →
    pseudo-labels → retrain). Gate: `refmissed` recall > 0, `veryfar` > 74%.
-4. **Optimize** — backbone width/depth, sigma schedule, label conf threshold, augmentation, FixRes.
+4. **Optimize** — backbone width/depth, sigma schedule, augmentation, FixRes.
 5. **Edge check** — CPU fps on the winner (budget 1.25 fps; aim realtime).
 
 ## Results

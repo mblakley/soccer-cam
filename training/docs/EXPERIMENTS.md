@@ -1148,7 +1148,7 @@ DECISIONS 2026-07-22).
 zero-sum); the detector currently trains on essentially ONE geometry (`SET_POLYGONS` →
 DEFAULT_POLY_0527) so a geometry input has nothing to learn from. → **Geometry-conditioned
 detector plan** (branch `feat/geometry-conditioned-detector`): expected-size input channel,
-multi-geometry crop store (Dahua = labels from a reference model per the standing filter decision).
+multi-geometry crop store (Dahua = labels from a reference model).
 **Promotion gate = the PRODUCT VIEWPORT vs the reference model on frozen benchmark GT v1 (match-or-beat, no
 swing regression) + the same viewport comparison on a held-out Dahua game** — detector metrics
 (Spencerport ceiling-far, near no-regress) are intermediate diagnostics only (Mark, 2026-07-22;
@@ -1177,7 +1177,7 @@ median 0.66, no NaN, ~23% at the far-touchline clip).
 | v8 field_depth ON | **0.158** | 0.713 |
 
 **field_depth TRADED near AWAY** (0.316→0.158) for far — the opposite of the goal. Mechanism: the
-labels from a reference model are position-biased (near gold is rare, the reference `track_ball` track is noisier
+labels from a reference model are position-biased (near gold is rare, the reference labels are noisier
 near), so an explicit field-position input lets the small net LEARN that bias and suppress near
 candidates. (The far "recovery" 0.174→0.713 is confounded — the OFF baseline's 0.174 was itself
 the broken-baseline pnone collapse, EXP-BALL-64.) **REVERTED** from FEATURE_NAMES (the append-only
@@ -1260,7 +1260,7 @@ gust tail (A/B #2, awaiting the seg7/seg11 gust GT), (b) the diff5 x stabilizati
 (diff5_stab/diff5_cur twins running) — jitter-freed diffs were the encoding's surviving hope.
 
 **Side finding: ctrl_cur's 0.974 ceiling-far is the NEW BEST** (hn4 0.965) — the data REFRESH
-alone (reference tracks/filters evolved since v2, plus the repaired 05.10 segments) buys ~1 ball.
+alone (the reference labels changed since v2, plus the repaired 05.10 segments) buys ~1 ball.
 The champion recipe on current data beats the frozen champion artifact. Also: ctrl_stab's
 full-40 gates-off tracker row collapsed like the patience runs — the "patience causes flat
 scores" theory (EXP-BALL-61) is WRONG; eval_tag's gates-off protocol + the research tracker
@@ -1306,7 +1306,7 @@ Building `crops_reolink_stab` as a "v2 twin" (same 15 games via the new `--games
 recipe, `--stabilize`) surfaced four buried facts:
 
 1. **Reference-label drift:** per-game reference-crop filename overlap with v2 is only **15-35%**
-   (every game) — the reference-label tracks/filters evolved since v2 was frozen (2026-07-01). v2's exact
+   (every game) — the reference labels changed since v2 was frozen (2026-07-01). v2's exact
    labels cannot be re-selected from today's inputs; any "same recipe" rebuild is a data refresh.
 2. **v2's human crops are 4x-duplicated:** 6,104 human rows = 1,526 unique files, each EXACTLY 4
    rows — the historical store took ~4 append-mode `build_human_crops` passes. hn4/ctrl trained
@@ -1476,9 +1476,9 @@ cannot explain df3, which ran the full 40. Digging further found candidate 3:
 
 **The store hn4 trained on is NOT the store the batch trained on.** `crops_reolink` index snapshots:
 - `index.prehn5.json` (hn4's store): 83,459 items, train **77,916** (= hn4's training log exactly),
-  480 GT-guarded negs present, **0 corroboration negs**.
+  480 GT-guarded negs present, **0 hn5 negs**.
 - `index.json` (current — what df3/sig30b/ph1/ph1b ALL trained on): the hn5 chain **removed the 480
-  GT-guarded negatives and added 782 corroboration negatives in place** → train 78,218. That is
+  GT-guarded negatives and added the 782 hn5 negatives in place** → train 78,218. That is
   hn5's data configuration — the negative set EXP-BALL-46 proved over-suppresses far balls (hn5
   far-argmax 0.148, family worst). Every batch run inherited it silently.
 
@@ -1728,18 +1728,19 @@ held-out Spencerport. Chained after the Iron dump. [results pending]
 - **Eval-integrity re-verified (hn4/hn5 CLEAN):** direct scan of `crops_reolink` for held-out
   contamination → **0** crops from Spencerport 05.31 and **0** from Iron 06.15 (the 5207 "05.31" and
   5149 "irond" hits are same-date West-Seneca and trainable 06.04-Irondequoit — date/name collisions,
-  not the held-out games). The "we beat the reference model on both held-out games" claim is NOT
-  detector-contaminated.
+  not the held-out games). The EXP-BALL-48 results — the Spencerport head-to-head
+  (ours 0.71 vs the reference model 0.44) and the standalone Irondequoit result (ours 0.71, no reference
+  comparison) — are NOT detector-contaminated.
 - **Latent leak FIXED in `train_v4_heatmap`:** its far_label `--rebuild` path guarded only Spencerport;
   `heat_0615_*` + `iron_ourloss_spans` (both = held-out Iron 06.15) would have leaked into a rebuild.
   Added `2026.06.15` + `0615` to `HELD_OUT_TOKENS`, removed the `heat_0615` training-polygon entry.
-  hn4/hn5 used the reference-label crop-store path (crop-store builder + hard-negative miner with `--holdout`;
-  both removed from the repository, private archive), so no
+  hn4/hn5 used a separate crop-store path that excluded the held-out games (removed from the repository;
+  private archive), so no
   existing model is affected — this only hardens the far_label trainer.
 - **The reference aim batch is CPU/RAM-bound, NOT GPU-bound** (Mark's correction — verified), so a GPU
   training coexists with it — which is the parallelism the overnight plan uses.
 
-## EXP-BALL-48: oob_w — oob0 tried then REVERTED (wrong metric); + we already BEAT the reference model 0.71 vs 0.44 (2026-07-13)
+## EXP-BALL-48: oob_w — oob0 tried then REVERTED (wrong metric); + we already BEAT the reference model on Spencerport 0.71 vs 0.44 (2026-07-13)
 
 **Trigger:** the new multi-game viewport-vs-reference sweep (`sweep_viewport.py`, scores our planned
 viewport vs the reference model's corrected aim across games/configs) flagged `oob0` (oob_w=0) as the best config
@@ -1777,10 +1778,11 @@ human GT (`adjudicate.py`), NOT raw-selected recall (`oob_eval.py`) and NOT refe
 (`sweep_viewport.py`).** reference-agreement is an actively bad objective — it pulls toward the reference model's
 mediocre recall.
 
-**BUT the adjudication surfaced the headline win: we ALREADY BEAT the reference model on Spencerport** (the only held-out game with a reference aim; Irondequoit has none to compare against).
-Per-GT-frame, ball-in-view @ R15m (shipped oob_w=2): Spencerport OURS **0.71** vs the reference model **0.44**
-(net +362 frames; far 0.68 vs 0.46); Iron OURS **0.71** far 0.56 (the reference model crashed 06-15 -> no aim).
-The selector (v7) + tracker is well ahead of the reference model's own ball target on the metric that matters.
+**BUT the adjudication surfaced the headline win: we ALREADY BEAT the reference model on Spencerport** (the only held-out game with a reference aim).
+Per-GT-frame, ball-in-view @ R15m (shipped oob_w=2), Spencerport head-to-head: OURS **0.71** vs the reference
+model **0.44** (net +362 frames; far 0.68 vs 0.46). Irondequoit is a standalone result with no reference
+comparison (the reference model produced no aim for 06-15): OURS **0.71**, far 0.56.
+On Spencerport the selector (v7) + tracker is well ahead of the reference model's own ball target on the metric that matters.
 CAVEAT: the human GT skews toward HARD/far frames (some divergence-mined on the reference model failures), so 0.71
 vs 0.44 is the head-to-head ON THE EVAL SET, not the uniform whole-game rate — but it IS a fair
 same-frames comparison, and we're clearly ahead where it's hard.
@@ -1829,7 +1831,7 @@ whole game). What the occupancy map actually shows:
 
 **Levers (all aimed at this exact mode):**
 1. **Hard-negative mining (hn4/hn5)** — near-range person/shadow peaks are confident IN-FIELD distractors
-   = the mining target; hn5's 782 corroboration negs include them. Direct fix: lower their score -> ball
+   = the mining target; hn5's 782 negs include them. Direct fix: lower their score -> ball
    returns to #1.
 2. **`size_px` prior is DORMANT** — a near coach-head peak is far larger than the perspective-expected
    near-ball diameter; the size-vs-expected penalty (`sweep_tracker._prior_size`) exists but `size_px` is
@@ -1885,23 +1887,21 @@ default-OFF (dormant until `Candidate.size_px` is populated). The size-free alte
 remains the ANCHOR approach. **Data:** `redetect_size.py`, `replay_size.py`, `replay_coach.py`,
 `resize_windows.pkl`/`resize_coach.pkl`.
 
-## EXP-BALL-46: detector hard-neg retrain — hn4 (GT-guard) BEATS hn2 on held-out; the poison-bug arc + corroboration negatives; hn5 in progress (2026-07-13)
+## EXP-BALL-46: detector hard-neg retrain — hn4 (GT-guard) BEATS hn2 on held-out; the poison-bug arc + a second negative set; hn5 in progress (2026-07-13)
 
-**The poison bug (caught by Mark).** The hard-negative miner (removed from the repository) originally kept peaks FAR from the reference model's
-ball as negatives. On frames where the reference model is WRONG (its own failure frames — exactly the frames the
-far-label sets were mined from), the true ball sits far from the reference model's pick, so the miner cropped the
-REAL BALL as a "negative." Mark caught real game balls in the mined set. Poison: a from-scratch train
+**The poison bug (caught by Mark).** The original hard-negative miner (removed from the repository; details
+in the private archive) took its ball exclusion centre from a source that is wrong on exactly the hard
+frames the far-label sets cover, so on those frames it cropped the REAL BALL as a "negative." Mark caught
+real game balls in the mined set. Poison: a from-scratch train
 on that store teaches the detector to SUPPRESS the ball.
 
 **Two guards added (both verified before any training).**
 - `--use-gt` (GT-guard): mine only on HUMAN-GT frames, using the true ball as the exclusion centre.
   Verified min 83px from GT, 0 violations, 480 clean crops; vision-gated.
-- `--corroboration-dir` (scalable, poison-free): mine on frames where the reference model AND our v7 selector
-  INDEPENDENTLY agree on the ball (≤50px, `build_corrob_labels.py`) — 2 sources ≈ GT with no human
-  label. Far more safe frames than human GT alone (Cleveland 2124 agreement frames vs 54 human-GT),
-  15 training games. Held-out Spencerport/Irondequoit excluded.
+- A second, scalable negative set without human GT (method in the private archive; tooling removed from
+  the repository), over the 15 training games. Held-out Spencerport/Irondequoit excluded.
 
-**hn4 = from-scratch on `crops_reolink` (old reference-mined `hardmine` negs REMOVED) + 480 GT-guarded
+**hn4 = from-scratch on `crops_reolink` (old `hardmine` negs REMOVED) + 480 GT-guarded
 negs.** (Fine-tune rejected — hn3/hn3b regressed, EXP-BALL-27: hard negs belong in a FULL retrain, not
 a warm-start.) 40 epochs, early-stopped ep9, best=ep5. Val-CROP recall 0.386(ep5)→0.368(ep9),
 fp_on_bg 333→127 — this LOOKED like over-suppression.
@@ -1929,10 +1929,9 @@ crop-val recall curve.** (An overnight "hn4 is a wash" read from the recall curv
 rendered + sent to Mark. (Render/plan consume the selector `.pt`, NOT the `.npz` — the `.npz` is a numpy
 archive and `torch.load` chokes on it: `file in archive is not in a subdirectory: schema.npy`.)
 
-**hn5 (in progress).** Corroboration-mine over 15 games (sample-stride 10, max-per-frame 2,
-min-ball-dist 80px) yielded 782 crops (~52/game) — MODEST, because agreement frames are the EASY frames
-with few minable distractors; the value is poison-free + venue-diverse (15 games), not raw count. hn5 =
-clean positives + 782 corroboration negs, from-scratch, 20 epochs (best.pt on val-recall improvement).
+**hn5 (in progress).** The second negative set over 15 games yielded 782 crops (~52/game) — MODEST; the
+intended value is venue diversity (15 games), not raw count. hn5 =
+clean positives + 782 of these negs, from-scratch, 20 epochs (best.pt on val-recall improvement).
 Training done 14:46, best.pt=epoch 13 (val-crop recall 0.389, marginally above hn4's 0.386).
 
 **hn5 RESULT — REGRESSION, DO NOT ADOPT.** 3-way held-out ceiling/argmax on the Spencerport clip
@@ -1946,18 +1945,18 @@ Training done 14:46, best.pt=epoch 13 (val-crop recall 0.389, marginally above h
 | RANK far absent | 0.06 | 0.03 | 0.05 |
 
 hn5 is the WORST of the three — ceiling BELOW baseline hn2, and argmax-far (0.148) roughly HALF of hn2's
-(0.296). The 782 corroboration negatives OVER-SUPPRESSED, especially far balls — the opposite of the
+(0.296). The 782 hn5 negatives OVER-SUPPRESSED, especially far balls — the opposite of the
 GT-guarded hn4. Note hn5's val-crop recall (0.389) was the HIGHEST of the family yet it's the worst
 held-out detector — a second, stronger confirmation that val-crop recall does NOT predict held-out
-(cf. hn4, where the reverse held). Likely cause: corroboration frames are the EASY (agreed) frames, so
-their mined "distractors" sit near ball-like far detections and teach the net to suppress them.
-**Verdict:** hn4 (GT-guarded) remains the best detector; the corroboration-negatives approach failed.
+(cf. hn4, where the reverse held). Likely cause: the hn5 negatives sit near ball-like far detections and
+teach the net to suppress them.
+**Verdict:** hn4 (GT-guarded) remains the best detector; the hn5 negative set failed.
 Adopt hn4 over hn2 pending an Iron-clip confirmation; drop hn5.
 
 **Takeaway:** the SELECTOR (v7, EXP-BALL-44) is still the biggest win, but the detector B-track is NOT
 dead — GT-guarded hard-neg mining gives a real (small) held-out gain (hn4 > hn2). hn5 tests whether
 scaling clean, venue-diverse negatives helps further. **Data:** `ceiling_hn4hn2.py`,
-`build_corrob_labels.py`, the hard-negative miner (`--use-gt/--corroboration-dir`). Cross-ref EXP-BALL-27
+the hard-negative miner (`--use-gt`; removed from the repository). Cross-ref EXP-BALL-27
 (fine-tune regression), EXP-BALL-44 (v7 selector), EXP-BALL-45 (3-cause detector diagnosis).
 
 ## EXP-BALL-45: cross-game detector difficulty — the hard games are 3 DISTINCT causes, not "lighting" (2026-07-12)
@@ -2572,8 +2571,7 @@ his fresh click and the track position, per signal type.
    cached dumps via the replay harness + continuity metric: a "relaunch" transition — long jumps whose
    direction/magnitude are consistent with the pre-gap velocity (launch cone) get reduced cost, instead
    of one global loosened teleport gate. Then: out-of-frame ballistic coast + re-acquisition cone.
-4. These windows are exactly where reference supervision is BLANK (the stability filter drops frames near
-   reference discontinuities) — Mark's clicks there are the only supervision that exists. The diverge-set
+4. These windows are exactly where reference supervision is BLANK — Mark's clicks there are the only supervision that exists. The diverge-set
    loop (label → consolidate → rebuild → retrain) is the mechanism to keep filling them.
 
 **Data:** `D:/training_data/far_label/*__diverge/labels.json`; supervision rebuilt (Chili gold 386,
@@ -2724,7 +2722,7 @@ lever; hn3 ≈ control ⇒ the detector lane is data-limited ⇒ venue diversity
 ## EXP-BALL-24: selector KILL TEST — NO-GO at 2-game supervision; depth-cal rescoring a wash (2026-07-03)
 
 **Setup (the pre-registered Phase-1 gate for the learned-selector bet).** Selection-level
-labels on 2 training games (Cleveland 505 + Chili 778 frames after stability filtering). Training
+labels on 2 training games (Cleveland 505 + Chili 778 frames). Training
 labels: labels from a reference model, with human labels overriding them.
 Listwise net (14 context features, softmax over 24+none), evaluated on the held-out hn2 dumps.
 **GO required: learned argmax ≥ +0.15 over raw argmax on far AND near, BOTH games.**
@@ -2962,11 +2960,11 @@ far lever. (2) NEAR 0.222 ≪ 1.0 ceiling and ≈ argmax — a single global-smo
 far↔near excursions; needs per-frame trust / mode-aware selection (the world-model). (3) Validate
 mj40/v20 across the held-out span before fully trusting the new default (sweep-optimum on one game).
 
-## EXP-BALL-16: labels from the reference model's detections + OUR existing tracker (not the viewport) (2026-06-30)
+## EXP-BALL-16: detector trained on labels from a reference model + OUR existing tracker (not the viewport) (2026-06-30)
 
 **Hypothesis (Mark).** Our detector is better on far balls (human GT); the reference model is better on near/normal.
-Train our detector on labels from the reference model's near/normal detections while preserving our far advantage with
-human GT, so OUR **existing tracker** (fed OUR detector's detections) follows the ball to viewport
+Train our detector on labels from a reference model, with human GT overriding them (preserving our far
+advantage), so OUR **existing tracker** (fed OUR detector's detections) follows the ball to viewport
 tolerance (~10–15 m) everywhere — matching the reference model in normal play, beating it on far.
 
 **GT-grounded diagnosis (the pivotal result).** On **1,880 human far-GT balls** (frames the reference model
@@ -2984,7 +2982,7 @@ it (0.15); the existing tracker over the same detections recovers it (0.77). The
 is random-direction (mean [418,245] vs std [1931,418]) → the reference model genuinely looks elsewhere, not a
 coordinate bug. **Conclusion: detection is fine, selection is the game, and the existing tracker
 already solves it.** Training labels: labels from a reference model, with human labels overriding
-them (not the smoothed viewport). Dense tracker-vs-viewport agreement across whole games is low (median
+them. Dense tracker-vs-viewport agreement across whole games is low (median
 13–50 m) because the viewport is a loose camera-centre, not a tight ball track — reinforces the above.
 
 **Method.** Labels as above → `build_heatmap_crops` (NVDEC) → HeatmapNet base24. Held-out `heat__2026.05.31_vs_Spencerport`
@@ -3679,11 +3677,11 @@ materially move the detected ball?
 with the squished input vs an isotropic, padded input; compared top-1 in source px.
 
 **Result:** top-1 agrees within 15 px on **84%** of frames (median 1.1 px), but on **~16%** the top-1 flips to a
-**different object** (confident on both sides, so the off-field/static/jump filters miss them), plus a −8 px
+**different object** (confident on both sides), plus a −8 px
 systematic vertical bias that vanishes at correct geometry.
 
-**Conclusion:** the squish was a real label-quality bug for Dahua games. The generation step was fixed to a
-per-game isotropic input, the 10 squished Dahua outputs were wiped, and all 72 trainable games were re-run.
+**Conclusion:** the squish was a real label-quality bug for Dahua games. The label-generation step was fixed,
+the 10 affected Dahua outputs were wiped, and all 72 trainable games were re-run.
 Details are in the private archive.
 
 ---
@@ -3822,7 +3820,7 @@ decode.
 **Question (the decisive test EXP-BALL-08→11 set up):** every selector we tried is Viterbi-family (track_ball
 0.153, perspective-scaled Viterbi 0.216) — all far below the reference viewport (0.748) and the candidate
 ceiling (~0.81). We had NOT tried a far-follow that is **NOT a tracker**: the per-frame **TOP-1 (argmax)**
-detection fed into a recency-weighted **~3 s moving average in PIXEL space** + a heavy single-pole EMA, with **NO candidate set, NO
+detection fed into a simple temporal smoother in **PIXEL space**, with **NO candidate set, NO
 association, NO outlier/teleport gate** (far jumps are chased, not gated). Run it on OUR
 detector's far argmax and find its ceiling: is selection the wall (→ jumps toward 0.748) or is our detector's
 far argmax the wall (→ stays ~0.15–0.22)?
@@ -3831,21 +3829,16 @@ far argmax the wall (→ stays ~0.15–0.22)?
 `spc_stretch_s1.json` (3600 consecutive source frames [7900,11499], gap=1, 3600/3601 with a detection),
 clean human `spc_normal1` GT (n=111, deduped vs HARD far), meters via `spc_poly.json` →
 `build_field_geometry` → `evaluate_recall_metric` (identical to EXP-BALL-08/09/11). Per frame: input =
-the **single highest-score J-peak** (argmax — NO top-12 set, NO association). Maintain a rolling buffer of the
-last `buffsecs·fps` frames' argmax points; target = `np.average(points, weights=arange)` (newest weighted
-most) in **source pixels**; single-pole EMA `current ← ms·current + (1−ms)·target`. Stale drop out of the
-window; `lastBox` carry-forward on detection gaps. **fps = 19.481** (Spencerport container `average_rate`,
-metadata only, no decode) → `buffsecs=3.0 s` ≈ 58 frames. Knobs swept (window `buffsecs`, EMA `movesmooth`) on
-a **DEV half** of the GT only (frames <9712, n=55); the single best config is frozen and re-scored on the held-
-out TEST half (n=56) and on FULL (n=111).
+the **single highest-score J-peak** (argmax — NO top-12 set, NO association), smoothed over time in source
+pixels, carrying the last position forward on detection gaps. The smoother's knobs (window length, smoothing
+strength) were swept on a **DEV half** of the GT only (frames <9712, n=55); the single best config is frozen
+and re-scored on the held-out TEST half (n=56) and on FULL (n=111).
 
-**Frozen config (chosen on DEV, then frozen):** `buffsecs=2.5 s` (≈49 frames), `movesmooth=0.95`. DEV R15
-0.382; the starting default (3.0 s / 0.975) gives DEV 0.291 / FULL 0.279 — i.e. those default
-constants are *not* optimal for our argmax (our argmax is noisy, so it wants a
-slightly shorter window + lighter EMA). **Sensitivity is benign:** over the 3×3 grid neighbourhood of the
-frozen config, FULL R15 ranges only 0.279–0.351 (spread 0.072) — a broad, flat optimum, not a knife-edge tune.
-An optional **adaptive-gain** term (buffer scatter loosens the EMA) adds a
-little more (FULL R15 0.342 → 0.369).
+**Frozen config (chosen on DEV, then frozen):** DEV R15 0.382; an untuned starting config gives DEV 0.291 /
+FULL 0.279 (our argmax is noisy, so it wants a slightly shorter window + lighter smoothing). **Sensitivity is
+benign:** over the 3×3 grid neighbourhood of the frozen config, FULL R15 ranges only 0.279–0.351 (spread
+0.072) — a broad, flat optimum, not a knife-edge tune. An optional variant that loosens smoothing when the
+recent points are spread out adds a little more (FULL R15 0.342 → 0.369).
 
 **COMPARISON TABLE (spc far stream, clean human `spc_normal1` GT, meters, hits/N):**
 
@@ -3854,8 +3847,8 @@ little more (FULL R15 0.342 → 0.369).
 | per-frame argmax (top-1) | 0.099 | 0.135 | 25.6 | 15/111 |
 | track_ball (shipped) | 0.135 | 0.153 | 47.3 | 17/111 |
 | perspective-scaled Viterbi (EXP-BALL-11) | 0.189 | 0.216 | 46.5 | 24/111 |
-| **dumb pixel-smoother (frozen 2.5 s / 0.95)** | **0.117** | **0.342** | **19.1** | **38/111** |
-| dumb pixel-smoother + adaptive gain | 0.189 | 0.369 | 19.6 | 41/111 |
+| **dumb pixel-smoother (frozen config)** | **0.117** | **0.342** | **19.1** | **38/111** |
+| dumb pixel-smoother, optional variant | 0.189 | 0.369 | 19.6 | 41/111 |
 | Reference model viewport | 0.694 | 0.748 | 6.9 | 83/111 |
 
 **DECOMPOSITION (`exp_ball_12_diag.py`) — feed the SAME dumb smoother three inputs (isolates smoother vs detector):**
@@ -3878,7 +3871,7 @@ Detector argmax meters-err to GT: median **25.6 m**, p25 17, p75 33; only **13.5
 2. **But the dumb smoother is itself a ~16–19 m-error floor — it CANNOT reach 0.748.** The oracle decomposition
    is decisive: a **perfect** per-frame selector scores R15 **0.811** with NO smoothing (the candidate
    ceiling), yet pushing that same perfect selection **through the dumb smoother collapses it to 0.369**. The
-   recency-weighted-average + heavy EMA *lags and averages away* the ball's true far position (it is built for
+   smoother *lags and averages away* the ball's true far position (it is built for
    a smooth viewport, not a precise point), so even given perfect detections it lands ~16 m off. Our argmax-fed
    smoother (0.342) is already near that smoother-imposed ceiling (~0.37–0.41). The smoother is not a path to a
    precise far point; the reference model's 0.748 is its **viewport** (camera centre within ~15 m = "ball on screen"), a
@@ -4418,8 +4411,8 @@ first post-contrast-calibration game).
   cy ≤ ~480-700); **LOW CONF conf ∈ [0.08, 0.40)** (above the 0.05 floor, below the reference model's ~0.40 confident
   threshold); also flagged "ambiguous" frames (a 2nd on-field candidate within 0.12 conf and ≥1200 px away =
   no clear winner). Gated to active play; excluded the 53 `heat_0615_gaps1` frame_idx to avoid dup labeling.
-  Temporal-spread subsample (best-score per bin) for game-wide diversity. Seeds the reference model's top-1 as the hint
-  (seeded hint, `hint_conf` recorded) so Mark confirms with C / clicks to correct.
+  Temporal-spread subsample (best-score per bin) for game-wide diversity. The top-1 detection is the
+  pre-seeded hint (`hint_conf` recorded) so Mark confirms with C / clicks to correct.
 
 **Thresholds used + yield at each (from the snapshot, 5200 det frames at build time):**
 - active-play frames (excl far-third filtering + excl gaps1): 4624
@@ -4433,8 +4426,7 @@ first post-contrast-calibration game).
 (~5.4 MB each) + `manifest.json`. Manifest marks `band:"normal"` and **`far_cut:0`** so the labeler classifies
 NO frame as "far": these are reached via the **Next-unlabeled (U)** sweep / the pending auto-advance fix, NOT
 the far (F) sweep (`isFar()` needs hint_y ≤ FARY≤480; ours are >700). `firstUnlabeled`/`gotoUnlabeled` have no
-far/seeded gate, so every selected frame is reachable today; the reference-model hint still renders (dashed green
-arrow, seeded hint).
+far/seeded gate, so every selected frame is reachable today; the pre-seeded hint still renders (dashed arrow).
 
 **Verification (live server, no restart):**
 - `GET http://127.0.0.1:8642/api/far-label/heat_0615_normlowconf1` → 200, n_frames=116, band=normal,
@@ -4450,7 +4442,7 @@ arrow, seeded hint).
 
 **Ready-to-click URL for Mark:**
 `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_normlowconf1`
-(use the **U / "Next unlabeled"** sweep — these are NORMAL, not far; C to accept the reference model's guess, click to
+(use the **U / "Next unlabeled"** sweep — these are NORMAL, not far; C to accept the pre-seeded hint, click to
 correct, N not-visible, O out-of-play).
 
 **Conclusion:** 116-frame hard-NORMAL low-conf AL set built on the real 6/15 game, complementing the FAR

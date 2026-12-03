@@ -1,12 +1,12 @@
-"""Enhanced ball tracker combining commercial techniques with our innovations.
+"""Enhanced ball tracker.
 
-Adopts proven techniques from commercial ball tracking:
+Core smoothing:
 - Detection buffer (3 seconds of detections, weighted averaging)
 - Heavy EMA smoothing (97.5% for position, 75% for velocity)
 - Field polygon constraint
 - High confidence threshold (0.45+)
 
-Plus our additions:
+Plus:
 - User-guided correction (manual marks as ground truth anchors)
 - Trajectory stitching across detection gaps
 - Static detection removal
