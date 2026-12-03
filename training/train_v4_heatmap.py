@@ -1,7 +1,8 @@
 """v4 ball detector — heatmap + multi-frame training entry.
 
-Assembles training games from the far-label sets (the human far-ball
-corrections + labels from a reference model for near/mid balls), renders dewarped +
+Assembles training games from the far-label sets (far balls Mark reviewed in a
+hint-pre-seeded tool — accepted hints, corrections and new placements — plus labels from a
+reference model), renders dewarped +
 polygon-masked 3-frame crops with Gaussian center targets
 (:mod:`training.data_prep.heatmap_dataset`), trains the compact U-Net
 (:class:`training.models.heatmap_net.HeatmapNet`), and evaluates **center
