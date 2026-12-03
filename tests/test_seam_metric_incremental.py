@@ -23,24 +23,17 @@ itself). This fixture therefore draws lines with a deliberate spread of slopes.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import cv2
 import numpy as np
 import pytest
 
-VPE_DIR = Path(__file__).resolve().parents[1] / "reolink-firmware-patching" / "vpe"
-sys.path.insert(0, str(VPE_DIR))
-
-from seam_metric import (  # noqa: E402
+from video_grouper.stitch.seam_metric import (
     detect_shoulder_chains,
     interp_dx_anchors,
     residual_from_chains,
     seam_continuity_residual,
 )
-
-from video_grouper.utils.stitch_remap import (  # noqa: E402
+from video_grouper.utils.stitch_remap import (
     apply_shift_to_frame_rgb,
 )
 

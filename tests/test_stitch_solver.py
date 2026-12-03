@@ -29,19 +29,14 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import sys
 from functools import cache
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-VPE_DIR = Path(__file__).resolve().parents[1] / "reolink-firmware-patching" / "vpe"
-sys.path.insert(0, str(VPE_DIR))
-
-from seam_metric import seam_continuity_residual  # noqa: E402
-from stitch_solver import (  # noqa: E402
+from video_grouper.stitch.seam_metric import seam_continuity_residual
+from video_grouper.stitch.stitch_solver import (
     MAX_DX_STDERR_PX,
     Observation,
     SolverRefused,

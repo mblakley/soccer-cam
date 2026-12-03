@@ -152,20 +152,18 @@ uv run python run.py                    # orchestrator + web UI on :8765
 uv run python -m video_grouper.tray     # Windows tray icon
 ```
 
-## The seam-calibration toolkit ships with the app
+## The seam-calibration toolkit and the camera add-on
 
-The `/stitch` page imports a few modules from `reolink-firmware-patching/vpe/`
-and one helper from `reolink-firmware-patching/runtime/`. They are not part of
-the `video_grouper` package, so each build carries them explicitly:
+The `/stitch` page measures the seam with `video_grouper.stitch` (the mesh
+format, the seam metrics, the solver and the layer views) and takes snapshots
+through the camera's stock HTTP API (`video_grouper.stitch.camera_api`). The
+page imports these modules by name, so `SoccerCam.spec` lists them as hidden
+imports (`STITCH_MODULES`); `tests/test_pyinstaller_spec_split.py` checks it.
 
-- the Windows installer, through `STITCH_TOOLKIT_DATAS` in
-  `video_grouper/installer/SoccerCam.spec` (laid out at `<bundle>/vpe` and
-  `<bundle>/runtime`);
-- the Docker image, through the `COPY reolink-firmware-patching/...` lines in
-  `video_grouper/Dockerfile` (laid out at `/app/reolink-firmware-patching/`).
-
-If the page starts importing another toolkit file, add it in both places;
-`tests/test_pyinstaller_spec_split.py` fails when the two lists drift or a
-bundled file imports one that is not bundled. The Windows build job also
-requests `/stitch` from the built service, and the Docker job imports the
-toolkit inside the image.
+Reading the camera's live mesh, applying a calibration and pulling the
+pre-blend sensor layers need a root shell that only the custom Duo 3 firmware
+opens. That code (`stitch_apply.py`, `seam_capture.py`, `camsh.py`) belongs to
+the firmware, is never bundled in the installer or the Docker image, and is
+loaded only when `SOCCERCAM_CAMERA_ADDON` names a firmware checkout
+(`video_grouper/stitch/addon.py`). Without it the page still measures and saves
+a profile, and says how to enable applying.
