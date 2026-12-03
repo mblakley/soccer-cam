@@ -27,6 +27,8 @@ class ClipExtractionTask(BaseTask):
     clip_start: float
     clip_end: float
     clip_output_path: str
+    # YouTube privacy the server asked for this clip; None uses the configured default.
+    privacy_status: str | None = None
 
     @classmethod
     def queue_type(cls) -> QueueType:
@@ -82,6 +84,7 @@ class ClipExtractionTask(BaseTask):
             "clip_start": self.clip_start,
             "clip_end": self.clip_end,
             "clip_output_path": self.clip_output_path,
+            "privacy_status": self.privacy_status,
         }
 
     @classmethod
@@ -95,6 +98,7 @@ class ClipExtractionTask(BaseTask):
             clip_start=float(data["clip_start"]),
             clip_end=float(data["clip_end"]),
             clip_output_path=data["clip_output_path"],
+            privacy_status=data.get("privacy_status"),
         )
 
     def __str__(self) -> str:
