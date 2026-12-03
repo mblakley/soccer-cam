@@ -807,6 +807,7 @@ async def test_still_processing_or_unreadable_is_not_a_late_block(tmp_path):
 
 def test_the_watch_ends_after_a_week_or_a_month_for_a_blocked_video(tmp_path):
     from video_grouper.models.published_video_watch import (
+        PUBLISHED_RECHECK_SECONDS,
         PUBLISHED_WATCH_SECONDS,
         UNAVAILABLE_WATCH_SECONDS,
         PublishedVideoWatch,
@@ -815,11 +816,14 @@ def test_the_watch_ends_after_a_week_or_a_month_for_a_blocked_video(tmp_path):
     watch = PublishedVideoWatch(str(tmp_path))
     watch.add(str(tmp_path / "a"), {"raw": "A"}, None, None, now=0)
     watch.add(str(tmp_path / "b"), {"raw": "B"}, None, None, now=0)
-    watch.apply("b", {"raw": {"id": "B", "blocked": "claimed"}}, next_check=0)
+    watch.apply(
+        "b", {"raw": {"id": "B", "published_at": 0, "blocked": "claimed"}}, next_check=0
+    )
 
-    assert set(watch.due(PUBLISHED_WATCH_SECONDS + 1)) == {"b"}
+    grace = PUBLISHED_RECHECK_SECONDS
+    assert set(watch.due(PUBLISHED_WATCH_SECONDS + grace + 1)) == {"b"}
     assert set(watch.entries()) == {"b"}
-    assert watch.due(UNAVAILABLE_WATCH_SECONDS + 1) == {}
+    assert watch.due(UNAVAILABLE_WATCH_SECONDS + grace + 1) == {}
     assert watch.entries() == {}
 
 
@@ -927,7 +931,11 @@ def test_a_check_never_overwrites_a_video_published_meanwhile(tmp_path):
     # ... the full-field video is published while YouTube is being asked ...
     watch.add(str(tmp_path / "g"), {"raw": "R"}, None, None, now=5)
     # ... and the check saves what it found about the processed one only.
-    watch.apply("g", {"processed": {"id": "P", "blocked": "claimed"}}, next_check=99)
+    watch.apply(
+        "g",
+        {"processed": {"id": "P", "published_at": 0, "blocked": "claimed"}},
+        next_check=99,
+    )
 
     videos = watch.entries()["g"]["videos"]
     assert videos["raw"]["id"] == "R" and videos["raw"]["blocked"] is None
@@ -943,8 +951,19 @@ def test_a_late_block_not_yet_reported_keeps_its_month(tmp_path):
     watch = PublishedVideoWatch(str(tmp_path))
     watch.add(str(tmp_path / "g"), {"raw": "R"}, None, None, now=0)
     # Found blocked on day 7, but the sink could not record it yet.
-    watch.apply("g", {"raw": {"id": "R", "blocked": "claimed", "reported": False}}, 0)
-    assert "g" in watch.due(PUBLISHED_WATCH_SECONDS + 3600)
+    watch.apply(
+        "g",
+        {
+            "raw": {
+                "id": "R",
+                "published_at": 0,
+                "blocked": "claimed",
+                "reported": False,
+            }
+        },
+        0,
+    )
+    assert "g" in watch.due(PUBLISHED_WATCH_SECONDS + 2 * 24 * 3600)
 
 
 def test_each_video_is_watched_for_a_week_from_its_own_publication(tmp_path):
@@ -975,4 +994,68 @@ def test_ttt_client_posts_to_the_video_available_endpoint():
         "POST",
         "https://ttt.example/api/internal/device-link/recordings/REC-9/video-available",
         json={"video_url": "https://youtu.be/V"},
+    )
+
+
+def test_the_last_check_after_the_window_still_runs(tmp_path):
+    from video_grouper.models.published_video_watch import (
+        PUBLISHED_WATCH_SECONDS,
+        PublishedVideoWatch,
+    )
+
+    watch = PublishedVideoWatch(str(tmp_path))
+    watch.add(str(tmp_path / "g"), {"raw": "R"}, None, None, now=0)
+    watch.apply("g", {}, next_check=PUBLISHED_WATCH_SECONDS + 60)
+    assert "g" in watch.due(PUBLISHED_WATCH_SECONDS + 120)
+
+
+def test_a_stale_check_never_overwrites_a_republished_same_id_video(tmp_path):
+    from video_grouper.models.published_video_watch import PublishedVideoWatch
+
+    watch = PublishedVideoWatch(str(tmp_path))
+    watch.add(str(tmp_path / "g"), {"raw": "R"}, None, None, now=0)
+    stale = watch.due(7 * 3600)["g"]["videos"]["raw"]
+    watch.add(str(tmp_path / "g"), {"raw": "R"}, None, None, now=100)  # republished
+    watch.apply(
+        "g",
+        {"raw": {"id": "R", "published_at": stale["published_at"], "blocked": "x"}},
+        next_check=99,
+    )
+    assert watch.entries()["g"]["videos"]["raw"]["blocked"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_released_claim_is_undone_even_if_the_report_was_not_acknowledged(
+    tmp_path, monkeypatch
+):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    t0 = time.time()
+    youtube.items["TRACKED"] = CLAIMED
+    lost_ack = FakeRecordingSink()
+    monkeypatch.setattr(lost_ack, "video_unavailable", AsyncMock(return_value=False))
+    await _check_watch(storage, youtube, t0 + 6 * HOUR + 1, sink=lost_ack)
+
+    youtube.items["TRACKED"] = PLAYS
+    sink = await _check_watch(storage, youtube, t0 + 12 * HOUR + 2)
+
+    assert [u for _, u, _ in sink.available] == ["https://youtu.be/TRACKED"]
+    assert _watch(storage)[group.name]["videos"]["processed"]["blocked"] is None
+
+
+def test_the_ttt_sink_counts_nothing_marked_as_not_reported():
+    from video_grouper.integrations.recordings.sources.ttt import TTTRecordingSink
+
+    sink = TTTRecordingSink.__new__(TTTRecordingSink)
+    sink._client = MagicMock()
+    sink._client.mark_recording_video_unavailable.return_value = {"marked": 0}
+    sink._signed_in = AsyncMock(return_value=True)
+
+    assert (
+        asyncio.run(
+            sink.video_unavailable("/g", "https://youtu.be/V", "x", recording_ref="R")
+        )
+        is False
     )

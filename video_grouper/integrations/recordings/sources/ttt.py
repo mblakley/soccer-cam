@@ -300,15 +300,16 @@ class TTTRecordingSink(IRecordingSink):
                 video_url,
                 reason,
             )
-            if result is None:
-                return False
+            # Nothing marked: the video isn't attached in TTT yet. Not recorded,
+            # so it is reported again at the next check.
+            marked = (result or {}).get("marked") or 0
             logger.info(
                 "TTT: %s marked unavailable for %s (%s video(s))",
                 video_url,
                 _dir_name(group_dir),
-                result.get("marked"),
+                marked,
             )
-            return True
+            return marked > 0
         except Exception as e:
             logger.warning("TTT: marking %s unavailable failed: %s", video_url, e)
             return False

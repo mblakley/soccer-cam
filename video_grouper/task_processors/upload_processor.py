@@ -172,7 +172,7 @@ class UploadProcessor(QueueProcessor):
                     await self.recordings.published(
                         group_dir, yt_url, recorded_at, full_field_video_url=raw_url
                     )
-                    self._watch_published(
+                    await self._watch_published(
                         group_dir,
                         {"processed": yt_video_id, "raw": raw_video_id},
                         recorded_at,
@@ -270,7 +270,7 @@ class UploadProcessor(QueueProcessor):
                     f"https://youtu.be/{full_field}" if full_field else None
                 ),
             )
-            self._watch_published(group_dir, ready, recorded_at)
+            await self._watch_published(group_dir, ready, recorded_at)
         if item.youtube_newly_blocked and self.ntfy_service:
             try:
                 await self.ntfy_service.send_notification(
@@ -282,14 +282,12 @@ class UploadProcessor(QueueProcessor):
                     "UPLOAD: could not send blocked-video notification: %s", ntfy_err
                 )
 
-    def _watch_published(self, group_dir: str, videos: dict, recorded_at) -> None:
+    async def _watch_published(self, group_dir: str, videos: dict, recorded_at) -> None:
         """Keep checking the published videos for a late block (see
         check_published_videos). Best-effort: never fails the upload."""
-        try:
-            from video_grouper.models.published_video_watch import (
-                PublishedVideoWatch,
-            )
+        from video_grouper.models.published_video_watch import PublishedVideoWatch
 
+        def add() -> None:
             PublishedVideoWatch(self.storage_path).add(
                 group_dir,
                 {kind: vid for kind, vid in videos.items() if vid},
@@ -297,6 +295,9 @@ class UploadProcessor(QueueProcessor):
                 self.recordings.recording_ref(group_dir),
                 time.time(),
             )
+
+        try:
+            await asyncio.to_thread(add)
         except Exception as e:  # noqa: BLE001
             logger.warning("UPLOAD: could not watch %s on YouTube: %s", group_dir, e)
 
@@ -350,16 +351,16 @@ class UploadProcessor(QueueProcessor):
                     continue
                 url = f"https://youtu.be/{vid}"
                 result = await lookup(vid)
+                stamp = {"id": vid, "published_at": video.get("published_at")}
                 if result.playable:
-                    if video.get("blocked") and (
-                        not video.get("reported")
-                        or await self.recordings.video_available(
-                            group_dir, url, recording_ref=ref
-                        )
+                    # Undo even a report the sink may have taken without
+                    # acknowledging it; local state clears once it confirms.
+                    if video.get("blocked") and await self.recordings.video_available(
+                        group_dir, url, recording_ref=ref
                     ):
                         logger.info("UPLOAD: %s plays on YouTube again", url)
                         changes[kind] = {
-                            "id": vid,
+                            **stamp,
                             "blocked": None,
                             "reported": False,
                             "notified": False,
@@ -369,7 +370,7 @@ class UploadProcessor(QueueProcessor):
                     unreadable |= result.state == "unknown"
                     continue  # still processing, or the lookup failed
                 reason = f"YouTube: {_KIND_LABELS.get(kind, kind)}: {result.reason}"
-                change: dict = {"id": vid, "blocked": reason}
+                change: dict = {**stamp, "blocked": reason}
                 reported = bool(video.get("reported"))
                 if not reported:
                     reported = await self.recordings.video_unavailable(
