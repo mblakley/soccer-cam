@@ -1,6 +1,25 @@
 # Current Status
 
-*Last updated: 2026-12-02 — setup ends in an illustrated first-recording guide.*
+*Last updated: 2026-12-03 — field outline v3, trained on human-set polygons only, replaces v2.*
+
+## 2026-12-03 — Field outline v3 from human-set polygons
+
+v3 is trained only on Mark's hand-set field polygons from 60 games, plus 185 checked frames with no
+pitch in view (EXP-FO-01, DECISIONS 2026-12-03). It was tested on 6 placements neither model trained on:
+- mean pixel error 19.2 against v2's 54.2;
+- polygon IoU 0.897 against 0.814;
+- the gate passes on every field frame and on none of the held-out no-field frames.
+
+The exported ONNX keeps v2's interface and passes `export_field_outline --check`.
+- Model and runs: `F:/training_checkpoints/field_outline/field_outline_v3.onnx` and `.../v3/`.
+- Dataset: `F:/training_data/field_outline_human_v3/`.
+
+**Open:**
+- Publish v3 as an open release.
+- Move the consumers that still use v2 to v3:
+  - the published model the pipeline's `field_detect` step loads under the `field_outline` key;
+  - `reolink-firmware-patching/fieldroi`, which reads `field_outline_v2.onnx` (re-export the
+    `.frw` and re-run its parity test).
 
 ## 2026-12-02 — First-recording guide after setup
 
