@@ -27,6 +27,8 @@ def _game(
     linger=0.0,
     whistles=True,
     extra_multis=(),
+    end_multi=True,
+    cut_after_2h_min=None,
 ):
     """Signals for a trimmed game: kickoff whistle, halftime double blast, 2nd-half
     whistle and full-time double blast, with a full field in play and an empty one
@@ -37,13 +39,16 @@ def _game(
     sh = ht + brk * 60
     end = sh + h2 * 60
     dur = end + (linger + post) * 60
+    if cut_after_2h_min is not None:  # the recording stops mid 2nd half
+        dur = sh + cut_after_2h_min * 60
     ts = np.arange(0, dur + STEP, STEP)
     cnt = np.where((ts >= ko - 30) & (ts < ht + 20), 14, 1).astype(np.float32)
     cnt[(ts >= sh - 30) & (ts < end + 20 + linger * 60)] = 14
     events = []
     if whistles:
-        events += [(ko, False), (ht, True), (sh, False), (end, True)]
+        events += [(ko, False), (ht, True), (sh, False), (end, end_multi)]
     events += [(end + dt, True) for dt in extra_multis]
+    events = [(t, m) for t, m in events if t <= dur]
     blasts, multis = [], []
     for t, multi in sorted(events):
         blasts += [t, t + 1.0] if multi else [t]
@@ -146,3 +151,22 @@ def test_no_half_length_keeps_todays_result(value):
 def test_tolerance_grows_with_the_half():
     assert half_tolerance_min(25) == 5
     assert half_tolerance_min(45) == pytest.approx(6.75)
+
+
+def test_a_single_final_whistle_beats_a_later_double_blast():
+    """Full-time merged into one blast at 30 min; a post-game double blast
+    comes 7 min later with players still on. The in-window whistle is the end."""
+    signals, truth = _game(30, 30, linger=8, extra_multis=(7 * 60,), end_multi=False)
+    result = fuse_phases(signals, half_length_minutes=30)
+    assert result["ok"], result["reasons"]
+    assert abs(result["times"]["end"] - truth["end"]) <= 1
+
+
+def test_a_recording_cut_short_keeps_its_end_inside_the_video():
+    """No whistles, and the recording stops 15 min into a 25-minute 2nd half.
+    The planned end would be after the video: the end stays where play stops
+    and the fit is rejected, never reported as ok with an impossible time."""
+    signals, _ = _game(25, 25, whistles=False, cut_after_2h_min=15)
+    result = fuse_phases(signals, half_length_minutes=25)
+    assert result["times"]["end"] <= float(signals["ts"][-1])
+    assert not result["ok"]

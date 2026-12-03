@@ -463,6 +463,6 @@ def half_length_for_group(group_dir: str) -> int | None:
         return parse_half_length(
             config.get("MATCH", "half_length_minutes", fallback=None)
         )
-    except (configparser.Error, OSError) as e:
+    except (configparser.Error, OSError, UnicodeError) as e:
         logger.debug("Could not read half length from %s: %s", path, e)
         return None

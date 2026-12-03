@@ -1173,7 +1173,14 @@ def _fuse_core(signals, *, debug=False, half_length_min=None):
 
     end_blasts = in_half([b for b in blasts if end_lo <= b <= off2 + 240])
     if multis:
-        late = in_half([m for m in multis if m >= end_lo and m <= off2 + 240])
+        late = [m for m in multis if m >= end_lo and m <= off2 + 240]
+        if end_hi is not None and late and not any(m <= end_hi for m in late):
+            # Every late multi falls after the planned end. A single whistle inside the window
+            # (a final whistle that merged into one blast) is full-time, not a post-game
+            # double blast; with no whistle inside at all, keep the multis.
+            late = [] if any(b <= end_hi for b in end_blasts) else late
+        else:
+            late = in_half(late)
         end = late[-1] if late else None
         # TRAILING WIND-GUST guard: wind resonating at the ref pitch can fire a FAINT "multi" in the
         # minute AFTER the real full-time whistle (06.06-S: real 80:14 at ~30x, gust multis 80:51/81:03
@@ -1206,11 +1213,13 @@ def _fuse_core(signals, *, debug=False, half_length_min=None):
     else:
         end = off2
         # No whistle at all: the player curve's last play overshoots when players stay on after
-        # full-time. A planned half length is the better prior when the two disagree.
-        if half_length_min and abs((end - sh) / 60 - half_length_min) > (
+        # full-time, so a planned half length is the better prior when play runs past it. A 2nd
+        # half SHORTER than planned is left alone: the recording may have stopped early, and the
+        # planned end would then lie after the video (the sanity gate rejects that fit instead).
+        if half_length_min and (end - sh) / 60 - half_length_min > (
             half_tolerance_min(half_length_min)
         ):
-            end = sh + half_length_min * 60
+            end = min(sh + half_length_min * 60, dur)
             sig.append("half")
 
     # KO: assign the first pre-halftime kickoff signature. A kickoff whistle right at the start must
