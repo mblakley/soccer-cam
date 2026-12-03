@@ -145,7 +145,7 @@ class TestHighlightCompilationTask:
 class TestClipUploadPrivacy:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("requested", "uploaded"), [("unlisted", "unlisted"), (None, "private")]
+        ("requested", "uploaded"), [("unlisted", "unlisted"), (None, "public")]
     )
     async def test_clip_upload_uses_the_requested_privacy_or_the_config(
         self, tmp_path, requested, uploaded
@@ -155,7 +155,8 @@ class TestClipUploadPrivacy:
         clip_file = tmp_path / "clip.mp4"
         clip_file.write_bytes(b"clip")
         config = MagicMock()
-        config.youtube.privacy_status = "private"
+        # A non-default config value, so a hard-coded "private" fallback would fail.
+        config.youtube.privacy_status = "public"
         uploader = MagicMock()
         uploader.upload_video.return_value = "yt-id"
         api = MagicMock()

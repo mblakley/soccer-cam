@@ -645,3 +645,19 @@ async def test_a_clip_keeps_the_upload_privacy_the_server_asked_for(tmp_path):
         "tag-default1": None,  # the configured [YOUTUBE] privacy_status applies
         "tag-unknown1": None,  # an unknown value is never sent to YouTube
     }
+
+
+@pytest.mark.parametrize(
+    "value", [[], {}, ["unlisted"], 1, True, "Unlisted", " unlisted", "secret", None]
+)
+def test_an_unexpected_upload_privacy_falls_back_to_the_config(value):
+    from video_grouper.task_processors.clip_discovery_processor import requested_privacy
+
+    assert requested_privacy({"upload_privacy": value}) is None
+
+
+@pytest.mark.parametrize("value", ["private", "unlisted", "public"])
+def test_an_allowed_upload_privacy_is_kept(value):
+    from video_grouper.task_processors.clip_discovery_processor import requested_privacy
+
+    assert requested_privacy({"upload_privacy": value}) == value
