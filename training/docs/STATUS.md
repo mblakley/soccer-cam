@@ -986,10 +986,10 @@ locks onto the wrong trajectory (NEAR 0.067 is worse than FAR 0.288).
 3. **Hard-neg fine-tune** cleaned candidates + lifted near *detection* (argmax 0.244 → 0.378); recall/
    ceiling held. Detector generalizes (Iron ceiling 0.91–0.94).
 4. **Fixed the BAR:** a viewport/camera-centre stream is camera *framing* (~53 m from ball), NOT
-   detection, so it is not a ball bar. Bar = far **0.845** / near **0.978**; our ceiling (0.933/1.0)
+   detection, so it is not a ball bar. Bar = far **0.809** / near+medium **0.978** (0.845 overall); our ceiling (0.933/1.0)
    exceeds it, so the goal is achievable via selection/score.
 
-**Scorecard vs goal** (far>0.845, near≥0.978): FAR **~0.55–0.73** cross-validated (was 0.288 — big,
+**Scorecard vs goal** (far>0.809, near+medium≥0.978): FAR **~0.55–0.73** cross-validated (was 0.288 — big,
 tractable, candidate-quality-limited). NEAR **~0.19–0.31** (was 0.067) — the OPEN problem.
 
 **Near is DETECTOR-quality-limited (diagnosed, EXP-BALL-19/20):** the ball is in candidates 94–99%
@@ -1469,8 +1469,8 @@ data-scaling study.
 - **191 frames total** (was 53): **142 newly-added** game-wide frames + **49 force-included** Mark-labeled
   frames not already selected (2 of his 51 were already selected). **108 frames are pre-seeded with a hint
   from a reference model** (Mark accepts or corrects it); the rest carry no reference hint and Mark sets the
-  position. Frames span the game's active play
-  (320–98440).
+  position. The manifest spans
+  frames 320–98440 (including Mark's earlier labelled frames).
 - **MARK'S 51 LABELS PRESERVED (the critical constraint).** `labels.json` is owned by the SERVER (keyed by
   `frame_idx`, written only by the `/result` POST), NOT the builder — the builder clears ONLY `strips/` and
   rewrites `manifest.json`, never `labels.json`. **All 51 of Mark's labeled `frame_idx` are force-included in
@@ -1689,7 +1689,7 @@ training/eval program on the 1060 (venv `G:\pipeline_work\fk\.venv`, `torch\lib`
   far-margin-expanded polygon (`heatmap_dataset.py`, default `far_margin=400`). Honest denominators now
   match the reference model (all=162, veryfar=131).
 - **Crop-eval (localization given a window): champion J (base24, aug2=blur+illum, wd5e-4) veryfar 0.78,
-  recovers 25/39 (64%) of the balls, at all distances, that the reference model missed** — beats the reference model's 0.74 *on that task*. Big levers: band fix,
+  recovers 25/39 (64%) of the balls, at all distances, that the reference model missed** (crop-localization task; the reference model's 0.74 is a full-frame score, so not a like-for-like comparison). Big levers: band fix,
   human labels, photometric+blur augmentation.
 - **⚠ Full-frame SEARCH eval (the real task, = how the reference model's 0.74 is measured): J only 0.29 veryfar,
   false-fires on 76% of frames. We do NOT yet beat the reference model on the real task.** The crop-eval overstated
