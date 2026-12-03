@@ -396,7 +396,21 @@ def cmd_propose(a) -> None:
             raise SystemExit(
                 "no game_state halves for this game: refusing (active play only)"
             )
-        frames = [g for lo, hi in ranges for g in range(lo, hi + 1, a.stride)]
+        if a.burst > 1:
+            # short dense bursts (burst frames, burst_step apart) spread evenly over active play,
+            # so the tracker can confirm a proposal over time; --target-frames sets the spacing
+            span = sum(hi - lo + 1 for lo, hi in ranges)
+            n_bursts = max(1, (a.target_frames or span // a.stride) // a.burst)
+            period = max(a.burst * a.burst_step, span // n_bursts)
+            frames = [
+                s + j * a.burst_step
+                for lo, hi in ranges
+                for s in range(lo, hi + 1 - a.burst * a.burst_step, period)
+                for j in range(a.burst)
+            ]
+            print(f"bursts: {len(frames)} frames, period {period}", flush=True)
+        else:
+            frames = [g for lo, hi in ranges for g in range(lo, hi + 1, a.stride)]
         if a.max_frames:
             frames = frames[: a.max_frames]
     out = Path(a.out)
@@ -1047,6 +1061,11 @@ def main() -> None:
         default="gt",
         help="gt = human-GT frames; active = every --stride-th active-play frame; "
         "grid = eval_detector's eval grid for --span-lo/--span-hi at --stride",
+    )
+    p.add_argument("--burst", type=int, default=1, help="active: frames per burst")
+    p.add_argument("--burst-step", type=int, default=4)
+    p.add_argument(
+        "--target-frames", type=int, default=0, help="active+burst: total frames wanted"
     )
     p.add_argument("--span-lo", type=int, default=0)
     p.add_argument("--span-hi", type=int, default=10**9)
