@@ -166,7 +166,17 @@ class TTTWorkSource(IWorkSource):
 
     def _list(self, kind: str) -> Any:
         if kind == CLIP:
-            return self._client.get_pending_clip_requests()
+            legacy = self._client.get_pending_clip_requests() or []
+            machine_id = self._machine()
+            if not machine_id:
+                return legacy
+            try:
+                recorded = self._client.get_recorded_clip_requests(machine_id)
+            except TTTApiError as exc:
+                if exc.status_code != 404:
+                    logger.warning("TTT: recorded clip queue unavailable: %s", exc)
+                return legacy
+            return [*legacy, *(recorded or [])]
         if kind == HIGHLIGHT_REEL:
             return self._pending_reels()
         if kind == PROCESS_RECORDING:
@@ -215,6 +225,26 @@ class TTTWorkSource(IWorkSource):
 
     async def claim(self, item: WorkItem) -> dict[str, Any] | None:
         if item.kind == CLIP:
+            source = item.payload.get("recording_source")
+            if source is not None:
+                machine_id = self._machine()
+                recording_id = (
+                    source.get("recording_id") if isinstance(source, dict) else None
+                )
+                if not machine_id or not recording_id:
+                    return None
+                try:
+                    result = await asyncio.to_thread(
+                        self._client.claim_recorded_clip_request,
+                        item.id,
+                        machine_id,
+                        recording_id,
+                    )
+                except TTTApiError as exc:
+                    if exc.status_code in (404, 409):
+                        return None
+                    raise
+                return result if isinstance(result, dict) else None
             try:
                 result = await asyncio.to_thread(
                     self._client.start_clip_request, item.id
@@ -318,6 +348,25 @@ class TTTWorkSource(IWorkSource):
 
     async def complete(self, item: WorkItem, result: dict[str, Any]) -> None:
         if item.kind == CLIP:
+            source = item.payload.get("recording_source")
+            if source is not None:
+                machine_id = self._machine()
+                recording_id = (
+                    source.get("recording_id") if isinstance(source, dict) else None
+                )
+                if not machine_id or not recording_id:
+                    raise TTTApiError(
+                        "The clip request has no verified recording installation"
+                    )
+                await asyncio.to_thread(
+                    self._client.fulfill_recorded_clip_request,
+                    item.id,
+                    machine_id,
+                    recording_id,
+                    result["url"],
+                    result.get("notes"),
+                )
+                return
             await asyncio.to_thread(
                 self._client.fulfill_clip_request,
                 item.id,
