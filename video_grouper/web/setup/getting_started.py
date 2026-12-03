@@ -20,7 +20,7 @@ def render_getting_started(config: Config) -> str:
         (
             "disconnect",
             "Unplug from the home network",
-            "An Ethernet plug held away from a router.",
+            "A hand holding an unplugged Ethernet cable away from the router.",
             "With the camera powered off, unplug the cable that goes from your home "
             "network to the PoE injector. Leave the injector connected to the camera "
             "so it can still supply power.",
@@ -28,7 +28,7 @@ def render_getting_started(config: Config) -> str:
         (
             "record",
             "Power on and record a test",
-            "An outdoor camera aimed at someone rolling a soccer ball on a lawn.",
+            "A two-lens camera on a pole aimed at someone rolling a soccer ball.",
             "Aim the camera at an open area and turn on its power. Roll a ball through "
             f"the camera's view and let it record for about {minutes} minutes.",
         ),
