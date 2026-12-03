@@ -3211,7 +3211,7 @@ an unpinned "latest" public URL (an unverified download would be loaded).
 
 **What.** `field_detect` now picks its model: `model_path` (always wins) → `model_key` (a
 licensed model, only when set explicitly) → the **public field model**, the release asset
-`field-outline-v3.0.0/field_outline_v3.onnx`, pinned by sha256 in `field_detect.py` and loaded
+`field-outline-v3.0.0/model.onnx`, pinned by sha256 in `field_detect.py` and loaded
 through the same download → verify → cache path as the detect step's public model (cache group
 `public-field`). Before this, an unconfigured install always asked for a licence for the field
 model, so it failed without a signed-in account.
