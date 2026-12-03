@@ -4320,8 +4320,9 @@ circular artifact: it scored the reference model against balls the reference mod
 artifact.** On Mark's clean human GT the detector's normal/far-play top-1 R15 is **0.153** — statistically
 close to the N=1 proxy-GT number (0.155). The two differ in both checkpoint (N=1 vs N=4) and GT (proxy vs
 human), so this does not isolate the effect of cleaning the GT; it does show the detector's normal number is
-low on clean GT too. What the artifact *did* distort was the
-**comparison**: it inflated the reference model's apparent edge (circular `ac_R15` 0.958 vs the honest viewport 0.748). The
+low on clean GT too. The proxy's circularity did
+affect the **comparison**: the reference model's 0.958 on the proxy is circular, and its honest viewport score on clean GT
+is 0.748 (a different stream on a different set, so the size of the inflation is not isolated). The
 ceiling moved 0.629 (N=1, proxy) → 0.658 (N=4, human); with both checkpoint and GT changed, the cause is not isolated. So the headline "the reference-label detector collapses on normal-ish play while
 the reference model wins" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
 artifact** (ceiling 0.658 ≫ top-1 0.153). Caveat to weigh next: `spc_normal1` turned out to be far-third GT,

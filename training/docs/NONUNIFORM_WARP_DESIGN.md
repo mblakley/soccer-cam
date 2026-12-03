@@ -70,7 +70,7 @@ zero cost in any of the three areas below. Prefer it.
 
 - **`training/docs/DECISIONS.md:1235-1236` — "Isotropic everywhere is a hard rule now."** Any
   aspect-distorting resize is banned in this repository's preprocessing. Earned by **EXP-DIST-15**
-  (`EXPERIMENTS.md:2892-2918`): an aspect-distorting resize that squished
+  (EXPERIMENTS.md, EXP-DIST-15): an aspect-distorting resize that squished
   Dahua frames vertically flipped **~16% of confident top-1 detections onto a different object**, with a
   systematic −8.1 px bias **[R]**. A horizontal-only mesh is locally aspect-distorting by
   construction and violates this rule as specified.
