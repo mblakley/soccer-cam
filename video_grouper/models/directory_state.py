@@ -159,6 +159,7 @@ class DirectoryState:
         self.error_message: str | None = None
         self.ttt_recording_id: str | None = None
         self.ttt_recording_scope: dict[str, str] | None = None
+        self.ttt_publication_game_id: str | None = None
 
         # Validate directory name format before proceeding
         dir_name = os.path.basename(directory_path)
@@ -188,6 +189,9 @@ class DirectoryState:
                         self.error_message = state_data.get("error_message")
                         self.ttt_recording_id = state_data.get("ttt_recording_id")
                         self.ttt_recording_scope = state_data.get("ttt_recording_scope")
+                        self.ttt_publication_game_id = state_data.get(
+                            "ttt_publication_game_id"
+                        )
 
                         loaded_files = state_data.get("files", {})
                         for file_path, file_data in loaded_files.items():
@@ -577,6 +581,13 @@ class DirectoryState:
 
         def bind(data: dict) -> str:
             if (
+                data.get("ttt_publication_game_id") is not None
+                and data.get("ttt_recording_scope") != scope
+            ):
+                raise ValueError(
+                    "A scheduled publication has already pinned this recording"
+                )
+            if (
                 data.get("ttt_recording_id")
                 and data.get("ttt_recording_scope") == scope
             ):
@@ -593,6 +604,24 @@ class DirectoryState:
         logger.debug(
             "Set ttt_recording_id to '%s' in %s", recording_id, self.state_file_path
         )
+
+    async def pin_ttt_publication(self, game_id: str) -> None:
+        """Persist the first verified game with the existing recording binding."""
+
+        def pin(data: dict) -> None:
+            if (
+                not self.ttt_recording_id
+                or not self.ttt_recording_scope
+                or data.get("ttt_recording_id") != self.ttt_recording_id
+                or data.get("ttt_recording_scope") != self.ttt_recording_scope
+            ):
+                raise ValueError("The registered recording changed before upload")
+            if data.setdefault("ttt_publication_game_id", game_id) != game_id:
+                raise ValueError("The recording already has a different scheduled game")
+
+        async with self._lock:
+            self._update_state("ttt_publication_game_id", pin, strict=True)
+            self.ttt_publication_game_id = game_id
 
     def get_youtube_playlist_name(self) -> str | None:
         """Get the YouTube playlist name from the state."""

@@ -7,8 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
+from video_grouper.api_integrations.ttt_api import TTTApiClient
 from video_grouper.integrations.recordings import StepReport
 from video_grouper.integrations.recordings.sources.ttt import (
     TTTRecordingSink,
@@ -83,13 +85,17 @@ async def test_schedule_destination_must_be_registered_before_upload(tmp_path):
         datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11), "camera.mp4"
     )
     await state.add_file(file.file_path, file)
-    sink = TTTRecordingSink(client, "cam", team_id="another-team")
+    sink = TTTRecordingSink(
+        client, "cam", team_id="another-team", storage_path=str(tmp_path)
+    )
     assert not await sink.prepare_publication(str(group))
     client.register_recordings.assert_not_called()
     client.ensure_signed_in.return_value = True
     assert await sink.prepare_publication(str(group))
     assert client.register_recordings.call_args.args[:2] == ("cam", "team-1")
-    assert DirectoryState(str(group)).ttt_recording_id == "rec-1"
+    state = DirectoryState(str(group))
+    assert state.ttt_recording_id == "rec-1"
+    assert state.ttt_publication_game_id == "game-id"
     client.get_camera_recording.return_value["camera_id"] = "different-camera"
     assert not await sink.prepare_publication(str(group))
     client.api_base_url = "http://127.0.0.1:24681"
@@ -547,6 +553,81 @@ async def test_registered_publication_survives_restart_and_group_archive(
         )
     else:
         client.auto_match_video.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_retries_exact_game_after_archive(tmp_path, monkeypatch):
+    group = _group(tmp_path)
+    client = TTTApiClient("http://127.0.0.1:24680", str(tmp_path))
+    monkeypatch.setattr(client, "_ensure_auth", lambda: None)
+    monkeypatch.setattr(client, "ensure_signed_in", lambda: True)
+    monkeypatch.setattr(client, "get_team_assignments", lambda: [{"team_id": "team-1"}])
+    monkeypatch.setattr(client, "register_recordings", lambda *_: [{"id": "rec-1"}])
+    monkeypatch.setattr(
+        client,
+        "get_camera_recording",
+        lambda _: {
+            "id": "rec-1",
+            "team_id": "team-1",
+            "camera_id": "cam",
+            "file_group": group.name,
+        },
+    )
+    calls = []
+    migrated = False
+
+    def respond(request):
+        calls.append((request.url.path, json.loads(request.content)))
+        if request.url.path == "/api/internal/device-link/auto-match-video":
+            return httpx.Response(200, json={"matched": True, "game_id": "wrong-game"})
+        return (
+            httpx.Response(200, json={"matched": False})
+            if migrated
+            else httpx.Response(404)
+        )
+
+    client._http.close()
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        monkeypatch.setattr(client, "_http", http)
+        sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+        await sink.recording_found(str(group), [_file()])
+        (group / "match_info.ini").write_text(
+            "[MATCH]\nttt_game_id = chosen-game\nttt_team_id = team-1\n"
+            f"ttt_endpoint = {client.api_base_url}\n",
+            encoding="utf-8",
+        )
+        assert await sink.prepare_publication(str(group))
+        (group / "match_info.ini").unlink()
+        sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+        assert await sink.prepare_publication(str(group))
+        await sink.published(
+            str(group),
+            "https://youtu.be/trackedvid1",
+            datetime(2026, 6, 1, 10),
+            full_field_video_url="https://youtu.be/fullfield01",
+        )
+        pending = tmp_path / "ttt" / "recording-publications.json"
+        assert json.loads(pending.read_text())
+        (group / "state.json").unlink()
+        group.rmdir()
+
+        sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+        await sink.retry_publications()
+        assert json.loads(pending.read_text())
+        migrated = True
+        await sink.retry_publications()
+        assert json.loads(pending.read_text()) == {}
+        await sink.retry_publications()
+
+    assert len(calls) == 3
+    assert calls[0] == calls[1] == calls[2]
+    path, body = calls[0]
+    assert path == "/api/internal/device-link/auto-match-video/exact-game"
+    assert body["team_id"] == "team-1"
+    assert body["game_id"] == "chosen-game"
+    assert body["recording_id"] == "rec-1"
+    assert body["video_url"] == "https://youtu.be/trackedvid1"
+    assert body["full_field_video_url"] == "https://youtu.be/fullfield01"
 
 
 @pytest.mark.asyncio

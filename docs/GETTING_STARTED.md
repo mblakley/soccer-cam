@@ -194,6 +194,7 @@ Once processing completes:
 - **Team Tech Tools** (if connected): Soccer Cam reports each registered recording's YouTube videos to its team. If Team Tech Tools is temporarily unavailable or you've signed out, Soccer Cam retries the saved report when the connection is back. The existing videos stay on YouTube throughout the retry.
   Open **Settings → TTT → Recording team** to change the team for new recordings. Recordings already registered with Team Tech Tools stay with their original team. Accounts with one managed team can use it automatically.
   When NTFY is off and the footage overlaps exactly one scheduled Team Tech Tools game, Soccer Cam keeps the full capture and uses that game. A playlist is optional for this workflow. Footage without a unique scheduled match stays on the computer.
+  If that game is canceled, postponed, or removed before the videos attach, open **Camera Manager → Recording History** in Team Tech Tools. Open the recording and choose the game to attach any available Tracked and Full field views.
 - **Local files**: Combined and trimmed videos are saved in your storage directory, organized by date.
 
 ---

@@ -296,6 +296,8 @@ class MockTTTApiClient:
         tracked_playback_timeline: dict[str, Any] | None = None,
         full_field_playback_timeline: dict[str, Any] | None = None,
         recording_id: str | None = None,
+        *,
+        exact_game: bool = False,
     ) -> dict[str, Any]:
         logger.debug("Mock auto_match_video for team %s at %s", team_id, recorded_at)
         if self._games:
@@ -304,7 +306,10 @@ class MockTTTApiClient:
                 (g for g in self._games if game_id and g["game_id"] == game_id),
                 None,
             )
-            game = chosen or self._games[0]
+            game = chosen or (None if exact_game else self._games[0])
+        else:
+            game = None
+        if game:
             return {
                 "matched": True,
                 "game_id": game["game_id"],
