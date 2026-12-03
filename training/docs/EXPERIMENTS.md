@@ -1890,8 +1890,8 @@ remains the ANCHOR approach. **Data:** `redetect_size.py`, `replay_size.py`, `re
 ## EXP-BALL-46: detector hard-neg retrain — hn4 (GT-guard) BEATS hn2 on held-out; the poison-bug arc + a second negative set; hn5 in progress (2026-07-13)
 
 **The poison bug (caught by Mark).** The original hard-negative miner (removed from the repository; details
-in the private archive) took its ball exclusion centre from a source that is wrong on exactly the hard
-frames the far-label sets cover, so on those frames it cropped the REAL BALL as a "negative." Mark caught
+in the private archive) mis-handled exactly the hard frames the far-label
+sets cover: on those frames it cropped the REAL BALL as a "negative." Mark caught
 real game balls in the mined set. Poison: a from-scratch train
 on that store teaches the detector to SUPPRESS the ball.
 
@@ -3868,7 +3868,7 @@ Our detector's top-1 meters-err to GT: median **25.6 m**, p25 17, p75 33; only *
    baseline *lags and averages away* the ball's true far position (it trades
    point precision for smoothness), so even given perfect detections it lands ~16 m off. Our detector-fed
    baseline (0.342) is already near that baseline-imposed ceiling (~0.37–0.41). The baseline is not a path to a
-   precise far point; the reference model's 0.748 is its **viewport** (camera centre within ~15 m = "ball on screen"), a
+   precise far point; the reference model's 0.748 is its **viewport** score (camera centre within ~15 m of the ball — a framing measure, not a point estimate), a
    much looser target than a point estimate, fed by a detector whose far **recall** is far higher than ours
    (its argmax-err median ≫ better; ours is 25.6 m / 13.5 % in-15 m).
 
@@ -4386,8 +4386,8 @@ curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished natur
 are repo-resident.
 
 **Why (the bottleneck this targets):** our detector wins on FAR/hard balls but COLLAPSES on NORMAL play —
-the corrected curve's own rows now show it directly: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) vs the reference model
-0.958 / 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
+the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) vs the reference model
+0.958 (circular, EXP-BALL-08) / 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
 active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-BALL-03 normal-eval fix:
 not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real production game (6/15 Reolink,
@@ -4647,11 +4647,9 @@ never trust the curve row alone.
 
 ## EXP-000: Label filtering heuristics (2026-03-22)
 
-**Hypothesis:** Simple geometry filters can remove obvious false detections from ONNX bootstrap labels.
-**Method:** `label_filters.py` — simple geometry filters on the labels from a reference model.
-**Result:** 568K → 488K files, 759K → 606K detections (20% removed).
-**Follow-up:** Trajectory validator removed an additional 24% (606K → 462K).
-**Code:** `training/data_prep/label_filters.py`, `training/data_prep/trajectory_validator.py`
+**What:** the March bootstrap labels (labels from a reference model) were cleaned of obvious false
+detections before training.
+**Result:** 759K → 462K detections kept (568K → 488K label files).
 
 ## EXP-PHASE-17: human-confirmed truncation re-run (NTFY overload) (2026-07-02)
 
