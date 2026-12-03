@@ -70,8 +70,8 @@ zero cost in any of the three areas below. Prefer it.
 
 - **`training/docs/DECISIONS.md:1235-1236` — "Isotropic everywhere is a hard rule now."** Any
   aspect-distorting resize is banned in all three preprocessing stages. Earned by **EXP-DIST-15**
-  (`EXPERIMENTS.md:2892-2918`): a hardcoded 1600×448 resize squished 4096×1800 Dahua ~36%
-  vertically and flipped **~16% of confident top-1 detections onto a different object**, with a
+  (`EXPERIMENTS.md:2892-2918`): an aspect-distorting resize in the label-generation run squished
+  Dahua frames vertically and flipped **~16% of confident top-1 detections onto a different object**, with a
   systematic −8.1 px bias **[R]**. A horizontal-only mesh is locally aspect-distorting by
   construction and violates this rule as specified.
 - **`training/docs/V4_EXPERIMENT_TRACKER.md:36-42` — the W0/W1/W2 warp bake-off.** W1
@@ -216,7 +216,7 @@ principle and fails in practice, on two independent grounds:
 On the isotropy question: **a projective stretch is still aspect-distorting** in the sense
 EXP-DIST-15 meant. Its local Jacobian is anisotropic everywhere except at the fixed point; that is
 what "stretch" means. It is *smoothly* anisotropic rather than uniformly squished, which makes it
-less damaging than the 1600×448 bug but does not exempt it from the rule.
+less damaging than the EXP-DIST-15 squish but does not exempt it from the rule.
 
 **Geometry-agnostic in this area:** the Viterbi lattice structure, the static-persistence penalty
 (`cell_m = 2.0`, world cells), the OOB pin, the aerial cone, the selector's listwise architecture,
