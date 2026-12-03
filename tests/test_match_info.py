@@ -385,3 +385,7 @@ class TestTTTGameIdSurvives:
         with open(os.path.join(group_dir, "match_info.ini"), "w") as f:
             f.write("[MATCH]\nhalf_length_minutes = soon\n")
         assert half_length_for_group(group_dir) is None
+        # Bytes that decode in no encoding: still "unknown", never a crash.
+        with open(os.path.join(group_dir, "match_info.ini"), "wb") as f:
+            f.write(b"[MATCH]" + bytes([10]) + b"my_team_name = " + bytes([0x81, 10]))
+        assert half_length_for_group(group_dir) is None

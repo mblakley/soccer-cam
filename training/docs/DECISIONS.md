@@ -3182,9 +3182,10 @@ bonus near the previous pick. A missed sample breaks continuity and interpolatio
 ## Decision: the phase detector checks its fit against the scheduled half length when it has one (2026-12-03)
 
 **Context.** The sanity gate in `phase_detector._fuse_core` assumed adult-length games: a
-2nd half of 15-50 min and halves within 3 min of each other. Youth halves (25, 30, or 12 min
-for the youngest) and normal stoppage time fail it, and nothing told the detector how long
-a half should be. TTT's camera schedule now carries the coach's `half_length_minutes`.
+2nd half of 15-50 min and halves within 3 min of each other. Equal 25- or 30-minute youth
+halves pass it, but the youngest players' short halves (12 min, say) fail the range, stoppage
+time beyond 3 min fails the asymmetry check, and nothing told the detector how long a half
+should be, so a misdetected end or kickoff could not be corrected from it. TTT's camera schedule now carries the coach's `half_length_minutes`.
 
 **Decision.** The value goes TTT schedule -> `ScheduledGame.half_length_minutes` ->
 `match_info.ini [MATCH] half_length_minutes` -> `detect_phases(half_length_minutes=...)`
