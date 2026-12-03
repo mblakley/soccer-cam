@@ -324,7 +324,7 @@ async def test_complete_per_kind():
         _item(HIGHLIGHT_REEL), {"file_path": "/h/r.mp4", "youtube_video_id": "YT"}
     )
     client.complete_highlight.assert_called_once_with(
-        "w-1", file_path="/h/r.mp4", youtube_video_id="YT"
+        "w-1", file_path="/h/r.mp4", youtube_video_id="YT", unrenderable_reason=None
     )
 
     await source.complete(_item(PROCESS_RECORDING), {"youtube_url": "https://y"})
@@ -567,3 +567,67 @@ def test_the_installs_id_is_read_once_from_storage(tmp_path, monkeypatch):
     assert calls == [str(tmp_path)]
     # Nowhere to keep an id: none is sent, and the server treats the install as before.
     assert TTTWorkSource(_client(), None)._machine() is None
+
+
+# ---------------------------------------------------------------------------
+# Clips from other sources: clip-sources, with game-clips on older servers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_manual_reel_details_use_clip_sources_with_a_machine_id():
+    client = _client()
+    source = TTTWorkSource(
+        client, SimpleNamespace(camera_id="cam-xyz"), machine_id="m-1"
+    )
+    client.get_highlight_clip_sources.return_value = [
+        {"game_clip_id": "k1", "kind": "external", "video_id": "v-1"}
+    ]
+    details = await source.details(_item(HIGHLIGHT_REEL, {"source": "manual"}))
+    assert details == {
+        "clips": [
+            {"game_clip_id": "k1", "kind": "external", "video_id": "v-1", "id": "k1"}
+        ]
+    }
+    client.get_highlight_clip_sources.assert_called_once_with("w-1", "m-1")
+    client.get_highlight_game_clips.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_server_without_clip_sources_falls_back_to_game_clips():
+    from video_grouper.api_integrations.ttt_api import TTTApiError
+
+    client = _client()
+    source = TTTWorkSource(
+        client, SimpleNamespace(camera_id="cam-xyz"), machine_id="m-1"
+    )
+    client.get_highlight_clip_sources.side_effect = TTTApiError("nf", status_code=404)
+    client.get_highlight_game_clips.return_value = [{"id": "k1"}]
+    details = await source.details(_item(HIGHLIGHT_REEL, {"source": "manual"}))
+    assert details == {"clips": [{"id": "k1"}]}
+
+
+@pytest.mark.asyncio
+async def test_other_clip_sources_errors_are_not_swallowed():
+    from video_grouper.api_integrations.ttt_api import TTTApiError
+
+    client = _client()
+    source = TTTWorkSource(
+        client, SimpleNamespace(camera_id="cam-xyz"), machine_id="m-1"
+    )
+    client.get_highlight_clip_sources.side_effect = TTTApiError("x", status_code=500)
+    with pytest.raises(TTTApiError):
+        await source.details(_item(HIGHLIGHT_REEL, {"source": "manual"}))
+    client.get_highlight_game_clips.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_complete_passes_the_clips_left_out():
+    source, client = _source()
+    await source.complete(
+        _item(HIGHLIGHT_REEL),
+        {"file_path": "/h/r.mp4", "youtube_video_id": "YT", "unrenderable_reason": "r"},
+    )
+    client.complete_highlight.assert_called_once_with(
+        "w-1", file_path="/h/r.mp4", youtube_video_id="YT", unrenderable_reason="r"
+    )

@@ -120,3 +120,23 @@ If the app is processing recordings that were made at home rather than at the fi
   4. Once downloads are complete, unplug the camera until the next game.
 - The app can send an NTFY notification when downloads are complete, letting you know it is safe to disconnect the camera.
 - This approach ensures only field recordings are captured during the "connected" window.
+
+## A Highlight Reel Left Out Some Clips
+
+Reels can include clips from game videos on other sites (YouTube, Veo, Hudl,
+Trace and others). Soccer-Cam doesn't download those videos. Clips from one are
+left out until you import the video:
+
+1. Download the game video yourself, using the site's own download option. The
+   reel's page in Team Tech Tools lists which videos are needed and how to
+   download each.
+2. Open **Status → Videos from other sources → Import a game video** (the
+   `/imports` page), paste the downloaded file's full path, and press Import.
+3. Leave the offset at 0 if the file is the whole video. If your file starts
+   later than the online video, enter how many seconds later a moment appears
+   in your file.
+
+If the import is refused as shorter than the clips, the file isn't the full
+game video: download it again. A reel is made on the computer that imported
+its videos.
+

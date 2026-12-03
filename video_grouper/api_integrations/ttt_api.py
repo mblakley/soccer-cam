@@ -562,6 +562,9 @@ class TTTApiClient:
             params["camera_id"] = camera_id
         if machine_id:
             params["machine_id"] = machine_id
+            # This install cuts clips from imported game videos (other sources);
+            # servers that don't know the parameter ignore it.
+            params["external_sources"] = "true"
         logger.debug(
             "Fetching pending highlight reels (camera_id=%s, machine_id=%s)",
             camera_id,
@@ -612,6 +615,65 @@ class TTTApiClient:
         logger.debug("Fetching highlight reel %s", reel_id)
         return self._request("GET", url)
 
+    def get_highlight_clip_sources(
+        self, reel_id: str, machine_id: str
+    ) -> list[dict[str, Any]]:
+        """Where this install cuts each of a game-clip reel's clips from.
+
+        GET {api_base_url}/api/internal/highlights/{reel_id}/clip-sources?machine_id=
+
+        Each item has ``kind``: ``soccer_cam`` (a recording this install holds:
+        ``recording_group_dir``, ``video_type``, ``camera_id``) or ``external``
+        (a game video from another source: ``video_id``, ``provider``,
+        ``game_date``, ``opponent_name`` and ``imported``, this install's
+        import with ``offset_seconds``, or None). ``start_time``/``end_time``
+        are seconds on the source video's own timeline. Raises
+        :class:`TTTApiError` 404 on servers without the endpoint.
+        """
+        url = f"{self.api_base_url}/api/internal/highlights/{reel_id}/clip-sources"
+        logger.debug("Fetching clip sources for highlight reel %s", reel_id)
+        return self._request("GET", url, params={"machine_id": machine_id}) or []
+
+    def list_video_imports(self, machine_id: str) -> list[dict[str, Any]]:
+        """The game videos from other sources that this user's unrendered reels
+        use, with whether this install has imported each.
+
+        GET {api_base_url}/api/internal/video-imports?machine_id=
+        """
+        url = f"{self.api_base_url}/api/internal/video-imports"
+        return self._request("GET", url, params={"machine_id": machine_id}) or []
+
+    def register_video_import(
+        self,
+        video_id: str,
+        machine_id: str,
+        duration_seconds: float,
+        offset_seconds: float = 0.0,
+    ) -> dict[str, Any]:
+        """Report that this install imported a game video's file.
+
+        POST {api_base_url}/api/internal/video-imports
+
+        Raises :class:`TTTApiError` 400 when the file is shorter than the
+        clips on that video (a different or shortened video).
+        """
+        url = f"{self.api_base_url}/api/internal/video-imports"
+        body = {
+            "video_id": video_id,
+            "machine_id": machine_id,
+            "duration_seconds": duration_seconds,
+            "offset_seconds": offset_seconds,
+        }
+        return self._request("POST", url, json=body)
+
+    def remove_video_import(self, video_id: str, machine_id: str) -> None:
+        """Report that this install no longer has a game video's file.
+
+        DELETE {api_base_url}/api/internal/video-imports/{video_id}?machine_id=
+        """
+        url = f"{self.api_base_url}/api/internal/video-imports/{video_id}"
+        self._request("DELETE", url, params={"machine_id": machine_id})
+
     def claim_highlight(
         self, reel_id: str, camera_id: str, machine_id: str | None = None
     ) -> dict[str, Any] | None:
@@ -628,7 +690,11 @@ class TTTApiClient:
         no longer pending) — callers should check for None and skip rendering.
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}/claim"
-        body = {"camera_id": camera_id, "machine_id": machine_id}
+        body = {
+            "camera_id": camera_id,
+            "machine_id": machine_id,
+            "external_sources": machine_id is not None,
+        }
         logger.debug("Claiming highlight reel %s", reel_id)
         try:
             return self._request("POST", url, json=body)
@@ -693,14 +759,20 @@ class TTTApiClient:
         *,
         file_path: str,
         youtube_video_id: str | None,
+        unrenderable_reason: str | None = None,
     ) -> dict[str, Any]:
-        """Mark a highlight reel as rendered + uploaded (status='ready')."""
+        """Mark a highlight reel as rendered + uploaded (status='ready').
+
+        ``unrenderable_reason`` names the clips this render left out (a clip
+        from another source whose video isn't imported here)."""
         url = f"{self.api_base_url}/api/highlights/{reel_id}"
         body: dict[str, Any] = {
             "status": "ready",
             "file_path": file_path,
             "youtube_video_id": youtube_video_id,
         }
+        if unrenderable_reason:
+            body["unrenderable_reason"] = unrenderable_reason[:500]
         logger.debug(
             "Completing highlight reel %s (youtube_video_id=%s)",
             reel_id,

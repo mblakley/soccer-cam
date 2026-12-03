@@ -96,6 +96,7 @@ _DASHBOARD_BODY = """\
     <li><a href="#cameras">Cameras</a></li>
     <li><a href="#downloads">Failing downloads</a></li>
     <li><a href="#games">Games</a></li>
+    <li><a href="#imports">Videos from other sources</a></li>
   </ul>
 </aside>
 
@@ -143,6 +144,14 @@ __STUCK_BLOCK__
 <section class="panel" id="games">
 <h2>Games</h2>
 __GAMES_BLOCK__
+</section>
+
+<section class="panel" id="imports">
+<h2>Videos from other sources</h2>
+<p class="muted">Reels can include clips from game videos on YouTube, Veo and
+other sites once you download the video and import it here.</p>
+<p class="btn-row"><a class="btn btn-sm btn-secondary" href="/imports">Import a
+game video</a></p>
 </section>
 
 </div>
@@ -1331,6 +1340,11 @@ def create_app(
     from video_grouper.web.youtube_connect import build_router as _build_yt_connect
 
     app.include_router(_build_yt_connect(storage_path))
+
+    # Game videos from other sources (YouTube, Veo, ...) imported for reels.
+    from video_grouper.web.video_imports_page import build_router as _build_imports
+
+    app.include_router(_build_imports(client, storage_path))
 
     # Phase 4: master nodes expose the worker-coordination API.
     if node_role == "master":
