@@ -362,6 +362,10 @@ class StateAuditor(PollingProcessor):
                                     await self.ntfy_processor.request_match_info_for_directory(
                                         group_dir, combined_path, force=False
                                     )
+                                else:
+                                    await self._trigger_match_info_flow(
+                                        group_dir, combined_path
+                                    )
                             else:
                                 # Check if we're waiting for team info specifically
                                 if is_waiting and waiting_task_type == "team_info":

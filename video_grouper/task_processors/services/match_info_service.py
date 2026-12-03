@@ -2,6 +2,7 @@
 Match information service that coordinates between different data sources.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -251,12 +252,16 @@ class MatchInfoService:
             f"Recording timespan determined: {recording_start} to {recording_end}"
         )
 
-        selected_game = self.find_game(
-            recording_start, recording_end, group_dir=group_dir
+        selected_game = await asyncio.to_thread(
+            self.find_game, recording_start, recording_end, group_dir=group_dir
         )
         if selected_game is None:
             logger.info(f"No scheduled game found for {group_dir}")
             return False
+        if selected_game.full_capture and os.path.isfile(match_info_path):
+            current = MatchInfo.from_file(match_info_path)
+            if current and current.is_populated():
+                return False
 
         team_info = selected_game.to_match_info()
         logger.info(f"Match info from {selected_game.source}: {team_info}")

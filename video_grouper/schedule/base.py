@@ -40,6 +40,7 @@ class ScheduledGame:
     # match_info.ini and reported to TTT with the recording, so the video
     # attaches to that game instead of TTT re-matching on time.
     ttt_game_id: str = ""
+    full_capture: bool = field(default=False, kw_only=True)
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def to_match_info(self) -> dict[str, str]:
@@ -55,6 +56,10 @@ class ScheduledGame:
         # Always present: "" means "not a TTT game", which clears an id left by
         # an earlier match of the same recording.
         info["ttt_game_id"] = self.ttt_game_id
+        if self.full_capture:
+            info["full_capture"] = "true"
+            info["ttt_team_id"] = str(self.raw["ttt_team_id"])
+            info["ttt_endpoint"] = str(self.raw["ttt_endpoint"])
         return info
 
 

@@ -7,7 +7,11 @@ from video_grouper.integrations.recordings import IRecordingSink, StepReport
 from video_grouper.integrations.recordings.sources.null import NullRecordingSink
 from video_grouper.task_processors.upload_processor import UploadProcessor
 from video_grouper.utils.config import Config
-from video_grouper.utils.paths import get_combined_video_path, get_match_info_path
+from video_grouper.utils.paths import (
+    get_combined_video_path,
+    get_match_info_path,
+    resolve_path,
+)
 
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
@@ -210,6 +214,7 @@ class VideoProcessor(QueueProcessor):
         NTFY prompts.
         """
         try:
+            group_dir = str(resolve_path(group_dir, self.storage_path))
             combined_path = get_combined_video_path(group_dir, self.storage_path)
 
             # Check if match_info is already fully populated (e.g. pre-set by user)

@@ -4,7 +4,11 @@ import json
 from datetime import datetime
 from unittest.mock import MagicMock
 
+import pytest
+
+from video_grouper.models import DirectoryState, RecordingFile
 from video_grouper.task_processors.services.schedule_service import ScheduleService
+from video_grouper.utils.recording_timeline import save_media_spans
 
 
 def _mk_client(team_id="team-1", schedule=None):
@@ -127,6 +131,72 @@ def test_schedule_does_not_match_another_teams_registered_group(tmp_path):
     client.current_user_id.return_value = "different-user"
     client.get_team_assignments.side_effect = ConnectionError("offline")
     assert service.find_game_for_recording(start, end) is None
+
+
+@pytest.mark.asyncio
+async def test_unattended_matching_uses_footage_instead_of_the_group_clock_bounds(
+    tmp_path,
+):
+    group = tmp_path / "2026.06.01-10.00.00"
+    group.mkdir()
+    state = DirectoryState(str(group), str(tmp_path))
+    start = datetime(2026, 6, 1, 10)
+    end = datetime(2026, 6, 1, 12, 10)
+    for name, lo, hi, skip in [
+        ("before.mp4", start, datetime(2026, 6, 1, 10, 10), False),
+        ("skipped.mp4", datetime(2026, 6, 1, 11), datetime(2026, 6, 1, 11, 30), True),
+        ("after.mp4", datetime(2026, 6, 1, 12), end, False),
+    ]:
+        file = RecordingFile(lo, hi, name, skip=skip)
+        await state.add_file(name, file)
+    combined = group / "combined.mp4"
+    combined.write_bytes(b"fixture")
+    save_media_spans(
+        str(combined),
+        [
+            {
+                "file_name": "before.mp4",
+                "source_offset": 0.0,
+                "video_start": 0.0,
+                "duration": 600.0,
+            },
+            {
+                "file_name": "after.mp4",
+                "source_offset": 0.0,
+                "video_start": 600.0,
+                "duration": 600.0,
+            },
+        ],
+    )
+    client = _mk_client()
+    client.api_base_url = "http://127.0.0.1:59836"
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-1", "team_name": "First"}
+    ]
+    client.get_schedule.return_value = [
+        {
+            "game_id": "gap-game",
+            "start_time": "2026-06-01T11:00:00Z",
+            "end_time": "2026-06-01T11:30:00Z",
+        }
+    ]
+    config = MagicMock()
+    config.app.timezone = "UTC"
+    config.recording.min_duration = 60
+    service = _mk_service(tmp_path, client, config)
+    options = {"group_dir": str(group), "require_unique_overlap": True}
+    assert service.find_game_for_recording(start, end, **options) is None
+    client.get_schedule.return_value = [
+        {
+            "game_id": "captured-game",
+            "start_time": "2026-06-01T12:01:00Z",
+            "end_time": "2026-06-01T12:02:00Z",
+        }
+    ]
+    matched = service.find_game_for_recording(start, end, **options)
+    assert matched is not None and matched["game_id"] == "captured-game"
+    config.recording.min_duration = 1201
+    assert service.find_game_for_recording(start, end, **options) is None
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-02 — Recording team selection.*
+*Last updated: 2026-12-02 — Scheduled recordings with NTFY disabled.*
+
+## 2026-12-02 — Scheduled recordings can proceed with NTFY disabled
+
+The post-combine step and the recovery scan can use the selected Team Tech
+Tools schedule. Exactly one game must overlap the verified footage spans.
+Soccer Cam keeps all captured frames and checks the team's exact recording
+in Team Tech Tools before beginning the upload. A YouTube playlist is optional.
+
+In a disposable local Team Tech Tools stack, a generated recording retained
+all 150 frames through the combined and full-field outputs. A simulated
+YouTube upload led to a real game video and playback timeline on the selected
+game. Regression cases keep ambiguous matches, skipped footage, and groups
+without a verified destination on the computer.
 
 ## 2026-12-02 — An installation can select its recording team
 

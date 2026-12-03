@@ -61,7 +61,7 @@ class YoutubeUploadTask(BaseUploadTask):
         subdirs = [
             d
             for d in os.listdir(group_dir)
-            if os.path.isdir(os.path.join(group_dir, d))
+            if d != "clips" and os.path.isdir(os.path.join(group_dir, d))
         ]
         if len(subdirs) != 1:
             return None, None
@@ -186,7 +186,15 @@ class YoutubeUploadTask(BaseUploadTask):
             )
 
             # If we don't have playlist names and a request was sent, skip for now
-            if not processed_playlist_name and not raw_playlist_name:
+            if (
+                not processed_playlist_name
+                and not raw_playlist_name
+                and not (
+                    match_info.full_capture is True
+                    and match_info.ttt_game_id
+                    and ntfy_service is None
+                )
+            ):
                 logger.info(
                     f"Waiting for playlist name response for {resolved_group_dir}"
                 )
