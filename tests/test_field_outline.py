@@ -1,4 +1,4 @@
-"""Unit tests for field-outline distillation helpers.
+"""Unit tests for the field-outline model helpers.
 
 Covers the correctness-critical pure functions: the horizontal-flip index
 remap, crop clipping, team routing / id building, polygon IoU, and the
@@ -189,3 +189,98 @@ def test_augment_shapes_train_and_val():
     )
     assert np.allclose(out_k, kpts)
     assert in_frame.all()
+
+
+# --- human-label dataset -------------------------------------------------
+
+
+def _write_label(root: Path, game: str, stem: str, source: str | None) -> None:
+    import json
+
+    (root / "labels" / game).mkdir(parents=True, exist_ok=True)
+    (root / "frames" / game).mkdir(parents=True, exist_ok=True)
+    (root / "frames" / game / f"{stem}.jpg").write_bytes(b"")
+    label = {
+        "game_id": game,
+        "team": game.split("__")[0],
+        "venue": "home",
+        "keypoints_norm": _ring().tolist(),
+        "scores": [1.0] * 10,
+        "mean_score": 1.0,
+        "gate_pass": True,
+    }
+    if source is not None:
+        label["label_source"] = source
+    (root / "labels" / game / f"{stem}.json").write_text(json.dumps(label))
+
+
+def test_load_samples_accepts_human_sources(tmp_path):
+    from training.field_outline.dataset import load_samples
+
+    _write_label(tmp_path, "heat__2026.06.01_vs_X_away", "a", "human")
+    _write_label(tmp_path, "heat__2026.06.02_vs_Y_away", "b", "human_field_edit")
+    assert len(load_samples(tmp_path)) == 2
+
+
+def test_load_samples_rejects_non_human_labels(tmp_path):
+    import pytest
+
+    from training.field_outline.dataset import load_samples
+
+    _write_label(tmp_path, "heat__2026.06.01_vs_X_away", "a", "human")
+    _write_label(tmp_path, "heat__2026.06.02_vs_Y_away", "b", "auto_model")
+    with pytest.raises(ValueError, match="not human-set"):
+        load_samples(tmp_path)
+
+
+def test_load_samples_rejects_unlabelled_source(tmp_path):
+    import pytest
+
+    from training.field_outline.dataset import load_samples
+
+    _write_label(tmp_path, "heat__2026.06.01_vs_X_away", "a", None)
+    with pytest.raises(ValueError, match="not human-set"):
+        load_samples(tmp_path)
+
+
+def test_polygon_label_visibility_scores():
+    from training.cli.generate_field_outline_labels import polygon_label
+
+    poly = [[100, 900], [-40, 950]] + [[500, 400]] * 8
+    kpts, scores = polygon_label(poly, 1000, 1000)
+    assert kpts[0] == [0.1, 0.9]
+    assert scores[0] == 1.0
+    assert scores[1] == 0.0  # placed outside the frame
+    assert len(scores) == 10
+
+
+def test_venue_key_groups_home_games():
+    from training.cli.generate_field_outline_labels import venue_key
+
+    assert venue_key("flash__2024.06.01_vs_IYSA_home") == "home"
+    assert venue_key("flash__2025.05.07_vs_RNY_home") == "home"
+    assert venue_key("heat__2026.05.30_vs_Fairport_away") == "vs_fairport_away"
+    assert venue_key("heat__2024.07.20_Clarence_Tournament") == "clarence_tournament"
+
+
+def test_make_split_forced_test_clusters():
+    samples = (
+        _samples("heat", "Davis Park", _ring(0.2, 0.8))
+        + _samples("heat", "Parma", _ring(0.0, 0.3))
+        + _samples("heat", "Camp Eastman", _ring(0.25, 0.85))
+        + _samples("flash", "Home", _ring(0.3, 0.9))
+        + _samples("flash", "Away", _ring(0.05, 0.45))
+    )
+    info = build_clusters(samples)
+    forced = frozenset({"heat__parma"})
+    split = make_split(info, seed=1, test_clusters=forced)
+    assert split["test"] == ["heat__parma"]
+    assert set(split["train"]) | set(split["val"]) | set(split["test"]) == set(info)
+    assert "heat__parma" not in split["train"] + split["val"]
+
+
+def test_runtime_gate():
+    from training.cli.eval_field_outline import gate_pass
+
+    assert gate_pass(np.array([0.9] * 6 + [0.1] * 4))
+    assert not gate_pass(np.array([0.9] * 5 + [0.1] * 5))

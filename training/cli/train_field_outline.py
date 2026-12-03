@@ -1,22 +1,23 @@
-"""Train the student field-outline model on distilled teacher labels.
+"""Train the field-outline model on human-set field polygons.
 
 Fits :class:`~training.field_outline.model.FieldOutlineNet` to the
-10-point labels written by ``generate_field_outline_labels``. Splits are by venue
-placement (never by frame); the coordinate loss is supervised only on
-in-frame, confident points of frames the teacher itself trusted, while the
-score head distills the teacher's per-point confidence.
+10-point labels written by ``generate_field_outline_labels`` (human-set
+polygons only; loading anything else is a hard error). Splits are by venue
+placement (never by frame); the coordinate loss is supervised on points that
+are inside the (augmented) frame, and the score head learns per-point
+visibility.
 
 Run on the GPU server (the footage and CUDA live there). Examples::
 
     # Overfit smoke test (proves model/loss plumbing) on a few frames
     python -m training.cli.train_field_outline \\
-        --dataset-root F:/training_data/field_outline \\
+        --dataset-root F:/training_data/field_outline_human \\
         --limit-frames 64 --no-aug --epochs 50 --device cpu
 
     # Real run
     python -m training.cli.train_field_outline \\
-        --dataset-root F:/training_data/field_outline \\
-        --epochs 100 --batch 32
+        --dataset-root F:/training_data/field_outline_human \\
+        --epochs 100 --batch 32 --test-games GAME_ID ...
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ def coord_loss(
 
 
 def score_loss(pred_scores: torch.Tensor, tgt_scores: torch.Tensor) -> torch.Tensor:
-    """Soft-target BCE distilling the teacher's per-point confidence."""
+    """BCE against the per-point score target (visibility)."""
     return F.binary_cross_entropy(pred_scores, tgt_scores.clamp(0.0, 1.0))
 
 
@@ -132,7 +133,7 @@ def _run_epoch(model, loader, device, optimizer=None, score_weight=0.25):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train field-outline student")
+    parser = argparse.ArgumentParser(description="Train the field-outline model")
     parser.add_argument("--dataset-root", type=Path, required=True)
     parser.add_argument(
         "--backbone", default="resnet18", choices=["resnet18", "mobilenet_v3_small"]
@@ -153,6 +154,12 @@ def main() -> None:
     parser.add_argument("--run-name", default=None)
     parser.add_argument("--no-pretrained", action="store_true")
     parser.add_argument(
+        "--test-games",
+        nargs="*",
+        default=None,
+        help="game ids whose placement clusters are held out as the test split",
+    )
+    parser.add_argument(
         "--limit-frames", type=int, default=0, help="smoke: cap train frames"
     )
     parser.add_argument(
@@ -164,7 +171,9 @@ def main() -> None:
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
-    train_ds, val_ds, _test_ds, split = build_datasets(args.dataset_root, args.seed)
+    train_ds, val_ds, _test_ds, split = build_datasets(
+        args.dataset_root, args.seed, args.test_games
+    )
 
     if args.no_aug:
         train_ds.train = False

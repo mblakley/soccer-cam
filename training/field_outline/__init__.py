@@ -1,24 +1,21 @@
-"""In-house field-boundary keypoint model — knowledge distillation.
+"""In-house field-boundary keypoint model.
 
-A teacher ONNX model emits a 10-point field-boundary polygon from a
-panoramic frame: points 0-4 trace the near sideline left->right (0 and 4
-are the near corners) and points 5-9 trace the far boundary right->left.
-We run the teacher over our Reolink game footage to auto-generate labels,
-then train a student that reproduces the same contract — 10 ``(x, y)``
-keypoints plus a per-point score — so the exported ``.onnx`` is a drop-in
-replacement for :mod:`video_grouper.inference.field_detector` with no
-downstream code changes.
+The model emits a 10-point field-boundary polygon from a panoramic frame:
+points 0-4 trace the near sideline left->right (0 and 4 are the near
+corners) and points 5-9 trace the far boundary right->left, plus a
+per-point score. The exported ``.onnx`` is what
+:mod:`video_grouper.inference.field_detector` runs.
 
-This package holds the standalone label-generation, training, evaluation
-and export tooling. The teacher is always referred to generically; no
-teacher identity, filename, or path default lives in the repo.
+Training labels are human-set field polygons only (see
+``training/cli/generate_field_outline_labels.py``); this package holds the
+dataset, augmentation, model, training, evaluation and export tooling.
 """
 
 from __future__ import annotations
 
 import re
 
-# Teacher input geometry. Mirrored from
+# Model input geometry. Mirrored from
 # ``video_grouper.inference.field_detector`` (INPUT_W / INPUT_H) but
 # duplicated here so importing this package does not pull in onnxruntime.
 INPUT_W = 768
@@ -29,13 +26,18 @@ NUM_KEYPOINTS = 10
 NEAR_RANGE = (0, 5)  # points 0-4: near sideline, left -> right
 FAR_RANGE = (5, 10)  # points 5-9: far boundary, right -> left
 
-# The teacher's own acceptance gate: a frame whose mean per-point score is
-# at or above this is one the teacher would have trusted. Used to gate
-# coordinate supervision and to measure student/teacher gate agreement.
-GATE_THRESHOLD = 0.70
+# Runtime acceptance gate: a point counts as detected when its score is at
+# least KPT_SCORE_MIN, and a polygon is trusted when at least
+# MIN_CONFIDENT_KPTS of the 10 points are detected.
+KPT_SCORE_MIN = 0.5
+MIN_CONFIDENT_KPTS = 6
+
+# The only label sources the training set may contain: polygons a person set
+# or confirmed in the field editors. Loading anything else is a hard error.
+HUMAN_LABEL_SOURCES = frozenset({"human", "human_field_edit"})
 
 # Bumped whenever the on-disk label JSON schema changes.
-LABEL_SCHEMA_VERSION = 1
+LABEL_SCHEMA_VERSION = 2
 
 
 def slugify(text: str) -> str:
