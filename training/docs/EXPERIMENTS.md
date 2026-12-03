@@ -3043,8 +3043,8 @@ detection is fine, picking the ball among the detections is what matters, and th
 does it.** Dense tracker-vs-viewport agreement across whole games is low (median
 13–50 m) because the viewport is a loose camera-centre, not a tight ball track — reinforces the above.
 
-**Method.** Training labels: labels from a reference model, with human labels overriding them →
-`build_heatmap_crops` (NVDEC) → HeatmapNet base24. Held-out `heat__2026.05.31_vs_Spencerport`
+**Method.** Training labels: labels from a reference model, with human labels overriding them.
+Training: `build_heatmap_crops` (NVDEC) → HeatmapNet base24. Held-out `heat__2026.05.31_vs_Spencerport`
 (545 GT). Crop vision-gate caught 3 label bugs pre-training (warm-up, off-field, Dahua noise).
 Reolink-primary first build (2024 Dahua = noisy detection + no GT anchor).
 
@@ -3736,7 +3736,8 @@ vertically, materially move the top-1 ball detection behind labels from a refere
 **Method:** 300 real frames from a done Dahua game (`flash__2024.05.10_vs_NY_Rush_away`), the same frames run
 with the squished input vs an aspect-preserving input; compared top-1 in source px.
 
-**Result:** top-1 agrees within 15 px on **84%** of frames (median 1.1 px), but on **~16%** the top-1 flips to a
+**Result:** on the 271 of 300 frames where both inputs gave a top-1 with conf ≥0.3, top-1 agrees within
+15 px on **84%** (median 1.1 px), but on **~16%** of those the top-1 flips to a
 **different object** (confident on both sides), plus a −8 px
 systematic vertical bias that vanishes at correct geometry.
 
@@ -4542,7 +4543,9 @@ Scratch lives in `G:\ballresearch\<run>\` (NOT in repo). Does NOT disturb the ru
 
 **Problem (carried from EXP-BALL-02):** the curve's NORMAL split is confounded. NORMAL GT =
 reference-detector dets (conf≥0.40, viewport-x±500, **no Y, no on-field test**); of 283 such "normal" balls
-only **120 (42%) fall inside the field polygon** → the detector is structurally unable to fire on ~45% of
+**128 (45%) are off-field and/or outside the eroded eval band-mask** (EXP-BALL-02; an earlier version of
+this entry said "120 (42%) inside the field polygon", which conflicts with that count) → the detector is
+structurally unable to fire on ~45% of
 "normal" targets and the NORMAL ceiling is capped ~0.55 regardless of model quality. So the NORMAL number
 is partly an artifact, not a real weakness. (HARD/far split is clean — 236 human far-label frames, ≈92%
 in-mask — and trustworthy: detector R15 ≈ 0.39 vs the reference model 0.11.)
