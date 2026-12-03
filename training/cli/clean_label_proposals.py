@@ -203,26 +203,23 @@ class GDINOLabeler(_HFTextLabeler):
         )
 
     def detect(self, imgs):
-        imgs = list(imgs)
-        inp = self.proc(
-            images=imgs, text=[self.query] * len(imgs), return_tensors="pt"
-        ).to(self.dev)
-        with (
-            self.torch.no_grad(),
-            self.torch.autocast("cuda", dtype=self.torch.float16),
-        ):
-            o = self.model(**inp)
-        rs = self.proc.post_process_grounded_object_detection(
-            o,
-            inp.input_ids,
-            threshold=self.floor,
-            text_threshold=self.floor,
-            target_sizes=[im.shape[:2] for im in imgs],
-        )
-        return [
-            self._boxes_to_rows(r["boxes"].float().cpu(), r["scores"].float().cpu())
-            for r in rs
-        ]
+        # one image at a time in fp32: on a 6 GB card batched fp16 ran ~4x SLOWER (VRAM-bound)
+        out = []
+        for im in imgs:
+            inp = self.proc(images=im, text=self.query, return_tensors="pt").to(
+                self.dev
+            )
+            with self.torch.no_grad():
+                o = self.model(**inp)
+            r = self.proc.post_process_grounded_object_detection(
+                o,
+                inp.input_ids,
+                threshold=self.floor,
+                text_threshold=self.floor,
+                target_sizes=[im.shape[:2]],
+            )[0]
+            out.append(self._boxes_to_rows(r["boxes"].cpu(), r["scores"].cpu()))
+        return out
 
 
 LABELERS = {
@@ -241,6 +238,45 @@ def merge(cands, radius: float, top_k: int):
         if len(keep) >= top_k:
             break
     return keep
+
+
+def verify(rgb, rows, verifiers, a) -> list[dict[str, float]]:
+    """Cascade agreement: crop ``--verify-crop`` px around each candidate, upscale to
+    ``--verify-size``, and ask every verifier labeler whether a ball sits at the crop centre
+    (within ``--verify-radius`` source px). Returns per candidate ``{verifier: best conf}``
+    (0 when it does not fire). Costs a handful of crops per frame instead of a full-field scan."""
+    import cv2  # noqa: PLC0415
+
+    h, w = rgb.shape[:2]
+    half = a.verify_crop // 2
+    sc = a.verify_size / a.verify_crop
+    crops, origins = [], []
+    for x, y, _ in rows:
+        x0 = int(min(max(0, x - half), w - a.verify_crop))
+        y0 = int(min(max(0, y - half), h - a.verify_crop))
+        c = rgb[y0 : y0 + a.verify_crop, x0 : x0 + a.verify_crop]
+        crops.append(
+            np.ascontiguousarray(
+                cv2.resize(
+                    c, (a.verify_size, a.verify_size), interpolation=cv2.INTER_CUBIC
+                )
+            )
+        )
+        origins.append((x0, y0))
+    out = [dict.fromkeys(verifiers, 0.0) for _ in rows]
+    for name, lab in verifiers.items():
+        for i in range(0, len(crops), a.batch):
+            for j, dets in enumerate(lab.detect(crops[i : i + a.batch])):
+                k = i + j
+                x, y, _ = rows[k]
+                x0, y0 = origins[k]
+                for cx, cy, s in dets:
+                    if (
+                        math.hypot(x0 + cx / sc - x, y0 + cy / sc - y)
+                        <= a.verify_radius
+                    ):
+                        out[k][name] = max(out[k][name], float(s))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -291,6 +327,7 @@ def cmd_propose(a) -> None:
     if not todo:
         return
     lab = LABELERS[a.labeler](a.floor)
+    verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
     rect = field_band_rect(gj["field_polygon"], w, h)
     tl = tiles(rect, a.tile, a.overlap)
@@ -317,24 +354,32 @@ def cmd_propose(a) -> None:
                     strict=False,
                 ):
                     rows += [
-                        (x + cx / a.scale, y + cy / a.scale, s) for cx, cy, s in dets
+                        (
+                            float(x + cx / a.scale),
+                            float(y + cy / a.scale),
+                            float(s),
+                        )
+                        for cx, cy, s in dets
                     ]
             rows = merge(rows, 12.0, a.top_k)
+            vscores = (
+                verify(rgb, rows[: a.verify_top], verifiers, a) if verifiers else []
+            )
             i = max(k for k in range(len(inv)) if inv[k][0] <= g)
             seg, f = inv[i][1], g - inv[i][0]
-            for x, y, s in rows:
-                fh.write(
-                    json.dumps(
-                        {
-                            "seg": seg,
-                            "f": f,
-                            "x": round(x, 1),
-                            "y": round(y, 1),
-                            "conf": round(s, 4),
-                        }
-                    )
-                    + "\n"
-                )
+            for j, (x, y, s) in enumerate(rows):
+                row = {
+                    "seg": seg,
+                    "f": f,
+                    "x": round(x, 1),
+                    "y": round(y, 1),
+                    "conf": round(s, 4),
+                }
+                if verifiers:
+                    v = vscores[j] if j < len(vscores) else {}
+                    row["v"] = {k: round(c, 4) for k, c in v.items()}
+                    row["k"] = 1 + sum(c >= a.verify_floor for c in v.values())
+                fh.write(json.dumps(row) + "\n")
             fh.write(json.dumps({"_frame": g, "n": len(rows)}) + "\n")
             fh.flush()
             n += 1
@@ -886,6 +931,19 @@ def main() -> None:
     p.add_argument("--floor", type=float, default=0.05)
     p.add_argument("--top-k", type=int, default=20)
     p.add_argument("--no-hwaccel", action="store_true")
+    p.add_argument(
+        "--verify-with",
+        nargs="*",
+        default=[],
+        choices=sorted(LABELERS),
+        help="cascade: these labelers re-check the top candidates on upscaled crops; "
+        "rows gain v={labeler: conf} and k = 1 + verifiers that agree",
+    )
+    p.add_argument("--verify-top", type=int, default=6)
+    p.add_argument("--verify-crop", type=int, default=160)
+    p.add_argument("--verify-size", type=int, default=640)
+    p.add_argument("--verify-radius", type=float, default=15.0)
+    p.add_argument("--verify-floor", type=float, default=0.1)
     s = sub.add_parser("score")
     s.add_argument("--props", required=True)
     s.add_argument("--game-dir", required=True)
