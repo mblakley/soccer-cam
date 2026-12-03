@@ -562,7 +562,10 @@ def _render_video(
             frame_idx = 0
             demux_streams = (in_video, in_audio) if in_audio else (in_video,)
             for packet in in_container.demux(demux_streams):
-                if packet.dts is None:
+                # A video packet with no dts is the end-of-stream flush: decoding
+                # it releases the frames the decoder still holds (the last few
+                # of the video; all of a very short clip). Only audio skips it.
+                if packet.dts is None and packet.stream is not in_video:
                     continue
                 if packet.stream is in_video:
                     # Mixed-stream demux yields generic Packet[Stream], so decode()

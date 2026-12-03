@@ -58,9 +58,13 @@ class PhaseDetectStepConfig(BaseModel):
 
 
 def _load_polygon(path: str) -> list:
-    """Return the ``polygon`` list from a field_detect ``field_polygon.json``."""
+    """Return the ``polygon`` list from a field_detect ``field_polygon.json``,
+    or ``[]`` when field_detect found no field (its neutral full-frame polygon,
+    ``"found": false``): with no pitch there is no player-on-field curve."""
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
+    if data.get("found", True) is False:
+        return []
     return data.get("polygon") or []
 
 
@@ -106,6 +110,19 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         polygon_path = cast(str, manifest.get("field_polygon_path"))
         polygon = await asyncio.to_thread(_load_polygon, polygon_path)
 
+        if not polygon:
+            # No field: counting people anywhere in the frame (a room, a
+            # stand) as players would invent game phases. The neutral result.
+            logger.warning("phase_detect: no field found; phases not detected")
+            manifest.warn("no field found; game phases not detected")
+            payload = {
+                "ok": False,
+                "source": "phase_fused",
+                "times": {},
+                "reasons": ["field_not_found"],
+            }
+            return await self._finish(manifest, ctx, in_path, payload)
+
         try:
             result = await asyncio.to_thread(
                 detect_phases,
@@ -132,6 +149,11 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 "reasons": ["no_person_model"],
             }
 
+        return await self._finish(manifest, ctx, in_path, payload)
+
+    async def _finish(
+        self, manifest: PipelineManifest, ctx: StepContext, in_path: Path, payload: dict
+    ) -> bool:
         phases_path = in_path.with_name("phases.json")
         with open(phases_path, "w", encoding="utf-8") as f:
             json.dump(payload, f)

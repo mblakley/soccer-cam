@@ -196,7 +196,12 @@ def _load_field_polygon(group_dir: str, combined_video_path: str):
                 with open(
                     os.path.join(root, "field_polygon.json"), encoding="utf-8"
                 ) as f:
-                    poly = json.load(f).get("polygon")
+                    data = json.load(f)
+                if data.get("found", True) is False:
+                    # field_detect looked and found no pitch: no player curve
+                    # to trust. Ask the person instead (NTFY fallback).
+                    return None
+                poly = data.get("polygon")
                 if poly:
                     return poly
             except (OSError, json.JSONDecodeError, ValueError):
