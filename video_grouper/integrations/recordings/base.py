@@ -58,6 +58,25 @@ class IRecordingSink(Provider, ABC):
         video. Either may be None (a recording that wasn't processed has only
         the full-field video), never both."""
 
+    def recording_ref(self, group_dir: str) -> str | None:
+        """The sink's own id for this recording, if it has one: kept so a
+        later report (video_unavailable) still reaches it after the group's
+        folder is archived. None by default."""
+        return None
+
+    async def video_unavailable(
+        self,
+        group_dir: str,
+        video_url: str,
+        reason: str,
+        *,
+        recording_ref: str | None = None,
+    ) -> bool:
+        """A video already published for the recording no longer plays
+        (YouTube blocked it). Publishing it again (``published``) undoes it.
+        True iff the sink recorded it. Not supported by default."""
+        return False
+
     @abstractmethod
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         """The game's phase boundaries (``{times:{kickoff,...}, ok, source}``).

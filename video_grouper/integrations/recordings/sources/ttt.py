@@ -274,6 +274,45 @@ class TTTRecordingSink(IRecordingSink):
         except Exception as e:
             logger.warning("TTT: attaching %s failed: %s", group_dir, e)
 
+    def recording_ref(self, group_dir: str) -> str | None:
+        try:
+            from video_grouper.models import DirectoryState
+
+            return DirectoryState(group_dir).ttt_recording_id or None
+        except Exception:  # noqa: BLE001 -- no state: no id
+            return None
+
+    async def video_unavailable(
+        self,
+        group_dir: str,
+        video_url: str,
+        reason: str,
+        *,
+        recording_ref: str | None = None,
+    ) -> bool:
+        recording_id = recording_ref or self.recording_ref(group_dir)
+        if not recording_id or not await self._signed_in():
+            return False
+        try:
+            result = await asyncio.to_thread(
+                self._client.mark_recording_video_unavailable,
+                recording_id,
+                video_url,
+                reason,
+            )
+            if result is None:
+                return False
+            logger.info(
+                "TTT: %s marked unavailable for %s (%s video(s))",
+                video_url,
+                _dir_name(group_dir),
+                result.get("marked"),
+            )
+            return True
+        except Exception as e:
+            logger.warning("TTT: marking %s unavailable failed: %s", video_url, e)
+            return False
+
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         fields = phases_to_session_fields(payload)
         return bool(fields) and await self._write_session(group_dir, fields)
