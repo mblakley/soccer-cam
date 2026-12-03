@@ -2856,8 +2856,7 @@ misalignment — a wrong frame is 30–80). Wired into both CLIs.
 ## EXP-BALL-20: cross-game validation (Irondequoit) — generalizes, but the mj40 default was overfit (2026-07-02)
 
 Every labeled Reolink game except Spencerport and Irondequoit 06.15 was IN the reference-label training set (Cleveland=val, rest=train),
-so the only clean 2nd held-out game is **Irondequoit 06.15** (no reference detections → excluded from the
-reference-label build → held out from this detector; its human-label sets had been training data in the
+so the only clean 2nd held-out game is **Irondequoit 06.15** (held out from this detector; its human-label sets had been training data in the
 earlier EXP-BALL-14 recall run, 2026-06-26; n=27 GT in span, so noisy but directional). Dumped with the hard-neg model,
 swept:
 
@@ -4395,8 +4394,7 @@ are repo-resident.
 the corrected curve's own rows now show it directly: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) vs the reference model
 0.958 / 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
-active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field where
-the reference model is genuinely uncertain (low-conf). This is the producer side of the EXP-BALL-03 normal-eval fix:
+active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-BALL-03 normal-eval fix:
 not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real production game (6/15 Reolink,
 first post-contrast-calibration game). (6/15's labels were training data in the EXP-BALL-13/14 recall run of
 2026-06-26; from EXP-BALL-20, 2026-07-02, 6/15 is a held-out evaluation game.)
@@ -4416,9 +4414,9 @@ far/seeded gate, so every selected frame is reachable today; the pre-seeded hint
   far_cut=0; set appears in `/api/far-label` list; `/strip/{i}` for first/mid/last → 200 image/jpeg ~5.4 MB.
 - **Vision check (per the verify-label-semantics rule):** overlaid the seeded hint + tightened polygon +
   NORM_Y line on 4 frames spread across conf+time and Read them. Confirmed: all hints in the NORMAL mid/near
-  band, on-field, inside the human polygon; detections genuinely uncertain (conf 0.10-0.31) — f1980 (0.177)
+  band, on-field, inside the human polygon; hard cases — f1980's hint
   fires on a yellow-shirt player while the true ball sits far-right on the ground (a real FP-on-person the
-  labeler will correct); f29280 (0.098) at a player's feet/shadow; f70900 (0.152) at a player by the corner
+  labeler will correct); f29280 at a player's feet/shadow; f70900 at a player by the corner
   flag; f102120 (0.305) in a goalmouth scramble. These ARE the discrimination-bottleneck cases = the point.
 - All protected jobs alive after the work: orchestrator (3620), iter_run/curve (280), and detect_0615
   finished cleanly on its own (DONE, 5408/5408). curve.jsonl unchanged by this work (N=1,2 rows pre-existing).
@@ -4623,9 +4621,9 @@ never trust the curve row alone.
 ## EXP-004: ONNX trajectory gap mining (2026-03-29)
 
 **Hypothesis:** When ONNX detects a ball in r0 in frames N and N+2 but not N+1, the ball is likely still there in N+1 — the model just missed it.
-**Method:** `exp1_onnx_gaps.py` — finds frames with no detection between linked detections in the r0 labels (labels from a reference model).
+**Method:** `exp1_onnx_gaps.py` — gap mining on the r0 labels (labels from a reference model).
 **Result:** 11,425 gap candidates across 9 games (avg 1,269/game).
-**Conclusion:** Gaps are real and frequent. Most gaps are 1-3 frames — brief occlusions or model uncertainty. Provides high-quality training targets.
+**Conclusion:** Gaps are real and frequent. Most gaps are 1-3 frames — brief occlusions or model uncertainty.
 **Data:** `F:/training_data/experiments/exp1_onnx_gaps.json`
 **Code:** `training/experiments/exp1_onnx_gaps.py`
 

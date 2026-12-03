@@ -112,7 +112,7 @@ It must be refactored into an importable, side-effect-free module the production
 combine done (combined.mp4)
         │
         ▼
-[A] phase_detect pipeline step  ── needs: combined.mp4 + field_polygon (+ ball sidecar if present)
+[A] phase_detect pipeline step  ── needs: combined.mp4 + field_polygon (+ camera-framing sidecar if present)
         │  emits KO/HT/2H/END + confidence(ok) to the manifest & game.json (source="phase_fused")
         │
         ├─ game_start_method == phase_detection AND fit ok?
@@ -213,9 +213,9 @@ combine done (combined.mp4)
 
 1. **Detector deps in the production bundle.** Confirm the `phase_detect` step's `requires`
    (onnxruntime/cv2/av + person model) and that `field_detect` runs before it in the default pipeline.
-   Whistle-only is the floor; KO leans on field-polygon + (optional) ball sidecar.
-2. **Ball sidecar timing.** The detector's KO/2H lean on ball restarts read from the ball sidecar
-   (the `autocam_gui` provider's per-frame output). At the phase-detect stage that sidecar may not exist yet → confirm ordering, or run KO on whistle+player-curve
+   Whistle-only is the floor; KO leans on field-polygon + (optional) camera-framing sidecar.
+2. **Sidecar timing.** The detector's KO/2H lean on ball restarts read from the camera-framing sidecar
+   (the `autocam_gui` provider's per-frame output, a proxy for the ball's position). At the phase-detect stage that sidecar may not exist yet → confirm ordering, or run KO on whistle+player-curve
    only when the sidecar is absent (degraded but workable).
 3. **Verify trigger transport.** Reuse the reprocess queue, the generic `pending-commands` channel, or
    a new `pipeline_questions` batch? Confirm which is cleanest for "verify N transitions at once."
