@@ -1511,7 +1511,7 @@ data-scaling study.
   iter_run (280, N=4 worker), `detect_0610.py` (6900, advancing 300/5736), annotation 8642 (9688) — no
   restart; `curve.jsonl` unchanged (2 rows N=1,N=2). See EXP-DIST-05.
 
-### 2026-06-24 — Built 6/15 hard-NORMAL low-conf active-learning set `heat_0615_normlowconf1` (EXP-DIST-05)
+### 2026-06-24 — Built 6/15 hard-NORMAL active-learning set `heat_0615_normlowconf1` (EXP-DIST-05)
 - **The detector's bottleneck is NORMAL play, not far balls** — the corrected curve's own rows prove it:
   NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) vs the reference model 0.958/0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field — the normal-field discrimination cases (true ball vs players/shadows/
@@ -1642,7 +1642,8 @@ data-scaling study.
   sampled label is a small far ball near the far touchline; y 104–604 of 2160). They already (correctly)
   feed the HARD split; there was NO human normal-play GT, so the NORMAL split had to fall back to the
   confounded reference-derived proxy. Fix = **one new human pass**: built far-label set **`spc_normal1`
-  (141 frames, Spencerport 9460–10020 — a near/mid-field active-play stretch in the eval window, in the
+  (141 frames, Spencerport 9460–10020 — an active-play stretch in the eval window, expected to be near/mid-field (EXP-DIST-08: its labels are
+  far-third only), in the
   clean gap between spc_clip3 and spc_clip4)** with the canonical `farlabel_clip.py`; served live at
   `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=spc_normal1` (GET /api/far-label/
   spc_normal1 → 200, 141 frames). Wired `iter_run.py` + `reeval_clean.py` so the NORMAL split prefers

@@ -1,6 +1,6 @@
 # v4 heatmap detector — overnight experiment log (2026-06-15/16)
 
-**Goal:** prove a CPU/edge-runnable detector can beat the reference model (74% far-recall / 76% precision on the
+**Goal:** prove a CPU/edge-runnable detector can beat the reference model (74% far-recall / 76% overall recall on the
 Irondequoit held-out GT), **especially on far balls**. Architecture = dewarp (native-res field-band
 crop) + polygon-mask + multi-frame heatmap U-Net (`training/models/heatmap_net.py`).
 
