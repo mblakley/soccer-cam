@@ -6,8 +6,12 @@ mobile app), this pipeline converts those wall-clock timestamps into 30-second
 video clips and optionally compiles them into highlight reels.
 
 **Started**: 2026-02-28
-**Last updated**: 2026-11-28
+**Last updated**: 2026-12-03
 **Depends on**: team-tech-tools `feature/moment-tagging` branch (DB schema, API)
+
+> **2026-12-03:** manual reels can include clips from game videos on other sites, cut from a file
+> the user downloaded and imported on the `/imports` page (Soccer-Cam never downloads them). See
+> the phase 4 decisions log.
 
 > **Checked 2026-11-28.** Since the reconciliation below: #150 moved highlight reels onto the broadcast
 > view and off the untrimmed `combined.mp4`; #160 moved the reel and clip-request processors onto the

@@ -26,6 +26,7 @@ WEB_MODULES = [
     REPO / "video_grouper" / "web" / "config_editor.py",
     REPO / "video_grouper" / "web" / "stitch_calibration.py",
     REPO / "video_grouper" / "web" / "setup" / "router.py",
+    REPO / "video_grouper" / "web" / "video_imports_page.py",
 ]
 
 #: Annotation / labelling tools, served by training/annotation_server.py.

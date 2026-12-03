@@ -40,7 +40,14 @@ from pathlib import Path
 from ..integrations.work import HIGHLIGHT_REEL, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
-from ..utils.ffmpeg_utils import trim_video
+from ..utils.ffmpeg_utils import (
+    ClipProfile,
+    media_duration_seconds,
+    normalise_clip,
+    probe_clip_profile,
+    trim_video,
+)
+from ..utils.video_imports import VideoImportStore, game_label, missing_import_reason
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
 from .recording_locator import (
@@ -84,6 +91,15 @@ def reel_source_for(recording_dir: str, clip: dict) -> str | None:
 # TTT game_videos.video_type values that mean the full-field (panorama) upload.
 _FULL_FIELD_TYPES = ("full", "raw")
 
+# A provider's download can differ from the link's length by a rounding second.
+_IMPORT_LENGTH_TOLERANCE_S = 2.0
+
+
+def _joined(reasons: list[str]) -> str | None:
+    """The distinct reasons, in order, as one report (TTT keeps 500 chars)."""
+    unique = list(dict.fromkeys(reasons))
+    return " ".join(unique)[:500] if unique else None
+
 
 class HighlightReelProcessor(QueueProcessor):
     """Drains the highlight-reel queue. ``process_item`` runs the
@@ -112,6 +128,50 @@ class HighlightReelProcessor(QueueProcessor):
         # Suppress repeat "skipped — source not local" logs across
         # retries. Used by `_process_reel_from_clips`.
         self._already_skipped: set[str] = set()
+        # Game videos from other sources (YouTube, Veo, ...) the user
+        # downloaded and imported; external reel clips are cut from these.
+        self.imports = VideoImportStore(storage_path)
+
+    async def _external_source(
+        self, clip: dict, durations: dict[str, float | None]
+    ) -> tuple[str, float] | str:
+        """Where an external clip is cut from: this install's import of its
+        video and the import's offset (a clip at ``t`` on the link is at
+        ``t + offset`` in the file). A string when it can't be: the reason the
+        clip is left out, for the reel's report.
+
+        The clip must lie inside the import. An import of part of a video
+        (Trace offers one half at a time) holds only some of its clips, and a
+        clip added after the import can run past it: those are left out."""
+        path = self.imports.get(str(clip.get("video_id") or ""))
+        if path is None:
+            return missing_import_reason(clip)
+        offset = float((clip.get("imported") or {}).get("offset_seconds") or 0.0)
+        key = str(path)
+        if key not in durations:
+            try:
+                durations[key] = await asyncio.to_thread(media_duration_seconds, key)
+            except Exception:
+                durations[key] = None
+        length = durations[key]
+        end = float(clip.get("end_time") or 0.0) + offset
+        if length is None:
+            return (
+                f"The imported video for {game_label(clip)} can't be read; import "
+                "it again in Soccer-Cam."
+            )
+        start = float(clip.get("start_time") or 0.0) + offset
+        if start < -_IMPORT_LENGTH_TOLERANCE_S:
+            return (
+                f"This clip from {game_label(clip)} is before the start of the imported "
+                "file; import the part of the game it is in."
+            )
+        if end > length + _IMPORT_LENGTH_TOLERANCE_S:
+            return (
+                f"The imported video for {game_label(clip)} ends before this clip "
+                "does; import the full game video in Soccer-Cam."
+            )
+        return key, offset
 
     @property
     def queue_type(self) -> QueueType:
@@ -235,8 +295,19 @@ class HighlightReelProcessor(QueueProcessor):
             # Resolve every clip's source BEFORE claiming. If any are missing on
             # this install, another camera-manager may have them — bare return,
             # no claim, no fail.
-            resolved_sources = []
+            # (clip, source file, offset into it). Clips from other sources
+            # without a usable import are left out, with the reason reported.
+            resolved_sources: list[tuple[dict, str, float]] = []
+            skipped: list[str] = []
+            durations: dict[str, float | None] = {}
             for idx, clip in enumerate(clips):
+                if clip.get("kind") == "external":
+                    found = await self._external_source(clip, durations)
+                    if isinstance(found, str):
+                        skipped.append(found)
+                    else:
+                        resolved_sources.append((clip, found[0], found[1]))
+                    continue
                 recording_group_dir = clip.get("recording_group_dir")
                 resolved_dir = resolve_recording_dir(
                     self.storage_path, recording_group_dir
@@ -278,7 +349,21 @@ class HighlightReelProcessor(QueueProcessor):
                         self._already_skipped.add(reel_id)
                         await self.work.blocked(work_item, reason)
                     return
-                resolved_sources.append((clip, source))
+                resolved_sources.append((clip, source, 0.0))
+
+            # Nothing this install can cut: every clip is from another source
+            # and none is imported here. Don't claim it; say what's missing.
+            if not resolved_sources:
+                if reel_id not in self._already_skipped:
+                    self._already_skipped.add(reel_id)
+                    logger.info(
+                        "HIGHLIGHT_REEL: reel %s skipped — no clip's video is imported here",
+                        reel_id,
+                    )
+                    await self.work.blocked(
+                        work_item, _joined(skipped) or "No clip can be cut here."
+                    )
+                return
 
             # We resolved this reel — clear any prior skip suppression so a
             # future state change re-logs.
@@ -319,27 +404,64 @@ class HighlightReelProcessor(QueueProcessor):
             # fractional seconds that int() would otherwise truncate.
             tmpdir = tempfile.mkdtemp(prefix=f"reel-{reel_id}-")
             trimmed_paths: list[str] = []
-            for idx, (clip, source) in enumerate(resolved_sources):
+            # Clips from other sources differ in size, frame rate and audio:
+            # then every clip is re-encoded to one profile so they join. A reel
+            # of Soccer-Cam footage only is stream-copied as before.
+            mixed = any(c.get("kind") == "external" for c, _, _ in resolved_sources)
+            profile: ClipProfile | None = None
+            if mixed:
+                try:
+                    profile = await asyncio.to_thread(
+                        probe_clip_profile, resolved_sources[0][1]
+                    )
+                except Exception:
+                    profile = ClipProfile()
+            for idx, (clip, source, offset) in enumerate(resolved_sources):
                 start, end = extract_offsets(clip)
                 duration = end - start
                 if duration <= 0:
                     raise ValueError(
                         f"Clip {idx} has non-positive duration: start={start} end={end}"
                     )
+                start, end = start + offset, end + offset
                 out_path = os.path.join(tmpdir, f"clip-{idx:03d}.mp4")
-                ok = await trim_video(
-                    source, out_path, f"{start:.3f}", f"{duration:.3f}"
-                )
-                if not ok:
-                    raise RuntimeError(
-                        f"trim_video failed for clip {idx} ({source} {start}-{end})"
+                if profile is not None:
+                    try:
+                        await normalise_clip(source, start, end, out_path, profile)
+                    except Exception as exc:
+                        if clip.get("kind") != "external":
+                            raise
+                        # One unreadable import leaves its clip out, not the reel.
+                        logger.warning(
+                            "HIGHLIGHT_REEL: reel %s clip %d (%s) left out: %s",
+                            reel_id,
+                            idx,
+                            source,
+                            exc,
+                        )
+                        skipped.append(
+                            f"A clip from {game_label(clip)} couldn't be cut from "
+                            "its imported video."
+                        )
+                        continue
+                else:
+                    ok = await trim_video(
+                        source, out_path, f"{start:.3f}", f"{duration:.3f}"
                     )
+                    if not ok:
+                        raise RuntimeError(
+                            f"trim_video failed for clip {idx} ({source} {start}-{end})"
+                        )
                 trimmed_paths.append(out_path)
                 await self._report_progress(
                     work_item,
                     "trimming",
                     int((idx + 1) * 100 / total_clips),
                 )
+
+            if not trimmed_paths:
+                raise RuntimeError("No clip could be cut. " + (_joined(skipped) or ""))
+            left_out = _joined(skipped)
 
             # Concatenate via the existing HighlightCompilationTask.
             await self._report_progress(work_item, "concatenating", 0)
@@ -395,6 +517,7 @@ class HighlightReelProcessor(QueueProcessor):
                     {
                         "file_path": final_output_path,
                         "youtube_video_id": existing_yt_id,
+                        "unrenderable_reason": left_out,
                     },
                 )
                 logger.info(
@@ -453,7 +576,11 @@ class HighlightReelProcessor(QueueProcessor):
             # Report back.
             await self.work.complete(
                 work_item,
-                {"file_path": final_output_path, "youtube_video_id": youtube_video_id},
+                {
+                    "file_path": final_output_path,
+                    "youtube_video_id": youtube_video_id,
+                    "unrenderable_reason": left_out,
+                },
             )
             logger.info(
                 "HIGHLIGHT_REEL: reel %s ready (youtube_video_id=%s)",

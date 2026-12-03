@@ -175,13 +175,21 @@ class TestTTTApiClient(unittest.TestCase):
         self.client.get_pending_highlights("cam-1", "m-1")
         params = self.client._http.request.call_args[1]["params"]
         self.assertEqual(
-            params, {"status": "pending", "camera_id": "cam-1", "machine_id": "m-1"}
+            params,
+            {
+                "status": "pending",
+                "camera_id": "cam-1",
+                "machine_id": "m-1",
+                "external_sources": "true",
+            },
         )
 
         self.client._http.request = Mock(return_value=_mock_response(200, {"id": "r"}))
         self.client.claim_highlight("r", "cam-1", "m-1")
         body = self.client._http.request.call_args[1]["json"]
-        self.assertEqual(body, {"camera_id": "cam-1", "machine_id": "m-1"})
+        self.assertEqual(
+            body, {"camera_id": "cam-1", "machine_id": "m-1", "external_sources": True}
+        )
 
         self.client._http.request = Mock(return_value=_mock_response(200, []))
         self.client.register_recordings("cam-1", "team-1", [], "m-1")
@@ -193,9 +201,52 @@ class TestTTTApiClient(unittest.TestCase):
     def test_reel_calls_without_a_machine_id_send_none(self):
         self.client._http.request = Mock(return_value=_mock_response(200, []))
         self.client.get_pending_highlights("cam-1")
-        self.assertNotIn("machine_id", self.client._http.request.call_args[1]["params"])
+        params = self.client._http.request.call_args[1]["params"]
+        self.assertNotIn("machine_id", params)
+        # Without an id TTT can't tell which install imported a video.
+        self.assertNotIn("external_sources", params)
         self.client.register_recordings("cam-1", "team-1", [])
         self.assertNotIn("machine_id", self.client._http.request.call_args[1]["params"])
+
+    def test_video_import_calls(self):
+        self.client._http.request = Mock(return_value=_mock_response(200, []))
+        self.client.get_highlight_clip_sources("r-1", "m-1")
+        args, kwargs = self.client._http.request.call_args
+        self.assertEqual(args[0], "GET")
+        self.assertTrue(args[1].endswith("/api/internal/highlights/r-1/clip-sources"))
+        self.assertEqual(kwargs["params"], {"machine_id": "m-1"})
+
+        self.client._http.request = Mock(return_value=_mock_response(201, {"id": "i"}))
+        self.client.register_video_import("v-1", "m-1", 5400.5, 2.0)
+        args, kwargs = self.client._http.request.call_args
+        self.assertEqual(args[0], "POST")
+        self.assertTrue(args[1].endswith("/api/internal/video-imports"))
+        self.assertEqual(
+            kwargs["json"],
+            {
+                "video_id": "v-1",
+                "machine_id": "m-1",
+                "duration_seconds": 5400.5,
+                "offset_seconds": 2.0,
+            },
+        )
+
+        self.client._http.request = Mock(return_value=_mock_response(204, None))
+        self.client.remove_video_import("v-1", "m-1")
+        args, kwargs = self.client._http.request.call_args
+        self.assertEqual(args[0], "DELETE")
+        self.assertTrue(args[1].endswith("/api/internal/video-imports/v-1"))
+
+    def test_complete_reports_the_clips_left_out(self):
+        self.client._http.request = Mock(return_value=_mock_response(200, {"id": "r"}))
+        self.client.complete_highlight(
+            "r",
+            file_path="/f.mp4",
+            youtube_video_id="yt",
+            unrenderable_reason="x" * 600,
+        )
+        body = self.client._http.request.call_args[1]["json"]
+        self.assertEqual(len(body["unrenderable_reason"]), 500)
 
     def test_start_clip_request(self):
         data = {"id": "cr1", "status": "in_progress"}

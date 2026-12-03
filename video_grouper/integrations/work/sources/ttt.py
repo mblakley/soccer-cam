@@ -51,6 +51,7 @@ import logging
 from collections.abc import Awaitable, Collection
 from typing import Any
 
+from video_grouper.api_integrations.ttt_api import TTTApiError
 from video_grouper.integrations.registry import provides
 
 from ..base import (
@@ -158,6 +159,25 @@ class TTTWorkSource(IWorkSource):
                 return
         self._reel_camera.pop(item.id, None)
 
+    def _game_clips(self, reel_id: str) -> list[dict[str, Any]]:
+        """A game-clip reel's clips, each saying where it is cut from.
+
+        The clip-sources endpoint names clips from other sources (a YouTube or
+        Veo game video, cut from this install's import of it). A server
+        without it (404), or an install with no machine id, gets the plain
+        game-clips list, where every clip is a Soccer-Cam recording.
+        """
+        machine_id = self._machine()
+        if machine_id:
+            try:
+                rows = self._client.get_highlight_clip_sources(reel_id, machine_id)
+            except TTTApiError as exc:
+                if exc.status_code != 404:
+                    raise
+            else:
+                return [{**row, "id": row.get("game_clip_id")} for row in rows or []]
+        return self._client.get_highlight_game_clips(reel_id) or []
+
     @staticmethod
     def _unsupported(verb: str, item: WorkItem) -> NotImplementedError:
         return NotImplementedError(f"TTT has no '{verb}' for {item.kind} work")
@@ -243,10 +263,11 @@ class TTTWorkSource(IWorkSource):
     async def details(self, item: WorkItem) -> dict[str, Any]:
         if item.kind == HIGHLIGHT_REEL:
             if item.payload.get("source", "manual") == "moment_tagger":
-                fetch = self._client.get_highlight_moment_clips
+                clips = await asyncio.to_thread(
+                    self._client.get_highlight_moment_clips, item.id
+                )
             else:
-                fetch = self._client.get_highlight_game_clips
-            clips = await asyncio.to_thread(fetch, item.id)
+                clips = await asyncio.to_thread(self._game_clips, item.id)
             self._remember_reel_camera(item, clips or [])
             return {"clips": clips or []}
         if item.kind == REPROCESS:
@@ -315,6 +336,7 @@ class TTTWorkSource(IWorkSource):
                 item.id,
                 file_path=result["file_path"],
                 youtube_video_id=result.get("youtube_video_id"),
+                unrenderable_reason=result.get("unrenderable_reason"),
             )
             return
         if item.kind == PROCESS_RECORDING:

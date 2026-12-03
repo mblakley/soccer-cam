@@ -1530,3 +1530,257 @@ async def compile_clips(
 
     logger.info(f"Compiled {len(clip_paths)} clips into: {output_path}")
     return output_path
+
+
+# ---------------------------------------------------------------------------
+# Reel clips from mixed sources: cut and normalise to one profile
+# ---------------------------------------------------------------------------
+
+
+class ClipProfile:
+    """The one format every clip of a mixed-source reel is re-encoded to, so
+    :func:`combine_videos` can stream-copy them end to end: one frame size
+    (sources of another shape are letterboxed), one constant frame rate, and
+    stereo AAC at one sample rate (silence for a source with no audio)."""
+
+    __slots__ = ("width", "height", "fps", "sample_rate")
+
+    def __init__(
+        self,
+        width: int = 1920,
+        height: int = 1080,
+        fps: int = 30,
+        sample_rate: int = 48000,
+    ):
+        self.width = width - width % 2
+        self.height = height - height % 2
+        self.fps = fps
+        self.sample_rate = sample_rate
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, ClipProfile) and (
+            self.width,
+            self.height,
+            self.fps,
+            self.sample_rate,
+        ) == (other.width, other.height, other.fps, other.sample_rate)
+
+    def __repr__(self) -> str:
+        return (
+            f"ClipProfile({self.width}x{self.height}@{self.fps}, {self.sample_rate} Hz)"
+        )
+
+
+#: How far before a clip's end its source may stop: the final frame is held
+#: over the gap. More than this and the cut fails.
+_CLIP_END_SLACK_S = 1.0
+
+#: A mixed reel is never encoded taller than this: a 4K panorama clip next to
+#: a 720p download would otherwise upscale the download and quadruple the
+#: encode time for no visible gain.
+MAX_REEL_HEIGHT = 1080
+
+
+def probe_clip_profile(path: str) -> ClipProfile:
+    """The profile a mixed reel takes from one of its own videos: that video's
+    frame size, capped at :data:`MAX_REEL_HEIGHT`, at 30 fps."""
+    with av_open_read(path) as container:
+        stream = container.streams.video[0]
+        width, height = stream.width, stream.height
+    if height > MAX_REEL_HEIGHT:
+        width = round(width * MAX_REEL_HEIGHT / height)
+        height = MAX_REEL_HEIGHT
+    return ClipProfile(width, height)
+
+
+def media_duration_seconds(path: str) -> float | None:
+    """A file's length in seconds, or None when it has no readable video."""
+    with av_open_read(path) as container:
+        if not container.streams.video:
+            return None
+        if container.duration:
+            return container.duration / 1_000_000
+        stream = container.streams.video[0]
+        if stream.duration and stream.time_base:
+            return float(stream.duration * stream.time_base)
+    return None
+
+
+def _letterbox(frame, profile: ClipProfile):
+    """``frame`` scaled to fit the profile, on black bars, as yuv420p."""
+    import numpy as np
+
+    scale = min(profile.width / frame.width, profile.height / frame.height)
+    w = max(2, int(frame.width * scale) // 2 * 2)
+    h = max(2, int(frame.height * scale) // 2 * 2)
+    if (w, h) == (profile.width, profile.height):
+        return frame.reformat(width=w, height=h, format="yuv420p")
+    scaled = frame.reformat(width=w, height=h, format="rgb24").to_ndarray()
+    canvas = np.zeros((profile.height, profile.width, 3), dtype=np.uint8)
+    top, left = (profile.height - h) // 2, (profile.width - w) // 2
+    canvas[top : top + h, left : left + w] = scaled
+    return av.VideoFrame.from_ndarray(canvas, format="rgb24").reformat(format="yuv420p")
+
+
+def _normalise_clip_sync(
+    input_path: str,
+    start_sec: float,
+    end_sec: float,
+    output_path: str,
+    profile: ClipProfile,
+) -> bool:
+    """Cut ``[start_sec, end_sec)`` of ``input_path`` and re-encode it to
+    ``profile`` (H.264 yuv420p at a constant frame rate, stereo AAC)."""
+    from fractions import Fraction
+
+    import numpy as np
+
+    duration = end_sec - start_sec
+    if duration <= 0:
+        raise ValueError(f"non-positive clip length: {start_sec}-{end_sec}")
+    n_frames = max(1, round(duration * profile.fps))
+    n_samples = round(duration * profile.sample_rate)
+
+    with (
+        av_open_read(input_path) as inp,
+        av_open_write(output_path, options={"movflags": "faststart"}) as out,
+    ):
+        vin = inp.streams.video[0]
+        ain = inp.streams.audio[0] if inp.streams.audio else None
+
+        vout = out.add_stream("libx264", rate=profile.fps)
+        vout.width, vout.height = profile.width, profile.height
+        vout.pix_fmt = "yuv420p"
+        vout.options = {"preset": "fast", "crf": "20"}
+
+        aout = out.add_stream("aac", rate=profile.sample_rate, layout="stereo")
+        aout.bit_rate = 128000
+        resampler = av.AudioResampler(
+            format="fltp", layout="stereo", rate=profile.sample_rate
+        )
+        # Both encoders are opened before the first packet is muxed: the MP4
+        # header is written then, and needs the AAC encoder's extradata.
+        vout.codec_context.open(strict=False)
+        aout.codec_context.open(strict=False)
+        frame_size = aout.codec_context.frame_size or 1024
+
+        # Audio is gathered as planar samples, trimmed to the window, then
+        # encoded in encoder-sized frames with exact pts.
+        audio_buf = np.zeros((2, 0), dtype=np.float32)
+        audio_started = False
+
+        def emit_video(frame, index: int) -> None:
+            out_frame = _letterbox(frame, profile)
+            out_frame.pts = index
+            out_frame.time_base = Fraction(1, profile.fps)
+            for pkt in vout.encode(out_frame):
+                out.mux(pkt)
+
+        target_pts = int(start_sec / vin.time_base) if vin.time_base else 0
+        inp.seek(max(0, target_pts), stream=vin, backward=True, any_frame=False)
+
+        emitted = 0
+        last_video_time = None
+        pending = None  # last decoded frame at/before the next output instant
+        video_done = False
+        audio_done = ain is None
+        streams = [vin] + ([ain] if ain is not None else [])
+        for packet in inp.demux(streams):
+            if video_done and audio_done:
+                break
+            try:
+                frames = packet.decode()
+            except (av.InvalidDataError, av.error.FFmpegError):
+                continue
+            for frame in frames:
+                if frame.time is None:
+                    continue
+                rel = frame.time - start_sec
+                if packet.stream is vin and not video_done:
+                    # Constant frame rate: output instant k/fps shows the
+                    # latest source frame at or before it.
+                    while (
+                        pending is not None
+                        and emitted < n_frames
+                        and emitted / profile.fps < rel
+                    ):
+                        emit_video(pending, emitted)
+                        emitted += 1
+                    pending = frame
+                    last_video_time = frame.time
+                    if rel >= duration:
+                        video_done = True
+                elif packet.stream is ain and not audio_done:
+                    if rel + frame.samples / (frame.sample_rate or 1) <= 0:
+                        continue
+                    for res in resampler.resample(frame):
+                        data = res.to_ndarray().reshape(2, -1).astype(np.float32)
+                        if not audio_started:
+                            lead = int(round(-min(0.0, rel) * profile.sample_rate))
+                            data = data[:, lead:]
+                            audio_started = True
+                        audio_buf = np.concatenate([audio_buf, data], axis=1)
+                    if audio_buf.shape[1] >= n_samples:
+                        audio_done = True
+        # The last frame may be held over the final instants (frame-rate
+        # rounding), but a source that stops well short of the clip is a
+        # wrong or truncated file, not a clip to pad with a frozen frame.
+        if last_video_time is None or last_video_time < end_sec - _CLIP_END_SLACK_S:
+            raise RuntimeError(
+                f"no video frames between {start_sec}s and {end_sec}s "
+                f"(source video ends at {last_video_time or 0:.1f}s)"
+            )
+        while pending is not None and emitted < n_frames:
+            emit_video(pending, emitted)
+            emitted += 1
+        for pkt in vout.encode(None):
+            out.mux(pkt)
+
+        # Trim or pad (silence) the audio to the clip's exact length.
+        audio = audio_buf[:, :n_samples]
+        if audio.shape[1] < n_samples:
+            audio = np.concatenate(
+                [audio, np.zeros((2, n_samples - audio.shape[1]), dtype=np.float32)],
+                axis=1,
+            )
+        for offset in range(0, n_samples, frame_size):
+            chunk = np.ascontiguousarray(audio[:, offset : offset + frame_size])
+            af = av.AudioFrame.from_ndarray(chunk, format="fltp", layout="stereo")
+            af.sample_rate = profile.sample_rate
+            af.pts = offset
+            af.time_base = Fraction(1, profile.sample_rate)
+            for pkt in aout.encode(af):
+                out.mux(pkt)
+        for pkt in aout.encode(None):
+            out.mux(pkt)
+    return True
+
+
+async def normalise_clip(
+    input_path: str,
+    start_sec: float,
+    end_sec: float,
+    output_path: str,
+    profile: ClipProfile,
+    timeout: int = FFMPEG_TIMEOUT,
+) -> str:
+    """Cut a clip and re-encode it to ``profile`` (see :class:`ClipProfile`).
+
+    Writes to a temp file first, then renames, so a crash never leaves a
+    partial MP4 at ``output_path``. Raises on failure."""
+    temp_output = output_path + ".tmp"
+    try:
+        await _run_in_thread_with_timeout(
+            _normalise_clip_sync,
+            input_path,
+            start_sec,
+            end_sec,
+            temp_output,
+            profile,
+            timeout=timeout,
+        )
+    except BaseException:
+        _cleanup_temp(temp_output)
+        raise
+    os.replace(temp_output, output_path)
+    return output_path
