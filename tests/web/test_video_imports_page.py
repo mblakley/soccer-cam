@@ -154,3 +154,58 @@ def test_an_import_no_reel_needs_is_offered_for_removal(web, ttt, tmp_path):
     page = web.get("/imports").text
     assert "Other imported videos" in page
     assert VIDEO_ID in page
+
+
+def test_a_refused_replacement_keeps_the_working_import(web, ttt, tmp_path):
+    good = _video(tmp_path / "good.mp4", secs=4)
+    web.post("/imports", data={"video_id": VIDEO_ID, "path": str(good)})
+    kept = tmp_path / "storage" / "imports" / f"{VIDEO_ID}.mp4"
+    before = kept.read_bytes()
+
+    ttt.register_video_import.side_effect = TTTApiError("x", status_code=400)
+    short = _video(tmp_path / "short.mp4", secs=1)
+    web.post("/imports", data={"video_id": VIDEO_ID, "path": str(short)})
+
+    assert kept.read_bytes() == before
+    assert not list(kept.parent.glob("*.part"))
+
+
+@pytest.mark.parametrize(
+    "video_id, path, message",
+    [
+        ("../../config", "x.mp4", "Not a video id"),
+        (VIDEO_ID, r"\\server\share\game.mp4", "network paths"),
+        (VIDEO_ID, "//server/share/game.mp4", "network paths"),
+    ],
+)
+def test_bad_ids_and_network_paths_are_refused_before_anything_happens(
+    web, ttt, video_id, path, message
+):
+    resp = web.post(
+        "/imports", data={"video_id": video_id, "path": path}, follow_redirects=True
+    )
+    assert message in resp.text
+    ttt.register_video_import.assert_not_called()
+
+
+def test_remove_refuses_a_bad_id_without_calling_the_server(web, ttt):
+    resp = web.post(
+        "/imports/remove", data={"video_id": "x/../../y"}, follow_redirects=True
+    )
+    assert "Not a video id" in resp.text
+    ttt.remove_video_import.assert_not_called()
+
+
+def test_the_mounted_page_refuses_a_cross_site_post(tmp_path):
+    # The app's own Origin check guards the page's POSTs (no router-level check).
+    from video_grouper.utils.config import TTTConfig
+    from video_grouper.web.auth_server import create_app
+
+    app = create_app(TTTConfig(), str(tmp_path))
+    client = TestClient(app, base_url="http://localhost:8765")
+    resp = client.post(
+        "/imports",
+        data={"video_id": VIDEO_ID, "path": "x.mp4"},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert resp.status_code == 403

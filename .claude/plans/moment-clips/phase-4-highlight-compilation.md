@@ -209,9 +209,11 @@ Veo, Hudl, Trace, ...). Video processing stays on the user's machine, and
 - **Import, don't download.** The user downloads the game video with the site's
   own download feature and imports the file on the local `/imports` page
   (`video_grouper/web/video_imports_page.py`). Soccer-Cam copies it to
-  `<storage>/imports/<video_id>.mp4` (`video_grouper/utils/video_imports.py`,
-  copied under a `.part` name and renamed, so a half copy is never used) and
-  reports the import to TTT (`POST /api/internal/video-imports`, with the file's
+  `<storage>/imports/<video_id>.mp4` (`video_grouper/utils/video_imports.py`):
+  staged under a unique `.part` name and renamed over any earlier import only
+  once TTT accepts it, so a half copy is never used and a refused replacement
+  leaves the working one. MP4-family files only (`.mp4`, `.m4v`, `.mov`);
+  network paths are refused. It reports the import to TTT (`POST /api/internal/video-imports`, with the file's
   length and an offset). TTT refuses a file shorter than the clips on that
   video ("a different or shortened video"), and the local copy is then removed.
 - **Where clips come from.** For a manual reel the work source asks
@@ -229,12 +231,21 @@ Veo, Hudl, Trace, ...). Video processing stays on the user's machine, and
 - **Left out, not failed.** An external clip with no import, an import too short
   for it, or one that fails to cut is left out of the render, and the reasons
   go back with the completed reel (`unrenderable_reason`, first 500 chars). A
-  reel whose clips are all left out is reported as blocked and not claimed. The
+  reel whose clips are all left out before the claim (no import, or outside the
+  file) is reported as blocked and not claimed; one whose every cut then fails
+  (a file that looked fine but doesn't decode) is claimed already, so it fails,
+  with the reasons as its error. The
   missing-import reason starts "Import the video for <date> vs <opponent>"; TTT
   matches that and points the user at the reel page's download instructions.
 - **One format.** Clips from other sources differ in frame size, frame rate and
   audio, and `combine_videos` stream-copies. A reel with any external clip
   re-encodes every clip with PyAV (`normalise_clip` in `utils/ffmpeg_utils.py`)
   to the first clip's frame size (at most 1080 high), letterboxed, 30 fps
-  H.264 yuv420p, and 48 kHz stereo AAC (silence for a silent source). A reel of
-  Soccer-Cam footage only is stream-copied as before.
+  H.264 yuv420p with no B-frames (so each clip starts at DTS 0 and the join
+  leaves no gap at a seam), and 48 kHz stereo AAC placed on the clip's own
+  timeline (a late or gappy source track keeps its timing; silence for a silent
+  source) and ending with the video. Clip times count from the start of the
+  file's timeline, not timestamp 0. A reel of Soccer-Cam footage only is
+  stream-copied as before. Known, not changed here: the join adds about 6 ms of
+  audio per clip from AAC frame padding (measured: 149 ms over 24 clips), as it
+  does for any reel.

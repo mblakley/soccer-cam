@@ -29,6 +29,7 @@ from video_grouper.utils.video_imports import (
     IMPORT_EXTENSIONS,
     VideoImportError,
     VideoImportStore,
+    canonical_video_id,
     game_label,
 )
 from video_grouper.web import chrome as _chrome
@@ -177,7 +178,9 @@ def build_router(client: Any, storage_path: str) -> APIRouter:
 
         listed = {str(n.get("video_id")) for n in needs}
         leftovers = [
-            p.stem for p in sorted(store.root.glob("*.mp4")) if p.stem not in listed
+            p.stem
+            for p in sorted(store.root.glob("*.mp4"))
+            if p.stem not in listed and store.get(p.stem) is not None
         ]
         if problem:
             body_list = f'<div class="banner banner--warn">{problem}</div>'
@@ -227,6 +230,10 @@ def build_router(client: Any, storage_path: str) -> APIRouter:
     def import_video(
         video_id: str = Form(""), path: str = Form(""), offset: str = Form("0")
     ) -> Response:
+        try:
+            video_id = canonical_video_id(video_id)
+        except VideoImportError as exc:
+            return _back("bad", str(exc))
         machine_id = machine_id_or_none(storage_path)
         if machine_id is None:
             return _back("bad", "This computer has no Soccer-Cam id yet.")
@@ -235,17 +242,18 @@ def build_router(client: Any, storage_path: str) -> APIRouter:
         except ValueError:
             return _back("bad", "The offset must be a number of seconds.")
         try:
-            duration = store.import_file(_clean_path(path), video_id)
+            staged, duration = store.stage(_clean_path(path))
         except VideoImportError as exc:
             return _back("bad", str(exc))
         except OSError as exc:
             return _back("bad", f"The file couldn't be copied: {exc}")
         try:
+            # The server checks the file against the clips first; only then
+            # does it replace an earlier import, which a refusal leaves intact.
             client.register_video_import(video_id, machine_id, duration, offset_s)
+            store.publish(staged, video_id)
         except Exception as exc:
-            # TTT must know about an import before a reel can be cut from it;
-            # keeping an unregistered copy would only hide the problem.
-            store.remove(video_id)
+            store.discard(staged)
             message = _api_detail(exc) if isinstance(exc, TTTApiError) else str(exc)
             return _back("bad", f"Not imported: {message}")
         return _back(
@@ -256,6 +264,10 @@ def build_router(client: Any, storage_path: str) -> APIRouter:
 
     @router.post("/imports/remove")
     def remove_import(video_id: str = Form("")) -> Response:
+        try:
+            video_id = canonical_video_id(video_id)
+        except VideoImportError as exc:
+            return _back("bad", str(exc))
         machine_id = machine_id_or_none(storage_path)
         if machine_id is not None:
             try:

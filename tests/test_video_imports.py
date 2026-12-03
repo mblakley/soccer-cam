@@ -45,8 +45,20 @@ def real_av_and_files(mock_ffmpeg, mock_file_system):
 
 
 def _make_video(
-    path: Path, w: int, h: int, fps: int, secs: float, *, audio: bool = True
+    path: Path,
+    w: int,
+    h: int,
+    fps: int,
+    secs: float,
+    *,
+    audio: bool = True,
+    tone_from: float | None = None,
+    audio_delay: float = 0.0,
+    first_pts: int = 0,
 ) -> Path:
+    """A test video. ``tone_from``: the audio is a loud tone from that second
+    (silence before). ``audio_delay``: the audio track starts that late.
+    ``first_pts``: the video's first frame timestamp, in frames."""
     with av.open(str(path), "w", format="mp4") as c:
         v = c.add_stream("libx264", rate=fps)
         v.width, v.height, v.pix_fmt = w, h, "yuv420p"
@@ -55,20 +67,26 @@ def _make_video(
             f = av.VideoFrame.from_ndarray(
                 np.full((h, w, 3), (i * 7) % 255, np.uint8), format="rgb24"
             )
-            f.pts = i
+            f.pts = first_pts + i
             for p in v.encode(f):
                 c.mux(p)
         for p in v.encode(None):
             c.mux(p)
         if a is not None:
-            n = int(secs * 44100)
+            n = int((secs - audio_delay) * 44100)
+            start = int(audio_delay * 44100)
             for o in range(0, n, 1024):
+                k = min(1024, n - o)
+                t = (start + o + np.arange(k)) / 44100
+                wave = np.where(
+                    t >= (tone_from if tone_from is not None else 1e9),
+                    0.5 * np.sin(2 * np.pi * 440 * t),
+                    0.0,
+                ).astype(np.float32)
                 af = av.AudioFrame.from_ndarray(
-                    np.zeros((1, min(1024, n - o)), np.float32),
-                    format="fltp",
-                    layout="mono",
+                    wave.reshape(1, -1), format="fltp", layout="mono"
                 )
-                af.sample_rate, af.pts = 44100, o
+                af.sample_rate, af.pts = 44100, start + o
                 for p in a.encode(af):
                     c.mux(p)
             for p in a.encode(None):
@@ -107,6 +125,7 @@ def test_import_copies_the_file_under_the_video_id(tmp_path):
         ("missing.mp4", None, "No file at"),
         ("notes.txt", b"hello", "isn't a video file"),
         ("broken.mp4", b"\x00" * 64, "can't be read as a video"),
+        ("game.mkv", b"\x00" * 64, "isn't a video file"),
     ],
 )
 def test_import_refuses_what_is_not_a_video(tmp_path, name, content, message):
@@ -150,7 +169,7 @@ def test_normalise_cuts_to_the_profile_with_exact_length(tmp_path):
         assert (v.width, v.height, v.average_rate) == (160, 90, 30)
         assert (a.rate, a.layout.name) == (48000, "stereo")
     assert _frames(out) == 75  # 2.5 s at 30 fps
-    assert not Path(str(out) + ".tmp").exists()
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_a_silent_odd_shaped_source_is_letterboxed_with_silence(tmp_path):
@@ -189,10 +208,66 @@ def test_a_cut_past_the_end_fails_and_leaves_no_file(tmp_path):
     with pytest.raises(RuntimeError, match="no video frames"):
         asyncio.run(normalise_clip(str(src), 10.0, 12.0, str(out), ClipProfile(64, 36)))
     assert not out.exists()
-    assert not Path(str(out) + ".tmp").exists()
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_tall_sources_set_a_profile_no_taller_than_1080(tmp_path):
     src = _make_video(tmp_path / "t.mp4", 384, 2160, 5, 1, audio=False)
     prof = probe_clip_profile(str(src))
     assert (prof.width, prof.height) == (192, 1080)
+
+
+def _loud_from(path: Path) -> float:
+    """The second the clip's audio first gets loud."""
+    with av.open(str(path)) as c:
+        for frame in c.decode(c.streams.audio[0]):
+            data = frame.to_ndarray()
+            hit = np.nonzero(np.abs(data).max(axis=0) > 0.1)[0]
+            if hit.size:
+                return frame.time + hit[0] / frame.sample_rate
+    return -1.0
+
+
+def test_audio_stays_where_it_is_in_the_source(tmp_path):
+    # The tone starts 2.0 s into the source; cut from 1.0 s, so 1.0 s into the clip.
+    src = _make_video(tmp_path / "t.mp4", 64, 36, 25, 5, tone_from=2.0)
+    out = tmp_path / "t-n.mp4"
+    asyncio.run(normalise_clip(str(src), 1.0, 4.0, str(out), ClipProfile(64, 36)))
+    assert _loud_from(out) == pytest.approx(1.0, abs=0.06)
+
+
+def test_audio_that_starts_late_in_the_source_starts_late_in_the_clip(tmp_path):
+    # The audio track only begins at 1.0 s (a tone throughout); the cut starts at 0.
+    src = _make_video(tmp_path / "d.mp4", 64, 36, 25, 4, tone_from=0.0, audio_delay=1.0)
+    out = tmp_path / "d-n.mp4"
+    asyncio.run(normalise_clip(str(src), 0.0, 3.0, str(out), ClipProfile(64, 36)))
+    assert _loud_from(out) == pytest.approx(1.0, abs=0.06)
+
+
+def test_clip_times_count_from_the_start_of_the_files_timeline(tmp_path):
+    # The first frame is at timestamp 5 s; the file's 0:00 is that frame.
+    src = _make_video(tmp_path / "o.mp4", 64, 36, 25, 3, audio=False, first_pts=125)
+    out = tmp_path / "o-n.mp4"
+    asyncio.run(normalise_clip(str(src), 0.0, 2.0, str(out), ClipProfile(64, 36)))
+    assert _frames(out) == 60
+    with pytest.raises(RuntimeError, match="no video frames"):
+        asyncio.run(
+            normalise_clip(
+                str(src), 3.1, 3.4, str(tmp_path / "x.mp4"), ClipProfile(64, 36)
+            )
+        )
+
+
+def test_joined_clips_do_not_drift(tmp_path):
+    src = _make_video(tmp_path / "s.mp4", 64, 36, 25, 4)
+    parts = []
+    for i in range(8):
+        part = tmp_path / f"p{i}.mp4"
+        asyncio.run(normalise_clip(str(src), 1.0, 3.0, str(part), ClipProfile(64, 36)))
+        parts.append(str(part))
+    reel = tmp_path / "reel.mp4"
+    assert asyncio.run(combine_videos(parts, str(reel)))
+    with av.open(str(reel)) as c:
+        times = sorted(f.time for f in c.decode(c.streams.video[0]))
+    assert len(times) == 480
+    assert times[420] == pytest.approx(14.0, abs=0.01)  # clip 8 starts on time
