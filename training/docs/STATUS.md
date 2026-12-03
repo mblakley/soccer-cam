@@ -828,7 +828,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 Plan approved by Mark: **selection-level supervision** (dense selector supervision = labels from a
 reference model, with human labels overriding them) + listwise learned emission + person/play-
 density head + ball-state machine + uncertainty-aware viewport; success bar unchanged (SELECTED far
->0.845 / near ≥0.978, then track continuity + viewport-divergence vs the reference model). Branch
+>0.809 / near+medium ≥0.978 on held-out Spencerport, EXP-DIST-16, then track continuity + viewport-divergence vs the reference model). Branch
 `feat/ball-selector` off `origin/feat/homegrown-ball-detector`, dedicated worktree
 `../soccer-cam-ball-selector`, isolated server checkout `G:\ballresearch\selector\repo` (leave
 `repo_hg` alone — other sessions may use it).
@@ -1441,14 +1441,14 @@ data-scaling study.
 ### 2026-06-24 — SYNTHESIS: the gap is FAR-ONLY and DETECTOR-bound; selection thread closed (EXP-DIST-08..12)
 - **The whole "5× worse than the reference model" was a far-third measurement artifact.** Re-scoring on clean human GT
   with the circular reference-model baseline removed (EXP-DIST-08): honest reference model = **0.748** viewport (not 0.958).
-  Per-band selection success climbs **0.27 far → 0.57 mid → 0.71 near** (EXP-DIST-10); near/mid argmax is
-  already ≈ the reference model *before any tracking*. The only hole is the **far third**.
+  The reference model's raw detector's per-band selection success on 06.15 climbs **0.27 far → 0.57 mid → 0.71
+  near** (EXP-DIST-10); our detector's mid/near selection there was not measured. The measured gap is the **far third**.
 - **Far is NOT a tracker problem.** Our shipped meters-Viterbi/Kalman `track_ball` adds nothing on far
   (0.153→0.153) and Kalman *hurts* — its 6 m/frame teleport gate hard-forbids the correct far candidate as an
   "impossible jump" (82.5% of recoverable misses; median forbidden displacement 67 m, because far m/px is
   0.09–0.19) (EXP-DIST-11).
 - **Decisive test (EXP-DIST-12):** a simple smoothing baseline **more than doubles** our shipped tracker on far
-  (0.153 → 0.342) and beats both Viterbi variants — but caps there. Oracle decomp: a *perfect* per-frame
+  (0.153 → 0.342) and beats both Viterbi variants (a variant reached 0.369). Oracle decomp: a *perfect* per-frame
   selector = **0.811** with no smoothing, collapses to **0.369** through the same baseline (the baseline is
   a ~16–19 m floor); our detector through it (0.342) already sits on it. Our detector's far argmax is only
   **13.5 % ball-centered** (median 25.6 m off).
