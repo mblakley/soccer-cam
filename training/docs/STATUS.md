@@ -1467,7 +1467,7 @@ data-scaling study.
   "impossible jump" (82.5% of recoverable misses; median forbidden displacement 67 m, because far m/px is
   0.09–0.19) (EXP-DIST-11).
 - **Decisive test (EXP-DIST-12):** a simple smoothing baseline **more than doubles** our shipped tracker on far
-  (0.153 → 0.342) and beats both Viterbi variants (a variant reached 0.369). Oracle decomp: a *perfect* per-frame
+  (0.153 → 0.342) and beats both Viterbi variants (an optional variant reached 0.369 on our detector's output). Oracle decomp: a *perfect* per-frame
   selector = **0.811** with no smoothing, collapses to **0.369** through the same baseline (the baseline is
   a ~16–19 m floor); our detector through it (0.342) already sits on it. Our detector's far argmax is only
   **13.5 % ball-centered** (median 25.6 m off).
