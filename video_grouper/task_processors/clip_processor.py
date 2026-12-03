@@ -9,10 +9,12 @@ import asyncio
 import json
 import logging
 import os
+import threading
+import time
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
 from video_grouper.utils.config import Config
-from video_grouper.utils.locking import FileLock
+from video_grouper.utils.youtube_upload import YouTubeUploadRejectedError
 
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
@@ -27,6 +29,18 @@ logger = logging.getLogger(__name__)
 UPLOAD_LEDGER_FILE = "clip_youtube_uploads.json"
 
 
+# One ClipProcessor per install works its queue one item at a time, so the
+# ledger is only shared between the event loop and the upload thread. A
+# process-local lock is enough, and unlike a lock file it cannot be left
+# behind by a crash.
+_LEDGER_LOCK = threading.Lock()
+
+
+class ServerUpdateFailedError(Exception):
+    """The server did not confirm the update. Retryable: the queue runs the
+    task again, and the saved YouTube id is reused rather than re-uploaded."""
+
+
 class UploadLedger:
     """Remembers a YouTube id from the moment the upload is accepted until the
     server has recorded it, so a restart in between reuses the id instead of
@@ -37,15 +51,29 @@ class UploadLedger:
         self.path = os.path.join(storage_path, UPLOAD_LEDGER_FILE)
 
     def _read(self) -> dict[str, str]:
-        if not os.path.exists(self.path):
-            return {}
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
-        except (OSError, json.JSONDecodeError) as exc:
-            logger.warning("CLIP_PROC: Could not read %s: %s", self.path, exc)
+            if not isinstance(data, dict):
+                raise ValueError(f"expected an object, got {type(data).__name__}")
+        except FileNotFoundError:
             return {}
-        return data if isinstance(data, dict) else {}
+        except (OSError, ValueError) as exc:
+            # Writes are atomic, so this is outside damage. Keep the file for
+            # recovery rather than overwrite the ids it may still hold.
+            aside = f"{self.path}.unreadable-{int(time.time())}"
+            logger.error(
+                "CLIP_PROC: Could not read %s (%s); moved it to %s",
+                self.path,
+                exc,
+                aside,
+            )
+            try:
+                os.replace(self.path, aside)
+            except OSError:
+                pass
+            return {}
+        return data
 
     def _write(self, data: dict[str, str]) -> None:
         tmp = f"{self.path}.tmp"
@@ -56,18 +84,18 @@ class UploadLedger:
         os.replace(tmp, self.path)
 
     def get(self, key: str) -> str | None:
-        with FileLock(self.path):
+        with _LEDGER_LOCK:
             value = self._read().get(key)
         return value if isinstance(value, str) and value else None
 
     def record(self, key: str, video_id: str) -> None:
-        with FileLock(self.path):
+        with _LEDGER_LOCK:
             data = self._read()
             data[key] = video_id
             self._write(data)
 
     def forget(self, key: str) -> None:
-        with FileLock(self.path):
+        with _LEDGER_LOCK:
             data = self._read()
             if data.pop(key, None) is not None:
                 self._write(data)
@@ -125,12 +153,14 @@ class ClipProcessor(QueueProcessor):
             )
 
         # Update clip record
-        await self.api_client.update_clip(
+        recorded = await self.api_client.update_clip(
             task.clip_id,
             status="ready",
             file_path=task.clip_output_path,
             youtube_video_id=youtube_video_id,
         )
+        if recorded is None:
+            raise ServerUpdateFailedError(f"server did not record clip {task.clip_id}")
         self.upload_ledger.forget(ledger_key)
         logger.info("CLIP_PROC: Clip %s ready", task.clip_id[:8])
 
@@ -159,32 +189,48 @@ class ClipProcessor(QueueProcessor):
             )
 
         # Update highlight record
-        await self.api_client.update_highlight(
+        recorded = await self.api_client.update_highlight(
             task.highlight_id,
             status="ready",
             file_path=task.output_path,
             youtube_video_id=youtube_video_id,
         )
+        if recorded is None:
+            raise ServerUpdateFailedError(
+                f"server did not record highlight {task.highlight_id}"
+            )
         self.upload_ledger.forget(ledger_key)
         logger.info("CLIP_PROC: Highlight %s ready", task.highlight_id[:8])
 
     async def _already_uploaded(self, ledger_key: str) -> str | None:
-        """The YouTube id of an earlier upload of this item, if it still exists.
+        """The YouTube id of an earlier upload of this item, if it survived.
 
-        Set when a previous attempt uploaded the item and stopped (a restart
-        or a failed server update) before the server recorded the id. The
-        video is checked once: a video YouTube no longer has is forgotten and
-        uploaded again, and if the check gets no answer the id is kept,
-        because uploading again would most likely make a duplicate.
+        Set when an earlier attempt's upload was accepted but the server did
+        not record the id (a restart, a failed server update, or an error
+        after acceptance). The video goes through the uploader's own
+        processing check, which waits out YouTube's indexing delay: a video
+        YouTube discarded or rejected is forgotten (and uploaded again by the
+        caller), and if the check gets no answer the id is kept, because
+        uploading again would most likely make a duplicate.
         """
         video_id = self.upload_ledger.get(ledger_key)
         if video_id is None or not self.youtube_uploader:
             return None
-        exists = await asyncio.to_thread(self.youtube_uploader.video_exists, video_id)
-        if exists is False:
+        if getattr(self.youtube_uploader, "skip_upload", False) is True:
+            # Smoke-test mode: never call YouTube.
+            return None
+        try:
+            settled = await asyncio.to_thread(
+                self.youtube_uploader.confirm_upload_settled, video_id
+            )
+        except YouTubeUploadRejectedError as exc:
             logger.warning(
-                "CLIP_PROC: %s was uploaded as %s, which is no longer on YouTube; "
-                "uploading again",
+                "CLIP_PROC: %s upload %s rejected: %s", ledger_key, video_id, exc
+            )
+            settled = "discarded"
+        if settled == "discarded":
+            logger.warning(
+                "CLIP_PROC: %s was uploaded as %s, which YouTube no longer has",
                 ledger_key,
                 video_id,
             )
@@ -223,12 +269,11 @@ class ClipProcessor(QueueProcessor):
                 privacy_status=self.config.youtube.privacy_status,
                 on_video_id=lambda vid: self.upload_ledger.record(ledger_key, vid),
             )
-            if not video_id:
-                # Accepted and then discarded by YouTube: nothing to reuse.
-                self.upload_ledger.forget(ledger_key)
             if video_id:
                 logger.info("CLIP_PROC: Uploaded to YouTube: %s", video_id)
-            return video_id
+                return video_id
         except Exception as exc:
             logger.error("CLIP_PROC: YouTube upload failed for %s: %s", video_path, exc)
-            return None
+        # No id came back, but YouTube may already have accepted the upload
+        # (an error or a discard after acceptance). Decide from what it has.
+        return await self._already_uploaded(ledger_key)

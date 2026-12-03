@@ -9,12 +9,18 @@ replay the task from the start and upload a second copy.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
+from video_grouper.api_integrations.moment_api_client import MomentApiClient
 from video_grouper.task_processors.clip_processor import (
+    UPLOAD_LEDGER_FILE,
     ClipProcessor,
+    ServerUpdateFailedError,
     UploadLedger,
 )
 from video_grouper.task_processors.tasks.clips.clip_extraction_task import (
@@ -73,7 +79,7 @@ def _uploader_that_accepts(video_id="yt-1", then=None):
         return video_id
 
     uploader.upload_video.side_effect = upload
-    uploader.video_exists.return_value = True
+    uploader.confirm_upload_settled.return_value = "processed"
     return uploader
 
 
@@ -108,27 +114,39 @@ class TestRestartAfterUpload:
 
         uploader.upload_video.assert_not_called()
         replay.execute.assert_not_called()
-        uploader.video_exists.assert_called_once_with("yt-1")
+        uploader.confirm_upload_settled.assert_called_once_with("yt-1")
         assert _ready_ids(second.api_client) == ["yt-1"]
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
 
     @pytest.mark.asyncio
-    async def test_a_failed_server_update_is_retried_with_the_same_video(
+    async def test_a_failed_server_update_keeps_the_id_and_the_retry_reuses_it(
         self, tmp_path
     ):
-        uploader = _uploader_that_accepts("yt-1")
-        api = MagicMock()
-        api.update_clip = AsyncMock(
-            side_effect=[{}, RuntimeError("server unreachable"), {}]
-        )
-        processor = _processor(tmp_path, uploader, api)
-        with pytest.raises(RuntimeError):
-            await processor.process_item(_clip_task(tmp_path))
-        await processor.process_item(_clip_task(tmp_path))
+        """The real API client returns None on an HTTP error rather than
+        raising. That must fail the task (so the queue retries it) and keep
+        the saved id, not complete the task with the id forgotten."""
+        statuses = iter([200, 503, 200])  # generating, ready (fails), ready
 
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(next(statuses), json={"id": "ccc-333"})
+
+        api = MomentApiClient("https://api.example.test", "token")
+        # conftest replaces httpx.AsyncClient for every test; use the real
+        # class so the request goes through the real client code.
+        api._client = httpx._client.AsyncClient(
+            base_url="https://api.example.test", transport=httpx.MockTransport(handler)
+        )
+        uploader = _uploader_that_accepts("yt-1")
+        processor = _processor(tmp_path, uploader, api)
+
+        with pytest.raises(ServerUpdateFailedError):
+            await processor.process_item(_clip_task(tmp_path))
+        assert UploadLedger(str(tmp_path)).get("clip:ccc-333") == "yt-1"
+
+        await processor.process_item(_clip_task(tmp_path))
         assert uploader.upload_video.call_count == 1
-        assert _ready_ids(api) == ["yt-1", "yt-1"]
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
+        await api.close()
 
     @pytest.mark.asyncio
     async def test_a_saved_video_youtube_no_longer_has_is_uploaded_again(
@@ -136,7 +154,7 @@ class TestRestartAfterUpload:
     ):
         UploadLedger(str(tmp_path)).record("clip:ccc-333", "gone")
         uploader = _uploader_that_accepts("yt-2")
-        uploader.video_exists.return_value = False
+        uploader.confirm_upload_settled.side_effect = ["discarded", "processed"]
         processor = _processor(tmp_path, uploader)
         await processor.process_item(_clip_task(tmp_path))
 
@@ -145,10 +163,12 @@ class TestRestartAfterUpload:
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
 
     @pytest.mark.asyncio
-    async def test_an_unanswered_check_keeps_the_saved_video(self, tmp_path):
+    async def test_a_video_still_processing_is_reused(self, tmp_path):
+        # "present" is also what the check answers when it could not reach
+        # YouTube at all: keep the id rather than risk a duplicate.
         UploadLedger(str(tmp_path)).record("clip:ccc-333", "yt-1")
         uploader = _uploader_that_accepts("yt-2")
-        uploader.video_exists.return_value = None
+        uploader.confirm_upload_settled.return_value = "present"
         processor = _processor(tmp_path, uploader)
         await processor.process_item(_clip_task(tmp_path))
 
@@ -164,11 +184,51 @@ class TestRestartAfterUpload:
             return None
 
         uploader.upload_video.side_effect = accepted_then_discarded
+        uploader.confirm_upload_settled.return_value = "discarded"
         processor = _processor(tmp_path, uploader)
         await processor.process_item(_clip_task(tmp_path))
 
         assert _ready_ids(processor.api_client) == [None]
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
+
+    @pytest.mark.asyncio
+    async def test_an_error_after_acceptance_keeps_the_accepted_video(self, tmp_path):
+        # YouTube accepted the upload, then something in the uploader failed
+        # (here the processing check). The id must not be thrown away.
+        uploader = _uploader_that_accepts(
+            "yt-1", then=RuntimeError("status check broke")
+        )
+        processor = _processor(tmp_path, uploader)
+        await processor.process_item(_clip_task(tmp_path))
+
+        uploader.upload_video.assert_called_once()
+        assert _ready_ids(processor.api_client) == ["yt-1"]
+
+    @pytest.mark.asyncio
+    async def test_a_rejected_saved_video_is_forgotten(self, tmp_path):
+        from video_grouper.utils.youtube_upload import YouTubeUploadRejectedError
+
+        UploadLedger(str(tmp_path)).record("clip:ccc-333", "rejected")
+        uploader = _uploader_that_accepts("yt-2")
+        uploader.confirm_upload_settled.side_effect = [
+            YouTubeUploadRejectedError("rejected"),
+            "processed",
+        ]
+        processor = _processor(tmp_path, uploader)
+        await processor.process_item(_clip_task(tmp_path))
+        assert _ready_ids(processor.api_client) == ["yt-2"]
+
+    @pytest.mark.asyncio
+    async def test_smoke_mode_never_checks_youtube(self, tmp_path):
+        UploadLedger(str(tmp_path)).record("clip:ccc-333", "yt-real")
+        uploader = MagicMock()
+        uploader.skip_upload = True
+        uploader.upload_video.return_value = "smoke-1"
+        processor = _processor(tmp_path, uploader)
+        await processor.process_item(_clip_task(tmp_path))
+
+        uploader.confirm_upload_settled.assert_not_called()
+        assert _ready_ids(processor.api_client) == ["smoke-1"]
 
     @pytest.mark.asyncio
     async def test_a_highlight_is_not_uploaded_twice_either(self, tmp_path):
@@ -234,18 +294,49 @@ class TestUploaderReportsTheIdFirst:
                 )
         assert order == [("saved", "yt-1"), ("settle", "yt-1")]
 
-    @pytest.mark.parametrize(
-        ("response", "expected"),
-        [({"items": [{"id": "yt-1"}]}, True), ({"items": []}, False), ("junk", None)],
-    )
-    def test_video_exists(self, response, expected):
-        up = YouTubeUploader.__new__(YouTubeUploader)
-        up.youtube = MagicMock()
-        up.youtube.videos.return_value.list.return_value.execute.return_value = response
-        assert up.video_exists("yt-1") is expected
 
-    def test_video_exists_is_unknown_when_the_check_fails(self):
-        up = YouTubeUploader.__new__(YouTubeUploader)
-        up.youtube = MagicMock()
-        up.youtube.videos.return_value.list.return_value.execute.side_effect = OSError()
-        assert up.video_exists("yt-1") is None
+class TestRestoredFromTheSavedQueue:
+    @pytest.mark.asyncio
+    async def test_the_in_progress_task_restored_after_a_crash_reuses_the_id(
+        self, tmp_path
+    ):
+        """Drive the real queue persistence: the task is saved as in progress,
+        the process dies after YouTube accepted the upload, and the restarted
+        processor restores the task from disk and finishes it."""
+        from video_grouper.task_processors.register_tasks import register_service_tasks
+
+        register_service_tasks()  # what the service does at startup
+        uploader = _uploader_that_accepts("yt-1", then=Crash())
+        first = _processor(tmp_path, uploader)
+        task = _clip_task(tmp_path)
+        first._in_progress_item = task
+        await first.save_state()
+        with pytest.raises(Crash):
+            await first.process_item(task)
+
+        uploader.upload_video.reset_mock()
+        second = _processor(tmp_path, uploader)
+        second._queue = asyncio.PriorityQueue()
+        await second.load_state()
+        _, _, restored = second._queue.get_nowait()
+        assert isinstance(restored, ClipExtractionTask)
+        assert restored.clip_id == "ccc-333"
+        with patch.object(ClipExtractionTask, "execute", AsyncMock(return_value=True)):
+            await second.process_item(restored)
+
+        uploader.upload_video.assert_not_called()
+        assert _ready_ids(second.api_client) == ["yt-1"]
+
+
+class TestLedgerFile:
+    def test_an_unreadable_ledger_is_set_aside_not_overwritten(self, tmp_path):
+        (tmp_path / UPLOAD_LEDGER_FILE).write_text('{"clip:a": "yt-a", trunc')
+        ledger = UploadLedger(str(tmp_path))
+        ledger.record("clip:b", "yt-b")
+
+        aside = list(tmp_path.glob(f"{UPLOAD_LEDGER_FILE}.unreadable-*"))
+        assert len(aside) == 1
+        assert "yt-a" in aside[0].read_text()
+        assert json.loads((tmp_path / UPLOAD_LEDGER_FILE).read_text()) == {
+            "clip:b": "yt-b"
+        }
