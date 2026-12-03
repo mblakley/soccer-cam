@@ -143,8 +143,8 @@ class PublishedVideoWatch:
         self, key: str, changes: dict[str, dict[str, Any]], next_check: float
     ) -> None:
         """Merge one check's findings: per video, only the fields in
-        ``changes[kind]``, and only if that video's id is still the one that
-        was checked (``changes[kind]["id"]``)."""
+        ``changes[kind]``, and only if that video is still the publication
+        that was checked (same ``id`` and ``published_at``)."""
         with FileLock(self.path):
             groups = self._load()
             entry = groups.get(key)
@@ -153,7 +153,9 @@ class PublishedVideoWatch:
             videos = entry.get("videos") or {}
             for kind, fields in changes.items():
                 current = videos.get(kind)
-                if current is None or current.get("id") != fields.get("id"):
+                if current is None or any(
+                    current.get(k) != fields.get(k) for k in ("id", "published_at")
+                ):
                     continue  # published again meanwhile: its fresh watch wins
                 current.update(fields)
             entry["next_check"] = next_check
@@ -171,4 +173,7 @@ def _expired(video: dict[str, Any], now: float) -> bool:
     window = (
         UNAVAILABLE_WATCH_SECONDS if video.get("blocked") else PUBLISHED_WATCH_SECONDS
     )
-    return now > _as_float(video.get("published_at")) + window
+    # One more check interval after the window, so the last check is due and
+    # runs (a block that starts in the window's last hours is still found).
+    grace = PUBLISHED_RECHECK_SECONDS
+    return now > _as_float(video.get("published_at")) + window + grace
