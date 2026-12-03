@@ -41,10 +41,10 @@ via the field-outline polygon, never the full-frame fallback):
   canonical flat rectangle with uniform per-position **isotropic** scale (far never upscaled). Round
   + uniform + barrel-corrected + camera-canonical. Most work.
 
-**Resolution knob:** `target_width` ∈ {3264 (≈the reference model), 5120, 7680}. Train and infer must MATCH (or
-FixRes fine-tune). Floor ≈ the reference model's 3264 (below it we can't beat the reference model on far balls).
+**Resolution knob:** `target_width` ∈ {3264, 5120, 7680}. Train and infer must MATCH (or
+FixRes fine-tune). Floor = 3264, the lowest width in the sweep.
 
-**Cheap proxy metrics (no training):** per warp×TW — far-ball pixel size (vs the reference model ~3.6px),
+**Cheap proxy metrics (no training):** per warp×TW — far-ball pixel size,
 ball-size uniformity (CV across depth), ball roundness (median aspect), **cross-camera appearance
 alignment** (Reolink vs Dahua ball size/shape distributions in the canonical frame), warped
 megapixels (compute) + shard GB/frame (I/O).
@@ -157,7 +157,7 @@ earlier "field mask backfires" was an artifact of the wrong/too-low polygon.
     labels from a reference model). **Env fix (load-bearing):** onnxruntime-GPU needs the CUDA DLLs on
     PATH — prepend `<venv>\Lib\site-packages\torch\lib` (bundles `cublasLt64_12.dll`+`cudnn64_9.dll`);
     `G:\pipeline_work\fk\.venv` is the one env with CUDA-ORT + torch-CUDA + ultralytics + av + cv2.
-  - **E2 datasets (building):** TW=3264 (=reference-model floor, fits the 1060), 2 in-game 05-27 segments →
+  - **E2 datasets (building):** TW=3264 (the sweep's lowest width, fits the 1060), 2 in-game 05-27 segments →
     train, Irondequoit clip → val (held out). Smoke: W0=3264×704, W1=3264×256, ~65 pos / 1200 frames.
   - **Next:** train yolo26n on `ds_w0` + `ds_w1` (imgsz=3264 matched, rect, 1060), then center-distance
     far-ball recall on the Irondequoit val vs the locked reference-model baseline → pick the warp.

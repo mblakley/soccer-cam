@@ -8,7 +8,7 @@ detector" = **v4**, and the older tiled detector = v3/v2. See DECISIONS.md (2026
 
 > ⚠ **`target_width` correction (2026-06-15).** Earlier text here cited "~0.08 MP" warped frames and
 > "fits on G:". That was an artifact of `field_warp`'s `DEFAULT_TARGET_WIDTH=1280` (a 6× horizontal
-> downscale that crushes far balls to ~1.4px — below the reference model's ~3264 working width). v4 sets
+> downscale that crushes far balls to ~1.4px). v4 sets
 > `target_width` ≈ **5120–7680** → warped frames are **~1.2–2.7 MP** (far field full-res; near field
 > vertically compressed). `target_width` is the swept speed/accuracy knob (pick the lowest TW that
 > still beats the reference model on far balls; match train+infer resolution). The pre-decoded warped set is
@@ -45,10 +45,9 @@ Replace native tiling with a **perspective-normalized full-frame detector**:
 3. **Inverse-warp** detections back to source pixels; the broadcast renderer is unchanged.
 
 ### Why this can exceed a strong reference tracker on far balls
-A reference broadcast tracker squashes the whole frame to a uniform working width, so its far balls lose pixels
-uniformly. Reolink is **7680-wide — far more native resolution than that working width**. By spending the resolution
-budget on the **far field** (and reclaiming it from the near field via the downscale), our far balls carry **more
-pixels than the reference ever sees** → we can resolve smaller / farther balls. That headroom is the whole point.
+Reolink is **7680-wide**. A detector that downscales the whole frame uniformly loses far-ball pixels uniformly.
+By spending the resolution budget on the **far field** (and reclaiming it from the near field via the downscale),
+our far balls carry **more pixels than a uniform downscale leaves them** → we can resolve smaller / farther balls. That headroom is the whole point.
 
 ### Why this is faster
 The near field — most of the frame area — is downscaled, and there is no tiling overhead (1 inference, not 21).
@@ -117,7 +116,7 @@ Ran `perspective_warp.py` on the Reolink 05-27 game. Key results:
   frames), not a low sideline camera — so far and near balls are nearly the same (tiny) size. **The "downscale the
   near field" half of the idea buys little here.**
 - **The field is a narrow band.** Only ~600px of the 2160 vertical is field; the rest is sky/trees/**spectators**.
-- **Far balls are tiny everywhere** (~5px at the reference model's 3264 width; ~8px at 5120; ~12px at full 7680).
+- **Far balls are tiny everywhere** (~5px at 3264 wide; ~8px at 5120; ~12px at full 7680).
 - **No-tiles is overwhelmingly cheaper:** a single full-frame pass on the cropped band is **~4–35%** of the 21-tile
   (8.6 MP) cost depending on target width.
 - **Measurement caveat:** only 74 mid-field balls could be measured — our detector produces *no far-ball detections
@@ -127,8 +126,8 @@ Ran `perspective_warp.py` on the Reolink 05-27 game. Key results:
 **Revised lever priority (replaces the near-compression emphasis above):**
 1. **Crop to the field band** (~600–800px strip) — drops sky/trees/spectators → fraction of the compute AND removes
    the #1 false-positive source (attacks the wrong-coords problem too).
-2. **Keep the band at higher horizontal resolution than the reference** (5120–7680 wide vs its ~3264) → far balls
-   carry 1.6–2.4× more pixels → the concrete path to beating it on far balls.
+2. **Keep the band at high horizontal resolution** (5120–7680 wide rather than 3264) → far balls
+   carry 1.6–2.4× more pixels → the concrete path to beating the reference on far balls.
 3. **Single full-frame inference on the band — no tiles.**
 4. Vertical scale-normalization is now a minor refinement, not the headline.
 Plus (unchanged): include row 0, far-ball labels, Reolink fine-tune, Dahua pretrain.
@@ -156,10 +155,10 @@ measure" had biased v1 flat.)
 1. **Crop to the field band** (drops sky/trees/spectators → compute + the #1 false-positive source). [v1, still valid]
 2. **Anisotropic vertical warp inside the band** — compress near rows ~3–4×, keep far rows near-native → uniform
    ~10px ball everywhere → one training/inference scale, far preserved, compact input. [restored]
-3. **Keep far-field horizontal width above the reference's** (5120–7680) so far balls keep more pixels than it sees.
+3. **Keep far-field horizontal width high** (5120–7680) so far balls keep more pixels.
 4. **Single full-frame inference, no tiles.**
 Far balls top out at ~8.5px native (an information ceiling — can't upscale detail in); the warp + wide far field put
-more pixels on them than the reference's ~3.6px working size, which is the headroom to beat it.
+more pixels on them than a uniform downscale would, which is the headroom to beat the reference.
 
 ## Far-ball label mining (velocity-gap heuristic) — how we exceed the reference
 
