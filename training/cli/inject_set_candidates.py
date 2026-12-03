@@ -10,7 +10,7 @@ layer as dots (blue = top-5, orange = rest). The full ``candidates`` [[x, y, sco
 are stored alongside for training-time use.
 
     python -m training.cli.inject_set_candidates \
-      --ckpt G:/ballresearch/runs/hm_reolink_hn2/best.pt \
+      --ckpt <research-dir>/runs/hm_reolink_hn2/best.pt \
       --sets heat__2026.05.31_vs_Spencerport_gold_2_away__hard spc_hard_review
 """
 

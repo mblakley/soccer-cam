@@ -46,8 +46,9 @@ BOTH band crop and mask, so far/airborne balls stay in-band. Verified 2026-06-16
 honest, apples-to-apples comparison vs the reference model's 74% veryfar.** Numbers will look lower than B's inflated
 50% but are measured on the full, hard set including the 53 balls we were hiding.
 
-**Engine v2 also:** (2) `--labels combined` = dense labels from a reference model (near/mid bulk) + the user's 70 human-verified
-far balls (position overrides) − 34 user-rejected reference-model FPs; (3) `--sigma` honored at runtime (was
+**Engine v2 also:** (2) `--labels combined` = dense labels from a reference model (near/mid bulk) + the user's 70 far-ball
+labels as position overrides (reviewed by Mark in a tool pre-seeded with reference-model hints; the record does
+not distinguish accepted hints from corrected or newly placed positions) − 34 user-rejected reference-model FPs; (3) `--sigma` honored at runtime (was
 silently pinned to 4.0); (4) best epoch chosen by **veryfar** recall (the headline), not `all`; (5)
 `--aug 2` = gaussian blur + illumination gradient (domain-gap closers).
 
@@ -118,7 +119,7 @@ got *worse*: veryfar top1 **0.15** (vs J 0.29), false_fire 104. Extreme class im
 unstable, and random in-field negatives (mostly easy grass) don't teach the hard discriminations (players,
 lines). **Simple negative count is not the fix.** Better levers: (a) explicit motion channel (ball moves,
 look-alikes don't), (b) hard-negative mining (use actual false-fire crops), (c) more training games, and
-crucially (d) **temporal tracking at inference** — the reference model's 0.74 is a *tracker*; per-frame global-argmax
+crucially (d) **temporal tracking at inference** — the observed 0.74 baseline is the bar; per-frame global-argmax
 is the worst-case benchmark. GT frames here are dense (median gap 4) → a causal-tracking eval is valid.
 
 ### Tracking-mode full-frame eval (J) — the gap is FINE DISCRIMINATION, not search scope

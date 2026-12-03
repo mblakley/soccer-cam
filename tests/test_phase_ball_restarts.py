@@ -141,3 +141,27 @@ def test_per_segment_frames_map_to_the_game_timeline(tmp_path):
     # Segment 2's ball moves off at its frame 50 = game time 65 s.
     assert all(60.0 < t < 65.0 for t, _x, _y in events)
     assert abs(center[0] - 1000) < 1 and abs(center[1] - 500) < 1
+
+
+def test_app_sidecar_takes_precedence_over_the_ball_track(tmp_path):
+    """With both inputs present, a sidecar of >= 100 points is used and the track is not read."""
+    _write_jsonl(
+        tmp_path / "game.mp4.jsonl",
+        [{"t": i / FPS, "xy": [x, y]} for i, (x, y) in enumerate(_path())],
+    )
+    # A ball track whose restart would land at a very different time (segment offset 6000 = 600 s).
+    gj = {
+        "segments": [{"seg": "s1", "global_offset": 6000, "fps": FPS, "w": W, "h": H}]
+    }
+    _write_jsonl(
+        tmp_path / "ball_track.jsonl",
+        [
+            {"seg": "s1", "f": i, "x": x, "y": y, "conf": 0.9}
+            for i, (x, y) in enumerate(_path())
+        ],
+    )
+
+    events, _center = ball_restarts(str(tmp_path), gj)
+
+    assert events
+    assert all(t < 60.0 for t, _x, _y in events)

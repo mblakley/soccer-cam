@@ -370,7 +370,8 @@ def ball_restarts(base, gj=None, poly_src=None):
 
     Source priority, robust to header/short lines + missing keys (never raises):
       1) the AutoCam app's <video>.mp4.jsonl with {t, xy} (already on the game timeline, seconds);
-      2) per-segment games (``gj`` given): the game's ball_track.jsonl {seg, f, x, y(, conf)}
+      2) only when source 1 gives fewer than 100 points and ``gj`` is given (per-segment
+         games): the game's ball_track.jsonl {seg, f, x, y(, conf)}
          (per-segment frame, raw space) -> global seconds via segment global_offset/fps, made
          upright by the auto-detected 180 flip. Single-video callers (the pipeline's
          ``detect_phases``) never pass ``gj`` and use source 1 only."""
