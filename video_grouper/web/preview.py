@@ -181,9 +181,19 @@ def _camera_settings_samples():
 def render_all() -> dict[str, str]:
     """Return ``{filename: html}``: every served page, plus notable states
     and the four tally swatches. See ``_GROUPS`` for which is which."""
+    from video_grouper.task_processors.update_check_processor import UpdateStatus
     from video_grouper.web import auth_server, config_editor, stitch_calibration
     from video_grouper.web.setup import router as setup_router
 
+    update_status = UpdateStatus(
+        current_version="0.3.6",
+        auto_update=False,
+        source_url="https://api.github.com/repos/example/soccer-cam/releases/latest",
+        source="default",
+        next_check_at=0.0,
+        last_check_at=1764766800.0,
+        last_check_outcome="up to date",
+    )
     dash = auth_server._DASHBOARD_BODY
     for placeholder, value in {
         "__AUTH_FLAGS_BANNER__": "",
@@ -195,6 +205,7 @@ def render_all() -> dict[str, str]:
         "&ldquo;Rochester Flash 2013&rdquo;.</p>",
         "__TRAY_BLOCK__": '<p><span class="status-dot on"></span>'
         "Running &mdash; AutoCam parented.</p>",
+        "__UPDATES_BLOCK__": auth_server._render_updates_section(update_status),
         "__QUEUES_BLOCK__": auth_server._render_queues_section(_STATUS),
         "__CAMERAS_BLOCK__": auth_server._render_cameras_section(_STATUS),
         "__GAMES_BLOCK__": auth_server._render_games_section(_GAMES),

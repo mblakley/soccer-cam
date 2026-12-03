@@ -179,7 +179,7 @@ class UpdateCheckProcessor(PollingProcessor):
             if self._last_check_outcome != "disabled":
                 logger.info(
                     "update check is off (auto_update=false); "
-                    "checking only when asked (POST /api/update/check-now)"
+                    "checking only when asked from the dashboard"
                 )
             self._last_check_outcome = "disabled"
             return
