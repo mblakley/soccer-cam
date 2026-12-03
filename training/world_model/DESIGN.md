@@ -357,11 +357,11 @@ default that generalises; the action prior is an **explicit opt-in** for hard fa
 adaptive switch (likely needing a real detector-confidence signal, not the tracker's own hit-rate) is
 deferred.
 
-### EXP-8 (2026-06-16): REAL reference-loses-ball clip — decisive win vs the reference model, on human GT
+### EXP-8 (2026-06-16): REAL clip where the app's framing loses the ball — decisive win vs the app's framing, on human GT
 
 First gold-standard validation on a real clip Mark flagged (Spencerport 4:45–5:03), with **human ground
 truth** he labelled via the far-label tool (88 frames: 73 visible ball + 15 player-occluded). The ball is
-ultra-far in the corner (y≈159–229) and frequently occluded — the worst case, which is why the reference model lost
+ultra-far in the corner (y≈159–229) and frequently occluded — the worst case, which is why the app's framing lost
 it. Scored vs GT (R=400 viewport):
 
 | method | R200 | R400 | median dist-to-ball |

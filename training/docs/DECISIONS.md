@@ -1515,8 +1515,8 @@ a green-looking metric file is not evidence the intended data trained — confir
 
 ## 2026-06-24: NORMAL-play eval requires a clean on-field + in-band ground truth
 
-**Context:** The curve's NORMAL split scored the detector against reference-detector dets (conf≥0.40)
-corroborated only by viewport-x within 500 px — with **no Y constraint and no field-polygon test**.
+**Context:** The curve's NORMAL split scored the detector against confident reference-model detections near the app viewport
+— with **no on-field test**.
 45% of that "normal" GT lands off-field or outside the eroded eval band-mask (far-sideline corner),
 where the detector structurally cannot fire. That caps the NORMAL ceiling well below 1.0 regardless of
 model quality, making the "normal-play collapse" partly an eval artifact.
@@ -1536,7 +1536,7 @@ in the report.
 
 **Context:** The prior entry (same day) proposed making NORMAL honest by *filtering* the reference-derived
 GT to on-field + in-band. Investigating further (EXP-BALL-03): filtering still inherits the reference model's
-**circularity** — the proxy only contains balls the reference model already detected at conf≥0.40, so it can't include
+**circularity** — the proxy only contains balls the reference model already detected confidently, so it can't include
 the balls the reference model misses, which is precisely where the detector is supposed to win. A filtered
 proxy raises the ceiling but still can't measure the detector's real edge. Separately, I confirmed (vision
 + y-distribution) that the existing Spencerport human labels (`spc_clip1..5`) are **far-ball** GT — they
