@@ -865,7 +865,7 @@ AND near vs 0.264/0.467 (hn2 raw argmax), both games.**
 
 **Phase 0d viewport-loader audit — PASS on the untrimmed case (3/3):** vision-audited RNYFC
 (`G:\ballresearch\selector\viewport_audit.py` → `vp_audit_rnyfc\*.jpg`): source-panorama crop at
-the app's camera-framing sidecar (x,y) vs the `-once-processed.mp4` frame at the same global index — all 3
+the converted camera-framing file (x,y) vs the `-once-processed.mp4` frame at the same global index — all 3
 samples pose-exact (same instant), crosshair on the framed action. So (seg,f)→global mapping +
 pan-center semantics are RIGHT for main-dir processed videos. **REMAINING:** the trimmed-basis case
 (Reolink games whose app render sits in the upload subdir on a start-trimmed axis, e.g. held-out
@@ -1689,7 +1689,7 @@ training/eval program on the 1060 (venv `G:\pipeline_work\fk\.venv`, `torch\lib`
   far-margin-expanded polygon (`heatmap_dataset.py`, default `far_margin=400`). Honest denominators now
   match the reference model (all=162, veryfar=131).
 - **Crop-eval (localization given a window): champion J (base24, aug2=blur+illum, wd5e-4) veryfar 0.78,
-  recovers 64% of balls the reference model missed** — beats the reference model's 0.74 *on that task*. Big levers: band fix,
+  recovers 25/39 (64%) of the balls, at all distances, that the reference model missed** — beats the reference model's 0.74 *on that task*. Big levers: band fix,
   human labels, photometric+blur augmentation.
 - **⚠ Full-frame SEARCH eval (the real task, = how the reference model's 0.74 is measured): J only 0.29 veryfar,
   false-fires on 76% of frames. We do NOT yet beat the reference model on the real task.** The crop-eval overstated

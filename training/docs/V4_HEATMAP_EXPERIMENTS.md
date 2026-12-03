@@ -82,7 +82,7 @@ C onward use engine v2: fixed band (all=162, **veryfar=131 = the reference model
 _The reference model baseline (honest, full set): all 0.76 (123/162), **veryfar 0.74 (97/131)**, refmissed 0 (by def)._
 
 **Champion = J** (base24, aug2 blur+illum, wd 5e-4, sigma6): veryfar 0.779 > the reference model 0.74, and **refmissed
-0.641** — recovers 64% of the far balls the reference model couldn't get. E edges veryfar (0.786) at much lower
+0.641** — recovers 25 of the 39 balls (64%, all distances) the reference model missed. E edges veryfar (0.786) at much lower
 refmissed (0.46); J's capacity + weight-decay wins the *far-ball* goal. Cutout (I) and sigma8 (H) didn't help.
 
 ## Full-frame eval (the airtight proof) — `hm_fulleval.py`
