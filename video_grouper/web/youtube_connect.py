@@ -198,7 +198,9 @@ _STATUS_JS = """(function() {
     fetch('/auth/youtube/quota/status', {credentials: 'same-origin'})
       .then(function(r) { return r.json(); })
       .then(function(s) {
-        box.textContent = s.message || s.phase;
+        var message = s.message || s.phase;
+        // The box is a live region: rewriting it every poll would repeat it.
+        if (box.textContent !== message) box.textContent = message;
         terms.hidden = s.phase !== 'needs_terms';
         if (s.done) {
           var ready = s.phase === 'ready';
@@ -474,7 +476,7 @@ def build_router(storage_path: str) -> APIRouter:
             not prov.status["done"] or not conn["quota_project"]
         ):
             body = (
-                '<p id="quota-status" class="muted">Starting&hellip;</p>'
+                '<p id="quota-status" class="muted" role="status">Starting&hellip;</p>'
                 '<p id="quota-terms" hidden>'
                 f'<a class="btn" href="{TERMS_URL}" target="_blank" rel="noopener">'
                 "Open Google Cloud to accept the Terms</a></p>"
