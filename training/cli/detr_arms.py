@@ -150,7 +150,7 @@ def cmd_tiles(a) -> None:
 def cmd_train_rfdetr(a) -> None:
     import rfdetr  # noqa: PLC0415
 
-    model = getattr(rfdetr, f"RFDETR{a.variant}")(resolution=TILE)
+    model = getattr(rfdetr, f"RFDETR{a.variant}")(resolution=TILE, device=a.device)
     model.train(
         dataset_dir=a.tiles,
         epochs=a.epochs,
@@ -160,6 +160,7 @@ def cmd_train_rfdetr(a) -> None:
         output_dir=a.out,
         early_stopping=True,
         num_workers=2,
+        device=a.device,
     )
 
 
@@ -205,7 +206,7 @@ def cmd_train_dfine(a) -> None:
     )
 
     torch.manual_seed(0)
-    dev = "cuda"
+    dev = a.device
     proc = AutoImageProcessor.from_pretrained(a.base_model)
     model = AutoModelForObjectDetection.from_pretrained(
         a.base_model,
@@ -407,6 +408,7 @@ def main() -> None:
     t.add_argument("--min-box", type=float, default=8.0)
     t.add_argument("--out", required=True)
     r = sub.add_parser("train-rfdetr")
+    r.add_argument("--device", default="cuda")
     r.add_argument("--tiles", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--variant", default="Small")
@@ -415,6 +417,7 @@ def main() -> None:
     r.add_argument("--accum", type=int, default=4)
     r.add_argument("--lr", type=float, default=1e-4)
     f = sub.add_parser("train-dfine")
+    f.add_argument("--device", default="cuda")
     f.add_argument("--tiles", required=True)
     f.add_argument("--out", required=True)
     f.add_argument("--base-model", default="ustc-community/dfine-small-coco")
