@@ -26,6 +26,16 @@
 !define STORAGE_PATH "$APPDATA\${APPNAME}"
 !define NSIS_PHASE_FILE "${STORAGE_PATH}\update\nsis-phase.txt"
 
+; Code signing needs the uninstaller as a file before the installer that
+; carries it is built, so a signed release compiles this script twice:
+;   1. /DUNINSTALLER_OUT=<path>    copies the generated uninstaller to <path>
+;   2. /DSIGNED_UNINSTALLER=<path> packs that file, once signed, in place of
+;                                  the one NSIS would generate
+; Neither is defined in an ordinary build. See docs/CODE_SIGNING.md.
+!ifdef UNINSTALLER_OUT
+    !uninstfinalize 'cmd /c copy /y "%1" "${UNINSTALLER_OUT}"' = 0
+!endif
+
 ; General settings
 Name "${DISPLAYNAME}"
 OutFile "..\dist\SoccerCamSetup.exe"
@@ -359,7 +369,11 @@ Section "Install" SecInstall
     !insertmacro WritePhase "tray-launched"
 
     ; Create uninstaller
+!ifdef SIGNED_UNINSTALLER
+    File "/oname=$INSTDIR\uninstall.exe" "${SIGNED_UNINSTALLER}"
+!else
     WriteUninstaller "$INSTDIR\uninstall.exe"
+!endif
 
     ; Add uninstall information to Add/Remove Programs
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayName" "${DISPLAYNAME}"
