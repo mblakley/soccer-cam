@@ -307,6 +307,91 @@ class TestExtractSegments:
 
 class TestProcessRequestDispatch:
     @pytest.mark.asyncio
+    async def test_registered_request_uses_the_verified_archive_over_a_same_named_group(
+        self, tmp_path
+    ):
+        group = "2026.04.01-10.00.00"
+        storage = tmp_path / "storage"
+        archive = tmp_path / "archive"
+        archive.mkdir()
+        raw, _ = _stage_recording(storage, group)
+        source = {
+            "recording_group_dir": group,
+            "recording_id": "original-capture",
+            "team_id": "team",
+            "camera_id": "camera",
+        }
+        scope = {
+            "endpoint": "https://api.example.test",
+            "team_id": "team",
+            "camera_id": "camera",
+        }
+        original = storage / group
+        (original / "state.json").write_text(
+            json.dumps(
+                {
+                    "status": "complete",
+                    "ttt_recording_id": "original-capture",
+                    "ttt_recording_scope": scope,
+                }
+            )
+        )
+        retained = archive / "2026.04.01 - vs IYSA (home)"
+        exact_path = retained / raw.relative_to(original)
+        original.rename(retained)
+        (retained / ".soccer-cam-archive.json").write_text(
+            json.dumps({"source_group": group})
+        )
+        _stage_recording(storage, group)
+        (storage / group / "state.json").write_text(
+            json.dumps(
+                {
+                    "status": "complete",
+                    "ttt_recording_id": "different-capture",
+                    "ttt_recording_scope": scope,
+                }
+            )
+        )
+        work = FakeWorkSource()
+        proc = _make_processor(storage, work=work)
+        proc.config.archive.path = str(archive)
+        proc.config.teams = {}
+        proc.config.ttt.api_base_url = scope["endpoint"]
+        proc.drive_uploader.upload_and_share.return_value = (
+            "https://drive.example/view/1"
+        )
+        req = _make_request(recording_group_dir=group)
+        req["recording_source"] = source
+        with patch.object(
+            proc, "_extract_segments", new=AsyncMock(return_value=["fixture.mp4"])
+        ) as cut:
+            await proc._process_request(req)
+        assert cut.await_args.args[0] == str(exact_path)
+        assert [call.verb for call in work.calls] == ["claim", "complete"]
+
+    @pytest.mark.parametrize("group", ["2026.04.01-10.00.00", "../unrelated"])
+    @pytest.mark.asyncio
+    async def test_registered_request_holds_without_exact_local_identity(
+        self, tmp_path, group
+    ):
+        (tmp_path / "storage").mkdir()
+        work = FakeWorkSource()
+        proc = _make_processor(tmp_path / "storage", work=work)
+        proc.config.archive.path = ""
+        proc.config.teams = {}
+        proc.config.ttt.api_base_url = "https://api.example.test"
+        _stage_recording(tmp_path / "storage", group)
+        req = _make_request(recording_group_dir=group)
+        req["recording_source"] = {
+            "recording_group_dir": group,
+            "recording_id": "id",
+            "team_id": "team",
+            "camera_id": "camera",
+        }
+        await proc._process_request(req)
+        assert work.calls == []
+
+    @pytest.mark.asyncio
     async def test_missing_segment_leaves_request_open(self, tmp_path):
         _stage_recording(tmp_path, "game-x")
         work = FakeWorkSource()

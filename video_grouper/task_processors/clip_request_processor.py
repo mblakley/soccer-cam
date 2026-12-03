@@ -8,6 +8,7 @@ import logging
 import os
 import tempfile
 
+from ..api_integrations.ttt_api import resolve_api_base_url
 from ..integrations.work import CLIP, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
@@ -16,6 +17,7 @@ from .queue_type import QueueType
 from .recording_locator import (
     ready_broadcast_for,
     resolve_recording_dir,
+    resolve_registered_source,
     trimmed_raw_for,
 )
 from .tasks.clip.clip_request_task import ClipRequestTask
@@ -86,16 +88,34 @@ class ClipRequestProcessor(QueueProcessor):
         clip_paths: list[str] = []
         upload_paths: list[str] = []
         try:
-            recording_dir = self._resolve_recording_dir(req)
-            if not recording_dir:
-                return
-
-            # Find the source video. Without one the request is not claimed:
-            # it stays pending and the next poll tries again.
-            source_path = self._find_source_video(recording_dir)
-            if not source_path:
-                self._notify_missing_footage(req, recording_dir)
-                return
+            source = req.get("recording_source")
+            if source is not None:
+                if not isinstance(source, dict):
+                    return
+                archive_roots = [
+                    self.config.archive.path,
+                    *(team.archive_path for team in self.config.teams.values()),
+                ]
+                source_path = await asyncio.to_thread(
+                    resolve_registered_source,
+                    self.storage_path,
+                    archive_roots,
+                    resolve_api_base_url(self.config.ttt.api_base_url),
+                    source,
+                )
+                if not source_path:
+                    self._notify_missing_footage(
+                        req, str(source.get("recording_group_dir") or "")
+                    )
+                    return
+            else:
+                recording_dir = self._resolve_recording_dir(req)
+                if not recording_dir:
+                    return
+                source_path = self._find_source_video(recording_dir)
+                if not source_path:
+                    self._notify_missing_footage(req, recording_dir)
+                    return
             self._waiting_for_video.discard(req_id)
 
             # Mark as in_progress (a request already in_progress -- ours, being
