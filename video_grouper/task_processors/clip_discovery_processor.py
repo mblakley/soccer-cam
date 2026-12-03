@@ -78,7 +78,8 @@ def requested_privacy(tag: dict) -> str | None:
     ``[YOUTUBE] privacy_status``.
     """
     value = tag.get("upload_privacy")
-    return value if value in _UPLOAD_PRIVACY else None
+    # isinstance first: an unhashable value (a list or object) must fall back, not raise.
+    return value if isinstance(value, str) and value in _UPLOAD_PRIVACY else None
 
 
 class ClipDiscoveryProcessor(PollingProcessor):
