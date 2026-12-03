@@ -284,3 +284,16 @@ def test_runtime_gate():
 
     assert gate_pass(np.array([0.9] * 6 + [0.1] * 4))
     assert not gate_pass(np.array([0.9] * 5 + [0.1] * 5))
+
+
+def test_pose_similarity_flags_the_outlier():
+    from training.cli.generate_field_outline_labels import pose_similarities
+
+    rng = np.random.default_rng(0)
+    base = rng.normal(size=500).astype(np.float32)
+    frames = [base + 0.1 * rng.normal(size=500) for _ in range(5)]
+    frames.append(rng.normal(size=500).astype(np.float32))  # different scene
+    feats = np.stack([(f - f.mean()) / f.std() for f in frames])
+    sims = pose_similarities(feats)
+    assert (sims[:5] > 0.9).all()
+    assert sims[5] < 0.3
