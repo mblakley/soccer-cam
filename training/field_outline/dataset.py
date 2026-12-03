@@ -21,13 +21,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.field_outline import GATE_THRESHOLD, NUM_KEYPOINTS
+from training.field_outline import HUMAN_LABEL_SOURCES, NUM_KEYPOINTS
 from training.field_outline.augment import COORD_SCORE_MIN, augment_sample
 
 logger = logging.getLogger(__name__)
 
 IOU_MERGE_THRESHOLD = 0.85
-LOW_SCORE_CLUSTER = 0.60  # mean reference_model score below this == "hard" (indoor)
+LOW_SCORE_CLUSTER = 0.60  # mean point visibility below this == "hard"
 _INDOOR_KEYWORDS = ("total sports", "indoor", "dome", "arena")
 
 
@@ -50,12 +50,21 @@ class Sample:
 
 
 def load_samples(dataset_root: Path) -> list[Sample]:
-    """Load every per-frame label JSON under ``dataset_root/labels``."""
+    """Load every per-frame label JSON under ``dataset_root/labels``.
+
+    Raises ``ValueError`` if any label is not human-set: the training, val and
+    test sets may only contain polygons a person set or confirmed.
+    """
     labels_root = dataset_root / "labels"
     frames_root = dataset_root / "frames"
     samples: list[Sample] = []
     for jf in sorted(labels_root.glob("*/*.json")):
         d = json.loads(jf.read_text(encoding="utf-8"))
+        if d.get("label_source") not in HUMAN_LABEL_SOURCES:
+            raise ValueError(
+                f"{jf}: label_source={d.get('label_source')!r} is not human-set "
+                f"(allowed: {sorted(HUMAN_LABEL_SOURCES)})"
+            )
         jpg = frames_root / jf.parent.name / (jf.stem + ".jpg")
         if not jpg.exists():
             logger.warning("Missing frame for label %s", jf)
@@ -169,24 +178,31 @@ def build_clusters(samples: list[Sample]) -> dict[str, dict]:
 # ---------------------------------------------------------------------------
 
 
-def make_split(cluster_info: dict[str, dict], seed: int) -> dict[str, list[str]]:
+def make_split(
+    cluster_info: dict[str, dict],
+    seed: int,
+    test_clusters: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, list[str]]:
     """~80/10/10 split over whole clusters, stratified by (team, is_low).
 
     Stratifying buckets means val/test pick up both teams and the hard
     indoor placements when the data allows it. Tiny strata (one cluster)
-    fall to train.
+    fall to train. ``test_clusters`` go to test first; the stratified draw
+    then runs over the remaining clusters.
     """
     rng = np.random.default_rng(seed)
     buckets: dict[tuple, list[str]] = defaultdict(list)
     for cid, c in cluster_info.items():
+        if cid in test_clusters:
+            continue
         buckets[(c["team"], c["is_low"])].append(cid)
 
-    train, val, test = [], [], []
+    train, val, test = [], [], sorted(test_clusters & set(cluster_info))
     for _, cids in sorted(buckets.items()):
         cids = list(cids)
         rng.shuffle(cids)
         n = len(cids)
-        n_test = 1 if n >= 2 else 0
+        n_test = 1 if (n >= 2 and not test_clusters) else 0
         n_val = 1 if n >= 3 else 0
         test += cids[:n_test]
         val += cids[n_test : n_test + n_val]
@@ -201,7 +217,10 @@ def make_split(cluster_info: dict[str, dict], seed: int) -> dict[str, list[str]]
 
 
 def load_or_make_split(
-    dataset_root: Path, cluster_info: dict[str, dict], seed: int
+    dataset_root: Path,
+    cluster_info: dict[str, dict],
+    seed: int,
+    test_clusters: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, list[str]]:
     """Load ``splits.json`` if present (never overwrite); else create it."""
     path = dataset_root / "splits.json"
@@ -210,7 +229,7 @@ def load_or_make_split(
         logger.info("Loaded existing split from %s", path)
         return {k: data[k] for k in ("train", "val", "test")}
 
-    split = make_split(cluster_info, seed)
+    split = make_split(cluster_info, seed, test_clusters)
     payload = {
         "seed": seed,
         "iou_merge_threshold": IOU_MERGE_THRESHOLD,
@@ -234,8 +253,8 @@ class FieldOutlineDataset:
     """Map-style dataset of ``image``/``kpts``/``scores``/``coord_valid``.
 
     ``coord_valid`` masks which of the 10 points contribute to the
-    coordinate loss: in-frame after augmentation, reference_model score high enough,
-    and (frame-level) the reference_model would have trusted the whole frame.
+    coordinate loss: in-frame after augmentation, visible in the label
+    (score high enough), and a frame whose label passed the gate.
 
     Not a ``torch.utils.data.Dataset`` subclass so this module stays
     importable without torch (the pure clustering/split logic is used by
@@ -282,14 +301,23 @@ def cluster_weights(samples: list[Sample]):
 
 
 def build_datasets(
-    dataset_root: Path, seed: int = 1234
+    dataset_root: Path, seed: int = 1234, test_games: list[str] | None = None
 ) -> tuple[FieldOutlineDataset, FieldOutlineDataset, FieldOutlineDataset, dict]:
-    """Load samples, cluster, split, and return (train, val, test, split)."""
+    """Load samples, cluster, split, and return (train, val, test, split).
+
+    ``test_games`` forces the placement clusters holding those games into the
+    test split (only when the split is first created).
+    """
     samples = load_samples(dataset_root)
     if not samples:
         raise RuntimeError(f"No samples under {dataset_root}")
     cluster_info = build_clusters(samples)
-    split = load_or_make_split(dataset_root, cluster_info, seed)
+    wanted = set(test_games or [])
+    test_clusters = frozenset(s.cluster for s in samples if s.game_id in wanted)
+    missing = wanted - {s.game_id for s in samples}
+    if missing:
+        raise ValueError(f"--test-games not in the dataset: {sorted(missing)}")
+    split = load_or_make_split(dataset_root, cluster_info, seed, test_clusters)
 
     by_cluster: dict[str, list[Sample]] = defaultdict(list)
     for s in samples:
@@ -312,7 +340,6 @@ def build_datasets(
 
 # Re-export for convenience.
 __all__ = [
-    "GATE_THRESHOLD",
     "NUM_KEYPOINTS",
     "Sample",
     "FieldOutlineDataset",
