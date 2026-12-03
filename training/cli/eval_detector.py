@@ -3,8 +3,10 @@
 The bar (Mark): far balls. This runs our ``HeatmapNet`` over the held-out game's field band (tiled
 to fit the 1060), extracts peaks, maps them back to source px, tracks them with
 ``world_model.reranker.track_ball``, and scores the track against the human GT in meters
-(R5/10/15), split far vs near by apparent ball size, alongside OUR candidate ceiling (the best any
-selector could do with these detections).
+(R5/10/15), split far vs near by apparent ball size, alongside OUR candidate ceiling (the distance
+from the GT ball to the nearest of our detections on that frame). Both are computed only over
+labelled frames where the tracker produced output, so the ceiling bounds selection on those
+frames, not on the whole game.
 
     python -m training.cli.eval_detector --ckpt G:/ballresearch/runs/hm_reolink/best.pt \
         --game-dir "F:/Heat_2013s/2026.05.31 - vs Spencerport gold 2 (away)" --base 24

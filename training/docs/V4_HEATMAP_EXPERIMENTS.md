@@ -8,7 +8,7 @@ crop) + polygon-mask + multi-frame heatmap U-Net (`training/models/heatmap_net.p
 162 human balls, split:**
 - `all` — vs the reference model 76% (123/162)
 - `veryfar` (gt cy≤450) — vs the reference model 74% (97/131)
-- `acmissed` — the balls the reference model MISSED (gt not within R of a reference-model detection). **Recall here > 0
+- `refmissed` — the balls the reference model MISSED (gt not within R of a reference-model detection). **Recall here > 0
   = recovering balls the reference model couldn't get = beating the reference model on the hard far balls.** This is the headline.
 
 **Training data (no new human labels available overnight):** labels from a reference model — dense conf≥0.5 in-field
@@ -42,7 +42,7 @@ band entirely and could never be detected OR counted. Measured impact:
 
 **Fix (engine v2 = `heatmap_exp_v2.py`):** raise the polygon far edge by `--far_margin` (default 430) for
 BOTH band crop and mask, so far/airborne balls stay in-band. Verified 2026-06-16: val denominators are now
-`all` n=**162**, `veryfar` n=**131** (matches the reference model exactly), `acmissed` n=**39**. **Recall is now an
+`all` n=**162**, `veryfar` n=**131** (matches the reference model exactly), `refmissed` n=**39**. **Recall is now an
 honest, apples-to-apples comparison vs the reference model's 74% veryfar.** Numbers will look lower than B's inflated
 50% but are measured on the full, hard set including the 53 balls we were hiding.
 
@@ -60,29 +60,29 @@ Loss → ~0 while recall 0 — blank-heatmap minimum (~2–80 ball px in 65,536)
 2. **Match the reference model on easy** — best of (1), more epochs; gate: `all`/`veryfar` recall approaches 74%.
 3. **Beat the reference model on far** — add (a) explicit motion channel (frame-diff), (b) gap pseudo-labels
    (velocity-extrapolated far positions as training targets), (c) self-training (net's far hits →
-   pseudo-labels → retrain). Gate: `acmissed` recall > 0, `veryfar` > 74%.
+   pseudo-labels → retrain). Gate: `refmissed` recall > 0, `veryfar` > 74%.
 4. **Optimize** — backbone width/depth, sigma schedule, label conf threshold, augmentation, FixRes.
 5. **Edge check** — CPU fps on the winner (budget 1.25 fps; aim realtime).
 
 ## Results
 **A/B (below) used the BROKEN band** (soft denominators all=109/veryfar=78) — NOT comparable to the reference model.
 C onward use engine v2: fixed band (all=162, **veryfar=131 = the reference model's set**), `combined` labels.
-| tag | aug | wd | base | best-ep | all | veryfar | acmissed | notes |
+| tag | aug | wd | base | best-ep | all | veryfar | refmissed | notes |
 |-----|-----|----|----|--------|-----|---------|----------|-------|
 | A | no | — | 16 | — | 0.29 | 0.38\* | 0.00 | v1 broken-band; \*soft 78-ball subset, not comparable |
 | B | aug1 | — | 16 | — | 0.53 | 0.50\* | 0.13\* | v1 broken-band; \*soft subset; photometric aug helped |
 | C | aug1 | 0 | 16 | 35 | 0.722 | 0.718 | 0.513 | honest denom; combined labels; just under the reference model |
 | **E** | aug2 | 0 | 16 | 30 | 0.753 | **0.786** | 0.462 (18/39) | best veryfar; lowest fp (11/111) |
-| G | aug2 | 1e-4 | 24 | 40 | 0.735 | 0.71 | **0.641** (25/39) | base24 → acmissed jumps; veryfar lags; fp 22 |
+| G | aug2 | 1e-4 | 24 | 40 | 0.735 | 0.71 | **0.641** (25/39) | base24 → refmissed jumps; veryfar lags; fp 22 |
 | H | aug2 | 1e-4 | 16 | — | 0.716 | 0.733 | 0.513 | sigma8 (bigger blob) — no gain |
 | I | aug3 | 1e-4 | 16 | — | 0.679 | 0.725 | 0.538 | +cutout — slightly hurt |
-| **J** | **aug2** | **5e-4** | **24** | — | 0.753 | **0.779** | **0.641** (25/39) | **CHAMPION: beats the reference model veryfar AND best acmissed (recovers 25/39 balls the reference model missed)**; fp 16 |
+| **J** | **aug2** | **5e-4** | **24** | — | 0.753 | **0.779** | **0.641** (25/39) | **CHAMPION: beats the reference model veryfar AND best refmissed (recovers 25/39 balls the reference model missed)**; fp 16 |
 
-_The reference model baseline (honest, full set): all 0.76 (123/162), **veryfar 0.74 (97/131)**, acmissed 0 (by def)._
+_The reference model baseline (honest, full set): all 0.76 (123/162), **veryfar 0.74 (97/131)**, refmissed 0 (by def)._
 
-**Champion = J** (base24, aug2 blur+illum, wd 5e-4, sigma6): veryfar 0.779 > the reference model 0.74, and **acmissed
+**Champion = J** (base24, aug2 blur+illum, wd 5e-4, sigma6): veryfar 0.779 > the reference model 0.74, and **refmissed
 0.641** — recovers 64% of the far balls the reference model couldn't get. E edges veryfar (0.786) at much lower
-acmissed (0.46); J's capacity + weight-decay wins the *far-ball* goal. Cutout (I) and sigma8 (H) didn't help.
+refmissed (0.46); J's capacity + weight-decay wins the *far-ball* goal. Cutout (I) and sigma8 (H) didn't help.
 
 ## Full-frame eval (the airtight proof) — `hm_fulleval.py`
 Crop-eval centers a window on each GT ball (proves localization, not search). The full-frame eval runs
@@ -101,7 +101,7 @@ band→source `(bx, by+y_top)`, and measures top-1 search recall + false-fire + 
 Full 131-set, global-peak search, J (champion), thr 0.5:
 - **veryfar top1 0.29 (38/131)**, top3 0.42 (55/131) — vs the reference model **0.74**. **We LOSE on the real task.**
 - **false_fire 123/162** — the model's top peak is confidently in the WRONG place on 76% of frames.
-- acmissed top1 0/39 — recovers none of the reference model's misses under honest search.
+- refmissed top1 0/39 — recovers none of the reference model's misses under honest search.
 - inference 1576 ms/frame on the 1060 GPU (0.63 fps).
 
 **The crop-eval (J veryfar 0.779) overstated real performance ~2.7×** because it handed the model a
@@ -153,10 +153,10 @@ on the model's own false-fires) is the necessary next lever; tracking + static-p
 Explicit |t-t-1| 4th channel: full-frame veryfar 0.22 (≈J), false_fire 102. Frame-diff lights up moving
 players too, so it doesn't discriminate ball-from-player. Confirms the gap is appearance discrimination.
 
-**Read so far (2026-06-16) — corrected:** the crop-eval gains (J veryfar 0.779, acmissed 0.64) are REAL
+**Read so far (2026-06-16) — corrected:** the crop-eval gains (J veryfar 0.779, refmissed 0.64) are REAL
 for *localization given a window*, and the band-fix + human-labels + aug were genuine unlocks for that.
 BUT the airtight full-frame *search* eval shows **J at veryfar 0.29 / false_fire 123/162 — we do NOT beat
 the reference model (0.74) on the real task yet.** The gap is precision: too few/easy negatives in crop training.
 **Next experiment (the real blocker): heavy negative mining** (many diverse in-field negatives/positive)
-+ boundary-masked full-frame search, retrain champion, re-eval full-frame. The TW speed sweep and acmissed
++ boundary-masked full-frame search, retrain champion, re-eval full-frame. The TW speed sweep and refmissed
 self-training are deferred until full-frame precision is real. Levers that did NOT help: cutout, sigma8.

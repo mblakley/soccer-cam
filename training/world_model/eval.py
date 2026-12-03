@@ -11,12 +11,12 @@ source-coord ground truth):
    the reference model: a GT ball counts as recalled if the predicted ball position that
    frame is within ``radius_px`` (R=20px). Reports the same splits as the heatmap
    session's ``hm_fulleval.py``: ``all``, ``veryfar`` (gt cy <= threshold), and
-   ``acmissed`` (the frames the reference model missed — recall > 0 here = beating it
+   ``refmissed`` (the frames the reference model missed — recall > 0 here = beating it
    on the hard far balls), plus ``false_fire`` (a confident prediction in the wrong
    place).
 
 Baselines to compare on the same metric:
-- Reference model (honest full set): all 0.76, **veryfar 0.74**, acmissed 0 (by def).
+- Reference model (honest full set): all 0.76, **veryfar 0.74**, refmissed 0 (by def).
 - Per-frame argmax of champion-J: veryfar ~0.29, false_fire 76% (the wall the
   world-model is meant to break).
 
@@ -42,13 +42,13 @@ class RecallResult:
 
     recall_all: float
     recall_veryfar: float
-    recall_acmissed: float
+    recall_refmissed: float
     n_all: int
     n_veryfar: int
-    n_acmissed: int
+    n_refmissed: int
     hits_all: int
     hits_veryfar: int
-    hits_acmissed: int
+    hits_refmissed: int
     false_fire: int
     n_frames_with_gt: int
 
@@ -56,7 +56,7 @@ class RecallResult:
         return (
             f"all {self.recall_all:.3f} ({self.hits_all}/{self.n_all}) | "
             f"veryfar {self.recall_veryfar:.3f} ({self.hits_veryfar}/{self.n_veryfar}) | "
-            f"acmissed {self.recall_acmissed:.3f} ({self.hits_acmissed}/{self.n_acmissed}) | "
+            f"refmissed {self.recall_refmissed:.3f} ({self.hits_refmissed}/{self.n_refmissed}) | "
             f"false_fire {self.false_fire}/{self.n_frames_with_gt}"
         )
 
@@ -71,7 +71,7 @@ def evaluate_recall(
     gt: list[tuple[int, float, float]],
     radius_px: float = 20.0,
     far_y_threshold: float = 450.0,
-    acmissed_frames: set[int] | None = None,
+    refmissed_frames: set[int] | None = None,
 ) -> RecallResult:
     """Center-distance recall of per-frame ball predictions against GT.
 
@@ -83,28 +83,28 @@ def evaluate_recall(
             (one ball per frame — the single game ball).
         radius_px: hit radius R (default 20, matching the reference eval).
         far_y_threshold: GT with ``y <= threshold`` are the ``veryfar`` split.
-        acmissed_frames: frames the reference model missed; recall on this subset
+        refmissed_frames: frames the reference model missed; recall on this subset
             is the headline "beat the reference on the hard far balls".
 
     Returns:
         A :class:`RecallResult`.
     """
-    acmissed_frames = acmissed_frames or set()
-    n_all = n_vf = n_ac = 0
-    hits_all = hits_vf = hits_ac = 0
+    refmissed_frames = refmissed_frames or set()
+    n_all = n_vf = n_ref = 0
+    hits_all = hits_vf = hits_ref = 0
     false_fire = 0
     for frame_idx, gx, gy in gt:
         n_all += 1
         is_vf = gy <= far_y_threshold
-        is_ac = frame_idx in acmissed_frames
+        is_ref = frame_idx in refmissed_frames
         n_vf += int(is_vf)
-        n_ac += int(is_ac)
+        n_ref += int(is_ref)
         pred = predictions.get(frame_idx)
         hit = pred is not None and math.hypot(pred[0] - gx, pred[1] - gy) <= radius_px
         if hit:
             hits_all += 1
             hits_vf += int(is_vf)
-            hits_ac += int(is_ac)
+            hits_ref += int(is_ref)
         elif pred is not None:
             false_fire += 1
 
@@ -114,13 +114,13 @@ def evaluate_recall(
     return RecallResult(
         recall_all=_r(hits_all, n_all),
         recall_veryfar=_r(hits_vf, n_vf),
-        recall_acmissed=_r(hits_ac, n_ac),
+        recall_refmissed=_r(hits_ref, n_ref),
         n_all=n_all,
         n_veryfar=n_vf,
-        n_acmissed=n_ac,
+        n_refmissed=n_ref,
         hits_all=hits_all,
         hits_veryfar=hits_vf,
-        hits_acmissed=hits_ac,
+        hits_refmissed=hits_ref,
         false_fire=false_fire,
         n_frames_with_gt=n_all,
     )

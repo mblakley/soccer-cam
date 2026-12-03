@@ -76,16 +76,8 @@ Dahua's higher game count).
 **No tiles.** v3 trains on warped full frames, one image per sampled frame (not 21 tiles) — smaller, more sequential
 data than the v2 tile packs.
 
-**Reolink (no existing ball labels) — bootstrap + human gap-fill, the path to exceeding the reference:**
-1. Run the **reference ball detector** on each Reolink game → its raw per-frame detections are the **baseline labels**
-   (it nails the easy/near balls, so it does the bulk of labeling for free). Use raw detections, NOT the smoothed
-   camera-target sidecar — the detection *gaps* are the signal.
-2. Track + **far-ball-mine** (velocity-gap heuristic): flag the moments the ball went to the far touchline and the
-   reference lost it.
-3. The **web helper** presents those prioritized gaps; the human labels only the far balls the reference missed.
-4. Baseline (reference, where right) + human far-ball labels (where the reference is wrong) = a label set that
-   **exceeds the reference on far balls**. (The reference model runs in the F:/storage workspace, never the
-   repo; only the resulting ball coordinates feed training as labels from a reference model.)
+**Reolink (no existing ball labels):** training labels are labels from a reference model, with human far-ball
+labels (collected in the far-gap **web helper**) overriding them.
 
 **Dahua (already has human-verified labels):** map the existing verified ball positions into warped-frame coords via
 `field_warp.warp_points` — no re-labeling.

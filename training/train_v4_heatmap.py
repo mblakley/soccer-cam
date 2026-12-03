@@ -22,7 +22,8 @@ from pathlib import Path
 from training.data_prep.heatmap_dataset import HeatmapCropDataset
 
 # 05-27 sets share one human-corrected polygon; Irondequoit has its own.
-DEFAULT_POLY_0527 = "D:/detect_work/field_polygon_0527.json"
+# Override via --polygon-* if these move.
+DEFAULT_POLY_0527 = "D:/detect_work/field_polygon_autocam.json"
 DEFAULT_POLY_IRON = "D:/detect_work/v4_test_clips/irondequoit_field_polygon.json"
 
 # The held-out eval set — NEVER allowed into training. Any far-label set whose

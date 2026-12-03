@@ -153,8 +153,8 @@ earlier "field mask backfires" was an artifact of the wrong/too-low polygon.
     polygon (same Reolink camera family — good enough for a bootstrap; not re-derived).
   - **Single-pass builder** `e2_build.py` (scratch on `G:\v4bench`, uses committed `warped_dataset.py`
     helpers): decode each 7680×2160 HEVC frame **once** via PyAV (~13.6 fps; cv2.VideoCapture crashes
-    on 16.6 MP HEVC), run the reference detector (CUDA), keep in-field conf≥0.5 balls, warp+write **both** W0 and W1
-    YOLO datasets in the same pass. **Env fix (load-bearing):** onnxruntime-GPU needs the CUDA DLLs on
+    on 16.6 MP HEVC) and warp+write **both** W0 and W1 YOLO datasets in the same pass (training labels:
+    labels from a reference model). **Env fix (load-bearing):** onnxruntime-GPU needs the CUDA DLLs on
     PATH — prepend `<venv>\Lib\site-packages\torch\lib` (bundles `cublasLt64_12.dll`+`cudnn64_9.dll`);
     `G:\pipeline_work\fk\.venv` is the one env with CUDA-ORT + torch-CUDA + ultralytics + av + cv2.
   - **E2 datasets (building):** TW=3264 (=reference-model floor, fits the 1060), 2 in-game 05-27 segments →

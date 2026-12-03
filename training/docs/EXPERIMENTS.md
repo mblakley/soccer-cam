@@ -1273,15 +1273,15 @@ Mark: temporal coherence is THE feature of a game ball — why untapped? Investi
 The product stack (learned listwise selector v7 -> Viterbi ``rerank`` with physics transitions,
 miss state, aerial bridge, OOB pin -> Kalman RTS -> planner) already implements it; the CAMPAIGN
 was measuring the old research tracker (``track_ball``) instead. Full-chain replay on cached dumps,
-scored on Mark's bar (planned viewport vs the reference model viewport on GT frames, capture = ball inside the
+scored on Mark's bar (planned viewport vs the reference-model viewport on GT frames, capture = ball inside the
 view):
 
-| GT frames | OUR capture | Reference model capture | AC-missed frames -> OUR capture |
+| GT frames | OUR capture | Reference model capture | ref-missed frames -> OUR capture |
 |---|---|---|---|
-| Spencerport clip (hn4 cands, 134 GT, AC-adversarial) | 0.724 (med 96 px) | 0.060 | 126 -> **0.730** |
+| Spencerport clip (hn4 cands, 134 GT, adversarial for the reference) | 0.724 (med 96 px) | 0.060 | 126 -> **0.730** |
 | WHOLE windy Fairport (hn2 cands, 206 GT) | **0.971** | 0.243 | 156 -> **0.962** |
 
-Remaining visible gaps: NEAR+MED on the hard clip (0.42, n=19) and the last ~27% of AC-missed far.
+Remaining visible gaps: NEAR+MED on the hard clip (0.42, n=19) and the last ~27% of ref-missed far.
 **Swing metric** (round-trip pan whips of the planned path): whips are RARE (1-2/game); the dominant
 divergence mode is sustained aim difference vs the reference model (42-54% of runtime) and GT sides with US
 87:6 / 101:16 during it. New tooling (committed): swing/divergence segment finder,
@@ -1777,7 +1777,7 @@ human GT (`adjudicate.py`), NOT raw-selected recall (`oob_eval.py`) and NOT refe
 (`sweep_viewport.py`).** reference-agreement is an actively bad objective — it pulls toward the reference model's
 mediocre recall.
 
-**BUT the adjudication surfaced the headline win: we ALREADY BEAT the reference model on both held-out games.**
+**BUT the adjudication surfaced the headline win: we ALREADY BEAT the reference model on Spencerport** (the only held-out game with a reference aim; Irondequoit has none to compare against).
 Per-GT-frame, ball-in-view @ R15m (shipped oob_w=2): Spencerport OURS **0.71** vs the reference model **0.44**
 (net +362 frames; far 0.68 vs 0.46); Iron OURS **0.71** far 0.56 (the reference model crashed 06-15 -> no aim).
 The selector (v7) + tracker is well ahead of the reference model's own ball target on the metric that matters.
@@ -1967,7 +1967,7 @@ scaling clean, venue-diverse negatives helps further. **Data:** `ceiling_hn4hn2.
 confidence (the reference model emits a detection on ~100% of frames, so COVERAGE is uninformative — only its
 CONFIDENCE discriminates). Then VISION-inspected a sample frame from the 4 hardest.
 
-**Ranking (our_finds_AC / AC_conf):** worst Lakefront-Sullivan 06.06 (0.633/0.464), Cleveland 05.09
+**Ranking (our_finds_ref / ref_conf):** worst Lakefront-Sullivan 06.06 (0.633/0.464), Cleveland 05.09
 (0.688/0.381), Pittsford 06.01 (0.703/0.439), West Seneca 05.31 (0.706/0.501), Cuyahoga 03.21
 (0.722/**0.298** — lowest conf of any game), Fairport 05.30 (0.753/0.385); easiest Pittsford 05.07
 (0.902/0.714). Held-out Iron 06.15 is ABSENT (the reference model crashed 06-15 → no detections) but is the true
@@ -1999,7 +1999,7 @@ weakest + only un-labeled band. Mark labeled 5 mid venues (240 frames) + more ne
 consolidated gold (v7 recipe, private archive: +226 mid / +63 near into ball_labels.jsonl ->
 selector labels x15 -> selector training -> export; held-out excluded; far gold at default weight).
 
-**Result — per-band GT-in-view (`band_diag.py`, R=100px viewport containment), v5 / v6 / v7:**
+**Result — per-band GT-in-view (`band_diag.py`, tool since removed; R=100px viewport containment), v5 / v6 / v7:**
 
 SPENCERPORT 05.31 (n=1351: near 47 / mid 108 / far 1196)
 | band | v5 | v6 | v7 |
@@ -2041,7 +2041,7 @@ mis-read as a REGRESSION from the Spencerport aggregate alone (0.830→0.799). D
 on BOTH held-out games flips that read. Lesson: a trained model with no EXPERIMENTS entry is invisible
 and will be re-litigated — write up every retrain.
 
-**Method:** `band_diag.py` — champion tracker/planner, GT-in-viewport per depth band
+**Method:** `band_diag.py` (tool since removed) — champion tracker/planner, GT-in-viewport per depth band
 (far d01<0.34 / mid 0.34–0.67 / near >0.67) + detector ceiling (nearest candidate ≤100px) +
 selected-on-ball, selector v5 vs v6, on held-out Spencerport 05.31 and Irondequoit 06.15.
 
@@ -2071,7 +2071,7 @@ near labels; Mark to label mid-range. (3) The bottleneck is per-venue: Spencerpo
 Irondequoit=detector. (4) EXP-BALL-42's aim-matching numbers were on v5; re-run on the promoted
 selector once chosen. **Data:** `band_diag.py`, `v5v6.py` (server); `selector_v6.npz`.
 
-## EXP-BALL-42: homegrown viewport vs the reference model ball-target — aim-matching validation (2026-07-11)
+## EXP-BALL-42: homegrown viewport vs the reference-model ball-target — aim-matching validation (2026-07-11)
 
 **Trigger (Mark):** stop leaning on sparse human GT — the real question is whether OUR viewport
 looks the same DIRECTION as the reference model's per-frame ball target (captures the action). Validate against
@@ -2084,7 +2084,7 @@ ball-target track for held-out Spencerport 05.31 (details in the private archive
 target genuinely tracks the ball, unlike the legacy viewport file. **Preserved to F: next to the
 video** (reference aim sidecar + provenance README). Idempotent.
 
-**Harness (`may31_compare.py`):** reference per frame = human GT if labeled else the reference model aim.
+**Harness (`may31_compare.py`):** reference per frame = human GT if labeled else the reference-model aim.
 Metrics — RENDERING containment (reference ball inside our planned viewport rect); GT-only
 ball-in-view (human override subset); RAW selection coverage + localization (FOV-independent
 tracking quality: how often we select a REAL ball, not coasted, and how close it sits to the ball).
@@ -2232,7 +2232,7 @@ transitions.
 |---|---|---|---|---|
 | Spencerport baseline | .799 | .919 | 93 | **52** |
 | Spencerport reacq 0.07/free6 | **.830** | **.932** | **76** | **36** |
-| Irondequoit baseline | .614 | .827 | (no AC data) | - |
+| Irondequoit baseline | .614 | .827 | (no reference data) | - |
 | Irondequoit reacq 0.07/free6 | .616 | .824 | - | - |
 
 **Result:** Spencerport ball-in-view +.031, right-dir +.013, far-swings-we-lose **-31% (52->36)**;
@@ -2303,7 +2303,7 @@ grass/spectators while the play is elsewhere).
 **Reconciliation of the Dahua picture (all three findings together):**
 1. The reference model's raw per-frame DETECTOR is noisy on Dahua (confident grass FPs, EXP-BALL-36) — BUT
 2. The reference model's final VIEWPORT is GOOD (its tracking/smoothing overcomes the detector noise, stays on
-   the play) — so the reference model viewport is a VALID product-level reference even though its raw
+   the play) — so the reference-model viewport is a VALID product-level reference even though its raw
    detections are not a valid GT.
 3. OUR viewport is genuinely WORSE on Dahua: our detector candidates land on the far-side crowd/
    tents (the bright distractors), the tracker follows them, the viewport drifts. **This is a real
@@ -2724,10 +2724,8 @@ lever; hn3 ≈ control ⇒ the detector lane is data-limited ⇒ venue diversity
 ## EXP-BALL-24: selector KILL TEST — NO-GO at 2-game supervision; depth-cal rescoring a wash (2026-07-03)
 
 **Setup (the pre-registered Phase-1 gate for the learned-selector bet).** Selection-level
-labels from a reference model on 2 training games (Cleveland 505 + Chili 778 frames after stability
-filtering; reference = the reference model dets → `track_ball`, interpolated onto the dump grid — the marathon's
-detections are on the 0-mod-4 grid, a dump's ef grid is phased by its GT span, and on Cleveland they
-never intersect: exact-key matching produced 0/1501 labels until frame-interpolation lerp landed).
+labels on 2 training games (Cleveland 505 + Chili 778 frames after stability filtering). Training
+labels: labels from a reference model, with human labels overriding them.
 Listwise net (14 context features, softmax over 24+none), evaluated on the held-out hn2 dumps.
 **GO required: learned argmax ≥ +0.15 over raw argmax on far AND near, BOTH games.**
 
@@ -2853,7 +2851,7 @@ crashes the whole decode — the Flaitz game produced no far-label set at all).
 and decode forward. Corruption-isolated per segment; decodes ~one GOP per label, not the whole stream.
 
 **Validation.** Module: 11/11 frames pixel-exact incl. cross-segment + a consecutive band. `build_far_
-label_queue`: Flaitz (which crashed before) now builds 150/150 strips, vision-confirmed clean. `build_
+label_queue` (tool since removed): Flaitz (which crashed before) now builds 150/150 strips, vision-confirmed clean. `build_
 human_crops`: Fairport rebuild matches old crops to ≤10/255 (NVDEC-vs-CPU decoder rounding, not
 misalignment — a wrong frame is 30–80). Wired into both CLIs.
 
@@ -2977,7 +2975,7 @@ loses), scored in meters (diagnostic CLIs, removed from the repository; private 
 | signal | R15 m | median err |
 |---|---|---|
 | candidate ceiling (ball in the reference model's detection set) | **0.97** | 0.3 m |
-| **existing tracker over the reference model detections** | **0.766** | 2.1 m |
+| **existing tracker over the reference-model detections** | **0.766** | 2.1 m |
 | Reference model raw viewport-gated pick (nearest cand to viewport) | 0.10 | — |
 | **the reference model's own viewport (what it delivers)** | **0.147** | 41.2 m |
 
@@ -2985,13 +2983,12 @@ So the reference model's detector **finds** the far ball 97% of the time; the re
 it (0.15); the existing tracker over the same detections recovers it (0.77). The viewport-vs-GT error
 is random-direction (mean [418,245] vs std [1931,418]) → the reference model genuinely looks elsewhere, not a
 coordinate bug. **Conclusion: detection is fine, selection is the game, and the existing tracker
-already solves it.** → reference = tracker over the reference model detections + human-GT override (the reference-track builder),
-NOT the smoothed viewport. Dense tracker-vs-viewport agreement across whole games is low (median
+already solves it.** Training labels: labels from a reference model, with human labels overriding
+them (not the smoothed viewport). Dense tracker-vs-viewport agreement across whole games is low (median
 13–50 m) because the viewport is a loose camera-centre, not a tight ball track — reinforces the above.
 
-**Method.** Reference-track build (active-play + in-field filtered, snapped to real detections; human far-GT
-exempt) → `build_heatmap_crops` (NVDEC) → HeatmapNet base24. Held-out `heat__2026.05.31_vs_Spencerport`
-(545 GT). Crop vision-gate caught 3 reference bugs pre-training (warm-up, off-field, Dahua noise).
+**Method.** Labels as above → `build_heatmap_crops` (NVDEC) → HeatmapNet base24. Held-out `heat__2026.05.31_vs_Spencerport`
+(545 GT). Crop vision-gate caught 3 label bugs pre-training (warm-up, off-field, Dahua noise).
 Reolink-primary first build (2024 Dahua = noisy detection + no GT anchor).
 
 **Result (2026-07-01) — DID NOT meet the goal; the win is a precise diagnosis, not a "beat".**
@@ -3014,7 +3011,7 @@ span 6714–12714), R15 m:
    also discredits the earlier **"the reference model 0.15 far bar"** (EXP-BALL-16 above): same viewport-extraction
    artifact + cherry-picked frames. **Do not trust any viewport comparison until the loader is audited.**
 3. **Trustworthy (viewport-independent) diagnosis:** our detector SEES the ball (ceiling 0.95, near 1.0),
-   our tracker WORKS (the reference model dets → our tracker 0.85), but **our detector → our tracker = 0.24**. The
+   our tracker WORKS (the reference-model dets → our tracker 0.85), but **our detector → our tracker = 0.24**. The
    gap is **SELECTION**: our detector emits the ball among top-k=24 peaks *plus* many confident
    distractors (the reference model emits few, ball-focused), and the Viterbi tracker locks onto a smooth distractor
    trajectory. Tell-tale: NEAR (0.067) is WORSE than FAR (0.288) — a ball-following tracker would ace big
@@ -3085,11 +3082,11 @@ combined signals vs human GT.
   (05.28 +352, West-Seneca +175, 06.10 +300) -- first-half stoppages reset the "settle" point.
 - **Halftime-anchored symmetric KO** (find the central halftime dip, HT=whistle before it, 2H=whistle
   after, KO = HT - (END - 2H)): **1/14** -- combined HT/2H localization is too noisy to anchor from.
-- **The reference model ball** (both the restart detector AND raw trajectory): the sidecar's center "restarts" are
+- **The reference-model ball** (both the restart detector AND raw trajectory): the sidecar's center "restarts" are
   scattered mid-play passes, not the kickoff. Raw trajectory around KO: 05.30-Fair's ball settles
   static pre-KO but the kick is <180px (missed) and post-KO it's the lost-ball PARK; 05.30-West's ball
   never goes static (warm-up shooting is continuous); 05.31-Spencerport parks at a CORNER after KO
-  (lost-ball park, not center). The reference model ball is unusable as a kickoff signal.
+  (lost-ball park, not center). The reference-model ball is unusable as a kickoff signal.
 
 **Why the 2 hard games are signal-limited:**
 - 05.30-Fair: the warm-up whistle (1:45, field 0.60x busy) reads MORE like a kickoff than
@@ -3099,7 +3096,7 @@ combined signals vs human GT.
 - 03.21: no whistle at all -- undoable from audio.
 
 **Conclusion:** combined KO is at its **9/14 ceiling** for the available signals (whistle +
-player-curve + the reference model ball). No swept strategy beats it without an equal-and-opposite regression.
+player-curve + the reference-model ball). No swept strategy beats it without an equal-and-opposite regression.
 FOR TRIMMING this is workable: 9 trim-correct + 06.04/06.10 (small & EARLY -> the 4-min backup makes
 them safe) = 11/14 auto-trim-safe; 03.21/05.30-Fair/05.30-West -> NTFY (and 05.30-Fair/West can't be
 usefully auto-trimmed anyway -- their detected KO is a warm-up whistle ~4.5min early, so trim=KO-4min
@@ -3511,14 +3508,14 @@ videos can't map to GT). Vision-verified orientation + that predictions land on 
 - **reolink 60%** (31/52), median **3 s** — UP from the old reolink "48%" (no-play robustness +
   symmetric HT/2H pair selection fixed 05.07/05.30/06.06). Near-perfect: Upper_90, 06.04, 05.07, 05.30.
 - **dahua 15%** (12/80), median 128 s — HT/END decent (player-curve dip + order: 06.15 HT -1 s, 09.21
-  HT -9 s, 07.02 2H -11 s), KO/2H poor (no usable whistle at 8-16 kHz; KO/2H lean on the reference model ball
+  HT -9 s, 07.02 2H -11 s), KO/2H poor (no usable whistle at 8-16 kHz; KO/2H lean on the reference-model ball
   restarts whose center-circle cluster is often mis-detected = a goal-area restart).
 - 5 misaligned-video games excluded (flash 06.01 -20 min incomplete `-raw`, 10.04, 10.13 +76 min
   multi-game `combined.mp4`, heat 05.19, 05.28).
 **Conclusion:** coverage solved; reolink phase detection is genuinely good (60%, median 3 s) and the
 whistle is the load-bearing signal. Dahua is the open problem: with no whistle, KO/2H need a better
 center-restart selection or a player-curve 2H (field-refill after the HT dip) rather than the noisy
-the reference model ball restart. The honest full-set number is 33%, not 48% — the 48% was a reolink-subset artifact.
+the reference-model ball restart. The honest full-set number is 33%, not 48% — the 48% was a reolink-subset artifact.
 
 ## EXP-PHASE-03: multi-signal phase detector (player-curve + whistle), half-length AGNOSTIC (2026-06-28)
 
@@ -3699,7 +3696,7 @@ ball as its argmax more often → higher far-recall. (The EXP-BALL-13 recipe, ru
 **Method:** `G:\ballresearch\<run>\recall_train.py` on the GPU box. base=24 HeatmapNet, 58 training games
 (N=8 curve games + the 6/15 human-label game, 232 ball labels), 30k steps, **3 seeds × {K4 far-weight=4, K0
 control far-weight=0}** = 6 runs. Eval on the clean held-out Spencerport `spc_normal1` (normal/far-third) +
-the hard split, meters R10/R15, vs the reference model viewport 0.748. Results in `recall.jsonl` (2 rows: K4, K0).
+the hard split, meters R10/R15, vs the reference-model viewport 0.748. Results in `recall.jsonl` (2 rows: K4, K0).
 
 **Result (mean ± std over 3 seeds):**
 | split | K4 far-weight | K0 control | Reference model |
@@ -3754,11 +3751,9 @@ runner, not the live `iter_run.py`):**
    discrimination, the normal-field FP-on-player/shadow/goalmouth cases), `heat_0615_gaps1` = **153 ball**
    (far, game-wide). 6/15 is wired as a TRAINING game from its raw clip + the human-tightened polygon
    `det0615/field_polygon_0615.json` (`source: human_field_edit`) gated to Mark's active-play windows. NOTE:
-   6/15 is NOT in the F: detections archive (no `ball_track.json` / per-seg detections — its detector run is a
-   flat game-wide dump), so it canNOT be wired the auto-label `iter_run.py` way; it is wired as a **human-label
-   game** (labels = the two sets' clicks on the raw `…-raw.mp4`, decoded by global frame_idx — exactly the
-   `build_heatmap_crops` game spec). Optional far auto-labels from `det0615/ball_dets_0615.json` are available
-   but off by default (human clicks are the high-value signal).
+   6/15 is not in the per-game label archive, so it is wired as a **human-label game** (labels = the
+   two sets' clicks on the raw `…-raw.mp4`, decoded by global frame_idx — exactly the `build_heatmap_crops`
+   game spec; human clicks are the high-value signal).
 2. **Far-band loss up-weighting** — NEW opt-in flag `--far-weight K` on `training/train_v4_heatmap.py`
    (default `0` = the current uniform `w = 1 + 30·tgt` EXACTLY, so the curve is unaffected even if it
    re-imports). When `K>0`, the POSITIVE (ball-pixel) weight is scaled by `(1 + K·(1−depth))`, where
@@ -3777,7 +3772,7 @@ reused VERBATIM from `iter_run.py`/`variant_train.py` (the recall runner shares 
 (`assemble_games` Spencerport-token guard + post-build assert) and the server runner (explicit exclusion +
 assert), so no eval frame can leak into training.
 
-**Baseline to beat (same eval):** best curve row HARD R15 ~0.33–0.39, NORMAL R15 ~0.155, the reference model viewport
+**Baseline to beat (same eval):** best curve row HARD R15 ~0.33–0.39, NORMAL R15 ~0.155, the reference-model viewport
 HARD 0.11 / NORMAL 0.748.
 
 **D1/D4 clearance (does this re-tread a failed experiment? NO — checked against the V4 heatmap failures):**
@@ -4050,17 +4045,17 @@ near (y≥1080) 23/84; "NORMAL" (y≥700) 41/84**. x 61–7633 (full width). Vis
 ball marker): near f3140 (y2107) = a large crisp white/pink ball at players' feet; mid f5200 (y570) = small ball
 in a goalmouth scene; far f5900 (y313) = small ball among players upper-third — a true near/mid/far spread.
 
-**Detector identity + the reference model baseline (BOTH are caveats — state them up front):**
+**Detector identity + the reference-model baseline (BOTH are caveats — state them up front):**
 - The ONLY continuous candidate stream for 6/15 is `det0615\ball_dets_0615.json`, produced by `detect_0615.py`
   = **the reference model's raw detector** (raw per-frame, top-20 candidates/frame, source
   px), NOT the reference-label N-checkpoint and NOT v4 champion-J. It carries **top-K candidates** `[cx,cy,conf]`
   conf-descending → a candidate **ceiling IS computable**. Re-running the *reference-label* detector on 6/15 needs
   GPU/decode (forbidden — curve owns the GPU; no reference-label 6/15 stream exists; no F: archive entry). So this
   measures **the reference model raw per-frame detector's** top-1 recovery + ceiling on mid/near balls — a DIFFERENT
-  detector than EXP-BALL-08's reference-label, but the SAME *selection* failure mode (argmax-of-candidates).
+  detector than EXP-BALL-08's reference-label detector, but the SAME *selection* failure mode (argmax-of-candidates).
 - **The reference model VIEWPORT (tracked, the strong 0.748 baseline in EXP-BALL-08) is UNAVAILABLE for 6/15.** The 6/15
   broadcast render crashed: the `.mp4.jsonl` viewport sidecar covers only **f1..1078 (t 0–54.5s)** — ZERO
-  overlap with the GT frames (3140..102120). So the reference model baseline here is **RAW DETECTION (argmax)**, which
+  overlap with the GT frames (3140..102120). So the reference-model baseline here is **RAW DETECTION (argmax)**, which
   is the same stream as "det top-1". (On `spc_normal1` EXP-BALL-08 scored this same reference-raw detection at
   R15 **0.000** on far balls — the anchor.)
 
@@ -4094,7 +4089,7 @@ in any band; the ball is almost always among the top-12 candidates.** What chang
 P(argmax = the ball | ball is in top-12) climbs **0.267 (far) → 0.571 (mid) → 0.714 (near)**. Far-third selection
 (0.27) is the same collapse `spc_normal1`/EXP-BALL-09 named for the reference-label detector (its selection-recovery was
 0.22 on far); near-field selection (0.71) is nearly 3× better. So the far selection collapse is real and venue/
-detector-independent (reference-raw collapses far exactly as the reference-label did), and it **does not extend to mid/near
+detector-independent (the raw reference detector collapses far exactly as the reference-label detector did), and it **does not extend to mid/near
 play** — there the same per-frame detector's argmax lands on the ball the majority of the time (top-1 R15 0.61 in
 the NORMAL band, 0.65 near, median 7.4 m near).
 
@@ -4135,7 +4130,7 @@ server (`G:\ballresearch\<run>\exp_ball_09.py` + `exp_ball_09.json`, diagnostic 
 is repo-resident. `CUDA_VISIBLE_DEVICES="-1"` — zero GPU compute, candidate stream only, no video decode.
 
 **Question (Mark's standing one, carried from EXP-BALL-08):** EXP-BALL-08 pinned the detector's clean-GT loss
-on **selection** (per-frame top-1 R15 0.153 vs candidate ceiling 0.658, vs the reference model viewport 0.748). What does
+on **selection** (per-frame top-1 R15 0.153 vs candidate ceiling 0.658, vs the reference-model viewport 0.748). What does
 the FULL system — detector + the `track_ball` temporal selector (`world_model/reranker.py`:
 action_density_prior → rerank[static-persistence + motion-support + meters-smooth Viterbi] → kalman RTS +
 occlusion-coast) — deliver on this SAME clean human `spc_normal1` GT (111 far-third balls, Spencerport,
@@ -4166,7 +4161,7 @@ this: the gap is enormous on either detector.
 
 | system | R10 | R15 | median_m |
 |---|---|---|---|
-| detector top-1 (EXP-BALL-08, **N=4** reference-label) | 0.072 | 0.153 | 26.9 |
+| detector top-1 (EXP-BALL-08, **N=4** reference-label checkpoint) | 0.072 | 0.153 | 26.9 |
 | detector argmax (THIS stream, champion-J) | 0.099 | 0.135 | 25.6 |
 | **detector + track_ball (THIS, champion-J stream)** | **0.135** | **0.153** | **47.3** |
 | detector candidate ceiling (N=4, EXP-BALL-08) | 0.604 | 0.658 | — |
@@ -4219,7 +4214,7 @@ throughout and was not touched; this re-score ran entirely on CPU from the cache
 doc is repo-resident.
 
 **Question (carried from EXP-BALL-03 / the two 2026-06-24 DECISIONS entries):** the curve's NORMAL split was a
-confounded reference-derived proxy (the reference model dets conf≥0.40 + viewport-x±500, no Y / no on-field test → ~45%
+confounded reference-derived proxy (the reference-model dets conf≥0.40 + viewport-x±500, no Y / no on-field test → ~45%
 off-field, ceiling-capped, circular vs the reference model). Mark has now FULLY labeled the clean human set `spc_normal1`
 (`D:\training_data\far_label\spc_normal1\labels.json`: **113 `ball` + 26 `not_visible`, all `source:human`,
 submitted 14:03–14:15 UTC today**). How much of the reported "NORMAL R15 ≈ 0.15 collapse" is a real model gap
@@ -4273,7 +4268,7 @@ artifact.** On Mark's clean human GT the detector's normal/far-play top-1 R15 is
 indistinguishable from the "confounded collapse" number (0.155 at N=1, 0.153 at N=4). Cleaning the GT did
 **not** materially raise the detector's number (Δ ≈ 0.00). What the artifact *did* distort was the
 **comparison**: it inflated the reference model's apparent edge (circular `ac_R15` 0.958 vs the honest viewport 0.748) and
-slightly depressed the ceiling (0.629 → 0.658). So the headline "reference-label collapses on normal-ish play while
+slightly depressed the ceiling (0.629 → 0.658). So the headline "the reference-label detector collapses on normal-ish play while
 the reference model wins" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
 artifact** (ceiling 0.658 ≫ top-1 0.153). Caveat to weigh next: `spc_normal1` turned out to be far-third GT,
 so this confirms the collapse on FAR-ish play but still leaves true near/mid-field discrimination only
@@ -4302,7 +4297,7 @@ clock time and only 5 days apart in the season, so sun elevation is ~identical �
 here, unlike 6/04). The 6/10 detections that EXP-BALL-06 said didn't exist now do
 (`det0610\ball_dets_0610.json`, 5733 frames, completed 6/24 15:50).
 
-**Method:** CPU venv `G:\v4bench\wt\.venv`, PyAV decode. PRE far balls from confident 6/10 the reference model dets
+**Method:** CPU venv `G:\v4bench\wt\.venv`, PyAV decode. PRE far balls from confident 6/10 reference-model dets
 (`ball_dets_0610_contrast_snap.json`, `{frame:[[cx,cy,conf]]}`, source 7680x2160); POST far balls from Mark's
 **HUMAN** far labels (`D:\training_data\far_label\heat_0615_gaps1\labels.json`, action=="ball"). 360x360
 ball-centred crops + 1200x600 context crops. Quantitative proxies = EXP-BALL-06's: Rec.601 luma on a tight ball
@@ -4314,7 +4309,7 @@ ball-centre marker overlay before its metric was trusted.**
 detections vision-screened across cy 200-680, only **~3 were genuine ball-on-grass**. The rest are FALSE
 POSITIVES on white field lines / the centre-circle arc, players, the referee, spectators, or empty grass — the
 exact FP-attractor classes from the reference-label-filtering finding. So a clean 6-pair matched set could not be
-built from 6/10 dets; this in itself confirms far-third the reference model is weak at this venue.
+built from 6/10 dets; this in itself confirms the reference model is weak in the far third at this venue.
 
 **Key finding 2 — metrics on the verified-clean (quality-A) ball-on-grass crops:**
 
@@ -4341,7 +4336,7 @@ same-cy pair (cy497) is a wash. So the quantitative signal is mixed/weak, not a 
 **Confounds remaining even with venue controlled:** (1) **Auto-exposure / auto-gain + weather** — the camera's
 AE and the evening's cloud/haze differ between the two dates; POST grass being brighter+more textured is as
 consistent with a brighter/clearer evening (or AE) as with the calibration. (2) **Asymmetric label sources** —
-POST uses precise HUMAN labels; PRE uses the reference model dets that are mostly FPs in the far third, so the PRE sample is
+POST uses precise HUMAN labels; PRE uses the reference-model dets that are mostly FPs in the far third, so the PRE sample is
 both smaller and selected by a detector that struggles exactly here (survivorship: the few PRE balls that ARE
 real may be the easier/brighter ones). (3) cy497 PRE happens to sit on very bright sunlit grass, dragging its
 dLum to ~0 — small-N sensitivity to grass illumination. N is tiny (3 PRE / 3 POST clean).
@@ -4365,7 +4360,7 @@ alone, eyeballed off two different evenings, can't carry the claim.
 **Hypothesis:** Mark's 2026-06-15 Reolink contrast calibration improves far-ball-vs-grass separability vs a
 pre-calibration game (same opponent Irondequoit, same camera).
 **Method:** CPU-only, read-only. Matched far-ball crops (small cy = far third, near far touchline) from PRE-cal
-6/04 (`guzzetta__2026.06.04_vs_Irondequoit`, archived detections the F: detections archive `ball_track.json`)
+6/04 (`guzzetta__2026.06.04_vs_Irondequoit`, detections from the F: archive, `ball_track.json`)
 and POST-cal 6/15 (`heat__2026.06.15_vs_Irondequoit_away`, Mark's HUMAN far labels
 `D:/training_data/far_label/heat_0615_gaps1/labels.json`). 6 pairs matched by cy
 (113/230/334/462/563/623). Full-res 360×360 ball-centered PNG crops + one 1200×600 context crop per game →
@@ -4402,7 +4397,7 @@ curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished natur
 5408/5408), or Mark's `heat_0615_gaps1`/far labeling. Scratch on the server (`G:\ballresearch\`); only docs
 are repo-resident.
 
-**Why (the bottleneck this targets):** the reference-label wins on FAR/hard balls but COLLAPSES on NORMAL play —
+**Why (the bottleneck this targets):** our detector wins on FAR/hard balls but COLLAPSES on NORMAL play —
 the corrected curve's own rows now show it directly: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) vs the reference model
 0.958 / 0.748; HARD R15 = 0.386 / 0.22 vs the reference model 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
@@ -4412,7 +4407,7 @@ not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real pro
 first post-contrast-calibration game).
 
 **Method:**
-- Inputs (server): game-wide CPU the reference model ball dets `G:\ballresearch\<run>\det0615\ball_dets_0615.json`
+- Inputs (server): game-wide CPU reference-model ball dets `G:\ballresearch\<run>\det0615\ball_dets_0615.json`
   (`{frame:[[cx,cy,conf],...]}`, source px 7680x2160) — SNAPSHOT-copied to `ball_dets_0615_normlc_snap.json`
   before reading (no mid-write read); the HUMAN-tightened field polygon
   `det0615\field_polygon_0615.json` (`source: human_field_edit`); the canonical active-play windows
@@ -4438,7 +4433,7 @@ first post-contrast-calibration game).
 (~5.4 MB each) + `manifest.json`. Manifest marks `band:"normal"` and **`far_cut:0`** so the labeler classifies
 NO frame as "far": these are reached via the **Next-unlabeled (U)** sweep / the pending auto-advance fix, NOT
 the far (F) sweep (`isFar()` needs hint_y ≤ FARY≤480; ours are >700). `firstUnlabeled`/`gotoUnlabeled` have no
-far/seeded gate, so every selected frame is reachable today; the reference model hint still renders (dashed green
+far/seeded gate, so every selected frame is reachable today; the reference-model hint still renders (dashed green
 arrow, seeded hint).
 
 **Verification (live server, no restart):**
@@ -4583,7 +4578,7 @@ detector wins big on far/hard balls but collapses on normal play; the open quest
 normal-play bottleneck is **venue diversity** (more games/venues) vs capacity/quantity. The curve
 trains HeatmapNet (base24, no-aug, fixed 30k-step budget so only DATA DIVERSITY varies) on N = 1,2,4,8,16
 archived reference-labelled games and evals in **meters** on the held-out Spencerport stretch (frames
-7900–11500), split HARD (human far labels) vs NORMAL, vs the reference model baseline.
+7900–11500), split HARD (human far labels) vs NORMAL, vs the reference-model baseline.
 
 **Method / what was found this session:**
 1. **Verified the *previous* session's polygon fix is real:** `resolve_polygon()` (canonical
@@ -4609,7 +4604,7 @@ archived reference-labelled games and evals in **meters** on the held-out Spence
 **Result:** Prior curve quarantined to `curve.jsonl.buggy4games_20260624_081941`. Corrected curve
 relaunched 2026-06-24 08:19 via the detached orchestrator; N=1 confirmed training (GPU 27–72% util,
 loss 0.012 @ step 2k). HARD numbers from the buggy curve already show the **real, trustworthy** signal:
-detector R15 ≈ 0.39 vs **the reference model 0.11** on hard/far balls — the reference-label beats the reference model there. NORMAL
+detector R15 ≈ 0.39 vs **the reference model 0.11** on hard/far balls — our detector beats the reference model there. NORMAL
 numbers from the buggy curve are NOT interpretable (4-game training + confounded GT).
 
 **Conclusion:** The venue-diversity question is **still open** — it was never honestly tested (curve

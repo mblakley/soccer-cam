@@ -1,8 +1,8 @@
 """Ball-selector research plumbing: context features, tracker continuity, listwise net,
 full-game candidate dumps.
 
-Synthetic trapezoid field (parallel touchlines + linear spacing = exact affine
-homography). Net tests skip when torch isn't installed (it's an optional extra;
+Synthetic trapezoid field (parallel touchlines, near edge wider than far edge = an exact
+projective homography). Net tests skip when torch isn't installed (it's an optional extra;
 training runs on the GPU box)."""
 
 import numpy as np
