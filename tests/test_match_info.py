@@ -3,6 +3,7 @@ import os
 import tempfile
 
 from video_grouper.models import MatchInfo
+from video_grouper.models.match_info import half_length_for_group
 
 
 class TestMatchInfo:
@@ -349,3 +350,42 @@ class TestTTTGameIdSurvives:
         )
         MatchInfo.update_team_info(group_dir, {"location": "Away"})
         assert self._read(group_dir)["ttt_game_id"] == "g-1"
+
+    def test_the_half_length_is_written_read_and_kept(self, tmp_path):
+        group_dir = self._group(tmp_path)
+        MatchInfo.update_team_info(
+            group_dir, {"opponent_team_name": "A", "half_length_minutes": "25"}
+        )
+        assert self._read(group_dir)["half_length_minutes"] == "25"
+        assert half_length_for_group(group_dir) == 25
+
+        info, _ = MatchInfo.get_or_create(
+            group_dir, os.path.dirname(os.path.abspath(group_dir))
+        )
+        assert info.half_length_minutes == 25
+        info.group_dir = group_dir
+        info.start_time_offset = "00:05:00"
+        info.save()
+        assert half_length_for_group(group_dir) == 25
+
+        # Other writers (NTFY answers) don't mention it and leave it alone.
+        MatchInfo.update_team_info(group_dir, {"location": "Away"})
+        assert half_length_for_group(group_dir) == 25
+
+    def test_a_rematch_without_a_half_length_clears_it(self, tmp_path):
+        group_dir = self._group(tmp_path)
+        MatchInfo.update_team_info(group_dir, {"half_length_minutes": "30"})
+        MatchInfo.update_team_info(group_dir, {"half_length_minutes": ""})
+        assert "half_length_minutes" not in self._read(group_dir)
+        assert half_length_for_group(group_dir) is None
+
+    def test_no_file_or_a_bad_value_is_unknown(self, tmp_path):
+        assert half_length_for_group(str(tmp_path / "missing")) is None
+        group_dir = self._group(tmp_path)
+        with open(os.path.join(group_dir, "match_info.ini"), "w") as f:
+            f.write("[MATCH]\nhalf_length_minutes = soon\n")
+        assert half_length_for_group(group_dir) is None
+        # Bytes that decode in no encoding: still "unknown", never a crash.
+        with open(os.path.join(group_dir, "match_info.ini"), "wb") as f:
+            f.write(b"[MATCH]" + bytes([10]) + b"my_team_name = " + bytes([0x81, 10]))
+        assert half_length_for_group(group_dir) is None

@@ -90,6 +90,20 @@ LOCATE_FULL_HI = float(os.environ.get("PHASE_BLOCK_FULL_HI", "1.8"))
 HT_MODE = os.environ.get("PHASE_HT_MODE", "dipfirst")  # dipfirst | committed
 HT_DECLINE_REJECT = float(os.environ.get("PHASE_HT_DECLINE_REJECT_SEC", "120"))
 HT_DIP_SELECT = os.environ.get("PHASE_HT_DIP_SELECT", "central")  # central | longest
+# Planned half length (from the schedule, e.g. a coach's 25-minute youth half): when known, each
+# fitted half must lie within +/- max(HALF_TOL_MIN, HALF_TOL_FRAC x half) of it, replacing the
+# adult-length defaults (2nd half 15-50 min, halves within 3 min of each other). Stoppage time and
+# a late whistle sit inside the tolerance; a misdetected boundary (a water break taken as halftime,
+# a warm-up whistle taken as kickoff) moves a half by more.
+HALF_TOL_MIN = float(os.environ.get("PHASE_HALF_TOL_MIN", "5"))
+HALF_TOL_FRAC = float(os.environ.get("PHASE_HALF_TOL_FRAC", "0.15"))
+# Earliest full-time whistle after the 2nd-half kickoff when the half length is unknown.
+END_MIN_AFTER_2H_SEC = 15 * 60
+
+
+def half_tolerance_min(half_length_min):
+    """Allowed difference, in minutes, between a fitted half and the planned half length."""
+    return max(HALF_TOL_MIN, HALF_TOL_FRAC * float(half_length_min))
 
 
 class PersonModelUnavailable(RuntimeError):
@@ -668,6 +682,7 @@ def fuse_phases(
     truncated_start=False,
     truncated_end=False,
     anchors=None,
+    half_length_minutes=None,
 ):
     """Locate the game block, then segment + fuse the (block-restricted) signals into phase
     boundaries in the ORIGINAL video timeline.
@@ -679,7 +694,9 @@ def fuse_phases(
     byte-identical (the 53/63 scorecard + fixtures are unaffected). Adds two keys the S1 game-start
     resolver reads: ``block`` = [start, end], and ``ko_trustworthy`` -- False (fall back to NTFY, never
     mis-trim) when the KO is symmetric-prior-only, the combined video has no whistle, the KO is far
-    from the block onset, or the fit was rejected. Returns None for a no-play plateau."""
+    from the block onset, or the fit was rejected. Returns None for a no-play plateau.
+    ``half_length_minutes`` (optional, from the schedule) is passed to ``_fuse_core``; None keeps
+    the default checks."""
     ts_full = np.asarray(signals["ts"], dtype=float)
     dur = float(ts_full[-1]) if len(ts_full) else 0.0
     # A truncated recording's game body IS the whole file: there is no pre-game to
@@ -695,7 +712,9 @@ def fuse_phases(
     t0, t1 = locate_game_block(signals) if localize else (0.0, dur)
     localized = t0 > 0.5 or t1 < dur - 0.5
     res = _fuse_core(
-        _slice_signals(signals, t0, t1) if localized else signals, debug=debug
+        _slice_signals(signals, t0, t1) if localized else signals,
+        debug=debug,
+        half_length_min=half_length_minutes or None,
     )
     if res is None:
         return None
@@ -823,7 +842,7 @@ def fuse_phases(
     return res
 
 
-def _fuse_core(signals, *, debug=False):
+def _fuse_core(signals, *, debug=False, half_length_min=None):
     """Segment + fuse the cached signals into phase boundaries, in TRIMMED video time (no trim
     offset is applied here; callers add it at output/scoring time).
 
@@ -831,7 +850,11 @@ def _fuse_core(signals, *, debug=False):
     px (the center-circle reference for kickoff detection). Returns None for a no-play plateau (no
     sustained play detected), else a dict with the boundary times (kickoff un-clamped — callers clamp
     max(0, kickoff) at output), the sanity-gate verdict, and the fields the training CLI needs for its
-    fit/meta dump."""
+    fit/meta dump.
+
+    ``half_length_min`` (optional) is the planned half length in minutes. When given it bounds the
+    full-time whistle search, anchors the kickoff and end priors, and replaces the default half
+    checks in the sanity gate. None (the default) leaves every path as before."""
     ts = signals["ts"]
     cnt = signals["cnt"]
     blasts = signals["blasts"] or []  # guard no-audio games (cache may hold null)
@@ -1132,9 +1155,32 @@ def _fuse_core(signals, *, debug=False):
     # whistle is the LAST whistle of the game -- refs don't whistle after full-time -- so when no late
     # multi registered, anchor END to the last blast in the valid 2H window (06.08 END: GT 93:57, one
     # merged final-whistle blast at 93:59, players stayed on -> off2 sat at 99:12 = end-of-file, +315s).
-    end_blasts = [b for b in blasts if sh + 15 * 60 <= b <= off2 + 240]
+    # With a planned half length the full-time whistle is expected near sh + half: search from
+    # (half - tol) after the 2nd-half kickoff, and prefer whistles no later than (half + tol) so a
+    # post-game whistle (next game's warm-up, a wind gust) is not taken as full-time.
+    if half_length_min:
+        tol_s = half_tolerance_min(half_length_min) * 60
+        end_lo = sh + max(60.0, half_length_min * 60 - tol_s)
+        end_hi = sh + half_length_min * 60 + tol_s
+    else:
+        end_lo, end_hi = sh + END_MIN_AFTER_2H_SEC, None
+
+    def in_half(cands):
+        if end_hi is None:
+            return cands
+        inside = [c for c in cands if c <= end_hi]
+        return inside or cands
+
+    end_blasts = in_half([b for b in blasts if end_lo <= b <= off2 + 240])
     if multis:
-        late = [m for m in multis if m >= sh + 15 * 60 and m <= off2 + 240]
+        late = [m for m in multis if m >= end_lo and m <= off2 + 240]
+        if end_hi is not None and late and not any(m <= end_hi for m in late):
+            # Every late multi falls after the planned end. A single whistle inside the window
+            # (a final whistle that merged into one blast) is full-time, not a post-game
+            # double blast; with no whistle inside at all, keep the multis.
+            late = [] if any(b <= end_hi for b in end_blasts) else late
+        else:
+            late = in_half(late)
         end = late[-1] if late else None
         # TRAILING WIND-GUST guard: wind resonating at the ref pitch can fire a FAINT "multi" in the
         # minute AFTER the real full-time whistle (06.06-S: real 80:14 at ~30x, gust multis 80:51/81:03
@@ -1148,7 +1194,7 @@ def _fuse_core(signals, *, debug=False):
             loud_late = [
                 m
                 for (m, lr) in multi_loud
-                if sh + 15 * 60 <= m <= off2 + 240 and lr >= LOUD_GATE
+                if end_lo <= m <= off2 + 240 and lr >= LOUD_GATE
             ]
             if (
                 ml.get(end, 999) < LOUD_GATE
@@ -1166,6 +1212,15 @@ def _fuse_core(signals, *, debug=False):
             sig.append("whistle")
     else:
         end = off2
+        # No whistle at all: the player curve's last play overshoots when players stay on after
+        # full-time, so a planned half length is the better prior when play runs past it. A 2nd
+        # half SHORTER than planned is left alone: the recording may have stopped early, and the
+        # planned end would then lie after the video (the sanity gate rejects that fit instead).
+        if half_length_min and (end - sh) / 60 - half_length_min > (
+            half_tolerance_min(half_length_min)
+        ):
+            end = min(sh + half_length_min * 60, dur)
+            sig.append("half")
 
     # KO: assign the first pre-halftime kickoff signature. A kickoff whistle right at the start must
     # NOT be lost to a floor (the old >=20s floor lost West_Seneca's 0:11 kickoff), so the whistle
@@ -1174,6 +1229,12 @@ def _fuse_core(signals, *, debug=False):
     # during warm-up, well before the real kickoff).
     firstw = next((b for b in blasts if b >= 5), None) if blasts else None
     ko_sym = max(0.0, ht_ko - (end - sh))
+    # The observed 2nd half carries the same stoppage time as the 1st, so it stays the prior while it
+    # agrees with the planned half length; when it does not (END misdetected), the plan is better.
+    if half_length_min and abs((end - sh) / 60 - half_length_min) > (
+        half_tolerance_min(half_length_min)
+    ):
+        ko_sym = max(0.0, ht_ko - half_length_min * 60)
     # kickoff candidates before halftime: full-field restarts OR center restarts with a TIGHTLY
     # coupled whistle (<=3s) AND a MODERATE field (>=0.4x this game's normal crowd). A whistle that
     # fires the instant a center static ball moves is a kickoff even when the in-field count is
@@ -1253,10 +1314,19 @@ def _fuse_core(signals, *, debug=False):
         reasons.append("KO<0")
     if not (2.5 <= brkm <= 18):
         reasons.append(f"break={brkm:.1f}")
-    if not (15 <= h2 <= 50):
-        reasons.append(f"h2={h2:.1f}")
-    if abs(h1 - h2) > 3:
-        reasons.append(f"asym={abs(h1 - h2):.1f}")
+    if half_length_min:
+        # Known half length: each half must match it within the tolerance (this replaces the adult
+        # 15-50 min / 3-min-asymmetry defaults, which a 25-minute youth half fails).
+        tol = half_tolerance_min(half_length_min)
+        if abs(h1 - half_length_min) > tol:
+            reasons.append(f"h1={h1:.1f}(half={half_length_min:g})")
+        if abs(h2 - half_length_min) > tol:
+            reasons.append(f"h2={h2:.1f}(half={half_length_min:g})")
+    else:
+        if not (15 <= h2 <= 50):
+            reasons.append(f"h2={h2:.1f}")
+        if abs(h1 - h2) > 3:
+            reasons.append(f"asym={abs(h1 - h2):.1f}")
     if end <= sh or sh <= ht or ht <= ko:
         reasons.append("order")
     ok = not reasons
@@ -1278,6 +1348,7 @@ def _fuse_core(signals, *, debug=False):
         "ko_anchor": ko_anchor,
         "ko_from_ball": bool(prek),
         "sh_from_ball": use_s2k,
+        "half_length_min": half_length_min,
     }
 
 
@@ -1292,6 +1363,7 @@ def detect_phases(
     truncated_start=False,
     truncated_end=False,
     anchors=None,
+    half_length_minutes=None,
 ):
     """End-to-end phase detection for a single video + field polygon.
 
@@ -1329,4 +1401,5 @@ def detect_phases(
         truncated_start=truncated_start,
         truncated_end=truncated_end,
         anchors=anchors,
+        half_length_minutes=half_length_minutes,
     )

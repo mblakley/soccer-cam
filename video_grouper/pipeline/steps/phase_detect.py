@@ -7,7 +7,9 @@ the field polygon ``field_detect`` produced (and the AutoCam ball sidecar when
 one is present next to the video). Writes ``phases.json`` next to the input and
 records ``phases_path`` in the manifest; the four boundary offsets are also
 persisted to the group's ``state.json`` under ``game_phases`` (source
-``phase_fused``) for the later TTT push (S2).
+``phase_fused``) for the later TTT push (S2). When the group's ``match_info.ini``
+has a planned ``half_length_minutes`` (from the schedule), the detector checks
+its fit against it instead of its adult-length defaults.
 
 The detector's sanity gate may reject an implausible fit (``ok == False``); the
 step still records the (un-trusted) result so a consumer can see what was found,
@@ -33,6 +35,7 @@ from pydantic import BaseModel
 # fails and register_steps' try/except omits the step — same pattern as
 # field_detect / ball_detect.
 from video_grouper.inference.phase_detector import PersonModelUnavailable, detect_phases
+from video_grouper.models.match_info import half_length_for_group
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -105,6 +108,8 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         in_path = Path(cast(str, manifest.get("input_path")))
         polygon_path = cast(str, manifest.get("field_polygon_path"))
         polygon = await asyncio.to_thread(_load_polygon, polygon_path)
+        # The schedule's planned half length (match_info.ini), when there is one.
+        half_length = await asyncio.to_thread(half_length_for_group, str(ctx.group_dir))
 
         try:
             result = await asyncio.to_thread(
@@ -113,6 +118,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 polygon,
                 step=self.config.phase_step_seconds,
                 person_model=self.config.model_path,
+                half_length_minutes=half_length,
             )
             payload = _build_payload(result)
         except PersonModelUnavailable:
