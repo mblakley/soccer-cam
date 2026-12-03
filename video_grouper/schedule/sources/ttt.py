@@ -21,6 +21,10 @@ class TTTScheduleSource(ServiceBackedSource):
     authoritative = True
     service_key = "ttt_schedule"
 
+    def __init__(self, service: Any, *, full_capture: bool = False):
+        super().__init__(service)
+        self.full_capture = full_capture
+
     @property
     def enabled(self) -> bool:
         return self._service is not None
@@ -28,17 +32,32 @@ class TTTScheduleSource(ServiceBackedSource):
     def find_game_for_group(
         self, recording_start: datetime, recording_end: datetime, group_dir: str
     ) -> ScheduledGame | None:
+        match_options: dict[str, Any] = {"group_dir": group_dir}
+        if self.full_capture:
+            match_options["require_unique_overlap"] = True
         game = self._service.find_game_for_recording(
-            recording_start, recording_end, group_dir=group_dir
+            recording_start, recording_end, **match_options
         )
+        if self.full_capture and (
+            not game
+            or not all(
+                game.get(key)
+                for key in ("game_id", "team_name", "ttt_team_id", "ttt_endpoint")
+            )
+        ):
+            return None
         return self.to_game(game) if game else None
 
     def to_game(self, game: dict[str, Any]) -> ScheduledGame:
         return ScheduledGame(
             source=self.name,
             team_name=game.get("team_name", ""),
-            opponent=game.get("opponent_name", ""),
-            location=game.get("location", ""),
+            opponent=game.get("opponent_name")
+            or ("Opponent unspecified" if self.full_capture else ""),
+            location=game.get("location")
+            or ("Field unspecified" if self.full_capture else ""),
             ttt_game_id=str(game.get("game_id") or ""),
+            full_capture=self.full_capture
+            and bool(game.get("ttt_team_id") and game.get("ttt_endpoint")),
             raw=game,
         )

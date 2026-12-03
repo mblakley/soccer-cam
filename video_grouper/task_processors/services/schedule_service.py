@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import tempfile
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,6 +18,8 @@ from video_grouper.api_integrations.ttt_api import (
     select_recording_team,
 )
 from video_grouper.models import DirectoryState
+from video_grouper.utils.paths import get_combined_video_path
+from video_grouper.utils.recording_timeline import CameraSpan, camera_spans
 
 if TYPE_CHECKING:
     from video_grouper.api_integrations.ttt_api import TTTApiClient
@@ -132,7 +134,7 @@ class ScheduleService:
     # Public API
     # ------------------------------------------------------------------
 
-    def refresh(self) -> bool:
+    def refresh(self, *, force: bool = False) -> bool:
         """Fetch the schedule from TTT and write it to the local cache.
 
         Returns True on success, False on any error (never raises).
@@ -141,7 +143,8 @@ class ScheduleService:
         self._sync_user()
         now = datetime.now()
         if (
-            self._last_refresh_at is not None
+            not force
+            and self._last_refresh_at is not None
             and now - self._last_refresh_at < _REFRESH_MIN_INTERVAL
         ):
             # Cache is still fresh — the poller calls this every cycle; don't
@@ -190,6 +193,7 @@ class ScheduleService:
         end: datetime,
         *,
         group_dir: str | None = None,
+        require_unique_overlap: bool = False,
     ) -> dict[str, Any] | None:
         """Find the best TTT game that overlaps the recording window.
 
@@ -201,9 +205,12 @@ class ScheduleService:
         Tags the returned dict with ``source="TTT"`` and ``team_name``.
         Never raises.
         """
-        team_id = self._resolve_team_id(refresh=bool(group_dir), allow_offline=True)
+        team_id = self._resolve_team_id(
+            refresh=bool(group_dir), allow_offline=not require_unique_overlap
+        )
         if not team_id:
             return None
+        camera_windows: list[CameraSpan] = []
         if group_dir:
             try:
                 state = DirectoryState(group_dir, str(self._storage_path), strict=True)
@@ -218,6 +225,25 @@ class ScheduleService:
                 or scope.get("team_id") != team_id
             ):
                 return None
+            if require_unique_overlap:
+                usable_files = [
+                    file
+                    for file in state.files.values()
+                    if not file.skip and file.status != "skipped"
+                ]
+                camera_windows = camera_spans(
+                    get_combined_video_path(group_dir, str(self._storage_path)),
+                    usable_files,
+                )
+        if require_unique_overlap:
+            if (
+                not camera_windows
+                or sum(span["duration"] for span in camera_windows)
+                < self._config.recording.min_duration
+            ):
+                return None
+            if not self.refresh(force=True) or team_id != self._team_id:
+                return None
         cache = self._cache_path(team_id)
         if not cache.exists():
             return None
@@ -229,15 +255,27 @@ class ScheduleService:
             logger.warning("ScheduleService: could not read schedule cache: %s", exc)
             return None
 
-        from video_grouper.utils.game_selection import select_best_game
+        from video_grouper.utils.game_selection import (
+            overlapping_games,
+            select_best_game,
+        )
 
         cam_tz = self._camera_tz()
 
-        def _to_local_naive(raw: str) -> datetime:
+        def _match_time(dt: datetime) -> datetime:
+            if require_unique_overlap:
+                # A shared local clock does not identify which occurrence of a
+                # repeated wall time we captured. Hold ambiguous clock changes.
+                if dt.utcoffset() is None:
+                    first = dt.replace(tzinfo=cam_tz, fold=0)
+                    second = dt.replace(tzinfo=cam_tz, fold=1)
+                    if first.utcoffset() != second.utcoffset():
+                        raise ValueError("ambiguous camera clock time")
+                    dt = first
+                return dt.astimezone(UTC)
             # TTT serialises game times as UTC (TIMESTAMPTZ). Recording times are
             # naive camera-local. Convert UTC -> camera tz BEFORE dropping tzinfo,
             # or a naive-UTC value would be off by the UTC offset and never match.
-            dt = datetime.fromisoformat(raw)
             if dt.tzinfo is not None:
                 dt = dt.astimezone(cam_tz).replace(tzinfo=None)
             return dt
@@ -249,9 +287,9 @@ class ScheduleService:
                 g_end_raw = game.get("end_time")
                 if not g_start_raw:
                     continue
-                g_start = _to_local_naive(g_start_raw)
+                g_start = _match_time(datetime.fromisoformat(g_start_raw))
                 g_end = (
-                    _to_local_naive(g_end_raw)
+                    _match_time(datetime.fromisoformat(g_end_raw))
                     if g_end_raw
                     else g_start + timedelta(hours=2)
                 )
@@ -260,16 +298,30 @@ class ScheduleService:
                 logger.debug(
                     "ScheduleService: skipping game with unparseable time: %s", exc
                 )
+                if require_unique_overlap:
+                    return None
 
         if not candidates:
             return None
 
-        selected = select_best_game(
-            candidates,
-            start,
-            end,
-            game_label_fn=lambda g: g.get("game_id", g.get("id", "?")),
-        )
+        if require_unique_overlap:
+            try:
+                windows = []
+                for span in camera_windows:
+                    origin = _match_time(datetime.fromisoformat(span["file_start"]))
+                    lo = origin + timedelta(seconds=span["source_offset"])
+                    windows.append((lo, lo + timedelta(seconds=span["duration"])))
+            except (ValueError, OverflowError):
+                return None
+            overlapping = overlapping_games(candidates, windows)
+            selected = overlapping[0] if len(overlapping) == 1 else None
+        else:
+            selected = select_best_game(
+                candidates,
+                _match_time(start),
+                _match_time(end),
+                game_label_fn=lambda g: g.get("game_id", g.get("id", "?")),
+            )
         if selected is None:
             return None
 
@@ -277,4 +329,7 @@ class ScheduleService:
         result = dict(selected)
         result["source"] = "TTT"
         result["team_name"] = self._get_team_name()
+        if require_unique_overlap:
+            result["ttt_team_id"] = team_id
+            result["ttt_endpoint"] = self._ttt_client.api_base_url
         return result

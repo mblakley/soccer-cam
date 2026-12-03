@@ -330,7 +330,7 @@ class TestFullPipelineIntegration:
 
         try:
             group_name = "2023.01.01-10.00.00"
-            create_group_directory(temp_storage, group_name)
+            group_dir = create_group_directory(temp_storage, group_name)
 
             # Create CombineTask and mock its execute
             combine_task = CombineTask(group_dir=group_name)
@@ -345,7 +345,7 @@ class TestFullPipelineIntegration:
 
             # Both match info and NTFY should have been triggered
             mock_match_info_service.populate_match_info_from_apis.assert_called_once_with(
-                group_name
+                group_dir
             )
             mock_ntfy_processor.request_match_info_for_directory.assert_called_once()
 

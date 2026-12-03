@@ -72,6 +72,10 @@ class UploadProcessor(QueueProcessor):
             # working directory (only the Windows service runs from storage).
             group_dir = str(_group_path(item.get_item_path(), self.storage_path))
 
+            if not await self.recordings.prepare_publication(group_dir):
+                logger.info("UPLOAD: waiting for publication destination for %s", item)
+                return
+
             await self.recordings.progress(
                 group_dir,
                 StepReport(

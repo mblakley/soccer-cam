@@ -26,6 +26,17 @@ GameCandidate = tuple[Any, datetime, datetime]
 MAX_PROXIMITY = timedelta(hours=2)
 
 
+def overlapping_games(
+    candidates: list[GameCandidate], recording_windows: list[tuple[datetime, datetime]]
+) -> list[Any]:
+    """The scheduled games with actual time overlap, for unattended routing."""
+    return [
+        game
+        for game, start, end in candidates
+        if any(max(start, lo) < min(end, hi) for lo, hi in recording_windows)
+    ]
+
+
 def select_best_game(
     candidates: list[GameCandidate],
     recording_start: datetime,

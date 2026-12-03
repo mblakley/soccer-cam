@@ -192,7 +192,12 @@ class TTTRecordingSink(IRecordingSink):
     # -- port ----------------------------------------------------------------
 
     async def recording_found(
-        self, group_dir: str, files: list[Any], camera: str | None = None
+        self,
+        group_dir: str,
+        files: list[Any],
+        camera: str | None = None,
+        *,
+        destination_team: str | None = None,
     ) -> None:
         camera_id = self._cameras.id_for(camera)
         if not camera_id:
@@ -229,7 +234,11 @@ class TTTRecordingSink(IRecordingSink):
                 if scope and scope.get("endpoint") == endpoint
                 else None
             )
-            team_id = await asyncio.to_thread(self._team_id_sync, previous_team)
+            if previous_team and destination_team and previous_team != destination_team:
+                return
+            team_id = await asyncio.to_thread(
+                self._team_id_sync, previous_team or destination_team
+            )
             if not team_id:
                 return
             file_group = _dir_name(group_dir)
@@ -262,6 +271,67 @@ class TTTRecordingSink(IRecordingSink):
                 logger.info("TTT: registered %d file(s) for %s", len(rows), file_group)
         except Exception as e:
             logger.warning("TTT: registering %s failed: %s", group_dir, e)
+
+    async def prepare_publication(self, group_dir: str) -> bool:
+        from video_grouper.models import DirectoryState, MatchInfo
+
+        path = os.path.join(group_dir, "match_info.ini")
+        match = MatchInfo.from_file(path) if os.path.isfile(path) else None
+        if not match or not (match.full_capture or match.ttt_team_id):
+            return True
+        endpoint = self._endpoint()
+        if not match.ttt_team_id or match.ttt_endpoint != endpoint:
+            return False
+
+        try:
+            state = DirectoryState(group_dir, strict=True)
+            if len(state.camera_names) > 1:
+                return False
+            camera = next(iter(state.camera_names), None)
+            camera_id = self._cameras.id_for(camera)
+            if not camera_id:
+                return False
+            if not state.ttt_recording_scope:
+                await self.recording_found(
+                    group_dir,
+                    [
+                        file
+                        for file in state.files.values()
+                        if not file.skip and file.status != "skipped"
+                    ],
+                    camera=camera,
+                    destination_team=match.ttt_team_id,
+                )
+                state = DirectoryState(group_dir, strict=True)
+        except (OSError, ValueError) as exc:
+            raise PublicationSaveError(
+                f"Could not verify the Team Tech Tools destination for {group_dir}"
+            ) from exc
+
+        if not state.ttt_recording_id or state.ttt_recording_scope != {
+            "endpoint": endpoint,
+            "team_id": match.ttt_team_id,
+            "camera_id": camera_id,
+        }:
+            return False
+        try:
+            row = await asyncio.to_thread(
+                self._client.get_camera_recording, state.ttt_recording_id
+            )
+        except Exception as exc:
+            logger.warning("TTT: waiting to verify recording %s: %s", group_dir, exc)
+            return False
+        return isinstance(row, dict) and (
+            row.get("id"),
+            row.get("team_id"),
+            row.get("camera_id"),
+            row.get("file_group"),
+        ) == (
+            state.ttt_recording_id,
+            match.ttt_team_id,
+            camera_id,
+            _dir_name(group_dir),
+        )
 
     async def progress(self, group_dir: str, report: StepReport) -> None:
         try:

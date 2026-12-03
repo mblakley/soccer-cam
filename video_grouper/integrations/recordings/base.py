@@ -9,6 +9,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from video_grouper.integrations.registry import Provider
@@ -65,6 +66,14 @@ class IRecordingSink(Provider, ABC):
 
     async def retry_publications(self) -> None:
         """Deliver any saved publication reports that are still pending."""
+
+    async def prepare_publication(self, group_dir: str) -> bool:
+        """Whether this recording is ready to leave the local storage."""
+        from video_grouper.models import MatchInfo
+
+        path = Path(group_dir) / "match_info.ini"
+        match = MatchInfo.from_file(str(path)) if path.is_file() else None
+        return not (match and (match.full_capture or match.ttt_team_id))
 
     @abstractmethod
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:

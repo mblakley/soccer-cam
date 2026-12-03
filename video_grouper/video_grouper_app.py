@@ -682,6 +682,19 @@ class SoccerCamApp:
             poll_interval=self.poll_interval,
             ntfy_processor=self.ntfy_processor,
         )
+        schedule_service = getattr(self, "_schedule_service", None)
+        if schedule_service is not None:
+            from video_grouper.schedule.sources.ttt import TTTScheduleSource
+
+            self.state_auditor.match_info_service.add_source(
+                TTTScheduleSource(
+                    schedule_service, full_capture=self.ntfy_processor is None
+                )
+            )
+            if self.video_processor.match_info_service is None:
+                self.video_processor.match_info_service = (
+                    self.state_auditor.match_info_service
+                )
         # Recovery net for archiving: the upload task pushes finished groups
         # onto the archive queue directly, so this only catches groups that
         # missed that path (a crash between upload and enqueue, or a group

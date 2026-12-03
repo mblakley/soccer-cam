@@ -32,6 +32,9 @@ class MatchInfo:
     # The TTT game this recording was matched to (TTT schedule source only). Reported back to
     # TTT so the video attaches to that game instead of TTT re-matching on time.
     ttt_game_id: str = ""
+    full_capture: bool = False
+    ttt_team_id: str = ""
+    ttt_endpoint: str = ""
 
     def __hash__(self):
         """Make MatchInfo hashable so it can be used in sets and as dictionary keys."""
@@ -80,6 +83,10 @@ class MatchInfo:
                 start_time_offset=config.get("MATCH", "start_time_offset", fallback=""),
                 total_duration=config.get("MATCH", "total_duration", fallback=""),
                 ttt_game_id=config.get("MATCH", "ttt_game_id", fallback=""),
+                full_capture=config.get("MATCH", "full_capture", fallback="").lower()
+                == "true",
+                ttt_team_id=config.get("MATCH", "ttt_team_id", fallback=""),
+                ttt_endpoint=config.get("MATCH", "ttt_endpoint", fallback=""),
             )
         except (configparser.Error, KeyError) as e:
             logger.error(f"Error creating MatchInfo from config: {e}")
@@ -212,6 +219,19 @@ class MatchInfo:
                     config["MATCH"]["ttt_game_id"] = team_info["ttt_game_id"]
                 else:
                     config["MATCH"].pop("ttt_game_id", None)
+                match = config["MATCH"]
+                for field in ("ttt_team_id", "ttt_endpoint"):
+                    if team_info.get(field):
+                        match[field] = team_info[field]
+                    else:
+                        match.pop(field, None)
+                if team_info.get("full_capture") == "true" and not (
+                    match.get("start_time_offset") or match.get("total_duration")
+                ):
+                    match["start_time_offset"] = "00:00:00"
+                    match["full_capture"] = "true"
+                elif team_info.get("full_capture") != "true":
+                    match.pop("full_capture", None)
 
         # Ensure required fields exist with default values if not set
         if "my_team_name" not in config["MATCH"]:
@@ -254,12 +274,14 @@ class MatchInfo:
 
         # Update the config with timing information
         if start_time_offset is not None:
+            config["MATCH"].pop("full_capture", None)
             config["MATCH"]["start_time_offset"] = start_time_offset
             logger.info(
                 f"Updated match_info.ini with start_time_offset: {start_time_offset}"
             )
 
         if total_duration is not None:
+            config["MATCH"].pop("full_capture", None)
             config["MATCH"]["total_duration"] = total_duration
             logger.info(f"Updated match_info.ini with total_duration: {total_duration}")
 
@@ -423,6 +445,13 @@ class MatchInfo:
         )
         if self.ttt_game_id:
             config["MATCH"]["ttt_game_id"] = self.ttt_game_id
+        if self.full_capture:
+            config["MATCH"]["full_capture"] = "true"
+        else:
+            config["MATCH"].pop("full_capture", None)
+        if self.ttt_team_id and self.ttt_endpoint:
+            config["MATCH"]["ttt_team_id"] = self.ttt_team_id
+            config["MATCH"]["ttt_endpoint"] = self.ttt_endpoint
 
         with open(match_info_path, "w") as f:
             config.write(f)

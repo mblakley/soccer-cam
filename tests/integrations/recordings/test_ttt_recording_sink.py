@@ -57,6 +57,46 @@ def _file(name="a.mp4", start=datetime(2026, 6, 1, 10, 0)):
     )
 
 
+@pytest.mark.asyncio
+async def test_schedule_destination_must_be_registered_before_upload(tmp_path):
+    from video_grouper.models import DirectoryState, RecordingFile
+
+    group = _group(tmp_path)
+    client = _client(signed_in=False)
+    client.get_camera_recording.return_value = {
+        "id": "rec-1",
+        "team_id": "team-1",
+        "camera_id": "cam",
+        "file_group": group.name,
+    }
+    client.get_team_assignments.return_value = [
+        {"team_id": "another-team"},
+        {"team_id": "team-1"},
+    ]
+    (group / "match_info.ini").write_text(
+        f"[MATCH]\nfull_capture = true\nttt_game_id = game-id\n"
+        f"ttt_team_id = team-1\nttt_endpoint = {client.api_base_url}\n",
+        encoding="utf-8",
+    )
+    state = DirectoryState(str(group))
+    file = RecordingFile(
+        datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11), "camera.mp4"
+    )
+    await state.add_file(file.file_path, file)
+    sink = TTTRecordingSink(client, "cam", team_id="another-team")
+    assert not await sink.prepare_publication(str(group))
+    client.register_recordings.assert_not_called()
+    client.ensure_signed_in.return_value = True
+    assert await sink.prepare_publication(str(group))
+    assert client.register_recordings.call_args.args[:2] == ("cam", "team-1")
+    assert DirectoryState(str(group)).ttt_recording_id == "rec-1"
+    client.get_camera_recording.return_value["camera_id"] = "different-camera"
+    assert not await sink.prepare_publication(str(group))
+    client.api_base_url = "http://127.0.0.1:24681"
+    assert not await sink.prepare_publication(str(group))
+    client.register_recordings.assert_called_once()
+
+
 # -- choosing the implementation ---------------------------------------------
 
 

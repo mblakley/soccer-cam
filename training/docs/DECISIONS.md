@@ -3199,3 +3199,11 @@ that team automatically. When more than one team is available, ask the operator
 to choose. If access to the saved team is removed, the operator can change it
 in Settings. Late files and reports keep the recorded destination of their
 group.
+
+## Decision: keep the full capture for schedule-only processing (2026-12-02)
+
+Schedule entries identify candidate games. The packet-derived recording spans
+confirm the footage overlaps a game and exclude gaps and skipped material.
+Require one eligible game when NTFY is disabled. Keep the full capture because
+the schedule provides no operator-confirmed trim points. Before the first
+upload, resolve the stored Team Tech Tools team and camera recording.
