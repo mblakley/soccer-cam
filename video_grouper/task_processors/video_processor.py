@@ -220,6 +220,17 @@ class VideoProcessor(QueueProcessor):
             # Check if match_info is already fully populated (e.g. pre-set by user)
             from video_grouper.models import MatchInfo
 
+            shared_routing = (
+                self.match_info_service is not None
+                and self.match_info_service.requires_schedule_choice is True
+            )
+            if (
+                shared_routing
+                and not await self.match_info_service.populate_match_info_from_apis(
+                    group_dir
+                )
+            ):
+                return
             match_info_path = get_match_info_path(group_dir, self.storage_path)
             if os.path.exists(match_info_path):
                 match_info = MatchInfo.from_file(match_info_path)
@@ -241,7 +252,7 @@ class VideoProcessor(QueueProcessor):
                     return
 
             # Try API-based population first (TeamSnap, PlayMetrics)
-            if self.match_info_service:
+            if self.match_info_service and not shared_routing:
                 logger.info(f"VIDEO: Triggering API-based match info for {group_dir}")
                 await self.match_info_service.populate_match_info_from_apis(group_dir)
 
@@ -269,7 +280,7 @@ class VideoProcessor(QueueProcessor):
             # Queue NTFY tasks for remaining info (game start time, team info
             # if APIs didn't find it). request_match_info_for_directory() skips
             # fields that are already populated.
-            if self.ntfy_processor:
+            if self.ntfy_processor and not shared_routing:
                 logger.info(
                     f"VIDEO: Triggering NTFY match info request for {group_dir}"
                 )

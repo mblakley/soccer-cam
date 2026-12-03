@@ -84,6 +84,7 @@ class IScheduleSource(ABC):
     name: ClassVar[str] = ""
     priority: ClassVar[int] = 50
     authoritative: ClassVar[bool] = False
+    exclusive: bool = False
 
     @classmethod
     @abstractmethod

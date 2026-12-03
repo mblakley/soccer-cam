@@ -18,6 +18,7 @@ from video_grouper.api_integrations.ttt_api import (
     select_recording_team,
 )
 from video_grouper.models import DirectoryState
+from video_grouper.utils.game_selection import overlapping_games, select_best_game
 from video_grouper.utils.paths import get_combined_video_path
 from video_grouper.utils.recording_timeline import CameraSpan, camera_spans
 
@@ -130,6 +131,155 @@ class ScheduleService:
         except Exception:
             return ZoneInfo(_DEFAULT_TZ)
 
+    def _utc_camera_time(self, dt: datetime) -> datetime:
+        if dt.utcoffset() is None:
+            zone = self._camera_tz()
+            first = dt.replace(tzinfo=zone, fold=0)
+            second = dt.replace(tzinfo=zone, fold=1)
+            if first.utcoffset() != second.utcoffset():
+                raise ValueError("ambiguous camera clock time")
+            dt = first
+        return dt.astimezone(UTC)
+
+    def _recording_windows(
+        self, state: DirectoryState
+    ) -> list[tuple[datetime, datetime]]:
+        files = [
+            file
+            for file in state.files.values()
+            if not file.skip and file.status != "skipped"
+        ]
+        spans: list[CameraSpan] = camera_spans(
+            get_combined_video_path(state.directory_path, str(self._storage_path)),
+            files,
+        )
+        if (
+            sum(span["duration"] for span in spans)
+            < self._config.recording.min_duration
+        ):
+            return []
+        windows = []
+        for span in spans:
+            origin = self._utc_camera_time(datetime.fromisoformat(span["file_start"]))
+            lo = origin + timedelta(seconds=span["source_offset"])
+            windows.append((lo, lo + timedelta(seconds=span["duration"])))
+        return windows
+
+    def _shared_candidates(self, state: DirectoryState) -> list[dict[str, Any]]:
+        windows = self._recording_windows(state)
+        if not windows or len(state.camera_names) > 1:
+            raise ValueError("verified recording coverage is unavailable")
+        team_ids = list(dict.fromkeys(self._config.ttt.shared_team_ids))
+        if len(team_ids) < 2:
+            raise ValueError("select at least two teams for shared routing")
+        endpoint = self._ttt_client.api_base_url
+        scope = state.ttt_recording_scope
+        if scope:
+            if scope.get("endpoint") != endpoint or not scope.get("team_id"):
+                raise ValueError("recording was registered at another destination")
+            team_ids = [scope["team_id"]]
+        choices = managed_team_choices(self._ttt_client.get_team_assignments())
+        if any(team_id not in choices for team_id in team_ids):
+            raise ValueError("one or more routing teams are unavailable")
+
+        # Team schedules use a local date. Include adjacent dates so UTC
+        # midnight, team timezone differences, and games spanning midnight fit.
+        first = min(lo.date() for lo, _ in windows) - timedelta(days=2)
+        last = max(hi.date() for _, hi in windows) + timedelta(days=2)
+        candidates = []
+        for team_id in team_ids:
+            games = self._ttt_client.get_schedule(
+                team_id, start_date=first.isoformat(), end_date=last.isoformat()
+            )
+            if not isinstance(games, list):
+                raise ValueError("schedule response was not a game list")
+            for game in games:
+                start_raw = game.get("start_time")
+                if not start_raw:
+                    continue
+                start = self._utc_camera_time(datetime.fromisoformat(start_raw))
+                end_raw = game.get("end_time")
+                end = (
+                    self._utc_camera_time(datetime.fromisoformat(end_raw))
+                    if end_raw
+                    else start + timedelta(hours=2)
+                )
+                game_id = game.get("game_id")
+                if not isinstance(game_id, str) or not game_id or end <= start:
+                    raise ValueError("schedule included an invalid game")
+                candidate = {
+                    "game_id": game_id,
+                    "start_time": start.astimezone(self._camera_tz()).isoformat(),
+                    "team_name": choices[team_id] or team_id,
+                    "opponent_name": game.get("opponent_name"),
+                    "location": game.get("location"),
+                    "ttt_team_id": team_id,
+                    "ttt_endpoint": endpoint,
+                }
+                candidates.append((candidate, start, end))
+        overlapping = overlapping_games(candidates, windows)
+        # A game can be on both precisely opted-in teams' schedules. Each
+        # (team, game) is a distinct destination for ownership of the footage.
+        return list(
+            {
+                (game["ttt_team_id"], game["game_id"]): game for game in overlapping
+            }.values()
+        )
+
+    def shared_games_for_review(self, group_dir: str) -> list[dict] | None:
+        try:
+            state = DirectoryState(group_dir, str(self._storage_path), strict=True)
+            if state.status != "combined" or state.ttt_shared_game:
+                return []
+            return self._shared_candidates(state)
+        except Exception as exc:
+            logger.warning("Unable to check shared recording schedules: %s", exc)
+            return None
+
+    def select_shared_game(
+        self, group_dir: str, *, reviewed_team: str = "", reviewed_game: str = ""
+    ) -> dict | None:
+        """Save an exact choice from live schedules before routing the footage."""
+        try:
+            state = DirectoryState(group_dir, str(self._storage_path), strict=True)
+            if state.ttt_shared_game:
+                saved = state.ttt_shared_game
+                if saved.get("ttt_endpoint") != self._ttt_client.api_base_url:
+                    return None
+                if reviewed_game and (reviewed_team, reviewed_game) != (
+                    saved.get("ttt_team_id"),
+                    saved.get("game_id"),
+                ):
+                    return None
+                return saved
+            if state.status != "combined":
+                return None
+            candidates = self._shared_candidates(state)
+            if reviewed_game:
+                choice = next(
+                    (
+                        game
+                        for game in candidates
+                        if game["ttt_team_id"] == reviewed_team
+                        and game["game_id"] == reviewed_game
+                    ),
+                    None,
+                )
+                if choice is not None:
+                    result = state.choose_shared_game(choice, reviewed=True)
+                    if result is not None and (reviewed_team, reviewed_game) == (
+                        result["ttt_team_id"],
+                        result["game_id"],
+                    ):
+                        return result
+            elif len(candidates) > 1:
+                state.choose_shared_game(None)
+            elif len(candidates) == 1 and not state.ttt_game_review_required:
+                return state.choose_shared_game(candidates[0])
+        except Exception as exc:
+            logger.warning("Unable to route shared recording: %s", exc)
+        return None
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -210,7 +360,7 @@ class ScheduleService:
         )
         if not team_id:
             return None
-        camera_windows: list[CameraSpan] = []
+        windows: list[tuple[datetime, datetime]] = []
         if group_dir:
             try:
                 state = DirectoryState(group_dir, str(self._storage_path), strict=True)
@@ -226,21 +376,12 @@ class ScheduleService:
             ):
                 return None
             if require_unique_overlap:
-                usable_files = [
-                    file
-                    for file in state.files.values()
-                    if not file.skip and file.status != "skipped"
-                ]
-                camera_windows = camera_spans(
-                    get_combined_video_path(group_dir, str(self._storage_path)),
-                    usable_files,
-                )
+                try:
+                    windows = self._recording_windows(state)
+                except (ValueError, OverflowError):
+                    return None
         if require_unique_overlap:
-            if (
-                not camera_windows
-                or sum(span["duration"] for span in camera_windows)
-                < self._config.recording.min_duration
-            ):
+            if not windows:
                 return None
             if not self.refresh(force=True) or team_id != self._team_id:
                 return None
@@ -255,24 +396,11 @@ class ScheduleService:
             logger.warning("ScheduleService: could not read schedule cache: %s", exc)
             return None
 
-        from video_grouper.utils.game_selection import (
-            overlapping_games,
-            select_best_game,
-        )
-
         cam_tz = self._camera_tz()
 
         def _match_time(dt: datetime) -> datetime:
             if require_unique_overlap:
-                # A shared local clock does not identify which occurrence of a
-                # repeated wall time we captured. Hold ambiguous clock changes.
-                if dt.utcoffset() is None:
-                    first = dt.replace(tzinfo=cam_tz, fold=0)
-                    second = dt.replace(tzinfo=cam_tz, fold=1)
-                    if first.utcoffset() != second.utcoffset():
-                        raise ValueError("ambiguous camera clock time")
-                    dt = first
-                return dt.astimezone(UTC)
+                return self._utc_camera_time(dt)
             # TTT serialises game times as UTC (TIMESTAMPTZ). Recording times are
             # naive camera-local. Convert UTC -> camera tz BEFORE dropping tzinfo,
             # or a naive-UTC value would be off by the UTC offset and never match.
@@ -305,14 +433,6 @@ class ScheduleService:
             return None
 
         if require_unique_overlap:
-            try:
-                windows = []
-                for span in camera_windows:
-                    origin = _match_time(datetime.fromisoformat(span["file_start"]))
-                    lo = origin + timedelta(seconds=span["source_offset"])
-                    windows.append((lo, lo + timedelta(seconds=span["duration"])))
-            except (ValueError, OverflowError):
-                return None
             overlapping = overlapping_games(candidates, windows)
             selected = overlapping[0] if len(overlapping) == 1 else None
         else:

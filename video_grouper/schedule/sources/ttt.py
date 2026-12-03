@@ -21,17 +21,30 @@ class TTTScheduleSource(ServiceBackedSource):
     authoritative = True
     service_key = "ttt_schedule"
 
-    def __init__(self, service: Any, *, full_capture: bool = False):
+    def __init__(
+        self, service: Any, *, full_capture: bool = False, shared_routing: bool = False
+    ):
         super().__init__(service)
-        self.full_capture = full_capture
+        self.exclusive = shared_routing
+        self.full_capture = full_capture or shared_routing
 
     @property
     def enabled(self) -> bool:
         return self._service is not None
 
+    def find_game(
+        self, recording_start: datetime, recording_end: datetime
+    ) -> ScheduledGame | None:
+        if self.exclusive:
+            return None
+        return super().find_game(recording_start, recording_end)
+
     def find_game_for_group(
         self, recording_start: datetime, recording_end: datetime, group_dir: str
     ) -> ScheduledGame | None:
+        if self.exclusive:
+            game = self._service.select_shared_game(group_dir)
+            return self.to_game(game) if game else None
         match_options: dict[str, Any] = {"group_dir": group_dir}
         if self.full_capture:
             match_options["require_unique_overlap"] = True

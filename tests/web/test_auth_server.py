@@ -3,18 +3,22 @@
 import base64
 import json
 import time
-from unittest.mock import patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
 
 from video_grouper.api_integrations.ttt_api import (
+    TTTApiClient,
     TTTApiError,
     resolve_api_base_url,
     saved_session_path,
 )
-from video_grouper.utils.config import TTTConfig
+from video_grouper.models import DirectoryState
+from video_grouper.task_processors.services.schedule_service import ScheduleService
+from video_grouper.utils.config import Config, StorageConfig, TTTConfig, save_config
 from video_grouper.web import auth_server
 from video_grouper.web.auth_server import create_app
 
@@ -89,6 +93,71 @@ def client(storage):
 # Same-origin headers for state-changing POSTs (matches the test client's
 # base_url). The middleware now requires Origin or Referer to be present.
 _SAME_ORIGIN = {"origin": "http://localhost:8765"}
+
+
+def test_shared_recording_review_uses_current_schedule_and_resumes(
+    storage, monkeypatch
+):
+    group = "2026.08.22-09.30.00"
+    _write_game(storage, group, "combined")
+    teams = ["north", "south"]
+    config = Config(
+        storage=StorageConfig(path=str(storage)),
+        ttt=TTTConfig(enabled=True, shared_team_ids=teams),
+    )
+    config.setup.onboarding_completed = True
+    path = storage / "config.ini"
+    save_config(config, path)
+    start = datetime(2026, 8, 22, 13, 30, tzinfo=UTC)
+    end = start + timedelta(hours=1)
+    monkeypatch.setattr(
+        ScheduleService, "_recording_windows", lambda *_: [(start, end)]
+    )
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_team_assignments",
+        lambda _: [{"team_id": t, "team_name": t} for t in teams],
+    )
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_schedule",
+        lambda _, team, **_dates: [
+            {
+                "game_id": f"game-{team}",
+                "start_time": start.isoformat(),
+                "end_time": end.isoformat(),
+                "opponent_name": "<Rivals>",
+            }
+        ],
+    )
+    resume = AsyncMock()
+    server = create_app(
+        config.ttt, str(storage), config_path=path, resume_recording=resume
+    )
+    review = f"/recordings/{group}/game"
+    with TestClient(server, base_url="http://localhost:8765") as browser:
+        assert f'href="{review}"' in browser.get("/").text
+        page = browser.get(review)
+        assert 'value="north/game-north"' in page.text
+        assert "&lt;Rivals&gt;" in page.text
+        payload = {"destination": "south/game-south"}
+        assert browser.post(review, data=payload).status_code == 403
+        rejected = browser.post(
+            review,
+            data={"destination": "north/game-south"},
+            headers=_SAME_ORIGIN,
+        )
+        assert rejected.status_code == 409
+        resume.assert_not_awaited()
+        selected = browser.post(
+            review, data=payload, headers=_SAME_ORIGIN, follow_redirects=False
+        )
+        assert selected.status_code == 303
+        assert f'href="{review}"' not in browser.get("/").text
+    state = DirectoryState(str(storage / group), strict=True)
+    assert state.ttt_shared_game["ttt_team_id"] == "south"
+    assert state.ttt_shared_game["game_id"] == "game-south"
+    resume.assert_awaited_once_with(str(storage / group))
 
 
 # ---------------------------------------------------------------------------

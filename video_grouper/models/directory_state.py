@@ -160,6 +160,8 @@ class DirectoryState:
         self.ttt_recording_id: str | None = None
         self.ttt_recording_scope: dict[str, str] | None = None
         self.ttt_publication_game_id: str | None = None
+        self.ttt_shared_game: dict | None = None
+        self.ttt_game_review_required = False
 
         # Validate directory name format before proceeding
         dir_name = os.path.basename(directory_path)
@@ -191,6 +193,10 @@ class DirectoryState:
                         self.ttt_recording_scope = state_data.get("ttt_recording_scope")
                         self.ttt_publication_game_id = state_data.get(
                             "ttt_publication_game_id"
+                        )
+                        self.ttt_shared_game = state_data.get("ttt_shared_game")
+                        self.ttt_game_review_required = state_data.get(
+                            "ttt_game_review_required", False
                         )
 
                         loaded_files = state_data.get("files", {})
@@ -604,6 +610,28 @@ class DirectoryState:
         logger.debug(
             "Set ttt_recording_id to '%s' in %s", recording_id, self.state_file_path
         )
+
+    def choose_shared_game(
+        self, game: dict | None, *, reviewed: bool = False
+    ) -> dict | None:
+        """Persist the first choice or require a manager to resolve an overlap."""
+
+        def choose(data: dict) -> dict | None:
+            existing = data.get("ttt_shared_game")
+            if existing:
+                return existing
+            if data.get("status") != "combined":
+                return None
+            if game is None:
+                data["ttt_game_review_required"] = True
+                return None
+            if data.get("ttt_game_review_required") and not reviewed:
+                return None
+            data["ttt_shared_game"] = game
+            return game
+
+        result = self._update_state("ttt_shared_game", choose, strict=True)
+        return result if isinstance(result, dict) else None
 
     async def pin_ttt_publication(self, game_id: str) -> None:
         """Persist the first verified game with the existing recording binding."""

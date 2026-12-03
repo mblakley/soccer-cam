@@ -504,7 +504,10 @@ class SoccerCamApp:
                         )
 
                         self.ntfy_processor.match_info_service.add_source(
-                            TTTScheduleSource(schedule_service)
+                            TTTScheduleSource(
+                                schedule_service,
+                                shared_routing=bool(self.config.ttt.shared_team_ids),
+                            )
                         )
                 except Exception:
                     logger.warning(
@@ -688,7 +691,9 @@ class SoccerCamApp:
 
             self.state_auditor.match_info_service.add_source(
                 TTTScheduleSource(
-                    schedule_service, full_capture=self.ntfy_processor is None
+                    schedule_service,
+                    full_capture=self.ntfy_processor is None,
+                    shared_routing=bool(self.config.ttt.shared_team_ids),
                 )
             )
             if self.video_processor.match_info_service is None:
@@ -913,6 +918,7 @@ class SoccerCamApp:
                     config_path=self.config_path,
                     node_role=self.config.node.role,
                     update_processor=self.update_check_processor,
+                    resume_recording=self.video_processor._on_combine_complete,
                 )
 
                 # Pre-create the listening socket with SO_REUSEADDR so

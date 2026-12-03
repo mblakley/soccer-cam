@@ -108,6 +108,7 @@ class TTTRecordingSink(IRecordingSink):
         machine_id: Any = _UNSET,
         timezone: str | None = None,
         team_id: str = "",
+        shared_routing: bool = False,
     ):
         self._timezone = timezone
         self._client = client
@@ -128,6 +129,7 @@ class TTTRecordingSink(IRecordingSink):
         # camera name -> TTT camera id, filled by the TTT device link
         self._cameras = cameras
         self._configured_team_id = team_id
+        self._shared_routing = shared_routing
         # cameras already logged as having no TTT id (logged once each)
         self._unreported_cameras: set[str] = set()
 
@@ -135,12 +137,14 @@ class TTTRecordingSink(IRecordingSink):
     def from_context(cls, context) -> TTTRecordingSink | None:
         if not context.ttt_enabled():
             return None
+        shared_team_ids = getattr(context.config.ttt, "shared_team_ids", None)
         return cls(
             context.ttt_client(),
             cameras=context.ttt_cameras(),
             storage_path=context.storage_path,
             timezone=getattr(getattr(context.config, "app", None), "timezone", None),
             team_id=getattr(context.config.ttt, "team_id", ""),
+            shared_routing=isinstance(shared_team_ids, list) and bool(shared_team_ids),
         )
 
     # -- helpers -------------------------------------------------------------
@@ -178,6 +182,8 @@ class TTTRecordingSink(IRecordingSink):
         from video_grouper.models import DirectoryState
 
         scope = DirectoryState(group_dir, strict=True).ttt_recording_scope
+        if self._shared_routing and not scope:
+            return None
         if scope and scope.get("endpoint") != self._endpoint():
             return None
         team_id = self._team_id_sync(scope.get("team_id") if scope else None)
@@ -219,6 +225,19 @@ class TTTRecordingSink(IRecordingSink):
             state = DirectoryState(group_dir, strict=True)
             scope = state.ttt_recording_scope
             endpoint = self._endpoint()
+            if self._shared_routing and scope and scope.get("endpoint") != endpoint:
+                return
+            chosen = state.ttt_shared_game
+            if chosen:
+                if chosen.get("ttt_endpoint") != endpoint or not chosen.get(
+                    "ttt_team_id"
+                ):
+                    return
+                if destination_team and destination_team != chosen["ttt_team_id"]:
+                    return
+                destination_team = chosen["ttt_team_id"]
+            elif (self._shared_routing or state.ttt_game_review_required) and not scope:
+                return
             if state.ttt_publication_game_id is not None and (
                 not scope or scope.get("endpoint") != endpoint
             ):
@@ -284,14 +303,24 @@ class TTTRecordingSink(IRecordingSink):
             game_id = state.ttt_publication_game_id
             team_id: str | None
             if game_id is None:
-                match = await asyncio.to_thread(_read_match, group_dir)
-                if not match or not (
-                    match.full_capture or match.ttt_team_id or match.ttt_endpoint
-                ):
-                    return True
-                game_id, team_id = match.ttt_game_id, match.ttt_team_id
-                if match.ttt_endpoint != endpoint:
-                    return False
+                chosen = state.ttt_shared_game
+                if chosen:
+                    game_id, team_id = chosen.get("game_id"), chosen.get("ttt_team_id")
+                    if chosen.get("ttt_endpoint") != endpoint:
+                        return False
+                else:
+                    if state.ttt_game_review_required or (
+                        self._shared_routing and not state.ttt_recording_scope
+                    ):
+                        return False
+                    match = await asyncio.to_thread(_read_match, group_dir)
+                    if not match or not (
+                        match.full_capture or match.ttt_team_id or match.ttt_endpoint
+                    ):
+                        return True
+                    game_id, team_id = match.ttt_game_id, match.ttt_team_id
+                    if match.ttt_endpoint != endpoint:
+                        return False
             else:
                 team_id = (state.ttt_recording_scope or {}).get("team_id")
             if not game_id or not team_id or not self._publications_path:
@@ -527,6 +556,14 @@ class TTTRecordingSink(IRecordingSink):
                         f"Could not preserve the scheduled TTT destination for {group_dir}"
                     )
             else:
+                if (
+                    state.ttt_shared_game
+                    or state.ttt_game_review_required
+                    or (self._shared_routing and not scope)
+                ):
+                    raise PublicationSaveError(
+                        f"Choose and verify the Team Tech Tools game for {group_dir}"
+                    )
                 match = await asyncio.to_thread(_read_match, group_dir)
                 if match and (
                     match.full_capture or match.ttt_team_id or match.ttt_endpoint
