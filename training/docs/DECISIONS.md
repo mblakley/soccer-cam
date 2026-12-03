@@ -1334,7 +1334,8 @@ derived/droppable; they existed only for the retired tiling pipeline). Per-game 
 | `homegrown_detections.jsonl` | (future) our detector | `{"seg","f","x","y","conf","model"}` |
 | `homegrown_viewport.jsonl` | (future) our camera center | `{"seg","f","x","y","model"}` |
 
-Naming pattern: `<producer>_<measurement>.jsonl` (producer ∈ reference\|homegrown, measurement ∈ detections\|viewport)
+Naming pattern for our own files: `homegrown_<measurement>.jsonl` (measurement ∈ detections\|viewport); the
+reference-model and converted framing files above keep their historical names (listed here by role)
 + producer-neutral ground-truth (`ball_labels`=human, `ball_track`=canonical). Adding a producer/measurement later
 = a new file, zero migration. Keep the existing `{seg,f,x,y}` **per-segment** frame indexing (matches the
 multi-segment reality; no fragile global-frame mapping). Coords = that segment's native source px (declared in
