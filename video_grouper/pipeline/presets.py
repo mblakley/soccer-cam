@@ -14,9 +14,10 @@ Each preset's step ``type`` is a registered built-in step name
 ``plan_camera`` / ``render`` / ``autocam``); the
 ``step_id`` is set equal to the type for the single-instance presets here.
 
-The homegrown preset leaves model sources unset. Both field and ball detection
-request their licensed model when signed in. Each step accepts a local
-model_path for installations that supply their own models.
+The homegrown preset leaves model sources unset. With nothing configured, field
+detection uses the public field model; ball detection uses a premium licensed
+model when the signed-in account has one, and otherwise the public model. Each
+step accepts a local model_path (or an explicit model_key) instead.
 """
 
 from __future__ import annotations
@@ -38,9 +39,9 @@ PRESETS: dict[str, list[_PresetStep]] = {
     # broadcast-style virtual-camera crop following the ball.
     #
     # NOTE: the detect and field_detect steps deliberately carry NO model
-    # source (model_key / model_path). The user supplies it after picking this
-    # preset — TTT login resolves a model_key, or a local model_path points at
-    # a .onnx. See the module docstring.
+    # source (model_key / model_path). Unset, each falls back to its public
+    # model; the user can set a model_path or model_key after picking this
+    # preset. See the module docstring.
     "homegrown": [
         (
             "stitch_correct",

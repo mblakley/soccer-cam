@@ -102,6 +102,8 @@ Soccer-cam ships a homegrown ball-detection provider that runs an ONNX model via
 2. **A licensed model**, if a Team Tech Tools account is signed in and licensed for one. It is fetched at runtime, decrypted in memory and never written to disk in plaintext; the encrypted file is cached by its sha256 so each version downloads once. Set `model_key` to always use the licensed model.
 3. **The public model**: an openly licensed model published as a soccer-cam release asset (see that release for its licence and provenance). It is downloaded once, checked against the sha256 pinned in the code, cached and loaded. No account needed.
 
+The `field_detect` step (the field boundary) picks its model the same way, except that a licensed model is used only when `model_key` is set: `model_path`, then `model_key`, then its own public model (GPL-3.0, also a soccer-cam release asset pinned by sha256).
+
 Downloads are cached in `<STORAGE.path>/model_cache/`; the two most recently used versions of each model are kept.
 
 ### Prerequisites
