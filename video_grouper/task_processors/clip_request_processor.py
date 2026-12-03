@@ -92,17 +92,7 @@ class ClipRequestProcessor(QueueProcessor):
             if source is not None:
                 if not isinstance(source, dict):
                     return
-                archive_roots = [
-                    self.config.archive.path,
-                    *(team.archive_path for team in self.config.teams.values()),
-                ]
-                source_path = await asyncio.to_thread(
-                    resolve_registered_source,
-                    self.storage_path,
-                    archive_roots,
-                    resolve_api_base_url(self.config.ttt.api_base_url),
-                    source,
-                )
+                source_path = await self._verified_source(source)
                 if not source_path:
                     self._notify_missing_footage(
                         req, str(source.get("recording_group_dir") or "")
@@ -128,6 +118,14 @@ class ClipRequestProcessor(QueueProcessor):
             if claimed is None:
                 logger.info(f"Clip request {req_id} is no longer available")
                 return
+            if source is not None:
+                if claimed.get("recording_source") != source:
+                    logger.warning("TTT changed the source for clip request %s", req_id)
+                    return
+                source_path = await self._verified_source(source)
+                if not source_path:
+                    return
+                req = claimed
 
             # Extract clips
             segments = req.get("segments", [])
@@ -370,6 +368,18 @@ class ClipRequestProcessor(QueueProcessor):
                     os.remove(path)
                 except OSError:
                     pass
+
+    async def _verified_source(self, source: dict) -> str | None:
+        return await asyncio.to_thread(
+            resolve_registered_source,
+            self.storage_path,
+            [
+                self.config.archive.path,
+                *(team.archive_path for team in self.config.teams.values()),
+            ],
+            resolve_api_base_url(self.config.ttt.api_base_url),
+            source,
+        )
 
     def _resolve_recording_dir(self, req: dict) -> str | None:
         """Resolve the recording group directory to an absolute path."""

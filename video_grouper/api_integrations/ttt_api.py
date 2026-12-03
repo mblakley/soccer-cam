@@ -569,6 +569,37 @@ class TTTApiClient:
         logger.debug("Fetching pending clip requests from %s", url)
         return self._request("GET", url)
 
+    def get_recorded_clip_requests(self, machine_id: str) -> Any:
+        """List exact-recording requests for this installation."""
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded"
+        return self._request("GET", url, params={"machine_id": machine_id})
+
+    def claim_recorded_clip_request(
+        self, request_id: str, machine_id: str, recording_id: str
+    ) -> Any:
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/claim"
+        return self._request(
+            "PATCH",
+            url,
+            params={"machine_id": machine_id, "recording_id": recording_id},
+        )
+
+    def fulfill_recorded_clip_request(
+        self,
+        request_id: str,
+        machine_id: str,
+        recording_id: str,
+        url: str,
+        notes: str | None = None,
+    ) -> Any:
+        endpoint = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/fulfill"
+        return self._request(
+            "PATCH",
+            endpoint,
+            params={"machine_id": machine_id, "recording_id": recording_id},
+            json={"fulfilled_url": url, "fulfilled_notes": notes},
+        )
+
     def start_clip_request(self, request_id: str) -> Any:
         """Mark a clip request as started.
 
