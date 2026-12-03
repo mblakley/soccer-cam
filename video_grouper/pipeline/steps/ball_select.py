@@ -115,24 +115,53 @@ def _read_candidates(detections_path: str) -> dict:
     return art
 
 
+def _has_candidates(art: dict) -> bool:
+    """Any candidate in any frame? (Frames can be present with no rows.)"""
+    return any(rows for rows in (art.get("frames") or {}).values())
+
+
+NO_GEOMETRY_WARNING = (
+    "the field outline does not give the geometry the learned selector needs; "
+    "used the in-field score heuristic"
+)
+
+
 def _run_selection(
     art: dict,
     polygon_path: str,
     output_json_path: str,
     cfg: BallSelectStepConfig,
     selector: str | BinaryIO | None = None,
+    warnings: list[str] | None = None,
 ) -> int:
     """Select the ball per frame. ``selector`` (a path or an open .npz file)
-    defaults to ``cfg.select_model_path``."""
+    defaults to ``cfg.select_model_path``.
+
+    No candidates (no ball found, or detection skipped because no field was
+    found) is a valid input: the trajectory is the neutral one, no ball in any
+    frame, for the whole video. Fallbacks taken are appended to ``warnings``.
+    """
     with open(polygon_path, encoding="utf-8") as f:
-        polygon = np.asarray(json.load(f)["polygon"], float)
+        payload = json.load(f)
+    polygon = np.asarray(payload["polygon"], float)
+    field_found = payload.get("found", True) is not False
     by_g = {int(g): rows for g, rows in art["frames"].items()}
     ef = sorted(by_g)
-    if not ef:
-        raise RuntimeError("select: candidates artifact has no frames")
+    n_frames = int(art.get("n_frames", ef[-1] + 1 if ef else 0))
+    if not _has_candidates(art) or not field_found:
+        logger.info("select: no candidates to select from; no ball in any frame")
+        with open(output_json_path, "w", encoding="utf-8") as f:
+            json.dump([None] * max(n_frames, 1), f)
+        return 0
     frames = [_rows_to_candidates(by_g[g], cfg.select_use_blob_size) for g in ef]
     selector = selector if selector is not None else cfg.select_model_path
-    n_frames = int(art.get("n_frames", ef[-1] + 1))
+    if selector is not None and not build_field_geometry(polygon).valid:
+        # The learned selector runs in world meters; without a metric field
+        # it cannot run. The heuristic needs only the outline.
+        logger.warning("select: %s", NO_GEOMETRY_WARNING)
+        if warnings is not None:
+            warnings.append(NO_GEOMETRY_WARNING)
+        selector = None
     if selector is None:
         logger.info("select: using in-field score heuristic")
         traj = _heuristic_trajectory(
@@ -283,16 +312,24 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
             )
 
         art = await asyncio.to_thread(_read_candidates, detections_path)
+        warnings: list[str] = []
+        # Nothing to select from: no selector is needed (or licensed).
+        selector = (
+            await asyncio.to_thread(self._resolve_selector, art.get("model") or {}, ctx)
+            if _has_candidates(art)
+            else None
+        )
         populated = await asyncio.to_thread(
             _run_selection,
             art,
             cast(str, polygon_path),
             str(trajectory_path),
             self.config,
-            await asyncio.to_thread(
-                self._resolve_selector, art.get("model") or {}, ctx
-            ),
+            selector,
+            warnings,
         )
+        for warning in warnings:
+            manifest.warn(warning)
         logger.info(
             "select: wrote trajectory with %d populated frames to %s",
             populated,

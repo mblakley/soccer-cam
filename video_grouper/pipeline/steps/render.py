@@ -346,7 +346,10 @@ def _solve_framing(
 
 
 def _load_field(polygon_path: str | None):
-    """Return the field polygon ndarray, or ``None`` when absent/unusable."""
+    """Return the field polygon ndarray, or ``None`` when absent/unusable or
+    when field_detect found no field (its neutral ``"found": false`` polygon):
+    render then uses its own full-frame default, a level camera at the frame's
+    centre with the whole lateral range."""
     if not polygon_path:
         return None
     try:
@@ -357,6 +360,9 @@ def _load_field(polygon_path: str | None):
         return None
     import numpy as np
 
+    if payload.get("found", True) is False:
+        logger.info("render: field_detect found no field; using the full frame")
+        return None
     poly = payload.get("polygon")
     return np.array(poly, dtype=np.float32) if poly is not None else None
 
@@ -556,7 +562,10 @@ def _render_video(
             frame_idx = 0
             demux_streams = (in_video, in_audio) if in_audio else (in_video,)
             for packet in in_container.demux(demux_streams):
-                if packet.dts is None:
+                # A video packet with no dts is the end-of-stream flush: decoding
+                # it releases the frames the decoder still holds (the last few
+                # of the video; all of a very short clip). Only audio skips it.
+                if packet.dts is None and packet.stream is not in_video:
                     continue
                 if packet.stream is in_video:
                     # Mixed-stream demux yields generic Packet[Stream], so decode()

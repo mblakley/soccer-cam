@@ -81,11 +81,14 @@ async def _run(args) -> None:
                 encoding="utf-8", errors="ignore"
             )
         )
-        polygon = gj["field_polygon"]
+        field_payload = {"polygon": gj["field_polygon"]}
     else:
-        polygon = json.loads(Path(args.polygon).read_text(encoding="utf-8"))["polygon"]
+        # Keep the whole artifact: its "found": false (field_detect's neutral
+        # full-frame polygon) must reach the steps, or they would search the
+        # frame border as if it were a pitch.
+        field_payload = json.loads(Path(args.polygon).read_text(encoding="utf-8"))
     field_file = work / "field_polygon.json"
-    field_file.write_text(json.dumps({"polygon": polygon}))
+    field_file.write_text(json.dumps(field_payload))
 
     manifest.put("field_polygon_path", str(field_file))
     ctx = StepContext(group_dir=work, team_name=None, storage_path=work)

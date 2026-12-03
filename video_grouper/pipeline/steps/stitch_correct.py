@@ -332,6 +332,7 @@ class StitchCorrectStep(PipelineStep[StitchCorrectStepConfig]):
                 "stitch_correct: correction failed; downstream steps will use "
                 "the uncorrected source"
             )
+            manifest.warn("stitch correction failed; used the uncorrected video")
             return True
 
         manifest.put("stitched_path", str(out_path))

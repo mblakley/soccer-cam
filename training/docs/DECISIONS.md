@@ -3178,3 +3178,35 @@ per-recording state.
 Selection uses the configured or embedded learned selector when available. With
 no selector, rank in-field candidates above a confidence floor, giving a small
 bonus near the previous pick. A missed sample breaks continuity and interpolation.
+
+## Decision: a pipeline step that cannot do its job emits the neutral result, not an error (2026-12-03)
+
+**Context.** On the 2026-12-03 end-to-end rehearsal (installed build 1309) the test
+recordings showed an indoor room, not a pitch. field_detect cleared 1/10 keypoints and
+raised, so the pipeline failed at its first step and no dewarped video was made.
+
+**Decision.** A missing finding is a result, not a failure. field_detect writes the neutral
+polygon, the frame's own border in keypoint order, marked `"found": false`, with the warning
+"field not found; used the full frame". Downstream steps read the flag:
+
+- ball_detect writes an empty, valid `candidates/2` artifact. It does the same when a
+  4-channel (gray3geo) model gets an outline without metric geometry.
+- ball_select writes a full-length trajectory with no ball when there are no candidates
+  or no field. Without metric geometry it falls back from the learned selector to the
+  in-field heuristic.
+- plan_camera holds a centred wide view.
+- render uses its full-frame default and produces the dewarped video.
+- phase_detect runs on the full frame, the same polygon phase_game_start already uses
+  when no field polygon exists.
+
+Steps record warnings with `manifest.warn()`. The runner keeps them on the step's record in
+`pipeline_state.json`, the dashboard shows them, and they are reported with the step as
+`artifacts.warning`.
+
+**Still errors:** an unreadable video, a model that cannot load, a pipeline configured
+without field_detect, and a corrupt artifact.
+
+**Why not a full-frame polygon that looks found:** an evenly spaced frame border fits a
+valid field homography, so downstream physics would treat the whole frame, room included,
+as a pitch and steer the camera onto noise. The flag keeps "no field" distinct from "field
+everywhere".

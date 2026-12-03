@@ -232,6 +232,7 @@ class PipelineRunner:
 
             before = dict(manifest.artifacts)
             manifest.mark_running(spec.step_id, spec.type, fp, self.runtime)
+            manifest.take_warnings()  # none carried over from an earlier step
             await self._report_step(spec.step_id, spec.type, "running")
             try:
                 ok = await self._run_step(step, manifest, ctx)
@@ -286,8 +287,15 @@ class PipelineRunner:
             }
             produced = {k: after[k] for k in produced_keys if after.get(k)}
 
-            manifest.mark_complete(spec.step_id, produced, step_type=spec.type)
-            await self._report_step(spec.step_id, spec.type, "complete")
+            # A step that fell back to a neutral result (e.g. no field found)
+            # completes, with its warning recorded and reported alongside.
+            warning = "; ".join(manifest.take_warnings()) or None
+            manifest.mark_complete(
+                spec.step_id, produced, step_type=spec.type, warning=warning
+            )
+            await self._report_step(
+                spec.step_id, spec.type, "complete", warning=warning
+            )
             logger.info("pipeline: step %s complete", spec.step_id)
 
         out = manifest.output_path
@@ -329,6 +337,7 @@ class PipelineRunner:
         step_type: str,
         status: str,
         error: str | None = None,
+        warning: str | None = None,
     ) -> None:
         """Best-effort step report. Never raises; never blocks the pipeline."""
         if self._recordings is None or self._group_dir is None:
@@ -343,6 +352,7 @@ class PipelineRunner:
                     label=label,
                     status=status,
                     error=error,
+                    artifacts={"warning": warning} if warning else None,
                     pipeline_preset=self._pipeline_preset,
                 ),
             )

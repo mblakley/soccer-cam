@@ -162,7 +162,7 @@ async def test_detect_step_local_path(tmp_path, monkeypatch):
     def fake_create_session(model_path, use_gpu=False):
         captured["model_path"] = str(model_path)
         captured["use_gpu"] = use_gpu
-        return object()
+        return _Session()
 
     def fake_detect_video_candidates(video_path, session, polygon, **kw):
         captured["polygon_len"] = len(polygon)
@@ -257,6 +257,13 @@ class _Session:
 
     def get_modelmeta(self):
         return _Meta(self._meta)
+
+    def get_inputs(self):
+        # A 3-channel detector: ball_detect only checks the field geometry
+        # for 4-channel (gray3geo) models.
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(name="images", shape=[1, 3, None, None])]
 
 
 def _fake_detect(monkeypatch):

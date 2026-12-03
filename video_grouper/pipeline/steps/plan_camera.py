@@ -74,7 +74,9 @@ def _plan(
             with open(polygon_path, encoding="utf-8") as f:
                 payload = json.load(f)
             poly = payload.get("polygon")
-            polygon = np.asarray(poly, float) if poly is not None else None
+            # field_detect's neutral full-frame polygon carries no depth.
+            found = payload.get("found", True) is not False
+            polygon = np.asarray(poly, float) if poly is not None and found else None
         except (FileNotFoundError, json.JSONDecodeError) as e:
             logger.warning("plan_camera: polygon %s unusable (%s)", polygon_path, e)
     traj = [tuple(p) if p is not None else None for p in trajectory]
