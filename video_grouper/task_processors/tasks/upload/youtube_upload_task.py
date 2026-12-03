@@ -32,6 +32,30 @@ YOUTUBE_BLOCKED_RECHECK_SECONDS = 6 * 60 * 60
 _KIND_LABELS = {"processed": "ball-following video", "raw": "full-field video"}
 
 
+def _only_recheck_needed(group_dir: str) -> bool:
+    """True when nothing is left to upload: the full-field video (always
+    uploaded) has an id, and so does the ball-following video if one is on
+    disk. Then a run only asks YouTube again; it needs no local files."""
+    ids = DirectoryState(group_dir).get_uploaded_videos()
+    if not ids.get("raw"):
+        return False
+    if ids.get("processed"):
+        return True
+    try:
+        for sub in os.listdir(group_dir):
+            sub_dir = os.path.join(group_dir, sub)
+            if not os.path.isdir(sub_dir):
+                continue
+            for name in os.listdir(sub_dir):
+                if name.endswith("-raw.mp4") and os.path.exists(
+                    os.path.join(sub_dir, name.replace("-raw.mp4", ".mp4"))
+                ):
+                    return False  # a processed video still to upload
+    except OSError:
+        pass
+    return True
+
+
 def _waiting_on_youtube(group_dir: str) -> bool:
     """True when every video is uploaded and only YouTube's answer is pending."""
     return isinstance(DirectoryState(group_dir).get_youtube_availability(), dict)
@@ -82,6 +106,9 @@ class YoutubeUploadTask(BaseUploadTask):
         default_factory=dict, compare=False, hash=False, repr=False
     )
     youtube_newly_blocked: bool = field(default=False, compare=False, hash=False)
+    # Reasons for videos YouTube rejected during this run's upload, by id: the
+    # rejection is already confirmed even if a later status lookup fails.
+    _rejected: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
 
     def get_platform(self) -> str:
         """Return the platform identifier."""
@@ -146,7 +173,9 @@ class YoutubeUploadTask(BaseUploadTask):
                 # it at the last check, and the next one is not due yet.
                 self.youtube_outcome = "not_due"
                 return False
-            if _waiting_on_youtube(resolved_group_dir):
+            if _waiting_on_youtube(resolved_group_dir) and _only_recheck_needed(
+                resolved_group_dir
+            ):
                 # Every video is on YouTube already; only its answer is
                 # pending. Re-check with the saved ids -- no playlist names,
                 # no match info and no local video files are needed.
@@ -346,8 +375,7 @@ class YoutubeUploadTask(BaseUploadTask):
             logger.error(f"Error during YouTube upload for {self.group_dir}: {e}")
             return False
 
-    @staticmethod
-    async def _upload(uploader, path: str, *args, **kwargs) -> str | None:
+    async def _upload(self, uploader, path: str, *args, **kwargs) -> str | None:
         """Upload one video. A video YouTube rejects right after the upload
         (e.g. a Content ID claim) still has an id: return it, so it is recorded
         and reported as blocked instead of being uploaded again."""
@@ -359,6 +387,7 @@ class YoutubeUploadTask(BaseUploadTask):
             if not rejected.video_id:
                 raise
             logger.error("YOUTUBE_UPLOAD: %s", rejected)
+            self._rejected[rejected.video_id] = str(rejected)
             return rejected.video_id
 
     async def _mark_complete(self, storage_path: str) -> None:
@@ -410,10 +439,16 @@ class YoutubeUploadTask(BaseUploadTask):
             )
             if vid
         }
+        from video_grouper.utils.youtube_upload import VideoAvailability
+
         results = {
             kind: await asyncio.to_thread(uploader.check_availability, vid)
             for kind, vid in uploaded.items()
         }
+        for kind, vid in uploaded.items():
+            if vid in self._rejected and not results[kind].settled:
+                # Rejected during the upload; a failed lookup can't undo that.
+                results[kind] = VideoAvailability("blocked", self._rejected[vid])
         self.youtube_ready_ids = {
             kind: uploaded[kind] for kind, r in results.items() if r.playable
         }
@@ -424,8 +459,14 @@ class YoutubeUploadTask(BaseUploadTask):
 
         now = time.time()
         previous = state.get_youtube_availability() or {}
+        # The processing clock runs only while YouTube says "processing": a
+        # stretch of failed lookups (or a block) before that does not count.
+        was_processing = any(
+            isinstance(v, dict) and v.get("state") == "processing"
+            for v in (previous.get("videos") or {}).values()
+        )
         try:
-            since = float(previous.get("since", now))
+            since = float(previous.get("since", now)) if was_processing else now
         except (TypeError, ValueError):
             since = now
         waiting = [k for k, r in results.items() if not r.settled]
@@ -476,7 +517,13 @@ class YoutubeUploadTask(BaseUploadTask):
         self.youtube_newly_blocked = (
             outcome == "blocked" and state.status != UPLOAD_BLOCKED_STATUS
         )
-        status = UPLOAD_BLOCKED_STATUS if outcome == "blocked" else state.status
+        if outcome == "blocked":
+            status = UPLOAD_BLOCKED_STATUS
+        elif state.status == UPLOAD_BLOCKED_STATUS:
+            # The block cleared; the sibling is still processing.
+            status = "pipeline_complete"
+        else:
+            status = state.status
         await state.update_group_status(status, reason)
         log = logger.error if outcome == "blocked" else logger.info
         log("YOUTUBE_UPLOAD: %s not published yet. %s", self.group_dir, reason)
