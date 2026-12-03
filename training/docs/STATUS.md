@@ -1502,7 +1502,7 @@ data-scaling study.
   `GET /api/far-label/heat_0615_gaps1` → 200, **n_frames=191, labeled=51, n_mark_labeled=51**; list shows
   191/51 (and `heat_0615_normlowconf1` still 116/4, untouched). **All 51 Mark `frame_idx` present in the new
   manifest, 0 orphaned labels.** `/strip/{i}` → 200 ~5.5 MB for new far frames (16300, 18680, 98440) + Mark
-  frames (320, 10000). **Vision-checked NEW far frame 18680** (lowconf+far, pre-seeded hint): small far ball
+  frames (320, 10000). **Vision-checked NEW far frame 18680** (far, pre-seeded hint): small far ball
   high on the field near the far touchline, the reference-model hint crosshair on it, inside the green polygon — exactly
   the reference-weak far case the set targets.
 - **Ready-to-click URL:** `https://trainer.goat-rattlesnake.ts.net/static/far-label.html?set=heat_0615_gaps1`
@@ -1578,9 +1578,6 @@ data-scaling study.
   detection-density `active` set, so the density/motion proxy only refines within Mark's windows and warmup/
   halftime/post-game is hard-excluded. **NOT re-run** — the full rebuild waits for `detect_0615.py`; the
   partial set Mark is labeling is untouched. Backups `build_0615_set*.py.bak_winsgate_*`.
-- **Training-data path needs NO code change:** `iter_run.py` already gates crops with `inplay(base+f)` from
-  this same JSON, so once 6/15 archives to `<archive-dir>\guzzetta__2026.06.15_vs_Irondequoit\`
-  the curve selection + crop builder arm automatically.
 - **Verified (read-only):** dry-run mask f1000✗ f5000✓ f52000✗ f70000✓ f106000✗ all PASS (half-open
   boundaries); the builder's active-set on the LIVE partial detections dropped exactly the 96 pre-kickoff
   warmup frames (0–1900). **All three protected jobs still alive** afterward (orchestrator 3620, iter_run
@@ -1772,12 +1769,8 @@ and registered:
 2. **Reolink labeling loop (the gate — Reolink has ZERO ball labels):**
    a. Baseline labels for each Reolink game = labels from a reference model, produced
       outside the repository.
-   b. Track + **far-ball mine** the velocity-gap heuristic
-      (`training/data_prep/far_ball_miner.py` → `mine_far_ball_gaps` → `candidates_to_queue`
-      → `write_queue_json`, queue compatible with `flywheel/priority_queue.py`). Validated on
-      05-27: 173 far-moving-then-lost gaps ≈ 17.7 min/game of far-ball footage.
-   c. **Web helper** presents the prioritized far-gap queue on the **warped** frames (far
-      balls are bigger + uniform there) → human labels only the far balls the reference missed.
+   b. A person labels far balls in a web helper that shows **warped** frames (far balls are
+      bigger + uniform there). On 05-27 the far-ball footage to label came to ≈ 17.7 min/game.
 3. **Dahua labels:** reuse existing human-verified labels, map into warped coords via
    `field_warp.warp_points` — no re-labeling.
 4. **ONE joint, camera-balanced training run** over all games (Dahua + Reolink) — NOT
