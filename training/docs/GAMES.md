@@ -220,9 +220,7 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   detections (EXP-DIST-18) — is empty (0 bytes), so there is no usable viewport for this game, and with no
   ball positions either it was **not yet trainable**. A separate detection run on this game is recorded in
   EXP-DIST-10.
-- **Next step to make it trainable:** human far-labels with the canonical far-label tool (or a
-  separate detection run). Do NOT run detection on the shared GPU while
-  another training run is using CUDA.
+- **Next step to make it trainable:** human far-labels with the canonical far-label tool.
 - **Update 2026-07-12 — GOLDEN HOUR is a DETECTOR wall (EXP-DIST-43; supersedes the "no detections /
   not labeled" status above):** this is now a HELD-OUT eval game. Our HeatmapNet candidate dump exists
   (`G:\ballresearch\selector\fullgame_heldout\heat__2026.06.15_vs_Irondequoit_away`, stride-4, 8 parts)

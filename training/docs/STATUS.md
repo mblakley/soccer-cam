@@ -1514,8 +1514,7 @@ data-scaling study.
 ### 2026-06-24 — Built 6/15 hard-NORMAL low-conf active-learning set `heat_0615_normlowconf1` (EXP-DIST-05)
 - **The detector's bottleneck is NORMAL play, not far balls** — the corrected curve's own rows prove it:
   NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) vs the reference model 0.958/0.748; HARD R15 = 0.386/0.22 vs the reference model 0.11. So
-  the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field where the reference model is
-  genuinely uncertain (low-conf) — the normal-field discrimination cases (true ball vs players/shadows/
+  the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
 - **Built `heat_0615_normlowconf1` (116 frames)**: mid/near-field (NORMAL band) frames from 6/15's active
   play, **excluding the 53 `heat_0615_gaps1` frames** (span 1980-102120). Every frame is **pre-seeded with a hint from a
@@ -1528,7 +1527,7 @@ data-scaling study.
   (use **U / "Next unlabeled"**; C accept the pre-seeded hint, click to correct, N not-visible, O out-of-play).
 - **Verified live (no restart):** `GET /api/far-label/heat_0615_normlowconf1` → 200, 116 frames, band=normal;
   listed in `/api/far-label`; `/strip/{i}` → 200 ~5.4 MB. **Vision-checked 4 strips** (hint+polygon overlay):
-  all NORMAL mid/near band, on-field, genuinely uncertain (conf 0.10-0.31; FP-on-player / at-feet / goalmouth
+  all NORMAL mid/near band, on-field, hard cases (FP-on-player / at-feet / goalmouth
   — exactly the discrimination bottleneck). **All protected jobs stayed alive** (orchestrator 3620, iter_run
   280); `detect_0615.py` finished cleanly on its own (DONE, 5408/5408); curve.jsonl unchanged. See EXP-DIST-05.
 
