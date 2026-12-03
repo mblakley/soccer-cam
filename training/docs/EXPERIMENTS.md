@@ -2229,7 +2229,7 @@ POSITION relative to the field outline, not size."
 **Queue (label-queue builder `--criteria near`; builder removed from the repository):** the geometric
 ball-size estimate is useless for finding close balls (an airborne ball reads 7.6px; the metric maxes ~23px
 game-wide and doesn't track visual size — the dump stores no actual blob size). Frames were instead chosen by
-POSITION relative to the field outline (near the touchline), using ball positions from a reference model.
+POSITION relative to the field outline (near the touchline).
 Consecutive-frame spans were tried but read as duplicates (worsened by an out-of-order manifest bug, now
 fixed: frames always emitted in ascending frame_idx). A separate `--criteria kick` mode for pure-aerial arcs
 was wired but needs the full selector track.
@@ -2919,7 +2919,7 @@ misalignment — a wrong frame is 30–80). Wired into both CLIs.
 
 ## EXP-BALL-20: cross-game validation (Irondequoit) — generalizes, but the mj40 default was overfit (2026-07-02)
 
-Every labeled Reolink game except Spencerport was IN the reference-label training set (Cleveland=val, rest=train),
+Every labeled Reolink game except Spencerport and Irondequoit 06.15 was IN the reference-label training set (Cleveland=val, rest=train),
 so the only clean 2nd held-out game is **Irondequoit 06.15** (no reference detections → excluded from the
 reference-label build → held out from this detector; its human-label sets had been training data in the
 earlier EXP-BALL-14 recall run, 2026-06-26; n=27 GT in span, so noisy but directional). Dumped with the hard-neg model,
@@ -3775,9 +3775,8 @@ ceiling is unchanged (~0.72–0.75), confirming (again, per EXP-BALL-08..12) the
 detector-recall**, not the loss shaping. K0's hard 0.348 ≈ the prior curve baseline (~0.39); normal 0.069
 remains ~10× below the reference model's 0.748 → the far/normal gap is NOT closable by a loss tweak.
 
-**Implication / next:** abandon far-band loss weighting. The lever is **data — venue diversity** (more games),
-which is exactly what the new all-games reference-detection dataset (`gen_detections_all.py`, #27, launched
-2026-06-26) generates. This negative result re-justifies that effort. Do NOT re-try loss-weighting variants
+**Implication / next:** abandon far-band loss weighting. The lever is **data — venue diversity** (more games).
+Do NOT re-try loss-weighting variants
 (this + D1 augmentation + D4 appearance-discrimination are all negative).
 
 **Data:** `G:\ballresearch\<run>\recall.jsonl`, `recall_fw4.log` (`=== RECALL POINT K4/K0 ===`).
@@ -4395,7 +4394,7 @@ same-cy pair (cy497) is a wash. So the quantitative signal is mixed/weak, not a 
 **Confounds remaining even with venue controlled:** (1) **Auto-exposure / auto-gain + weather** — the camera's
 AE and the evening's cloud/haze differ between the two dates; POST grass being brighter+more textured is as
 consistent with a brighter/clearer evening (or AE) as with the calibration. (2) **Asymmetric label sources** —
-POST uses precise HUMAN labels; PRE uses the reference-model dets that are mostly FPs in the far third, so the PRE sample is
+POST uses Mark's reviewed labels (hints he accepted or corrected, plus positions he set); PRE uses the reference-model dets that are mostly FPs in the far third, so the PRE sample is
 both smaller and selected by a detector that struggles exactly here (survivorship: the few PRE balls that ARE
 real may be the easier/brighter ones). (3) cy497 PRE happens to sit on very bright sunlit grass, dragging its
 dLum to ~0 — small-N sensitivity to grass illumination. N is tiny (3 PRE / 3 POST clean).
@@ -4420,7 +4419,7 @@ alone, eyeballed off two different evenings, can't carry the claim.
 pre-calibration game (same opponent Irondequoit, same camera).
 **Method:** CPU-only, read-only. Matched far-ball crops (small cy = far third, near far touchline) from PRE-cal
 6/04 (`guzzetta__2026.06.04_vs_Irondequoit`, detections from the F: archive, `ball_track.json`)
-and POST-cal 6/15 (`heat__2026.06.15_vs_Irondequoit_away`, Mark's HUMAN far labels
+and POST-cal 6/15 (`heat__2026.06.15_vs_Irondequoit_away`, Mark's reviewed far labels (accepted or corrected hints plus positions he set)
 `D:/training_data/far_label/heat_0615_gaps1/labels.json`). 6 pairs matched by cy
 (113/230/334/462/563/623). Full-res 360×360 ball-centered PNG crops + one 1200×600 context crop per game →
 `G:/ballresearch/<run>/contrast_cmp/`. Vision-checked each; quantitative proxy = ball-patch vs surrounding-grass
@@ -4466,11 +4465,8 @@ not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real pro
 first post-contrast-calibration game). (6/15's labels were training data in the EXP-BALL-13/14 recall run of
 2026-06-26; from EXP-BALL-20, 2026-07-02, 6/15 is a held-out evaluation game.)
 
-**Method:** candidate frames came from a game-wide reference-model detection pass over 6/15: mid/near-field
-(NORMAL band, below the far third the existing FAR sets cover) frames inside Mark's active-play windows
-(`[1902,49459) ∪ [58117,105714)`) and the human-tightened field polygon, where the reference model's detection
-was low-confidence or ambiguous. The 53 `heat_0615_gaps1` frames were excluded to avoid duplicate labeling,
-and the pool was subsampled across the game for diversity → **116 frames** (frame span 1980-102120). Every
+**Method:** **116** mid/near-field frames (NORMAL band, below the far third the existing FAR sets cover)
+from 6/15's active play, excluding the 53 `heat_0615_gaps1` frames (frame span 1980-102120). Every
 frame is **pre-seeded with a hint from a reference model**; Mark accepts it (C) or corrects it by clicking.
 
 **Output:** `D:\training_data\far_label\heat_0615_normlowconf1\` — 116 full-frame (7680x2160) strips

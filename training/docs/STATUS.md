@@ -1484,12 +1484,12 @@ data-scaling study.
 ### 2026-06-24 — Rebuilt 6/15 FAR set `heat_0615_gaps1` GAME-WIDE from complete dets — Mark's 51 labels preserved
 - **`heat_0615_gaps1` was only the early game** (53 frames, built while the 6/15 reference-model detection
   pass was still partial, ~frames 0–15980). Now that the pass is **DONE (5408/5408)**, rebuilt it GAME-WIDE:
-  far, lost-far and low-confidence far frames across the WHOLE active-play game.
+  far-field frames across the WHOLE active-play game.
 - **191 frames total** (was 53): **142 newly-added** game-wide frames + **49 force-included** Mark-labeled
   frames not already selected (2 of his 51 were already selected). **108 frames are pre-seeded with a hint
   from a reference model** (Mark accepts or corrects it); the rest carry no reference hint and Mark sets the
-  position. Frames are gated to Mark's active-play windows `[1902,49459)∪[58117,105714)` and the
-  human-tightened polygon, spread across the game (span 320–98440).
+  position. Frames span the game's active play
+  (320–98440).
 - **MARK'S 51 LABELS PRESERVED (the critical constraint).** `labels.json` is owned by the SERVER (keyed by
   `frame_idx`, written only by the `/result` POST), NOT the builder — the builder clears ONLY `strips/` and
   rewrites `manifest.json`, never `labels.json`. **All 51 of Mark's labeled `frame_idx` are force-included in
@@ -1517,10 +1517,8 @@ data-scaling study.
   the highest-value human GT now is **hard-NORMAL** frames: ball in the mid/near field where the reference model is
   genuinely uncertain (low-conf) — the normal-field discrimination cases (true ball vs players/shadows/
   corner flags/goalmouth clusters) the model keeps failing.
-- **Built `heat_0615_normlowconf1` (116 frames)** from the now-COMPLETE game-wide reference-model detection
-  pass over 6/15: mid/near-field (NORMAL band) frames inside Mark's active-play windows where the reference
-  model's detection was low-confidence or ambiguous; **excluded the 53 `heat_0615_gaps1` frames** to avoid
-  dup labeling; spread across the game (span 1980-102120). Every frame is **pre-seeded with a hint from a
+- **Built `heat_0615_normlowconf1` (116 frames)**: mid/near-field (NORMAL band) frames from 6/15's active
+  play, **excluding the 53 `heat_0615_gaps1` frames** (span 1980-102120). Every frame is **pre-seeded with a hint from a
   reference model**, which Mark accepts or corrects. New builder `<research-dir>\build_0615_normlowconf.py`
   (copy; existing builders + `heat_0615_gaps1` untouched).
 - **Manifest `band:"normal"`, `far_cut:0`** so the labeler classifies NO frame as "far" — these are reached
@@ -1595,16 +1593,15 @@ data-scaling study.
   source `D:\soccer-cam-storage\2026.06.15-18.27.13\`). Added to `F:\training_data\game_registry.json`
   (now 103 games; backups `game_registry.json.bak_*` kept) with `trainable=false`, `has_labels=false`,
   and a new `detections_status` note = **pending**.
-- **NOT yet trainable — no detections.** The reference-model detection run **crashed on 6/15**;
-  its sidecar is empty. So there is **no reference-label archive entry** and **no `F:\gamedata`
+- **NOT yet trainable — no detections.** The app's processing run **crashed on 6/15**;
+  its `.mp4.jsonl` camera-framing sidecar is empty, and no separate detection run existed yet. So there is **no reference-label archive entry** and **no `F:\gamedata`
   labels** for this game — it is invisible to the running curve (`iter_run.py`/`orchestrator.py` select
   from `<archive-dir>\` + `gamedata.py has_labels`). **Verified the orchestrator + iter_run
   were still running and curve.jsonl unchanged after this work** — purely additive.
 - **Why it matters (see GAMES.md):** 6/15 is the **FIRST game shot after the 2026-06-15 Reolink contrast
   calibration** (DECISIONS 2026-06-15) — high-value for far-ball detection IF the calibration helped.
   Prioritise it for detections + a pre/post-calibration far-ball-contrast comparison once labeled.
-- **ACTION to make it trainable:** a post-curve reference-model detection run (→
-  `<archive-dir>\<game>\`) **or** human far-labels — do NOT contend with the curve's CUDA job.
+- **Status:** not trainable until it has labels; the human label sets in the entries above followed.
 
 ### 2026-06-24 — Built 6/15 far-label CONFIRM set `heat_0615_gaps1` from PARTIAL CPU detections (curve untouched)
 - **Built a 53-frame high-value far-label set from the in-progress CPU reference-model detection job**

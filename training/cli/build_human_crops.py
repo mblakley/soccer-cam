@@ -3,7 +3,7 @@ r"""Emit detector-training crops from HUMAN far-label labels and append them to 
 The far-label tool (``far-label.html``) produces human GT on exactly the hard far-ball frames. This turns those labels into training crops so a fine-tune injects
 the human signal on the hard cases:
 
-  * ``ball``        -> POSITIVE crop (Gaussian at the human-placed ball).
+  * ``ball``        -> POSITIVE crop (Gaussian at the ball position a person set or confirmed).
   * ``obscured``    -> NEGATIVE crop at the human best-guess position (the ball is behind a player —
                        the detector must NOT fire there; teaches "that player is not the ball").
   * ``not_visible`` / ``out_of_play`` -> NEGATIVE crop at the set's seeded hint (a false fire that frame).
