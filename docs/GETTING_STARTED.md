@@ -121,6 +121,14 @@ uv run python run.py
 
 ## Step 4: Record a Game
 
+### Try a Test Recording First
+
+After the first setup save, Soccer-Cam opens an illustrated guide to making a short
+test recording at home: unplug the camera's home-network cable while it keeps its
+power source, wait for Status to show it as not connected, record, reconnect, and follow
+the video through processing. To
+open it again, go to **Setup** and choose **First recording guide**.
+
 ### At the Field
 
 1. Set up the tripod at center field, 15-20 feet outside the touchline

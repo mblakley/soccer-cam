@@ -120,12 +120,14 @@ def test_finish_preserves_existing_choices_but_enables_ttt_for_initial_tracking(
     assert saved.ttt.api_base_url == existing.ttt.api_base_url
     providers = build_integrations(saved, saved.storage.path)
     if onboarding_completed:
+        assert response.headers["location"] == "/config?saved=1"
         assert "Setup will keep your current video processing settings." in summary.text
         assert saved.pipeline == existing.pipeline
         assert saved.ttt == existing.ttt
         assert providers.entitlements.name == "none"
         assert providers.recordings.name == "none"
     else:
+        assert response.headers["location"] == "/setup/getting-started"
         assert "Your videos will automatically follow the ball" in summary.text
         assert saved.pipeline.enabled
         assert saved.ttt.enabled
@@ -193,10 +195,10 @@ def test_full_flow_persists_config(client, config_path):
     assert "/data/games" in resp.text
     assert "192.168.1.50" in resp.text
 
-    # Finish → config written + redirect to /config?saved=1
+    # Finishing first setup saves config and offers the first recording guide.
     resp = client.post("/setup/finish", follow_redirects=False)
     assert resp.status_code == 303
-    assert resp.headers["location"] == "/config?saved=1"
+    assert resp.headers["location"] == "/setup/getting-started"
 
     # The wizard cookie was cleared on finish.
     cookie_header = resp.headers.get("set-cookie", "")
@@ -216,6 +218,21 @@ def test_full_flow_persists_config(client, config_path):
     # Wizard must mark onboarding complete; otherwise dashboards keep
     # bouncing the user back to /setup forever.
     assert cfg.setup.onboarding_completed is True
+
+    guide = client.get(resp.headers["location"])
+    assert guide.status_code == 200
+    assert "Try your camera before game day" in guide.text
+    assert 'href="/#games"' in guide.text
+    assert "connect YouTube" in guide.text
+    for step in ("disconnect", "record", "reconnect", "watch"):
+        artwork = f"/static/first-recording/{step}.webp"
+        assert artwork in guide.text
+        image = client.get(artwork)
+        assert image.status_code == 200
+        assert image.headers["content-type"] == "image/webp"
+
+    welcome = client.get("/setup/welcome")
+    assert 'href="/setup/getting-started"' in welcome.text
 
 
 def test_summary_redirects_when_state_incomplete(client):
