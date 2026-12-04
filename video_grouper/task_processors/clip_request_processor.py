@@ -84,8 +84,9 @@ class ClipRequestProcessor(QueueProcessor):
         # time.monotonic() before which a report that failed isn't sent again, by
         # request: TTT busy or down must not get the same PATCH on every poll.
         self._report_retry_at: dict[str, float] = {}
-        # Exact-recording requests whose release TTT didn't take, with the reason.
-        self._release_pending: dict[str, str] = {}
+        # Exact-recording requests whose release TTT didn't take: the work item
+        # (the recording it was decided for) and the reason.
+        self._release_pending: dict[str, tuple[WorkItem, str]] = {}
         # Consecutive failures to prepare a request's clips for delivery, by request.
         self._prepare_failures: dict[str, int] = {}
 
@@ -114,11 +115,21 @@ class ClipRequestProcessor(QueueProcessor):
         upload_paths: list[str] = []
         try:
             source = req.get("recording_source")
-            if source is not None and req_id in self._release_pending:
+            pending = self._release_pending.get(req_id)
+            if pending is not None and pending[0].payload.get(
+                "recording_source"
+            ) != req.get("recording_source"):
+                # TTT now points the request at another recording: that decision
+                # was about the old one. Start over with the new payload.
+                del self._release_pending[req_id]
+                self._report_retry_at.pop(req_id, None)
+                pending = None
+            if pending is not None:
                 # Already decided to hand it back; only the release failed. Retry
-                # that alone (after the wait), without claiming or cutting again.
+                # that alone (after the wait), against the recording it was about,
+                # without claiming or cutting again.
                 if time.monotonic() >= self._report_retry_at.get(req_id, 0.0):
-                    await self._release(work_item, self._release_pending[req_id])
+                    await self._release(*pending)
                 return
             # Already uploaded, only TTT's record of it failed: the footage isn't
             # needed again (it may since have been archived away).
@@ -371,7 +382,7 @@ class ClipRequestProcessor(QueueProcessor):
         try:
             await self.work.blocked(work_item, reason)
         except Exception as e:
-            self._release_pending[work_item.id] = reason
+            self._release_pending[work_item.id] = (work_item, reason)
             self._report_retry_at[work_item.id] = (
                 time.monotonic() + self.REPORT_RETRY_SECONDS
             )
