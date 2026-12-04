@@ -326,13 +326,19 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
         "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
         lambda *args: (POLY, 0.9),
     )
+    # Nothing configured for field_detect: it uses the public field model.
+    monkeypatch.setattr(
+        "video_grouper.ball_tracking.model_cache.fetch_public_model",
+        lambda url, sha, cache, group: tmp_path / "public-field.onnx",
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        lambda path, use_gpu=False: object(),
+    )
     for _, name, config in PRESETS["homegrown"]:
         if name in ("field_detect", "ball_detect"):
             assert await create_step(name, config).run(manifest, ctx)
-    assert calls == [
-        ("field_outline", None, VERSION),
-        (DEFAULT_MODEL_KEY, None, VERSION),
-    ]
+    assert calls == [(DEFAULT_MODEL_KEY, None, VERSION)]
     art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
     assert art["model"]["source"] == "licensed"
     assert art["model"]["key"] == DEFAULT_MODEL_KEY

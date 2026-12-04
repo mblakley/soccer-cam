@@ -11,8 +11,9 @@ tile before reporting success.
 both and ``ball_select`` uses it when no ``select_model_path`` is set. The
 embedded copy is read back through onnxruntime and must be byte-identical.
 
+    # RESEARCH_DIR = your research scratch directory
     python -m training.cli.export_ball_detector \
-      --ckpt G:/ballresearch/reference_label/runs/hm_reolink_hn2/best.pt \
+      --ckpt $RESEARCH_DIR/runs/hm_reolink_hn2/best.pt \
       --out G:/ballresearch/selector/models/ball_detector_hn2.onnx
 """
 

@@ -18,3 +18,15 @@ reproduced alongside the component and listed here.
   service). Provenance, hash, and regeneration steps are in
   [`video_grouper/models/README.md`](./video_grouper/models/README.md). These
   weights must remain on the soccer-cam (open-source) side only.
+
+### The public field model — release `field-outline-v3.0.0`
+
+- **Component:** the soccer-cam field-outline network (code in
+  `training/field_outline/`), trained by the soccer-cam project and exported to
+  ONNX. It is not in this repository: the `field_detect` step downloads it on
+  first use when no other model is configured, checks it against the sha256
+  pinned in `video_grouper/pipeline/steps/field_detect.py`, and caches it.
+- **License:** **GPL-3.0**, the same as this repository.
+- **Third-party part:** the backbone was initialised from torchvision's
+  ImageNet ResNet18 weights (`ResNet18_Weights.IMAGENET1K_V1`), © the PyTorch
+  contributors, BSD-3-Clause (https://github.com/pytorch/vision).
