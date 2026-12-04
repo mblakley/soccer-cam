@@ -4,8 +4,9 @@
 program is being prepared. Releases published so far are not code signed. This
 page describes how signed releases will be produced once the project is accepted.
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org)
+Once the project is accepted: free code signing provided by
+[SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
 
 ## Team roles
 
@@ -42,8 +43,12 @@ certificate. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - The workflow writes a small number of build-time settings from repository
   secrets into two generated Python files: the OAuth client ID and secret of the
   desktop application used for YouTube uploads, and the default address of the
-  optional hosted account service. No other build input comes from outside the
-  repository and the public package indexes.
+  optional hosted account service.
+- The installer is compiled with NSIS, downloaded from its official SourceForge
+  release; the workflow pins the version and checks the download's SHA-256 before
+  using it.
+- No other build input comes from outside the repository and the public package
+  indexes.
 - Signing takes two requests, in this order: first the two executables and the
   uninstaller, then the installer that contains them.
 - Each signing request waits for an approver. Nothing is signed automatically.
