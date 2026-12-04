@@ -498,7 +498,11 @@ class TTTRecordingSink(IRecordingSink):
     async def _save_publication(
         self, path: str, endpoint: str, request: dict[str, Any]
     ) -> None:
-        scope = (endpoint, request["team_id"], request["recording_id"])
+        scope = (
+            endpoint,
+            request["team_id"],
+            request.get("recording_id") or request["recording_group_dir"],
+        )
         key = sha256(json.dumps(scope).encode()).hexdigest()
         entry = {"endpoint": endpoint, "request": request}
         try:
@@ -533,10 +537,12 @@ class TTTRecordingSink(IRecordingSink):
             request = entry["request"]
             if not await self._signed_in():
                 return
-            team_id = await asyncio.to_thread(self._team_id_sync, request["team_id"])
+            team_id = await asyncio.to_thread(
+                self._team_id_sync, request.get("team_id")
+            )
             if not team_id:
                 return
-            result = await self._send_publication(request)
+            result = await self._send_publication({**request, "team_id": team_id})
             # The API stores a registered recording's videos even when it
             # returns matched=false and leaves game assignment to the club.
             if result is None or not isinstance(result.get("matched"), bool):
@@ -626,10 +632,25 @@ class TTTRecordingSink(IRecordingSink):
                         f"The scheduled TTT destination for {group_dir} was not saved before upload"
                     )
                 game_id = (match.ttt_game_id or None) if match else None
+            queued_unregistered = False
             if path and registered_endpoint and scope:
                 # The original destination remains authoritative even if the
                 # install changed endpoints or signed out since registration.
                 team_id = scope.get("team_id")
+            elif (
+                self._publications_path
+                and self._endpoint()
+                and not (scope and registered_endpoint != self._endpoint())
+            ):
+                # Not registered with TTT (it was unreachable then): still keep
+                # the publication in the retry queue, so a TTT outage or a failed
+                # send can't let the group complete (and be archived) without it.
+                # Its team is resolved when it is sent.
+                path = self._publications_path
+                registered_endpoint = self._endpoint()
+                checkpoint_required = True
+                queued_unregistered = True
+                team_id = scope.get("team_id") if scope else None
             else:
                 if scope and registered_endpoint != self._endpoint():
                     logger.warning(
@@ -642,7 +663,7 @@ class TTTRecordingSink(IRecordingSink):
                 team_id = await asyncio.to_thread(
                     self._team_id_sync, scope.get("team_id") if scope else None
                 )
-            if not team_id:
+            if not team_id and not queued_unregistered:
                 return
 
             request: dict[str, Any] = {
