@@ -30,3 +30,15 @@ reproduced alongside the component and listed here.
 - **Third-party part:** the backbone was initialised from torchvision's
   ImageNet ResNet18 weights (`ResNet18_Weights.IMAGENET1K_V1`), © the PyTorch
   contributors, BSD-3-Clause (https://github.com/pytorch/vision).
+
+## Bundled fonts
+
+The dashboard serves these fonts itself (`video_grouper/web/static/fonts/`), so
+opening a page makes no request to a font service. Each is licensed under the
+**SIL Open Font License 1.1**; the license text is next to the font files.
+
+| Font | Copyright | License text |
+|---|---|---|
+| Inter | © 2020 The Inter Project Authors (https://github.com/rsms/inter) | [`OFL-inter.txt`](./video_grouper/web/static/fonts/OFL-inter.txt) |
+| Barlow Condensed | © 2017 The Barlow Project Authors (https://github.com/jpt/barlow) | [`OFL-barlowcondensed.txt`](./video_grouper/web/static/fonts/OFL-barlowcondensed.txt) |
+| JetBrains Mono | © 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) | [`OFL-jetbrainsmono.txt`](./video_grouper/web/static/fonts/OFL-jetbrainsmono.txt) |

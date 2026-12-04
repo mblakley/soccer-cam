@@ -7,6 +7,7 @@ re-introduces auto-install gets caught.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -386,6 +387,41 @@ class TestCheckOff:
         assert MockMgr.call_count == 1
         instance.spawn_installer.assert_not_called()
         assert proc._pending_version == "0.3.7"
+
+    @pytest.mark.asyncio
+    async def test_a_request_from_a_web_worker_thread_wakes_the_loop(self, tmp_path):
+        """FastAPI runs sync handlers in a thread pool; the request must still
+        wake the loop waiting out a long poll interval."""
+        import threading
+
+        proc = self._proc(tmp_path, auto_update=False)
+        proc.poll_interval = 3600
+        checks = 0
+        second = asyncio.Event()
+
+        async def counting_discover():
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                second.set()
+
+        proc.discover_work = counting_discover
+        runner = asyncio.create_task(proc._run())
+        while checks < 1:
+            await asyncio.sleep(0)
+        # Fire from a thread while the loop is idle in its selector, the way a
+        # web request arrives; the loop must wake now, not at its next timer.
+        timer = threading.Timer(0.2, proc.request_immediate_check)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        timer.start()
+        try:
+            await asyncio.wait_for(second.wait(), timeout=3)
+        finally:
+            runner.cancel()
+            timer.join()
+        assert checks == 2
+        assert loop.time() - started < 1.5
 
     @pytest.mark.asyncio
     async def test_the_next_tick_keeps_a_requested_checks_outcome(self, tmp_path):
