@@ -643,7 +643,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   ±35% wavy expectation field. **Recommended next: correlate the measured sampling bow against the
   cached Phase 2 per-position ratio field (`F:\archive\geodet_phase2`) — zero GPU, zero clicks.**
 - Encoder-side benefit (more pixels on the far ball before quantisation) is the one surviving
-  mechanism, but `firmware/encoder-roi-qp-per-game` (`7c22c8c`) targets it directly with no
+  mechanism, but `firmware/encoder-roi-qp-per-game` (`9b31622`) targets it directly with no
   geometry change. Prefer it. No camera writes were made; camera access was read-only.
 
 ## 2026-07-24 (overnight) — VIRTUAL OPERATOR arc OPENED; geodet MERGED to main; W1 scoreboard is the first artifact

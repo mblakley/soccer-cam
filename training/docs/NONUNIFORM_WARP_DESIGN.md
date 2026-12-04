@@ -58,7 +58,7 @@ even at zero sensor-information gain it could act as a geometric ROI, giving the
 (`reolink-duo3-tweaks/docs/FIRMWARE_PATCH_NOTES.md:396`, ceiling in (20,21) Mbps for
 16MP/h265 **[R]**) a physically larger far ball to preserve. That is an encoder question, not an
 optics question, and there is already a **cheaper, targeted lever for it in flight** — branch
-`firmware/encoder-roi-qp-per-game`, commit `7c22c8c` "reach the encoder ROI through the kernel"
+`firmware/encoder-roi-qp-per-game`, commit `9b31622` "reach the encoder ROI through the kernel"
 **[R]**. Per-region QP buys the same encoder benefit with **zero** geometry change and therefore
 zero cost in any of the three areas below. Prefer it.
 
@@ -359,7 +359,7 @@ materially worse than baseline, the geometry change is survivable; if the round 
 materially better than a plain 20 Mbps re-encode of the baseline, there is no encoder benefit to
 buy.** Both readings come from the same run. Est. a few hours on the 4070, zero human clicks.
 
-Before spending even that, price it against `firmware/encoder-roi-qp-per-game` (`7c22c8c`), which
+Before spending even that, price it against `firmware/encoder-roi-qp-per-game` (`9b31622`), which
 targets the same encoder benefit directly and breaks nothing.
 
 ---
