@@ -30,7 +30,7 @@ Soccer-cam has a modular camera system. See [ADDING_A_CAMERA.md](ADDING_A_CAMERA
 | 180-degree security camera | ~$120-230 | See compatible cameras above |
 | Tall tripod or mast (12-15 ft) | ~$150-200 | Taller = better angle |
 | 128GB+ microSDXC card | ~$20 | For camera recording storage |
-| PoE injector with 12V DC input | ~$35-50 | Powers the camera through the ethernet cable; the cheaper injectors need a wall outlet |
+| PoE+ (802.3at) injector with 12V DC input | ~$35-50 | Powers the camera through the ethernet cable; the cheaper injectors need a wall outlet; the ReoLink Duo 3 PoE needs standard 802.3af PoE, and the kit's 802.3at (PoE+) injector powers it with headroom |
 | Portable battery pack | ~$30-80 | Powers the PoE injector at the field (there is no outlet at a pitch) |
 | Outdoor-rated ethernet cable, at least as long as the mast is tall (15 ft+) | ~$10-30 | Injector's PoE Out port to the camera's waterproof connector; the 1 m cable in the box is too short |
 | Universal pole mount bracket | ~$10 | Bought separately; holds the camera on the mast and tilts it down toward the pitch |
