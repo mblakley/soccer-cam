@@ -33,7 +33,7 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 # Top-level import: pulls in onnxruntime/cv2. In a bundle without the inference
 # stack importing this module fails and register_steps' try/except omits the
@@ -66,7 +66,7 @@ class FieldDetectStepConfig(BaseModel):
     model_key: str | None = None
     model_path: str | None = None
     # The public model; set public_model_url to "" to disable it.
-    public_model_url: str | None = PUBLIC_MODEL_URL
+    public_model_url: str = PUBLIC_MODEL_URL
     public_model_sha256: str | None = PUBLIC_MODEL_SHA256
     field_detect_channel: str | None = None  # canary / beta / stable
     field_detect_pipeline_version: str | None = None
@@ -84,6 +84,13 @@ class FieldDetectStepConfig(BaseModel):
     # Fill never-confident keypoints (occluded near-sideline foreground) from
     # their best frame so the polygon stays complete (10 points).
     field_fallback_to_best: bool = True
+
+    @field_validator("public_model_url", mode="before")
+    @classmethod
+    def _none_disables_public_model(cls, value: object) -> object:
+        # An explicit None means "off", stored as "" so it survives a config
+        # save (which drops None values) instead of reverting to the default.
+        return "" if value is None else value
 
 
 def _sample_times(duration: float, n: int) -> list[float]:
