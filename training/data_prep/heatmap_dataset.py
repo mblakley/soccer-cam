@@ -229,12 +229,23 @@ def build_heatmap_crops(
         # PTS matching (frame-exact, incl. on re-encoded clips), corruption-isolated
         # per segment. A non-combined basis (corrected/trimmed single clip) becomes
         # one synthetic segment: same PTS-exact path, local index == global index.
+        # Labels are always ``game.json`` segment-basis globals (rows are mapped through the
+        # segment offsets), so decode the per-segment clips whenever they are all present,
+        # whatever file ``video`` names: a ``*-raw.mp4`` or ``combined_rotated.mp4`` fallback
+        # has its own frame basis (and the latter is already rotated, so ``vrot`` would turn
+        # it twice).
         video_p = Path(str(g["video"]))
         gjp = video_p.parent / "game.json"
-        if video_p.name == "combined.mp4" and gjp.exists():
-            segments = json.loads(gjp.read_text(encoding="utf-8", errors="ignore"))[
-                "segments"
-            ]
+        gsegs = (
+            json.loads(gjp.read_text(encoding="utf-8", errors="ignore")).get("segments")
+            if gjp.exists()
+            else None
+        )
+        if gsegs and (
+            video_p.name == "combined.mp4"
+            or all((video_p.parent / f"{s['seg']}.mp4").exists() for s in gsegs)
+        ):
+            segments = gsegs
         else:
             segments = [{"seg": video_p.stem, "global_offset": 0, "frames": 10**9}]
 
