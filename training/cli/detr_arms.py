@@ -166,7 +166,11 @@ def _video(game_dir: Path) -> str:
 def cmd_train_rfdetr(a) -> None:
     import rfdetr  # noqa: PLC0415
 
-    model = getattr(rfdetr, f"RFDETR{a.variant}")(resolution=TILE, device=a.device)
+    # the variant's NATIVE resolution unless overridden (Small = 512, patch 16 x 2 windows: the
+    # exporter needs a multiple of 32, so 560 trains but cannot ship); inference constructs the
+    # same class without a resolution, so training and inference agree
+    kw = {"resolution": a.resolution} if a.resolution else {}
+    model = getattr(rfdetr, f"RFDETR{a.variant}")(device=a.device, **kw)
     model.train(
         dataset_dir=a.tiles,
         epochs=a.epochs,
@@ -444,6 +448,7 @@ def main() -> None:
     t.add_argument("--out", required=True)
     r = sub.add_parser("train-rfdetr")
     r.add_argument("--device", default="cuda")
+    r.add_argument("--resolution", type=int, default=0, help="0 = the variant's native")
     r.add_argument("--tiles", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--variant", default="Small")
