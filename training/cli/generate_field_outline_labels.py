@@ -37,6 +37,7 @@ import json
 import logging
 import math
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -334,9 +335,32 @@ def drop_off_pose_frames(labels_dir: Path, frames_dir: Path) -> list[dict]:
     return dropped
 
 
+def _sample_stem(vname: str, t_sec: float, frames_dir: Path) -> str:
+    """Name a sampled frame by video and second, unique within this build.
+
+    Two samples of a short clip can fall in the same second; the later one
+    gets a suffix instead of overwriting the earlier pair.
+    """
+    stem = f"{Path(vname).stem}_t{int(t_sec):06d}"
+    k = 1
+    unique = stem
+    while (frames_dir / f"{unique}.jpg").exists():
+        unique = f"{stem}_{k}"
+        k += 1
+    return unique
+
+
+def _fresh_dirs(*dirs: Path) -> None:
+    """Empty a game's output dirs so a rebuild never mixes in an older run's pairs."""
+    for d in dirs:
+        if d.exists():
+            shutil.rmtree(d)
+
+
 def process_game(game: HumanGame, args) -> dict:
     labels_dir = args.output_root / "labels" / game.game_id
     frames_dir = args.output_root / "frames" / game.game_id
+    _fresh_dirs(labels_dir, frames_dir)
     videos = _segment_videos(game)
     if not videos:
         return {"game_id": game.game_id, "written": 0, "error": "no footage"}
@@ -360,7 +384,7 @@ def process_game(game: HumanGame, args) -> dict:
                 "error": f"frame {w}x{h} != polygon space {seg_w}x{seg_h}",
             }
         kpts, scores = polygon_label(game.polygon, w, h)
-        stem = f"{Path(vname).stem}_t{int(t_sec):06d}"
+        stem = _sample_stem(vname, t_sec, frames_dir)
         stored_w, stored_h = _store_frame(frame_bgr, frames_dir / f"{stem}.jpg")
         label = {
             "schema_version": LABEL_SCHEMA_VERSION,
@@ -408,10 +432,11 @@ def process_negative(reg: dict, args) -> dict:
     videos = sorted(p for p in vd.glob("*") if p.suffix.lower() in _VIDEO_EXTS)
     labels_dir = args.output_root / "labels" / gid
     frames_dir = args.output_root / "frames" / gid
+    _fresh_dirs(labels_dir, frames_dir)
     written = 0
     for frame_bgr, vname, t_sec in sample_frames(videos, args.negative_frames):
         h, w = frame_bgr.shape[:2]
-        stem = f"{Path(vname).stem}_t{int(t_sec):06d}"
+        stem = _sample_stem(vname, t_sec, frames_dir)
         stored_w, stored_h = _store_frame(frame_bgr, frames_dir / f"{stem}.jpg")
         label = {
             "schema_version": LABEL_SCHEMA_VERSION,
@@ -508,6 +533,9 @@ def main() -> None:
     (args.output_root / "dataset_index.json").write_text(
         json.dumps(index, indent=2), encoding="utf-8"
     )
+    for r in results:  # a requested game or recording that yielded nothing is a failure
+        if not r.get("error") and r["written"] == 0:
+            r["error"] = "no frames written"
     errors = [r for r in results if r.get("error")]
     total = sum(r["written"] for r in results)
     logger.info("Wrote %d frames for %d games", total, len(results))

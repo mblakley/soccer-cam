@@ -231,12 +231,32 @@ def load_or_make_split(
     seed: int,
     test_clusters: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, list[str]]:
-    """Load ``splits.json`` if present (never overwrite); else create it."""
+    """Load ``splits.json`` if present (never overwrite); else create it.
+
+    A cached split is used only if it covers exactly the current clusters
+    and already holds every requested test cluster in test; otherwise this
+    refuses, so a stale split never silently overrides the request.
+    """
     path = dataset_root / "splits.json"
     if path.exists():
         data = json.loads(path.read_text(encoding="utf-8"))
+        split = {k: data[k] for k in ("train", "val", "test")}
+        cached = {c for cids in split.values() for c in cids}
+        if cached != set(cluster_info):
+            raise ValueError(
+                f"{path} does not match the current clusters "
+                f"(only cached: {sorted(cached - set(cluster_info))}; "
+                f"only current: {sorted(set(cluster_info) - cached)}). "
+                "Move it aside to re-split."
+            )
+        not_test = sorted(set(test_clusters) - set(split["test"]))
+        if not_test:
+            raise ValueError(
+                f"{path} does not hold the requested test clusters in test: "
+                f"{not_test}. Move it aside to re-split."
+            )
         logger.info("Loaded existing split from %s", path)
-        return {k: data[k] for k in ("train", "val", "test")}
+        return split
 
     split = make_split(cluster_info, seed, test_clusters)
     payload = {
