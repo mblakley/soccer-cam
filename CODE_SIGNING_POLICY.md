@@ -52,6 +52,10 @@ certificate. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - Signing takes two requests, in this order: first the two executables and the
   uninstaller, then the installer that contains them.
 - Each signing request waits for an approver. Nothing is signed automatically.
+- The signing steps use SignPath's GitHub action, pinned to a commit SHA. GitHub fetches
+  every action a job uses when the job starts, so every Windows build depends on that
+  action being available even while signing is off. This is accepted: it is the same as
+  for the other third-party actions the workflow already uses.
 
 ## Privacy
 
