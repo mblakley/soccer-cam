@@ -177,7 +177,7 @@ else:
 # (``video_grouper/web/static``), and the FastAPI app mounts the directory at
 # startup: without it the dashboard, wizard and sign-in server refuse to start
 # ("Directory ... web/static does not exist"). Every build from the shared
-# stylesheet's introduction (def6b6d) until this line shipped without it.
+# stylesheet's introduction (70d3487) until this line shipped without it.
 WEB_STATIC_DATAS = [
     (
         os.path.join(PROJECT_ROOT, "video_grouper", "web", "static"),

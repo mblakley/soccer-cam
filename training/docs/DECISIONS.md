@@ -45,7 +45,7 @@ content or decision changed.*
 - **Gates (G1):** ceiling + product VIEWPORT capture vs the app's framing (frozen GT v1). Argmax =
   directional color only. Every size-conditioned number cites its instrument's RULER RATIO.
 - **Noise protocol:** event-level sign test (gap=64) + exact sign-flip permutation (dual
-  rule, referee @ 4a0d63e (now 566cfd0)) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
+  rule, referee @ 4a0d63e (now 3b6dee6)) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
   re-measure @SPC-18k via power_sim before any powered-null claim.
 - **Eval instruments:** SPC-18k (primary) / SPC-134 (stress) / FAIR-6k^ (static-distractor
   robustness + #19 certification) / IRON-18k* (golden-hour stress, non-decisive) /
@@ -851,7 +851,7 @@ its first live read — miss-events have different length/correlation structure 
 flip-events, and the permutation's nominal α holds only under the exchangeability it
 assumes. Today's referee is calibrated for THIS instrument class only.
 
-**Referee FINAL (v3, FROZEN @ ac1f42c (now 7292355) — hash prints in every output):** the Δ-bootstrap
+**Referee FINAL (v3, FROZEN @ ac1f42c (now c7c327e) — hash prints in every output):** the Δ-bootstrap
 magnitude branch was MEASURED anti-conservative on a 500-split single-arm null
 (α@95≈0.10 at 7 events; α@99 still ≈0.07 — stricter percentiles insufficient) → replaced
 with an EXACT paired per-event sign-flip PERMUTATION test (α nominal by construction at any
@@ -1726,8 +1726,8 @@ S3 verify-loop + human-verify catches.
 
 **Decision (Mark, 2026-07-02): the default is `phase_detection`.** This was already the shipped state
 on `main` — `[PROCESSING] game_start_method = phase_detection` has been the default since S1
-(`6c4ea0d`), refined by `aa43d93` (60s backup, decoupled from the NTFY 240s), `13d979d` (gate =
-`ko_trustworthy`, not `ok`), `2cad6ce` / `2449790` (truncated-start), `bbe1830` (parent event-tap
+(`55bf501`), refined by `a97503b` (60s backup, decoupled from the NTFY 240s), `fedf4b6` (gate =
+`ko_trustworthy`, not `ok`), `6b72586` / `5a9f23a` (truncated-start), `8b020e2` (parent event-tap
 anchors). Reolink-only; Dahua and any rejected / low-confidence fit fall back to the NTFY walk, so
 behavior is never worse than NTFY. This entry records the decision as made and supersedes the
 "suspended, stays NTFY" note in PHASE_DETECTION_INTEGRATION.md (2026-06-18). Verified 2026-07-02: 131
@@ -2769,7 +2769,7 @@ camera (7680×2160 HEVC, 20 fps, 20 Mbps, AAC 16 kHz):
   preset, so it blocks everything after it. Since 2026-11-29 it also runs by default whenever the
   install has a saved stitch profile.
 
-**Audio checked on a real recording (2026-11-29, `main` at b32e90d).** The 3 s stream-copy cut went
+**Audio checked on a real recording (2026-11-29, `main` at ec37297).** The 3 s stream-copy cut went
 through `stitch_correct` and then a two-variant `frame_fanout` render. Probed afterwards, every
 output keeps the source's frames, duration and audio track (#186), and all 49 audio packets in each
 output are byte-identical to the source's:
@@ -3011,7 +3011,7 @@ on-camera check, which needs the owner's approval.
 
 Not a new decision: the results of running `reolink_setup` (the two setup decisions above) against
 the owner's Reolink Duo 3 on custom firmware build 4931 (`netstate=v3`). The camera was at home and
-not recording. The run used `main` at 6e462e3, with the owner's approval. Every session was logged
+not recording. The run used `main` at 31b03ee, with the owner's approval. Every session was logged
 out.
 
 **Reads (nothing written).**
@@ -3149,7 +3149,7 @@ able to reach the camera, is now met by finding the camera again by serial when 
 
 ## Checked on the camera: the setup wizard end to end, as a real owner's camera is plugged in (2026-11-30)
 
-Not a new decision: the results of running the setup wizard from `main` (4a23ba3) against the
+Not a new decision: the results of running the setup wizard from `main` (02ebd86) against the
 owner's Reolink Duo 3 PoE, as it is plugged in at home (DHCP, 192.168.86.22; custom firmware build
 4932). The owner approved the run. A throwaway config and storage folder were used, deleted
 afterwards. The camera login was never typed into the browser by the run's tooling. No camera

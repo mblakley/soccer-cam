@@ -111,7 +111,7 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_c
     _run_detection_with_session(
         str(fixture_video), str(out), TemporalSession(out_ch), FIELD, cfg
     )
-    # Golden artifact from the video loop at 5e2840f, before extracting the adapters.
+    # Golden artifact from the video loop at 6db50ed, before extracting the adapters.
     assert json.loads(out.read_text()) == {
         "schema": "candidates/2",
         "stride": 2,
