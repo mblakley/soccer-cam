@@ -94,7 +94,14 @@ class ClipRequestProcessor(QueueProcessor):
         upload_paths: list[str] = []
         try:
             source = req.get("recording_source")
-            if source is not None:
+            # Already uploaded, only TTT's record of it failed: the footage isn't
+            # needed again (it may since have been archived away).
+            delivered = self.delivery_ledger.get(self._delivery_key(req))
+            source_path: str | None = None
+            if delivered is not None:
+                if source is not None and not isinstance(source, dict):
+                    return
+            elif source is not None:
                 if not isinstance(source, dict):
                     return
                 source_path = await self._verified_source(source)
@@ -128,12 +135,6 @@ class ClipRequestProcessor(QueueProcessor):
                     logger.warning("TTT changed the source for clip request %s", req_id)
                     await self._release(work_item, "TTT returned another source")
                     return
-                source_path = await self._verified_source(source)
-                if not source_path:
-                    # The footage went away while the claim was in flight (an archive
-                    # reclaim, say): give the claim back rather than hold it.
-                    await self._release(work_item, "footage no longer verifiable")
-                    return
                 req = claimed
 
             # Extract clips
@@ -144,6 +145,21 @@ class ClipRequestProcessor(QueueProcessor):
 
             delivery_key = self._delivery_key(req)
             delivered = self.delivery_ledger.get(delivery_key)
+            if delivered is None and source is not None:
+                source_path = await self._verified_source(source)
+                if not source_path:
+                    # The footage went away while the claim was in flight (an archive
+                    # reclaim, say): give the claim back rather than hold it.
+                    await self._release(work_item, "footage no longer verifiable")
+                    return
+            elif delivered is None and source_path is None:
+                # A saved delivery that no longer matches: cut anew, if we can.
+                recording_dir = self._resolve_recording_dir(req)
+                source_path = (
+                    self._find_source_video(recording_dir) if recording_dir else None
+                )
+                if not source_path:
+                    return
             if delivered is not None:
                 # Already uploaded; only TTT's record of it failed. Don't cut and
                 # upload a second copy.
@@ -206,7 +222,8 @@ class ClipRequestProcessor(QueueProcessor):
         what = json.dumps(
             [
                 req.get("recording_source"),
-                req.get("recording_group_dir"),
+                # The directory _resolve_recording_dir cuts a game-session request from.
+                (req.get("game_session") or {}).get("recording_group_dir"),
                 req.get("segments"),
                 req.get("delivery_method"),
             ],
