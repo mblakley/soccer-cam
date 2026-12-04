@@ -279,7 +279,8 @@ def cmd_score(a) -> None:
                 f"its segments hold {meta['n_frames']}; refusing to score"
             )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
-    labels = json.loads((truth / "labels.json").read_text(encoding="utf-8"))
+    lp = truth / "labels.json"  # written by the labeler on the first label
+    labels = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
     manifest = json.loads((truth / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("game_id") != gj["game_id"]:
         raise SystemExit(
