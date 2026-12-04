@@ -1,0 +1,66 @@
+name: diag rehearse exit crash
+
+# Diagnostic only (never merged): the clip-delivery rehearsal intermittently exits
+# 0xC0000005 on windows-latest after pytest returns 0, and never locally. Loop it with
+# Windows crash dumps on and print the faulting stack.
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  loop:
+    if: github.head_ref == 'diag/rehearse-exit-crash'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [as-ci, no-pywinauto, import-pywinauto-only]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --frozen
+      - name: Enable crash dumps
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\python.exe'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name DumpFolder -Value "$env:RUNNER_TEMP\dumps" -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $k -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\dumps" | Out-Null
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue
+      - name: Loop
+        shell: pwsh
+        run: |
+          $crashes = 0
+          for ($i = 1; $i -le 40; $i++) {
+            switch ('${{ matrix.variant }}') {
+              'as-ci' { uv run python -X faulthandler -c "import sys, pytest; rc = int(pytest.main(['tests/e2e/test_clip_request_e2e.py', '-m', 'e2e', '-q'])); sys.exit(rc)" *> $null }
+              'no-pywinauto' { uv run python -X faulthandler -c "import sys, pytest; sys.modules['pywinauto'] = None; rc = int(pytest.main(['tests/e2e/test_clip_request_e2e.py', '-m', 'e2e', '-q'])); sys.exit(rc)" *> $null }
+              'import-pywinauto-only' { uv run python -X faulthandler -c "import pywinauto" *> $null }
+            }
+            if ($LASTEXITCODE -ne 0) { $crashes++; Write-Output "run $i exit $LASTEXITCODE" }
+          }
+          Write-Output "CRASHES ${{ matrix.variant }}: $crashes/40"
+      - name: Analyze dumps
+        if: always()
+        shell: pwsh
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          $dumps = Get-ChildItem "$env:RUNNER_TEMP\dumps" -Filter *.dmp -ErrorAction SilentlyContinue | Select-Object -First 3
+          Write-Output "dumps: $($dumps.Count)"
+          foreach ($d in $dumps) {
+            Write-Output "===== $($d.Name)"
+            if (Test-Path $cdb) {
+              & $cdb -z $d.FullName -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c '.ecxr; kn 40; lm; ~*kn 15; q' 2>&1 | Select-Object -Last 220
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dumps-${{ matrix.variant }}
+          path: ${{ runner.temp }}/dumps
+          if-no-files-found: ignore
