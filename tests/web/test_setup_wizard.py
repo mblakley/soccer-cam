@@ -235,6 +235,12 @@ def test_finish_seeds_tracking_from_chosen_storage(
     assert pipeline.enabled is enabled
     assert pipeline.steps == apply_preset("homegrown").steps
     assert all("model_path" not in spec.config for spec in pipeline.step_specs.values())
+    if changed_folder and service_signed_in and chosen_refresh is None:
+        # Moved, not copied: TTT rotates refresh tokens, so two copies would sign
+        # one of them out (review 2026-12-04).
+        api_url = resolve_api_base_url("")
+        assert saved_session_path(chosen, api_url).is_file()
+        assert not saved_session_path(tmp_path, api_url).is_file()
 
 
 @pytest.mark.parametrize("onboarding_completed", [False, True])
