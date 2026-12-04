@@ -4,6 +4,62 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-MASK-1: how many labelled balls the detection mask hides, and a pre-declared margin A/B (2026-12-04)
+
+**Question.** The detector only sees pixels inside the field mask (the field polygon, with the far
+side lifted `FAR_MARGIN_PX` = 400; `BOUNDARY_MARGIN_PX` = 0). A ball on the near touchline or at a
+corner sits on the polygon edge. How much recall does that cost, and what causes it?
+
+**Method.** For every human ball label, the signed distance from the ball to the mask, in ball
+diameters at that spot (from the field geometry: 2–18 px, median ~5). Eval sets as in the detector
+tier: SPC-18k (g 5473–23473), SPC-134 (g 3392–9388), FAIR-6k (g 47640–53640). Training set: the 12
+clean-label chain games with human labels. Frames rendered and inspected for the SPC-18k cases.
+
+**Result.**
+
+| set | labelled balls | outside mask | ceiling | ≤0.5 d | ≤1 d | 1–3 d | >3 d |
+|---|---|---|---|---|---|---|---|
+| SPC-18k | 905 | 41 | 95.5% | 4 | 8 | 21 | 12 |
+| SPC-134 | 134 | 1 | 99.3% | 0 | 0 | 0 | 1 |
+| FAIR-6k | 175 | 0 | 100% | 0 | 0 | 0 | 0 |
+| training games | 2954 | 158 | 94.7% | 24 | 37 | — | 91 |
+
+Training games by edge: near touchline 90 (≤1 d: 21, >3 d: 51), left end line 40, right end line 19,
+far side 9 (all >3 d). Every masked ball lies outside the raw polygon.
+
+On the frames, SPC-18k's 41 masked balls are about four events, and one is in play: a corner kick
+with the ball on the line at the flag (4 frames, ~0.4% of the labels). The rest are behind the goal
+lines (balls being fetched, a ball in the bushes) or at the top edge of the frame. The eval sets
+contain no masked near-touchline ball, so they cannot show the touchline case; the training games
+can (e.g. a ball on the painted near touchline, half outside the polygon).
+
+**Cause.** The polygon is drawn on the lines: its corners sit on the corner flags, and its edges
+follow the goal line and the painted touchline. A ball on a line has its centre on or just past
+the edge, so it is half masked. The far-margin lift does not erode anything: lifting the far points
+rotates each end-line edge outward, adding a wedge behind the goal line toward the far corner
+(~170 px at SPC's right end). Balls fetched there read as only 0–4 diameters outside.
+
+**Margin.** A perspective-scaled margin of 1 ball diameter on the near touchline and end lines
+recovers +8 on SPC-18k (ceiling 96.4%) and +37 in the training games. At 2 diameters most of the
+additional balls are out of play behind the end lines. The seated near-side crowd at SPC is
+~4–5 diameters below the line, judged by eye. EXP-BALL-38 showed that a blanket +250 px margin
+lets that crowd fill the candidate list (ball-in-viewport .915 → .600).
+
+**Pre-declared A/B (runs after the clean-label chain, on its winning arm, GPU sequential).**
+- control: today's mask.
+- M1: +1 ball diameter, perspective-scaled, on the near touchline and both end lines only.
+- M1w: M1, plus clipping the lifted far points so the end-line edges do not rotate outward behind
+  the goal (removes the wedge).
+
+Instruments: the detector tier on SPC-18k, SPC-134 and FAIR-6k, plus the training-game near-line
+count above. **Adopted only if** it is no worse on the SPC-18k and SPC-134 detector metrics
+**and** recovers on-line balls. If both variants pass, M1w wins (it removes the wedge). The
+winner is implemented.
+
+**Result of the A/B:** pending.
+
+---
+
 ## EXP-DEV-1: what the ball-detector candidates cost on real user hardware, and what windowed (scan + track) detection buys (2026-12-04)
 
 **Question:** inference runs on the camera manager's own machine. How long does each
