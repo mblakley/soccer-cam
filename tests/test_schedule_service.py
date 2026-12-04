@@ -522,3 +522,34 @@ def test_resolve_team_id_returns_none_when_no_assignments(tmp_path):
     result = svc._resolve_team_id()
 
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_a_combined_video_without_a_timing_sidecar_uses_the_files_times(tmp_path):
+    """Review (2026-12-04): a group combined by a version that wrote no timing
+    sidecar (or stopped before saving it) is matched on its files' own camera
+    times instead of waiting forever for review."""
+    group = tmp_path / "2026.06.01-10.00.00"
+    group.mkdir()
+    state = DirectoryState(str(group), str(tmp_path))
+    start, end = datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11)
+    await state.add_file("camera.mp4", RecordingFile(start, end, "camera.mp4"))
+    (group / "combined.mp4").write_bytes(b"fixture")  # no .timeline.json
+    client = _mk_client()
+    client.api_base_url = "http://127.0.0.1:59836"
+    client.get_team_assignments.return_value = [{"team_id": "team-1"}]
+    client.get_schedule.return_value = [
+        {
+            "game_id": "the-game",
+            "start_time": "2026-06-01T10:15:00Z",
+            "end_time": "2026-06-01T10:45:00Z",
+        }
+    ]
+    config = MagicMock()
+    config.app.timezone = "UTC"
+    config.recording.min_duration = 60
+    service = _mk_service(tmp_path, client, config)
+    matched = service.find_game_for_recording(
+        start, end, group_dir=str(group), require_unique_overlap=True
+    )
+    assert matched is not None and matched["game_id"] == "the-game"
