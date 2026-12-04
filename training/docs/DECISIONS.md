@@ -3187,3 +3187,25 @@ artifact and any openly published model pinned by sha256 (`fetch_public_model`).
 
 **Rejected.** Caching decrypted plaintext (defeats the in-memory-only rule); an unpinned
 "latest" public URL (an unverified download would be loaded).
+
+## Decision: field_detect defaults to the openly published field model (2026-12-03)
+
+**What.** `field_detect` now picks its model: `model_path` (always wins) → `model_key` (a
+licensed model, only when set explicitly) → the **public field model**, the release asset
+`field-outline-v3.0.0/field_outline_v3.onnx`, pinned by sha256 in `field_detect.py` and loaded
+through the model cache's pinned public-model download (`fetch_public_model`; cache group
+`public-field`). Before this, an unconfigured install always asked for a licence for the field
+model, so it failed without a signed-in account.
+
+**Why.**
+- The field model is the project's own network trained on human-set field polygons (see the
+  field-outline v3 entries), so it is published under the repository's licence, GPL-3.0, with no
+  account or key. It keeps the previous version's input and output, so `field_detect` needs no
+  other change.
+- An explicit `model_key` stays a hard licensed path: a licensing failure stops the step rather
+  than silently switching to a different model.
+- Setting `public_model_url` empty turns the public model off; the step then requires
+  `model_path` or `model_key`.
+
+**Rejected.** Keeping the licence request as the default (blocks installs without an account
+for a model anyone may download); an unpinned "latest" URL (an unverified file would be loaded).

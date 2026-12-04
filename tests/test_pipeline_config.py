@@ -448,3 +448,30 @@ def test_autocam_section_survives_save_round_trip(tmp_path):
     assert cfg.autocam.license_key == "KEY-FROM-CONFIG-SCREEN"
     save_config(cfg, path)
     assert load_config(path).autocam.license_key == "KEY-FROM-CONFIG-SCREEN"
+
+
+def test_empty_public_model_url_survives_load_and_save(tmp_path):
+    """`public_model_url =` in config.ini turns the public model off. The empty
+    value must reach the step through load and a save/reload, not fall back to
+    the step's default URL."""
+    import video_grouper.pipeline.register_steps  # noqa: F401
+    from video_grouper.pipeline import create_step
+
+    ini = _REQUIRED_SECTIONS + textwrap.dedent(
+        """\
+        [PIPELINE]
+        enabled = true
+        steps = field_detect
+
+        [PIPELINE.field_detect]
+        type = field_detect
+        public_model_url =
+        """
+    )
+    cfg = load_config(_write(tmp_path, ini))
+    out_path = tmp_path / "saved.ini"
+    save_config(cfg, out_path)
+    for loaded in (cfg, load_config(out_path)):
+        for spec in loaded.pipeline.ordered_steps():
+            assert spec.config["public_model_url"] == ""
+            assert create_step(spec.type, spec.config).config.public_model_url == ""
