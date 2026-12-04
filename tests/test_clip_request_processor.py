@@ -770,6 +770,36 @@ class TestProcessRequestDispatch:
         assert proc.delivery_ledger._read() == {}
 
     @pytest.mark.asyncio
+    async def test_a_saved_delivery_is_recorded_even_once_the_footage_is_gone(
+        self, tmp_path
+    ):
+        """Codex review round 6: archiving the footage after the upload mustn't strand
+        a delivery that only needed TTT to record it."""
+        work = FakeWorkSource()
+        proc = _make_processor(tmp_path, work=work, youtube_uploader=MagicMock())
+        req = _make_request(
+            delivery_method="youtube",
+            recording_group_dir="game-gone",  # never staged: no footage
+            segments=[{"start_time": 0, "end_time": 10, "label": "g1"}],
+        )
+        proc.delivery_ledger.record(proc._delivery_key(req), "https://youtu.be/kept")
+        await proc._process_request(req)
+        assert [c.args[0]["url"] for c in work.called("complete")] == [
+            "https://youtu.be/kept"
+        ]
+        assert proc.delivery_ledger._read() == {}
+
+    def test_the_delivery_key_follows_the_recording_the_clips_are_cut_from(
+        self, tmp_path
+    ):
+        proc = _make_processor(tmp_path)
+        seg = [{"start_time": 0, "end_time": 10}]
+        a = _make_request(recording_group_dir="game-a", segments=seg)
+        b = _make_request(recording_group_dir="game-b", segments=seg)
+        b["id"] = a["id"]
+        assert proc._delivery_key(a) != proc._delivery_key(b)
+
+    @pytest.mark.asyncio
     async def test_youtube_without_uploader_fails_cleanly(self, tmp_path):
         """delivery_method=youtube but no uploader → no fulfill, no crash."""
         _stage_recording(tmp_path, "game-x")
