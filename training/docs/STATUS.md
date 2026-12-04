@@ -19,6 +19,10 @@
   4. Otherwise arm A, scored with v7 and with the human-only selector on the same detections:
      about 20 GPU-h, to about 2026-12-06 19:00.
   5. Then the detection-mask A/B (EXP-MASK-1), three short trainings: about 2026-12-07.
+  6. The gate winner's write-up also records whether its ONNX export runs under the DirectML
+     provider, and its seconds per frame there: the GTX 1060 via DirectML, and the Iris Xe if
+     available. Shipping detection will probably use onnxruntime-directml on any DX12 GPU
+     (Mark; the choice waits on the new detector). EXP-DEV-1 has hn4's numbers for comparison.
 - **Setup finding:** in the chain venv, onnxruntime's CUDA provider needs CUDA 12 and cuDNN 9 DLLs on
   PATH. Without them `ball_detect` silently ran on the CPU (8.7 s per detected frame on a test clip).
   The runs put torch's bundled DLLs (cuDNN 9.10) on PATH: 0.95 s per tile on CUDA against 1.75 s on
