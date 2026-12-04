@@ -43,10 +43,9 @@ FRAC_SCALE = 1 << FRAC_BITS
 COORD_MAX = (1 << 16) - 1
 COORD_MAX_PX = COORD_MAX / FRAC_SCALE
 
-# Geometry of one warped half on the Duo 3. VIDEOPROC 0 takes 3840x2160 in and
-# puts 3840x2160 out; VIDEOPROC 2 (VSP) butt-joins two of those into 7680x2160
-# with a 256-px blend window centred on x = 3840. Measured from
-# /proc/hdal/vprc/info, 2026-08-17.
+# Geometry of one warped half on the Duo 3: each half is 3840x2160, and the
+# two are joined into a 7680x2160 panorama with a 256-px blend window centred
+# on x = 3840.
 DEFAULT_HALF_WIDTH = 3840.0
 DEFAULT_HALF_HEIGHT = 2160.0
 DEFAULT_PANORAMA_WIDTH = 7680.0
@@ -54,7 +53,7 @@ DEFAULT_PANORAMA_WIDTH = 7680.0
 # Nothing physical needs a seam shear beyond this; a larger value in an anchor
 # file means the file is corrupt, not that the camera is badly aligned.
 MAX_ABS_DX_PX = 64.0
-# Below this the mesh folds and the DCE tears the image.
+# Below this the mesh folds and the warped image tears.
 MIN_MONOTONIC_FRACTION = 0.95
 # A uniform destination-space shift walks the far edge of the half off the
 # sensor; the outermost control columns then clamp. That is cosmetically
@@ -191,7 +190,7 @@ class Lut2D:
         """Fraction of steps where x increases along rows / y increases down columns.
 
         A sane warp is close to 1.0 for both. A low value means the mesh folds,
-        which the DCE will render as a torn image.
+        which renders as a torn image.
         """
         ok_x = tot_x = ok_y = tot_y = 0
         for r in range(self.n):
@@ -528,7 +527,7 @@ def compose_correction(
 def crc32(lut: Lut2D) -> int:
     """CRC32 over the table only, header excluded.
 
-    The header carries the VPE id and n, which the reader stamps itself, so a
+    The header carries a channel id and n, which the reader stamps itself, so a
     dump taken with a different header layout must still compare equal. Used as
     the `baseline` change-detector in `anchors.txt`: the on-camera composer has
     no sha256 and no room to grow one, and the property needed here is
@@ -621,7 +620,7 @@ def compose_from_anchors_file(
             raise Lut2DError(
                 f"anchors were composed against baseline crc32 "
                 f"{meta['baseline_crc32']:08x}, this mesh is {actual:08x}. "
-                "Something re-ran the firmware's optimiser (SetStitch?) after "
+                "Something re-ran the camera's own stitch calibration (SetStitch?) after "
                 "the baseline was taken."
             )
     dst_width = kw.get("dst_width", DEFAULT_HALF_WIDTH)

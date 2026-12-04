@@ -620,3 +620,11 @@ def test_an_upgrade_removes_the_formerly_bundled_camera_addon():
     ):
         assert line in body, line
         assert body.index(line) < payload, f"{line} must run before the copy"
+
+
+def test_an_upgrade_stops_if_the_old_camera_addon_survives():
+    body = _install()
+    payload = body.index(r'File /r "..\dist\SoccerCam\*"')
+    check = body.index(r'${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\camsh.py"')
+    assert check < payload
+    assert "Abort" in body[check:payload]
