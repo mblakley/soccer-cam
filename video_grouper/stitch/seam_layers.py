@@ -13,7 +13,7 @@ WHAT A LAYER PAIR IS, AND WHY IT IS DEFINED THIS ABSTRACTLY.
 
 That is the whole contract, and it is deliberately the *only* contract. Today
 the pair arrives as two 128-px strips lifted out of one ISF buffer. Tomorrow it
-may arrive as two 3840-px per-sensor frames from the vendor's own two-channel
+may arrive as two 3840-px per-sensor frames from the camera's own two-channel
 snap. Those differ in every dimension that a naive implementation would have
 hard-coded -- width, panorama origin, whether the two layers even cover the same
 columns -- and differ in none that the consumer actually needs. So:

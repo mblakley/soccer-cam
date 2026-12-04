@@ -929,6 +929,7 @@ def test_the_addon_loads_from_a_firmware_checkout(tmp_path, monkeypatch):
     (tmp_path / "vpe").mkdir()
     (tmp_path / "runtime").mkdir()
     (tmp_path / "vpe" / "stitch_apply.py").write_text("WHERE = 'addon'")
+    (tmp_path / "vpe" / "seam_capture.py").write_text("")
     (tmp_path / "runtime" / "camsh.py").write_text("")
     monkeypatch.setenv(addon.ENV_VAR, str(tmp_path))
     monkeypatch.setattr(sys, "path", list(sys.path))
