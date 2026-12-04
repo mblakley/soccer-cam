@@ -132,10 +132,16 @@ itself to 1.0.0. Move over by hand:
    [Releases page](https://github.com/mblakley/soccer-cam/releases).
 4. **Bring your settings across**, either way:
    - Copy `C:\ProgramData\VideoGrouper\config.ini` to `C:\ProgramData\SoccerCam\config.ini`,
-     then restart the Soccer-Cam service (or reboot). Your video folder, and the YouTube, Google
-     Drive and Team Tech Tools sign-ins kept inside it, stay where `[STORAGE] path` points.
-   - Or run setup again from the dashboard.
-5. Once Soccer-Cam is working, you can delete `C:\ProgramData\VideoGrouper`.
+     then restart the Soccer-Cam service (or reboot). Soccer-Cam keeps using the video folder in
+     `[STORAGE] path` (by default `C:\ProgramData\VideoGrouper\storage`), and the YouTube,
+     Google Drive and Team Tech Tools sign-ins kept inside it. The copied file still says
+     `auto_update = false`; set it back to `true` if you want automatic updates.
+   - Or run setup again from the dashboard. To keep your videos and sign-ins, enter your old
+     storage folder (`[STORAGE] path` in the old `config.ini`) on the Storage step.
+5. **Keep `C:\ProgramData\VideoGrouper`** while `[STORAGE] path` points inside it, which is the
+   default. To tidy up, stop the Soccer-Cam service, move the storage folder, update
+   `[STORAGE] path` to match, start the service and check the dashboard. Only then delete the
+   old folder.
 
 ---
 
