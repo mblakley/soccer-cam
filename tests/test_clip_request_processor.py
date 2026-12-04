@@ -1283,7 +1283,7 @@ class TestDeliveryProblemReports:
         req["recording_source"] = {"recording_id": "capture"}
         item = WorkItem(CLIP, req["id"], req)
         await proc._report_problem(item, "No YouTube", retryable=False)
-        assert proc._release_pending == {req["id"]: "No YouTube"}
+        assert proc._release_pending[req["id"]][1] == "No YouTube"
 
         await proc._process_request(req)  # next poll, inside the wait
         assert [c.verb for c in work.calls] == ["blocked"]
@@ -1292,6 +1292,25 @@ class TestDeliveryProblemReports:
         proc._report_retry_at[req["id"]] = 0.0  # the wait is over
         await proc._process_request(req)
         assert [c.verb for c in work.calls] == ["blocked", "blocked"]
+        assert proc._release_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_a_pending_release_is_dropped_when_the_recording_changes(
+        self, tmp_path
+    ):
+        """Codex review round 7: the retry must not hand back a different recording."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture-a"}
+        await proc._report_problem(
+            WorkItem(CLIP, req["id"], req), "No YouTube", retryable=False
+        )
+        work.errors.clear()
+        moved = dict(req, recording_source={"recording_id": "capture-b"})
+        proc._verified_source = AsyncMock(return_value=None)  # b isn't here
+        await proc._process_request(moved)
+        assert [c.verb for c in work.calls] == ["blocked"]  # only the failed one
         assert proc._release_pending == {}
 
     @pytest.mark.asyncio
