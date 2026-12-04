@@ -87,15 +87,16 @@ keeps the ball inside the output frame at least 90% of the time. Mark confirms b
 side-by-side renders. The release waits on this gate.
 
 **How it is measured.**
-- **Games.** Spencerport gold 2 (2026-05-31) and Irondequoit (2026-06-15), both Reolink
-  7680×2160; Irondequoit is the newest game on disk. These are the only two games held out from
-  every model the gate compares: the current detector (it trained on Fairport 06.06), the
-  current selector (its held-out list is exactly these two) and the clean-label arms (which hold
-  out five games). A newer recording, processed and kept out of every training set, would be
-  added as a third game.
+- **Games (updated the same day).** Three Reolink 7680×2160 games at three venues in normal light,
+  none of them in any training set the gate compares (the current detector's store, the current
+  selector's 15 games and every clean-label arm's store, checked against the stores themselves):
+  Spencerport gold 2 (2026-05-31), Niagara Falls (2026-07-12, Fort Niagara State Park) and Chili
+  Vortex (2026-07-06, Parma Town Hall Park). The two July games are newer than every training set;
+  they were registered for this (`trainable: false`). Irondequoit (2026-06-15) was the first
+  choice and is not used: Mark ruled it out as a hard game because of golden-hour flare.
 - **Active play.** The `game_state` halves with `source: human` in each game's `game.json`
-  (`active_play_ranges`). A game without human halves is not scored. Irondequoit's halves are
-  whistle-detected today, so a person confirms them first.
+  (`active_play_ranges`). A game without human halves is not scored. The July games' halves were
+  proposed by the phase detector and confirmed by Mark.
 - **Truth.** A time-uniform human sample: 200 frames per game drawn at random (fixed seed) from
   active play, labelled by a person in the far-ball labeler (full frame, no hint) as ball,
   not visible, or out of play. The existing labels cannot be used: they were collected for hard
@@ -109,6 +110,8 @@ side-by-side renders. The release waits on this gate.
 - **Score.** In-frame frames ÷ scored frames, per game and pooled, with a Wilson 95% interval.
   **Pass = pooled point estimate ≥ 90%.** Then Mark watches side-by-side renders (ours above the
   current render) on two or three of these games and confirms.
+- **Field polygon.** Mark's polygon for each game. On Chili Vortex the product's own field
+  detection found no field (EXP-FIELD-1); that is a product follow-up, not part of this score.
 
 **Why not the existing aim tier.** It scores a nominal 1200×500 box around a camera centre from the
 generic tracker (no learned selector), every 8th frame of one five-minute window, against labels
