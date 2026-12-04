@@ -303,6 +303,14 @@ class ScheduleService:
         team_id = self._resolve_team_id(refresh=True)
         if not team_id:
             return False
+        if self._fetch_schedule(team_id):
+            self._last_refresh_at = now
+            return True
+        return False
+
+    def _fetch_schedule(self, team_id: str) -> bool:
+        """Fetch *team_id*'s schedule into its cache file; False on any error."""
+        now = datetime.now()
         try:
             start_date = (now - timedelta(days=30)).strftime("%Y-%m-%d")
             end_date = (now + timedelta(days=180)).strftime("%Y-%m-%d")
@@ -326,7 +334,6 @@ class ScheduleService:
                 except OSError:
                     pass
                 raise
-            self._last_refresh_at = now
             logger.debug(
                 "ScheduleService: wrote %d game(s) to %s",
                 len(schedule or []),
@@ -361,6 +368,7 @@ class ScheduleService:
         if not team_id:
             return None
         windows: list[tuple[datetime, datetime]] = []
+        team_name: str | None = None  # set when matching the registered team
         if group_dir:
             try:
                 state = DirectoryState(group_dir, str(self._storage_path), strict=True)
@@ -370,11 +378,25 @@ class ScheduleService:
                 )
                 return None
             scope = state.ttt_recording_scope
-            if scope and (
-                scope.get("endpoint") != self._ttt_client.api_base_url
-                or scope.get("team_id") != team_id
-            ):
+            if scope and scope.get("endpoint") != self._ttt_client.api_base_url:
                 return None
+            if scope and scope.get("team_id") != team_id:
+                # Registered with another team (the recording team changed since):
+                # match against that team's schedule while it is still managed.
+                try:
+                    choices = managed_team_choices(
+                        self._ttt_client.get_team_assignments()
+                    )
+                except Exception as exc:
+                    logger.warning("ScheduleService: could not list teams: %s", exc)
+                    return None
+                recorded_team = scope.get("team_id")
+                if not recorded_team or recorded_team not in choices:
+                    return None
+                team_id = recorded_team
+                team_name = choices.get(recorded_team) or ""
+                if not self._fetch_schedule(team_id) and require_unique_overlap:
+                    return None
             if require_unique_overlap:
                 try:
                     windows = self._recording_windows(state)
@@ -383,7 +405,9 @@ class ScheduleService:
         if require_unique_overlap:
             if not windows:
                 return None
-            if not self.refresh(force=True) or team_id != self._team_id:
+            if team_name is None and (
+                not self.refresh(force=True) or team_id != self._team_id
+            ):
                 return None
         cache = self._cache_path(team_id)
         if not cache.exists():
@@ -448,7 +472,9 @@ class ScheduleService:
         # Tag with source and team name; copy so we don't mutate the cached dict
         result = dict(selected)
         result["source"] = "TTT"
-        result["team_name"] = self._get_team_name()
+        result["team_name"] = (
+            team_name if team_name is not None else self._get_team_name()
+        )
         if require_unique_overlap:
             result["ttt_team_id"] = team_id
             result["ttt_endpoint"] = self._ttt_client.api_base_url
