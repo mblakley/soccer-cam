@@ -53,8 +53,10 @@ jobs:
         run: uv run pytest -m "not integration and not e2e" -n auto
 
       - name: Rehearse clip delivery with local media
-        run: uv run pytest tests/e2e/test_clip_request_e2e.py -m e2e -q
-        env:
-          # Intermittently exited 1 on Windows after all tests passed (2026-12-04):
-          # if the interpreter crashes on shutdown, leave a trace.
-          PYTHONFAULTHANDLER: "1"
+        # Intermittently exited 1 on Windows after "7 passed" (2026-12-04). Report
+        # pytest's own result apart from the process exit code, so a failure
+        # shows whether it came from the tests or from interpreter shutdown.
+        run: |
+          uv run python -X faulthandler -c "import sys, pytest; rc = int(pytest.main(['tests/e2e/test_clip_request_e2e.py', '-m', 'e2e', '-q'])); print(f'pytest.main returned {rc}', flush=True); sys.exit(rc)"
+          echo "process exit code: $LASTEXITCODE"
+          exit $LASTEXITCODE
