@@ -288,7 +288,13 @@ class TTTApiClient:
                 status_code=resp.status_code,
                 response_body=resp.text,
             )
-        self._store_auth_response(resp.json())
+        from video_grouper.utils.locking import FileLock
+
+        # Under the same lock as a refresh, so a refresh TTT refuses at this moment
+        # can't sign out the session this sign-in is writing.
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(self._token_file), timeout=30):
+            self._store_auth_response(resp.json())
         logger.info("TTT sign-in complete")
 
     def refresh_token(self) -> None:
@@ -318,6 +324,7 @@ class TTTApiClient:
     def _refresh_locked(self) -> None:
         if not self._refresh_token_value:
             raise TTTApiError("No refresh token available; sign in to TTT first")
+        sent = self._refresh_token_value
         resp = self._http.post(
             f"{self.api_base_url}/api/device-auth/refresh",
             json={"refresh_token": self._refresh_token_value},
@@ -330,10 +337,13 @@ class TTTApiClient:
                 # looking signed in. (Run under the token-file lock after re-reading the
                 # file, so this is the newest refresh token, not one another client
                 # already rotated.)
-                logger.warning(
-                    "TTT refused this install's session; sign in to Team Tech Tools again"
-                )
-                self.clear_session()
+                self._sync_from_disk()
+                if self._refresh_token_value == sent:
+                    logger.warning(
+                        "TTT refused this install's session; sign in to Team Tech "
+                        "Tools again"
+                    )
+                    self.clear_session()
             raise TTTApiError(
                 f"Token refresh failed (HTTP {resp.status_code}): {resp.text}",
                 status_code=resp.status_code,
@@ -465,6 +475,7 @@ class TTTApiClient:
         once and retry once.
         """
         self._ensure_auth()
+        used = self._access_token
 
         def send() -> httpx.Response:
             return self._http.request(
@@ -472,9 +483,7 @@ class TTTApiClient:
             )
 
         resp = send()
-        if resp.status_code == 401 and self._refresh_token_value:
-            with self._auth_lock:
-                self.refresh_token()
+        if resp.status_code == 401 and self._refresh_after_401(used):
             resp = send()
         if resp.status_code >= 400:
             raise TTTApiError(
@@ -485,6 +494,26 @@ class TTTApiClient:
         if resp.status_code == 204:
             return None
         return resp.json()
+
+    def _refresh_after_401(self, used: str | None) -> bool:
+        """After a 401 for access token ``used``: True when a newer token is ready to
+        retry with. Another client (or thread) may already have refreshed; a failed
+        refresh starts the same backoff as :meth:`ensure_signed_in`."""
+        with self._auth_lock:
+            self._sync_from_disk()
+            if self._access_token and self._access_token != used:
+                return True  # refreshed elsewhere meanwhile
+            if not self._refresh_token_value:
+                return False
+            if time.monotonic() < self._refresh_retry_at:
+                return False
+            try:
+                self.refresh_token()
+            except Exception as exc:
+                self._refresh_retry_at = time.monotonic() + self.REFRESH_BACKOFF_SECONDS
+                logger.warning("TTT: session refresh after a 401 failed: %s", exc)
+                return False
+            return bool(self._access_token and self._access_token != used)
 
     # ------------------------------------------------------------------
     # Public API methods

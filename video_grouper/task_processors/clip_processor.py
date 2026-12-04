@@ -179,6 +179,10 @@ class ClipProcessor(QueueProcessor):
             ready = success and bool(task.youtube_video_id)
             task.status_to_report = "ready" if ready else "failed"
 
+        if task.status_to_report == "ready" and not task.youtube_video_id:
+            # A checkpoint from before 2026-12-04 can hold "ready" with no video.
+            task.status_to_report = "failed"
+
         # Checkpoint the result before calling TTT. A restart can resume the
         # acknowledgement with the same YouTube ID.
         await self._checkpoint_clip()
@@ -260,6 +264,11 @@ class ClipProcessor(QueueProcessor):
                     task.status_to_report = "pending"
                     task.youtube_video_id = None
                     await self._checkpoint_clip()
+                if task.status_to_report == "ready" and not task.youtube_video_id:
+                    # A checkpoint from before 2026-12-04 can hold "ready" with no
+                    # video.
+                    task.status_to_report = "failed"
+                    await self._checkpoint_clip()
                 status = task.status_to_report
                 assert status is not None
                 if status == "pending":
@@ -332,6 +341,17 @@ class ClipProcessor(QueueProcessor):
                 pass
             await asyncio.sleep(self.ttt_retry_seconds)
 
+    async def _fail_highlight(self, task: HighlightCompilationTask) -> None:
+        """Report a reel failed; raise (so the task is retried) if the server didn't
+        record it, rather than leave the reel "generating" forever."""
+        recorded = await self.api_client.update_highlight(
+            task.highlight_id, status="failed"
+        )
+        if recorded is None:
+            raise ServerUpdateFailedError(
+                f"server did not record highlight {task.highlight_id} as failed"
+            )
+
     async def _process_highlight(self, task: HighlightCompilationTask) -> None:
         """Compile a highlight reel, upload to YouTube, and update the API."""
         ledger_key = f"highlight:{task.highlight_id}"
@@ -341,9 +361,7 @@ class ClipProcessor(QueueProcessor):
             success = await task.execute()
 
             if not success:
-                await self.api_client.update_highlight(
-                    task.highlight_id, status="failed"
-                )
+                await self._fail_highlight(task)
                 return
 
             # Upload to YouTube if configured
@@ -357,9 +375,7 @@ class ClipProcessor(QueueProcessor):
             )
             if youtube_video_id is None:
                 # A reel is watched on YouTube: without a video it is not ready.
-                await self.api_client.update_highlight(
-                    task.highlight_id, status="failed"
-                )
+                await self._fail_highlight(task)
                 return
 
         # Update highlight record

@@ -1024,3 +1024,59 @@ def test_default_endpoint_is_the_production_api_host():
     # The web app's host answers 404 for every API route; installs built without
     # SOCCER_CAM_TTT_API_BASE_URL must still reach the API.
     assert _DEFAULT_API_BASE_URL == "https://api.teamtechtools.com"
+
+
+def test_a_refused_refresh_keeps_a_sign_in_that_landed_meanwhile(tmp_path):
+    """Codex review 2026-12-04: the browser sign-in wrote a new session while the old
+    refresh token was being refused. The new session stays."""
+    import time as _time
+
+    c = _signed_in(tmp_path, expires_in=-10)
+    other = _client(tmp_path)
+
+    def refused(*args, **kwargs):
+        other._access_token = "fresh.e30.s"
+        other._refresh_token_value = "from-browser"
+        other._expires_at = _time.time() + 3600
+        other._save_tokens()  # the sign-in landing on disk
+        return _mock_response(403, text='{"detail":"invalid_grant: rejected"}')
+
+    c._http.post.side_effect = refused
+    c.ensure_signed_in()
+    assert c._token_file.exists()
+    assert c._refresh_token_value == "from-browser"
+    assert c.has_session() is True
+
+
+def test_a_401_after_another_client_refreshed_just_retries(tmp_path):
+    import time as _time
+
+    c = _signed_in(tmp_path)
+    other = _client(tmp_path)
+
+    def first_call(*args, **kwargs):
+        other._access_token = "rotated.e30.s"
+        other._refresh_token_value = "refresh-2"
+        other._expires_at = _time.time() + 3600
+        other._save_tokens()
+        return _mock_response(401, text='{"detail":"expired"}')
+
+    responses = iter([first_call, lambda *a, **k: _mock_response(200, json_data=[])])
+    c._http.request.side_effect = lambda *a, **k: next(responses)(*a, **k)
+    assert c._request("GET", "https://ttt.example/api/device-link/me") == []
+    c._http.post.assert_not_called()  # no second rotation of the newest token
+    assert (
+        c._http.request.call_args.kwargs["headers"]["Authorization"]
+        == "Bearer rotated.e30.s"
+    )
+
+
+def test_a_401_whose_refresh_fails_backs_off(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(401, text='{"detail":"no"}')
+    c._http.post.return_value = _mock_response(503, text='{"detail":"later"}')
+    for _ in range(3):
+        with pytest.raises(TTTApiError):
+            c._request("GET", "https://ttt.example/api/device-link/me")
+    assert c._http.post.call_count == 1  # one refresh, then the backoff holds
+    assert c.has_session() is True
