@@ -53,7 +53,7 @@ def _group(tmp_path, recording_id=None) -> Path:
 def _file(name="a.mp4", start=datetime(2026, 6, 1, 10, 0)):
     return SimpleNamespace(
         file_path=f"/x/{name}",
-        metadata={"file_size": 123},
+        metadata={"size": 123},  # what the cameras' search results carry
         start_time=start,
         end_time=start,
     )
