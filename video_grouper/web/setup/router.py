@@ -1814,7 +1814,15 @@ def build_router(
         api = ttt_client if use_shared else TTTApiClient(api_base_url, storage)
         assert api is not None
         try:
-            return managed_team_choices(api.get_team_assignments())
+            choices = managed_team_choices(api.get_team_assignments())
+            if not choices:
+                # The claim at sign-in may have failed (TTT briefly down): claim
+                # now, then list again, so an approved manager can link a team.
+                from video_grouper.web.auth_server import auto_claim_camera_manager
+
+                auto_claim_camera_manager(api)
+                choices = managed_team_choices(api.get_team_assignments())
+            return choices
         except Exception as exc:
             logger.warning("SETUP: could not list managed teams: %s", exc)
             return None

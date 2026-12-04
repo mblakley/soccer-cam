@@ -242,46 +242,26 @@ def _error_page(message: str) -> str:
 
 
 def auto_claim_camera_manager(client: TTTApiClient) -> None:
-    """After a successful TTT sign-in, auto-claim camera-manager for the user's teams.
+    """After a successful TTT sign-in, claim camera-manager for the user's teams.
 
-    Calls ``GET /api/device-link/me`` first; if the user already has any
-    assignments we skip the register POST (idempotent on the server, but
-    the GET is cheaper than re-walking the user's team_members rows).
-    When ``GET`` returns empty, POSTs ``/api/internal/device-link/register-camera-manager``
-    so every team the signed-in user is approved on gets a camera_managers row.
+    POSTs ``/api/internal/device-link/register-camera-manager``, which is
+    idempotent on the server and creates any missing camera_managers rows: every
+    team the signed-in user is approved on, including one approved since an
+    earlier claim (an account already managing team A, now approved for B).
 
-    All failures are swallowed and logged at WARNING — this is a
-    best-effort bookkeeping step that must never block sign-in. The
-    network call sits inline with sign-in (no polling loop, per the
-    inline-pipeline-push convention).
+    All failures are swallowed and logged at WARNING -- this must never block
+    sign-in. The setup wizard calls it again when it finds no managed teams, so
+    a claim that failed here (TTT briefly unreachable) is retried there.
     """
     if not client.has_session():
         logger.debug("Skipping camera-manager auto-claim: client not authenticated")
-        return
-    try:
-        existing = client.get_team_assignments()
-    except TTTApiError as exc:
-        logger.warning(
-            "Camera-manager auto-claim skipped: get_team_assignments failed: %s", exc
-        )
-        return
-    except Exception as exc:  # noqa: BLE001 — best-effort, must not block sign-in
-        logger.warning(
-            "Camera-manager auto-claim skipped: get_team_assignments raised: %s", exc
-        )
-        return
-    if existing:
-        logger.debug(
-            "Camera-manager auto-claim skipped: user already has %d assignment(s)",
-            len(existing),
-        )
         return
     try:
         rows = client.register_as_camera_manager()
     except TTTApiError as exc:
         logger.warning("Camera-manager auto-claim failed: %s", exc)
         return
-    except Exception as exc:  # noqa: BLE001 — best-effort
+    except Exception as exc:  # noqa: BLE001 -- best-effort
         logger.warning("Camera-manager auto-claim raised: %s", exc)
         return
     logger.info("Camera-manager auto-claim returned %d row(s)", len(rows))
