@@ -117,6 +117,20 @@ class TestStoreAndLookup:
         path = cache.store_bytes(_sha(data), ".enc", "m", data)
         assert path.read_bytes() == data
 
+    def test_prune_spares_a_file_republished_after_its_last_use(self, tmp_path):
+        import json as _json
+
+        cache = ModelCache(tmp_path, keep=1)
+        old = b"old version"
+        old_path = cache.store_bytes(_sha(old), ".enc", "m", old)
+        # Its index entry predates the file's write time, as when another
+        # process republished it without the lock after the entry was made.
+        index = _json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+        index["m"][old_path.name] = 1.0
+        (tmp_path / "index.json").write_text(_json.dumps(index), encoding="utf-8")
+        cache.store_bytes(_sha(b"new version"), ".enc", "m", b"new version")
+        assert old_path.exists()
+
     def test_hit_survives_an_index_that_cannot_be_written(self, tmp_path, monkeypatch):
         cache = ModelCache(tmp_path)
         data = b"good bytes"
