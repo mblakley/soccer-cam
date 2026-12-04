@@ -45,6 +45,10 @@ class ServerUpdateFailedError(Exception):
     task again, and the saved YouTube id is reused rather than re-uploaded."""
 
 
+class ClipUploadFailedError(RuntimeError):
+    """A cut clip's YouTube upload failed; the queue retries the task."""
+
+
 class UploadLedger:
     """Remembers a YouTube id from the moment the upload is accepted until the
     server has recorded it, so a restart in between reuses the id instead of
@@ -207,6 +211,8 @@ class ClipProcessor(QueueProcessor):
                     task.youtube_video_id = await self._upload_clip(task)
             # A clip is watched on YouTube: without a video it is not ready.
             ready = success and bool(task.youtube_video_id)
+            if success and not ready:
+                self._retry_upload_or_give_up(task)
             task.status_to_report = "ready" if ready else "failed"
 
         if task.status_to_report == "ready" and not task.youtube_video_id:
@@ -299,6 +305,8 @@ class ClipProcessor(QueueProcessor):
                             return
                         if task.source_is_current():
                             task.youtube_video_id = await self._upload_clip(task)
+                            if not task.youtube_video_id:
+                                self._retry_upload_or_give_up(task)
                             task.status_to_report = (
                                 "ready" if task.youtube_video_id else "failed"
                             )
@@ -383,6 +391,17 @@ class ClipProcessor(QueueProcessor):
                 task.clip_id[:8],
                 stale,
                 key,
+            )
+
+    def _retry_upload_or_give_up(self, task: ClipExtractionTask) -> None:
+        """The clip was cut but YouTube gave no video (often a passing failure:
+        network, a server error). Raise so the queue tries again, until its
+        retries run out; then the clip is reported failed."""
+        if self.youtube_uploader is None:
+            return  # nothing to upload to: failing is final
+        if self._retry_counts.get(self.get_item_key(task), 0) < self._max_retries:
+            raise ClipUploadFailedError(
+                f"YouTube did not take clip {task.clip_id}; trying again"
             )
 
     async def _upload_clip(self, task: ClipExtractionTask) -> str | None:
