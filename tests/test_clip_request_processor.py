@@ -790,6 +790,8 @@ class TestProcessRequestDispatch:
         b = _make_request(recording_group_dir="game-b", segments=seg)
         b["id"] = a["id"]
         assert proc._delivery_key(a) != proc._delivery_key(b)
+        c = dict(a, is_compilation=not a.get("is_compilation", False))
+        assert proc._delivery_key(a) != proc._delivery_key(c)
 
     @pytest.mark.asyncio
     async def test_youtube_without_uploader_fails_cleanly(self, tmp_path):
