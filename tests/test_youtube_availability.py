@@ -1156,3 +1156,32 @@ async def test_one_gone_lookup_does_not_upload_again(tmp_path):
     youtube = _YouTube({"FULLFIELD": PLAYS})
     await _process(storage, group, youtube)
     assert _state(group, storage).get_uploaded_videos().get("processed") == "TRACKED"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_right_after_youtube_accepts_a_game_video_does_not_upload_it_again(
+    tmp_path,
+):
+    """Holistic review F2: the id is saved as YouTube returns it, so a stop during
+    the processing check or playlist insert doesn't send the video again."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+
+    class _Stop(BaseException):
+        pass
+
+    class _StopsAfterAccepting(_YouTube):
+        def upload_video(self, path, title, description, **kwargs):
+            vid = super().upload_video(path, title, description, **kwargs)
+            kwargs["on_video_id"](vid)
+            raise _Stop()
+
+    youtube = _StopsAfterAccepting({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    with pytest.raises(_Stop):
+        await _process(storage, group, youtube)
+    assert _state(group, storage).get_uploaded_videos() == {"processed": "TRACKED"}
+
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    assert youtube.uploads == ["FULLFIELD"]
+    assert _state(group, storage).status == "complete"

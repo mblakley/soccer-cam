@@ -369,6 +369,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     description,
                     privacy_status=privacy_status,
                     playlist_id=playlist_id,
+                    on_video_id=self._receipt_saver(_state, "processed", spans),
                 )
 
                 if not video_id:
@@ -411,6 +412,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     description,
                     privacy_status=privacy_status,
                     playlist_id=playlist_id,
+                    on_video_id=self._receipt_saver(_state, "raw", spans),
                 )
 
                 if not video_id:
@@ -462,6 +464,18 @@ class YoutubeUploadTask(BaseUploadTask):
                 raise  # The processor holds (quota) or fails (rejected) it
             logger.error(f"Error during YouTube upload for {self.group_dir}: {e}")
             return False
+
+    @staticmethod
+    def _receipt_saver(state: DirectoryState, kind: str, spans):
+        """Save the upload's id the moment YouTube returns it, before the
+        processing check and playlist insert, so a stop in between finds the
+        upload instead of making a duplicate (the uploader logs a failure here;
+        the receipt is saved again after the upload returns)."""
+
+        def save(video_id: str) -> None:
+            state.record_uploaded_video(kind, video_id, spans)
+
+        return save
 
     async def _upload(self, uploader, path: str, *args, **kwargs) -> str | None:
         """Upload one video. A video YouTube rejects right after the upload

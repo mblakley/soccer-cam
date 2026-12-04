@@ -802,6 +802,45 @@ class TestProcessRequestDispatch:
         assert work.called("complete")[0].args[0]["url"] == "https://youtu.be/xyz999"
 
     @pytest.mark.asyncio
+    async def test_a_stop_right_after_youtube_accepts_does_not_upload_again(
+        self, tmp_path
+    ):
+        """Holistic review F2: the id is saved as YouTube returns it, so a stop
+        during YouTube's processing check reuses the upload on the retry."""
+        _stage_recording(tmp_path, "game-x")
+        work = FakeWorkSource()
+        yt = MagicMock()
+
+        class _Stop(BaseException):
+            pass
+
+        def accepted_then_stop(*args, on_video_id=None, **kwargs):
+            on_video_id("kept-id")
+            raise _Stop()  # the process dies during the processing check
+
+        yt.upload_video = MagicMock(side_effect=accepted_then_stop)
+        req = _make_request(
+            delivery_method="youtube",
+            recording_group_dir="game-x",
+            segments=[{"start_time": 0, "end_time": 10, "label": "g1"}],
+        )
+        with patch(
+            "video_grouper.utils.ffmpeg_utils.extract_clip",
+            new=AsyncMock(return_value="ok"),
+        ):
+            with pytest.raises(_Stop):
+                await _make_processor(
+                    tmp_path, work=work, youtube_uploader=yt
+                )._process_request(req)
+            yt.upload_video.reset_mock()
+            await _make_processor(
+                tmp_path, work=work, youtube_uploader=yt
+            )._process_request(req)
+
+        yt.upload_video.assert_not_called()
+        assert work.called("complete")[0].args[0]["url"] == "https://youtu.be/kept-id"
+
+    @pytest.mark.asyncio
     async def test_an_upload_ttt_did_not_record_is_not_uploaded_again(self, tmp_path):
         """Codex review round 5: when fulfilment fails after the upload was accepted,
         the next try reuses the upload instead of cutting and uploading a copy."""
