@@ -1,6 +1,32 @@
 # Current Status
 
-*Last updated: 2026-12-03 — field outline v3, trained on human-set polygons only, replaces v2.*
+*Last updated: 2026-12-04 — Team Tech Tools integration: failures the requester can see, sessions that end cleanly, the production API host.*
+
+## 2026-12-04 — Team Tech Tools integration: no more silent failures
+
+Fixes from the 2026-12-04 integration audit, on top of the consolidated TTT work (branch
+`fix/ttt-launch-integration`). Branch `fix/ttt-launch-silent-failures`:
+- **Clip requests say why they're late.** When the install can't deliver a request (no trimmed
+  game video yet, no recording, an upload that failed, Drive not linked, a clip it couldn't cut,
+  a delivery method it doesn't know), it tells TTT the reason once per reason; the requester sees
+  it on the request page until the request is delivered. An exact-recording request passes its
+  reason when it hands the claim back. Before, each of these left the request "pending" or "in
+  progress" with nothing to say why.
+- **A session TTT refuses ends.** A refresh token TTT rejects (403 `invalid_grant`) signs the
+  install out, so the dashboard asks for a sign-in; before, it retried every minute while still
+  looking signed in. Offline, 429 and 5xx keep the session. A 401 on a call refreshes once and
+  retries once.
+- **No "ready" without a video.** A moment clip or reel whose upload returned no YouTube id is
+  reported failed, not ready with nothing to watch.
+- **Reel claims from an install that can't name the camera** omit `camera_id` (it sent `""`,
+  which TTT rejects).
+- **Default API host** is `https://api.teamtechtools.com`. The old default was the web app's
+  host, which answers 404 for every API route, so a build without
+  `SOCCER_CAM_TTT_API_BASE_URL` could never sign in.
+
+**Order:** the paired TTT change (delivery-error route, optional reel `camera_id`, `upload_privacy`
+on pending moment clips) must be deployed before this branch's release.
+
 
 ## 2026-12-03 — Field outline v3 from human-set polygons
 

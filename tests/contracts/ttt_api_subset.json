@@ -88,7 +88,12 @@
       "fulfilled_notes",
       "fulfilled_url"
     ],
-    "PATCH /api/internal/device-link/clip-requests/recorded/{}/release": null,
+    "PATCH /api/internal/device-link/clip-requests/recorded/{}/release": [
+      "reason"
+    ],
+    "PATCH /api/internal/device-link/clip-requests/{}/delivery-error": [
+      "reason"
+    ],
     "PATCH /api/internal/device-link/commands/{}/acknowledge": null,
     "PATCH /api/internal/device-link/commands/{}/complete": null,
     "PATCH /api/internal/device-link/heartbeat": null,

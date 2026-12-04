@@ -20,6 +20,8 @@ from video_grouper.api_integrations.moment_api_client import MomentApiClient
 from video_grouper.task_processors.clip_processor import (
     UPLOAD_LEDGER_FILE,
     ClipProcessor,
+    ClipUploadFailedError,
+    ServerUpdateFailedError,
     UploadLedger,
 )
 from video_grouper.task_processors.tasks.clips.clip_extraction_task import (
@@ -197,9 +199,22 @@ class TestRestartAfterUpload:
         uploader.upload_video.side_effect = accepted_then_discarded
         uploader.confirm_upload_settled.return_value = "discarded"
         processor = _processor(tmp_path, uploader)
+        # Holistic review F7: a cut clip YouTube gave no video for is retried by
+        # the queue first (often a passing failure), not failed at once ...
+        with pytest.raises(ClipUploadFailedError):
+            await processor.process_item(_clip_task(tmp_path))
+        assert uploader.upload_video.call_count == 1
+        # ... and failed only once the queue's retries are used up.
+        processor._retry_counts["ccc-333"] = processor._max_retries
         await processor.process_item(_clip_task(tmp_path))
 
-        assert _ready_ids(processor.api_client) == [None]
+        # No video, so not ready: TTT is told the clip failed, never "ready" with no id.
+        assert _ready_ids(processor.api_client) == []
+        statuses = [
+            c.kwargs.get("status")
+            for c in processor.api_client.update_clip.call_args_list
+        ]
+        assert statuses[-1] == "failed"
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
 
     @pytest.mark.asyncio
@@ -268,6 +283,25 @@ class TestRestartAfterUpload:
         ready = second.api_client.update_highlight.call_args
         assert ready.kwargs["youtube_video_id"] == "yt-h"
         assert UploadLedger(str(tmp_path)).get("highlight:hhh-444") is None
+
+    @pytest.mark.asyncio
+    async def test_a_highlight_with_no_video_is_failed_not_ready(self, tmp_path):
+        """No YouTube video (not connected, or discarded): the reel is failed, never
+        "ready" with nothing to watch."""
+        (tmp_path / "Reel.mp4").write_bytes(b"reel")
+        task = HighlightCompilationTask(
+            highlight_id="hhh-555",
+            title="Reel",
+            player_name="",
+            clip_local_paths=(),
+            output_dir=str(tmp_path),
+        )
+        object.__setattr__(task, "execute", AsyncMock(return_value=True))
+        processor = _processor(tmp_path, None)
+        await processor.process_item(task)
+        processor.api_client.update_highlight.assert_awaited_once_with(
+            "hhh-555", status="failed"
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -413,6 +447,47 @@ class TestStaleReceipts:
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
 
 
+class TestFailedIsReported:
+    """Codex review 2026-12-04: "failed" must reach the server, and a checkpoint from
+    an older version can't publish "ready" with no video."""
+
+    @pytest.mark.asyncio
+    async def test_a_failed_reel_the_server_did_not_record_is_retried(self, tmp_path):
+        task = HighlightCompilationTask(
+            highlight_id="hhh-666",
+            title="Reel",
+            player_name="",
+            clip_local_paths=(),
+            output_dir=str(tmp_path),
+        )
+        object.__setattr__(task, "execute", AsyncMock(return_value=False))
+        processor = _processor(tmp_path, None)
+        processor.ttt_retry_seconds = 0
+        processor.api_client.update_highlight = AsyncMock(return_value=None)
+        with pytest.raises(ServerUpdateFailedError):
+            await processor._process_highlight(task)
+        assert (
+            processor.api_client.update_highlight.await_count
+            == processor.highlight_report_attempts
+        )
+        # A short outage is waited out without redoing the reel.
+        processor.api_client.update_highlight = AsyncMock(side_effect=[None, None, {}])
+        await processor._process_highlight(task)
+        assert processor.api_client.update_highlight.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_an_old_ready_checkpoint_without_a_video_reports_failed(
+        self, tmp_path
+    ):
+        task = _clip_task(tmp_path)
+        task.status_to_report = "ready"  # saved by an older version
+        task.youtube_video_id = None
+        processor = _processor(tmp_path, _uploader_that_accepts())
+        await processor.process_item(task)
+        assert _ready_ids(processor.api_client) == []
+        assert processor.api_client.update_clip.call_args.kwargs["status"] == "failed"
+
+
 class TestLeasedReceiptsAreKeyedByAttempt:
     """Codex review round 2 (2026-12-04): an upload is reusable only by the render it
     was made for."""
@@ -532,3 +607,16 @@ def test_confirming_a_saved_upload_signs_in_first():
     ):
         assert up.confirm_upload_settled("vid") == "present"
     poll.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_reel_update_answered_with_a_non_json_page_is_not_recorded():
+    """Codex review round 3: a gateway's 200 maintenance page is a failure (None), so
+    the "failed" report keeps retrying instead of leaving the loop."""
+    client = MomentApiClient.__new__(MomentApiClient)
+    resp = MagicMock()
+    resp.raise_for_status.return_value = None
+    resp.json.side_effect = ValueError("not JSON")
+    client._client = MagicMock()
+    client._client.patch = AsyncMock(return_value=resp)
+    assert await client.update_highlight("h-1", status="failed") is None

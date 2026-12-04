@@ -911,6 +911,221 @@ def test_second_client_adopts_a_refresh_instead_of_reusing_the_token(tmp_path):
     assert b._refresh_token_value == "r2"
 
 
+def _signed_in(tmp_path, *, expires_in=3600):
+    """A client with a saved session whose access token is still fresh."""
+    import time as _time
+    from unittest.mock import MagicMock
+
+    c = _client(tmp_path)
+    c._access_token = "old.e30.s"
+    c._refresh_token_value = "refresh-1"
+    c._expires_at = _time.time() + expires_in
+    c._save_tokens()
+    c._http = MagicMock()
+    return c
+
+
+def test_a_refused_refresh_token_signs_the_install_out(tmp_path):
+    """TTT answers 403 invalid_grant to a revoked refresh token. No retry can revive it,
+    so the install signs out (and asks for a sign-in) instead of retrying every minute
+    while looking signed in (integration audit 2026-12-04)."""
+    c = _signed_in(tmp_path, expires_in=-10)
+    c._http.post.return_value = _mock_response(
+        403, text='{"detail":"invalid_grant: refresh token rejected"}'
+    )
+    assert c.ensure_signed_in() is False
+    assert c.has_session() is False
+    assert not c._token_file.exists()
+
+
+def test_a_refresh_ttt_cannot_answer_now_keeps_the_session(tmp_path):
+    """Offline, rate limited or TTT down: the session is kept for the next try."""
+    c = _signed_in(tmp_path, expires_in=-10)
+    for status in (429, 503):
+        c._refresh_retry_at = 0.0
+        c._http.post.return_value = _mock_response(status, text='{"detail":"later"}')
+        assert c.ensure_signed_in() is False
+        assert c.has_session() is True
+
+
+def test_reel_claim_and_blocker_omit_an_unknown_camera(tmp_path):
+    """TTT validates camera_id as a UUID: "" was a 422 on every moment-tagger reel."""
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(200, json_data={})
+    c.claim_highlight("r-1", None, "machine-1")
+    assert c._http.request.call_args.kwargs["json"] == {"machine_id": "machine-1"}
+    c.report_blocker("r-1", None, "no footage")
+    assert c._http.request.call_args.kwargs["json"] == {"reason": "no footage"}
+    c.claim_highlight("r-1", "cam-1", None)
+    assert c._http.request.call_args.kwargs["json"] == {
+        "machine_id": None,
+        "camera_id": "cam-1",
+    }
+
+
+def test_clip_delivery_problems_reach_ttt(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(200, json_data={})
+    c.report_clip_delivery_error("q-1", "x" * 600)
+    args, kwargs = c._http.request.call_args
+    assert args == (
+        "PATCH",
+        "https://ttt.example/api/internal/device-link/clip-requests/q-1/delivery-error",
+    )
+    assert kwargs["json"] == {"reason": "x" * 500}
+    c.release_recorded_clip_request("q-1", "m", "rec", "segments could not be cut")
+    kwargs = c._http.request.call_args.kwargs
+    assert kwargs["params"] == {"machine_id": "m", "recording_id": "rec"}
+    assert kwargs["json"] == {"reason": "segments could not be cut"}
+    c.release_recorded_clip_request("q-1", "m", "rec")
+    assert "json" not in c._http.request.call_args.kwargs
+
+
+def test_default_endpoint_is_the_production_api_host():
+    # The web app's host answers 404 for every API route; installs built without
+    # SOCCER_CAM_TTT_API_BASE_URL must still reach the API.
+    assert _DEFAULT_API_BASE_URL == "https://api.teamtechtools.com"
+
+
+def test_a_refused_refresh_keeps_a_sign_in_that_landed_meanwhile(tmp_path):
+    """Codex review 2026-12-04: the browser sign-in wrote a new session while the old
+    refresh token was being refused. The new session stays."""
+    import time as _time
+
+    c = _signed_in(tmp_path, expires_in=-10)
+    other = _client(tmp_path)
+
+    def refused(*args, **kwargs):
+        other._access_token = "fresh.e30.s"
+        other._refresh_token_value = "from-browser"
+        other._expires_at = _time.time() + 3600
+        other._save_tokens()  # the sign-in landing on disk
+        return _mock_response(403, text='{"detail":"invalid_grant: rejected"}')
+
+    c._http.post.side_effect = refused
+    c.ensure_signed_in()
+    assert c._token_file.exists()
+    assert c._refresh_token_value == "from-browser"
+    assert c.has_session() is True
+
+
+def test_a_401_is_not_replayed_and_the_next_call_refreshes(tmp_path):
+    """Codex review round 2 (2026-12-04): replaying a call after a 401 could send it as
+    another account (a sign-in landed meanwhile) or revive a signed-out session. The
+    call fails; the token is marked stale and the next call refreshes first."""
+    c = _signed_in(tmp_path)
+    c._http.request.side_effect = [
+        _mock_response(401, text='{"detail":"expired"}'),
+        _mock_response(200, json_data=[]),
+    ]
+    c._http.post.return_value = _mock_response(
+        200,
+        json_data={
+            "access_token": "new.e30.s",
+            "refresh_token": "refresh-2",
+            "expires_in": 3600,
+        },
+    )
+    with pytest.raises(TTTApiError) as err:
+        c._request("PATCH", "https://ttt.example/api/x", json={})
+    assert err.value.status_code == 401
+    assert c._http.request.call_count == 1  # not replayed
+    c._http.post.assert_not_called()
+
+    assert c._request("GET", "https://ttt.example/api/device-link/me") == []
+    assert c._http.post.call_count == 1  # refreshed before the next call
+    assert (
+        c._http.request.call_args.kwargs["headers"]["Authorization"]
+        == "Bearer new.e30.s"
+    )
+
+
+def test_a_401_makes_every_client_sharing_the_session_refresh(tmp_path):
+    """Review (2026-12-04): the setup wizard uses a short-lived client per request.
+    A 401 marked the token stale only in that client, so the next one sent the same
+    rejected token again. It is now saved, and a fresh client refreshes first."""
+    import time as _time
+    from unittest.mock import MagicMock
+
+    first = _signed_in(tmp_path)
+    first._http.request.return_value = _mock_response(401, text='{"detail":"x"}')
+    with pytest.raises(TTTApiError):
+        first._request("GET", "https://ttt.example/api/device-link/me")
+
+    fresh = _client(tmp_path)
+    fresh._http = MagicMock()
+    fresh._http.post.return_value = _mock_response(
+        200,
+        json_data={
+            "access_token": "new.e30.s",
+            "refresh_token": "refresh-2",
+            "expires_in": 3600,
+        },
+    )
+    fresh._http.request.return_value = _mock_response(200, json_data=[])
+    assert fresh._expires_at is not None and fresh._expires_at < _time.time()
+    assert fresh._request("GET", "https://ttt.example/api/device-link/me") == []
+    assert fresh._http.post.call_count == 1  # refreshed before sending
+
+
+def test_a_401_for_a_token_already_replaced_marks_nothing_stale(tmp_path):
+    """The 401 was for an older token another thread already replaced."""
+    import time as _time
+
+    c = _signed_in(tmp_path)
+
+    def rejected(*args, **kwargs):
+        c._access_token = "newer.e30.s"  # another thread refreshed meanwhile
+        c._expires_at = _time.time() + 3600
+        return _mock_response(401, text='{"detail":"expired"}')
+
+    c._http.request.side_effect = rejected
+    with pytest.raises(TTTApiError):
+        c._request("GET", "https://ttt.example/api/x")
+    assert c._expires_at > _time.time()
+
+
+def test_a_stale_token_refresh_that_fails_backs_off(tmp_path):
+    """Codex review round 3: after a failed refresh, calls don't each hit TTT again."""
+    c = _signed_in(tmp_path, expires_in=-10)
+    c._http.post.return_value = _mock_response(503, text='{"detail":"later"}')
+    for _ in range(3):
+        with pytest.raises(TTTApiError):
+            c._request("GET", "https://ttt.example/api/x")
+    assert c._http.post.call_count == 1
+    c._http.request.assert_not_called()
+    assert c.has_session() is True
+
+
+def test_a_session_saved_for_the_new_default_host_survives_the_upgrade(tmp_path):
+    """Codex review round 5: an install already pointed at the production host kept
+    its session in the per-endpoint file; making that host the default mustn't hide
+    it."""
+    from video_grouper.api_integrations.ttt_api import (
+        _DEFAULT_API_BASE_URL,
+        saved_session_path,
+    )
+
+    fresh = saved_session_path(tmp_path, _DEFAULT_API_BASE_URL)
+    assert fresh.name == "tokens.json"
+    import hashlib
+
+    digest = hashlib.sha256(_DEFAULT_API_BASE_URL.encode()).hexdigest()
+    legacy = tmp_path / "ttt" / f"tokens-{digest}.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(
+        json.dumps({"api_base_url": _DEFAULT_API_BASE_URL, "refresh_token": "r"}),
+        encoding="utf-8",
+    )
+    # Moved once into tokens.json, which every client then uses (stable across a
+    # sign-out that deletes it).
+    assert saved_session_path(tmp_path, _DEFAULT_API_BASE_URL) == fresh
+    assert not legacy.exists()
+    assert json.loads(fresh.read_text(encoding="utf-8"))["refresh_token"] == "r"
+    fresh.unlink()  # signed out
+    assert saved_session_path(tmp_path, _DEFAULT_API_BASE_URL) == fresh
+
+
 def test_sign_out_waits_for_a_refresh_in_flight(tmp_path):
     """Review (2026-12-04): signing out while another client is mid-refresh must
     not let that refresh write the session back afterwards."""

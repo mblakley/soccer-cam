@@ -45,6 +45,10 @@ class ServerUpdateFailedError(Exception):
     task again, and the saved YouTube id is reused rather than re-uploaded."""
 
 
+class ClipUploadFailedError(RuntimeError):
+    """A cut clip's YouTube upload failed; the queue retries the task."""
+
+
 class UploadLedger:
     """Remembers a YouTube id from the moment the upload is accepted until the
     server has recorded it, so a restart in between reuses the id instead of
@@ -136,6 +140,9 @@ class ClipProcessor(QueueProcessor):
     """Processes clip extraction and highlight compilation tasks."""
 
     ttt_retry_seconds = 15.0
+    # Tries at reporting a reel "failed" before the task goes back to the queue
+    # (with ttt_retry_seconds between them: about 5 minutes).
+    highlight_report_attempts = 20
     lease_renewal_seconds = 60.0
 
     def __init__(
@@ -202,7 +209,15 @@ class ClipProcessor(QueueProcessor):
                 success = await task.execute()
                 if success:
                     task.youtube_video_id = await self._upload_clip(task)
-            task.status_to_report = "ready" if success else "failed"
+            # A clip is watched on YouTube: without a video it is not ready.
+            ready = success and bool(task.youtube_video_id)
+            if success and not ready:
+                self._retry_upload_or_give_up(task)
+            task.status_to_report = "ready" if ready else "failed"
+
+        if task.status_to_report == "ready" and not task.youtube_video_id:
+            # A checkpoint from before 2026-12-04 can hold "ready" with no video.
+            task.status_to_report = "failed"
 
         # Checkpoint the result before calling TTT. A restart can resume the
         # acknowledgement with the same YouTube ID.
@@ -290,7 +305,11 @@ class ClipProcessor(QueueProcessor):
                             return
                         if task.source_is_current():
                             task.youtube_video_id = await self._upload_clip(task)
-                            task.status_to_report = "ready"
+                            if not task.youtube_video_id:
+                                self._retry_upload_or_give_up(task)
+                            task.status_to_report = (
+                                "ready" if task.youtube_video_id else "failed"
+                            )
                     elif not success and task.source_is_current():
                         task.status_to_report = "failed"
                 if task.status_to_report is None:
@@ -310,6 +329,11 @@ class ClipProcessor(QueueProcessor):
                 if task.status_to_report != "pending" and not publishable():
                     task.status_to_report = "pending"
                     task.youtube_video_id = None
+                    await self._checkpoint_clip()
+                if task.status_to_report == "ready" and not task.youtube_video_id:
+                    # A checkpoint from before 2026-12-04 can hold "ready" with no
+                    # video.
+                    task.status_to_report = "failed"
                     await self._checkpoint_clip()
                 status = task.status_to_report
                 assert status is not None
@@ -369,6 +393,17 @@ class ClipProcessor(QueueProcessor):
                 key,
             )
 
+    def _retry_upload_or_give_up(self, task: ClipExtractionTask) -> None:
+        """The clip was cut but YouTube gave no video (often a passing failure:
+        network, a server error). Raise so the queue tries again, until its
+        retries run out; then the clip is reported failed."""
+        if self.youtube_uploader is None:
+            return  # nothing to upload to: failing is final
+        if self._retry_counts.get(self.get_item_key(task), 0) < self._max_retries:
+            raise ClipUploadFailedError(
+                f"YouTube did not take clip {task.clip_id}; trying again"
+            )
+
     async def _upload_clip(self, task: ClipExtractionTask) -> str | None:
         ledger_key = self._clip_ledger_key(task)
         uploaded = await self._already_uploaded(ledger_key)
@@ -396,6 +431,26 @@ class ClipProcessor(QueueProcessor):
             except httpx.RequestError:
                 pass
             await asyncio.sleep(self.ttt_retry_seconds)
+
+    async def _fail_highlight(self, task: HighlightCompilationTask) -> None:
+        """Report a reel failed; raise (so the task is retried) if the server didn't
+        record it, rather than leave the reel "generating" forever."""
+        # update_highlight returns None on any failure; wait out a short outage
+        # (the reel's footage work is not redone) before handing it to the queue's
+        # retries.
+        for attempt in range(self.highlight_report_attempts):
+            if attempt:
+                await asyncio.sleep(self.ttt_retry_seconds)
+            if (
+                await self.api_client.update_highlight(
+                    task.highlight_id, status="failed"
+                )
+                is not None
+            ):
+                return
+        raise ServerUpdateFailedError(
+            f"server did not record highlight {task.highlight_id} as failed"
+        )
 
     async def _highlight_settled(self, task: HighlightCompilationTask) -> bool:
         """True when TTT already has a final result for this reel."""
@@ -429,9 +484,7 @@ class ClipProcessor(QueueProcessor):
             success = await task.execute()
 
             if not success:
-                await self.api_client.update_highlight(
-                    task.highlight_id, status="failed"
-                )
+                await self._fail_highlight(task)
                 return
 
             # Upload to YouTube if configured
@@ -443,6 +496,10 @@ class ClipProcessor(QueueProcessor):
                 if task.player_name
                 else "",
             )
+            if youtube_video_id is None:
+                # A reel is watched on YouTube: without a video it is not ready.
+                await self._fail_highlight(task)
+                return
 
         # Update highlight record
         recorded = await self.api_client.update_highlight(

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from video_grouper.integrations.work import CLIP
+from video_grouper.integrations.work import CLIP, WorkItem
 from video_grouper.integrations.work.fake import FakeWorkSource, WorkCall
 from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_request_processor import ClipRequestProcessor
@@ -619,7 +619,15 @@ class TestProcessRequestDispatch:
         ):
             await proc._process_request(req)
 
-        assert work.calls == [WorkCall("claim", CLIP, req["id"])]
+        assert work.calls == [
+            WorkCall("claim", CLIP, req["id"]),
+            WorkCall(
+                "blocked",
+                CLIP,
+                req["id"],
+                ("Soccer-Cam could cut only 1 of 2 clips from the game video.", None),
+            ),
+        ]
         drive.upload_and_share.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1021,7 +1029,14 @@ class TestProcessRequestDispatch:
             await asyncio.sleep(0)  # let the background notification run
 
         extract.assert_not_awaited()
-        assert work.calls == []
+        # Nothing claimed; the requester is told why, once however often it's polled.
+        assert [(c.verb, c.args[0]) for c in work.calls] == [
+            (
+                "blocked",
+                "Waiting for the game video: the camera manager's Soccer-Cam cuts "
+                "clips once the game has been trimmed.",
+            )
+        ]
         ntfy.send_notification.assert_called_once()
         title, body = ntfy.send_notification.call_args.args
         assert "waiting" in title.lower()
@@ -1040,12 +1055,12 @@ class TestProcessRequestDispatch:
         extract = AsyncMock(return_value="ok")
         with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=extract):
             await proc._process_request(req)
-            assert work.calls == []
+            assert [c.verb for c in work.calls] == ["blocked"]
             raw.write_bytes(b"\x00" * 16)  # the trim finishes
             await proc._process_request(req)
 
         assert extract.await_args.args[0] == str(raw)
-        assert [c.verb for c in work.calls] == ["claim", "complete"]
+        assert [c.verb for c in work.calls] == ["blocked", "claim", "complete"]
 
     @pytest.mark.asyncio
     async def test_claim_error_stops_the_request(self, tmp_path):
@@ -1367,3 +1382,192 @@ class TestYoutubeMetadata:
         )
         _, desc = proc._youtube_metadata(req)
         assert "Focus on jersey #7" not in desc
+
+
+class TestDeliveryProblemReports:
+    """Codex review 2026-12-04."""
+
+    @pytest.mark.asyncio
+    async def test_an_exact_recording_request_is_handed_back_when_retrying_cannot_help(
+        self, tmp_path
+    ):
+        work = FakeWorkSource()
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture"}
+        item = WorkItem(CLIP, req["id"], req)
+
+        assert await proc._upload_via_youtube(req, ["clip.mp4"]) is None
+        assert proc._upload_error_retryable is False
+        await proc._report_problem(
+            item, proc._upload_error, retryable=proc._upload_error_retryable
+        )
+        assert work.calls == [
+            WorkCall(
+                "blocked",
+                CLIP,
+                req["id"],
+                ("The camera manager's Soccer-Cam isn't connected to YouTube.", None),
+            )
+        ]
+        # A failed upload is retried with the claim held: nothing is handed back.
+        await proc._report_problem(item, "The YouTube upload failed", retryable=True)
+        assert len(work.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_report_ttt_refused_waits_before_it_is_sent_again(self, tmp_path):
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request()
+        item = WorkItem(CLIP, req["id"], req)
+        for _ in range(3):  # three polls
+            await proc._report_problem(item, "Waiting for the game video")
+        assert len(work.called("blocked")) == 1
+        proc._report_retry_at[req["id"]] = 0.0  # the wait is over
+        await proc._report_problem(item, "Waiting for the game video")
+        assert len(work.called("blocked")) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_release_ttt_refused_is_retried_alone_after_the_wait(
+        self, tmp_path
+    ):
+        """Codex review round 2: no reclaim and recut on every poll."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture"}
+        item = WorkItem(CLIP, req["id"], req)
+        await proc._report_problem(item, "No YouTube", retryable=False)
+        assert proc._release_pending[req["id"]][1] == "No YouTube"
+
+        await proc._process_request(req)  # next poll, inside the wait
+        assert [c.verb for c in work.calls] == ["blocked"]
+
+        work.errors.clear()
+        proc._report_retry_at[req["id"]] = 0.0  # the wait is over
+        await proc._process_request(req)
+        assert [c.verb for c in work.calls] == ["blocked", "blocked"]
+        assert proc._release_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_a_pending_release_is_dropped_when_the_recording_changes(
+        self, tmp_path
+    ):
+        """Codex review round 7: the retry must not hand back a different recording."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture-a"}
+        await proc._report_problem(
+            WorkItem(CLIP, req["id"], req), "No YouTube", retryable=False
+        )
+        work.errors.clear()
+        moved = dict(req, recording_source={"recording_id": "capture-b"})
+        proc._verified_source = AsyncMock(return_value=None)  # b isn't here
+        await proc._process_request(moved)
+        assert [c.verb for c in work.calls] == ["blocked"]  # only the failed one
+        assert proc._release_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_a_pending_release_is_dropped_when_the_segments_are_corrected(
+        self, tmp_path
+    ):
+        """Codex review round 9: same recording, corrected segments: not handed back."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture-a"}
+        await proc._report_problem(
+            WorkItem(CLIP, req["id"], req), "cannot cut", retryable=False
+        )
+        work.errors.clear()
+        fixed = dict(req, segments=[{"start_time": 0, "end_time": 3}])
+        proc._verified_source = AsyncMock(return_value=None)
+        await proc._process_request(fixed)
+        assert [c.verb for c in work.calls] == ["blocked"]
+        assert proc._release_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_a_pending_release_is_bound_to_the_claimed_payload(self, tmp_path):
+        """Codex review round 10: the claim can differ from the poll; the queued
+        release is about what was claimed."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        polled = _make_request(delivery_method="youtube")
+        polled["recording_source"] = {"recording_id": "capture-a"}
+        claimed = dict(polled, segments=[])
+        proc._verified_source = AsyncMock(return_value="source.mp4")
+        work.claim = AsyncMock(return_value=claimed)
+        await proc._process_request(polled)
+        item, _ = proc._release_pending[polled["id"]]
+        assert item.payload["segments"] == []
+
+    @pytest.mark.asyncio
+    async def test_clips_that_cannot_be_joined_are_reported_not_swallowed(
+        self, tmp_path
+    ):
+        _stage_recording(tmp_path, "game-x")
+        work = FakeWorkSource()
+        proc = _make_processor(tmp_path, work=work, youtube_uploader=MagicMock())
+        req = _make_request(
+            delivery_method="youtube",
+            recording_group_dir="game-x",
+            segments=[
+                {"start_time": 1, "end_time": 6},
+                {"start_time": 9, "end_time": 14},
+            ],
+        )
+        with (
+            patch(
+                "video_grouper.utils.ffmpeg_utils.extract_clip",
+                new=AsyncMock(return_value="ok"),
+            ),
+            patch(
+                "video_grouper.utils.ffmpeg_utils.compile_clips",
+                new=AsyncMock(side_effect=RuntimeError("ffmpeg died")),
+            ),
+        ):
+            await proc._process_request(req)
+        assert [c.verb for c in work.calls] == ["claim", "blocked"]
+        assert work.calls[1].args[0] == (
+            "Soccer-Cam could not prepare the clips for delivery."
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_prepare_failure_hands_an_exact_recording_back_only_if_it_repeats(
+        self, tmp_path
+    ):
+        """Codex review round 3: a full disk can pass; three failures in a row can't."""
+        proc = _make_processor(tmp_path, work=FakeWorkSource())
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture"}
+        released = []
+
+        async def release(item, reason):
+            released.append(reason)
+
+        proc._release = release
+        proc._verified_source = AsyncMock(return_value="source.mp4")
+        proc.work.claim = AsyncMock(return_value=req)
+        proc._extract_segments = AsyncMock(return_value=["a.mp4"])
+        proc._upload_via_youtube = AsyncMock(side_effect=RuntimeError("disk full"))
+        for attempt in range(1, proc.CUT_ATTEMPTS + 1):
+            await proc._process_request(req)
+            assert released == (
+                []
+                if attempt < proc.CUT_ATTEMPTS
+                else ["Soccer-Cam could not prepare the clips for delivery."]
+            )
+
+    @pytest.mark.asyncio
+    async def test_a_drive_credential_error_keeps_an_exact_recording_request(
+        self, tmp_path
+    ):
+        """Codex review round 4: the requester can relink Drive, so the request isn't
+        handed back for manual delivery."""
+        proc = _make_processor(tmp_path, work=FakeWorkSource())
+        req = _make_request(delivery_method="external_storage")
+        req["recording_source"] = {"recording_id": "capture"}
+        req["credential_error"] = "Requester has not linked a Google Drive account."
+        assert await proc._upload_via_drive(req, ["a.mp4"]) is None
+        assert proc._upload_error_retryable is True

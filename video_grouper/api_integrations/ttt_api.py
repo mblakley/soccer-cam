@@ -90,7 +90,9 @@ def _shared_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=certifi.where())
 
 
-_DEFAULT_API_BASE_URL = "https://team-tech-tools.vercel.app"
+# TTT's Production API host. The web app lives on its own host, which answers 404
+# for every API route.
+_DEFAULT_API_BASE_URL = "https://api.teamtechtools.com"
 
 
 def resolve_api_base_url(configured: str | None = "") -> str:
@@ -128,10 +130,27 @@ def saved_session_path(storage_path: str | Path, api_base_url: str) -> Path:
     """Keep alternate environments away from the default binary's token file."""
     api_base_url = api_base_url.strip().rstrip("/")
     directory = Path(storage_path) / "ttt"
-    if api_base_url == _DEFAULT_API_BASE_URL:
-        return directory / "tokens.json"
     endpoint = hashlib.sha256(api_base_url.encode("utf-8")).hexdigest()
-    return directory / f"tokens-{endpoint}.json"
+    per_endpoint = directory / f"tokens-{endpoint}.json"
+    if api_base_url == _DEFAULT_API_BASE_URL:
+        default = directory / "tokens.json"
+        if per_endpoint.is_file():
+            from video_grouper.utils.locking import FileLock
+
+            # Before 2026-12-04 the default was another host, so an install already
+            # pointed here saved its session in the per-endpoint file. Move it to
+            # tokens.json once, so every client and the wizard agree on one file
+            # (also across a later sign-out) and the user stays signed in.
+            with FileLock(str(default), timeout=30):
+                try:
+                    if read_saved_session(default, api_base_url) is None:
+                        per_endpoint.replace(default)
+                    else:
+                        per_endpoint.unlink()
+                except FileNotFoundError:
+                    pass  # another process moved it first
+        return default
+    return per_endpoint
 
 
 class TTTApiClient:
@@ -236,6 +255,24 @@ class TTTApiClient:
         self._sync_from_disk()
         return bool(self._refresh_token_value or self.is_authenticated())
 
+    def _mark_rejected_on_disk(self, access_token: str) -> None:
+        """Save that TTT rejected *access_token*, so every client sharing the
+        token file refreshes it -- not only this one (the setup wizard uses a
+        short-lived client per request, which would otherwise send the same
+        rejected token again until its recorded expiry)."""
+        from video_grouper.utils.locking import FileLock
+
+        try:
+            with FileLock(str(self._token_file), timeout=5):
+                saved = read_saved_session(self._token_file, self.api_base_url)
+                if not saved or saved.get("access_token") != access_token:
+                    return  # already refreshed (or signed out) meanwhile
+                saved["expires_at"] = 1.0
+                self._token_file.write_text(json.dumps(saved), encoding="utf-8")
+                self._token_mtime = self._token_file.stat().st_mtime
+        except (OSError, TimeoutError, ValueError) as exc:
+            logger.debug("TTT: could not save the rejected token state: %s", exc)
+
     def clear_session(self) -> None:
         """Forget the stored session (sign out).
 
@@ -245,12 +282,16 @@ class TTTApiClient:
 
         self._token_file.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(self._token_file), timeout=30):
-            self._access_token = None
-            self._refresh_token_value = None
-            self._expires_at = None
-            self._token_mtime = None
-            if read_saved_session(self._token_file, self.api_base_url) is not None:
-                self._token_file.unlink(missing_ok=True)
+            self._clear_session_locked()
+
+    def _clear_session_locked(self) -> None:
+        """clear_session, for a caller already holding the refresh lock."""
+        self._access_token = None
+        self._refresh_token_value = None
+        self._expires_at = None
+        self._token_mtime = None
+        if read_saved_session(self._token_file, self.api_base_url) is not None:
+            self._token_file.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # Auth (TTT device sign-in)
@@ -293,7 +334,13 @@ class TTTApiClient:
                 status_code=resp.status_code,
                 response_body=resp.text,
             )
-        self._store_auth_response(resp.json())
+        from video_grouper.utils.locking import FileLock
+
+        # Under the same lock as a refresh, so a refresh TTT refuses at this moment
+        # can't sign out the session this sign-in is writing.
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(self._token_file), timeout=30):
+            self._store_auth_response(resp.json())
         logger.info("TTT sign-in complete")
 
     def refresh_token(self) -> None:
@@ -323,11 +370,26 @@ class TTTApiClient:
     def _refresh_locked(self) -> None:
         if not self._refresh_token_value:
             raise TTTApiError("No refresh token available; sign in to TTT first")
+        sent = self._refresh_token_value
         resp = self._http.post(
             f"{self.api_base_url}/api/device-auth/refresh",
             json={"refresh_token": self._refresh_token_value},
         )
         if resp.status_code != 200:
+            if resp.status_code == 403 and "invalid_grant" in resp.text:
+                # TTT refused the refresh token itself (revoked, expired, or the account
+                # can no longer sign in): no retry can revive it. Sign out so the install
+                # asks for a fresh sign-in instead of retrying every minute while still
+                # looking signed in. (Run under the token-file lock after re-reading the
+                # file, so this is the newest refresh token, not one another client
+                # already rotated.)
+                self._sync_from_disk()
+                if self._refresh_token_value == sent:
+                    logger.warning(
+                        "TTT refused this install's session; sign in to Team Tech "
+                        "Tools again"
+                    )
+                    self._clear_session_locked()  # already under the refresh lock
             raise TTTApiError(
                 f"Token refresh failed (HTTP {resp.status_code}): {resp.text}",
                 status_code=resp.status_code,
@@ -437,8 +499,22 @@ class TTTApiClient:
             if self._expires_at and (
                 time.time() > self._expires_at - self.REFRESH_MARGIN_SECONDS
             ):
+                if time.monotonic() < self._refresh_retry_at:
+                    # A refresh failed recently: don't hit TTT again on every call.
+                    # Use the token while it lasts; past that, fail fast.
+                    if time.time() < self._expires_at:
+                        return
+                    raise TTTApiError(
+                        "TTT session refresh is backing off after a failure"
+                    )
                 logger.debug("Access token expiring soon, refreshing")
-                self.refresh_token()
+                try:
+                    self.refresh_token()
+                except Exception:
+                    self._refresh_retry_at = (
+                        time.monotonic() + self.REFRESH_BACKOFF_SECONDS
+                    )
+                    raise
 
     # ------------------------------------------------------------------
     # API helpers
@@ -452,9 +528,23 @@ class TTTApiClient:
         }
 
     def _request(self, method: str, url: str, **kwargs: Any) -> Any:
-        """Make an authenticated API request, returning parsed JSON."""
+        """Make an authenticated API request, returning parsed JSON.
+
+        A 401 means TTT no longer accepts the access token although its expiry
+        hasn't passed (e.g. it was rotated elsewhere): the token is marked stale so
+        the next call refreshes it first. The failed call is not replayed: by then
+        the saved session may belong to someone else, or have been signed out.
+        """
         self._ensure_auth()
-        resp = self._http.request(method, url, headers=self._auth_headers(), **kwargs)
+        headers = self._auth_headers()
+        resp = self._http.request(method, url, headers=headers, **kwargs)
+        if resp.status_code == 401:
+            rejected = headers["Authorization"].removeprefix("Bearer ")
+            with self._auth_lock:
+                if rejected == self._access_token:
+                    # Long expired (0 would read as "no expiry known").
+                    self._expires_at = 1.0
+            self._mark_rejected_on_disk(rejected)
         if resp.status_code >= 400:
             raise TTTApiError(
                 f"TTT API error {method} {url} (HTTP {resp.status_code}): {resp.text}",
@@ -592,16 +682,33 @@ class TTTApiClient:
         )
 
     def release_recorded_clip_request(
-        self, request_id: str, machine_id: str, recording_id: str
+        self,
+        request_id: str,
+        machine_id: str,
+        recording_id: str,
+        reason: str | None = None,
     ) -> Any:
         """Hand a claimed request back: this install can't cut it after all, so the
-        camera manager fulfils it by hand."""
+        camera manager fulfils it by hand. ``reason`` is shown to the requester."""
         url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/release"
+        extra: dict[str, Any] = {"json": {"reason": reason[:500]}} if reason else {}
         return self._request(
             "PATCH",
             url,
             params={"machine_id": machine_id, "recording_id": recording_id},
+            **extra,
         )
+
+    def report_clip_delivery_error(self, request_id: str, reason: str) -> Any:
+        """Tell the requester why this install hasn't delivered a request yet.
+
+        PATCH {api_base_url}/api/internal/device-link/clip-requests/{request_id}/delivery-error
+
+        The request keeps its status (it is tried again on the next poll); TTT
+        clears the reason when the request is fulfilled.
+        """
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/{request_id}/delivery-error"
+        return self._request("PATCH", url, json={"reason": reason[:500]})
 
     def fulfill_recorded_clip_request(
         self,
@@ -718,7 +825,7 @@ class TTTApiClient:
         return self._request("GET", url)
 
     def claim_highlight(
-        self, reel_id: str, camera_id: str, machine_id: str | None = None
+        self, reel_id: str, camera_id: str | None, machine_id: str | None = None
     ) -> dict[str, Any] | None:
         """Atomically transition a highlight reel from pending → generating.
 
@@ -733,7 +840,11 @@ class TTTApiClient:
         no longer pending) — callers should check for None and skip rendering.
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}/claim"
-        body = {"camera_id": camera_id, "machine_id": machine_id}
+        # No camera when this install can't tell which of its cameras recorded the
+        # reel (a moment-tagger reel's clips name none): TTT decides by machine_id.
+        body: dict[str, Any] = {"machine_id": machine_id}
+        if camera_id:
+            body["camera_id"] = camera_id
         logger.debug("Claiming highlight reel %s", reel_id)
         try:
             return self._request("POST", url, json=body)
@@ -746,7 +857,7 @@ class TTTApiClient:
             raise
 
     def report_blocker(
-        self, reel_id: str, camera_id: str, reason: str
+        self, reel_id: str, camera_id: str | None, reason: str
     ) -> dict[str, Any] | None:
         """Report that this install cannot render the reel (e.g. missing source video).
 
@@ -757,7 +868,9 @@ class TTTApiClient:
         returns None — a failed blocker report must not kill the render loop.
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}/report-blocker"
-        body = {"camera_id": camera_id, "reason": reason[:500]}
+        body: dict[str, Any] = {"reason": reason[:500]}
+        if camera_id:
+            body["camera_id"] = camera_id
         logger.debug("Reporting blocker for reel %s: %s", reel_id, reason)
         try:
             return self._request("POST", url, json=body)

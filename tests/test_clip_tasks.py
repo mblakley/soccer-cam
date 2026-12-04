@@ -137,6 +137,40 @@ class TestClipExtractionTask:
             api.claim_clip.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_leased_clip_with_no_video_is_failed_not_ready(self, tmp_path):
+        """A clip is watched on YouTube: an upload that returns no video id (YouTube
+        not connected, or the upload discarded) finishes the lease as failed, never as
+        ready with no video (integration audit 2026-12-04)."""
+        recording = tmp_path / "match-raw.mp4"
+        recording.write_bytes(b"original")
+        task = self._make_task(
+            group_dir=str(tmp_path),
+            trimmed_video_path=str(recording),
+            source_stamp=source_version(str(recording)),
+            render_plan={"attempt_id": "fixture-attempt"},
+        )
+        api = MagicMock()
+        api.claim_clip = AsyncMock(
+            return_value={"clip_start_offset": 4, "clip_end_offset": 14}
+        )
+        api.finish_clip = AsyncMock(return_value={})
+        queue = ClipProcessor(str(tmp_path), MagicMock(), api)
+        with (
+            patch(
+                "video_grouper.task_processors.recording_locator.trimmed_raw_for",
+                return_value=str(recording),
+            ),
+            patch.object(
+                ClipExtractionTask, "execute", autospec=True, return_value=True
+            ),
+            patch.object(queue, "_upload_clip", AsyncMock(return_value=None)),
+        ):
+            await queue.process_item(task)
+        api.finish_clip.assert_awaited_once_with(
+            task.clip_id, "fixture-attempt", "failed", None
+        )
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("remote_status", ["generating", "ready"])
     async def test_lost_ready_update_resumes_without_extracting_or_uploading_again(
         self, tmp_path, remote_status

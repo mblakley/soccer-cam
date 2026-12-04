@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import tempfile
+import time
 
 from ..api_integrations.ttt_api import resolve_api_base_url
 from ..integrations.work import CLIP, IWorkSource, WorkItem
@@ -47,8 +48,11 @@ class ClipRequestProcessor(QueueProcessor):
     5. Complete it with the delivered URL
     """
 
-    # Failures in a row to cut (or prepare) a delivery before an exact-recording
-    # request is taken to be uncuttable and handed back.
+    # After a delivery-problem report fails, wait this long before sending it again.
+    REPORT_RETRY_SECONDS = 300.0
+    # Failures in a row to cut or prepare one delivery (cutting the clips, joining
+    # them) before it is taken to be the clips themselves: an exact-recording request
+    # is then handed back.
     CUT_ATTEMPTS = 3
 
     def __init__(
@@ -74,6 +78,19 @@ class ClipRequestProcessor(QueueProcessor):
         # Requests already reported as waiting for their game video. A pending
         # request comes back on every poll; say it once, not once per poll.
         self._waiting_for_video: set[str] = set()
+        # The last delivery problem told to TTT, by request: a request that fails
+        # the same way on every poll is reported once, not once per poll.
+        self._reported_problem: dict[str, str] = {}
+        # Why the last upload helper returned None (shown to the requester), and
+        # whether retrying can fix it (False: setup the camera manager must change).
+        self._upload_error = ""
+        self._upload_error_retryable = True
+        # time.monotonic() before which a report that failed isn't sent again, by
+        # request: TTT busy or down must not get the same PATCH on every poll.
+        self._report_retry_at: dict[str, float] = {}
+        # Exact-recording requests whose release TTT didn't take: the work item
+        # (the recording it was decided for) and the reason.
+        self._release_pending: dict[str, tuple[WorkItem, str]] = {}
 
     @property
     def queue_type(self) -> QueueType:
@@ -100,6 +117,22 @@ class ClipRequestProcessor(QueueProcessor):
         upload_paths: list[str] = []
         try:
             source = req.get("recording_source")
+            pending = self._release_pending.get(req_id)
+            if pending is not None and self._delivery_key(
+                pending[0].payload
+            ) != self._delivery_key(req):
+                # TTT now asks for something else (another recording, corrected
+                # segments): that decision was about the old delivery. Start over.
+                del self._release_pending[req_id]
+                self._report_retry_at.pop(req_id, None)
+                pending = None
+            if pending is not None:
+                # Already decided to hand it back; only the release failed. Retry
+                # that alone (after the wait), against the recording it was about,
+                # without claiming or cutting again.
+                if time.monotonic() >= self._report_retry_at.get(req_id, 0.0):
+                    await self._release(*pending)
+                return
             # Already uploaded, only TTT's record of it failed: the footage isn't
             # needed again (it may since have been archived away).
             delivered = self.delivery_ledger.get(self._delivery_key(req))
@@ -126,10 +159,20 @@ class ClipRequestProcessor(QueueProcessor):
             else:
                 recording_dir = self._resolve_recording_dir(req)
                 if not recording_dir:
+                    await self._report_problem(
+                        work_item,
+                        "Waiting for the game's recording: the camera manager's "
+                        "Soccer-Cam computer doesn't have it.",
+                    )
                     return
                 source_path = self._find_source_video(recording_dir)
                 if not source_path:
                     self._notify_missing_footage(req, recording_dir)
+                    await self._report_problem(
+                        work_item,
+                        "Waiting for the game video: the camera manager's "
+                        "Soccer-Cam cuts clips once the game has been trimmed.",
+                    )
                     return
             self._waiting_for_video.discard(req_id)
 
@@ -149,11 +192,16 @@ class ClipRequestProcessor(QueueProcessor):
                     await self._release(work_item, "TTT returned another source")
                     return
                 req = claimed
+                # Decisions from here on (a release, too) are about what was claimed.
+                work_item = WorkItem(CLIP, req_id, req)
 
             # Extract clips
             segments = req.get("segments", [])
             if not segments:
                 logger.warning(f"Clip request {req_id} has no segments, skipping")
+                await self._report_problem(
+                    work_item, "The request has no clips in it.", retryable=False
+                )
                 return
 
             delivery_key = self._delivery_key(req)
@@ -190,7 +238,17 @@ class ClipRequestProcessor(QueueProcessor):
                     # poll; a timeout or a busy disk may not. Hand it back only after
                     # CUT_ATTEMPTS failures in a row of this same delivery.
                     if self._count_cut_failure(delivery_key) >= self.CUT_ATTEMPTS:
-                        await self._release(work_item, "segments could not be cut")
+                        await self._release(
+                            work_item,
+                            "Soccer-Cam could not cut every clip from the recording; "
+                            "the camera manager can deliver it by hand.",
+                        )
+                else:
+                    await self._report_problem(
+                        work_item,
+                        f"Soccer-Cam could cut only {len(clip_paths)} of "
+                        f"{len(segments)} clips from the game video.",
+                    )
                 return
 
             # Dispatch on delivery method
@@ -207,19 +265,20 @@ class ClipRequestProcessor(QueueProcessor):
                         )
                 except Exception as e:
                     # Joining the clips (FFmpeg) failed. It may pass next time (a
-                    # timeout, a full disk); CUT_ATTEMPTS failures in a row of this
-                    # delivery hand an exact-recording request back.
+                    # full disk); after CUT_ATTEMPTS failures in a row it is taken
+                    # to be the clips themselves, and an exact-recording request is
+                    # handed back.
                     failures = self._count_cut_failure(delivery_key)
                     logger.error(
                         f"Could not prepare clip request {req_id} for delivery "
                         f"(failure {failures} of {self.CUT_ATTEMPTS}): {e}",
                         exc_info=True,
                     )
-                    if source is not None and failures >= self.CUT_ATTEMPTS:
-                        await self._release(
-                            work_item, "clips could not be prepared for delivery"
-                        )
-                    return
+                    self._upload_error = (
+                        "Soccer-Cam could not prepare the clips for delivery."
+                    )
+                    self._upload_error_retryable = failures < self.CUT_ATTEMPTS
+                    result = None
                 else:
                     # Cut and prepared: the run of cut/prepare failures is over,
                     # whatever the upload's outcome.
@@ -228,10 +287,21 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"
                 )
+                await self._report_problem(
+                    work_item,
+                    f"This Soccer-Cam version can't deliver by {delivery_method!r}.",
+                    retryable=False,
+                )
                 return
 
             if result is None:
-                # Upload failure already logged; leave request in_progress for retry
+                # Upload failure already logged; the request stays in progress and is
+                # tried again on the next poll. Tell the requester why it's late.
+                await self._report_problem(
+                    work_item,
+                    self._upload_error or "The upload failed.",
+                    retryable=self._upload_error_retryable,
+                )
                 return
             fulfilled_url, upload_paths = result
             self.delivery_ledger.record(delivery_key, fulfilled_url)
@@ -297,16 +367,61 @@ class ClipRequestProcessor(QueueProcessor):
             )
             return False
         logger.info(f"Fulfilled clip request {work_item.id}: {url}")
+        self._reported_problem.pop(work_item.id, None)
         self.delivery_ledger.forget(delivery_key)
         self.delivery_ledger.forget_prefix(f"{delivery_key}:part:")
         return True
 
-    async def _release(self, work_item: WorkItem, reason: str) -> None:
-        """Give a claimed exact-recording request back for manual fulfilment."""
+    async def _report_problem(
+        self, work_item: WorkItem, reason: str, *, retryable: bool = True
+    ) -> None:
+        """Tell the requester why this attempt didn't deliver a request.
+
+        A game-session request keeps its status and is tried again on the next
+        poll; the reason is reported once per reason. An exact-recording request
+        can only be handed back: that happens when retrying can't fix it
+        (``retryable=False``, e.g. YouTube isn't connected), with the reason.
+        Otherwise it stays claimed and is retried."""
+        if work_item.payload.get("recording_source") is not None:
+            if not retryable:
+                await self._release(work_item, reason)
+            return
+        if self._reported_problem.get(work_item.id) == reason:
+            return
+        if time.monotonic() < self._report_retry_at.get(work_item.id, 0.0):
+            return
         try:
             await self.work.blocked(work_item, reason)
         except Exception as e:
-            logger.error(f"Failed to release clip request {work_item.id}: {e}")
+            self._report_retry_at[work_item.id] = (
+                time.monotonic() + self.REPORT_RETRY_SECONDS
+            )
+            logger.warning(
+                f"Could not report the problem with clip request {work_item.id} "
+                f"(next try in {int(self.REPORT_RETRY_SECONDS)}s): {e}"
+            )
+            return
+        self._report_retry_at.pop(work_item.id, None)
+        self._reported_problem[work_item.id] = reason
+
+    async def _release(self, work_item: WorkItem, reason: str) -> None:
+        """Give a claimed exact-recording request back for manual fulfilment. If
+        TTT doesn't take it, the release alone is retried after
+        ``REPORT_RETRY_SECONDS``."""
+        try:
+            await self.work.blocked(work_item, reason)
+        except Exception as e:
+            self._release_pending[work_item.id] = (work_item, reason)
+            self._report_retry_at[work_item.id] = (
+                time.monotonic() + self.REPORT_RETRY_SECONDS
+            )
+            logger.error(
+                f"Failed to release clip request {work_item.id} (next try in "
+                f"{int(self.REPORT_RETRY_SECONDS)}s): {e}"
+            )
+            return
+        self._release_pending.pop(work_item.id, None)
+        self._report_retry_at.pop(work_item.id, None)
 
     async def _upload_via_drive(
         self, req: dict, clip_paths: list[str], delivery_key: str | None = None
@@ -321,6 +436,8 @@ class ClipRequestProcessor(QueueProcessor):
         google_drive_folder_id via the drive_uploader SDK client.
         """
         req_id = req["id"]
+        self._upload_error = ""
+        self._upload_error_retryable = True
         upload_block = req.get("upload")
         credential_error = req.get("credential_error")
 
@@ -337,6 +454,12 @@ class ClipRequestProcessor(QueueProcessor):
                 f"TTT could not mint a per-requester upload block for {req_id}: "
                 f"{credential_error}"
             )
+            self._upload_error = (
+                f"Google Drive delivery isn't possible yet: {credential_error}"
+            )
+            # The requester can fix this (relink Drive, pick another folder), and
+            # the next claim mints a new upload block: keep it, don't hand it back.
+            self._upload_error_retryable = True
             return None
 
         # Legacy path: camera manager's Drive folder via Google SDK
@@ -356,6 +479,10 @@ class ClipRequestProcessor(QueueProcessor):
         folder_id = self.config.ttt.google_drive_folder_id
         if not folder_id:
             logger.error("Google Drive folder ID not configured for TTT")
+            self._upload_error = (
+                "The camera manager's Soccer-Cam has no Google Drive folder set up."
+            )
+            self._upload_error_retryable = False
             return None
 
         share_urls = []
@@ -377,6 +504,9 @@ class ClipRequestProcessor(QueueProcessor):
                     self.delivery_ledger.record(part_key, url)
             except Exception as e:
                 logger.error(f"Failed to upload {filename} to Drive: {e}")
+                self._upload_error = (
+                    "The Google Drive upload failed; it will be retried."
+                )
                 return None
 
         fulfilled_url = share_urls[0] if len(share_urls) == 1 else ", ".join(share_urls)
@@ -390,6 +520,8 @@ class ClipRequestProcessor(QueueProcessor):
         The URL is single-shot so multi-segment requests always compile first.
         """
         req_id = req["id"]
+        self._upload_error = "The Google Drive upload failed; it will be retried."
+        self._upload_error_retryable = True
         from ..utils.resumable_upload import (
             ResumableUploadError,
             upload_to_resumable_url,
@@ -434,10 +566,16 @@ class ClipRequestProcessor(QueueProcessor):
         Returns (fulfilled_url, upload_paths) or None on failure.
         """
         req_id = req["id"]
+        self._upload_error = "The YouTube upload failed; it will be retried."
+        self._upload_error_retryable = True
         if not self.youtube_uploader:
             logger.error(
                 f"YouTube delivery requested for {req_id} but no YouTube uploader configured"
             )
+            self._upload_error = (
+                "The camera manager's Soccer-Cam isn't connected to YouTube."
+            )
+            self._upload_error_retryable = False
             return None
 
         # YouTube path always produces one video per request.

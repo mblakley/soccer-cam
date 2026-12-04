@@ -83,7 +83,25 @@ content or decision changed.*
 
 ---
 
-## 2026-12-04: onnxruntime-gpu stays below 1.25, and ball detection reports a GPU-to-CPU fallback
+## 2026-12-04: Team Tech Tools failures are reported, not swallowed
+
+**Context.** The 2026-12-04 integration audit found the install's TTT work failing silently: a
+clip request it couldn't deliver stayed open with no reason, a refresh token TTT had revoked was
+retried every minute forever, and a clip whose upload produced no video was reported ready.
+
+**Decision.**
+- A clip request this install can't deliver keeps its status (it is retried on the next poll),
+  and the install reports *why*, once per distinct reason, through TTT's delivery-error route. The
+  reason is a short operational sentence: no footage paths or credentials.
+- Sign-out on `invalid_grant` only. Network errors, 429 and 5xx are "try again later" and keep the
+  session; the 60-second refresh backoff is unchanged.
+- "Ready" means there is a video to watch: no YouTube id, no ready.
+- The built-in default API host is the production API host, not the web app's.
+
+**Rejected.** Releasing a game-session request back to the team on failure: a request the
+install will deliver once the game is trimmed would bounce between states on every poll.
+
+, and ball detection reports a GPU-to-CPU fallback
 
 **Context.** On a GTX 1060 (Pascal, driver 566.14) two runtime combinations failed in the same way:
 - onnxruntime-gpu 1.32 with its `[cuda,cudnn]` extras brings CUDA 13 libraries, which have no
