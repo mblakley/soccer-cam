@@ -506,6 +506,33 @@ class TestProcessRequestDispatch:
         ]
 
     @pytest.mark.asyncio
+    async def test_registered_request_is_released_after_repeated_compile_failures(
+        self, tmp_path
+    ):
+        """Codex review round 9: joining the clips (compile) failing counts too."""
+        storage, _, scope, req = self._registered(tmp_path)
+        work = FakeWorkSource()
+        proc = self._processor(storage, scope, work)
+        req["delivery_method"] = "youtube"
+        with (
+            patch.object(
+                proc,
+                "_extract_segments",
+                new=AsyncMock(return_value=["a.mp4"] * len(req["segments"])),
+            ),
+            patch.object(
+                proc,
+                "_upload_via_youtube",
+                new=AsyncMock(side_effect=RuntimeError("compile timed out")),
+            ),
+        ):
+            for _ in range(proc.CUT_ATTEMPTS):
+                await proc._process_request(req)
+        assert [call.verb for call in work.calls] == ["claim"] * proc.CUT_ATTEMPTS + [
+            "blocked"
+        ]
+
+    @pytest.mark.asyncio
     async def test_archive_of_another_capture_with_the_same_group_name_is_not_used(
         self, tmp_path
     ):
@@ -1317,6 +1344,25 @@ class TestDeliveryProblemReports:
         proc._verified_source = AsyncMock(return_value=None)  # b isn't here
         await proc._process_request(moved)
         assert [c.verb for c in work.calls] == ["blocked"]  # only the failed one
+        assert proc._release_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_a_pending_release_is_dropped_when_the_segments_are_corrected(
+        self, tmp_path
+    ):
+        """Codex review round 9: same recording, corrected segments: not handed back."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture-a"}
+        await proc._report_problem(
+            WorkItem(CLIP, req["id"], req), "cannot cut", retryable=False
+        )
+        work.errors.clear()
+        fixed = dict(req, segments=[{"start_time": 0, "end_time": 3}])
+        proc._verified_source = AsyncMock(return_value=None)
+        await proc._process_request(fixed)
+        assert [c.verb for c in work.calls] == ["blocked"]
         assert proc._release_pending == {}
 
     @pytest.mark.asyncio
