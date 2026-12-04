@@ -237,13 +237,20 @@ class TTTApiClient:
         return bool(self._refresh_token_value or self.is_authenticated())
 
     def clear_session(self) -> None:
-        """Forget the stored session (sign out)."""
-        self._access_token = None
-        self._refresh_token_value = None
-        self._expires_at = None
-        self._token_mtime = None
-        if read_saved_session(self._token_file, self.api_base_url) is not None:
-            self._token_file.unlink(missing_ok=True)
+        """Forget the stored session (sign out).
+
+        Under the refresh lock: a refresh in flight finishes (and saves) first,
+        then is deleted, instead of writing the session back after sign-out."""
+        from video_grouper.utils.locking import FileLock
+
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(self._token_file), timeout=30):
+            self._access_token = None
+            self._refresh_token_value = None
+            self._expires_at = None
+            self._token_mtime = None
+            if read_saved_session(self._token_file, self.api_base_url) is not None:
+                self._token_file.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # Auth (TTT device sign-in)
