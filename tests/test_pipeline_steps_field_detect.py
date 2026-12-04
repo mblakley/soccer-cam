@@ -231,6 +231,7 @@ def test_field_detect_none_url_is_stored_as_disabled():
     from video_grouper.pipeline.steps.field_detect import FieldDetectStepConfig
 
     assert FieldDetectStepConfig(public_model_url=None).public_model_url == ""
+    assert FieldDetectStepConfig(public_model_sha256=None).public_model_sha256 == ""
     assert FieldDetectStepConfig().public_model_url.startswith("https://")
 
 
