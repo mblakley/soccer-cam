@@ -50,8 +50,10 @@ class ClipRequestProcessor(QueueProcessor):
 
     # After a delivery-problem report fails, wait this long before sending it again.
     REPORT_RETRY_SECONDS = 300.0
-    # Failures in a row to prepare a request's clips before it's treated as permanent.
-    PREPARE_ATTEMPTS = 3
+    # Failures in a row to cut or prepare one delivery (cutting the clips, joining
+    # them) before it is taken to be the clips themselves: an exact-recording request
+    # is then handed back.
+    CUT_ATTEMPTS = 3
 
     def __init__(
         self,
@@ -71,6 +73,8 @@ class ClipRequestProcessor(QueueProcessor):
         self.resource_manager = resource_manager
         # Deliveries uploaded but not yet recorded by TTT (see _delivery_key).
         self.delivery_ledger = UploadLedger(storage_path)
+        # Failures in a row to cut or prepare one delivery, by _delivery_key.
+        self._cut_failures: dict[str, int] = {}
         # Requests already reported as waiting for their game video. A pending
         # request comes back on every poll; say it once, not once per poll.
         self._waiting_for_video: set[str] = set()
@@ -87,8 +91,6 @@ class ClipRequestProcessor(QueueProcessor):
         # Exact-recording requests whose release TTT didn't take: the work item
         # (the recording it was decided for) and the reason.
         self._release_pending: dict[str, tuple[WorkItem, str]] = {}
-        # Consecutive failures to prepare a request's clips for delivery, by request.
-        self._prepare_failures: dict[str, int] = {}
 
     @property
     def queue_type(self) -> QueueType:
@@ -223,13 +225,15 @@ class ClipRequestProcessor(QueueProcessor):
                     f"Request {req_id} is missing clips: extracted {len(clip_paths)} of {len(segments)}"
                 )
                 if source is not None:
-                    # The same footage and segments fail the same way on every poll
-                    # (a segment past the end of the video): hand it back once.
-                    await self._release(
-                        work_item,
-                        "Soccer-Cam could not cut every clip from the recording; "
-                        "the camera manager can deliver it by hand.",
-                    )
+                    # A segment past the end of the video fails the same way on every
+                    # poll; a timeout or a busy disk may not. Hand it back only after
+                    # CUT_ATTEMPTS failures in a row of this same delivery.
+                    if self._count_cut_failure(delivery_key) >= self.CUT_ATTEMPTS:
+                        await self._release(
+                            work_item,
+                            "Soccer-Cam could not cut every clip from the recording; "
+                            "the camera manager can deliver it by hand.",
+                        )
                 else:
                     await self._report_problem(
                         work_item,
@@ -248,23 +252,20 @@ class ClipRequestProcessor(QueueProcessor):
                         result = await self._upload_via_drive(req, clip_paths)
                 except Exception as e:
                     # Joining the clips (FFmpeg) failed. It may pass next time (a
-                    # full disk); after PREPARE_ATTEMPTS failures in a row it is taken
+                    # full disk); after CUT_ATTEMPTS failures in a row it is taken
                     # to be the clips themselves, and an exact-recording request is
                     # handed back.
-                    failures = self._prepare_failures.get(req_id, 0) + 1
-                    self._prepare_failures[req_id] = failures
+                    failures = self._count_cut_failure(delivery_key)
                     logger.error(
                         f"Could not prepare clip request {req_id} for delivery "
-                        f"(failure {failures} of {self.PREPARE_ATTEMPTS}): {e}",
+                        f"(failure {failures} of {self.CUT_ATTEMPTS}): {e}",
                         exc_info=True,
                     )
                     self._upload_error = (
                         "Soccer-Cam could not prepare the clips for delivery."
                     )
-                    self._upload_error_retryable = failures < self.PREPARE_ATTEMPTS
+                    self._upload_error_retryable = failures < self.CUT_ATTEMPTS
                     result = None
-                else:
-                    self._prepare_failures.pop(req_id, None)
             else:
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"
@@ -286,6 +287,7 @@ class ClipRequestProcessor(QueueProcessor):
                 )
                 return
             fulfilled_url, upload_paths = result
+            self._cut_failures.pop(delivery_key, None)
             self.delivery_ledger.record(delivery_key, fulfilled_url)
             if not await self._complete(
                 work_item, fulfilled_url, len(segments), delivery_key
@@ -306,6 +308,16 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(f"Error processing clip request {req_id}: {e}", exc_info=True)
         finally:
             self._cleanup_temp_files(clip_paths, upload_paths)
+
+    def _count_cut_failure(self, delivery_key: str) -> int:
+        """Count one more failure in a row to cut or prepare this delivery; at
+        CUT_ATTEMPTS the count starts over (the caller gives up on it)."""
+        failures = self._cut_failures.get(delivery_key, 0) + 1
+        if failures >= self.CUT_ATTEMPTS:
+            self._cut_failures.pop(delivery_key, None)
+        else:
+            self._cut_failures[delivery_key] = failures
+        return failures
 
     @staticmethod
     def _delivery_key(req: dict) -> str:
