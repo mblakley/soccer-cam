@@ -275,6 +275,13 @@ Section "Install" SecInstall
 
     !insertmacro WritePhase "files-copied"
 
+    ; The update-check choice from the privacy page (privacy_page.nsh).
+    ; Written BEFORE the service is registered or started: the service
+    ; applies it to config.ini as it starts, ahead of its first update
+    ; check, so a "no" is honoured from the very first start -- and if the
+    ; write fails, the install stops before an auto-start service exists.
+    !insertmacro WriteUpdateChoice
+
     ; Register the Windows service with delayed-auto-start so it
     ; survives reboots without slowing boot. pywin32's
     ; HandleCommandLine "install" verb FAILS when the service already
@@ -341,12 +348,6 @@ Section "Install" SecInstall
     CreateShortCut "$DESKTOP\Soccer-Cam.lnk" "$INSTDIR\SoccerCamTray.exe" "" "$INSTDIR\icon.ico"
 
     !insertmacro WritePhase "scheduled-task-registered"
-
-    ; The update-check choice from the privacy page (privacy_page.nsh).
-    ; Written BEFORE the service starts: the service applies it to
-    ; config.ini as it starts, ahead of its first update check, so a "no"
-    ; is honoured from the very first start.
-    !insertmacro WriteUpdateChoice
 
     ; Start the service so the FastAPI wizard at :8765 is reachable
     ; before the tray opens the browser. Skip in silent mode so /S
