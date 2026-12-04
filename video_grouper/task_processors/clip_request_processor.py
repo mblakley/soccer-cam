@@ -47,6 +47,10 @@ class ClipRequestProcessor(QueueProcessor):
     5. Complete it with the delivered URL
     """
 
+    # Failures in a row to cut (or prepare) a delivery before an exact-recording
+    # request is taken to be uncuttable and handed back.
+    CUT_ATTEMPTS = 3
+
     def __init__(
         self,
         storage_path: str,
@@ -65,6 +69,8 @@ class ClipRequestProcessor(QueueProcessor):
         self.resource_manager = resource_manager
         # Deliveries uploaded but not yet recorded by TTT (see _delivery_key).
         self.delivery_ledger = UploadLedger(storage_path)
+        # Failures in a row to cut or prepare one delivery, by _delivery_key.
+        self._cut_failures: dict[str, int] = {}
         # Requests already reported as waiting for their game video. A pending
         # request comes back on every poll; say it once, not once per poll.
         self._waiting_for_video: set[str] = set()
@@ -173,10 +179,16 @@ class ClipRequestProcessor(QueueProcessor):
                     f"Request {req_id} is missing clips: extracted {len(clip_paths)} of {len(segments)}"
                 )
                 if source is not None:
-                    # The same footage and segments fail the same way on every poll
-                    # (a segment past the end of the video): hand it back once.
-                    await self._release(work_item, "segments could not be cut")
+                    # A segment past the end of the video fails the same way on every
+                    # poll; a timeout or a busy disk may not. Hand it back only after
+                    # CUT_ATTEMPTS failures in a row of this same delivery.
+                    failures = self._cut_failures.get(delivery_key, 0) + 1
+                    self._cut_failures[delivery_key] = failures
+                    if failures >= self.CUT_ATTEMPTS:
+                        self._cut_failures.pop(delivery_key, None)
+                        await self._release(work_item, "segments could not be cut")
                 return
+            self._cut_failures.pop(delivery_key, None)
 
             # Dispatch on delivery method
             delivery_method = req.get("delivery_method", "external_storage")
