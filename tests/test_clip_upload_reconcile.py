@@ -199,7 +199,13 @@ class TestRestartAfterUpload:
         processor = _processor(tmp_path, uploader)
         await processor.process_item(_clip_task(tmp_path))
 
-        assert _ready_ids(processor.api_client) == [None]
+        # No video, so not ready: TTT is told the clip failed, never "ready" with no id.
+        assert _ready_ids(processor.api_client) == []
+        statuses = [
+            c.kwargs.get("status")
+            for c in processor.api_client.update_clip.call_args_list
+        ]
+        assert statuses[-1] == "failed"
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
 
     @pytest.mark.asyncio
@@ -268,6 +274,25 @@ class TestRestartAfterUpload:
         ready = second.api_client.update_highlight.call_args
         assert ready.kwargs["youtube_video_id"] == "yt-h"
         assert UploadLedger(str(tmp_path)).get("highlight:hhh-444") is None
+
+    @pytest.mark.asyncio
+    async def test_a_highlight_with_no_video_is_failed_not_ready(self, tmp_path):
+        """No YouTube video (not connected, or discarded): the reel is failed, never
+        "ready" with nothing to watch."""
+        (tmp_path / "Reel.mp4").write_bytes(b"reel")
+        task = HighlightCompilationTask(
+            highlight_id="hhh-555",
+            title="Reel",
+            player_name="",
+            clip_local_paths=(),
+            output_dir=str(tmp_path),
+        )
+        object.__setattr__(task, "execute", AsyncMock(return_value=True))
+        processor = _processor(tmp_path, None)
+        await processor.process_item(task)
+        processor.api_client.update_highlight.assert_awaited_once_with(
+            "hhh-555", status="failed"
+        )
 
 
 class TestUploaderReportsTheIdFirst:

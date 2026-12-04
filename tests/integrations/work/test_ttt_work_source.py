@@ -261,7 +261,7 @@ async def test_blocked_recorded_clip_hands_the_claim_back():
     item = _item(CLIP, {"recording_source": {"recording_id": "capture"}})
     await source.blocked(item, "footage no longer verifiable")
     client.release_recorded_clip_request.assert_called_once_with(
-        "w-1", "install", "capture"
+        "w-1", "install", "capture", "footage no longer verifiable"
     )
     # Already cancelled, fulfilled or reassigned: nothing left to hand back.
     for status in (404, 409):
@@ -272,6 +272,29 @@ async def test_blocked_recorded_clip_hands_the_claim_back():
     client.release_recorded_clip_request.side_effect = TTTApiError(
         "down", status_code=502
     )
+    with pytest.raises(TTTApiError):
+        await source.blocked(item, "again")
+
+
+@pytest.mark.asyncio
+async def test_blocked_game_clip_reports_why_it_is_not_delivered():
+    """A game-session clip request keeps its status; TTT shows the requester the reason
+    (integration audit 2026-12-04, item 6). An older TTT without the route, or a request
+    fulfilled or cancelled meanwhile, is not an error."""
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    item = _item(CLIP, {"game_session_id": "gs-1"})
+    await source.blocked(item, "The YouTube upload failed")
+    client.report_clip_delivery_error.assert_called_once_with(
+        "w-1", "The YouTube upload failed"
+    )
+    client.release_recorded_clip_request.assert_not_called()
+    for status in (404, 405, 409):
+        client.report_clip_delivery_error.side_effect = TTTApiError(
+            "gone", status_code=status
+        )
+        await source.blocked(item, "again")
+    client.report_clip_delivery_error.side_effect = TTTApiError("down", status_code=502)
     with pytest.raises(TTTApiError):
         await source.blocked(item, "again")
 
@@ -306,7 +329,7 @@ async def test_claim_clip_other_errors_propagate():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("camera_id, sent", [("cam-xyz", "cam-xyz"), (None, "")])
+@pytest.mark.parametrize("camera_id, sent", [("cam-xyz", "cam-xyz"), (None, None)])
 async def test_claim_reel_sends_camera_id_and_passes_a_lost_race_through(
     camera_id, sent
 ):
@@ -488,7 +511,6 @@ _UNSUPPORTED = [
     ("latest", PROCESS_RECORDING, ()),
     ("latest", REPROCESS, ()),
     ("progress", CLIP, ("step",)),
-    ("blocked", CLIP, ("reason",)),
     ("blocked", PROCESS_RECORDING, ("reason",)),
     ("blocked", REPROCESS, ("reason",)),
     ("fail", CLIP, ("error",)),

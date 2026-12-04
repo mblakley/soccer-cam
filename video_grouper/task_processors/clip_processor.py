@@ -172,7 +172,9 @@ class ClipProcessor(QueueProcessor):
                 success = await task.execute()
                 if success:
                     task.youtube_video_id = await self._upload_clip(task)
-            task.status_to_report = "ready" if success else "failed"
+            # A clip is watched on YouTube: without a video it is not ready.
+            ready = success and bool(task.youtube_video_id)
+            task.status_to_report = "ready" if ready else "failed"
 
         # Checkpoint the result before calling TTT. A restart can resume the
         # acknowledgement with the same YouTube ID.
@@ -230,7 +232,9 @@ class ClipProcessor(QueueProcessor):
                             return
                         if task.source_is_current():
                             task.youtube_video_id = await self._upload_clip(task)
-                            task.status_to_report = "ready"
+                            task.status_to_report = (
+                                "ready" if task.youtube_video_id else "failed"
+                            )
                     elif not success and task.source_is_current():
                         task.status_to_report = "failed"
                 if task.status_to_report is None:
@@ -331,6 +335,12 @@ class ClipProcessor(QueueProcessor):
                 if task.player_name
                 else "",
             )
+            if youtube_video_id is None:
+                # A reel is watched on YouTube: without a video it is not ready.
+                await self.api_client.update_highlight(
+                    task.highlight_id, status="failed"
+                )
+                return
 
         # Update highlight record
         recorded = await self.api_client.update_highlight(

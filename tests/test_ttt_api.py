@@ -909,3 +909,118 @@ def test_second_client_adopts_a_refresh_instead_of_reusing_the_token(tmp_path):
     b.refresh_token()  # b still holds r1 in memory
     b._http.post.assert_not_called()
     assert b._refresh_token_value == "r2"
+
+
+def _signed_in(tmp_path, *, expires_in=3600):
+    """A client with a saved session whose access token is still fresh."""
+    import time as _time
+    from unittest.mock import MagicMock
+
+    c = _client(tmp_path)
+    c._access_token = "old.e30.s"
+    c._refresh_token_value = "refresh-1"
+    c._expires_at = _time.time() + expires_in
+    c._save_tokens()
+    c._http = MagicMock()
+    return c
+
+
+def test_a_refused_refresh_token_signs_the_install_out(tmp_path):
+    """TTT answers 403 invalid_grant to a revoked refresh token. No retry can revive it,
+    so the install signs out (and asks for a sign-in) instead of retrying every minute
+    while looking signed in (integration audit 2026-12-04)."""
+    c = _signed_in(tmp_path, expires_in=-10)
+    c._http.post.return_value = _mock_response(
+        403, text='{"detail":"invalid_grant: refresh token rejected"}'
+    )
+    assert c.ensure_signed_in() is False
+    assert c.has_session() is False
+    assert not c._token_file.exists()
+
+
+def test_a_refresh_ttt_cannot_answer_now_keeps_the_session(tmp_path):
+    """Offline, rate limited or TTT down: the session is kept for the next try."""
+    c = _signed_in(tmp_path, expires_in=-10)
+    for status in (429, 503):
+        c._refresh_retry_at = 0.0
+        c._http.post.return_value = _mock_response(status, text='{"detail":"later"}')
+        assert c.ensure_signed_in() is False
+        assert c.has_session() is True
+
+
+def test_a_401_refreshes_once_and_retries(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.request.side_effect = [
+        _mock_response(401, text='{"detail":"expired"}'),
+        _mock_response(200, json_data=[{"team_id": "t"}]),
+    ]
+    c._http.post.return_value = _mock_response(
+        200,
+        json_data={
+            "access_token": "new.e30.s",
+            "refresh_token": "refresh-2",
+            "expires_in": 3600,
+        },
+    )
+    assert c._request("GET", "https://ttt.example/api/device-link/me") == [
+        {"team_id": "t"}
+    ]
+    assert c._http.post.call_count == 1
+    retried = c._http.request.call_args_list[1]
+    assert retried.kwargs["headers"]["Authorization"] == "Bearer new.e30.s"
+
+
+def test_a_second_401_is_an_error_not_a_loop(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(401, text='{"detail":"no"}')
+    c._http.post.return_value = _mock_response(
+        200,
+        json_data={
+            "access_token": "new.e30.s",
+            "refresh_token": "refresh-2",
+            "expires_in": 3600,
+        },
+    )
+    with pytest.raises(TTTApiError) as err:
+        c._request("GET", "https://ttt.example/api/device-link/me")
+    assert err.value.status_code == 401
+    assert c._http.request.call_count == 2
+
+
+def test_reel_claim_and_blocker_omit_an_unknown_camera(tmp_path):
+    """TTT validates camera_id as a UUID: "" was a 422 on every moment-tagger reel."""
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(200, json_data={})
+    c.claim_highlight("r-1", None, "machine-1")
+    assert c._http.request.call_args.kwargs["json"] == {"machine_id": "machine-1"}
+    c.report_blocker("r-1", None, "no footage")
+    assert c._http.request.call_args.kwargs["json"] == {"reason": "no footage"}
+    c.claim_highlight("r-1", "cam-1", None)
+    assert c._http.request.call_args.kwargs["json"] == {
+        "machine_id": None,
+        "camera_id": "cam-1",
+    }
+
+
+def test_clip_delivery_problems_reach_ttt(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(200, json_data={})
+    c.report_clip_delivery_error("q-1", "x" * 600)
+    args, kwargs = c._http.request.call_args
+    assert args == (
+        "PATCH",
+        "https://ttt.example/api/internal/device-link/clip-requests/q-1/delivery-error",
+    )
+    assert kwargs["json"] == {"reason": "x" * 500}
+    c.release_recorded_clip_request("q-1", "m", "rec", "segments could not be cut")
+    kwargs = c._http.request.call_args.kwargs
+    assert kwargs["params"] == {"machine_id": "m", "recording_id": "rec"}
+    assert kwargs["json"] == {"reason": "segments could not be cut"}
+    c.release_recorded_clip_request("q-1", "m", "rec")
+    assert "json" not in c._http.request.call_args.kwargs
+
+
+def test_default_endpoint_is_the_production_api_host():
+    # The web app's host answers 404 for every API route; installs built without
+    # SOCCER_CAM_TTT_API_BASE_URL must still reach the API.
+    assert _DEFAULT_API_BASE_URL == "https://api.teamtechtools.com"
