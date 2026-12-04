@@ -491,13 +491,19 @@ class TestProcessRequestDispatch:
         self, tmp_path
     ):
         # A segment past the end of the video fails on every attempt: hand it back once
-        # rather than claim and fail on every poll.
+        # rather than claim and fail on every poll. A single failure (a timeout) is
+        # retried: only CUT_ATTEMPTS in a row of the same delivery hand it back.
         storage, _, scope, req = self._registered(tmp_path)
         work = FakeWorkSource()
         proc = self._processor(storage, scope, work)
         with patch.object(proc, "_extract_segments", new=AsyncMock(return_value=[])):
+            for _ in range(proc.CUT_ATTEMPTS - 1):
+                await proc._process_request(req)
+            assert "blocked" not in [call.verb for call in work.calls]
             await proc._process_request(req)
-        assert [call.verb for call in work.calls] == ["claim", "blocked"]
+        assert [call.verb for call in work.calls] == ["claim"] * proc.CUT_ATTEMPTS + [
+            "blocked"
+        ]
 
     @pytest.mark.asyncio
     async def test_archive_of_another_capture_with_the_same_group_name_is_not_used(
