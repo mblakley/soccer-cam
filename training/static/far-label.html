@@ -20,6 +20,11 @@
   #wrap { position:absolute; left:0; top:0; transform-origin:0 0; line-height:0; }
   #img { display:block; }
   #ov { position:absolute; inset:0; pointer-events:none; }
+  /* the close-up sits in its own column so it never covers (and swallows clicks on) the frame */
+  #stage { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-start; }
+  #view { flex:1 1 640px; }
+  #magCol { flex:0 0 300px; display:flex; flex-direction:column; gap:6px; align-items:center; }
+  #mag { width:300px; height:300px; background:#000; border:2px solid var(--color-border); border-radius:6px; }
   .bar { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; padding:10px; max-width:1700px; margin:0 auto; }
   button { background:var(--color-bg-hover); color:var(--color-text-primary); border:1px solid var(--color-border); border-radius:8px; padding:9px 14px; font-size:14px; cursor:pointer; }
   button:hover { background:var(--color-bg-hover); }
@@ -62,11 +67,15 @@
       <canvas id="ov"></canvas>
     </div>
   </div>
+  <div id="magCol">
+    <canvas id="mag" width="300" height="300" title="Native-resolution close-up"></canvas>
+    <span id="magLbl" class="pill">close-up</span>
+  </div>
 </div>
 
 <div class="bar">
   <button id="bConfirm" class="primary" title="Accept the marked hint as the ball">✓ Hint is correct <kbd>C</kbd></button>
-  <button id="bNot" class="warn">Ball not visible <kbd>N</kbd></button>
+  <button id="bNot" class="warn" title="No game ball can be seen: off-screen, hidden, or the marked object is a different ball">No game ball visible <kbd>N</kbd></button>
   <button id="bOut" class="warn">Out of play / off field <kbd>O</kbd></button>
   <button id="bObsc" class="warn" title="Ball occluded behind a player - click its best-guess position from the blue/orange ghost path">Obscured <kbd>B</kbd></button>
   <button id="bDist" class="warn" title="Mark each ball-like decoy (bench/sideline/adjacent-field ball) by clicking it — several per frame allowed; press D or Esc to exit">Distractors: click each <kbd>D</kbd></button>
@@ -81,7 +90,8 @@
   <b>far ball to review</b>. The arrow points at the marked ball from below-left (tip stops short so the ball
   stays visible): green = hint not yet reviewed (amber = the frame has no hint), red = saved (you accepted or placed it; saved rows with a non-human source show purple).
   <b>Click</b> the ball to fix it, or <kbd>C</kbd> to accept the hint (both auto-advance to the next far ball).
-  <kbd>N</kbd> not visible, <kbd>O</kbd> out of play. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
+  <kbd>N</kbd> no game ball visible (off-screen, hidden, or a different ball), <kbd>O</kbd> out of play.
+  The close-up (right of the frame) shows the native pixels ×4 around the mark, or around the pointer while it is over the frame. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
   (dashed yellow circle). <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
   several allowed, no auto-advance; <kbd>D</kbd>/<kbd>Esc</kbd> exits — then still judge the game ball itself).
   Scroll = zoom, drag = pan.
@@ -176,11 +186,17 @@ function clampPan(){
 
 // Arrow pointing IN at (nx,ny) from the lower-left; tip stops short so the ball
 // stays visible. Coords are NATURAL px (canvas is natural-sized, transformed with wrap).
+// Canvas ignores CSS custom properties: resolve "var(--token)" to the stylesheet's value.
+function cssColor(c){
+  const m=/^var\((--[\w-]+)\)$/.exec(c);
+  return m ? (getComputedStyle(document.documentElement).getPropertyValue(m[1]).trim() || "#ffffff") : c;
+}
 function arrowMark(nx,ny,color,dashed,k){
   const gap=20*k, len=60*k, head=18*k;        // gap = clearance so the ball shows
   const dx=0.6, dy=-0.8;                        // direction tail->ball (up-right)
   const tipx=nx-dx*gap, tipy=ny-dy*gap;         // arrowhead apex, just outside the ball
   const tailx=nx-dx*(gap+len), taily=ny-dy*(gap+len);
+  color=cssColor(color);
   ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=Math.max(2,4*k);
   ctx.setLineDash(dashed?[8*k,5*k]:[]);
   ctx.beginPath(); ctx.moveTo(tailx,taily); ctx.lineTo(tipx,tipy); ctx.stroke();
@@ -194,8 +210,10 @@ function arrowMark(nx,ny,color,dashed,k){
 function draw(){
   ctx.clearRect(0,0,ov.width,ov.height);
   const f=frame(); const k=baseScale/z;
-  (f.context||[]).forEach(c=>{ const gx=c.x-f.crop_x0, gy=c.y-f.crop_y0, r=Math.max(3,5*k);
-    ctx.beginPath(); ctx.arc(gx,gy,r,0,2*Math.PI); ctx.fillStyle=c.df<0?"rgba(80,170,255,0.55)":"rgba(255,160,40,0.55)"; ctx.fill(); });
+  // ghost path = the hint's position in neighbouring frames; hollow rings so a ball under one stays visible
+  (f.context||[]).forEach(c=>{ const gx=c.x-f.crop_x0, gy=c.y-f.crop_y0, r=Math.max(6,8*k);
+    ctx.beginPath(); ctx.arc(gx,gy,r,0,2*Math.PI); ctx.setLineDash([]); ctx.lineWidth=Math.max(0.6,1.5*k);
+    ctx.strokeStyle=c.df<0?"rgba(80,170,255,0.8)":"rgba(255,160,40,0.8)"; ctx.stroke(); });
   const lab=labels[f.frame_idx];
   if (lab && lab.action==="obscured" && lab.x!=null){ const ox=lab.x-f.crop_x0, oy=lab.y-f.crop_y0;
     ctx.strokeStyle="#ffd24a"; ctx.lineWidth=Math.max(2,3*k); ctx.setLineDash([6*k,4*k]);
@@ -208,10 +226,29 @@ function draw(){
   if (lab && lab.distractors){  // decoy balls = NOT the game ball (identity negatives)
     for (const d of lab.distractors) xMark(d[0]-f.crop_x0, d[1]-f.crop_y0, "var(--color-warning)", k);
   }
+  if (lab && lab.x!=null) drawMag(lab.x-f.crop_x0, lab.y-f.crop_y0, "close-up: saved");
+  else if (isSeeded(f) && f.hint_x!=null) drawMag(f.hint_x-f.crop_x0, f.hint_y-f.crop_y0, "close-up: hint");
+  else drawMag(null, null, "close-up: point at the frame");
+}
+// Close-up: native pixels x4 around (nx,ny) (natural strip px), so a far ball is judged at
+// full resolution while the main view keeps the wide context.
+const mag=document.getElementById("mag"), mctx=mag.getContext("2d"), MAGX=4;
+function drawMag(nx,ny,label){
+  const s=mag.width/MAGX;
+  mctx.fillStyle="#000"; mctx.fillRect(0,0,mag.width,mag.height);
+  document.getElementById("magLbl").textContent=label;
+  if (!img.naturalWidth || nx==null) return;
+  mctx.imageSmoothingEnabled=false;
+  mctx.drawImage(img, nx-s/2, ny-s/2, s, s, 0, 0, mag.width, mag.height);
+  const c=mag.width/2;
+  mctx.strokeStyle="rgba(80,255,120,0.9)"; mctx.lineWidth=1.5;
+  mctx.beginPath(); mctx.arc(c,c,22,0,2*Math.PI); mctx.stroke();
+  mctx.beginPath(); mctx.moveTo(c-40,c); mctx.lineTo(c-26,c); mctx.moveTo(c+26,c); mctx.lineTo(c+40,c);
+  mctx.moveTo(c,c-40); mctx.lineTo(c,c-26); mctx.moveTo(c,c+26); mctx.lineTo(c,c+40); mctx.stroke();
 }
 function xMark(nx,ny,color,k){
   const s=16*k;
-  ctx.strokeStyle=color; ctx.lineWidth=Math.max(2,3.5*k); ctx.setLineDash([]);
+  ctx.strokeStyle=cssColor(color); ctx.lineWidth=Math.max(2,3.5*k); ctx.setLineDash([]);
   ctx.beginPath();
   ctx.moveTo(nx-s,ny-s); ctx.lineTo(nx+s,ny+s);
   ctx.moveTo(nx-s,ny+s); ctx.lineTo(nx+s,ny-s);
@@ -238,10 +275,16 @@ view.addEventListener("wheel",(e)=>{
   clampPan(); applyTransform();
 },{passive:false});
 
+view.addEventListener("pointerleave",()=>{ if(!dragging && frames.length) draw(); });
 // drag to pan / click to label
 view.addEventListener("pointerdown",(e)=>{ dragging=true; moved=0; sx=e.clientX; sy=e.clientY; stx=tx; sty=ty; view.setPointerCapture(e.pointerId); });
 view.addEventListener("pointermove",(e)=>{
-  if(!dragging) return;
+  if(!dragging){
+    const [nx,ny]=toNatural(e.clientX,e.clientY);
+    if (nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight) drawMag(nx,ny,"close-up: pointer");
+    else if (frames.length) draw();   // off the image: back to the saved/hint close-up
+    return;
+  }
   const dx=e.clientX-sx, dy=e.clientY-sy; moved=Math.max(moved, Math.abs(dx)+Math.abs(dy));
   tx=stx+dx; ty=sty+dy; clampPan(); applyTransform();
 });
@@ -286,7 +329,8 @@ function isFar(f){ return f.hint_y <= FARY; }
 // legacy manifests use an older key for the seeded flag; a frame with neither flag has no hint
 function isSeeded(f){ return Boolean(f.seeded ?? f.autocam ?? false); }
 // action "none" = only decoys marked so far — the game ball itself still needs judging
-function needsReview(f){ const l=labels[f.frame_idx]; return (!l || l.source!=="human" || l.action==="none") && (isFar(f) || !isSeeded(f)); }
+// review_all sets (every hint is a candidate for a person to judge) review every frame, not just far ones
+function needsReview(f){ const l=labels[f.frame_idx]; return (!l || l.source!=="human" || l.action==="none") && (M.review_all || isFar(f) || !isSeeded(f)); }
 function gotoFar(){ for(let k=1;k<=frames.length;k++){ const i=(cur+k)%frames.length; if(needsReview(frames[i])){ cur=i; show(); return; } } finish(); }
 // After labeling, advance to the next far/gap frame needing review; if none remain,
 // fall back to sweeping any still-unlabeled frame (so NORMAL-ball sets, which the far
