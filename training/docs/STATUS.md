@@ -19,6 +19,10 @@ replaced by a single sync call in separate work. Branch `fix/ttt-idle-lookups`:
   (another install may hold the footage), and its clips were fetched again each minute. They are
   now re-checked against local files, and fetched again when the footage turns up, when the reel
   is retried or re-rendered, or every 10 minutes (the listing doesn't show a clip edit).
+- **Installer and updater end-to-end tests** ran nowhere and had broken. The updater tests now
+  stand in for the packaged Windows app. The installer round trips are skipped without
+  administrator rights or where Soccer-Cam is installed (they would remove parts of that
+  install), and the Windows build runs them, required to run.
 
 ## 2026-12-04 — Team Tech Tools integration: no more silent failures
 

@@ -379,6 +379,16 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
     # --- Signing, request 2 of 2: the installer -------------------------------
+    # The installer's install/uninstall round trips need NSIS and
+    # administrator rights, on a machine without Soccer-Cam installed: this
+    # runner. The updater's end-to-end tests run with them.
+    - name: Test the installer and the updater end to end
+      env:
+        SOCCER_CAM_REQUIRE_INSTALLER_TESTS: "1"
+      run: |
+        uv run pytest tests/test_installer.py tests/test_update_e2e.py -q -rs
+        if ($LASTEXITCODE -ne 0) { throw "installer or updater tests failed" }
+
     - name: Upload the unsigned installer
       if: env.SIGNING == 'true'
       id: unsigned-installer
