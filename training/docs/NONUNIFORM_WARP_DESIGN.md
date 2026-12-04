@@ -82,7 +82,7 @@ zero cost in any of the three areas below. Prefer it.
   by nothing under `video_grouper/` **[R]**. The project has already chosen round balls over
   reallocated pixels, on evidence.
 - **`training/docs/DECISIONS.md:1220-1223` — the pipeline already perspective-normalizes in
-  software**, isotropically, at trained-model-training time.
+  software**, isotropically, at training time.
 
 **Where the covering docs are stale:** `PERSPECTIVE_NORMALIZED_DETECTOR.md` and `TILING_PLAN.md`
 are both pre-pivot (June and April respectively) and describe a 7×3×640 YOLO tile detector that is
