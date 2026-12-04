@@ -378,7 +378,7 @@ far-ball recovery it's for. **But the fused candidates contain the ball 97% @R20
 realises only ~0.41 of a ~1.0 ceiling: on this hard clip the bottleneck is the **tracker's selection**
 (greedy acquisition locks on a brighter player distractor), not detection — large CPU-only headroom for
 the Phase-2 multi-hypothesis tracker. Validation pipeline (dump → far-label set → human GT → score vs
-the reference model) is now turnkey for the rest of Mark's clips.
+the app's framing) is now turnkey for the rest of Mark's clips.
 
 **Fix from EXP-8 — motion-protected suppression (`measurements.suppress_static_candidates(..., motion=)`):**
 the diagnostics showed my static-suppression was *deleting the nearly-static deep-corner ball as
@@ -392,8 +392,8 @@ Remaining gap (0.52 vs 0.93 ceiling) is the greedy tracker's selection — the P
 ### EXP-9 (2026-06-16): the 0.52 wall is detector FALSE-POSITIVES, not the tracker — static-aware selection wins; beam-MHT fails
 
 Closing the 0.52→0.93-ceiling gap on Spencerport clip-1. First built the turnkey clip-scoring harness
-(`clip_eval.py`, generalising `iron_eval` to the far-label format) and **reproduced EXP-8 exactly**
-(app framing 0.014, fused 0.521 @R400, ceiling 1.00@400/0.97@200). Then a per-frame miss audit found the
+(`clip_eval.py`, generalising `iron_eval` to the far-label format) and **re-ran EXP-8**
+(app framing 0.014 matched; fused 0.521 @R400 this run vs EXP-8's 0.41, ceiling 1.00@400/0.97@200). Then a per-frame miss audit found the
 selection failure is concrete:
 
 - **Detector false-positives, not tracker weakness.** champion-J fires **persistent high-score (0.81–0.96)

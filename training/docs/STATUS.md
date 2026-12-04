@@ -1777,9 +1777,8 @@ and registered:
 
 ## Server + access
 
-GPU server **DESKTOP-5L867J8** (GTX 1060 6GB; CUDA visible from WinRM). Footage + CUDA are
-local there — run training there, not on this dev box. Credential: CliXml at
-`%LOCALAPPDATA%\credentials\desktop5l-training.xml` (the server's training account).
+The GPU training server (GTX 1060 6GB; CUDA visible from WinRM). Footage + CUDA are
+local there — run training there, not on this dev box. Credentials for the server's training account are kept outside the repo.
 T:\ = the training server's video share (test folder). Bash tool strips Windows backslashes — use `/c/...`.
 
 ### Processes (server + remote workers)
@@ -1801,7 +1800,7 @@ T:\ = the training server's video share (test folder). Bash tool strips Windows 
 ```
 F: (USB, 15TB)   — PERMANENT archive. Original videos (F:\Heat_2012s, F:\Flash_2013s),
                    pack files (F:/training_data/tile_packs/{game_id}/*.pack). Server only.
-D: (HDD, ~1.8TB) — SERVING (SMB-shared \\192.168.86.152\training). manifest.db per game,
+D: (HDD, ~1.8TB) — SERVING (SMB-shared on the LAN). manifest.db per game,
                    staged packs (restored from F: on demand), review packets, deploy files.
 G: (SSD, ~271GB) — PROCESSING (local). registry.db, work_queue.db, per-game work dirs.
                    The v3 rolling working set lives here — it CANNOT hold the full corpus.
