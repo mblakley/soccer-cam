@@ -135,6 +135,11 @@ def skipped_file_names(
     }
 
 
+# The availability record of a group whose latest upload YouTube hasn't been asked
+# about yet (see DirectoryState.record_uploaded_video). Due at once.
+UNCHECKED_AVAILABILITY = {"outcome": "unchecked", "next_check": 0, "videos": {}}
+
+
 class DirectoryState:
     """Represents the state of files in a directory with state tracking.
 
@@ -729,16 +734,35 @@ class DirectoryState:
     def record_uploaded_video(
         self, kind: str, video_id: str, playback_spans: list[CameraSpan] | None = None
     ) -> None:
-        """Remember that *kind* is already on YouTube as *video_id*."""
-        self._update_state_field(
-            "uploaded_videos",
-            {kind: video_id},
-            merge=True,
-            other_maps={"uploaded_video_timelines": {video_id: playback_spans}}
-            if playback_spans
-            else None,
-            strict=True,
-        )
+        """Remember that *kind* is already on YouTube as *video_id*.
+
+        In the same write, a group with no availability record is marked
+        "unchecked": YouTube hasn't been asked whether this upload plays, so a
+        restart before that check must not restore the group as published.
+        """
+
+        def assign(state_data: dict) -> None:
+            for field, updates in (
+                ("uploaded_videos", {kind: video_id}),
+                (
+                    "uploaded_video_timelines",
+                    {video_id: playback_spans} if playback_spans else None,
+                ),
+            ):
+                if updates is None:
+                    continue
+                existing = state_data.get(field)
+                state_data[field] = {
+                    **(existing if isinstance(existing, dict) else {}),
+                    **updates,
+                }
+            if not isinstance(state_data.get("youtube_availability"), dict):
+                state_data["youtube_availability"] = {
+                    **UNCHECKED_AVAILABILITY,
+                    "videos": {},
+                }
+
+        self._update_state("uploaded_videos", assign, strict=True)
 
     def get_uploaded_video_timelines(
         self, *, strict: bool = False

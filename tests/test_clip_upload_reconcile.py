@@ -382,3 +382,71 @@ class TestStaleReceipts:
         api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "pending", None)
         api.claim_clip.assert_not_called()
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
+
+
+class TestLeasedReceiptsAreKeyedByAttempt:
+    """Codex review round 2 (2026-12-04): an upload is reusable only by the render it
+    was made for."""
+
+    def _leased(self, tmp_path, attempt):
+        task = _clip_task(tmp_path)
+        task.render_plan = {"attempt_id": attempt}
+        return task
+
+    @pytest.mark.asyncio
+    async def test_a_new_attempt_never_reuses_an_older_attempts_upload(self, tmp_path):
+        ledger = UploadLedger(str(tmp_path))
+        ledger.record("clip:ccc-333:a-old", "old-cut")
+        ledger.record("clip:ccc-333", "pre-upgrade")
+        api = MagicMock()
+        api.claim_clip = AsyncMock(
+            return_value={"clip_start_offset": 1, "clip_end_offset": 5}
+        )
+        api.finish_clip = AsyncMock(return_value={})
+        uploader = _uploader_that_accepts("new-cut")
+        processor = _processor(tmp_path, uploader, api=api)
+        task = self._leased(tmp_path, "a-new")
+        with patch.object(type(task), "source_is_current", return_value=True):
+            await processor.process_item(task)
+        uploader.upload_video.assert_called_once()
+        api.finish_clip.assert_awaited_once_with("ccc-333", "a-new", "ready", "new-cut")
+        assert ledger._read() == {}
+
+    @pytest.mark.asyncio
+    async def test_the_same_attempt_resumed_reuses_its_upload(self, tmp_path):
+        UploadLedger(str(tmp_path)).record("clip:ccc-333:a-1", "yt-1")
+        api = MagicMock()
+        api.claim_clip = AsyncMock(
+            return_value={"clip_start_offset": 1, "clip_end_offset": 5}
+        )
+        api.finish_clip = AsyncMock(return_value={})
+        uploader = _uploader_that_accepts("should-not-upload")
+        processor = _processor(tmp_path, uploader, api=api)
+        task = self._leased(tmp_path, "a-1")
+        with patch.object(type(task), "source_is_current", return_value=True):
+            await processor.process_item(task)
+        uploader.upload_video.assert_not_called()
+        api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "ready", "yt-1")
+
+    @pytest.mark.asyncio
+    async def test_a_lost_attempt_drops_its_upload(self, tmp_path):
+        ledger = UploadLedger(str(tmp_path))
+        ledger.record("clip:ccc-333:a-1", "yt-1")
+        api = MagicMock()
+        api.claim_clip = AsyncMock(return_value=None)  # 409: no longer ours
+        processor = _processor(tmp_path, _uploader_that_accepts(), api=api)
+        task = self._leased(tmp_path, "a-1")
+        with patch.object(type(task), "source_is_current", return_value=True):
+            await processor.process_item(task)
+        assert ledger.get("clip:ccc-333:a-1") is None
+
+
+def test_confirming_a_saved_upload_signs_in_first():
+    """A fresh uploader after a restart has no client; without signing in every poll
+    failed and a dead id was kept."""
+    up = YouTubeUploader.__new__(YouTubeUploader)
+    up.youtube = None
+    up.skip_upload = False
+    with patch.object(YouTubeUploader, "_authenticate_headless", return_value=False):
+        with pytest.raises(RuntimeError, match="sign in"):
+            up.confirm_upload_settled("vid")

@@ -197,6 +197,8 @@ def test_saved_full_field_video_only_finishes_an_upload_without_a_tracked_output
     storage, group = _make_group(tmp_path)
     state = DirectoryState(str(group), str(storage))
     state.record_uploaded_video("raw", "fullfield1")
+    assert state.get_youtube_availability()["outcome"] == "unchecked"
+    state.set_youtube_availability(None)  # YouTube said it plays
 
     assert not YoutubeUploadTask(group_dir=group.name).restore_completed_upload(
         str(storage)
