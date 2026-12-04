@@ -1289,3 +1289,16 @@ class TestDeliveryProblemReports:
                 if attempt < proc.PREPARE_ATTEMPTS
                 else ["Soccer-Cam could not prepare the clips for delivery."]
             )
+
+    @pytest.mark.asyncio
+    async def test_a_drive_credential_error_keeps_an_exact_recording_request(
+        self, tmp_path
+    ):
+        """Codex review round 4: the requester can relink Drive, so the request isn't
+        handed back for manual delivery."""
+        proc = _make_processor(tmp_path, work=FakeWorkSource())
+        req = _make_request(delivery_method="external_storage")
+        req["recording_source"] = {"recording_id": "capture"}
+        req["credential_error"] = "Requester has not linked a Google Drive account."
+        assert await proc._upload_via_drive(req, ["a.mp4"]) is None
+        assert proc._upload_error_retryable is True

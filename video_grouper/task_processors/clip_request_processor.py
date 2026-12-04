@@ -358,7 +358,9 @@ class ClipRequestProcessor(QueueProcessor):
             self._upload_error = (
                 f"Google Drive delivery isn't possible yet: {credential_error}"
             )
-            self._upload_error_retryable = False
+            # The requester can fix this (relink Drive, pick another folder), and
+            # the next claim mints a new upload block: keep it, don't hand it back.
+            self._upload_error_retryable = True
             return None
 
         # Legacy path: camera manager's Drive folder via Google SDK
