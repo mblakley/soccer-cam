@@ -1067,3 +1067,23 @@ def test_a_stale_token_refresh_that_fails_backs_off(tmp_path):
     assert c._http.post.call_count == 1
     c._http.request.assert_not_called()
     assert c.has_session() is True
+
+
+def test_a_session_saved_for_the_new_default_host_survives_the_upgrade(tmp_path):
+    """Codex review round 5: an install already pointed at the production host kept
+    its session in the per-endpoint file; making that host the default mustn't hide
+    it."""
+    from video_grouper.api_integrations.ttt_api import (
+        _DEFAULT_API_BASE_URL,
+        saved_session_path,
+    )
+
+    fresh = saved_session_path(tmp_path, _DEFAULT_API_BASE_URL)
+    assert fresh.name == "tokens.json"
+    import hashlib
+
+    digest = hashlib.sha256(_DEFAULT_API_BASE_URL.encode()).hexdigest()
+    legacy = tmp_path / "ttt" / f"tokens-{digest}.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("{}", encoding="utf-8")
+    assert saved_session_path(tmp_path, _DEFAULT_API_BASE_URL) == legacy

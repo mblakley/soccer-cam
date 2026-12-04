@@ -130,10 +130,14 @@ def saved_session_path(storage_path: str | Path, api_base_url: str) -> Path:
     """Keep alternate environments away from the default binary's token file."""
     api_base_url = api_base_url.strip().rstrip("/")
     directory = Path(storage_path) / "ttt"
-    if api_base_url == _DEFAULT_API_BASE_URL:
-        return directory / "tokens.json"
     endpoint = hashlib.sha256(api_base_url.encode("utf-8")).hexdigest()
-    return directory / f"tokens-{endpoint}.json"
+    per_endpoint = directory / f"tokens-{endpoint}.json"
+    if api_base_url == _DEFAULT_API_BASE_URL:
+        # Before 2026-12-04 the default was another host, so an install already
+        # pointed here saved its session in the per-endpoint file: keep using it
+        # rather than sign the user out on upgrade.
+        return per_endpoint if per_endpoint.is_file() else directory / "tokens.json"
+    return per_endpoint
 
 
 class TTTApiClient:
