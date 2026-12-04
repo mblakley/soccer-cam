@@ -1327,19 +1327,71 @@ def cmd_link_score(a) -> None:
         Path(a.out).write_text(json.dumps(res, indent=1))
 
 
-def cmd_review_set(a) -> None:
-    """Linked labels -> a set for the far-ball labeler (``annotation_server`` far-label API:
-    ``<out-root>/<set>/manifest.json`` + ``strips/f<g>.jpg``). Every far-band label is queued
-    for a person to confirm, correct or mark "no game ball"; ``--audit-n`` near/mid labels per
-    game ride along as a cold audit of the auto-accepted bands. Frames that already carry a
-    human verdict are skipped. Each strip is a native-resolution crop centred on the hint, so
-    the labeler's persisted zoom stays on the candidate from item to item. Also reports how
-    many far labels the field-polygon gate removed (same linker run with the gate off)."""
+def _write_strips(game_dir: Path, gj: dict, out: Path, recs: list[dict]) -> None:
+    """Decode each record's frame (segments + ``video_rotation``, as the hints were made) and
+    write its crop ``[crop_y0:+crop_h, crop_x0:+crop_w]`` to ``strips/<file>``. Each JPEG is
+    written beside its target and swapped in, so a page being served never reads half a file."""
     import cv2  # noqa: PLC0415
 
     from training.data_prep.segment_decode import (
         iter_frames_from_segments,  # noqa: PLC0415
     )
+
+    want = {r["frame_idx"]: r for r in recs}
+    (out / "strips").mkdir(parents=True, exist_ok=True)
+    n = 0
+    for g, bgr in iter_frames_from_segments(
+        game_dir, gj["segments"], sorted(want), gj.get("video_rotation", 0), strict=True
+    ):
+        r = want[g]
+        x0, y0 = r["crop_x0"], r["crop_y0"]
+        crop = bgr[y0 : y0 + r["crop_h"], x0 : x0 + r["crop_w"]]
+        if crop.shape[:2] != (r["crop_h"], r["crop_w"]):
+            raise SystemExit(f"frame {g}: decoded {bgr.shape[:2]}, crop out of bounds")
+        dst = out / "strips" / r["file"]
+        tmp = dst.with_name(dst.stem + ".tmp.jpg")
+        cv2.imwrite(str(tmp), crop, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        tmp.replace(dst)
+        n += 1
+    if n != len(want):
+        raise SystemExit(f"{out.name}: decoded {n}/{len(want)} frames")
+
+
+def cmd_restrip(a) -> None:
+    """Re-cut an existing review set's strips as WHOLE frames (crop origin 0,0), in place.
+    Labels are stored in full-frame source pixels, so ``labels.json`` is left untouched; only
+    the strips and each frame's crop fields change."""
+    out = Path(a.set_dir)
+    mp = out / "manifest.json"
+    m = json.loads(mp.read_text())
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    if gj["game_id"] != m["game_id"]:
+        raise SystemExit(f"{out.name}: game dir is {gj['game_id']}, not {m['game_id']}")
+    w, h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
+    lab = out / "labels.json"
+    before = lab.read_bytes() if lab.exists() else None
+    for r in m["frames"]:
+        r.update(crop_x0=0, crop_y0=0, crop_w=w, crop_h=h)
+    _write_strips(game_dir, gj, out, m["frames"])
+    m.update(crop_w=w, crop_h=h, full_frame=True, view_w=a.view_w)
+    tmp = mp.with_name("manifest.tmp.json")
+    tmp.write_text(json.dumps(m, indent=1))
+    tmp.replace(mp)
+    if (lab.read_bytes() if lab.exists() else None) != before:
+        raise SystemExit(f"{out.name}: labels.json changed during restrip")
+    print(json.dumps({"set": out.name, "frames": len(m["frames"]), "w": w, "h": h}))
+
+
+def cmd_review_set(a) -> None:
+    """Linked labels -> a set for the far-ball labeler (``annotation_server`` far-label API:
+    ``<out-root>/<set>/manifest.json`` + ``strips/f<g>.jpg``). Every far-band label is queued
+    for a person to confirm, correct or mark "no game ball"; ``--audit-n`` near/mid labels per
+    game ride along as a cold audit of the auto-accepted bands. Frames that already carry a
+    human verdict are skipped. Each strip is the whole frame by default (a wrong hint must never
+    hide the real ball outside the strip); the labeler opens ``--view-w`` source px wide on the
+    hint. Also reports how many far labels the field-polygon gate removed (same linker run with
+    the gate off)."""
     from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
 
     game_dir = Path(a.game_dir)
@@ -1400,7 +1452,7 @@ def cmd_review_set(a) -> None:
     )
     items = sorted(by_band["far"]) + audit
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
-    cw, ch = min(a.crop_w, w), min(a.crop_h, h)
+    cw, ch = min(a.crop_w or w, w), min(a.crop_h or h, h)
     set_id = f"{gj['game_id']}__{a.set_tag}"
     out = Path(a.out_root) / set_id
     if (out / "labels.json").exists():
@@ -1443,18 +1495,7 @@ def cmd_review_set(a) -> None:
             }
         )
     want = {r["frame_idx"]: r for r in recs}
-    n = 0
-    for g, bgr in iter_frames_from_segments(
-        game_dir, segs, sorted(want), gj.get("video_rotation", 0), strict=True
-    ):
-        r = want[g]
-        crop = bgr[r["crop_y0"] : r["crop_y0"] + ch, r["crop_x0"] : r["crop_x0"] + cw]
-        cv2.imwrite(
-            str(out / "strips" / r["file"]), crop, [cv2.IMWRITE_JPEG_QUALITY, 92]
-        )
-        n += 1
-    if n != len(want):
-        raise SystemExit(f"{set_id}: decoded {n}/{len(want)} frames")
+    _write_strips(game_dir, gj, out, recs)
     manifest = {
         "set": set_id,
         "game_id": gj["game_id"],
@@ -1465,7 +1506,8 @@ def cmd_review_set(a) -> None:
         "src_h": h,
         "crop_w": cw,
         "crop_h": ch,
-        "full_frame": False,
+        "full_frame": (cw, ch) == (w, h),
+        "view_w": a.view_w,
         "review_all": True,
         "criteria": f"linked open-model labels, min_k {a.min_k} min_backed {a.min_backed} "
         f"static_px {a.static_px} min_moving_frac {a.min_moving_frac}; in play only "
@@ -1657,8 +1699,15 @@ def main() -> None:
     )
     rs.add_argument("--audit-n", type=int, default=2)
     rs.add_argument("--seed", type=int, default=0)
-    rs.add_argument("--crop-w", type=int, default=2048)
-    rs.add_argument("--crop-h", type=int, default=1024)
+    rs.add_argument("--crop-w", type=int, default=0, help="0 = whole frame")
+    rs.add_argument("--crop-h", type=int, default=0, help="0 = whole frame")
+    rs.add_argument(
+        "--view-w", type=int, default=2048, help="source px the labeler opens showing"
+    )
+    rr = sub.add_parser("restrip")
+    rr.add_argument("--set-dir", required=True)
+    rr.add_argument("--game-dir", required=True)
+    rr.add_argument("--view-w", type=int, default=2048)
     rs.add_argument("--priority", type=int, default=50)
     m = sub.add_parser("aim")
     m.add_argument("--game-dir", required=True)
@@ -1693,6 +1742,7 @@ def main() -> None:
         "link": cmd_link,
         "link-score": cmd_link_score,
         "review-set": cmd_review_set,
+        "restrip": cmd_restrip,
         "clicks": cmd_clicks,
     }[a.cmd](a)
 
