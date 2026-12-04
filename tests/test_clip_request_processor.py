@@ -1366,6 +1366,21 @@ class TestDeliveryProblemReports:
         assert proc._release_pending == {}
 
     @pytest.mark.asyncio
+    async def test_a_pending_release_is_bound_to_the_claimed_payload(self, tmp_path):
+        """Codex review round 10: the claim can differ from the poll; the queued
+        release is about what was claimed."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        polled = _make_request(delivery_method="youtube")
+        polled["recording_source"] = {"recording_id": "capture-a"}
+        claimed = dict(polled, segments=[])
+        proc._verified_source = AsyncMock(return_value="source.mp4")
+        work.claim = AsyncMock(return_value=claimed)
+        await proc._process_request(polled)
+        item, _ = proc._release_pending[polled["id"]]
+        assert item.payload["segments"] == []
+
+    @pytest.mark.asyncio
     async def test_clips_that_cannot_be_joined_are_reported_not_swallowed(
         self, tmp_path
     ):
