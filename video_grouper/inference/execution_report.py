@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,13 +31,22 @@ def record(storage_path: str | Path, status: dict, recording: str) -> None:
         "recording": recording,
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
-    tmp = path.with_suffix(".tmp")
+    tmp: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        fd, tmp = tempfile.mkstemp(prefix=f".{FILENAME}.", dir=path.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
         os.replace(tmp, path)
+        tmp = None
     except OSError as e:
         logger.warning("detect: could not record where detection ran: %s", e)
+    finally:
+        if tmp is not None:
+            try:
+                Path(tmp).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def read(storage_path: str | Path) -> dict | None:

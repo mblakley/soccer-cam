@@ -932,7 +932,7 @@ def test_dashboard_banner_while_ball_detection_runs_on_the_cpu(storage, client):
         "flash__2026.05.31_vs_Spencerport_away",
     )
     body = client.get("/").text
-    assert "Ball detection is running on the CPU" in body
+    assert "The last ball detection ran on the CPU" in body
     assert "8.7 s per detected frame" in body
     assert "flash__2026.05.31_vs_Spencerport_away" in body
     assert "CUDAExecutionProvider &lt;b&gt;" in body  # escaped
@@ -943,7 +943,7 @@ def test_dashboard_banner_while_ball_detection_runs_on_the_cpu(storage, client):
         {"providers": ["CUDAExecutionProvider"], "gpu_fallback": False},
         "next",
     )
-    assert "running on the CPU" not in client.get("/").text
+    assert "ran on the CPU" not in client.get("/").text
 
 
 def test_is_hard_youtube_auth_failure_classifier():

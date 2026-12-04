@@ -495,7 +495,7 @@ def _render_detection_cpu_banner(storage: Path) -> str:
     )
     return (
         '<div class="banner">'
-        "<strong>Ball detection is running on the CPU, not the GPU.</strong> "
+        "<strong>The last ball detection ran on the CPU, not the GPU.</strong> "
         f"{warning}{speed} "
         f'<span class="muted">({recording}, {since})</span>'
         "</div>"
