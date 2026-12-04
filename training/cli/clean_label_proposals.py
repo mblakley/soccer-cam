@@ -31,6 +31,7 @@ detector at native resolution or upscaled (``--scale``). Run on the GPU box (vid
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import time
@@ -1106,6 +1107,8 @@ def link_bursts(
     min_backed: int = 5,
     static_px: float = 6.0,
     infield_margin: float = 50.0,
+    min_moving_frac: float = 0.0,
+    move_px: float = 2.0,
 ) -> tuple[dict[int, tuple[float, float, float]], dict]:
     """Per burst: in-field gate -> the tracker's context selection (``rerank``: static-persistence
     + meters-smooth Viterbi, real frame gaps, NO smoothing across bursts) -> accept the chain only
@@ -1151,8 +1154,14 @@ def link_bursts(
         if len(picks) < min_backed:
             st["short"] += 1
             continue
-        xy = np.asarray([p[:2] for p in picks.values()], float)
+        xy = np.asarray([picks[g][:2] for g in sorted(picks)], float)
         if float(np.max(np.ptp(xy, axis=0))) <= static_px:
+            st["static"] += 1
+            continue
+        # a chain that sits still and then jumps (two parked objects) passes the spread test:
+        # require most frame-to-frame steps to move
+        steps = np.hypot(*np.diff(xy, axis=0).T)
+        if min_moving_frac > 0 and float(np.mean(steps > move_px)) < min_moving_frac:
             st["static"] += 1
             continue
         st["accepted"] += 1
@@ -1175,7 +1184,12 @@ def cmd_link(a) -> None:
         raise SystemExit(f"{gj['game_id']}: invalid field geometry")
     rows, frames = _verified_rows(Path(a.props), offs, a.min_k)
     labels, st = link_bursts(
-        rows, frames, geom, min_backed=a.min_backed, static_px=a.static_px
+        rows,
+        frames,
+        geom,
+        min_backed=a.min_backed,
+        static_px=a.static_px,
+        min_moving_frac=a.min_moving_frac,
     )
     dst = Path(a.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1221,9 +1235,14 @@ def cmd_link_score(a) -> None:
             rows, frames = _verified_rows(Path(props), offs, mk)
             gt_frames = [g for g in frames if g in balls or g in novis]
             for mb in a.min_backed:
-                for sp in a.static_px:
+                for sp, mm in itertools.product(a.static_px, a.min_moving_frac):
                     labels, st = link_bursts(
-                        rows, frames, geom, min_backed=mb, static_px=sp
+                        rows,
+                        frames,
+                        geom,
+                        min_backed=mb,
+                        static_px=sp,
+                        min_moving_frac=mm,
                     )
                     ok = bad = 0
                     band_ok: dict[str, list] = {}
@@ -1249,6 +1268,7 @@ def cmd_link_score(a) -> None:
                             "min_k": mk,
                             "min_backed": mb,
                             "static_px": sp,
+                            "min_moving_frac": mm,
                             "gt_frames": len(gt_frames),
                             "labeled_gt_frames": ok + bad,
                             "precision": round(ok / (ok + bad), 3)
@@ -1296,7 +1316,11 @@ def cmd_review_set(a) -> None:
         raise SystemExit(f"{gj['game_id']}: invalid field geometry")
     edges = dd.field_edges(poly)
     rows, frames = _verified_rows(Path(a.props), offs, a.min_k)
-    kw = {"min_backed": a.min_backed, "static_px": a.static_px}
+    kw = {
+        "min_backed": a.min_backed,
+        "static_px": a.static_px,
+        "min_moving_frac": a.min_moving_frac,
+    }
     labels, st = link_bursts(rows, frames, geom, **kw)
     open_labels, _ = link_bursts(rows, frames, geom, infield_margin=1e9, **kw)
 
@@ -1328,6 +1352,11 @@ def cmd_review_set(a) -> None:
     out = Path(a.out_root) / set_id
     if (out / "labels.json").exists():
         raise SystemExit(f"{out} already has human labels; refusing to overwrite")
+    if (
+        out / "strips"
+    ).exists():  # unlabeled earlier build of this set: replace it whole
+        for p in (out / "strips").glob("f*.jpg"):
+            p.unlink()
     (out / "strips").mkdir(parents=True, exist_ok=True)
     bursts = {g: b for b in _bursts(frames, 8) for g in b}
     recs = []
@@ -1386,7 +1415,8 @@ def cmd_review_set(a) -> None:
         "full_frame": False,
         "review_all": True,
         "criteria": f"linked open-model labels, min_k {a.min_k} min_backed {a.min_backed} "
-        f"static_px {a.static_px}; far band all, near/mid audit {len(audit)}",
+        f"static_px {a.static_px} min_moving_frac {a.min_moving_frac}; far band all, "
+        f"near/mid audit {len(audit)}",
         "hint_source": "open-model cascade + burst linker (machine hint; person confirms)",
         "polygon": poly,
         "polygon_source": gj.get("field_polygon_source"),
@@ -1530,12 +1560,14 @@ def main() -> None:
     lk.add_argument("--min-k", type=int, required=True)
     lk.add_argument("--min-backed", type=int, required=True)
     lk.add_argument("--static-px", type=float, required=True)
+    lk.add_argument("--min-moving-frac", type=float, default=0.0)
     ls = sub.add_parser("link-score")
     ls.add_argument("--props", nargs="+", required=True, help="gtburst cascade files")
     ls.add_argument("--game-dirs", nargs="+", required=True)
     ls.add_argument("--min-k", nargs="+", type=int, default=[1, 2, 3])
     ls.add_argument("--min-backed", nargs="+", type=int, default=[4, 5, 6])
     ls.add_argument("--static-px", nargs="+", type=float, default=[6.0, 15.0])
+    ls.add_argument("--min-moving-frac", nargs="+", type=float, default=[0.0])
     ls.add_argument("--radius", type=float, default=30.0)
     ls.add_argument("--out", default=None)
     rs = sub.add_parser("review-set")
@@ -1546,6 +1578,7 @@ def main() -> None:
     rs.add_argument("--min-k", type=int, required=True)
     rs.add_argument("--min-backed", type=int, required=True)
     rs.add_argument("--static-px", type=float, required=True)
+    rs.add_argument("--min-moving-frac", type=float, default=0.0)
     rs.add_argument("--audit-n", type=int, default=2)
     rs.add_argument("--seed", type=int, default=0)
     rs.add_argument("--crop-w", type=int, default=2048)
