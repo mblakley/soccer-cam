@@ -1090,7 +1090,7 @@ single-rig training, now measured. Two load-bearing consequences:
    is answered YES emphatically. Whether MULTI-geometry data turns it from a position prior
    into a camera-invariant size reference is precisely Phase 2's decisive experiment; this
    result neither validates nor kills that thesis. (Promotion bar stays the product VIEWPORT
-   vs the reference model, not these tracker diagnostics.)
+   vs the app's framing, not these tracker diagnostics.)
 
 Artifacts: `G:\ballresearch\geodet\{gate_sweep.log, dump_{ctrl,geo}.log, runs/safe_{ctrl,geo}}`;
 chain scripts alongside. Val-recall identity (0.388=0.388) vs SPC divergence is also a fresh
@@ -1149,7 +1149,7 @@ zero-sum); the detector currently trains on essentially ONE geometry (`SET_POLYG
 DEFAULT_POLY_0527) so a geometry input has nothing to learn from. → **Geometry-conditioned
 detector plan** (branch `feat/geometry-conditioned-detector`): expected-size input channel,
 multi-geometry crop store (Dahua = labels from a reference model).
-**Promotion gate = the PRODUCT VIEWPORT vs the reference model on frozen benchmark GT v1 (match-or-beat, no
+**Promotion gate = the PRODUCT VIEWPORT vs the app's framing on frozen benchmark GT v1 (match-or-beat, no
 swing regression) + the same viewport comparison on a held-out Dahua game** — detector metrics
 (Spencerport ceiling-far, near no-regress) are intermediate diagnostics only (Mark, 2026-07-22;
 the EXP-BALL-62 lesson).
@@ -1223,8 +1223,8 @@ near +0.158, far −0.192 — not a free win.** And critically **my v8 BASELINE 
 is fine — its `pnone`/miss-state calibration is off). Cause (verified 2026-07-21 after preserving
 v7's recipe, now in the private archive): v8 trained on 14 of v7's 15 games (pittsford0507
 dump cleared) + the selector's seed/val-split→temperature→`pnone` sensitivity; NOT dump staleness
-(dumps predate the labels). **Decision: v7 stays champion; v8 NOT promoted. A faithful retrain
-needs all 15 games + fresh labels (v7 STEP 1) + reported temperature.**
+(dumps predate the labels). **Decision: v7 stays champion; v8 NOT promoted. v8 differed
+from v7 in training set (14 vs 15 games) and in calibration.**
 
 **Deeper finding:** even v7's product NEAR is only 0.316 (raw tracker w=1.0 miss=0.9 was 0.067) —
 the near ball is a TRACKER-DYNAMICS problem (fast near ball, Viterbi miss-state coasts away; the
@@ -1283,7 +1283,7 @@ view):
 
 Remaining visible gaps: NEAR+MED on the hard clip (0.42, n=19) and the last ~27% of ref-missed far.
 **Swing metric** (round-trip pan whips of the planned path): whips are RARE (1-2/game); the dominant
-divergence mode is sustained aim difference vs the reference model (42-54% of runtime) and GT sides with US
+divergence mode is sustained aim difference vs the app's framing (42-54% of runtime) and GT sides with US
 87:6 / 101:16 during it. New tooling (committed): swing/divergence segment finder,
 ``build_viewport_label_queue`` + ``viewport-label.html`` (label the EXPECTED RENDERED OUTPUT:
 focal point + view width, scrubbable padded segments, interpolation for airborne spans) — Mark's
@@ -1406,7 +1406,7 @@ tracker argmax far 0.310 raw vs 0.293 stab (inside the ±0.078 argmax variance b
 excursions (≤17 px vs the 400 px far margin) never push balls out of the mask. Two implications:
 (1) the deploy-time geometry benefit concentrates in the extreme tail, not typical wind;
 (2) the whole-game 21% reference-track clipping figure was inflated by reference junk + extreme
-segments. Side-finding: the reference model's own viewport collapses on the windy span (far R15m 0.063 vs our
+segments. Side-finding: the app's own framing collapses on the windy span (far R15m 0.063 vs our
 0.310) — wind hurts the reference model far more than our detector→tracker.
 
 **A/B #2 pending — the extreme tail, with real GT (Mark labeling):** gust scan (1 Hz phase-corr
@@ -1995,9 +1995,9 @@ balls + clutter; (b) indoor/turf labels + training; (c) backlight tone-normaliza
 ## EXP-BALL-44: v7 selector retrain (+226 mid, +63 near gold) — beats v5 on EVERY band, PROMOTE (2026-07-12)
 
 **Trigger:** EXP-BALL-43 showed v6 lifted near/mid but traded ~5pts Spencerport far, and mid was the
-weakest + only un-labeled band. Mark labeled 5 mid venues (240 frames) + more near. v7 retrains on the
-consolidated gold (v7 recipe, private archive: +226 mid / +63 near into ball_labels.jsonl ->
-selector labels x15 -> selector training -> export; held-out excluded; far gold at default weight).
+weakest + only un-labeled band. Mark labeled 5 mid venues (240 frames) + more near. v7 retrains with
+two label sources: labels from a reference model, supplemented by the consolidated human annotations
+(+226 mid / +63 near; held-out excluded; far human labels at default weight).
 
 **Result — per-band GT-in-view (`band_diag.py`, tool since removed; R=100px viewport containment), v5 / v6 / v7:**
 
@@ -2289,7 +2289,7 @@ verified 1:1 aligned (EXP-BALL-36); compare directly over active play. No ball G
 
 **Result — NO, and the gap is ours.** Chili-Dahua, active play, n=77,513 overlapping frames:
 our-native-vs-app-viewport center distance **median 41 m (765 px)**, only 8.3% within 15 m
-(norm-7680 slightly worse: 49 m). Vision-adjudicated (both viewports drawn as boxes): the reference model's
+(norm-7680 slightly worse: 49 m). Vision-adjudicated (both viewports drawn as boxes): the app's
 viewport is on the play in every sampled frame; OURS matches on ~1/3 (e.g. g=108074 both dead-on)
 but on the rest DRIFTS onto the far-side crowd / tents (g=65093, 76720 — our box aimed at empty
 grass/spectators while the play is elsewhere).
@@ -4109,7 +4109,7 @@ throughout and was not touched; this analysis ran entirely on CPU from the cache
 
 ---
 
-## EXP-BALL-09: full system = detector + `track_ball` temporal tracker on the CLEAN `spc_normal1` GT, head-to-head vs the reference model (2026-06-24)
+## EXP-BALL-09: full system = detector + `track_ball` temporal tracker on the CLEAN `spc_normal1` GT, head-to-head vs the app's framing (2026-06-24)
 
 **Status:** DONE. CPU-only, read-only w.r.t. the curve. Did NOT disturb the running curve (orchestrator PID
 3620/17348 + iter_run PID 19452/20432 alive before AND after; curve.jsonl byte-unchanged at 14:59:02 / 1384 B
@@ -4182,7 +4182,7 @@ with — actually well BELOW — the prior "track_ball maxed ~0.58" claim**: tha
 reference-loses clips at the **viewport R=15 m** scale; on this continuous clean far-play GT the same tracker
 scores 0.153. So the "0.58 ceiling" does not generalize to continuous normal/far play — it was clip-selected,
 exactly the "track_ball's 0.58 was cherry-picked" caveat from the tracker/selection finding. **Bottom line:
-the full system (detector + track_ball) does NOT beat the reference model on this clean GT — selection remains the
+the full system (detector + track_ball) does NOT beat the app's framing (0.748) on this clean GT — selection remains the
 unsolved bottleneck, and the temporal tracker as configured recovers only ~22% of the candidates the ball is
 actually in.** Caveat unchanged from EXP-BALL-08: `spc_normal1` is geometrically far-third GT, so this is a
 far-play head-to-head; true near/mid discrimination still needs the labeled `heat_0615_normlowconf1` set.

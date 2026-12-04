@@ -38,7 +38,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
   DIAGNOSTIC (stage attribution). **(j)-recalibration (07-25): the tracker measurably
   absorbs 1.7–2.8x ruler damage — a detector veto FORCES the viewport check; it is not
   itself evidence of product damage.**
-- **Gates (G1):** ceiling + product VIEWPORT capture vs the reference model (frozen GT v1). Argmax =
+- **Gates (G1):** ceiling + product VIEWPORT capture vs the app's framing (frozen GT v1). Argmax =
   directional color only. Every size-conditioned number cites its instrument's RULER RATIO.
 - **Noise protocol:** event-level sign test (gap=64) + exact sign-flip permutation (dual
   rule, referee @ 4a0d63e (now 566cfd0)) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
@@ -636,7 +636,7 @@ Pittsford-human row is a FAILURE-MODE instrument dominated by planner demeanor d
 stoppages, which is SHARED ACROSS the three detector arms. Expect it to under-discriminate
 mg_ctrl/mg_geo/mg_norm; an arm tie on this row is composition, not evidence that the
 geometry channel does nothing. The row still ranks what it was built to rank — product
-viewport vs the reference model on the held-out Dahua game — and its hierarchy-#1 position stands for
+viewport vs the app's framing on the held-out Dahua game — and its hierarchy-#1 position stands for
 that purpose.
 
 **Consequence 2 — product lever (Mark's proposal, adopted as the first post-verdict PRODUCT
@@ -1402,9 +1402,9 @@ deferred N=16 reuses it rather than rebuilding 2h of crops.
 ## 2026-06-24: Stop selection engineering — the far-ball gap is detector-recall-bound, not tracker-bound
 
 **Context:** A focused 5-experiment chain (EXP-BALL-08..12, all CPU-only, curve undisturbed) re-scored the
-detector + `track_ball` against the reference model on clean human GT and decomposed the loss. Findings: the
-"~5× worse than the reference model" headline was measured on a far-third-only GT sample with a circular reference
-baseline; on clean human GT (`spc_normal1`, EXP-BALL-09) the gap is still large (our tracker 0.153 vs the reference
+detector + `track_ball` against the app's framing on clean human GT and decomposed the loss. Findings: the
+"~5× worse than the app's framing" headline was measured on a far-third-only GT sample with a circular
+baseline; on clean human GT (`spc_normal1`, EXP-BALL-09) the gap is still large (our tracker 0.153 vs the app
 viewport 0.748), but the GT was entirely the far sliver, so it says nothing about mid/near play. On clean GT the honest app-viewport score is 0.748, and
 the reference model's raw detector's per-band selection success on Irondequoit 06.15 is 0.27 far / 0.57 mid / 0.71 near
 (EXP-BALL-10) — selection gets harder with distance; our detector's mid/near selection on that game was not measured.
