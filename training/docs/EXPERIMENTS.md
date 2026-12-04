@@ -2033,8 +2033,8 @@ not more selection gold. **Data:** `band_diag.py` (since removed), `selector_v7.
 
 ## EXP-DIST-43: v6 selector retrain — band-decomposed; near/mid WIN, far trade masked by far-heavy GT (2026-07-12)
 
-**Context (+ a process failure to record):** `selector_v6` (the selector trainer on the 15-game
-adjudication gold, incl. EXP-DIST-41's ~500 near/close-ball labels; built 07-10 22:50 from
+**Context (+ a process failure to record):** `selector_v6` (the selector trainer on two label sources: labels from a
+reference model, supplemented by the 15-game human adjudication labels, incl. EXP-DIST-41's ~500 near/close-ball labels; built 07-10 22:50 from
 `ball_labels` consolidated 07-10 22:37, so it DID ingest the recent labels) was trained but never
 written up. As a result an overnight aim-matching pass (EXP-DIST-42) ran on v5, and v6 was first
 mis-read as a REGRESSION from the Spencerport aggregate alone (0.830→0.799). Decomposing by depth band
