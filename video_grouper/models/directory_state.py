@@ -799,6 +799,32 @@ class DirectoryState:
         """Store (or with None, clear) the YouTube availability record."""
         self._update_state_field("youtube_availability", value)
 
+    def mark_youtube_playable(self, video_ids: list[str]) -> None:
+        """Record, in one write, that YouTube said these videos play: clears the
+        availability record and remembers the ids as checked."""
+
+        def assign(state_data: dict) -> None:
+            state_data.pop("youtube_availability", None)
+            known = state_data.get("youtube_playable_ids")
+            state_data["youtube_playable_ids"] = sorted(
+                {*(known if isinstance(known, list) else []), *video_ids}
+            )
+
+        self._update_state("youtube_playable_ids", assign, strict=True)
+
+    def get_youtube_playable_ids(self) -> set[str]:
+        """Video ids YouTube has said play (see mark_youtube_playable)."""
+        try:
+            with FileLock(self.state_file_path):
+                if os.path.exists(self.state_file_path):
+                    with open(self.state_file_path) as f:
+                        value = json.load(f).get("youtube_playable_ids")
+                    if isinstance(value, list):
+                        return {str(v) for v in value}
+        except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
+            pass
+        return set()
+
     def get_autocam_run(self) -> dict | None:
         """Read the autocam_run marker, or None if no run is recorded."""
         try:
