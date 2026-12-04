@@ -27,7 +27,7 @@ UPDATE_API_URL_ENV = "SOCCER_CAM_UPDATE_API_URL"
 
 # App releases are tagged vX.Y.Z. Other releases in the same repository (model
 # releases such as field-outline-v3.0.0) are never app updates.
-_APP_TAG_RE = re.compile(r"v?(\d+(?:\.\d+)*)")
+_APP_TAG_RE = re.compile(r"v(\d+\.\d+\.\d+)")
 
 
 def app_version(tag_name: str) -> Version | None:
@@ -38,10 +38,11 @@ def app_version(tag_name: str) -> Version | None:
 
 def release_list_url(latest_url: str) -> str | None:
     """The release-list URL for a ``.../releases/latest`` URL, else None."""
-    head, sep, _ = latest_url.rstrip("/").rpartition("/releases/latest")
-    if not sep:
+    url = latest_url.rstrip("/")
+    suffix = "/releases/latest"
+    if not url.endswith(suffix):
         return None
-    return f"{head}/releases?per_page=100"
+    return f"{url[: -len(suffix)]}/releases?per_page=100"
 
 
 def newest_app_release(releases: object) -> dict | None:
