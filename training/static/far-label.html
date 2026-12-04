@@ -117,6 +117,7 @@ let M=null, frames=[], byIdx={}, labels={}, cur=0, FARY=480;
 let pending="ball";   // what the NEXT click does: "ball" (visible) / "obscured" / "distractor" (mark decoys)
 let z=1, tx=0, ty=0, baseScale=1, fitted=false;  // view transform (display px); `fitted` keeps zoom+pan across frames
 let userZ=null;  // whole-frame sets: the zoom last chosen with the wheel (each item still opens on its mark)
+let lastVW=0, lastVH=0;  // view size when the transform was last applied (a resize reads the new size)
 let dragging=false, moved=0, sx=0, sy=0, stx=0, sty=0;
 const view=document.getElementById("view"), wrap=document.getElementById("wrap");
 const img=document.getElementById("img"), ov=document.getElementById("ov"), ctx=ov.getContext("2d");
@@ -191,6 +192,7 @@ function resetZoom(){
 }
 function applyTransform(){
   wrap.style.transform = `translate(${tx}px,${ty}px) scale(${z})`;
+  lastVW = view.clientWidth; lastVH = view.clientHeight;
   document.getElementById("zoomLbl").textContent = (z/baseScale).toFixed(1)+"×";
 }
 function clampPan(){
@@ -379,6 +381,7 @@ document.getElementById("bFar").onclick=gotoFar;
 document.getElementById("bUnlab").onclick=gotoUnlabeled;
 document.getElementById("bReset").onclick=resetZoom;
 addEventListener("keydown",(e)=>{
+  if(!SET || !frames.length || cur<0) return;   // set index / still loading: no item to act on
   if(e.key==="c"||e.key==="C") document.getElementById("bConfirm").click();
   else if(e.key==="b"||e.key==="B") document.getElementById("bObsc").click();
   else if(e.key==="d"||e.key==="D") document.getElementById("bDist").click();
@@ -391,7 +394,15 @@ addEventListener("keydown",(e)=>{
   else if(e.key==="f"||e.key==="F") gotoFar();
   else if(e.key==="0") resetZoom();
 });
-addEventListener("resize", ()=>{ if(SET) applyDims(); });
+addEventListener("resize", ()=>{
+  if(!SET || !frames.length || cur<0 || !img.naturalWidth) return;
+  if(!(M && M.view_w)) return applyDims();
+  // whole-frame sets: keep what the labeler is looking at (same point centred, same zoom vs fit)
+  const ratio=z/baseScale, cx=(lastVW/2-tx)/z, cy=(lastVH/2-ty)/z;  // view size as last laid out
+  baseScale=_sizeStrip(); z=baseScale*ratio;
+  tx=view.clientWidth/2-cx*z; ty=view.clientHeight/2-cy*z;
+  clampPan(); applyTransform(); draw();
+});
 
 // Landing view: no ?set= -> list every set with its labeling progress, click to open.
 async function showIndex(){
