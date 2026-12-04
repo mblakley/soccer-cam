@@ -142,7 +142,7 @@ Want to add support for a new camera? See [docs/ADDING_A_CAMERA.md](docs/ADDING_
 |-------|-------------|
 | [Getting Started](docs/GETTING_STARTED.md) | End-to-end setup: what to buy, install, configure, and how to record your first game |
 | [Data Flow Diagrams](docs/DATA_FLOW.md) | Pipeline diagrams, state machines, queue interactions, crash recovery flow |
-| [Hardware Setup](docs/HARDWARE_SETUP.md) | Tripod-mounted camera rig build guide (under $600) |
+| [Hardware Setup](docs/HARDWARE_SETUP.md) | Reolink Duo 3 PoE on a mast, parts and assembly (about $400-600) |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common issues: camera offline, disk full, upload failures, crash recovery |
 | [Adding a Camera](docs/ADDING_A_CAMERA.md) | Developer guide for contributing new camera type support |
 | [Architecture](video_grouper/docs/README.md) | Detailed system architecture for contributors |

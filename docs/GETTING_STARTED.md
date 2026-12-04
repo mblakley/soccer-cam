@@ -8,36 +8,33 @@ You don't need to know anything about networks: plug the camera in at home, run 
 
 ## Step 1: Buy the Hardware
 
-You need a 180-degree panoramic IP camera and a way to mount and power it at the field.
+You need a 180-degree panoramic IP camera, a tall mast to put it on, and battery power at the field. The build these docs describe is a Reolink Duo 3 PoE powered through its Ethernet cable.
 
 ### Minimum Required
 
 | Item | Cost | Notes |
 |------|------|-------|
-| 180-degree IP camera | $200-300 | See supported models below |
+| Reolink Duo 3 PoE | ~$120-230 | Often on sale near $140; see supported models below |
+| Tall tripod or mast, 12-15 ft | ~$150-200 | A "light stand" or "mast tripod"; photography tripods are too short |
+| Universal pole mount bracket | ~$10 | Holds the camera on the mast, tilted toward the pitch |
+| PoE injector with 12V DC input | ~$35-50 | Powers the camera through its Ethernet cable; wall-outlet-only injectors won't run from a battery |
+| Portable battery pack | ~$30-80 | Powers the injector at the field |
+| Outdoor-rated Ethernet cable, 15-16 ft+ | ~$10-20 | At least as long as the mast is tall; the cable in the camera's box is too short |
 | 128GB+ microSD card | ~$20 | Goes in the camera |
-| 16-foot telescoping tripod | $100-150 | Taller is better for viewing angle |
-| 12V DC battery pack (5A output) | ~$70 | Powers the camera for 2+ hours |
-| DC extension cable (5.5x2.5mm, 16ft+) | ~$10 | Runs power up the tripod |
-| Universal pole mount bracket | ~$10 | Attaches camera to tripod head |
-| Ethernet cable | ~$5 | Connects camera to your home network after the game |
 
-**Total: ~$400-550**
+**Total: about $400-600, under $500 when the camera is on sale.**
 
 ### Supported Cameras
 
 | Camera | Type | Video Format | Notes |
 |--------|------|-------------|-------|
-| EmpireTech IPC-Color4K-B180 | Dahua | H.264 .dav | Recommended, verified |
+| Reolink Duo 3 PoE | Reolink | H.265 .mp4 | Verified, dual-lens; the build these docs describe |
+| EmpireTech IPC-Color4K-B180 | Dahua | H.264 .dav | Verified; the original build |
 | EmpireTech IPC-Color4K-T180 | Dahua | H.264 .dav | Verified |
-| Reolink Duo 3 PoE | Reolink | H.265 .mp4 | Verified, dual-lens |
 
 ### Optional
 
-- USB-powered wireless router (~$40) -- lets you preview the camera feed from your phone at the field
-- Non-slip drawer liner (~$10) -- prevents camera from sliding on the mount
-- Metal pipe strap (~$5) -- secures camera to bracket
-- Braided cable sleeve (~$10) -- keeps cables tidy
+- Portable Wi-Fi router (~$30-50) -- lets you open the camera's live view on your phone at the field to check the framing
 
 For detailed hardware assembly instructions, see [HARDWARE_SETUP.md](HARDWARE_SETUP.md).
 
@@ -48,7 +45,7 @@ For detailed hardware assembly instructions, see [HARDWARE_SETUP.md](HARDWARE_SE
 ### Physical Setup (One-Time)
 
 1. Insert the microSD card into the camera
-2. Mount the camera on the tripod using the bracket and pipe strap
+2. Bolt the camera to the pole mount bracket through the threaded hole on its underside, and fit the bracket on the mast
 3. Plug the camera into your home router with an ethernet cable (a Reolink Duo 3 PoE goes through its PoE injector, which also powers it)
 4. Power the camera (PoE injector, battery pack or wall adapter)
 
