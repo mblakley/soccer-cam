@@ -699,6 +699,22 @@ class TTTApiClient:
             **extra,
         )
 
+    def report_recorded_clip_delivery_error(
+        self, request_id: str, machine_id: str, recording_id: str, reason: str
+    ) -> Any:
+        """Tell the requester why this install hasn't delivered a claimed
+        exact-recording request yet; the claim is kept and the request retried.
+
+        PATCH {api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/delivery-error
+        """
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/delivery-error"
+        return self._request(
+            "PATCH",
+            url,
+            params={"machine_id": machine_id, "recording_id": recording_id},
+            json={"reason": reason[:500]},
+        )
+
     def report_clip_delivery_error(self, request_id: str, reason: str) -> Any:
         """Tell the requester why this install hasn't delivered a request yet.
 

@@ -358,13 +358,30 @@ class TTTWorkSource(IWorkSource):
         if item.kind == CLIP and item.payload.get("recording_source") is not None:
             # A claimed exact-recording request this install can't cut after all: hand it
             # back for manual fulfilment (TTT drops its source machine, so it isn't listed
-            # to any install again).
+            # to any install again). A retryable failure (detail["retryable"]) keeps the
+            # claim and only tells the requester why it isn't delivered yet.
             source = item.payload["recording_source"]
             machine_id = self._machine()
             recording_id = (
                 source.get("recording_id") if isinstance(source, dict) else None
             )
             if not machine_id or not recording_id:
+                return
+            if (detail or {}).get("retryable"):
+                logger.info("TTT: clip request %s not delivered: %s", item.id, reason)
+                try:
+                    await asyncio.to_thread(
+                        self._client.report_recorded_clip_delivery_error,
+                        item.id,
+                        machine_id,
+                        recording_id,
+                        reason,
+                    )
+                except TTTApiError as exc:
+                    # 404/405: an older TTT without the route (or not ours any more).
+                    # 409: no longer claimed (cancelled, fulfilled by hand).
+                    if exc.status_code not in (404, 405, 409):
+                        raise
                 return
             logger.info("TTT: releasing clip request %s: %s", item.id, reason)
             try:

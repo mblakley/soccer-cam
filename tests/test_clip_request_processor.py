@@ -539,7 +539,9 @@ class TestProcessRequestDispatch:
         ):
             for _ in cuts:
                 await proc._process_request(req)
-        assert "blocked" not in [call.verb for call in work.calls]
+        # Never handed back; the failed upload only told the requester why (MUST 2).
+        blocked = work.called("blocked")
+        assert blocked and all(c.args[1] == {"retryable": True} for c in blocked)
 
     @pytest.mark.asyncio
     async def test_registered_request_is_released_after_repeated_compile_failures(
@@ -564,9 +566,13 @@ class TestProcessRequestDispatch:
         ):
             for _ in range(proc.CUT_ATTEMPTS):
                 await proc._process_request(req)
-        assert [call.verb for call in work.calls] == ["claim"] * proc.CUT_ATTEMPTS + [
-            "blocked"
+        # The first failure tells the requester why with the claim kept (once per
+        # reason, MUST 2); the last hands the request back.
+        assert [(c.verb, c.args[1]) for c in work.calls if c.verb == "blocked"] == [
+            ("blocked", {"retryable": True}),
+            ("blocked", None),
         ]
+        assert [c.verb for c in work.calls].count("claim") == proc.CUT_ATTEMPTS
 
     @pytest.mark.asyncio
     async def test_archive_of_another_capture_with_the_same_group_name_is_not_used(
@@ -1410,9 +1416,20 @@ class TestDeliveryProblemReports:
                 ("The camera manager's Soccer-Cam isn't connected to YouTube.", None),
             )
         ]
-        # A failed upload is retried with the claim held: nothing is handed back.
-        await proc._report_problem(item, "The YouTube upload failed", retryable=True)
-        assert len(work.calls) == 1
+        # A failed upload is retried with the claim held: nothing is handed back,
+        # but the requester is told why (once per reason; MUST 2, 2026-12-04).
+        for _ in range(2):
+            await proc._report_problem(
+                item, "The YouTube upload failed", retryable=True
+            )
+        assert work.calls[1:] == [
+            WorkCall(
+                "blocked",
+                CLIP,
+                req["id"],
+                ("The YouTube upload failed", {"retryable": True}),
+            )
+        ]
 
     @pytest.mark.asyncio
     async def test_a_report_ttt_refused_waits_before_it_is_sent_again(self, tmp_path):

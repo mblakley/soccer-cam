@@ -981,6 +981,19 @@ def test_clip_delivery_problems_reach_ttt(tmp_path):
     assert "json" not in c._http.request.call_args.kwargs
 
 
+def test_a_recorded_requests_retryable_error_goes_to_its_own_route(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(200, json_data={})
+    c.report_recorded_clip_delivery_error("q-1", "m", "rec", "x" * 600)
+    call = c._http.request.call_args
+    assert call.args[0] == "PATCH"
+    assert call.args[1].endswith(
+        "/api/internal/device-link/clip-requests/recorded/q-1/delivery-error"
+    )
+    assert call.kwargs["params"] == {"machine_id": "m", "recording_id": "rec"}
+    assert call.kwargs["json"] == {"reason": "x" * 500}
+
+
 def test_default_endpoint_is_the_production_api_host():
     # The web app's host answers 404 for every API route; installs built without
     # SOCCER_CAM_TTT_API_BASE_URL must still reach the API.

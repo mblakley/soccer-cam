@@ -377,21 +377,23 @@ class ClipRequestProcessor(QueueProcessor):
     ) -> None:
         """Tell the requester why this attempt didn't deliver a request.
 
-        A game-session request keeps its status and is tried again on the next
-        poll; the reason is reported once per reason. An exact-recording request
-        can only be handed back: that happens when retrying can't fix it
-        (``retryable=False``, e.g. YouTube isn't connected), with the reason.
-        Otherwise it stays claimed and is retried."""
-        if work_item.payload.get("recording_source") is not None:
-            if not retryable:
-                await self._release(work_item, reason)
+        The request keeps its status (an exact-recording request keeps its
+        claim) and is tried again on the next poll; the reason is reported once
+        per reason. An exact-recording request is handed back instead when
+        retrying can't fix it (``retryable=False``, e.g. YouTube isn't
+        connected), with the reason."""
+        recorded = work_item.payload.get("recording_source") is not None
+        if recorded and not retryable:
+            await self._release(work_item, reason)
             return
         if self._reported_problem.get(work_item.id) == reason:
             return
         if time.monotonic() < self._report_retry_at.get(work_item.id, 0.0):
             return
         try:
-            await self.work.blocked(work_item, reason)
+            await self.work.blocked(
+                work_item, reason, {"retryable": True} if recorded else None
+            )
         except Exception as e:
             self._report_retry_at[work_item.id] = (
                 time.monotonic() + self.REPORT_RETRY_SECONDS
