@@ -389,3 +389,18 @@ def test_a_legacy_full_field_only_upload_without_local_files_is_rechecked(tmp_pa
         str(storage)
     )
     assert _waiting_on_youtube(str(group)) and _only_recheck_needed(str(group))
+
+
+def test_a_tracked_video_still_to_upload_is_found_without_its_raw_file(tmp_path):
+    """Codex review round 16: the full-field video uploaded and its local file
+    deleted, the tracked one not uploaded yet: the group isn't done."""
+    from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
+        _only_recheck_needed,
+    )
+
+    storage, group = _make_group(tmp_path)
+    DirectoryState(str(group), str(storage)).record_uploaded_video("raw", "raw-id")
+    for raw in group.glob("*/*-raw.mp4"):
+        raw.unlink()
+    assert list(group.glob("*/*.mp4")), "the tracked video is still on disk"
+    assert not _only_recheck_needed(str(group))
