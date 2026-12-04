@@ -135,7 +135,7 @@ class TestClipRequestEndToEnd:
             drive_requests.append(request)
             return httpx.Response(200, json={"id": "e2e-drive-id"})
 
-        def youtube_upload(path, title, description, tags, privacy_status):
+        def youtube_upload(path, title, description, tags, privacy_status, **_):
             assert privacy_status == "unlisted"
             youtube_bytes.append(Path(path).read_bytes())
             return "e2e-youtube-id"
