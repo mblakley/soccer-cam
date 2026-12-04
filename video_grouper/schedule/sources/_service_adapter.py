@@ -28,6 +28,10 @@ class ServiceBackedSource(IScheduleSource):
         game = self._service.find_game_for_recording(recording_start, recording_end)
         return self.to_game(game) if game else None
 
+    @property
+    def lookup_failed(self) -> bool:
+        return getattr(self._service, "lookup_failed", False) is True
+
     def to_game(self, game: dict[str, Any]) -> ScheduledGame:
         raise NotImplementedError
 

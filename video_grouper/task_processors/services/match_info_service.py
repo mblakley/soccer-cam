@@ -34,11 +34,14 @@ class MatchInfoService:
     # A recording with no scheduled game stays that way until someone adds the
     # game, so a periodic caller asks about it less and less often: after a
     # minute, doubling to hourly; for a recording over a week old, after an
-    # hour, doubling to daily. Each lookup asks the schedule sources live.
+    # hour, doubling to daily. Each lookup asks the schedule sources live. A
+    # lookup a source couldn't answer is no such finding: it is retried at
+    # least every ten minutes (hourly for an old recording).
     NO_GAME_RETRY_SECONDS = 60.0
     NO_GAME_RETRY_MAX_SECONDS = 60.0 * 60
     OLD_RECORDING = timedelta(days=7)
     OLD_RECORDING_RETRY_MAX_SECONDS = 24 * 60.0 * 60
+    FAILED_LOOKUP_RETRY_MAX_SECONDS = 10 * 60.0
 
     def __init__(
         self,
@@ -58,6 +61,8 @@ class MatchInfoService:
         # periodic lookup, the wait that led to it) for lookups that found none.
         self._no_game: dict[str, tuple[tuple[datetime, datetime], float, float]] = {}
         self._clock = time.monotonic
+        # A source couldn't answer during the last find_game.
+        self._lookup_failed = False
 
     def add_source(self, source: IScheduleSource) -> None:
         """Add a source that starts later (the TTT schedule, after sign-in)."""
@@ -189,6 +194,7 @@ class MatchInfoService:
         )
         found: list[tuple[IScheduleSource, ScheduledGame]] = []
         shared_routing = self.requires_schedule_choice
+        self._lookup_failed = False
         for source in self.sources:
             if not source.enabled or (shared_routing and not source.exclusive):
                 continue
@@ -202,8 +208,11 @@ class MatchInfoService:
                 )
             except Exception as e:
                 logger.error(f"Error getting game from {source.name}: {e}")
+                self._lookup_failed = True
                 continue
             if game is None:
+                if getattr(source, "lookup_failed", False) is True:
+                    self._lookup_failed = True
                 logger.info(f"No {source.name} game for the recording timespan")
                 continue
             logger.info(
@@ -240,13 +249,19 @@ class MatchInfoService:
             if known and known[0] == timespan
             else self.NO_GAME_RETRY_SECONDS
         )
-        if datetime.now() - timespan[1].replace(tzinfo=None) > self.OLD_RECORDING:
-            wait = min(
-                max(wait, self.NO_GAME_RETRY_MAX_SECONDS),
-                self.OLD_RECORDING_RETRY_MAX_SECONDS,
+        old = datetime.now() - timespan[1].replace(tzinfo=None) > self.OLD_RECORDING
+        if self._lookup_failed:
+            cap = (
+                self.NO_GAME_RETRY_MAX_SECONDS
+                if old
+                else self.FAILED_LOOKUP_RETRY_MAX_SECONDS
             )
+        elif old:
+            wait = max(wait, self.NO_GAME_RETRY_MAX_SECONDS)
+            cap = self.OLD_RECORDING_RETRY_MAX_SECONDS
         else:
-            wait = min(wait, self.NO_GAME_RETRY_MAX_SECONDS)
+            cap = self.NO_GAME_RETRY_MAX_SECONDS
+        wait = min(wait, cap)
         self._no_game[group_dir] = (timespan, self._clock() + wait, wait)
 
     async def populate_match_info_from_apis(

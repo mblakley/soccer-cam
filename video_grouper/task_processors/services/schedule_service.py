@@ -58,6 +58,9 @@ class ScheduleService:
         self._team_name: str | None = None
         self._user_id: str | None = None
         self._last_refresh_at: datetime | None = None
+        # The last recording lookup couldn't be answered (TTT or the cache
+        # was unavailable), as opposed to finding no game.
+        self.lookup_failed = False
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -88,6 +91,7 @@ class ScheduleService:
             return self._team_id
         except Exception as exc:
             logger.error("ScheduleService: failed to resolve team_id: %s", exc)
+            self.lookup_failed = True
             if isinstance(exc, TTTApiError) and exc.status_code in (401, 403):
                 self._team_id = self._team_name = None
                 self._last_refresh_at = None
@@ -259,6 +263,7 @@ class ScheduleService:
         self, group_dir: str, *, reviewed_team: str = "", reviewed_game: str = ""
     ) -> dict | None:
         """Save an exact choice from live schedules before routing the footage."""
+        self.lookup_failed = False
         try:
             state = DirectoryState(group_dir, str(self._storage_path), strict=True)
             if state.ttt_shared_game:
@@ -300,6 +305,8 @@ class ScheduleService:
                 return state.choose_shared_game(candidates[0])
         except Exception as exc:
             logger.warning("Unable to route shared recording: %s", exc)
+            # ValueError: the recording or the schedules don't allow a choice.
+            self.lookup_failed = not isinstance(exc, ValueError)
         return None
 
     # ------------------------------------------------------------------
@@ -364,6 +371,7 @@ class ScheduleService:
             return True
         except Exception as exc:
             logger.error("ScheduleService: refresh failed: %s", exc)
+            self.lookup_failed = True
             return False
 
     def find_game_for_recording(
@@ -384,6 +392,7 @@ class ScheduleService:
         Tags the returned dict with ``source="TTT"`` and ``team_name``.
         Never raises.
         """
+        self.lookup_failed = False
         team_id = self._resolve_team_id(
             refresh=bool(group_dir), allow_offline=not require_unique_overlap
         )
@@ -411,6 +420,7 @@ class ScheduleService:
                     )
                 except Exception as exc:
                     logger.warning("ScheduleService: could not list teams: %s", exc)
+                    self.lookup_failed = True
                     return None
                 recorded_team = scope.get("team_id")
                 if not recorded_team or recorded_team not in choices:
@@ -435,6 +445,7 @@ class ScheduleService:
                 self._last_refresh_at = datetime.now()
         cache = self._cache_path(team_id)
         if not cache.exists():
+            self.lookup_failed = True  # never fetched
             return None
         try:
             games: list[dict[str, Any]] = (
@@ -442,6 +453,7 @@ class ScheduleService:
             )
         except Exception as exc:
             logger.warning("ScheduleService: could not read schedule cache: %s", exc)
+            self.lookup_failed = True
             return None
 
         cam_tz = self._camera_tz()

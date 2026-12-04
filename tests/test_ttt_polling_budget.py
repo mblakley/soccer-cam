@@ -33,7 +33,8 @@ def _reel_processor(tmp_path, clips):
 
 
 async def _run(processor, **payload):
-    reel = {"id": "r1", "updated_at": "a", **payload}
+    # The fields TTT's pending-reel listing carries (it has no updated_at).
+    reel = {"id": "r1", "retry_count": 0, "rerender_requested": False, **payload}
     await processor.process_item(HighlightReelTask(ttt_id="r1", payload=reel))
 
 
@@ -46,11 +47,11 @@ async def test_a_reel_with_no_local_footage_is_not_fetched_every_tick(tmp_path):
     assert len(work.called("details")) == 1
     assert len(work.called("blocked")) == 1
 
-    await _run(processor, updated_at="b")  # the reel changed
+    await _run(processor, retry_count=1)  # the reel was retried
     assert len(work.called("details")) == 2
 
     clock[0] += processor.unrenderable_recheck_seconds
-    await _run(processor, updated_at="b")
+    await _run(processor, retry_count=1)
     assert len(work.called("details")) == 3
 
 
@@ -167,7 +168,7 @@ def _schedule(tmp_path, monkeypatch, games=()):
             require_unique_overlap=unique,
         )
 
-    return client, find
+    return client, find, service
 
 
 _GAME = {
@@ -178,6 +179,46 @@ _GAME = {
 
 
 def test_a_unique_overlap_lookup_asks_for_the_teams_once(tmp_path, monkeypatch):
-    client, find = _schedule(tmp_path, monkeypatch, games=[_GAME])
+    client, find, _ = _schedule(tmp_path, monkeypatch, games=[_GAME])
     assert find(True)["game_id"] == "g1"
     assert client.calls == ["me", "schedule"]
+
+
+@pytest.mark.asyncio
+async def test_reels_no_longer_listed_are_forgotten(tmp_path):
+    clip = {"id": "k1", "recording_group_dir": None}
+    processor, _, clock = _reel_processor(tmp_path, [clip])
+    processor._remember_unrenderable({"id": "gone"}, [clip])
+    clock[0] += processor.unrenderable_recheck_seconds
+    await _run(processor)
+    assert list(processor._unrenderable) == ["r1"]
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_could_not_be_answered_is_retried_soon(
+    tmp_path, monkeypatch
+):
+    source = MagicMock(enabled=True, exclusive=False, priority=0, lookup_failed=True)
+    source.name = "TTT"
+    source.find_game_for_group.return_value = None
+    service = MatchInfoService([source], MagicMock())
+    clock = [0.0]
+    service._clock = lambda: clock[0]
+    end = datetime.now()
+    monkeypatch.setattr(
+        service, "_get_recording_timespan", lambda d: (end - timedelta(hours=1), end)
+    )
+    for _ in range(3 * 60):
+        await service.populate_match_info_from_apis(str(tmp_path), periodic=True)
+        clock[0] += 60
+    # 1, 2, 4, 8 minutes, then every ten.
+    assert source.find_game_for_group.call_count >= 20
+
+
+def test_an_unreachable_schedule_is_not_reported_as_no_game(tmp_path, monkeypatch):
+    client, find, service = _schedule(tmp_path, monkeypatch)
+    assert find(True) is None
+    assert service.lookup_failed is False
+    client.get_schedule = MagicMock(side_effect=OSError("timed out"))
+    assert find(True) is None
+    assert service.lookup_failed is True

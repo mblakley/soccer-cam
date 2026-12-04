@@ -82,6 +82,11 @@ def reel_source_for(recording_dir: str, clip: dict) -> str | None:
     return ready_broadcast_for(raw, recording_dir)
 
 
+def _revision(reel: dict) -> tuple:
+    """The listed fields that change when a reel is retried or re-rendered."""
+    return (reel.get("retry_count"), reel.get("rerender_requested"))
+
+
 # TTT game_videos.video_type values that mean the full-field (panorama) upload.
 _FULL_FIELD_TYPES = ("full", "raw")
 
@@ -98,12 +103,13 @@ class HighlightReelProcessor(QueueProcessor):
 
     The reel stays pending upstream (another install may hold its footage),
     so every work poll lists it again. Its clips are remembered and re-checked
-    against local files without asking TTT; they are fetched again when the
-    reel changes, when its footage turns up here, or after
-    ``unrenderable_recheck_seconds``.
+    against local files without asking TTT; they are fetched again when their
+    footage turns up here, when the reel is retried or re-rendered, or after
+    ``unrenderable_recheck_seconds`` (the listing does not show an edit to the
+    reel's clips).
     """
 
-    unrenderable_recheck_seconds: float = 60 * 60
+    unrenderable_recheck_seconds: float = 10 * 60
 
     def __init__(
         self,
@@ -120,9 +126,9 @@ class HighlightReelProcessor(QueueProcessor):
         # Suppress repeat "skipped — source not local" logs across
         # retries. Used by `_process_reel_from_clips`.
         self._already_skipped: set[str] = set()
-        # reel id -> (clips, the reel's updated_at, when fetched) for reels
-        # this install could not render.
-        self._unrenderable: dict[str, tuple[list[dict], object, float]] = {}
+        # reel id -> (clips, the reel's revision, when fetched) for reels this
+        # install could not render.
+        self._unrenderable: dict[str, tuple[list[dict], tuple, float]] = {}
         self._clock = time.monotonic
 
     def _still_unrenderable(self, reel: dict) -> bool:
@@ -131,9 +137,9 @@ class HighlightReelProcessor(QueueProcessor):
         known = self._unrenderable.get(reel["id"])
         if known is None:
             return False
-        clips, updated_at, fetched = known
+        clips, revision, fetched = known
         if (
-            reel.get("updated_at") != updated_at
+            _revision(reel) != revision
             or self._clock() - fetched >= self.unrenderable_recheck_seconds
             or (clips and all(self._clip_source(clip) for clip in clips))
         ):
@@ -148,7 +154,13 @@ class HighlightReelProcessor(QueueProcessor):
         return reel_source_for(recording_dir, clip) if recording_dir else None
 
     def _remember_unrenderable(self, reel: dict, clips: list[dict]) -> None:
-        self._unrenderable[reel["id"]] = (clips, reel.get("updated_at"), self._clock())
+        now = self._clock()
+        # A reel that stops being listed (rendered elsewhere, deleted) is never
+        # asked about again: drop what has expired.
+        for reel_id, (_, _, fetched) in list(self._unrenderable.items()):
+            if now - fetched >= self.unrenderable_recheck_seconds:
+                del self._unrenderable[reel_id]
+        self._unrenderable[reel["id"]] = (clips, _revision(reel), now)
 
     @property
     def queue_type(self) -> QueueType:

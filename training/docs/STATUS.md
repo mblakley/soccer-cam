@@ -11,12 +11,14 @@ replaced by a single sync call in separate work. Branch `fix/ttt-idle-lookups`:
   every minute for every such folder. Its repeat lookups now wait 1 minute, doubling to hourly;
   for a recording over a week old, 1 hour doubling to daily. A first lookup, a resumed recording
   and a restart still ask at once, and so does a folder whose footage changed. A game added to
-  the schedule afterwards can take up to that wait to be picked up.
+  the schedule afterwards can take up to that wait to be picked up. A lookup that failed (TTT
+  unreachable) is not taken as "no game": it is retried at least every 10 minutes (hourly for an
+  old recording).
 - **A full-capture lookup asks for the team list once**, not twice.
 - **A reel this install can't render is not fetched on every work poll.** TTT keeps it pending
   (another install may hold the footage), and its clips were fetched again each minute. They are
-  now re-checked against local files, and fetched again when the reel changes, when the footage
-  turns up, or hourly.
+  now re-checked against local files, and fetched again when the footage turns up, when the reel
+  is retried or re-rendered, or every 10 minutes (the listing doesn't show a clip edit).
 
 ## 2026-12-04 — Team Tech Tools integration: no more silent failures
 
