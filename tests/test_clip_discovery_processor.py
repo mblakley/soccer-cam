@@ -428,7 +428,16 @@ async def test_without_a_broadcast_the_trimmed_full_field_video_is_cut(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "status", ["ball_tracking_complete", "pipeline_complete", "complete", "archived"]
+    "status",
+    # upload_blocked: YouTube refused the upload; the local videos are still cut
+    # from (codex review round 18 -- main left such a group pipeline_complete).
+    [
+        "ball_tracking_complete",
+        "pipeline_complete",
+        "complete",
+        "archived",
+        "upload_blocked",
+    ],
 )
 async def test_a_finished_broadcast_is_the_source(tmp_path, status):
     _, broadcast = _stage_group(tmp_path, status, broadcast=True)

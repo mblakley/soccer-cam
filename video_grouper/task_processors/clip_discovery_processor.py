@@ -74,6 +74,8 @@ _SETTLED_STATUSES = frozenset(
         "pipeline_cancelled",
         "complete",
         "archived",
+        # YouTube refused the upload: the local videos are done and stay put.
+        "upload_blocked",
     }
 )
 
