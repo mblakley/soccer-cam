@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from video_grouper.integrations.work import CLIP
+from video_grouper.integrations.work import CLIP, WorkItem
 from video_grouper.integrations.work.fake import FakeWorkSource, WorkCall
 from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_request_processor import ClipRequestProcessor
@@ -1166,3 +1166,47 @@ class TestYoutubeMetadata:
         )
         _, desc = proc._youtube_metadata(req)
         assert "Focus on jersey #7" not in desc
+
+
+class TestDeliveryProblemReports:
+    """Codex review 2026-12-04."""
+
+    @pytest.mark.asyncio
+    async def test_an_exact_recording_request_is_handed_back_when_retrying_cannot_help(
+        self, tmp_path
+    ):
+        work = FakeWorkSource()
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture"}
+        item = WorkItem(CLIP, req["id"], req)
+
+        assert await proc._upload_via_youtube(req, ["clip.mp4"]) is None
+        assert proc._upload_error_retryable is False
+        await proc._report_problem(
+            item, proc._upload_error, retryable=proc._upload_error_retryable
+        )
+        assert work.calls == [
+            WorkCall(
+                "blocked",
+                CLIP,
+                req["id"],
+                ("The camera manager's Soccer-Cam isn't connected to YouTube.", None),
+            )
+        ]
+        # A failed upload is retried with the claim held: nothing is handed back.
+        await proc._report_problem(item, "The YouTube upload failed", retryable=True)
+        assert len(work.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_report_ttt_refused_waits_before_it_is_sent_again(self, tmp_path):
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request()
+        item = WorkItem(CLIP, req["id"], req)
+        for _ in range(3):  # three polls
+            await proc._report_problem(item, "Waiting for the game video")
+        assert len(work.called("blocked")) == 1
+        proc._report_retry_at[req["id"]] = 0.0  # the wait is over
+        await proc._report_problem(item, "Waiting for the game video")
+        assert len(work.called("blocked")) == 2

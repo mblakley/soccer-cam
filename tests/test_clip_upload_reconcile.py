@@ -20,6 +20,7 @@ from video_grouper.api_integrations.moment_api_client import MomentApiClient
 from video_grouper.task_processors.clip_processor import (
     UPLOAD_LEDGER_FILE,
     ClipProcessor,
+    ServerUpdateFailedError,
     UploadLedger,
 )
 from video_grouper.task_processors.tasks.clips.clip_extraction_task import (
@@ -407,3 +408,35 @@ class TestStaleReceipts:
         api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "pending", None)
         api.claim_clip.assert_not_called()
         assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
+
+
+class TestFailedIsReported:
+    """Codex review 2026-12-04: "failed" must reach the server, and a checkpoint from
+    an older version can't publish "ready" with no video."""
+
+    @pytest.mark.asyncio
+    async def test_a_failed_reel_the_server_did_not_record_is_retried(self, tmp_path):
+        task = HighlightCompilationTask(
+            highlight_id="hhh-666",
+            title="Reel",
+            player_name="",
+            clip_local_paths=(),
+            output_dir=str(tmp_path),
+        )
+        object.__setattr__(task, "execute", AsyncMock(return_value=False))
+        processor = _processor(tmp_path, None)
+        processor.api_client.update_highlight = AsyncMock(return_value=None)
+        with pytest.raises(ServerUpdateFailedError):
+            await processor._process_highlight(task)
+
+    @pytest.mark.asyncio
+    async def test_an_old_ready_checkpoint_without_a_video_reports_failed(
+        self, tmp_path
+    ):
+        task = _clip_task(tmp_path)
+        task.status_to_report = "ready"  # saved by an older version
+        task.youtube_video_id = None
+        processor = _processor(tmp_path, _uploader_that_accepts())
+        await processor.process_item(task)
+        assert _ready_ids(processor.api_client) == []
+        assert processor.api_client.update_clip.call_args.kwargs["status"] == "failed"
