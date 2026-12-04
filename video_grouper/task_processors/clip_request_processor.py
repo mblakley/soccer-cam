@@ -4,6 +4,8 @@ Requests arrive from the work source (``IWorkSource``, kind ``clip``) via the
 work poller; claim / complete go back through the same port."""
 
 import asyncio
+import hashlib
+import json
 import logging
 import os
 import tempfile
@@ -13,6 +15,7 @@ from ..integrations.work import CLIP, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
 from .base_queue_processor import QueueProcessor
+from .clip_processor import UploadLedger
 from .queue_type import QueueType
 from .recording_locator import (
     ready_broadcast_for,
@@ -60,6 +63,8 @@ class ClipRequestProcessor(QueueProcessor):
         self.youtube_uploader = youtube_uploader
         self.ntfy_service = ntfy_service
         self.resource_manager = resource_manager
+        # Deliveries uploaded but not yet recorded by TTT (see _delivery_key).
+        self.delivery_ledger = UploadLedger(storage_path)
         # Requests already reported as waiting for their game video. A pending
         # request comes back on every poll; say it once, not once per poll.
         self._waiting_for_video: set[str] = set()
@@ -137,6 +142,15 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.warning(f"Clip request {req_id} has no segments, skipping")
                 return
 
+            delivery_key = self._delivery_key(req)
+            delivered = self.delivery_ledger.get(delivery_key)
+            if delivered is not None:
+                # Already uploaded; only TTT's record of it failed. Don't cut and
+                # upload a second copy.
+                logger.info(f"Clip request {req_id} already uploaded: {delivered}")
+                await self._complete(work_item, delivered, len(segments), delivery_key)
+                return
+
             clip_paths = await self._extract_segments(source_path, segments, req_id)
             if len(clip_paths) != len(segments):
                 logger.error(
@@ -164,16 +178,10 @@ class ClipRequestProcessor(QueueProcessor):
                 # Upload failure already logged; leave request in_progress for retry
                 return
             fulfilled_url, upload_paths = result
-
-            # Fulfill the request
-            notes = f"{len(segments)} clip(s) extracted and uploaded"
-            try:
-                await self.work.complete(
-                    work_item, {"url": fulfilled_url, "notes": notes}
-                )
-                logger.info(f"Fulfilled clip request {req_id}: {fulfilled_url}")
-            except Exception as e:
-                logger.error(f"Failed to fulfill clip request {req_id}: {e}")
+            self.delivery_ledger.record(delivery_key, fulfilled_url)
+            if not await self._complete(
+                work_item, fulfilled_url, len(segments), delivery_key
+            ):
                 return
 
             # Notify success
@@ -190,6 +198,39 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(f"Error processing clip request {req_id}: {e}", exc_info=True)
         finally:
             self._cleanup_temp_files(clip_paths, upload_paths)
+
+    @staticmethod
+    def _delivery_key(req: dict) -> str:
+        """Ledger key of one delivery: the request with exactly this footage, these
+        segments and this method. An edited request is a new delivery."""
+        what = json.dumps(
+            [
+                req.get("recording_source"),
+                req.get("recording_group_dir"),
+                req.get("segments"),
+                req.get("delivery_method"),
+            ],
+            sort_keys=True,
+            default=str,
+        )
+        return f"request:{req['id']}:{hashlib.sha256(what.encode()).hexdigest()[:16]}"
+
+    async def _complete(
+        self, work_item: WorkItem, url: str, clip_count: int, delivery_key: str
+    ) -> bool:
+        """Tell TTT the request is delivered; forget the saved upload once it has."""
+        notes = f"{clip_count} clip(s) extracted and uploaded"
+        try:
+            await self.work.complete(work_item, {"url": url, "notes": notes})
+        except Exception as e:
+            logger.error(
+                f"Failed to fulfill clip request {work_item.id} (the upload is kept "
+                f"and reused on the next try): {e}"
+            )
+            return False
+        logger.info(f"Fulfilled clip request {work_item.id}: {url}")
+        self.delivery_ledger.forget(delivery_key)
+        return True
 
     async def _release(self, work_item: WorkItem, reason: str) -> None:
         """Give a claimed exact-recording request back for manual fulfilment."""
