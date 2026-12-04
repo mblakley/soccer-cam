@@ -42,6 +42,7 @@ from video_grouper.inference.ball_detector import (
     BoxFormat,
     create_session,
     detect_video_candidates,
+    execution_status,
 )
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -119,8 +120,14 @@ def _run_detection_with_session(
     polygon: np.ndarray,
     cfg: BallDetectStepConfig,
     model_info: dict | None = None,
+    use_gpu: bool = True,
 ) -> int:
-    """Sync helper: detect against a pre-built session, write the candidates/2 artifact."""
+    """Sync helper: detect against a pre-built session, write the candidates/2 artifact.
+
+    After inference the session's providers are checked again: a GPU provider that
+    failed during the run has been replaced by CPU by then. The result goes into
+    ``model_info["execution"]`` (and the artifact), with a warning logged on fallback.
+    """
     cands, info = detect_video_candidates(
         Path(video_path),
         session,
@@ -149,6 +156,11 @@ def _run_detection_with_session(
         "n_frames": info["n_frames"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
+    status = execution_status(session, use_gpu)
+    if status["gpu_fallback"]:
+        logger.warning("detect: %s", status["warning"])
+    if model_info is not None and status["providers"] is not None:
+        model_info["execution"] = status
     if model_info:
         artifact["model"] = model_info
     with open(output_json_path, "w", encoding="utf-8") as f:
@@ -176,6 +188,12 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             raise RuntimeError("detect: missing field polygon. Run field_detect first.")
 
         session, model_info = await self._open_model(ctx)
+        # The licensed loader always asks for an available GPU provider.
+        use_gpu = (
+            cfg.device.startswith(("cuda", "gpu"))
+            if model_info.get("source") == "path"
+            else True
+        )
 
         count = await asyncio.to_thread(
             _run_detection_with_session,
@@ -185,6 +203,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             polygon,
             cfg,
             model_info,
+            use_gpu,
         )
         logger.info("detect: wrote %d candidate frames to %s", count, detections_path)
         manifest.put("detections_path", str(detections_path))
