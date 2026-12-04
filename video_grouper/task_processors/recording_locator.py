@@ -244,6 +244,8 @@ _RENDER_DONE_STATUSES = (
     "ball_tracking_complete",
     "complete",
     "archived",
+    # Reached only after the render step, when YouTube refuses the upload.
+    "upload_blocked",
 )
 
 
