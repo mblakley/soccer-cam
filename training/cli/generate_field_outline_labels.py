@@ -474,7 +474,7 @@ def main() -> None:
     parser.add_argument("--frames-per-game", type=int, default=30)
     parser.add_argument("--render-overlays", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--only", nargs="*", default=None, help="game ids to build")
+    parser.add_argument("--only", nargs="+", default=None, help="game ids to build")
     parser.add_argument(
         "--negative-games",
         nargs="*",
@@ -507,8 +507,15 @@ def main() -> None:
     if args.dry_run:
         return
 
+    reg_by_id = {
+        r["game_id"]: r for r in json.loads(args.registry.read_text(encoding="utf-8"))
+    }
+    bad_negatives = [g for g in args.negative_games if g not in reg_by_id]
+    if bad_negatives:  # checked before anything on disk changes
+        raise SystemExit(f"--negative-games: not in the registry: {bad_negatives}")
+
     args.output_root.mkdir(parents=True, exist_ok=True)
-    if not args.only:  # a full build: drop games this build no longer includes
+    if args.only is None:  # a full build: drop games this build no longer includes
         keep = {g.game_id for g in games} | set(args.negative_games)
         for sub in ("labels", "frames"):
             for d in (args.output_root / sub).glob("*"):
@@ -532,12 +539,7 @@ def main() -> None:
     (args.output_root / "dataset_index.json").write_text(
         json.dumps(index, indent=2), encoding="utf-8"
     )
-    reg_by_id = {
-        r["game_id"]: r for r in json.loads(args.registry.read_text(encoding="utf-8"))
-    }
     for gid in args.negative_games:
-        if gid not in reg_by_id:
-            raise SystemExit(f"--negative-games: {gid} not in the registry")
         r = process_negative(reg_by_id[gid], args)
         logger.info("%s: %s", gid, r)
         results.append(r)
