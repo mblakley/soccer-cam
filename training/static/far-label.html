@@ -18,7 +18,7 @@
   #stage { margin:10px auto; max-width:1700px; }
   #view { position:relative; overflow:hidden; background:#000; border-radius:6px; touch-action:none; cursor:crosshair; }
   #wrap { position:absolute; left:0; top:0; transform-origin:0 0; line-height:0; }
-  #img { display:block; }
+  #img { display:block; user-select:none; -webkit-user-drag:none; }
   #ov { position:absolute; inset:0; pointer-events:none; }
   /* the close-up sits in its own column so it never covers (and swallows clicks on) the frame */
   #stage { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-start; }
@@ -63,7 +63,7 @@
 <div id="stage">
   <div id="view">
     <div id="wrap">
-      <img id="img" alt="" />
+      <img id="img" alt="" draggable="false" />
       <canvas id="ov"></canvas>
     </div>
   </div>
@@ -294,6 +294,9 @@ view.addEventListener("wheel",(e)=>{
 },{passive:false});
 
 view.addEventListener("pointerleave",()=>{ if(!dragging && frames.length) draw(); });
+// the browser's own image drag would cancel the pointer stream mid-pan (and leave `dragging` stuck)
+view.addEventListener("dragstart",(e)=>e.preventDefault());
+view.addEventListener("pointercancel",()=>{ dragging=false; });
 // drag to pan / click to label
 view.addEventListener("pointerdown",(e)=>{ dragging=true; moved=0; sx=e.clientX; sy=e.clientY; stx=tx; sty=ty; view.setPointerCapture(e.pointerId); });
 view.addEventListener("pointermove",(e)=>{
