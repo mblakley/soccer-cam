@@ -29,6 +29,17 @@ tree. Applying a calibration to the camera, reading its mesh and pulling the pre
 layers need the camera add-on from a firmware checkout (`SOCCERCAM_CAMERA_ADDON`); the
 installer and the Docker image no longer carry it. See DECISIONS.md (2026-12-03).
 
+## 2026-12-03 — Privacy: update check by choice, local fonts, no ONNX Runtime telemetry
+
+- The Windows installer has a page that says it installs a Windows service and a logon
+  task, and asks whether to check for updates (neither answer preselected). The answer
+  reaches `[APP] auto_update` through the registry at the service's next start.
+- `auto_update = false` now means no scheduled check at all; the dashboard's
+  **Check for updates now** button (Updates panel) still runs one check and waits for approval to install.
+- Dashboard fonts are served from `web/static/fonts` (OFL licences beside them).
+- ONNX Runtime telemetry events are disabled at startup and before the app
+  creates any model session. PRIVACY.md is updated to match.
+
 ## 2026-12-02 — First-recording guide after setup
 
 Finishing setup for the first time opens `/setup/getting-started`: four illustrated

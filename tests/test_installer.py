@@ -128,6 +128,33 @@ def test_the_scheduled_task_is_removed():
     )
 
 
+def test_the_update_choice_is_written_before_the_service_starts():
+    """The service applies the privacy page's answer as it starts, ahead of
+    its first update check: written later, a "no" would not stop that check."""
+    install = _install()
+    assert "!insertmacro WriteUpdateChoice" in install
+    assert install.index("!insertmacro WriteUpdateChoice") < install.index(
+        "sc.exe start SoccerCamService"
+    )
+
+
+def test_the_update_choice_is_written_before_the_service_is_registered():
+    """A failed write aborts the install; it must do so before an
+    auto-start service exists that would start with the default."""
+    install = _install()
+    choice = install.index("!insertmacro WriteUpdateChoice")
+    assert choice < install.index("--startup delayed install")
+    assert choice < install.index("sc.exe config SoccerCamService start= delayed-auto")
+
+
+def test_the_privacy_page_is_shown_and_its_key_is_removed():
+    src = _source()
+    assert "Page custom PrivacyPageShow PrivacyPageLeave" in src
+    page = (NSI.parent / "privacy_page.nsh").read_text(encoding="utf-8")
+    assert r'WriteRegStr HKLM "Software\${APPNAME}" "AutoUpdateChoice"' in page
+    assert r'DeleteRegKey HKLM "Software\${APPNAME}"' in _uninstall()
+
+
 def test_the_uninstaller_removes_the_install_directory():
     un = _uninstall()
     assert 'RMDir "$INSTDIR"' in un or 'RMDir /r "$INSTDIR"' in un

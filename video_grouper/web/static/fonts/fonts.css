@@ -1,0 +1,36 @@
+/* The dashboard's fonts, served by Soccer-Cam itself so opening a page makes
+   no request to a font service. Latin subsets from Google Fonts; each family
+   is under the SIL Open Font License 1.1 (OFL-*.txt beside this file).
+   Inter and JetBrains Mono are variable fonts: one file covers every weight. */
+
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(barlow-condensed-600-latin.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(barlow-condensed-700-latin.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(inter-latin.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(jetbrains-mono-latin.woff2) format('woff2');
+}

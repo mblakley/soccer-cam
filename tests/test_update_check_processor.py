@@ -7,6 +7,7 @@ re-introduces auto-install gets caught.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -202,6 +203,33 @@ class TestRunOneCheck:
         instance.download_update.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_busy_check_keeps_the_staged_installers_version(self, tmp_path):
+        """With 0.3.7 staged, a busy check that finds 0.3.8 must not relabel
+        the staged artifact: /apply launches what is staged."""
+        proc = UpdateCheckProcessor(
+            storage_path=str(tmp_path),
+            config=_make_config(),
+            current_version="0.3.6",
+            quiescence_check=_always_busy,
+        )
+        proc._pending_version = "0.3.7"
+        proc._pending_installer_path = str(tmp_path / "SoccerCamSetup.exe")
+        proc._pending_download_path = str(tmp_path)
+        newer = {**SAMPLE_VERSION_INFO, "version": "0.3.8"}
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = MockMgr.return_value
+            instance.check_for_updates = AsyncMock(return_value=(True, newer))
+            instance.download_update = AsyncMock()
+
+            await proc._run_one_check()
+
+        assert proc._last_check_outcome == "deferred"
+        assert proc._pending_version == "0.3.7"
+        instance.download_update.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_network_error_recorded(self, processor):
         with patch(
             "video_grouper.task_processors.update_check_processor.UpdateManager"
@@ -346,3 +374,106 @@ class TestNsisMarkerConsumption:
         processor._consume_nsis_marker()
         status = processor.build_status()
         assert status.nsis_phase_from_last_install == "complete"
+
+
+class TestCheckOff:
+    """``auto_update = false`` turns off the check itself, not only the install."""
+
+    def _proc(self, tmp_path, auto_update):
+        return UpdateCheckProcessor(
+            storage_path=str(tmp_path),
+            config=_make_config(auto_update=auto_update),
+            current_version="0.3.6",
+            quiescence_check=_always_idle,
+        )
+
+    @pytest.mark.asyncio
+    async def test_no_request_leaves_when_auto_update_is_off(self, tmp_path):
+        proc = self._proc(tmp_path, auto_update=False)
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            await proc.discover_work()
+            await proc.discover_work()
+        MockMgr.assert_not_called()
+        assert proc._last_check_outcome == "disabled"
+        assert proc._pending_version is None
+
+    @pytest.mark.asyncio
+    async def test_a_check_the_user_asks_for_still_runs_and_waits(self, tmp_path):
+        proc = self._proc(tmp_path, auto_update=False)
+        proc.request_immediate_check()
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = _make_manager_mock(tmp_path)
+            MockMgr.return_value = instance
+            await proc.discover_work()
+            # Only the one requested check: the next scheduled tick is off again.
+            await proc.discover_work()
+        assert MockMgr.call_count == 1
+        instance.spawn_installer.assert_not_called()
+        assert proc._pending_version == "0.3.7"
+
+    @pytest.mark.asyncio
+    async def test_a_request_from_a_web_worker_thread_wakes_the_loop(self, tmp_path):
+        """FastAPI runs sync handlers in a thread pool; the request must still
+        wake the loop waiting out a long poll interval."""
+        import threading
+
+        proc = self._proc(tmp_path, auto_update=False)
+        proc.poll_interval = 3600
+        checks = 0
+        second = asyncio.Event()
+
+        async def counting_discover():
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                second.set()
+
+        proc.discover_work = counting_discover
+        runner = asyncio.create_task(proc._run())
+        while checks < 1:
+            await asyncio.sleep(0)
+        # Fire from a thread while the loop is idle in its selector, the way a
+        # web request arrives; the loop must wake now, not at its next timer.
+        timer = threading.Timer(0.2, proc.request_immediate_check)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        timer.start()
+        try:
+            await asyncio.wait_for(second.wait(), timeout=3)
+        finally:
+            runner.cancel()
+            timer.join()
+        assert checks == 2
+        assert loop.time() - started < 1.5
+
+    @pytest.mark.asyncio
+    async def test_the_next_tick_keeps_a_requested_checks_outcome(self, tmp_path):
+        """The dashboard shows the requested check's result, not "disabled"."""
+        proc = self._proc(tmp_path, auto_update=False)
+        proc.request_immediate_check()
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            MockMgr.return_value = _make_manager_mock(tmp_path)
+            await proc.discover_work()
+            outcome = proc._last_check_outcome
+            await proc.discover_work()
+        assert outcome != "disabled"
+        assert proc._last_check_outcome == outcome
+        assert proc.build_status().pending_version == "0.3.7"
+
+    @pytest.mark.asyncio
+    async def test_scheduled_checks_run_when_auto_update_is_on(self, tmp_path):
+        proc = self._proc(tmp_path, auto_update=True)
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = _make_manager_mock(tmp_path)
+            instance.check_for_updates = AsyncMock(return_value=(False, None))
+            MockMgr.return_value = instance
+            await proc.discover_work()
+        MockMgr.assert_called_once()

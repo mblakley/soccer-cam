@@ -1354,3 +1354,81 @@ class TestSkipFailingDownloads:
     def test_flash_token_cannot_carry_arbitrary_text(self, client):
         body = client.get("/?flash=Your+camera+is+hacked").text
         assert "hacked" not in body
+
+
+class _CheckableUpdateProcessor(_StubUpdateProcessor):
+    def __init__(self, auto_update, downloaded=True):
+        self.auto_update = auto_update
+        self.downloaded = downloaded
+        self.requests = 0
+
+    def build_status(self):
+        from video_grouper.task_processors.update_check_processor import UpdateStatus
+
+        return UpdateStatus(
+            current_version="0.0.1",
+            auto_update=self.auto_update,
+            source_url="https://example.invalid",
+            source="default",
+            next_check_at=0.0,
+            pending_version="9.9.9",
+            pending_download_path="C:/tmp/update" if self.downloaded else None,
+        )
+
+    def request_immediate_check(self):
+        self.requests += 1
+
+
+@pytest.mark.parametrize(
+    ("auto_update", "wording"),
+    [(False, "checked only when you press the button"), (True, "every hour")],
+)
+def test_dashboard_updates_panel_offers_a_check_now_button(
+    storage, auto_update, wording
+):
+    proc = _CheckableUpdateProcessor(auto_update)
+    app = create_app(_ttt_config(), str(storage), update_processor=proc)
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        page = c.get("/").text
+    assert 'action="/updates/check"' in page
+    assert "Check for updates now" in page
+    assert wording in page
+    assert "9.9.9" in page
+
+
+@pytest.mark.parametrize(
+    ("downloaded", "auto_update", "wording"),
+    [
+        (True, False, "is downloaded and ready"),
+        (False, True, "downloads once no work is running."),
+        (False, False, "press <em>Check for updates now</em> again"),
+    ],
+)
+def test_updates_panel_says_ready_only_when_downloaded(
+    storage, downloaded, auto_update, wording
+):
+    proc = _CheckableUpdateProcessor(auto_update, downloaded=downloaded)
+    app = create_app(_ttt_config(), str(storage), update_processor=proc)
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        page = c.get("/").text
+    assert wording in page
+    if not downloaded:
+        assert "is downloaded and ready" not in page
+
+
+def test_check_now_button_requests_one_check_and_says_so(storage):
+    proc = _CheckableUpdateProcessor(auto_update=False)
+    app = create_app(_ttt_config(), str(storage), update_processor=proc)
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        assert c.post("/updates/check").status_code == 403  # CSRF guard stays on
+        resp = c.post("/updates/check", headers=_SAME_ORIGIN, follow_redirects=False)
+        assert resp.status_code == 303
+        assert proc.requests == 1
+        page = c.get(resp.headers["location"]).text
+    assert "Checking for updates" in page
+
+
+def test_no_update_processor_means_no_button(client):
+    page = client.get("/").text
+    assert "Update checks are not running" in page
+    assert 'action="/updates/check"' not in page

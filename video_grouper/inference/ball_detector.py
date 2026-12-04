@@ -25,6 +25,9 @@ from video_grouper.inference.iso_warp import (
     far_margin_polygon,
     native_iso_warp,
 )
+from video_grouper.inference.ort_privacy import disable_ort_telemetry
+
+disable_ort_telemetry(ort)
 
 logger = logging.getLogger(__name__)
 

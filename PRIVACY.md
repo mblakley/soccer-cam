@@ -6,15 +6,39 @@ soccer-cam runs on your own computer. The project operates no analytics, usage
 statistics or crash reporting, and your recordings, configuration and logs stay
 on your machine unless a connection described below sends them somewhere.
 
-## Connections made without any configuration
+## Updates
 
-These happen on a fresh install.
+Checking for updates is the only connection to the internet that soccer-cam
+makes before you set anything up, and it is your choice. The Windows installer asks for that choice before it
+installs anything, with neither answer preselected. In `config.ini` the
+setting is `auto_update` under `[APP]`, also shown on the dashboard's Settings
+page.
 
-| What | Where it goes | What is sent | How to control it |
+| Setting | What happens | Where it goes | What is sent |
 |---|---|---|---|
-| **Update check.** At startup and then hourly, the service asks for the latest release. When a newer one exists it downloads the installer and, by default, installs it once no work is running. | `api.github.com` and GitHub's release download servers ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | Your IP address and ordinary request headers. No account, identifier or file. | `auto_update = false` under `[APP]` in `config.ini` stops automatic installation. There is currently no setting that turns the check and download off. |
-| **Web fonts.** Pages of the local dashboard load their fonts when you open them in a browser. | `fonts.googleapis.com` and `fonts.gstatic.com` ([Google Fonts privacy](https://fonts.google.com/faq#privacy)) | Your browser's IP address and ordinary request headers. | There is currently no setting. Without network access the pages use fonts already on your computer. |
-| **ONNX Runtime platform telemetry (Windows).** The official ONNX Runtime builds that run the detection models write trace events through Windows' own tracing system, and ONNX Runtime documents this as on by default. | Microsoft, only as permitted by your Windows diagnostic data settings ([Microsoft privacy statement](https://privacy.microsoft.com/privacystatement)) | Runtime events about the library. soccer-cam adds no data to them. | Windows *Settings > Privacy & security > Diagnostics & feedback*. |
+| `auto_update = true` | At startup and then hourly, the service asks for the latest release. When a newer one exists it downloads the Windows installer and, on Windows, installs it once no work is running. | `api.github.com` and GitHub's release download servers ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | Your IP address and ordinary request headers. No account, identifier or file. |
+| `auto_update = false` | No check is made. A check runs only when you press **Check for updates now** on the dashboard; a newer release is then downloaded and waits for you to install it. | The same, only when you ask. | The same. |
+
+Installs that skip that question, such as Docker, a source checkout or a
+silent (`/S`) Windows install, start with `auto_update = true` until you change
+it. Docker and source installs check and download the same way but do not
+install; update those by pulling a new image or checkout.
+
+## What runs on its own
+
+The Windows installer installs a Windows service, `SoccerCamService`, that
+starts with Windows, and a logon task, `SoccerCamTrayLaunch`, that starts the
+tray icon when someone signs in. The installer says so before it installs.
+Uninstalling removes both.
+
+## Things soccer-cam turns off
+
+- **Web fonts.** The dashboard's fonts are served by soccer-cam itself. Opening
+  a page makes no request to a font service.
+- **ONNX Runtime telemetry.** The official ONNX Runtime builds that run the
+  detection models can write trace events through Windows' own tracing system,
+  which ONNX Runtime documents as on by default. soccer-cam turns these events
+  off when it starts and before it loads any model.
 
 ## Your local network
 
@@ -34,6 +58,7 @@ that service under its own privacy policy.
 | **TeamSnap** ([privacy policy](https://www.teamsnap.com/privacy-policy)) | Your TeamSnap authorization, and requests for team schedules. |
 | **PlayMetrics** ([privacy policy](https://app.playmetrics.com/privacy-policy)) | Your PlayMetrics user name and password, through Google's sign-in service, and requests for team calendars. |
 | **Calendar feeds** | Requests to the feed address you enter. |
+| **Processing pipeline**, field detection ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | The first time it runs with no other field model set, the public field model is downloaded once from this project's GitHub releases: your IP address and ordinary request headers. |
 | **Hosted account service** (optional sign-in) | Your sign-in; information about this computer, its cameras, recordings and processing progress, including links to published videos; and requests for work, models and plugins. Plugins it provides are downloaded and run on your computer. That service's own privacy policy applies to what you send it. |
 | **Moment tagging and multi-computer processing** | Data exchanged with the server or computer whose address you enter. |
 
