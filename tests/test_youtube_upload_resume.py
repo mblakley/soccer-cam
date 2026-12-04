@@ -361,3 +361,31 @@ def test_an_upload_saved_before_the_upgrade_is_checked_before_publishing(tmp_pat
     assert YoutubeUploadTask(group_dir=group.name).restore_completed_upload(
         str(storage)
     )
+
+
+def test_a_legacy_full_field_only_upload_without_local_files_is_rechecked(tmp_path):
+    """Codex review round 15: a saved full-field id, no tracked output and the local
+    video deleted: nothing is left to upload, so the group only re-checks YouTube."""
+    import json as _json
+    import shutil as _shutil
+
+    from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
+        _only_recheck_needed,
+        _waiting_on_youtube,
+    )
+
+    storage, group = _make_group(tmp_path)
+    for sub in [p for p in group.iterdir() if p.is_dir()]:
+        _shutil.rmtree(sub)
+    state_file = group / "state.json"
+    data = (
+        _json.loads(state_file.read_text(encoding="utf-8"))
+        if state_file.exists()
+        else {}
+    )
+    data["uploaded_videos"] = {"raw": "legacy-raw"}
+    state_file.write_text(_json.dumps(data), encoding="utf-8")
+    assert not YoutubeUploadTask(group_dir=group.name).restore_completed_upload(
+        str(storage)
+    )
+    assert _waiting_on_youtube(str(group)) and _only_recheck_needed(str(group))
