@@ -552,7 +552,16 @@ def _render_updates_section(snapshot: Any | None) -> str:
             f'<p class="warn">Last check failed: '
             f"{html.escape(str(snapshot.last_check_error))}</p>"
         )
-    if snapshot.pending_version and snapshot.pending_download_path:
+    if snapshot.pending_version and not getattr(snapshot, "can_install", True):
+        from video_grouper.task_processors.update_check_processor import (
+            UPDATE_ELSEWHERE_HINT,
+        )
+
+        rows.append(
+            f"<p>Version <code>{html.escape(str(snapshot.pending_version))}</code> "
+            f"is available. {html.escape(UPDATE_ELSEWHERE_HINT)}</p>"
+        )
+    elif snapshot.pending_version and snapshot.pending_download_path:
         rows.append(
             f"<p>Version <code>{html.escape(str(snapshot.pending_version))}</code> "
             "is downloaded and ready. Install it from the tray icon's "

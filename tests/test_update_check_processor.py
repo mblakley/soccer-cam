@@ -18,6 +18,17 @@ from video_grouper.task_processors.update_check_processor import (
 )
 from video_grouper.update.update_manager import NetworkError
 
+
+@pytest.fixture(autouse=True)
+def _windows_install(monkeypatch):
+    """These tests cover the Windows install path; TestNotWindows below
+    covers Docker / source installs."""
+    monkeypatch.setattr(
+        "video_grouper.task_processors.update_check_processor.installs_on_this_platform",
+        lambda: True,
+    )
+
+
 SAMPLE_VERSION_INFO = {
     "version": "0.3.7",
     "tag_name": "v0.3.7",
@@ -477,3 +488,45 @@ class TestCheckOff:
             MockMgr.return_value = instance
             await proc.discover_work()
         MockMgr.assert_called_once()
+
+
+class TestNotWindows:
+    """Docker / source installs: a newer release is reported, never
+    downloaded or run (the asset is the Windows installer)."""
+
+    @pytest.fixture(autouse=True)
+    def _not_windows(self, monkeypatch):
+        monkeypatch.setattr(
+            "video_grouper.task_processors.update_check_processor.installs_on_this_platform",
+            lambda: False,
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_newer_release_is_reported_not_downloaded(
+        self, processor, tmp_path
+    ):
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = _make_manager_mock(tmp_path)
+            MockMgr.return_value = instance
+            await processor._run_one_check()
+
+        instance.download_update.assert_not_called()
+        instance.spawn_installer.assert_not_called()
+        assert processor._last_check_outcome == "available"
+        assert processor._pending_version == "0.3.7"
+        assert processor._pending_installer_path is None
+        status = processor.build_status()
+        assert status.can_install is False
+        assert status.pending_download_path is None
+
+    @pytest.mark.asyncio
+    async def test_apply_refuses_and_says_what_to_do(self, processor):
+        processor._pending_version = "0.3.7"
+        processor._pending_installer_path = "/tmp/x/SoccerCamSetup.exe"
+        processor._pending_manager = MagicMock()
+        ok, message = await processor.apply_pending()
+        assert ok is False
+        assert "docker pull" in message
+        processor._pending_manager.spawn_installer.assert_not_called()

@@ -27,6 +27,14 @@ async def _always_idle() -> tuple[bool, str | None]:
     return True, None
 
 
+@pytest.fixture(autouse=True)
+def _windows_install(monkeypatch):
+    monkeypatch.setattr(
+        "video_grouper.task_processors.update_check_processor.installs_on_this_platform",
+        lambda: True,
+    )
+
+
 @pytest.fixture
 def processor(tmp_path):
     return UpdateCheckProcessor(
