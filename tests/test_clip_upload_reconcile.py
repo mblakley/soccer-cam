@@ -426,6 +426,7 @@ class TestLeasedReceiptsAreKeyedByAttempt:
         with patch.object(type(task), "source_is_current", return_value=True):
             await processor.process_item(task)
         uploader.upload_video.assert_not_called()
+        task.execute.assert_not_awaited()  # not cut again, so a failed cut can't lose it
         api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "ready", "yt-1")
 
     @pytest.mark.asyncio
