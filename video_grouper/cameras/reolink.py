@@ -52,7 +52,7 @@ OUTDOOR_IMAGE = {"saturation": 150, "contrast": 140, "bright": 118, "sharpen": 1
 # 20 frames at 20 fps, gop=2 every 40. A value outside the range makes the camera
 # refuse the WHOLE SetEnc (rspCode -13 "set config failed"), so the bitrate and
 # frame rate sent with it are lost too. 2 s halves the keyframes and frees their
-# bits for the frames between (reolink-firmware-patching/docs/FAR_FIELD_BITS.md).
+# bits for the frames between (reolink-duo3-tweaks docs/FAR_FIELD_BITS.md).
 OPTIMAL_MAIN_GOP = 2
 
 # The main-stream bitrate is only ever a value the camera itself lists:
@@ -125,7 +125,7 @@ def redact_passwords(body: str) -> str:
 # ``roiqp=`` ...) that is readable with no login at BUILD_MANIFEST_PATH; stock
 # firmware answers 404 there. Builds older than the manifest are told apart by
 # the main-stream bitrate list instead: stock firmware's ends at 12288, custom
-# firmware's at 20480 (reolink-firmware-patching/docs/FIRMWARE_PATCH_NOTES.md).
+# firmware's at 20480 (reolink-duo3-tweaks docs/FIRMWARE_PATCH_NOTES.md).
 BUILD_MANIFEST_PATH = "/downloadfile/soccercam/build.txt"
 STOCK_FIRMWARE_MAX_BITRATE = 12288
 CUSTOM_FIRMWARE_MAX_BITRATE = 20480

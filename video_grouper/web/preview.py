@@ -121,14 +121,14 @@ def _camera_settings_samples():
     from video_grouper.cameras.reolink_setup import RESERVE_ADVICE, GroupResult
     from video_grouper.web.setup import router as setup_router
 
-    advice = RESERVE_ADVICE.format(ip="192.168.1.50", mac="ec:71:db:44:56:12")
+    advice = RESERVE_ADVICE.format(ip="192.168.1.50", mac="ec:71:db:00:00:01")
     net = {
         "type": "Static",
         "ip": "192.168.1.50",
         "mask": "255.255.255.0",
         "gateway": "192.168.1.1",
         "dns1": "192.168.1.1",
-        "mac": "ec:71:db:44:56:12",
+        "mac": "ec:71:db:00:00:01",
     }
     plan = [
         GroupResult(
