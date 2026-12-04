@@ -401,3 +401,112 @@ class TestResolveApiUrl:
         )
         assert url == "http://127.0.0.1:9876/r/l"
         assert source == "env"
+
+
+# --- A model release marked "latest" ---
+
+MODEL_RELEASE = {
+    "tag_name": "field-outline-v3.0.0",
+    "assets": [{"name": "field_outline_v3.onnx"}],
+}
+
+
+def _client_for(responses_by_url: dict):
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    calls: list[str] = []
+
+    async def get(url, headers=None):
+        calls.append(url)
+        return responses_by_url[url]
+
+    mock_client.get = get
+    return mock_client, calls
+
+
+LATEST = "https://api.github.com/repos/mblakley/soccer-cam/releases/latest"
+LIST = "https://api.github.com/repos/mblakley/soccer-cam/releases?per_page=100"
+
+
+class TestNonAppLatestRelease:
+    @pytest.mark.asyncio
+    async def test_model_release_at_latest_falls_back_to_newest_app_release(
+        self, update_manager, caplog
+    ):
+        listed = [
+            MODEL_RELEASE,
+            {**SAMPLE_RELEASE, "tag_name": "v0.1.5"},
+            SAMPLE_RELEASE,  # v0.2.0
+            {**SAMPLE_RELEASE, "tag_name": "v9.0.0", "draft": True},
+            {**SAMPLE_RELEASE, "tag_name": "v8.0.0", "prerelease": True},
+        ]
+        client, calls = _client_for(
+            {
+                LATEST: _make_response(200, MODEL_RELEASE),
+                LIST: _make_response(200, listed),
+            }
+        )
+        with (
+            patch("httpx.AsyncClient", return_value=client),
+            caplog.at_level("DEBUG"),
+        ):
+            has_update, info = await update_manager.check_for_updates()
+
+        assert calls == [LATEST, LIST]
+        assert has_update is True
+        assert info["tag_name"] == "v0.2.0"
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+    @pytest.mark.asyncio
+    async def test_no_newer_app_release_is_quiet(self, update_manager, caplog):
+        update_manager.current_version = "0.2.0"
+        client, _ = _client_for(
+            {
+                LATEST: _make_response(200, MODEL_RELEASE),
+                LIST: _make_response(200, [MODEL_RELEASE, SAMPLE_RELEASE]),
+            }
+        )
+        with (
+            patch("httpx.AsyncClient", return_value=client),
+            caplog.at_level("DEBUG"),
+        ):
+            assert await update_manager.check_for_updates() == (False, None)
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+    @pytest.mark.asyncio
+    async def test_only_model_releases_means_no_update(self, update_manager):
+        client, _ = _client_for(
+            {
+                LATEST: _make_response(200, MODEL_RELEASE),
+                LIST: _make_response(200, [MODEL_RELEASE]),
+            }
+        )
+        with patch("httpx.AsyncClient", return_value=client):
+            assert await update_manager.check_for_updates() == (False, None)
+
+    @pytest.mark.asyncio
+    async def test_custom_endpoint_without_a_list_url_is_quiet(self, tmp_path, caplog):
+        with patch(
+            "video_grouper.update.update_manager.tempfile.mkdtemp",
+            return_value=str(tmp_path),
+        ):
+            manager = UpdateManager(
+                current_version="0.1.0",
+                github_repo="mblakley/soccer-cam",
+                api_url_override="https://mirror.example/soccer-cam/current",
+            )
+        client, calls = _client_for(
+            {
+                "https://mirror.example/soccer-cam/current": _make_response(
+                    200, MODEL_RELEASE
+                )
+            }
+        )
+        with (
+            patch("httpx.AsyncClient", return_value=client),
+            caplog.at_level("DEBUG"),
+        ):
+            assert await manager.check_for_updates() == (False, None)
+        assert calls == ["https://mirror.example/soccer-cam/current"]
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
