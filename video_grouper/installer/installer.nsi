@@ -267,9 +267,12 @@ Section "Install" SecInstall
     ; leave them behind, so remove them first.
     RMDir /r "$INSTDIR\_internal\vpe"
     Delete "$INSTDIR\_internal\runtime\camsh.py"
+    Delete "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"
+    RMDir "$INSTDIR\_internal\runtime\__pycache__"
     RMDir "$INSTDIR\_internal\runtime"
     ${If} ${FileExists} "$INSTDIR\_internal\vpe\*.*"
     ${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\camsh.py"
+    ${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"
         !insertmacro WritePhase "legacy-addon-remove-failed"
         SetErrorLevel 2
         Abort

@@ -628,3 +628,10 @@ def test_an_upgrade_stops_if_the_old_camera_addon_survives():
     check = body.index(r'${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\camsh.py"')
     assert check < payload
     assert "Abort" in body[check:payload]
+
+
+def test_an_upgrade_also_removes_the_old_addons_bytecode():
+    body = _install()
+    payload = body.index(r'File /r "..\dist\SoccerCam\*"')
+    line = r'Delete "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"'
+    assert line in body and body.index(line) < payload
