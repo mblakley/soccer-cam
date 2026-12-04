@@ -530,3 +530,51 @@ class TestNotWindows:
         assert ok is False
         assert "docker pull" in message
         processor._pending_manager.spawn_installer.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("platform", "frozen", "expected"),
+    [
+        ("win32", True, True),  # the installed Windows app
+        ("win32", False, False),  # a source checkout on Windows
+        ("linux", False, False),  # Docker / source
+        ("linux", True, False),
+    ],
+)
+def test_only_the_installed_windows_app_installs(
+    monkeypatch, platform, frozen, expected
+):
+    import sys
+
+    from video_grouper.task_processors import update_check_processor as ucp
+
+    monkeypatch.undo()  # drop the autouse Windows override; test the real predicate
+    monkeypatch.setattr(sys, "platform", platform)
+    if frozen:
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+    else:
+        monkeypatch.delattr(sys, "frozen", raising=False)
+    assert ucp.installs_on_this_platform() is expected
+
+
+@pytest.mark.asyncio
+async def test_a_reported_version_clears_when_no_longer_newer(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "video_grouper.task_processors.update_check_processor.installs_on_this_platform",
+        lambda: False,
+    )
+    proc = UpdateCheckProcessor(
+        storage_path=str(tmp_path),
+        config=_make_config(),
+        current_version="0.3.6",
+        quiescence_check=_always_idle,
+    )
+    proc._pending_version = "0.3.7"
+    with patch(
+        "video_grouper.task_processors.update_check_processor.UpdateManager"
+    ) as MockMgr:
+        instance = _make_manager_mock(tmp_path)
+        instance.check_for_updates = AsyncMock(return_value=(False, None))
+        MockMgr.return_value = instance
+        await proc._run_one_check()
+    assert proc._pending_version is None

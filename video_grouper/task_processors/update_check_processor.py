@@ -27,8 +27,8 @@ The terminal step is gated by ``config.app.auto_update``:
 The legacy ``UpdateManager.install_update`` exe-swap path is gone --
 ``spawn_installer`` is the only install entry point.
 
-Only Windows installs can install a release (the asset is the NSIS
-installer). Elsewhere (Docker, a source checkout) a check stops at
+Only the installed Windows app can install a release (the asset is the
+NSIS installer). Elsewhere (Docker, a source checkout) a check stops at
 "update available": nothing is downloaded or run, and the status says to
 update the image or checkout instead.
 """
@@ -61,9 +61,10 @@ from video_grouper.utils.config import Config
 
 
 def installs_on_this_platform() -> bool:
-    """Whether a release can be installed here: its asset is the Windows
-    installer, so only Windows installs download and run it."""
-    return sys.platform == "win32"
+    """Whether a release can be installed here. Its asset is the Windows
+    installer, so only the installed Windows app (a frozen build) downloads
+    and runs it; Docker and source checkouts, on any OS, only report it."""
+    return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
 
 
 #: What a non-Windows install is told when a newer release exists.
@@ -272,6 +273,9 @@ class UpdateCheckProcessor(PollingProcessor):
 
         if not has_update or version_info is None:
             adapter.info("no update available")
+            if self._pending_installer_path is None:
+                # A version reported earlier (not staged) is no longer newer.
+                self._pending_version = None
             entry.finalize("skipped")
             manager.cleanup()
             return
