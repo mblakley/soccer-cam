@@ -9,7 +9,7 @@ machines on first contact — this doc describes roles and patterns, not live st
 
 | Machine | GPU / compute | Role | Availability | Data locality |
 |---|---|---|---|---|
-| **Server** (`DESKTOP-5L867J8`) | GTX 1060 6GB; **slow/low-spec CPU** | Always-on anchor: orchestration + chain ownership, instrument evals/dumps, data home | 24/7 (the reliable box) | F:\ game archives + eval-game video; G:\ballresearch analysis outputs; F:\archive\ |
+| **Server** (GPU training server) | GTX 1060 6GB; **slow/low-spec CPU** | Always-on anchor: orchestration + chain ownership, instrument evals/dumps, data home | 24/7 (the reliable box) | F:\ game archives + eval-game video; G:\ballresearch analysis outputs; F:\archive\ |
 | **4070 laptop** (jared-laptop) | RTX 4070 8GB; **fast CPU** | Fastest trainer (~4–5× the 1060); big-dump node when clips are staged; **CPU-heavy batch analysis node** (amendment, Mark 2026-07-24) | **Opportunistic** — it's a laptop; may leave the network | Local staging dir (~12 GB/game for dumps); pulls stores/code from the share |
 | **FORTNITE-OP** | RTX 3060 Ti 8GB | Guarded overflow trainer: queue-fed, yields to gaming | Interruptible (gaming, heat shutdowns at night) | Stores must be STAGED to local disk before jobs run |
 | **Host laptop** | i7-1270P, Iris Xe 96EU | **The product-target machine.** DirectML eval path certified to-the-digit vs server | Mark's machine | — |
