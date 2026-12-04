@@ -4,7 +4,7 @@ Any step whose config carries a ``model_key`` acquires its model the same
 way: run the :class:`SecureLoader` against the step context's entitlements
 port and use the decrypted in-memory session. The encrypted artifact is cached
 on disk by its sha256 (``<storage_path>/model_cache``), so a model version is
-downloaded once; it is still decrypted in memory on every run, and a licence is
+not downloaded again while it stays cached; it is still decrypted in memory on every run, and a licence is
 still requested every run. This module holds that one path
 so each step doesn't re-implement it (``detect`` and ``field_detect`` today).
 

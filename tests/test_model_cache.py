@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from unittest.mock import MagicMock
 
 import httpx
@@ -78,6 +79,43 @@ class TestStoreAndLookup:
             '{"m": {"' + path.name + '": 1' + "0" * 400 + "}}", encoding="utf-8"
         )
         assert cache.lookup(_sha(data), ".enc", "m") == path
+
+    def test_deeply_nested_index_is_ignored(self, tmp_path):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        path = cache.store_bytes(_sha(data), ".enc", "m", data)
+        (tmp_path / "index.json").write_text(
+            "[" * 100000 + "]" * 100000, encoding="utf-8"
+        )
+        assert cache.lookup(_sha(data), ".enc", "m") == path
+
+    def test_publish_happens_under_the_index_lock(self, tmp_path, monkeypatch):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        seen: list = []
+        real_replace = os.replace
+
+        def spy(src, dst):
+            if str(dst).endswith(".enc"):
+                seen.append((tmp_path / "index.json.lock").exists())
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", spy)
+        cache.store_bytes(_sha(data), ".enc", "m", data)
+        assert seen == [True]
+
+    def test_store_publishes_even_when_the_index_is_locked_out(
+        self, tmp_path, monkeypatch
+    ):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+
+        def refuse(*a, **k):
+            raise TimeoutError("busy")
+
+        monkeypatch.setattr("video_grouper.utils.locking.FileLock.acquire", refuse)
+        path = cache.store_bytes(_sha(data), ".enc", "m", data)
+        assert path.read_bytes() == data
 
     def test_hit_survives_an_index_that_cannot_be_written(self, tmp_path, monkeypatch):
         cache = ModelCache(tmp_path)
