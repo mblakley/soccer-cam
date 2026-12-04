@@ -104,6 +104,23 @@ class UploadLedger:
             if data.pop(key, None) is not None:
                 self._write(data)
 
+    def forget_clip(self, clip_id: str, *, keep: str | None = None) -> dict[str, str]:
+        """Forget every saved upload of *clip_id* (any render attempt) except
+        *keep*; returns what was forgotten."""
+        base = f"clip:{clip_id}"
+        with _LEDGER_LOCK:
+            data = self._read()
+            gone = {
+                k: v
+                for k, v in data.items()
+                if (k == base or k.startswith(base + ":")) and k != keep
+            }
+            if gone:
+                for k in gone:
+                    del data[k]
+                self._write(data)
+        return gone
+
 
 class ClipProcessor(QueueProcessor):
     """Processes clip extraction and highlight compilation tasks."""
@@ -216,9 +233,15 @@ class ClipProcessor(QueueProcessor):
         async def claim() -> dict[str, Any] | None:
             return await self.api_client.claim_clip(task.clip_id, plan)
 
+        current_key = self._clip_ledger_key(task)
         owned = await self._retry_clip_api(claim)
         if owned is None:
+            # This attempt is no longer ours (or the clip is settled): an upload
+            # saved for it can never be attached.
+            self.upload_ledger.forget(current_key)
             return
+        # Uploads saved under an earlier attempt are of another render.
+        self._forget_stale_upload(task, keep=current_key)
 
         lost = asyncio.Event()
         heartbeat = asyncio.create_task(self._renew_clip_lease(claim, lost))
@@ -265,7 +288,7 @@ class ClipProcessor(QueueProcessor):
                 )
 
             if await self._retry_clip_api(finish) is not None:
-                self.upload_ledger.forget(f"clip:{task.clip_id}")
+                self.upload_ledger.forget(current_key)
         finally:
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
@@ -287,21 +310,35 @@ class ClipProcessor(QueueProcessor):
         while not await self.save_state():
             await asyncio.sleep(self.ttt_retry_seconds)
 
-    def _forget_stale_upload(self, task: ClipExtractionTask) -> None:
-        """Drop a saved upload of a cut whose footage has since changed."""
-        key = f"clip:{task.clip_id}"
-        stale = self.upload_ledger.get(key)
-        if stale is not None:
+    @staticmethod
+    def _clip_ledger_key(task: ClipExtractionTask) -> str:
+        """Where an accepted upload of *task* is saved until TTT records it.
+
+        A leased render is keyed by its lease attempt: only the same render
+        (resumed after a restart) may reuse it. A new cut of the clip gets a new
+        attempt, so an upload of replaced footage is never attached to it."""
+        plan = task.render_plan
+        if plan is not None:
+            return f"clip:{task.clip_id}:{plan['attempt_id']}"
+        return f"clip:{task.clip_id}"
+
+    def _forget_stale_upload(
+        self, task: ClipExtractionTask, *, keep: str | None = None
+    ) -> None:
+        """Drop saved uploads of this clip's other renders (or all, without *keep*)."""
+        for key, stale in self.upload_ledger.forget_clip(
+            task.clip_id, keep=keep
+        ).items():
             logger.warning(
-                "CLIP_PROC: Clip %s: discarding upload %s of footage that has "
-                "since changed; the new cut is uploaded on its own",
+                "CLIP_PROC: Clip %s: discarding upload %s (%s) of another render; "
+                "this cut is uploaded on its own",
                 task.clip_id[:8],
                 stale,
+                key,
             )
-            self.upload_ledger.forget(key)
 
     async def _upload_clip(self, task: ClipExtractionTask) -> str | None:
-        ledger_key = f"clip:{task.clip_id}"
+        ledger_key = self._clip_ledger_key(task)
         uploaded = await self._already_uploaded(ledger_key)
         if uploaded is not None:
             return uploaded
