@@ -1,6 +1,30 @@
 # Current Status
 
-*Last updated: 2026-12-04 — release-gate games chosen; field detection finds no field on one (EXP-FIELD-1).*
+*Last updated: 2026-12-04 — release-gate runs queued with dates; truth sets ready for labelling.*
+
+## 2026-12-04 — Release gate: truth sets ready, runs queued (plan with dates)
+
+- **Truth sets:** 200 time-uniform active-play frames per game, on all three gate games, built and
+  loadable in the far-ball labeler, waiting for Mark's labels.
+- **Measurement:** `render_gate score` (DECISIONS 2026-12-04). The product chain (ball_detect at interval
+  4, ball_select, plan_camera, defaults) runs on each human half. Each half clip is whole segments,
+  so its frame 0 is a segment's global offset. The truth frames map through that offset; a chain
+  that decoded a different frame count is refused.
+- **GPU plan (one GPU, sequential; times are estimates):**
+  1. Chain 2 (clean-label arms) finishes about 2026-12-05 01:30.
+  2. The human-only selector's candidate dumps on arm A (EXP-BALL-73), about 1.5 h: to about 03:00.
+  3. Champion (hn4 + v7), about 20 GPU-h over the three games. Spencerport first, about 09:30 on
+     12-05; all three about 23:00 on 12-05. Each game is scored as soon as its chain and its 200 labels
+     exist. If the champion's pooled Wilson lower bound is at least 0.90, the runs stop there.
+  4. Otherwise arm A, scored with v7 and with the human-only selector on the same detections:
+     about 20 GPU-h, to about 2026-12-06 19:00.
+  5. Then the detection-mask A/B (EXP-MASK-1), three short trainings: about 2026-12-07.
+- **Setup finding:** in the chain venv, onnxruntime's CUDA provider needs CUDA 12 and cuDNN 9 DLLs on
+  PATH. Without them `ball_detect` silently ran on the CPU (8.7 s per detected frame on a test clip).
+  The runs put torch's bundled DLLs (cuDNN 9.10) on PATH: 0.95 s per tile on CUDA against 1.75 s on
+  CPU, measured while the GPU was shared. The driver refuses to start if the CUDA provider does not
+  load.
+
 
 ## 2026-12-04 — Release-gate games; field detection misses one
 
