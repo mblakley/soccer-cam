@@ -168,11 +168,8 @@ class ModelCache:
         self.root.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".partial-", dir=self.root)
         tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "wb") as f:
-                write(f)
-                f.flush()
-                os.fsync(f.fileno())
+
+        def publish() -> None:
             try:
                 os.replace(tmp, final)
             except PermissionError:
@@ -181,10 +178,18 @@ class ModelCache:
                 if not (final.is_file() and _sha256_file(final) == sha):
                     raise
                 self._unlink(tmp)
+
+        try:
+            with os.fdopen(fd, "wb") as f:
+                write(f)
+                f.flush()
+                os.fsync(f.fileno())
+            # Published under the index lock, so no other process can prune
+            # this name between the rename and its index entry.
+            self._update_index(group, final.name, prune=True, publish=publish)
         except BaseException:
             self._unlink(tmp)
             raise
-        self._update_index(group, final.name, prune=True)
         return final
 
     # -- bookkeeping ---------------------------------------------------------
@@ -192,7 +197,7 @@ class ModelCache:
     def _read_index(self) -> dict[str, dict[str, float]]:
         try:
             raw = json.loads((self.root / _INDEX).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return {}
         if not isinstance(raw, dict):
             return {}
@@ -218,25 +223,43 @@ class ModelCache:
             self._unlink(Path(tmp_name))
             logger.warning("model cache: cannot update index (%s)", exc)
 
-    def _update_index(self, group: str, name: str, prune: bool) -> None:
+    def _update_index(
+        self,
+        group: str,
+        name: str,
+        prune: bool,
+        publish: Callable[[], None] | None = None,
+    ) -> None:
         """Record ``name`` as just used by ``group`` (and prune), under a lock.
 
-        The lock serialises processes sharing the cache, so one never drops
-        another's entry. Bookkeeping is best-effort: if the lock can't be had,
-        the entry simply isn't recorded (it is then never pruned).
+        ``publish`` (moving a new file into place) runs under the same lock,
+        before the entry is recorded. The lock serialises processes sharing the
+        cache, so one never drops another's entry or prunes a file another has
+        just published. Bookkeeping is best-effort: if the lock can't be had,
+        the file is still published but isn't recorded (it is then never
+        pruned). Errors from ``publish`` itself always propagate.
         """
         from video_grouper.utils.locking import FileLock
 
         self.root.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(str(self.root / _INDEX), timeout=10)
         try:
-            with FileLock(str(self.root / _INDEX), timeout=10):
-                index = self._read_index()
-                index.setdefault(group, {})[name] = time.time()
-                if prune:
-                    self._prune(index, group)
-                self._write_index(index)
+            lock.acquire()
         except (TimeoutError, OSError) as exc:  # busy, or a read-only cache
             logger.warning("model cache: %s not recorded in the index (%s)", name, exc)
+            if publish is not None:
+                publish()
+            return
+        try:
+            if publish is not None:
+                publish()
+            index = self._read_index()
+            index.setdefault(group, {})[name] = time.time()
+            if prune:
+                self._prune(index, group)
+            self._write_index(index)
+        finally:
+            lock.release()
 
     def _prune(self, index: dict[str, dict[str, float]], group: str) -> None:
         entries = index.get(group, {})

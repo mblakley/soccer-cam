@@ -96,7 +96,7 @@ If your game videos live elsewhere (e.g., a NAS mount), change `STORAGE.path` in
 
 ## Ball detection (homegrown ONNX, GPU-capable)
 
-Soccer-cam ships a homegrown ball-detection provider that runs an ONNX model via onnxruntime. The model is **licensed** — fetched at runtime via Team Tech Tools using the user's account, decrypted in memory, and never written to disk in plaintext. The encrypted file is cached in `<STORAGE.path>/model_cache/` by its sha256, so each version downloads once; the two most recently used versions are kept. Premium tier required.
+Soccer-cam ships a homegrown ball-detection provider that runs an ONNX model via onnxruntime. The model is **licensed** — fetched at runtime via Team Tech Tools using the user's account, decrypted in memory, and never written to disk in plaintext. The encrypted file is cached in `<STORAGE.path>/model_cache/` by its sha256, so a version is not downloaded again while it stays cached; the two most recently used versions are kept. Premium tier required.
 
 ### Prerequisites
 
