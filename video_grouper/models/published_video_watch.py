@@ -17,7 +17,9 @@ Each entry is one group, by folder name::
 
 ``blocked`` is what the last check found; ``reported`` says the recording
 sink recorded it, ``notified`` that the camera manager was told. A video is
-watched for 7 days after it was published, 30 once it is found blocked.
+watched for 7 days after it was published; one found blocked is watched until
+it plays again (and the game page is told), since TTT may already show it as
+unavailable and nothing else would ever undo that.
 
 The upload processor writes entries when it publishes and updates them
 when the state auditor asks for due checks
@@ -45,9 +47,6 @@ PUBLISHED_RECHECK_SECONDS = 6 * 60 * 60
 # Sooner when YouTube could not be asked (signed out, network): a block found
 # late in the week still gets reported.
 UNREADABLE_RECHECK_SECONDS = 30 * 60
-# A video found blocked is checked this long after publication, so a claim
-# released within it is undone.
-UNAVAILABLE_WATCH_SECONDS = 30 * 24 * 60 * 60
 
 
 def _new_video(video_id: str, now: float) -> dict[str, Any]:
@@ -170,9 +169,11 @@ def _as_float(value: Any) -> float:
 
 
 def _expired(video: dict[str, Any], now: float) -> bool:
-    window = (
-        UNAVAILABLE_WATCH_SECONDS if video.get("blocked") else PUBLISHED_WATCH_SECONDS
-    )
+    if video.get("blocked"):
+        # TTT may have been told it's unavailable (even without acknowledging
+        # it): keep watching until it plays again and that is undone.
+        return False
+    window = PUBLISHED_WATCH_SECONDS
     # One more check interval after the window, so the last check is due and
     # runs (a block that starts in the window's last hours is still found).
     grace = PUBLISHED_RECHECK_SECONDS

@@ -53,7 +53,7 @@ def _group(tmp_path, recording_id=None) -> Path:
 def _file(name="a.mp4", start=datetime(2026, 6, 1, 10, 0)):
     return SimpleNamespace(
         file_path=f"/x/{name}",
-        metadata={"file_size": 123},
+        metadata={"size": 123},  # what the cameras' search results carry
         start_time=start,
         end_time=start,
     )
@@ -101,6 +101,48 @@ async def test_schedule_destination_must_be_registered_before_upload(tmp_path):
     client.api_base_url = "http://127.0.0.1:24681"
     assert not await sink.prepare_publication(str(group))
     client.register_recordings.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_a_late_file_missed_while_ttt_was_down_is_registered_before_publishing(
+    tmp_path,
+):
+    """Review (2026-12-04): a late file found while TTT was unreachable was never
+    registered. Publication sends only the files TTT doesn't have yet (TTT inserts
+    a row per call, so sending them all again would duplicate)."""
+    from video_grouper.models import DirectoryState, RecordingFile
+
+    group = _group(tmp_path)
+    client = _client()
+    client.get_camera_recording.return_value = {
+        "id": "rec-1",
+        "team_id": "team-1",
+        "camera_id": "cam",
+        "file_group": group.name,
+    }
+    (group / "match_info.ini").write_text(
+        f"[MATCH]\nfull_capture = true\nttt_game_id = game-id\n"
+        f"ttt_team_id = team-1\nttt_endpoint = {client.api_base_url}\n",
+        encoding="utf-8",
+    )
+    sink = TTTRecordingSink(client, "cam", team_id="team-1", storage_path=str(tmp_path))
+    state = DirectoryState(str(group))
+    first = RecordingFile(datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11), "a.mp4")
+    await state.add_file(first.file_path, first)
+    await sink.recording_found(str(group), [first], camera="cam")
+    late = RecordingFile(datetime(2026, 6, 1, 11), datetime(2026, 6, 1, 12), "b.mp4")
+    await state.add_file(late.file_path, late)
+    client.register_recordings.side_effect = RuntimeError("TTT down")
+    await sink.recording_found(str(group), [late], camera="cam")
+    client.register_recordings.side_effect = None
+    client.register_recordings.reset_mock()
+
+    assert await sink.prepare_publication(str(group))
+    rows = client.register_recordings.call_args.args[2]
+    assert [r["file_name"] for r in rows] == ["b.mp4"]
+    client.register_recordings.reset_mock()
+    assert await sink.prepare_publication(str(group))
+    client.register_recordings.assert_not_called()
 
 
 # -- choosing the implementation ---------------------------------------------
@@ -831,3 +873,77 @@ async def test_registers_files_under_this_installs_id(tmp_path):
     sink = TTTRecordingSink(client, "cam-1", machine_id="m-1")
     await sink.recording_found(str(group), [_file()])
     assert client.register_recordings.call_args.args[3] == "m-1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, shared_step, publishes",
+    [
+        ("pipeline_complete", False, True),  # past the schedule step before sharing
+        ("pipeline_complete", True, False),  # sharing decides it: waits for a choice
+        ("combined", False, False),  # at the schedule step now: waits
+        ("pending", False, False),  # not there yet: waits
+    ],
+)
+async def test_turning_on_shared_routing_does_not_strand_a_group_already_routed(
+    tmp_path, status, shared_step, publishes
+):
+    """Holistic review F1: a group past the schedule step when shared routing was
+    turned on keeps the destination it got then; it isn't left waiting forever for
+    a choice that is only made at that step."""
+    from video_grouper.models import DirectoryState, RecordingFile
+
+    group = _group(tmp_path)
+    client = _client()
+    client.get_camera_recording.return_value = {
+        "id": "rec-1",
+        "team_id": "team-1",
+        "camera_id": "cam",
+        "file_group": group.name,
+    }
+    (group / "match_info.ini").write_text(
+        f"[MATCH]\nfull_capture = true\nttt_game_id = game-id\n"
+        f"ttt_team_id = team-1\nttt_endpoint = {client.api_base_url}\n",
+        encoding="utf-8",
+    )
+    state = DirectoryState(str(group))
+    file = RecordingFile(datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11), "a.mp4")
+    await state.add_file(file.file_path, file)
+    await state.update_group_status(status)
+    if shared_step:
+        state.mark_shared_routing()
+    sink = TTTRecordingSink(
+        client,
+        "cam",
+        team_id="team-1",
+        storage_path=str(tmp_path),
+        shared_routing=True,
+    )
+    assert await sink.prepare_publication(str(group)) is publishes
+
+
+@pytest.mark.asyncio
+async def test_an_unregistered_recordings_publication_waits_in_the_retry_queue(
+    tmp_path,
+):
+    """Holistic review F4: a group TTT never registered (it was unreachable) used
+    to send its publication directly and drop it on failure, then complete and be
+    archived without it. It is queued and sent once TTT answers."""
+    client = _client()
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    group = _group(tmp_path)  # no ttt_recording_id / scope
+    client.ensure_signed_in.return_value = False
+    await sink.published(
+        str(group), "https://youtu.be/abcdefghijk", datetime(2026, 6, 1, 10)
+    )
+    client.auto_match_video.assert_not_called()
+    queue = tmp_path / "ttt" / "recording-publications.json"
+    assert len(json.loads(queue.read_text())) == 1
+
+    client.ensure_signed_in.return_value = True
+    await sink.retry_publications()
+    assert client.auto_match_video.call_args.args[:2] == (
+        "team-1",
+        "https://youtu.be/abcdefghijk",
+    )
+    assert json.loads(queue.read_text()) == {}

@@ -931,6 +931,27 @@ class TestDestinationIsUniquePerGroup:
 
         assert os.path.getsize(_archived_copy(archive_root, folder.name)) == 4096
         assert not Path(archive_root, folder.name + " (2)").exists()
+        # Holistic review F10: the adopted marker now names the recording.
+        marker = json.loads((folder / ".soccer-cam-archive.json").read_text())
+        assert marker["ttt_recording_id"] == "rec-1"
+
+    @pytest.mark.asyncio
+    async def test_a_half_written_marker_does_not_push_the_game_to_a_suffix(
+        self, temp_storage, archive_root
+    ):
+        """Holistic review F9: a stop between writing the marker's .tmp and
+        replacing it leaves a folder holding only that .tmp; it's still ours."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        folder = Path(archive_root, "2026.07.12 - vs Kenmore (away)")
+        folder.mkdir(parents=True)
+        (folder / ".soccer-cam-archive.json.tmp").write_text("{", encoding="utf-8")
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+
+        assert os.path.getsize(_archived_copy(archive_root, folder.name)) == 4096
+        assert not Path(archive_root, folder.name + " (2)").exists()
 
     @pytest.mark.asyncio
     async def test_a_legacy_marker_from_another_folder_is_left_alone(
@@ -1063,6 +1084,39 @@ class TestFinishInterruptedReclaim:
         assert Path(_archived_copy(archive_root)).read_bytes() == b"x" * 4096
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("stop_after", ["match_info.ini", "state.json"])
+    async def test_a_reclaim_stopped_near_its_end_is_finished(
+        self, temp_storage, archive_root, monkeypatch, stop_after
+    ):
+        """Holistic review F9: a stop after match_info.ini (deleted last but one)
+        or after state.json (deleted last) is finished on the retry instead of
+        failing to resolve the archive folder or the status guard forever."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        real_remove = os.remove
+        stopped = False
+
+        def stop(path, *a, **kw):
+            nonlocal stopped
+            real_remove(path, *a, **kw)
+            if os.path.basename(path) == stop_after and not stopped:
+                stopped = True
+                raise _Stop()
+
+        monkeypatch.setattr(os, "remove", stop)
+        with pytest.raises(_Stop):
+            await ArchiveTask(group_dir=group_dir).execute(
+                archive_root=archive_root, watermark=WATERMARK_PAST
+            )
+        monkeypatch.setattr(os, "remove", real_remove)
+        assert os.path.isdir(group_dir)
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+        assert not os.path.exists(group_dir)
+        assert Path(_archived_copy(archive_root)).read_bytes() == b"x" * 4096
+
+    @pytest.mark.asyncio
     async def test_reclaim_of_an_archived_group_reverifies_first(
         self, temp_storage, archive_root
     ):
@@ -1138,3 +1192,7 @@ class TestSkippedDownloadUnblocksArchive:
         )
         assert ok is True
         assert os.path.exists(_archived_copy(archive_root))
+
+
+class _Stop(BaseException):
+    """The process stops (not an error the task would handle)."""

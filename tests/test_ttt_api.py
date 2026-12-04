@@ -1096,3 +1096,31 @@ def test_a_session_saved_for_the_new_default_host_survives_the_upgrade(tmp_path)
     assert json.loads(fresh.read_text(encoding="utf-8"))["refresh_token"] == "r"
     fresh.unlink()  # signed out
     assert saved_session_path(tmp_path, _DEFAULT_API_BASE_URL) == fresh
+
+
+def test_sign_out_waits_for_a_refresh_in_flight(tmp_path):
+    """Review (2026-12-04): signing out while another client is mid-refresh must
+    not let that refresh write the session back afterwards."""
+    import threading
+
+    from video_grouper.utils.locking import FileLock
+
+    client = _client(tmp_path)
+    client._store_auth_response(
+        {"access_token": "a", "refresh_token": "r", "expires_in": 3600}
+    )
+    holding = FileLock(str(client._token_file), timeout=5)
+    holding.acquire()
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (client.clear_session(), done.set()))
+    t.start()
+    try:
+        assert not done.wait(0.5), "sign-out must wait for the refresh lock"
+        # The refresh finishes and saves a new session while sign-out waits.
+        client._token_file.write_text(client._token_file.read_text())
+    finally:
+        holding.release()
+    t.join(10)
+    assert done.is_set()
+    assert not client._token_file.exists()
+    assert not client.has_session()

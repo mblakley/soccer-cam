@@ -369,6 +369,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     description,
                     privacy_status=privacy_status,
                     playlist_id=playlist_id,
+                    on_video_id=self._receipt_saver(_state, "processed", spans),
                 )
 
                 if not video_id:
@@ -411,6 +412,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     description,
                     privacy_status=privacy_status,
                     playlist_id=playlist_id,
+                    on_video_id=self._receipt_saver(_state, "raw", spans),
                 )
 
                 if not video_id:
@@ -462,6 +464,18 @@ class YoutubeUploadTask(BaseUploadTask):
                 raise  # The processor holds (quota) or fails (rejected) it
             logger.error(f"Error during YouTube upload for {self.group_dir}: {e}")
             return False
+
+    @staticmethod
+    def _receipt_saver(state: DirectoryState, kind: str, spans):
+        """Save the upload's id the moment YouTube returns it, before the
+        processing check and playlist insert, so a stop in between finds the
+        upload instead of making a duplicate (the uploader logs a failure here;
+        the receipt is saved again after the upload returns)."""
+
+        def save(video_id: str) -> None:
+            state.record_uploaded_video(kind, video_id, spans)
+
+        return save
 
     async def _upload(self, uploader, path: str, *args, **kwargs) -> str | None:
         """Upload one video. A video YouTube rejects right after the upload
@@ -551,6 +565,33 @@ class YoutubeUploadTask(BaseUploadTask):
 
         now = time.time()
         previous = state.get_youtube_availability() or {}
+        # YouTube no longer has a video it accepted (seen on two checks in a
+        # row, so one odd lookup can't cause a duplicate): forget its receipt
+        # so the next run uploads it again instead of re-checking a dead id.
+        gone = [
+            kind
+            for kind, r in results.items()
+            if r.state == "gone"
+            and ((previous.get("videos") or {}).get(kind) or {}).get("state") == "gone"
+            and ((previous.get("videos") or {}).get(kind) or {}).get("id")
+            == uploaded[kind]
+        ]
+        if gone:
+            state.forget_uploaded_videos(gone)
+            self.youtube_outcome = "waiting"
+            self.youtube_reason = (
+                "YouTube: no longer has the uploaded video; uploading it again"
+            )
+            if state.status == UPLOAD_BLOCKED_STATUS:
+                await state.update_group_status(
+                    "pipeline_complete", self.youtube_reason
+                )
+            logger.warning(
+                "YOUTUBE_UPLOAD: %s: YouTube no longer has %s; uploading again",
+                self.group_dir,
+                ", ".join(uploaded[k] for k in gone),
+            )
+            return False
         # The processing clock runs only while YouTube says "processing": a
         # stretch of failed lookups (or a block) before that does not count.
         was_processing = any(

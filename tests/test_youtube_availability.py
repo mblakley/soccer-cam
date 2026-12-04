@@ -836,11 +836,12 @@ async def test_still_processing_or_unreadable_is_not_a_late_block(tmp_path):
     assert sink.unavailable == []
 
 
-def test_the_watch_ends_after_a_week_or_a_month_for_a_blocked_video(tmp_path):
+def test_the_watch_ends_after_a_week_but_not_while_a_video_is_blocked(tmp_path):
+    """Holistic review F5: a blocked video may be shown as unavailable in TTT;
+    it is watched until it plays again and that is undone, however long."""
     from video_grouper.models.published_video_watch import (
         PUBLISHED_RECHECK_SECONDS,
         PUBLISHED_WATCH_SECONDS,
-        UNAVAILABLE_WATCH_SECONDS,
         PublishedVideoWatch,
     )
 
@@ -854,7 +855,13 @@ def test_the_watch_ends_after_a_week_or_a_month_for_a_blocked_video(tmp_path):
     grace = PUBLISHED_RECHECK_SECONDS
     assert set(watch.due(PUBLISHED_WATCH_SECONDS + grace + 1)) == {"b"}
     assert set(watch.entries()) == {"b"}
-    assert watch.due(UNAVAILABLE_WATCH_SECONDS + grace + 1) == {}
+    assert set(watch.due(365 * 24 * 3600)) == {"b"}
+    watch.apply(
+        "b",
+        {"raw": {"id": "B", "published_at": 0, "blocked": None, "reported": False}},
+        next_check=0,
+    )
+    assert watch.due(365 * 24 * 3600) == {}
     assert watch.entries() == {}
 
 
@@ -1114,3 +1121,67 @@ async def test_a_block_is_saved_before_the_sink_is_told(tmp_path, monkeypatch):
     youtube.items["TRACKED"] = PLAYS
     sink = await _check_watch(storage, youtube, t0 + 6 * HOUR + 2)
     assert [u for _, u, _ in sink.available] == ["https://youtu.be/TRACKED"]
+
+
+@pytest.mark.asyncio
+async def test_a_video_youtube_no_longer_has_is_uploaded_again(tmp_path):
+    """Holistic review F3: YouTube dropped an accepted upload. Two checks in a
+    row say it's gone, so its receipt is forgotten and the next run uploads it
+    again, instead of the group re-checking a dead id in upload_blocked forever."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"FULLFIELD": PLAYS})  # TRACKED: not on YouTube
+
+    def due_now():
+        state = _state(group, storage)
+        record = state.get_youtube_availability()
+        state.set_youtube_availability({**record, "next_check": 0})
+
+    await _process(storage, group, youtube)
+    assert _state(group, storage).status == "upload_blocked"
+    due_now()
+    await _process(storage, group, youtube)  # gone twice: forget the receipt
+    assert "processed" not in _state(group, storage).get_uploaded_videos()
+
+    youtube.items["TRACKED"] = PLAYS
+    await _process(storage, group, youtube)
+    assert youtube.uploads == ["TRACKED", "FULLFIELD", "TRACKED"]
+    assert _state(group, storage).status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_one_gone_lookup_does_not_upload_again(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    assert _state(group, storage).get_uploaded_videos().get("processed") == "TRACKED"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_right_after_youtube_accepts_a_game_video_does_not_upload_it_again(
+    tmp_path,
+):
+    """Holistic review F2: the id is saved as YouTube returns it, so a stop during
+    the processing check or playlist insert doesn't send the video again."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+
+    class _Stop(BaseException):
+        pass
+
+    class _StopsAfterAccepting(_YouTube):
+        def upload_video(self, path, title, description, **kwargs):
+            vid = super().upload_video(path, title, description, **kwargs)
+            kwargs["on_video_id"](vid)
+            raise _Stop()
+
+    youtube = _StopsAfterAccepting({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    with pytest.raises(_Stop):
+        await _process(storage, group, youtube)
+    assert _state(group, storage).get_uploaded_videos() == {"processed": "TRACKED"}
+
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    assert youtube.uploads == ["FULLFIELD"]
+    assert _state(group, storage).status == "complete"

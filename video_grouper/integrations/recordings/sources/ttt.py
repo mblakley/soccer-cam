@@ -94,6 +94,22 @@ def _read_match(group_dir: str) -> MatchInfo | None:
     return match
 
 
+# Group statuses after the schedule step (which runs at "combined").
+_PAST_SCHEDULE_STEP = frozenset(
+    {
+        "trimmed",
+        "ball_tracking_complete",
+        "pipeline_queued_reprocess",
+        "pipeline_complete",
+        "pipeline_failed",
+        "pipeline_cancelled",
+        "upload_blocked",
+        "complete",
+        "archived",
+    }
+)
+
+
 @provides(IRecordingSink)
 class TTTRecordingSink(IRecordingSink):
     name = "ttt"
@@ -148,6 +164,16 @@ class TTTRecordingSink(IRecordingSink):
         )
 
     # -- helpers -------------------------------------------------------------
+
+    def _awaits_shared_choice(self, state) -> bool:
+        """Shared routing decides this group's team and game: it reached the
+        schedule step under shared routing (or is at it now). A group already
+        past that step when shared routing was turned on keeps the destination
+        it was given then, instead of waiting for a choice that is only ever
+        made at that step."""
+        return self._shared_routing and (
+            state.status not in _PAST_SCHEDULE_STEP or bool(state.ttt_shared_routing)
+        )
 
     async def _signed_in(self) -> bool:
         """The shared session is usable (refreshed when expired), checked off
@@ -236,7 +262,9 @@ class TTTRecordingSink(IRecordingSink):
                 if destination_team and destination_team != chosen["ttt_team_id"]:
                     return
                 destination_team = chosen["ttt_team_id"]
-            elif (self._shared_routing or state.ttt_game_review_required) and not scope:
+            elif (
+                self._awaits_shared_choice(state) or state.ttt_game_review_required
+            ) and not scope:
                 return
             if state.ttt_publication_game_id is not None and (
                 not scope or scope.get("endpoint") != endpoint
@@ -268,7 +296,9 @@ class TTTRecordingSink(IRecordingSink):
                 {
                     "file_name": os.path.basename(str(f.file_path)),
                     "file_group": file_group,
-                    "file_size_bytes": (f.metadata or {}).get("file_size"),
+                    # Cameras report it as "size" (the search result the poller
+                    # keeps as the file's metadata).
+                    "file_size_bytes": _file_size(f),
                     "duration_seconds": None,
                     "recording_start": recording_time_iso(f.start_time, self._timezone),
                     "recording_end": recording_time_iso(f.end_time, self._timezone),
@@ -290,6 +320,10 @@ class TTTRecordingSink(IRecordingSink):
                     else None
                 )
                 await state.set_ttt_recording_id(ttt_id, scope=scope)
+                await asyncio.to_thread(
+                    state.mark_ttt_registered,
+                    [os.path.basename(str(f.file_path)) for f in files],
+                )
                 logger.info("TTT: registered %d file(s) for %s", len(rows), file_group)
         except Exception as e:
             logger.warning("TTT: registering %s failed: %s", group_dir, e)
@@ -310,7 +344,8 @@ class TTTRecordingSink(IRecordingSink):
                         return False
                 else:
                     if state.ttt_game_review_required or (
-                        self._shared_routing and not state.ttt_recording_scope
+                        self._awaits_shared_choice(state)
+                        and not state.ttt_recording_scope
                     ):
                         return False
                     match = await asyncio.to_thread(_read_match, group_dir)
@@ -331,16 +366,35 @@ class TTTRecordingSink(IRecordingSink):
             camera_id = self._cameras.id_for(camera)
             if not camera_id:
                 return False
-            if not state.ttt_recording_scope:
+            wanted = [
+                file
+                for file in state.files.values()
+                if not file.skip and file.status != "skipped"
+            ]
+            if state.ttt_recording_scope:
+                # A file found while TTT was unreachable was never registered
+                # (TTT inserts on every call, so only the missing ones go).
+                known = await asyncio.to_thread(state.ttt_registered_files)
+                if known is None:
+                    # Registered before files were tracked: take what's there as
+                    # registered rather than send them all twice.
+                    await asyncio.to_thread(
+                        state.mark_ttt_registered,
+                        [os.path.basename(str(f.file_path)) for f in wanted],
+                    )
+                missing = [
+                    f
+                    for f in wanted
+                    if known is not None
+                    and os.path.basename(str(f.file_path)) not in known
+                ]
+                if missing:
+                    await self.recording_found(
+                        group_dir, missing, camera=camera, destination_team=team_id
+                    )
+            else:
                 await self.recording_found(
-                    group_dir,
-                    [
-                        file
-                        for file in state.files.values()
-                        if not file.skip and file.status != "skipped"
-                    ],
-                    camera=camera,
-                    destination_team=team_id,
+                    group_dir, wanted, camera=camera, destination_team=team_id
                 )
                 state = await asyncio.to_thread(DirectoryState, group_dir, strict=True)
         except (OSError, ValueError) as exc:
@@ -444,7 +498,11 @@ class TTTRecordingSink(IRecordingSink):
     async def _save_publication(
         self, path: str, endpoint: str, request: dict[str, Any]
     ) -> None:
-        scope = (endpoint, request["team_id"], request["recording_id"])
+        scope = (
+            endpoint,
+            request["team_id"],
+            request.get("recording_id") or request["recording_group_dir"],
+        )
         key = sha256(json.dumps(scope).encode()).hexdigest()
         entry = {"endpoint": endpoint, "request": request}
         try:
@@ -479,10 +537,12 @@ class TTTRecordingSink(IRecordingSink):
             request = entry["request"]
             if not await self._signed_in():
                 return
-            team_id = await asyncio.to_thread(self._team_id_sync, request["team_id"])
+            team_id = await asyncio.to_thread(
+                self._team_id_sync, request.get("team_id")
+            )
             if not team_id:
                 return
-            result = await self._send_publication(request)
+            result = await self._send_publication({**request, "team_id": team_id})
             # The API stores a registered recording's videos even when it
             # returns matched=false and leaves game assignment to the club.
             if result is None or not isinstance(result.get("matched"), bool):
@@ -572,10 +632,25 @@ class TTTRecordingSink(IRecordingSink):
                         f"The scheduled TTT destination for {group_dir} was not saved before upload"
                     )
                 game_id = (match.ttt_game_id or None) if match else None
+            queued_unregistered = False
             if path and registered_endpoint and scope:
                 # The original destination remains authoritative even if the
                 # install changed endpoints or signed out since registration.
                 team_id = scope.get("team_id")
+            elif (
+                self._publications_path
+                and self._endpoint()
+                and not (scope and registered_endpoint != self._endpoint())
+            ):
+                # Not registered with TTT (it was unreachable then): still keep
+                # the publication in the retry queue, so a TTT outage or a failed
+                # send can't let the group complete (and be archived) without it.
+                # Its team is resolved when it is sent.
+                path = self._publications_path
+                registered_endpoint = self._endpoint()
+                checkpoint_required = True
+                queued_unregistered = True
+                team_id = scope.get("team_id") if scope else None
             else:
                 if scope and registered_endpoint != self._endpoint():
                     logger.warning(
@@ -588,7 +663,7 @@ class TTTRecordingSink(IRecordingSink):
                 team_id = await asyncio.to_thread(
                     self._team_id_sync, scope.get("team_id") if scope else None
                 )
-            if not team_id:
+            if not team_id and not queued_unregistered:
                 return
 
             request: dict[str, Any] = {
@@ -705,3 +780,16 @@ class TTTRecordingSink(IRecordingSink):
         except Exception as e:
             logger.warning("TTT: game-session update for %s failed: %s", group_dir, e)
             return False
+
+
+def _file_size(f: Any) -> int | None:
+    meta = getattr(f, "metadata", None) or {}
+    for key in ("size", "file_size"):
+        try:
+            value = int(meta[key])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    total = getattr(f, "total_size", 0)
+    return total if isinstance(total, int) and total > 0 else None
