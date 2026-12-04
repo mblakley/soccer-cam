@@ -269,6 +269,14 @@ class MomentApiClient:
             logger.error("Failed to get pending highlights: %s", exc)
             return []
 
+    async def get_highlight(self, highlight_id: str) -> dict[str, Any] | None:
+        """The highlight reel as TTT has it now (None when it no longer exists)."""
+        resp = await self._client.get(f"/api/highlights/{highlight_id}")
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
     async def get_highlight_clips(self, highlight_id: str) -> list[dict[str, Any]]:
         """Get clips linked to a highlight reel, ordered by sequence."""
         try:

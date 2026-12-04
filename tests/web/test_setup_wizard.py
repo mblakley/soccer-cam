@@ -165,6 +165,31 @@ def test_wizard_sign_in_replaces_expired_session_in_the_chosen_storage(
     assert "Authorized Team" in client.get("/setup/ttt").text
 
 
+def test_wizard_claims_camera_manager_when_sign_in_claim_failed(
+    client, tmp_path, monkeypatch
+):
+    """Review (2026-12-04): the claim at sign-in failed (TTT briefly down), so the
+    account has no managed teams yet. The team page claims and lists again."""
+    _write_test_sign_in(tmp_path)
+    claimed = []
+
+    def assignments(_):
+        return (
+            [{"team_id": "team-1", "team_name": "Authorized Team"}] if claimed else []
+        )
+
+    monkeypatch.setattr(TTTApiClient, "get_team_assignments", assignments)
+    monkeypatch.setattr(
+        TTTApiClient, "register_as_camera_manager", lambda _: claimed.append(1) or []
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    client.post("/setup/camera/skip")
+    page = client.get("/setup/ttt").text
+    assert claimed
+    assert "Authorized Team" in page
+
+
 @pytest.mark.parametrize(
     "changed_folder, service_signed_in, chosen_refresh, enabled",
     [
@@ -210,6 +235,12 @@ def test_finish_seeds_tracking_from_chosen_storage(
     assert pipeline.enabled is enabled
     assert pipeline.steps == apply_preset("homegrown").steps
     assert all("model_path" not in spec.config for spec in pipeline.step_specs.values())
+    if changed_folder and service_signed_in and chosen_refresh is None:
+        # Moved, not copied: TTT rotates refresh tokens, so two copies would sign
+        # one of them out (review 2026-12-04).
+        api_url = resolve_api_base_url("")
+        assert saved_session_path(chosen, api_url).is_file()
+        assert not saved_session_path(tmp_path, api_url).is_file()
 
 
 @pytest.mark.parametrize("onboarding_completed", [False, True])

@@ -256,7 +256,18 @@ class TTTApiClient:
         return bool(self._refresh_token_value or self.is_authenticated())
 
     def clear_session(self) -> None:
-        """Forget the stored session (sign out)."""
+        """Forget the stored session (sign out).
+
+        Under the refresh lock: a refresh in flight finishes (and saves) first,
+        then is deleted, instead of writing the session back after sign-out."""
+        from video_grouper.utils.locking import FileLock
+
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(self._token_file), timeout=30):
+            self._clear_session_locked()
+
+    def _clear_session_locked(self) -> None:
+        """clear_session, for a caller already holding the refresh lock."""
         self._access_token = None
         self._refresh_token_value = None
         self._expires_at = None
@@ -360,7 +371,7 @@ class TTTApiClient:
                         "TTT refused this install's session; sign in to Team Tech "
                         "Tools again"
                     )
-                    self.clear_session()
+                    self._clear_session_locked()  # already under the refresh lock
             raise TTTApiError(
                 f"Token refresh failed (HTTP {resp.status_code}): {resp.text}",
                 status_code=resp.status_code,

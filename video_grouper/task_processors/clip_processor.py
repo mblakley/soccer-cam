@@ -104,6 +104,16 @@ class UploadLedger:
             if data.pop(key, None) is not None:
                 self._write(data)
 
+    def forget_prefix(self, prefix: str) -> None:
+        """Forget every saved upload whose key starts with *prefix*."""
+        with _LEDGER_LOCK:
+            data = self._read()
+            gone = [k for k in data if k.startswith(prefix)]
+            if gone:
+                for k in gone:
+                    del data[k]
+                self._write(data)
+
     def forget_clip(self, clip_id: str, *, keep: str | None = None) -> dict[str, str]:
         """Forget every saved upload of *clip_id* (any render attempt) except
         *keep*; returns what was forgotten."""
@@ -228,7 +238,18 @@ class ClipProcessor(QueueProcessor):
         self, task: ClipExtractionTask, plan: dict[str, Any]
     ) -> None:
         attempt_id = plan["attempt_id"]
-        if task.status_to_report == "pending" or not task.source_is_current():
+        current_key = self._clip_ledger_key(task)
+
+        def publishable() -> bool:
+            # The footage this render was cut from is still the current source,
+            # or the archive step removed it after the render was uploaded: that
+            # upload is of the right footage and is still attached.
+            return task.source_is_current() or (
+                bool(task.youtube_video_id or self.upload_ledger.get(current_key))
+                and _source_archived(task)
+            )
+
+        if task.status_to_report == "pending" or not publishable():
             # If we stopped after claiming earlier, let discovery submit the new cut.
             # An upload of the old cut must never be attached to the new one.
             self._forget_stale_upload(task)
@@ -242,7 +263,6 @@ class ClipProcessor(QueueProcessor):
         async def claim() -> dict[str, Any] | None:
             return await self.api_client.claim_clip(task.clip_id, plan)
 
-        current_key = self._clip_ledger_key(task)
         owned = await self._retry_clip_api(claim)
         if owned is None:
             # This attempt is no longer ours (or the clip is settled): an upload
@@ -265,9 +285,7 @@ class ClipProcessor(QueueProcessor):
                 # This same render may already be on YouTube (accepted just before a
                 # restart): reuse it rather than cut, and risk failing, again.
                 uploaded = (
-                    await self._already_uploaded(current_key)
-                    if task.source_is_current()
-                    else None
+                    await self._already_uploaded(current_key) if publishable() else None
                 )
                 if uploaded is not None:
                     task.youtube_video_id = uploaded
@@ -291,7 +309,7 @@ class ClipProcessor(QueueProcessor):
                     task.status_to_report = "pending"
 
             async def finish() -> dict[str, Any] | None:
-                if task.status_to_report != "pending" and not task.source_is_current():
+                if task.status_to_report != "pending" and not publishable():
                     if task.youtube_video_id:
                         logger.warning(
                             "CLIP_PROC: The source changed during publication. "
@@ -300,7 +318,7 @@ class ClipProcessor(QueueProcessor):
                     task.status_to_report = "pending"
                     task.youtube_video_id = None
                 await self._checkpoint_clip()
-                if task.status_to_report != "pending" and not task.source_is_current():
+                if task.status_to_report != "pending" and not publishable():
                     task.status_to_report = "pending"
                     task.youtube_video_id = None
                     await self._checkpoint_clip()
@@ -415,10 +433,33 @@ class ClipProcessor(QueueProcessor):
             f"server did not record highlight {task.highlight_id} as failed"
         )
 
+    async def _highlight_settled(self, task: HighlightCompilationTask) -> bool:
+        """True when TTT already has a final result for this reel."""
+        get = getattr(self.api_client, "get_highlight", None)
+        if get is None:
+            return False
+        try:
+            reel = await get(task.highlight_id)
+        except Exception as exc:  # noqa: BLE001 -- unknown: build it as before
+            logger.warning(
+                "CLIP_PROC: could not check highlight %s: %s", task.highlight_id, exc
+            )
+            return False
+        if reel is None:
+            logger.info("CLIP_PROC: highlight %s no longer exists", task.highlight_id)
+            return True
+        return reel.get("status") in ("ready", "failed")
+
     async def _process_highlight(self, task: HighlightCompilationTask) -> None:
         """Compile a highlight reel, upload to YouTube, and update the API."""
         ledger_key = f"highlight:{task.highlight_id}"
         youtube_video_id = await self._already_uploaded(ledger_key)
+
+        if youtube_video_id is None and await self._highlight_settled(task):
+            # TTT already recorded this reel (a restart after it acknowledged
+            # and the receipt was cleared, before the queue let go of the task):
+            # don't compile and upload it again.
+            return
 
         if youtube_video_id is None:
             success = await task.execute()
@@ -536,3 +577,15 @@ class ClipProcessor(QueueProcessor):
         # No id came back, but YouTube may already have accepted the upload
         # (an error or a discard after acceptance). Decide from what it has.
         return await self._already_uploaded(ledger_key)
+
+
+def _source_archived(task: ClipExtractionTask) -> bool:
+    """The clip's source file was removed by the archive step (the group is
+    archived, or its folder is gone), not replaced by a new render."""
+    if os.path.exists(task.trimmed_video_path):
+        return False
+    if not os.path.isdir(task.group_dir):
+        return True
+    from video_grouper.models import DirectoryState
+
+    return DirectoryState(task.group_dir)._load_state().get("status") == "archived"

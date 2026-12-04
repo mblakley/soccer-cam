@@ -823,30 +823,39 @@ def _render_publisher_youtube_body(conn: dict, byo_body: str) -> str:
 def _carry_ttt_tokens(
     service_storage: str | None, wizard_storage: str, api_base_url: str
 ) -> None:
-    """Copy the TTT sign-in to the storage folder the wizard just configured.
+    """Move the TTT sign-in to the storage folder the wizard just configured.
 
     The TTT step signs in through the running service, which writes
     ``ttt/tokens.json`` under *its* storage folder. When the wizard picked a
     different folder, the restarted service would otherwise come up signed
     out. An existing file for the selected endpoint takes precedence.
+
+    A move, not a copy, under the session's refresh lock: TTT rotates refresh
+    tokens, so two copies would let one install spend the token the other
+    still holds and be signed out on its next refresh. Called once the config
+    is saved, so the service switches to the new folder right after.
     """
     if not service_storage or not wizard_storage:
         return
+    from video_grouper.utils.locking import FileLock
+
     src = saved_session_path(service_storage, api_base_url)
     dst = saved_session_path(wizard_storage, api_base_url)
     if dst.exists() or src.resolve() == dst.resolve():
         return
-    session = read_saved_session(src, api_base_url)
-    if session is None:
-        return
     try:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        with dst.open("x", encoding="utf-8") as output:
-            json.dump(session, output)
+        with FileLock(str(src), timeout=30):
+            session = read_saved_session(src, api_base_url)
+            if session is None:
+                return
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with dst.open("x", encoding="utf-8") as output:
+                json.dump(session, output)
+            src.unlink(missing_ok=True)
     except FileExistsError:
         return
-    except OSError as exc:
-        logger.warning("SETUP: could not carry TTT sign-in to %s: %s", dst, exc)
+    except (OSError, TimeoutError) as exc:
+        logger.warning("SETUP: could not move TTT sign-in to %s: %s", dst, exc)
 
 
 def _render_steps(active: str) -> str:
@@ -1814,7 +1823,15 @@ def build_router(
         api = ttt_client if use_shared else TTTApiClient(api_base_url, storage)
         assert api is not None
         try:
-            return managed_team_choices(api.get_team_assignments())
+            choices = managed_team_choices(api.get_team_assignments())
+            if not choices:
+                # The claim at sign-in may have failed (TTT briefly down): claim
+                # now, then list again, so an approved manager can link a team.
+                from video_grouper.web.auth_server import auto_claim_camera_manager
+
+                auto_claim_camera_manager(api)
+                choices = managed_team_choices(api.get_team_assignments())
+            return choices
         except Exception as exc:
             logger.warning("SETUP: could not list managed teams: %s", exc)
             return None
@@ -2166,11 +2183,14 @@ def build_router(
         # about; a config that cannot be read is treated as absent rather than
         # blocking the user out of setup.
         existing = _existing_config()
-        _carry_ttt_tokens(service_storage, state.storage_path, api_base_url)
-        status = _ttt_status(state.storage_path)
+        # Validate against the sign-in where it is now (the chosen folder's own,
+        # else the service's); it moves to the chosen folder only once the
+        # config is saved.
+        ttt_storage = _ttt_storage_for_wizard(state.storage_path)
+        status = _ttt_status(ttt_storage)
         signed_in = bool(status.get("authenticated"))
         if state.ttt_team_id:
-            choices = _ttt_teams(state.storage_path, status)
+            choices = _ttt_teams(ttt_storage, status)
             if choices is None or state.ttt_team_id not in choices:
                 return RedirectResponse(url="/setup/ttt", status_code=303)
         config = _build_config(state, existing, signed_in=signed_in)
@@ -2182,6 +2202,7 @@ def build_router(
                 status_code=500,
                 detail=f"Could not write {config_path}: {exc}",
             ) from exc
+        _carry_ttt_tokens(service_storage, state.storage_path, api_base_url)
 
         discard(token)
         target = (

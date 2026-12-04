@@ -256,9 +256,13 @@ class ClipRequestProcessor(QueueProcessor):
             if delivery_method in ("youtube", "external_storage"):
                 try:
                     if delivery_method == "youtube":
-                        result = await self._upload_via_youtube(req, clip_paths)
+                        result = await self._upload_via_youtube(
+                            req, clip_paths, delivery_key
+                        )
                     else:
-                        result = await self._upload_via_drive(req, clip_paths)
+                        result = await self._upload_via_drive(
+                            req, clip_paths, delivery_key
+                        )
                 except Exception as e:
                     # Joining the clips (FFmpeg) failed. It may pass next time (a
                     # full disk); after CUT_ATTEMPTS failures in a row it is taken
@@ -365,6 +369,7 @@ class ClipRequestProcessor(QueueProcessor):
         logger.info(f"Fulfilled clip request {work_item.id}: {url}")
         self._reported_problem.pop(work_item.id, None)
         self.delivery_ledger.forget(delivery_key)
+        self.delivery_ledger.forget_prefix(f"{delivery_key}:part:")
         return True
 
     async def _report_problem(
@@ -419,7 +424,7 @@ class ClipRequestProcessor(QueueProcessor):
         self._report_retry_at.pop(work_item.id, None)
 
     async def _upload_via_drive(
-        self, req: dict, clip_paths: list[str]
+        self, req: dict, clip_paths: list[str], delivery_key: str | None = None
     ) -> tuple[str, list[str]] | None:
         """Upload clips to Google Drive. Returns (fulfilled_url, upload_paths) or None on failure.
 
@@ -481,13 +486,22 @@ class ClipRequestProcessor(QueueProcessor):
             return None
 
         share_urls = []
-        for path in upload_paths:
+        for index, path in enumerate(upload_paths):
             filename = os.path.basename(path)
+            # Each file's link is saved as it is shared, so a stop part way
+            # through doesn't upload the ones already in Drive again.
+            part_key = f"{delivery_key}:part:{index}" if delivery_key else None
+            saved = self.delivery_ledger.get(part_key) if part_key else None
+            if saved:
+                share_urls.append(saved)
+                continue
             try:
                 url = await asyncio.to_thread(
                     self.drive_uploader.upload_and_share, path, folder_id, filename
                 )
                 share_urls.append(url)
+                if part_key and url:
+                    self.delivery_ledger.record(part_key, url)
             except Exception as e:
                 logger.error(f"Failed to upload {filename} to Drive: {e}")
                 self._upload_error = (
@@ -545,7 +559,7 @@ class ClipRequestProcessor(QueueProcessor):
         return fulfilled_url, upload_paths
 
     async def _upload_via_youtube(
-        self, req: dict, clip_paths: list[str]
+        self, req: dict, clip_paths: list[str], delivery_key: str | None = None
     ) -> tuple[str, list[str]] | None:
         """Upload a single video to YouTube. Always produces one video (compiles if multi-segment).
 
@@ -584,12 +598,30 @@ class ClipRequestProcessor(QueueProcessor):
                 description,
                 None,  # tags
                 "unlisted",  # privacy_status
+                # Saved the moment YouTube returns the id, before its processing
+                # check: a stop in between reuses the upload instead of sending
+                # it again (the saved delivery is checked before any upload).
+                on_video_id=(
+                    (
+                        lambda vid: self.delivery_ledger.record(
+                            delivery_key, f"https://youtu.be/{vid}"
+                        )
+                    )
+                    if delivery_key
+                    else None
+                ),
             )
         except Exception as e:
+            if delivery_key:
+                self.delivery_ledger.forget(delivery_key)
             logger.error(f"YouTube upload failed for request {req_id}: {e}")
             return None
 
         if not video_id:
+            # YouTube discarded it after returning an id (or the upload failed):
+            # drop the id saved as it came back, so the next try uploads again.
+            if delivery_key:
+                self.delivery_ledger.forget(delivery_key)
             logger.error(f"YouTube upload returned no video id for request {req_id}")
             return None
 

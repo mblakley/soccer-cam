@@ -174,6 +174,8 @@ class DirectoryState:
         self.ttt_publication_game_id: str | None = None
         self.ttt_shared_game: dict | None = None
         self.ttt_game_review_required = False
+        # Shared routing decided (or is deciding) this group's destination.
+        self.ttt_shared_routing = False
 
         # Validate directory name format before proceeding
         dir_name = os.path.basename(directory_path)
@@ -209,6 +211,9 @@ class DirectoryState:
                         self.ttt_shared_game = state_data.get("ttt_shared_game")
                         self.ttt_game_review_required = state_data.get(
                             "ttt_game_review_required", False
+                        )
+                        self.ttt_shared_routing = bool(
+                            state_data.get("ttt_shared_routing")
                         )
 
                         loaded_files = state_data.get("files", {})
@@ -623,6 +628,31 @@ class DirectoryState:
             "Set ttt_recording_id to '%s' in %s", recording_id, self.state_file_path
         )
 
+    def ttt_registered_files(self) -> set[str] | None:
+        """Names of the files TTT has accepted for this group's recording, or
+        None for a group registered before this was recorded (2026-12-04)."""
+        value = self._load_state().get("ttt_registered_files")
+        return set(value) if isinstance(value, list) else None
+
+    def mark_ttt_registered(self, names: list[str]) -> None:
+        """Add *names* to the files TTT has accepted (see ttt_registered_files)."""
+
+        def add(data: dict) -> None:
+            known = data.get("ttt_registered_files")
+            known = known if isinstance(known, list) else []
+            data["ttt_registered_files"] = sorted(set(known) | set(names))
+
+        self._update_state("ttt_registered_files", add, strict=True)
+
+    def mark_shared_routing(self) -> None:
+        """Record that shared routing decides this group's destination."""
+
+        def mark(data: dict) -> None:
+            data["ttt_shared_routing"] = True
+
+        self._update_state("ttt_shared_routing", mark, strict=True)
+        self.ttt_shared_routing = True
+
     def choose_shared_game(
         self, game: dict | None, *, reviewed: bool = False
     ) -> dict | None:
@@ -794,6 +824,20 @@ class DirectoryState:
         except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
             pass
         return None
+
+    def forget_uploaded_videos(self, kinds: list[str]) -> None:
+        """Drop the upload receipts for *kinds* (YouTube no longer has those
+        videos) and the availability record, so the next run uploads them
+        again."""
+
+        def drop(state_data: dict) -> None:
+            uploaded = state_data.get("uploaded_videos")
+            if isinstance(uploaded, dict):
+                for kind in kinds:
+                    uploaded.pop(kind, None)
+            state_data["youtube_availability"] = None
+
+        self._update_state("uploaded_videos", drop, strict=True)
 
     def set_youtube_availability(self, value: dict | None) -> None:
         """Store (or with None, clear) the YouTube availability record."""

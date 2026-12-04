@@ -65,7 +65,9 @@ async def _run(tmp_path, already):
 
     uploaded: list[str] = []
 
-    def fake_upload(path, title, description, privacy_status=None, playlist_id=None):
+    def fake_upload(
+        path, title, description, privacy_status=None, playlist_id=None, **_
+    ):
         uploaded.append(os.path.basename(path))
         return "NEWID-" + os.path.basename(path)
 

@@ -211,6 +211,13 @@ class ArchiveTask(BaseTask):
             recording = self._recording_id()
         return str(owner), str(recording) if recording else None
 
+    def _marker_is_legacy(self, folder: str) -> bool:
+        try:
+            with open(os.path.join(folder, ARCHIVE_MARKER), encoding="utf-8") as fh:
+                return "ttt_recording_id" not in json.load(fh)
+        except (OSError, ValueError, TypeError):
+            return False
+
     def _write_marker(self, folder: str) -> None:
         marker = os.path.join(folder, ARCHIVE_MARKER)
         tmp = marker + ".tmp"
@@ -253,8 +260,16 @@ class ArchiveTask(BaseTask):
             # Same group name and the same capture: both name this recording, or
             # neither names one (a group never registered with TTT).
             if owner == (mine, my_recording):
+                if my_recording and self._marker_is_legacy(candidate):
+                    # Adopted a pre-2026-12-04 marker: name the recording now, so
+                    # an exact-recording request accepts this archive later.
+                    self._write_marker(candidate)
                 return candidate
-            if owner is None and not os.listdir(candidate):
+            # Empty, or holding only a marker this run never finished writing
+            # (a stop between writing the .tmp and replacing it).
+            if owner is None and set(os.listdir(candidate)) <= {
+                ARCHIVE_MARKER + ".tmp"
+            }:
                 self._write_marker(candidate)
                 return candidate
         raise RuntimeError(
@@ -301,7 +316,32 @@ class ArchiveTask(BaseTask):
             logger.error("ARCHIVE: no archive path configured; refusing to run.")
             return False
 
+        left = [
+            os.path.join(root, name)
+            for root, _dirs, names in os.walk(self.group_dir)
+            for name in names
+        ]
+        state_path = os.path.abspath(os.path.join(self.group_dir, "state.json"))
+        if not left:
+            # A reclaim stopped after deleting state.json: only empty folders
+            # are left. Finish it (there is nothing to archive or lose).
+            shutil.rmtree(self.group_dir, ignore_errors=True)
+            logger.info("ARCHIVE: %s finished an interrupted reclaim.", group)
+            return True
+
         dir_state = DirectoryState(self.group_dir)
+        if (
+            dir_state.status == "archived"
+            and reclaim_local_space
+            and [os.path.abspath(p) for p in left] == [state_path]
+        ):
+            # Stopped after every other file (match_info.ini last) was deleted:
+            # nothing is left to verify, and without match_info.ini the archive
+            # folder can no longer be resolved. Finish removing it.
+            os.remove(state_path)
+            shutil.rmtree(self.group_dir, ignore_errors=True)
+            logger.info("ARCHIVE: %s finished an interrupted reclaim.", group)
+            return True
         if dir_state.status == "archived":
             if not reclaim_local_space:
                 logger.info("ARCHIVE: %s already archived; nothing to do.", group)

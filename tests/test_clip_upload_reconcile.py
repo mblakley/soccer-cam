@@ -295,6 +295,35 @@ class TestRestartAfterUpload:
             "hhh-555", status="failed"
         )
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status, rebuilt", [("ready", False), ("generating", True)]
+    )
+    async def test_a_highlight_ttt_already_recorded_is_not_rebuilt(
+        self, tmp_path, status, rebuilt
+    ):
+        """Holistic review F8: TTT acknowledged the reel and its receipt was
+        cleared, then the process stopped before the queue let go of the task. The
+        restored task sees TTT already has it, so it isn't compiled and uploaded
+        again."""
+        (tmp_path / "Reel.mp4").write_bytes(b"reel")
+        task = HighlightCompilationTask(
+            highlight_id="hhh-444",
+            title="Reel",
+            player_name="",
+            clip_local_paths=(),
+            output_dir=str(tmp_path),
+        )
+        object.__setattr__(task, "execute", AsyncMock(return_value=True))
+        uploader = _uploader_that_accepts("yt-again")
+        processor = _processor(tmp_path, uploader)
+        processor.api_client.get_highlight = AsyncMock(
+            return_value={"id": "hhh-444", "status": status}
+        )
+        await processor.process_item(task)
+        assert uploader.upload_video.called is rebuilt
+        assert task.execute.await_count == (1 if rebuilt else 0)
+
 
 class TestUploaderReportsTheIdFirst:
     def test_the_id_is_reported_before_the_processing_check(self, tmp_path):
@@ -495,6 +524,39 @@ class TestLeasedReceiptsAreKeyedByAttempt:
         uploader.upload_video.assert_not_called()
         task.execute.assert_not_awaited()  # not cut again, so a failed cut can't lose it
         api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "ready", "yt-1")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("archived", [True, False])
+    async def test_an_upload_survives_the_archive_removing_its_source(
+        self, tmp_path, archived, mock_file_system
+    ):
+        """Holistic review F6: the clip uploaded, then the archive step reclaimed
+        the game before TTT was told. The upload is of the right footage and is
+        attached; only a source replaced by a new render drops it."""
+        import json as _json
+        import os as _os
+
+        # The autouse fixture says every path exists; this source really is gone.
+        mock_file_system["exists"].side_effect = _os.path.lexists
+        UploadLedger(str(tmp_path)).record("clip:ccc-333:a-1", "yt-1")
+        (tmp_path / "state.json").write_text(
+            _json.dumps({"status": "archived" if archived else "pipeline_complete"})
+        )
+        api = MagicMock()
+        api.claim_clip = AsyncMock(
+            return_value={"clip_start_offset": 1, "clip_end_offset": 5}
+        )
+        api.finish_clip = AsyncMock(return_value={})
+        uploader = _uploader_that_accepts("should-not-upload")
+        processor = _processor(tmp_path, uploader, api=api)
+        task = self._leased(tmp_path, "a-1")  # trimmed.mp4 does not exist
+        with patch.object(type(task), "source_is_current", return_value=False):
+            await processor.process_item(task)
+        uploader.upload_video.assert_not_called()
+        if archived:
+            api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "ready", "yt-1")
+        else:
+            api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "pending", None)
 
     @pytest.mark.asyncio
     async def test_a_lost_attempt_drops_its_upload(self, tmp_path):
