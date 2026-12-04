@@ -1,4 +1,4 @@
-"""Model/loss/export tests for the field-outline trained_model.
+"""Model/loss/export tests for the field-outline model.
 
 These require torch (and the full-net test torchvision), which live in the
 ``[ml]`` extra — absent from the default dev venv. They skip cleanly where
@@ -104,7 +104,7 @@ def test_full_net_forward_and_onnx_signature(tmp_path):
     assert k.shape == (2, NUM_KEYPOINTS, 2)
     assert s.shape == (2, NUM_KEYPOINTS)
 
-    out = export_onnx(net, tmp_path / "trained_model.onnx")
+    out = export_onnx(net, tmp_path / "field_outline.onnx")
     sess = ort.InferenceSession(str(out), providers=["CPUExecutionProvider"])
     inp = sess.get_inputs()[0]
     outs = {o.name: o for o in sess.get_outputs()}
