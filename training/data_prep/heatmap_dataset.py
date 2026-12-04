@@ -156,6 +156,9 @@ def build_heatmap_crops(
     (out_dir / "crops").mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(1234)
     index: list[dict] = []
+    masked_pos: dict[
+        str, int
+    ] = {}  # per game: labelled balls outside the field mask (skipped)
     half = crop // 2
     # incremental index: each finished game is checkpointed, and a rerun resumes after the last
     # finished game (its crops are already on disk) instead of rebuilding a long store from zero
@@ -314,6 +317,13 @@ def build_heatmap_crops(
                 sdx, sdy = shifts.get(idx, (0.0, 0.0))
                 dbx, dby = float(dxy[0]) - sdx, float(dxy[1]) - sdy
                 t = idx
+                # A ball outside the field mask is zeroed in every channel: a positive there
+                # would teach the net to fire on black. (E.g. a throw-in held over the near
+                # touchline.) Counted per game and in the summary, never silently.
+                mx, my = int(round(dbx)), int(round(dby))
+                if not (0 <= mx < bw and 0 <= my < bh) or not mask[my, mx]:
+                    masked_pos[gid] = masked_pos.get(gid, 0) + 1
+                    continue
                 jx = rng.integers(-jitter, jitter + 1)
                 jy = rng.integers(-jitter, jitter + 1)
                 _emit(dbx + jx, dby + jy, True, "pos")
@@ -355,6 +365,13 @@ def build_heatmap_crops(
         "val": n_val,
         "positives": sum(1 for r in index if r["x"] is not None),
     }
+    if masked_pos:
+        # only when any — legacy stores stay byte-identical
+        summary["masked_positives_skipped"] = dict(sorted(masked_pos.items()))
+        print(
+            f"MASKED POSITIVES SKIPPED (ball outside the field mask): {masked_pos}",
+            flush=True,
+        )
     if stabilize:
         # only when on — legacy stores stay byte-identical
         summary["stabilize"] = True
