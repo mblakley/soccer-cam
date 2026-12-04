@@ -1085,5 +1085,14 @@ def test_a_session_saved_for_the_new_default_host_survives_the_upgrade(tmp_path)
     digest = hashlib.sha256(_DEFAULT_API_BASE_URL.encode()).hexdigest()
     legacy = tmp_path / "ttt" / f"tokens-{digest}.json"
     legacy.parent.mkdir(parents=True)
-    legacy.write_text("{}", encoding="utf-8")
-    assert saved_session_path(tmp_path, _DEFAULT_API_BASE_URL) == legacy
+    legacy.write_text(
+        json.dumps({"api_base_url": _DEFAULT_API_BASE_URL, "refresh_token": "r"}),
+        encoding="utf-8",
+    )
+    # Moved once into tokens.json, which every client then uses (stable across a
+    # sign-out that deletes it).
+    assert saved_session_path(tmp_path, _DEFAULT_API_BASE_URL) == fresh
+    assert not legacy.exists()
+    assert json.loads(fresh.read_text(encoding="utf-8"))["refresh_token"] == "r"
+    fresh.unlink()  # signed out
+    assert saved_session_path(tmp_path, _DEFAULT_API_BASE_URL) == fresh
