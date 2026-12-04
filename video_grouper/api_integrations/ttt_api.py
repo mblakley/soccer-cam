@@ -133,10 +133,23 @@ def saved_session_path(storage_path: str | Path, api_base_url: str) -> Path:
     endpoint = hashlib.sha256(api_base_url.encode("utf-8")).hexdigest()
     per_endpoint = directory / f"tokens-{endpoint}.json"
     if api_base_url == _DEFAULT_API_BASE_URL:
-        # Before 2026-12-04 the default was another host, so an install already
-        # pointed here saved its session in the per-endpoint file: keep using it
-        # rather than sign the user out on upgrade.
-        return per_endpoint if per_endpoint.is_file() else directory / "tokens.json"
+        default = directory / "tokens.json"
+        if per_endpoint.is_file():
+            from video_grouper.utils.locking import FileLock
+
+            # Before 2026-12-04 the default was another host, so an install already
+            # pointed here saved its session in the per-endpoint file. Move it to
+            # tokens.json once, so every client and the wizard agree on one file
+            # (also across a later sign-out) and the user stays signed in.
+            with FileLock(str(default), timeout=30):
+                try:
+                    if read_saved_session(default, api_base_url) is None:
+                        per_endpoint.replace(default)
+                    else:
+                        per_endpoint.unlink()
+                except FileNotFoundError:
+                    pass  # another process moved it first
+        return default
     return per_endpoint
 
 
