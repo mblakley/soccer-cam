@@ -183,11 +183,17 @@ function clampPan(){
 
 // Arrow pointing IN at (nx,ny) from the lower-left; tip stops short so the ball
 // stays visible. Coords are NATURAL px (canvas is natural-sized, transformed with wrap).
+// Canvas ignores CSS custom properties: resolve "var(--token)" to the stylesheet's value.
+function cssColor(c){
+  const m=/^var\((--[\w-]+)\)$/.exec(c);
+  return m ? (getComputedStyle(document.documentElement).getPropertyValue(m[1]).trim() || "#ffffff") : c;
+}
 function arrowMark(nx,ny,color,dashed,k){
   const gap=20*k, len=60*k, head=18*k;        // gap = clearance so the ball shows
   const dx=0.6, dy=-0.8;                        // direction tail->ball (up-right)
   const tipx=nx-dx*gap, tipy=ny-dy*gap;         // arrowhead apex, just outside the ball
   const tailx=nx-dx*(gap+len), taily=ny-dy*(gap+len);
+  color=cssColor(color);
   ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=Math.max(2,4*k);
   ctx.setLineDash(dashed?[8*k,5*k]:[]);
   ctx.beginPath(); ctx.moveTo(tailx,taily); ctx.lineTo(tipx,tipy); ctx.stroke();
@@ -236,7 +242,7 @@ function drawMag(nx,ny,label){
 }
 function xMark(nx,ny,color,k){
   const s=16*k;
-  ctx.strokeStyle=color; ctx.lineWidth=Math.max(2,3.5*k); ctx.setLineDash([]);
+  ctx.strokeStyle=cssColor(color); ctx.lineWidth=Math.max(2,3.5*k); ctx.setLineDash([]);
   ctx.beginPath();
   ctx.moveTo(nx-s,ny-s); ctx.lineTo(nx+s,ny+s);
   ctx.moveTo(nx-s,ny+s); ctx.lineTo(nx+s,ny-s);
