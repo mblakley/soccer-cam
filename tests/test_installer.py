@@ -194,13 +194,50 @@ def test_each_shipped_artefact_is_named_by_the_uninstaller(shipped: str):
 # Round-trip: compile, install into a sandbox, uninstall, assert nothing left
 # ---------------------------------------------------------------------------
 
-_MAKENSIS = shutil.which("makensis") or r"C:\Program Files (x86)\NSIS\makensis.exe"
+_MAKENSIS = (
+    os.environ.get("MAKENSIS")
+    or shutil.which("makensis")
+    or r"C:\Program Files (x86)\NSIS\makensis.exe"
+)
 
 pytestmark_reason = "needs Windows + makensis"
 
 
 def _have_makensis() -> bool:
     return os.name == "nt" and Path(_MAKENSIS).is_file()
+
+
+def _roundtrip_blocker() -> str | None:
+    """Why this machine must not run an install/uninstall round trip, or None."""
+    import ctypes
+    import winreg
+
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        return "needs an elevated shell: the installer asks for administrator rights"
+    for key in (r"Software\SoccerCam", _ARP_KEY):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | view
+                ).Close()
+            except FileNotFoundError:
+                continue
+            return (
+                "Soccer-Cam is installed on this machine, and the uninstaller "
+                "under test would remove that install's tray task, shortcut and "
+                "registry keys"
+            )
+    return None
+
+
+def _require_roundtrip() -> None:
+    """Skip where a round trip can't run; fail where it is required to (CI)."""
+    reason = _roundtrip_blocker()
+    if reason is None:
+        return
+    if os.environ.get("SOCCER_CAM_REQUIRE_INSTALLER_TESTS"):
+        pytest.fail(reason)
+    pytest.skip(reason)
 
 
 def _harness_source(out_exe: Path) -> str:
@@ -243,6 +280,7 @@ def _build_and_install(tmp_path: Path) -> Path:
     its path: NSIS's /D takes the rest of the command line verbatim, so a
     spaced path cannot be quoted.
     """
+    _require_roundtrip()
     out_exe = tmp_path / "HarnessSetup.exe"
     harness = NSI.parent / "_pytest_harness.nsi"
     harness.write_text(_harness_source(out_exe), encoding="utf-8")

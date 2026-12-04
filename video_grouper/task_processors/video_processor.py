@@ -206,12 +206,14 @@ class VideoProcessor(QueueProcessor):
         except Exception as e:
             logger.error(f"VIDEO: Error processing task {item}: {e}")
 
-    async def _on_combine_complete(self, group_dir: str) -> None:
+    async def _on_combine_complete(
+        self, group_dir: str, *, periodic: bool = False
+    ) -> None:
         """Trigger match info gathering and trim after a successful combine.
 
         If match_info.ini is already fully populated (team info + start time),
         queues the trim immediately. Otherwise falls back to API lookups and
-        NTFY prompts.
+        NTFY prompts. ``periodic`` marks the state audit's repeat calls.
         """
         try:
             group_dir = str(resolve_path(group_dir, self.storage_path))
@@ -227,7 +229,7 @@ class VideoProcessor(QueueProcessor):
             if (
                 shared_routing
                 and not await self.match_info_service.populate_match_info_from_apis(
-                    group_dir
+                    group_dir, periodic=periodic
                 )
             ):
                 return

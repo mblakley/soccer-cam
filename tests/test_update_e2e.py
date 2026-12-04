@@ -32,6 +32,7 @@ import pytest
 import uvicorn
 
 from scripts.serve_test_release import build_app
+from video_grouper.task_processors import update_check_processor
 from video_grouper.task_processors.update_check_processor import UpdateCheckProcessor
 
 # The whole module needs a real port + background server; opt out of
@@ -55,6 +56,15 @@ def mock_httpx():
 def mock_file_system():
     """No-op override of the conftest's autouse filesystem mock."""
     yield
+
+
+@pytest.fixture(autouse=True)
+def installed_windows_app(monkeypatch):
+    """Only the packaged Windows app installs a release; stand in for it.
+    The installer process itself is patched out in every test."""
+    monkeypatch.setattr(
+        update_check_processor, "installs_on_this_platform", lambda: True
+    )
 
 
 def _free_port() -> int:

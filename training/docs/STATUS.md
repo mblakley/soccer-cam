@@ -1,6 +1,28 @@
 # Current Status
 
-*Last updated: 2026-12-04 — Team Tech Tools integration: failures the requester can see, sessions that end cleanly, the production API host.*
+*Last updated: 2026-12-04 — Team Tech Tools: repeated no-game lookups and reel fetches stopped.*
+
+## 2026-12-04 — Team Tech Tools: stop repeating requests that can't change
+
+One idle install was making about 1,000 TTT requests an hour (about 24,000 a day), which used up
+the API host's monthly compute. Two loops are fixed here; the poll intervals themselves are being
+replaced by a single sync call in separate work. Branch `fix/ttt-idle-lookups`:
+- **A recording with no scheduled game is looked up less and less often.** The state audit asked
+  every minute for every such folder. Its repeat lookups now wait 1 minute, doubling to hourly;
+  for a recording over a week old, 1 hour doubling to daily. A first lookup, a resumed recording
+  and a restart still ask at once, and so does a folder whose footage changed. A game added to
+  the schedule afterwards can take up to that wait to be picked up. A lookup that failed (TTT
+  unreachable) is not taken as "no game": it is retried at least every 10 minutes (hourly for an
+  old recording).
+- **A full-capture lookup asks for the team list once**, not twice.
+- **A reel this install can't render is not fetched on every work poll.** TTT keeps it pending
+  (another install may hold the footage), and its clips were fetched again each minute. They are
+  now re-checked against local files, and fetched again when the footage turns up, when the reel
+  is retried or re-rendered, or every 10 minutes (the listing doesn't show a clip edit).
+- **Installer and updater end-to-end tests** ran nowhere and had broken. The updater tests now
+  stand in for the packaged Windows app. The installer round trips are skipped without
+  administrator rights or where Soccer-Cam is installed (they would remove parts of that
+  install), and the Windows build runs them, required to run.
 
 ## 2026-12-04 — Team Tech Tools integration: no more silent failures
 

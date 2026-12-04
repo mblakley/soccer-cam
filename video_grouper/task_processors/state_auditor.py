@@ -306,7 +306,9 @@ class StateAuditor(PollingProcessor):
 
                     if self.match_info_service.requires_schedule_choice is True:
                         if self.video_processor:
-                            await self.video_processor._on_combine_complete(group_dir)
+                            await self.video_processor._on_combine_complete(
+                                group_dir, periodic=True
+                            )
                         return
 
                     # Check if we're waiting for user input via NTFY queue processor
@@ -472,7 +474,9 @@ class StateAuditor(PollingProcessor):
         """
         # Try API-based population first
         if self.match_info_service:
-            await self.match_info_service.populate_match_info_from_apis(group_dir)
+            await self.match_info_service.populate_match_info_from_apis(
+                group_dir, periodic=True
+            )
 
         # If the API call filled in everything, skip NTFY entirely and
         # queue trim directly. Without this re-check, a successful TeamSnap
