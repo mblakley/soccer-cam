@@ -133,6 +133,55 @@ def test_schedule_does_not_match_another_teams_registered_group(tmp_path):
     assert service.find_game_for_recording(start, end) is None
 
 
+def test_a_group_registered_with_the_previous_team_matches_that_teams_schedule(
+    tmp_path,
+):
+    """Review (2026-12-04): the recording team changed after a group was registered
+    with the old one. While the manager still manages the old team, the group is
+    matched against the old team's schedule instead of being stranded."""
+    client = _mk_client(team_id="new-team")
+    client.api_base_url = "http://127.0.0.1:59836"
+    client.get_team_assignments.return_value = [
+        {"team_id": "new-team", "team_name": "New"},
+        {"team_id": "old-team", "team_name": "Old"},
+    ]
+    schedules = {
+        "old-team": [
+            {
+                "id": "old-teams-game",
+                "start_time": "2026-06-01T10:00:00",
+                "end_time": "2026-06-01T12:00:00",
+            }
+        ],
+        "new-team": [],
+    }
+    client.get_schedule.side_effect = lambda team, **_: schedules[team]
+    config = MagicMock()
+    config.ttt.team_name = ""
+    config.ttt.team_id = "new-team"
+    service = _mk_service(tmp_path, client, config)
+    group = tmp_path / "2026.06.01-10.00.00"
+    group.mkdir()
+    (group / "state.json").write_text(
+        json.dumps(
+            {
+                "files": {},
+                "ttt_recording_id": "rec",
+                "ttt_recording_scope": {
+                    "team_id": "old-team",
+                    "camera_id": "cam",
+                    "endpoint": client.api_base_url,
+                },
+            }
+        )
+    )
+    game = service.find_game_for_recording(
+        datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 12), group_dir=str(group)
+    )
+    assert game["id"] == "old-teams-game"
+    assert game["team_name"] == "Old"
+
+
 @pytest.mark.asyncio
 async def test_unattended_matching_uses_footage_instead_of_the_group_clock_bounds(
     tmp_path,
