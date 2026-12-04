@@ -1471,7 +1471,7 @@ excursions (≤17 px vs the 400 px far margin) never push balls out of the mask.
 (1) the deploy-time geometry benefit concentrates in the extreme tail, not typical wind;
 (2) the whole-game 21% reference-track clipping figure was inflated by reference junk + extreme
 segments. Side-finding: the app's own framing collapses on the windy span (far R15m 0.063 vs our
-0.310) — wind hurts the reference model far more than our detector→tracker.
+0.310) — wind hurts the app's framing far more than our detector→tracker.
 
 **A/B #2 pending — the extreme tail, with real GT (Mark labeling):** gust scan (1 Hz phase-corr
 excursion series) found seg16 sits at a SUSTAINED ~50 px displacement from its segment start
