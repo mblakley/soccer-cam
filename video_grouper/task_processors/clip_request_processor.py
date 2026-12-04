@@ -226,6 +226,7 @@ class ClipRequestProcessor(QueueProcessor):
                 (req.get("game_session") or {}).get("recording_group_dir"),
                 req.get("segments"),
                 req.get("delivery_method"),
+                bool(req.get("is_compilation", False)),  # one video or one per clip
             ],
             sort_keys=True,
             default=str,
