@@ -1114,3 +1114,38 @@ async def test_a_block_is_saved_before_the_sink_is_told(tmp_path, monkeypatch):
     youtube.items["TRACKED"] = PLAYS
     sink = await _check_watch(storage, youtube, t0 + 6 * HOUR + 2)
     assert [u for _, u, _ in sink.available] == ["https://youtu.be/TRACKED"]
+
+
+@pytest.mark.asyncio
+async def test_a_video_youtube_no_longer_has_is_uploaded_again(tmp_path):
+    """Holistic review F3: YouTube dropped an accepted upload. Two checks in a
+    row say it's gone, so its receipt is forgotten and the next run uploads it
+    again, instead of the group re-checking a dead id in upload_blocked forever."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"FULLFIELD": PLAYS})  # TRACKED: not on YouTube
+
+    def due_now():
+        state = _state(group, storage)
+        record = state.get_youtube_availability()
+        state.set_youtube_availability({**record, "next_check": 0})
+
+    await _process(storage, group, youtube)
+    assert _state(group, storage).status == "upload_blocked"
+    due_now()
+    await _process(storage, group, youtube)  # gone twice: forget the receipt
+    assert "processed" not in _state(group, storage).get_uploaded_videos()
+
+    youtube.items["TRACKED"] = PLAYS
+    await _process(storage, group, youtube)
+    assert youtube.uploads == ["TRACKED", "FULLFIELD", "TRACKED"]
+    assert _state(group, storage).status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_one_gone_lookup_does_not_upload_again(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    assert _state(group, storage).get_uploaded_videos().get("processed") == "TRACKED"
