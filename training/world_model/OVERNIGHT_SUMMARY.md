@@ -69,11 +69,11 @@ champion-J exports cleanly to ONNX (4.2 MB, dynamic H/W). **No accuracy was trad
 2. **Broadcast render of clip-1 — DONE (`clip1_render.mp4`, sent to you).** The world-model track →
    `render_adapter` → broadcast renderer (default config) produced a 1920×1080 follow-view. Keyframes are
    faithful to the 0.66 number: **f0** empty grass (the cold-start acquisition off-ball), **f180** locked
-   on the far corner — goal, spectators, players (the viewport is *on the action*, where the reference model sat
+   on the far corner — goal, spectators, players (the viewport is *on the action*, where the app's framing sat
    2850px away at frame-center), **f300** end-phase drift as the ball runs the goal-line (the phase-3
    misses). End-to-end proof the world-model can drive a real broadcast viewport. The side-by-side
    **`clip1_compare.mp4` (sent) is the headline visual** — top: our viewport on the corner action; bottom:
-   the reference model staring at empty mid-field grass, same instant. Re-render after the detector improves.
+   the app's framing staring at empty mid-field grass, same instant. Re-render after the detector improves.
 3. **Label clips 2–5** (dumped, waiting) + I still owe a **cross-game person-mask validation** (person-mask
    is committed but only validated on clip-1; needs Iron/Fairport person boxes).
 

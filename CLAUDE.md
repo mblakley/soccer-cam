@@ -75,7 +75,7 @@ Preview every page with `uv run python -m video_grouper.web.preview`.
 ### Training pipeline, server storage, GPU workers
 
 Moved to `.claude/rules/training.md` (loads automatically when you open a `training/` file).
-**Read it before any training, server (`DESKTOP-5L867J8`), or worker task** — it holds the storage
+**Read it before any training, the GPU training server, or worker task** — it holds the storage
 rules (F:/D:/G:, never C: for temp), the pull-local-process-push rule, pipeline-state audit checks,
 and the one canonical worker-deploy procedure. Firmware work: `.claude/rules/firmware.md`.
 

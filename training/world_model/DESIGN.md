@@ -157,7 +157,7 @@ we don't need long runs to read signal.
 + physics) lift full-frame far-recall from the per-frame-argmax wall toward the reference model's 0.74, with **no
 retraining**? If yes, the spine is proven before any GPU training.
 
-**Setup (isolated, on the idle GTX 1060 server `DESKTOP-5L867J8`):** `G:\ballresearch\dump_iron_peaks.py`
+**Setup (isolated, on the idle GTX 1060 GPU training server):** `G:\ballresearch\dump_iron_peaks.py`
 reuses J's exact warp/mask/model (`hm_J.pt`, base24) READ-ONLY from `G:\v4bench`, but stores the **top-12
 peaks per frame** (not the global argmax) for every frame of the held-out Irondequoit clip (705 frames,
 ~1.7 s/frame on the 1060). `iron_eval.py` then runs the per-frame-argmax baseline vs `run_tbd` over the
@@ -774,7 +774,7 @@ patch before pasting. Needs the user's new labels (more games) for variety; the 
 
 ### EXP-24 (2026-06-17): multi-clip validation — the tracker does NOT generalize; the detector is the only path
 
-Mark labelled Spencerport clips 2–5. Scored all 5 in **meters** (world-model vs the reference model):
+Mark labelled Spencerport clips 2–5. Scored all 5 in **meters** (world-model vs the app's framing):
 
 | clip | world-model med | reference med | candidate ceiling <5m |
 |---|---|---|---|
