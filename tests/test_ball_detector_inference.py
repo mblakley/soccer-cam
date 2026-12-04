@@ -793,6 +793,16 @@ async def _run_step(ball_detect, tmp_path, poly, game, notify):
     return await step.run(m, ctx)
 
 
+async def _until(cond):
+    """Yield to the loop until ``cond()`` holds: the alert is sent from a task the
+    detection thread schedules on it."""
+    for _ in range(10_000):
+        if cond():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition not reached")
+
+
 _FALLBACK = {
     "providers": [CPU],
     "requested_gpu": [CUDA],
@@ -820,8 +830,10 @@ async def test_step_records_and_alerts_once_per_cause(tmp_path, monkeypatch):
         sent.append((title, message))
         return True
 
-    for game in ("game_a", "game_b"):
-        assert await _run_step(ball_detect, tmp_path, poly, game, notify)
+    assert await _run_step(ball_detect, tmp_path, poly, "game_a", notify)
+    await _until(lambda: len(sent) == 1)
+    assert await _run_step(ball_detect, tmp_path, poly, "game_b", notify)
+    for _ in range(100):
         await asyncio.sleep(0)
     assert len(sent) == 1  # one alert for one cause, across both games
     assert sent[0][0] == "Ball detection is running on the CPU"
@@ -847,9 +859,10 @@ async def test_failed_alert_is_tried_again_next_run(tmp_path, monkeypatch):
         sent.append(message)
         return results.pop(0)
 
-    for game in ("game_a", "game_b"):
-        assert await _run_step(ball_detect, tmp_path, poly, game, notify)
-        await asyncio.sleep(0)
+    assert await _run_step(ball_detect, tmp_path, poly, "game_a", notify)
+    await _until(lambda: len(sent) == 1 and not ball_detect._alerted)
+    assert await _run_step(ball_detect, tmp_path, poly, "game_b", notify)
+    await _until(lambda: len(sent) == 2)
     assert [m.split(":")[0] for m in sent] == ["game_a", "game_b"]
 
 
