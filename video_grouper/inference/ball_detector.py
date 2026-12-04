@@ -7,8 +7,12 @@ geometry and any state that must survive between consecutive frames.
 
 from __future__ import annotations
 
+import json
 import logging
+import shutil
+import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -44,13 +48,48 @@ FAR_MARGIN_PX = 400.0
 BOUNDARY_MARGIN_PX = 0.0
 
 
-def create_session(model_path: Path, use_gpu: bool = True) -> ort.InferenceSession:
+def placement_session_options() -> ort.SessionOptions | None:
+    """Session options that record which provider runs each node.
+
+    Profiling is on from creation; :func:`node_placement` ends it after the first
+    inference and reads the per-node provider from the trace, so the rest of the
+    run is not profiled. The trace goes to a private temporary folder; remove it
+    with :func:`discard_placement_trace` once the session is done. Returns ``None``
+    (no placement check, detection unaffected) when that folder can't be made.
+    """
+    try:
+        folder = tempfile.mkdtemp(prefix=PROFILE_DIR_PREFIX)
+    except OSError as e:
+        logger.warning("detect: no placement check, no temporary folder: %s", e)
+        return None
+    opts = ort.SessionOptions()
+    opts.enable_profiling = True
+    opts.profile_file_prefix = str(Path(folder) / "placement")
+    return opts
+
+
+def discard_placement_trace(opts: ort.SessionOptions | None) -> None:
+    """Remove the trace folder made by :func:`placement_session_options`."""
+    if opts is None:
+        return
+    folder = Path(opts.profile_file_prefix).parent
+    if folder.name.startswith(PROFILE_DIR_PREFIX):
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def create_session(
+    model_path: Path,
+    use_gpu: bool = True,
+    *,
+    sess_options: ort.SessionOptions | None = None,
+) -> ort.InferenceSession:
     """Create an ONNX inference session.
 
     Provider order when ``use_gpu`` is True: CUDA (onnxruntime-gpu wheel), then
-    DirectML (onnxruntime-directml wheel — the norm on customer Windows installs,
-    where the GPU is whatever the machine has), then CPU. Only providers the
-    installed wheel actually offers are requested.
+    DirectML (onnxruntime-directml wheel), then CPU. Only providers the installed
+    wheel actually offers are requested. ``sess_options`` from
+    :func:`placement_session_options` turns on the profiling that
+    :func:`node_placement` reads after the first inference.
     """
     available = set(ort.get_available_providers())
     providers: list[str] = []
@@ -60,7 +99,8 @@ def create_session(model_path: Path, use_gpu: bool = True) -> ort.InferenceSessi
                 providers.append(p)
     providers.append("CPUExecutionProvider")
 
-    sess = ort.InferenceSession(str(model_path), providers=providers)
+    extra = {"sess_options": sess_options} if sess_options is not None else {}
+    sess = ort.InferenceSession(str(model_path), providers=providers, **extra)
     logger.info("ONNX session using: %s", sess.get_providers())
     status = execution_status(sess, use_gpu)
     if status["gpu_fallback"]:
@@ -69,6 +109,84 @@ def create_session(model_path: Path, use_gpu: bool = True) -> ort.InferenceSessi
 
 
 GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
+PROFILE_DIR_PREFIX = "soccer-cam-ort-placement-"
+# Operators that carry a detector's compute. Shape and copy nodes on the CPU are
+# normal on a GPU run; these on the CPU are not.
+COMPUTE_OPS = frozenset(
+    {
+        "Conv",
+        "ConvTranspose",
+        "ConvInteger",
+        "FusedConv",
+        "NhwcConv",
+        "QLinearConv",
+        "MatMul",
+        "MatMulInteger",
+        "FusedMatMul",
+        "Gemm",
+    }
+)
+# A GPU run with more than this share of its compute nodes on the CPU is reported
+# as a fallback. Every node on a GPU provider counts as compute: providers fuse
+# whole partitions into one node.
+MAX_CPU_COMPUTE_SHARE = 0.5
+
+
+def node_placement(session) -> dict | None:
+    """Which provider ran each node of the profiled inferences, from ORT's trace.
+
+    Ends the session's profiling (later runs are not traced) and deletes the trace
+    file. Returns ``{"nodes": {provider: count}, "kernel_us": {provider: us},
+    "cpu_compute_nodes": int, "cpu_compute_share": float}`` or ``None`` when the
+    session was not profiled, has already been read, or recorded no node.
+    """
+    end = getattr(session, "end_profiling", None)
+    if end is None:
+        return None
+    try:
+        path = end()
+    except Exception as e:  # noqa: BLE001 - placement is diagnostic only
+        logger.debug("detect: could not end profiling: %s", e)
+        return None
+    if not path:
+        return None
+    trace = Path(path)
+    try:
+        events = json.loads(trace.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        logger.warning("detect: could not read the provider trace %s: %s", trace, e)
+        events = []
+    try:
+        trace.unlink(missing_ok=True)
+    except OSError as e:
+        logger.debug("detect: could not delete %s: %s", trace, e)
+    nodes: dict[str, int] = {}
+    kernel_us: dict[str, int] = {}
+    cpu_compute = 0
+    for ev in events if isinstance(events, list) else []:
+        if not isinstance(ev, dict) or ev.get("cat") != "Node":
+            continue
+        if not str(ev.get("name", "")).endswith("_kernel_time"):
+            continue
+        args = ev.get("args") or {}
+        provider = args.get("provider")
+        if not provider:
+            continue
+        nodes[provider] = nodes.get(provider, 0) + 1
+        kernel_us[provider] = kernel_us.get(provider, 0) + int(ev.get("dur") or 0)
+        if provider == "CPUExecutionProvider" and args.get("op_name") in COMPUTE_OPS:
+            cpu_compute += 1
+    if not nodes:
+        return None
+    gpu = sum(n for p, n in nodes.items() if p != "CPUExecutionProvider")
+    return {
+        "nodes": nodes,
+        "kernel_us": kernel_us,
+        "cpu_compute_nodes": cpu_compute,
+        "cpu_compute_share": round(cpu_compute / (cpu_compute + gpu), 4)
+        if cpu_compute + gpu
+        else 0.0,
+    }
 
 
 def _gpu_name() -> str | None:
@@ -95,7 +213,9 @@ def _gpu_name() -> str | None:
     return ", ".join(names) or None
 
 
-def execution_status(session, use_gpu: bool = True) -> dict:
+def execution_status(
+    session, use_gpu: bool = True, placement: dict | None = None
+) -> dict:
     """Which execution providers the session is ACTUALLY using, and whether a GPU it
     asked for was dropped.
 
@@ -104,12 +224,12 @@ def execution_status(session, use_gpu: bool = True) -> dict:
     installed GPU, e.g. CUDA 13 or cuDNN 9.29 on a GTX 10-series card), session
     creation quietly drops the provider. A failure during the first run makes the
     Python ``InferenceSession.run`` reset the session to CPU and retry. Either way
-    ``get_providers()`` reflects the result, so call this after creation and again
-    after inference has run. Not detected: a provider that stays registered while
-    every node is assigned to CPU (it lists, but runs nothing).
+    ``get_providers()`` reflects the result. A provider can also stay registered
+    while the nodes run on the CPU; ``placement`` (from :func:`node_placement`)
+    catches that: no node on a GPU provider, or most compute nodes on the CPU.
 
-    Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"warning"``
-    (a human-readable reason) when ``gpu_fallback`` is true.
+    Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"placement"``
+    when given and ``"warning"`` (a human-readable reason) when ``gpu_fallback``.
     """
     requested = (
         [p for p in GPU_PROVIDERS if p in set(ort.get_available_providers())]
@@ -120,19 +240,30 @@ def execution_status(session, use_gpu: bool = True) -> dict:
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
     active = list(get_providers())
-    fallback = bool(requested) and not any(p in active for p in requested)
+    dropped = bool(requested) and not any(p in active for p in requested)
+    on_cpu = (
+        bool(requested)
+        and not dropped
+        and placement is not None
+        and (
+            not any(placement["nodes"].get(p) for p in requested)
+            or placement["cpu_compute_share"] > MAX_CPU_COMPUTE_SHARE
+        )
+    )
     status: dict = {
         "providers": active,
         "requested_gpu": requested,
-        "gpu_fallback": fallback,
+        "gpu_fallback": dropped or on_cpu,
     }
-    if fallback:
+    if placement is not None:
+        status["placement"] = placement
+    if dropped:
         cuda = "CUDAExecutionProvider" in requested
         gpu = _gpu_name() if cuda else None
         cause = (
-            "usually missing CUDA/cuDNN libraries, or a CUDA/cuDNN build without "
-            "support for this GPU (CUDA 13 and recent cuDNN releases fail on "
-            "GTX 10-series / Pascal cards)"
+            "usually missing CUDA 12 / cuDNN 9 libraries, or a CUDA/cuDNN build "
+            "without support for this GPU (CUDA 13 and recent cuDNN releases fail "
+            "on GTX 10-series / Pascal cards)"
             if cuda
             else "usually a graphics driver without DirectX 12 support, or a "
             "DirectML runtime error on this GPU"
@@ -142,6 +273,14 @@ def execution_status(session, use_gpu: bool = True) -> dict:
             f"{f' on {gpu}' if gpu else ''} but is running on {', '.join(active)}. "
             f"The GPU provider could not run: {cause}. Detection still works but is "
             "many times slower on the CPU."
+        )
+    elif on_cpu:
+        assert placement is not None
+        status["warning"] = (
+            f"Ball detection's GPU provider ({', '.join(requested)}) is loaded, but "
+            f"{placement['cpu_compute_nodes']} of the model's compute nodes ran on "
+            "the CPU. The GPU has no kernels for this model's operations, or its "
+            "libraries failed. Detection still works but is many times slower."
         )
     return status
 
@@ -499,8 +638,16 @@ def detect_video_candidates(
     stabilize: bool = False,
     box_format: BoxFormat | None = None,
     ball_class: int | None = None,
+    on_progress: Callable[[int, float], None] | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
-    """Decode one source frame at a time and collect rows at sampled indices."""
+    """Decode one source frame at a time and collect rows at sampled indices.
+
+    ``on_progress(n_sampled, seconds)`` is called after the first sampled frame
+    (``seconds`` = that frame's wall time) and after every 100th (``seconds`` =
+    the mean per sampled frame so far), so a caller can check where the model
+    runs without waiting for the whole video. The returned info carries
+    ``seconds_per_detected_frame`` (whole run, decode included).
+    """
     import av  # noqa: PLC0415
 
     t0 = time.monotonic()
@@ -532,12 +679,15 @@ def detect_video_candidates(
         try:
             for idx, frame in enumerate(container.decode(video=0)):
                 timestamp = frame.time if frame.time is not None else idx / fps
+                t_frame = time.monotonic()
                 rows = detector.detect(
                     DetectorFrame(frame.to_ndarray(format="bgr24"), idx, timestamp)
                 )
                 n_frames = idx + 1
                 if config.sampled(idx):
                     cands[idx] = rows
+                    if on_progress is not None and len(cands) == 1:
+                        on_progress(1, time.monotonic() - t_frame)
                     if len(cands) % 100 == 0:
                         elapsed = time.monotonic() - t0
                         logger.info(
@@ -545,13 +695,19 @@ def detect_video_candidates(
                             len(cands),
                             len(cands) / elapsed,
                         )
+                        if on_progress is not None:
+                            on_progress(len(cands), elapsed / len(cands))
         finally:
             detector.close()
 
+    elapsed = time.monotonic() - t0
     logger.info(
-        "detect DONE: %d/%d frames sampled in %.0fs",
-        len(cands),
-        n_frames,
-        time.monotonic() - t0,
+        "detect DONE: %d/%d frames sampled in %.0fs", len(cands), n_frames, elapsed
     )
-    return cands, {"src_w": src_w, "src_h": src_h, "fps": fps, "n_frames": n_frames}
+    return cands, {
+        "src_w": src_w,
+        "src_h": src_h,
+        "fps": fps,
+        "n_frames": n_frames,
+        "seconds_per_detected_frame": round(elapsed / len(cands), 3) if cands else None,
+    }

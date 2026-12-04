@@ -445,7 +445,7 @@ async def test_local_selector_from_detection_survives_file_replacement(
 
     data = _selector_bytes(tmp_path)
     monkeypatch.setattr(
-        ball_detect, "create_session", lambda *args: _shipped_session(data)
+        ball_detect, "create_session", lambda *args, **kwargs: _shipped_session(data)
     )
     ctx = _ctx(tmp_path)
     path = tmp_path / "local.onnx"

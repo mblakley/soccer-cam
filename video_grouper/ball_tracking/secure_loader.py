@@ -354,8 +354,13 @@ class SecureLoader:
         model_key: str,
         channel: str | None = None,
         pipeline_version: str | None = None,
+        session_options: Any = None,
     ) -> LoadedModel:
-        """Licence, fetch, verify, decrypt and load ``model_key``."""
+        """Licence, fetch, verify, decrypt and load ``model_key``.
+
+        ``session_options`` is an ``onnxruntime.SessionOptions`` for the session
+        (``None`` = onnxruntime's defaults).
+        """
         if not self._entitlements.available:
             raise SecureLoaderError(
                 "No entitlements provider is signed in (sign in to Team Tech "
@@ -407,7 +412,10 @@ class SecureLoader:
 
         providers = _select_providers()
         try:
-            session = _onnxruntime().InferenceSession(plaintext, providers=providers)
+            extra = {"sess_options": session_options} if session_options else {}
+            session = _onnxruntime().InferenceSession(
+                plaintext, providers=providers, **extra
+            )
         except Exception as exc:
             raise SecureLoaderError(f"ONNX Runtime rejected the model: {exc}") from exc
 

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
+
 import numpy as np
+import pytest
 
 from video_grouper.inference.ball_detector import (
     _pad8,
@@ -480,8 +484,15 @@ def test_detect_records_run_time_fallback_in_artifact(tmp_path, monkeypatch, cap
     sess = _ProvidersSession(["CUDAExecutionProvider", "CPUExecutionProvider"])
 
     def fake_detect(*a, **k):
+        k["on_progress"](1, 0.5)
         sess.providers = ["CPUExecutionProvider"]  # what ORT's run() fallback does
-        return {0: []}, {"src_w": 8, "src_h": 8, "fps": 20.0, "n_frames": 1}
+        return {0: []}, {
+            "src_w": 8,
+            "src_h": 8,
+            "fps": 20.0,
+            "n_frames": 1,
+            "seconds_per_detected_frame": 0.5,
+        }
 
     monkeypatch.setattr(ball_detect, "detect_video_candidates", fake_detect)
     out = tmp_path / "detections.json"
@@ -499,3 +510,407 @@ def test_detect_records_run_time_fallback_in_artifact(tmp_path, monkeypatch, cap
     ex = json.loads(out.read_text())["model"]["execution"]
     assert ex["gpu_fallback"] is True and ex["providers"] == ["CPUExecutionProvider"]
     assert any("GTX 1060" in r.message for r in caplog.records)
+
+
+# --- node placement (profiling trace) --------------------------------------------
+
+
+def _trace(tmp_path, kernels):
+    """Write an ORT-style profile; ``kernels`` = (provider, op, microseconds)."""
+    import json
+
+    path = tmp_path / "placement_2026.json"
+    events = [{"cat": "Session", "name": "session_initialization", "dur": 5}]
+    for i, (provider, op, dur) in enumerate(kernels):
+        events.append({"cat": "Node", "name": f"n{i}_fence_before", "dur": 0})
+        events.append(
+            {
+                "cat": "Node",
+                "name": f"n{i}_kernel_time",
+                "dur": dur,
+                "args": {"provider": provider, "op_name": op},
+            }
+        )
+    path.write_text(json.dumps(events))
+    return path
+
+
+class _ProfiledSession(_ProvidersSession):
+    def __init__(self, providers, trace=""):
+        super().__init__(providers)
+        self.trace = str(trace)
+        self.ended = 0
+
+    def end_profiling(self):
+        self.ended += 1
+        trace, self.trace = self.trace, ""
+        return trace
+
+
+CUDA, CPU, DML = "CUDAExecutionProvider", "CPUExecutionProvider", "DmlExecutionProvider"
+
+
+def _placement(nodes, cpu_compute):
+    gpu = sum(n for p, n in nodes.items() if p != CPU)
+    return {
+        "nodes": nodes,
+        "kernel_us": dict.fromkeys(nodes, 1),
+        "cpu_compute_nodes": cpu_compute,
+        "cpu_compute_share": cpu_compute / (cpu_compute + gpu)
+        if cpu_compute + gpu
+        else 0.0,
+    }
+
+
+def test_node_placement_counts_providers_and_deletes_the_trace(tmp_path):
+    import video_grouper.inference.ball_detector as bd
+
+    trace = _trace(
+        tmp_path,
+        [(CUDA, "Conv", 900), (CUDA, "MemcpyToHost", 50), (CPU, "Shape", 50)],
+    )
+    sess = _ProfiledSession([CUDA, CPU], trace)
+    assert bd.node_placement(sess) == {
+        "nodes": {CUDA: 2, CPU: 1},
+        "kernel_us": {CUDA: 950, CPU: 50},
+        "cpu_compute_nodes": 0,
+        "cpu_compute_share": 0.0,
+    }
+    assert not trace.exists()
+    assert bd.node_placement(sess) is None  # already read: profiling has ended
+
+
+def test_node_placement_none_for_a_session_without_profiling():
+    import video_grouper.inference.ball_detector as bd
+
+    assert bd.node_placement(object()) is None
+    assert bd.node_placement(_ProfiledSession([CPU])) is None
+
+
+def test_placement_options_and_discard(tmp_path, monkeypatch):
+    import video_grouper.inference.ball_detector as bd
+
+    monkeypatch.setattr(bd.tempfile, "tempdir", str(tmp_path))
+    opts = bd.placement_session_options()
+    folder = Path(opts.profile_file_prefix).parent
+    assert opts.enable_profiling and folder.is_dir()
+    bd.discard_placement_trace(opts)
+    assert not folder.exists()
+    bd.discard_placement_trace(None)
+
+
+def test_placement_options_none_without_a_temp_folder(monkeypatch):
+    """No temporary folder must not stop detection: it runs without the check."""
+    import video_grouper.inference.ball_detector as bd
+
+    def no_space(**k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(bd.tempfile, "mkdtemp", no_space)
+    assert bd.placement_session_options() is None
+
+
+def test_registered_gpu_running_every_node_on_cpu_is_a_fallback(monkeypatch):
+    """The case get_providers() cannot see: CUDA stays listed, nothing runs on it."""
+    bd = _gpu_build(monkeypatch)
+    placement = _placement({CPU: 40}, 12)
+    st = bd.execution_status(_ProvidersSession([CUDA, CPU]), placement=placement)
+    assert st["gpu_fallback"] is True
+    assert st["placement"] == placement
+    assert "12 of the model's compute nodes ran on the CPU" in st["warning"]
+
+
+def test_gpu_with_most_compute_on_cpu_is_a_fallback(monkeypatch):
+    bd = _gpu_build(monkeypatch)
+    placement = _placement({CUDA: 2, CPU: 30}, 20)  # copies on CUDA, Convs on CPU
+    st = bd.execution_status(_ProvidersSession([CUDA, CPU]), placement=placement)
+    assert st["gpu_fallback"] is True
+
+
+def test_gpu_with_shape_work_on_cpu_is_not_a_fallback(monkeypatch):
+    """Shape and copy nodes on the CPU are normal; one fused DirectML node holding
+    the whole model counts as the model's compute."""
+    bd = _gpu_build(monkeypatch, available=(DML, CPU))
+    placement = _placement({DML: 1, CPU: 9}, 0)
+    st = bd.execution_status(_ProvidersSession([DML, CPU]), placement=placement)
+    assert st["gpu_fallback"] is False and "warning" not in st
+
+
+def test_gpu_running_the_model_is_not_a_fallback(monkeypatch):
+    bd = _gpu_build(monkeypatch)
+    placement = _placement({CUDA: 156}, 0)  # the GTX 1060 run of hn4
+    st = bd.execution_status(_ProvidersSession([CUDA, CPU]), placement=placement)
+    assert st["gpu_fallback"] is False and "warning" not in st
+
+
+def test_cpu_requested_with_placement_is_not_a_fallback(monkeypatch):
+    bd = _gpu_build(monkeypatch)
+    st = bd.execution_status(
+        _ProvidersSession([CPU]), use_gpu=False, placement=_placement({CPU: 4}, 4)
+    )
+    assert st["gpu_fallback"] is False
+
+
+def _fake_detect_with(progress_calls, info_spf=8.7, during=None):
+    def fake_detect(*a, **k):
+        for n, sec in progress_calls:
+            k["on_progress"](n, sec)
+            if during is not None:
+                during(n)
+        return {0: [], 4: []}, {
+            "src_w": 8,
+            "src_h": 8,
+            "fps": 20.0,
+            "n_frames": 8,
+            "seconds_per_detected_frame": info_spf,
+        }
+
+    return fake_detect
+
+
+def _run_detect(ball_detect, tmp_path, sess, on_status, info=None):
+    out = tmp_path / "detections.json"
+    ball_detect._run_detection_with_session(
+        "game.mp4",
+        str(out),
+        sess,
+        np.zeros((10, 2)),
+        ball_detect.BallDetectStepConfig(model_path="m.onnx"),
+        {"source": "path"} if info is None else info,
+        True,
+        on_status,
+    )
+    return out
+
+
+def test_detect_reports_placement_after_the_first_frame(tmp_path, monkeypatch):
+    """The first-frame check reads the profiling trace and reports before the run
+    ends; the final status carries the measured speed."""
+    import json
+
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    trace = _trace(tmp_path, [(CPU, "Conv", 100)] * 3)
+    sess = _ProfiledSession([CUDA, CPU], trace)
+    seen = []
+
+    def during(n):
+        assert len(seen) == 1  # reported mid-run, not only at the end
+
+    monkeypatch.setattr(
+        ball_detect,
+        "detect_video_candidates",
+        _fake_detect_with([(1, 23.0), (100, 9.1)], during=during),
+    )
+    out = _run_detect(ball_detect, tmp_path, sess, seen.append)
+    first, final = seen  # the unchanged status at frame 100 is not re-sent
+    assert first["gpu_fallback"] and first["seconds_per_detected_frame"] == 23.0
+    assert first["placement"]["nodes"] == {CPU: 3}
+    ex = json.loads(out.read_text())["model"]["execution"]
+    assert ex["gpu_fallback"] is True and ex["seconds_per_detected_frame"] == 8.7
+    assert ex["placement"]["cpu_compute_share"] == 1.0
+    assert final == ex
+    assert sess.ended == 2  # the finally-block call finds profiling already ended
+
+
+def test_detect_reports_a_provider_lost_mid_run(tmp_path, monkeypatch):
+    """A GPU provider that fails after the first frame is reported at the next
+    progress check, not only when the whole video is done."""
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    sess = _ProfiledSession([CUDA, CPU], _trace(tmp_path, [(CUDA, "Conv", 9)]))
+    seen = []
+
+    def during(n):
+        if n == 1:
+            sess.providers = [CPU]  # what ORT's run() fallback does
+
+    monkeypatch.setattr(
+        ball_detect,
+        "detect_video_candidates",
+        _fake_detect_with([(1, 1.0), (100, 1.2), (200, 5.0)], during=during),
+    )
+    _run_detect(ball_detect, tmp_path, sess, seen.append)
+    assert [s["gpu_fallback"] for s in seen] == [False, True, True]
+    assert seen[1]["seconds_per_detected_frame"] == 1.2
+
+
+def test_detect_ends_profiling_when_detection_fails(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_detect
+
+    trace = _trace(tmp_path, [(CPU, "Conv", 1)])
+    sess = _ProfiledSession([CPU], trace)
+
+    def boom(*a, **k):
+        raise RuntimeError("decode failed")
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", boom)
+    with pytest.raises(RuntimeError):
+        ball_detect._run_detection_with_session(
+            "game.mp4",
+            str(tmp_path / "d.json"),
+            sess,
+            np.zeros((10, 2)),
+            ball_detect.BallDetectStepConfig(model_path="m.onnx"),
+        )
+    assert not trace.exists() and sess.ended == 1
+
+
+def _step_setup(tmp_path, monkeypatch, ball_detect, fake_run, fake_open=None):
+    import json
+
+    async def default_open(self, ctx, opts=None):
+        return object(), {"source": "path", "path": "m.onnx"}
+
+    monkeypatch.setattr(ball_detect, "_alerted", set())
+    monkeypatch.setattr(ball_detect, "_run_detection_with_session", fake_run)
+    monkeypatch.setattr(
+        ball_detect.BallDetectStep, "_open_model", fake_open or default_open
+    )
+    poly = tmp_path / "field.json"
+    poly.write_text(json.dumps({"polygon": [[0, 0], [1, 0], [1, 1]]}))
+    return poly
+
+
+async def _run_step(ball_detect, tmp_path, poly, game, notify):
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+
+    group = tmp_path / game
+    group.mkdir()
+    m = PipelineManifest.load_or_init(group, str(group / "in.mp4"), "out.mp4")
+    m.put("field_polygon_path", str(poly))
+    ctx = StepContext(
+        group_dir=group, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    step = ball_detect.BallDetectStep(
+        ball_detect.BallDetectStepConfig(model_path="m.onnx")
+    )
+    return await step.run(m, ctx)
+
+
+async def _until(cond):
+    """Yield to the loop until ``cond()`` holds: the alert is sent from a task the
+    detection thread schedules on it."""
+    for _ in range(10_000):
+        if cond():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition not reached")
+
+
+_FALLBACK = {
+    "providers": [CPU],
+    "requested_gpu": [CUDA],
+    "gpu_fallback": True,
+    "warning": "Ball detection asked for CUDAExecutionProvider but is on CPU.",
+}
+
+
+def _fallback_run(video, out, session, polygon, cfg, info, use_gpu, on_status):
+    on_status(dict(_FALLBACK, seconds_per_detected_frame=23.0))
+    on_status(dict(_FALLBACK, seconds_per_detected_frame=8.7))
+    return 1
+
+
+@pytest.mark.asyncio
+async def test_step_records_and_alerts_once_per_cause(tmp_path, monkeypatch):
+    import json
+
+    from video_grouper.pipeline.steps import ball_detect
+
+    poly = _step_setup(tmp_path, monkeypatch, ball_detect, _fallback_run)
+    sent = []
+
+    async def notify(title, message):
+        sent.append((title, message))
+        return True
+
+    assert await _run_step(ball_detect, tmp_path, poly, "game_a", notify)
+    await _until(lambda: len(sent) == 1)
+    assert await _run_step(ball_detect, tmp_path, poly, "game_b", notify)
+    for _ in range(100):
+        await asyncio.sleep(0)
+    assert len(sent) == 1  # one alert for one cause, across both games
+    assert sent[0][0] == "Ball detection is running on the CPU"
+    assert sent[0][1].startswith("game_a: Ball detection asked for")
+    report = json.loads((tmp_path / "ball_detect_execution.json").read_text())
+    assert report["recording"] == "game_b"
+    assert report["seconds_per_detected_frame"] == 8.7
+
+
+@pytest.mark.asyncio
+async def test_failed_alert_is_tried_again_next_run(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_detect
+
+    def one_status(video, out, session, polygon, cfg, info, use_gpu, on_status):
+        on_status(dict(_FALLBACK))
+        return 1
+
+    poly = _step_setup(tmp_path, monkeypatch, ball_detect, one_status)
+    results = [False, True]
+    sent = []
+
+    async def notify(title, message):
+        sent.append(message)
+        return results.pop(0)
+
+    assert await _run_step(ball_detect, tmp_path, poly, "game_a", notify)
+    await _until(lambda: len(sent) == 1 and not ball_detect._alerted)
+    assert await _run_step(ball_detect, tmp_path, poly, "game_b", notify)
+    await _until(lambda: len(sent) == 2)
+    assert [m.split(":")[0] for m in sent] == ["game_a", "game_b"]
+
+
+@pytest.mark.asyncio
+async def test_step_removes_the_trace_folder_when_the_model_fails_to_load(
+    tmp_path, monkeypatch
+):
+    import video_grouper.inference.ball_detector as bd
+    from video_grouper.pipeline.steps import ball_detect
+
+    monkeypatch.setattr(bd.tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    folders = []
+
+    async def failing_open(self, ctx, opts=None):
+        folders.append(Path(opts.profile_file_prefix).parent)
+        raise RuntimeError("licence denied")
+
+    poly = _step_setup(tmp_path, monkeypatch, ball_detect, _fallback_run, failing_open)
+    with pytest.raises(RuntimeError, match="licence denied"):
+        await _run_step(ball_detect, tmp_path, poly, "game_a", None)
+    assert folders and not folders[0].exists()
+
+
+@pytest.mark.asyncio
+async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_detect
+
+    seen = []
+
+    async def open_model(self, ctx, opts=None):
+        seen.append(opts)
+        return object(), {"source": "path", "path": "m.onnx"}
+
+    def run(video, out, session, polygon, cfg, info, use_gpu, on_status):
+        seen.append(use_gpu)
+        return 0
+
+    poly = _step_setup(tmp_path, monkeypatch, ball_detect, run, open_model)
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+
+    group = tmp_path / "g"
+    group.mkdir()
+    m = PipelineManifest.load_or_init(group, str(group / "in.mp4"), "out.mp4")
+    m.put("field_polygon_path", str(poly))
+    step = ball_detect.BallDetectStep(
+        ball_detect.BallDetectStepConfig(model_path="m.onnx", device="cpu")
+    )
+    assert await step.run(m, StepContext(group, None, tmp_path))
+    assert seen == [None, False]

@@ -112,6 +112,7 @@ _DASHBOARD_BODY = """\
 </div>
 
 __AUTH_FLAGS_BANNER__
+__DETECTION_CPU_BANNER__
 __FLASH_BANNER__
 
 <section class="panel" id="auth">
@@ -471,6 +472,32 @@ def _render_auth_flags_banner(storage: Path) -> str:
         '<div class="banner">'
         "<strong>One or more providers need interactive sign-in:</strong>"
         f'<ul style="margin: 0.5rem 0 0 1.2rem; padding: 0;">{"".join(rows)}</ul>'
+        "</div>"
+    )
+
+
+def _render_detection_cpu_banner(storage: Path) -> str:
+    """Render a banner while the latest ball detection ran on the CPU although a
+    GPU provider was asked for (``ball_detect_execution.json``)."""
+    from video_grouper.inference import execution_report
+
+    status = execution_report.read(storage)
+    if not status or not status.get("gpu_fallback"):
+        return ""
+    recording = html.escape(str(status.get("recording", "")))
+    since = html.escape(str(status.get("at", "")))
+    warning = html.escape(str(status.get("warning", "")))
+    spf = status.get("seconds_per_detected_frame") or status.get("first_frame_seconds")
+    speed = (
+        f" Measured: {float(spf):.1f} s per detected frame."
+        if isinstance(spf, int | float)
+        else ""
+    )
+    return (
+        '<div class="banner">'
+        "<strong>The last ball detection ran on the CPU, not the GPU.</strong> "
+        f"{warning}{speed} "
+        f'<span class="muted">({recording}, {since})</span>'
         "</div>"
     )
 
@@ -1578,6 +1605,7 @@ def create_app(
             _DASHBOARD_BODY.replace(
                 "__AUTH_FLAGS_BANNER__", _render_auth_flags_banner(storage)
             )
+            .replace("__DETECTION_CPU_BANNER__", _render_detection_cpu_banner(storage))
             .replace("__FLASH_BANNER__", _render_flash(flash))
             .replace(
                 "__STUCK_BLOCK__",

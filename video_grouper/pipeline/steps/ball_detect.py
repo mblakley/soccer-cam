@@ -29,11 +29,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 from pydantic import BaseModel
+
+from video_grouper.inference import execution_report
 
 # Top-level import: pulls in onnxruntime. In a bundle without the inference
 # stack (e.g. the tray bundle) importing this module fails, and register_steps'
@@ -42,7 +46,10 @@ from video_grouper.inference.ball_detector import (
     BoxFormat,
     create_session,
     detect_video_candidates,
+    discard_placement_trace,
     execution_status,
+    node_placement,
+    placement_session_options,
 )
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -121,29 +128,56 @@ def _run_detection_with_session(
     cfg: BallDetectStepConfig,
     model_info: dict | None = None,
     use_gpu: bool = True,
+    on_status: Callable[[dict], None] | None = None,
 ) -> int:
     """Sync helper: detect against a pre-built session, write the candidates/2 artifact.
 
-    After inference the session's providers are checked again: a GPU provider that
-    failed during the run has been replaced by CPU by then. The result goes into
-    ``model_info["execution"]`` (and the artifact), with a warning logged on fallback.
+    Where the model runs is checked during the run, not only at the end. After
+    the first inferred frame the session's profiling trace gives the provider of
+    every node (:func:`node_placement`), so a GPU that was dropped, or that runs
+    nothing, is reported minutes into a run that may take a day. Every 100th
+    inferred frame and after the run the providers are checked again: a GPU
+    provider that fails during the run is replaced by CPU. The first result and
+    any change go to ``on_status``; the final one always does, and also goes into
+    ``model_info["execution"]`` (and the artifact) with the measured
+    ``seconds_per_detected_frame``.
     """
-    cands, info = detect_video_candidates(
-        Path(video_path),
-        session,
-        polygon,
-        stride=cfg.detect_frame_interval,
-        box_format=cfg.box_format,
-        ball_class=cfg.ball_class,
-        top_k=cfg.detect_top_k,
-        threshold=cfg.detect_confidence,
-        min_distance=cfg.detect_min_distance,
-        tile_w=cfg.detect_tile_w,
-        overlap=cfg.detect_overlap,
-        far_margin=cfg.detect_far_margin,
-        boundary_margin=cfg.detect_boundary_margin,
-        target_width=cfg.detect_target_width,
-    )
+    placement: dict | None = None
+    reported: bool | None = None  # gpu_fallback as last sent to on_status
+
+    def progress(n_sampled: int, seconds: float) -> None:
+        nonlocal placement, reported
+        if n_sampled == 1:
+            placement = node_placement(session)
+        status = execution_status(session, use_gpu, placement)
+        if status["providers"] is None or status["gpu_fallback"] == reported:
+            return
+        reported = status["gpu_fallback"]
+        status["seconds_per_detected_frame"] = round(seconds, 3)
+        _log_status(status)
+        if on_status is not None:
+            on_status(status)
+
+    try:
+        cands, info = detect_video_candidates(
+            Path(video_path),
+            session,
+            polygon,
+            stride=cfg.detect_frame_interval,
+            box_format=cfg.box_format,
+            ball_class=cfg.ball_class,
+            top_k=cfg.detect_top_k,
+            threshold=cfg.detect_confidence,
+            min_distance=cfg.detect_min_distance,
+            tile_w=cfg.detect_tile_w,
+            overlap=cfg.detect_overlap,
+            far_margin=cfg.detect_far_margin,
+            boundary_margin=cfg.detect_boundary_margin,
+            target_width=cfg.detect_target_width,
+            on_progress=progress,
+        )
+    finally:
+        node_placement(session)  # ends profiling + deletes its trace if not read
     artifact = {
         # candidates/2: rows are (x, y, score, size_px) — size feeds the
         # tracker's size-continuity term + selector size features. ball_select
@@ -156,16 +190,45 @@ def _run_detection_with_session(
         "n_frames": info["n_frames"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
-    status = execution_status(session, use_gpu)
-    if status["gpu_fallback"]:
-        logger.warning("detect: %s", status["warning"])
-    if model_info is not None and status["providers"] is not None:
-        model_info["execution"] = status
+    status = execution_status(session, use_gpu, placement)
+    status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
+    _log_status(status)
+    if status["providers"] is not None:
+        if model_info is not None:
+            model_info["execution"] = status
+        if on_status is not None:
+            on_status(status)
     if model_info:
         artifact["model"] = model_info
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f)
     return len(cands)
+
+
+def _log_status(status: dict) -> None:
+    if status["gpu_fallback"]:
+        logger.warning("detect: %s", status["warning"])
+    elif status.get("placement"):
+        logger.info(
+            "detect: running on %s (nodes per provider %s)",
+            status["providers"],
+            status["placement"]["nodes"],
+        )
+
+
+# One alert per cause per process: a service that processes many recordings on a
+# machine whose GPU cannot run says so once, not once per game. A send that fails
+# is forgotten, so a later run tries again.
+_alerted: set[tuple] = set()
+_alerted_lock = threading.Lock()
+
+
+def _alert_key(status: dict) -> tuple:
+    return (
+        tuple(status.get("requested_gpu") or ()),
+        tuple(status.get("providers") or ()),
+        "placement" if "placement" in status and status.get("providers") else "",
+    )
 
 
 class BallDetectStep(PipelineStep[BallDetectStepConfig]):
@@ -181,19 +244,48 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         cfg = self.config
         # input_path is the immutable source the runner binds before run().
         in_path = Path(cast(str, manifest.get("input_path")))
-        detections_path = in_path.with_name("detections.json")
-
         polygon = _load_polygon(manifest.get("field_polygon_path"))
         if polygon is None:
             raise RuntimeError("detect: missing field polygon. Run field_detect first.")
 
-        session, model_info = await self._open_model(ctx)
-        # The licensed loader always asks for an available GPU provider.
-        use_gpu = (
-            cfg.device.startswith(("cuda", "gpu"))
-            if model_info.get("source") == "path"
-            else True
-        )
+        # The licensed loader always asks for an available GPU provider; where the
+        # nodes run is only worth checking when a GPU was asked for.
+        use_gpu = bool(not cfg.model_path or cfg.device.startswith(("cuda", "gpu")))
+        opts = placement_session_options() if use_gpu else None
+        try:
+            return await self._detect(manifest, ctx, in_path, polygon, use_gpu, opts)
+        finally:
+            discard_placement_trace(opts)
+
+    async def _detect(
+        self,
+        manifest: PipelineManifest,
+        ctx: StepContext,
+        in_path: Path,
+        polygon: np.ndarray,
+        use_gpu: bool,
+        opts: Any,
+    ) -> bool:
+        cfg = self.config
+        detections_path = in_path.with_name("detections.json")
+        session, model_info = await self._open_model(ctx, opts)
+
+        loop = asyncio.get_running_loop()
+        recording = ctx.group_dir.name
+
+        def on_status(status: dict) -> None:
+            # Runs in the detection thread.
+            execution_report.record(ctx.storage_path, status, recording)
+            if not status["gpu_fallback"] or ctx.notify is None:
+                return
+            key = _alert_key(status)
+            with _alerted_lock:
+                if key in _alerted:
+                    return
+                _alerted.add(key)
+            asyncio.run_coroutine_threadsafe(
+                _send_alert(ctx, status, recording, key), loop
+            )
 
         count = await asyncio.to_thread(
             _run_detection_with_session,
@@ -204,18 +296,24 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             cfg,
             model_info,
             use_gpu,
+            on_status,
         )
         logger.info("detect: wrote %d candidate frames to %s", count, detections_path)
         manifest.put("detections_path", str(detections_path))
         return True
 
-    async def _open_model(self, ctx: StepContext) -> tuple[Any, dict]:
-        """Pick the model source and open it -> (session, artifact ``model`` info)."""
+    async def _open_model(self, ctx: StepContext, opts: Any = None) -> tuple[Any, dict]:
+        """Pick the model source and open it -> (session, artifact ``model`` info).
+
+        ``opts`` are the session options (``None`` = onnxruntime's defaults).
+        """
         cfg = self.config
         if cfg.model_path:
             use_gpu = cfg.device.startswith(("cuda", "gpu"))
             path = Path(cfg.model_path).resolve()
-            session = await asyncio.to_thread(create_session, path, use_gpu)
+            session = await asyncio.to_thread(
+                create_session, path, use_gpu, sess_options=opts
+            )
             selector = embedded_selector(session)
             digest = selector_digest(selector) if selector is not None else None
             if selector is not None:
@@ -234,6 +332,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             cfg.detect_channel,
             cfg.detect_pipeline_version,
             ctx,
+            opts,
         )
 
         selector = embedded_selector(loaded.session)
@@ -247,6 +346,27 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             "channel": cfg.detect_channel,
             "pipeline_version": cfg.detect_pipeline_version,
         }
+
+
+async def _send_alert(
+    ctx: StepContext, status: dict, recording: str, key: tuple
+) -> None:
+    """Tell the camera manager detection is on the CPU (best-effort). A send that
+    fails is forgotten, so the next run with the same cause tries again."""
+    assert ctx.notify is not None
+    sent = False
+    try:
+        sent = bool(
+            await ctx.notify(
+                "Ball detection is running on the CPU",
+                f"{recording}: {status['warning']} The dashboard shows the details.",
+            )
+        )
+    except Exception as e:  # noqa: BLE001 - an alert must not fail detection
+        logger.warning("detect: could not send the CPU fallback alert: %s", e)
+    if not sent:
+        with _alerted_lock:
+            _alerted.discard(key)
 
 
 register_step(BallDetectStep.name, BallDetectStep, BallDetectStepConfig)

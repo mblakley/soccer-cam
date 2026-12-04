@@ -164,6 +164,7 @@ class PipelineProcessor(QueueProcessor):
                     )
                     or []
                 ),
+                notify=self._notify_problem,
             )
             # A team may override which steps run on its games
             # ([TEAM.<key>] pipeline). Resolved here because this is the only
@@ -233,6 +234,21 @@ class PipelineProcessor(QueueProcessor):
                 await self._mark_failed(item, result.error)
         except Exception as e:
             logger.error("PIPELINE: error processing task %s: %s", item, e)
+
+    async def _notify_problem(self, title: str, message: str) -> bool:
+        """A pipeline step's alert to the camera manager, sent through NTFY.
+
+        True once sent, False when NTFY is not set up or the send failed.
+        """
+        service = getattr(self.ntfy_processor, "ntfy_service", None)
+        if service is None:
+            logger.warning("PIPELINE: %s (NTFY not set up): %s", title, message)
+            return False
+        return bool(
+            await service.send_notification(
+                message=message, title=title, tags=["warning"], priority=4
+            )
+        )
 
     async def _attempt_corruption_recovery(self, item: PipelineTask) -> bool:
         """Try to repair a game whose pipeline failed on an undecodable region.
