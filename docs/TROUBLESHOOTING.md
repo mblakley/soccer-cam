@@ -81,9 +81,9 @@ soccer-cam asks YouTube whether each video plays, and only then marks the game
   the group doesn't stop it). A video YouTube now blocks is marked unavailable in
   Team Tech Tools, whose game page then says "Video unavailable (blocked by
   YouTube)" instead of showing the player, and you get one NTFY notification
-  (both are retried at the next check if they fail). A blocked video is checked
-  for 30 days; if the claim is released in that time, soccer-cam tells Team Tech
-  Tools it plays again and the game page shows the player again.
+  (both are retried at the next check if they fail). A blocked video keeps
+  being checked until it plays again; when the claim is released, soccer-cam tells
+  Team Tech Tools it plays again and the game page shows the player again.
 
 
 ## Video Processing Seems Slow

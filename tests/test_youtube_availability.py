@@ -836,11 +836,12 @@ async def test_still_processing_or_unreadable_is_not_a_late_block(tmp_path):
     assert sink.unavailable == []
 
 
-def test_the_watch_ends_after_a_week_or_a_month_for_a_blocked_video(tmp_path):
+def test_the_watch_ends_after_a_week_but_not_while_a_video_is_blocked(tmp_path):
+    """Holistic review F5: a blocked video may be shown as unavailable in TTT;
+    it is watched until it plays again and that is undone, however long."""
     from video_grouper.models.published_video_watch import (
         PUBLISHED_RECHECK_SECONDS,
         PUBLISHED_WATCH_SECONDS,
-        UNAVAILABLE_WATCH_SECONDS,
         PublishedVideoWatch,
     )
 
@@ -854,7 +855,13 @@ def test_the_watch_ends_after_a_week_or_a_month_for_a_blocked_video(tmp_path):
     grace = PUBLISHED_RECHECK_SECONDS
     assert set(watch.due(PUBLISHED_WATCH_SECONDS + grace + 1)) == {"b"}
     assert set(watch.entries()) == {"b"}
-    assert watch.due(UNAVAILABLE_WATCH_SECONDS + grace + 1) == {}
+    assert set(watch.due(365 * 24 * 3600)) == {"b"}
+    watch.apply(
+        "b",
+        {"raw": {"id": "B", "published_at": 0, "blocked": None, "reported": False}},
+        next_check=0,
+    )
+    assert watch.due(365 * 24 * 3600) == {}
     assert watch.entries() == {}
 
 
