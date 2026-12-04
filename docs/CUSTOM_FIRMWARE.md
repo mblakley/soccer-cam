@@ -24,11 +24,15 @@ build and what it changes because of it.
   notes:** its
   [stock vs custom page](https://github.com/mblakley/reolink-duo3-tweaks/blob/main/docs/STOCK_VS_CUSTOM.md).
 
-The one thing a stock camera needs by hand after setup: setup's always-on
-schedule records at home too. Pause it there (the tray's **Pause Recording** on
-Windows, or Enable Record off in the Reolink app) and switch it back on before
-each game, or let it record and be overwritten. Custom firmware switches this
-itself.
+After setup, a stock camera's always-on schedule records at home too. Either
+let it (the oldest footage is overwritten when the card is full), or pause it
+there: the tray's **Pause Recording** on Windows, or recording switched off in
+the Reolink app or on the camera's web page (Settings, Surveillance, Record,
+Enable Record). If you pause it, switch it back on before each game and check
+in the app or on the web page that recording is on before you leave: the tray's
+label starts as **Pause Recording** whenever the tray starts, whatever the
+camera's state. Custom firmware built with the recommended builder switches
+recording itself (its manifest has a `netstate=` line).
 
 ## How Soccer Cam tells custom firmware from stock
 

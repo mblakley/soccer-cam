@@ -64,7 +64,7 @@ There is nothing to change in your router or in the camera's network settings.
 
 At a game: power the camera off, carry it to the field, set it up, and power it on. It records, with or without a network at the field.
 
-On stock firmware the always-on schedule records at home too. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on (**Resume Recording**) before every game. [Custom firmware](CUSTOM_FIRMWARE.md) does this by itself: off on your home network, on anywhere else.
+On stock firmware the always-on schedule records at home too; the oldest footage is overwritten when the card is full. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on before every game and check in the Reolink app or on the camera's web page that recording is on before you leave. [Custom firmware](CUSTOM_FIRMWARE.md) made with the recommended builder does this by itself: off on your home network, on anywhere else.
 
 **Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Setup does not change this camera's own settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
 
