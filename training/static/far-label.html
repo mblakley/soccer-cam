@@ -279,7 +279,12 @@ view.addEventListener("pointerleave",()=>{ if(!dragging && frames.length) draw()
 // drag to pan / click to label
 view.addEventListener("pointerdown",(e)=>{ dragging=true; moved=0; sx=e.clientX; sy=e.clientY; stx=tx; sty=ty; view.setPointerCapture(e.pointerId); });
 view.addEventListener("pointermove",(e)=>{
-  if(!dragging){ const [nx,ny]=toNatural(e.clientX,e.clientY); drawMag(nx,ny,"close-up: pointer"); return; }
+  if(!dragging){
+    const [nx,ny]=toNatural(e.clientX,e.clientY);
+    if (nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight) drawMag(nx,ny,"close-up: pointer");
+    else if (frames.length) draw();   // off the image: back to the saved/hint close-up
+    return;
+  }
   const dx=e.clientX-sx, dy=e.clientY-sy; moved=Math.max(moved, Math.abs(dx)+Math.abs(dy));
   tx=stx+dx; ty=sty+dy; clampPan(); applyTransform();
 });
