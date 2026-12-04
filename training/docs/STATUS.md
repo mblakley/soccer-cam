@@ -22,6 +22,13 @@ The exported ONNX keeps v2's interface and passes `export_field_outline --check`
     `.frw` and re-run its parity test).
 
 
+## 2026-12-03 — Seam calibration: math in the package, camera add-on opt-in
+
+`/stitch` now imports `video_grouper.stitch` instead of loading files from the firmware
+tree. Applying a calibration to the camera, reading its mesh and pulling the pre-blend
+layers need the camera add-on from a firmware checkout (`SOCCERCAM_CAMERA_ADDON`); the
+installer and the Docker image no longer carry it. See DECISIONS.md (2026-12-03).
+
 ## 2026-12-03 — Privacy: update check by choice, local fonts, no ONNX Runtime telemetry
 
 - The Windows installer has a page that says it installs a Windows service and a logon
@@ -30,8 +37,8 @@ The exported ONNX keeps v2's interface and passes `export_field_outline --check`
 - `auto_update = false` now means no scheduled check at all; the dashboard's
   **Check for updates now** button (Updates panel) still runs one check and waits for approval to install.
 - Dashboard fonts are served from `web/static/fonts` (OFL licences beside them).
-- ONNX Runtime telemetry events are disabled at startup and wherever the runtime is
-  imported. PRIVACY.md is updated to match.
+- ONNX Runtime telemetry events are disabled at startup and before the app
+  creates any model session. PRIVACY.md is updated to match.
 
 ## 2026-12-02 — First-recording guide after setup
 

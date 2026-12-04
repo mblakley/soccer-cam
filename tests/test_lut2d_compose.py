@@ -1,12 +1,10 @@
 """Gates on the camera-side seam correction: compose, never generate.
 
-The unit under test is `reolink-firmware-patching/vpe/lut2d.py`, which is a
-standalone script directory (it is also copied to the camera's build inputs),
-not a package -- hence the sys.path insert rather than an import from
-`video_grouper`.
+The unit under test is `video_grouper.stitch.lut2d`. The custom firmware
+carries its own copy for the camera's build inputs.
 
 No real factory mesh is committed: a dump is calibration data for one physical
-camera, not source (see `reolink-firmware-patching/vpe/README.md`). These tests
+camera, not source. These tests
 therefore build a synthetic mesh with the same awkward property the real one
 has -- a sampling rate that varies from ~0.60 to ~1.08 source px per
 destination px across the row -- because that variation is exactly what the
@@ -19,16 +17,12 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-VPE_DIR = Path(__file__).resolve().parents[1] / "reolink-firmware-patching" / "vpe"
-sys.path.insert(0, str(VPE_DIR))
-
-from lut2d import (  # noqa: E402
+from video_grouper.stitch.lut2d import (
     DEFAULT_HALF_HEIGHT,
     DEFAULT_HALF_WIDTH,
     FRAC_SCALE,
@@ -365,13 +359,21 @@ def test_c_composer_is_byte_identical_to_the_python_one(tmp_path):
     """`lut2d_ioctl compose` is what actually runs at boot; this module is what
     the calibration tool runs off-camera. If they ever disagree, the mesh a
     calibration was validated with is not the mesh the camera restores."""
+    c_source = (
+        Path(__file__).resolve().parents[1]
+        / "reolink-firmware-patching"
+        / "vpe"
+        / "lut2d_ioctl.c"
+    )
+    if not c_source.is_file():
+        pytest.skip("the firmware's lut2d_ioctl.c is not in this checkout")
     cc = shutil.which("gcc") or shutil.which("cc")
     if cc is None:
         pytest.skip("no C compiler on PATH")
     binary = tmp_path / "lut2d_ioctl"
     try:
         build = subprocess.run(
-            [cc, "-O2", "-o", str(binary), str(VPE_DIR / "lut2d_ioctl.c"), "-lm"],
+            [cc, "-O2", "-o", str(binary), str(c_source), "-lm"],
             capture_output=True,
             text=True,
         )
