@@ -61,13 +61,34 @@ class TestStoreAndLookup:
     def test_miss(self, tmp_path):
         assert ModelCache(tmp_path).lookup(_sha(b"x"), ".enc", "m") is None
 
-    def test_corrupt_file_is_discarded(self, tmp_path):
+    def test_corrupt_file_is_a_miss_and_is_replaced(self, tmp_path):
         cache = ModelCache(tmp_path)
         data = b"good bytes"
         path = cache.store_bytes(_sha(data), ".enc", "m", data)
         path.write_bytes(b"flipped bytes")
         assert cache.lookup(_sha(data), ".enc", "m") is None
-        assert not path.exists()
+        assert cache.store_bytes(_sha(data), ".enc", "m", data) == path
+        assert cache.lookup(_sha(data), ".enc", "m") == path
+
+    def test_damaged_index_timestamps_are_ignored(self, tmp_path):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        path = cache.store_bytes(_sha(data), ".enc", "m", data)
+        (tmp_path / "index.json").write_text(
+            '{"m": {"' + path.name + '": 1' + "0" * 400 + "}}", encoding="utf-8"
+        )
+        assert cache.lookup(_sha(data), ".enc", "m") == path
+
+    def test_hit_survives_an_index_that_cannot_be_written(self, tmp_path, monkeypatch):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        path = cache.store_bytes(_sha(data), ".enc", "m", data)
+
+        def refuse(*a, **k):
+            raise PermissionError("read-only")
+
+        monkeypatch.setattr("video_grouper.utils.locking.FileLock.acquire", refuse)
+        assert cache.lookup(_sha(data), ".enc", "m") == path
 
     def test_wrong_hash_keeps_nothing(self, tmp_path):
         cache = ModelCache(tmp_path)

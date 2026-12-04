@@ -36,5 +36,4 @@ reproduced alongside the component and listed here.
   https://github.com/ultralytics/ultralytics); fine-tuning © the soccer-cam
   contributors.
 - **Notes:** published unencrypted, with no account or key required, as AGPL-3.0
-  requires. Like `person.onnx`, these weights stay on the soccer-cam
-  (open-source) side only.
+  requires.

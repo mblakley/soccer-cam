@@ -3153,8 +3153,7 @@ used versions per model kept (`video_grouper/ball_tracking/model_cache.py`).
 **Why.**
 - The public model is a fine-tuned Ultralytics YOLO model, so it is AGPL-3.0. AGPL forbids
   further restrictions on the recipient, so it is published unencrypted, with its licence,
-  checkpoint and provenance on the release, and needs no account or key. It replaces the
-  encrypted copy of the same weights that was offered through a licence.
+  checkpoint and provenance on the release, and needs no account or key.
 - The licensed path asks for `allowed_tiers={"premium"}` and stops before downloading when
   the licence offers another tier; only a refusal (403/404/410 or another tier) falls back to
   the public model. Network, signature, download and decrypt failures still stop the step:
@@ -3162,7 +3161,7 @@ used versions per model kept (`video_grouper/ball_tracking/model_cache.py`).
 - Caching: a licensed model used to be downloaded on every run (45–100 MB). The cache keeps
   the **encrypted** artifact only, so nothing plaintext of a licensed model reaches disk; a
   licence is still requested each run. Every read re-hashes the file (a corrupt one is
-  deleted and downloaded again); writes are temp-file + rename. A manifest with no
+  a miss and is downloaded again and replaced atomically); writes are temp-file + rename. A manifest with no
   `artifact_sha256` is never cached, and a download that doesn't match its sha256 is a hard
   failure.
 
