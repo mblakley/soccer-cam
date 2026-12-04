@@ -1,11 +1,9 @@
-"""Export the student to ONNX and verify drop-in parity with the teacher.
+"""Export the field-outline model to ONNX and verify it is a drop-in.
 
-The student must match the teacher's exact wire signature so it replaces
-the teacher ``.onnx`` with zero changes to
-:mod:`video_grouper.inference.field_detector`. ``--check`` asserts the
-signature, runs the student through the *unmodified* field_detector path,
-measures checkpoint-vs-ONNX deviation, and (given ``--teacher-model``)
-compares student vs teacher per-point.
+The export must match the wire signature
+:mod:`video_grouper.inference.field_detector` expects, so it runs with zero
+changes there. ``--check`` asserts the signature, runs the export through the
+*unmodified* field_detector path, and measures checkpoint-vs-ONNX deviation.
 
 Run on the GPU server / any ml environment.
 """
@@ -20,7 +18,7 @@ import cv2
 import numpy as np
 
 from training.field_outline import INPUT_H, INPUT_W, NUM_KEYPOINTS
-from training.field_outline.dataset import load_samples, polygon_iou
+from training.field_outline.dataset import load_samples
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +35,7 @@ def _signature(sess) -> dict:
     }
 
 
-def _assert_teacher_signature(sig: dict) -> list[str]:
+def _assert_field_signature(sig: dict) -> list[str]:
     """Return a list of signature problems (empty == matches the contract)."""
     problems = []
     if sig["in_name"] != "input":
@@ -65,8 +63,8 @@ def _blob(frame_bgr: np.ndarray) -> np.ndarray:
     return (resized.astype(np.float16) / 255.0).transpose(2, 0, 1)[np.newaxis]
 
 
-def run_check(student_onnx: Path, args) -> bool:
-    """Signature + drop-in + deviation (+ teacher) checks. Returns ok."""
+def run_check(model_onnx: Path, args) -> bool:
+    """Signature + drop-in + deviation checks. Returns ok."""
     import onnxruntime as ort
     import torch
 
@@ -78,22 +76,13 @@ def run_check(student_onnx: Path, args) -> bool:
     )
 
     ok = True
-    sess = ort.InferenceSession(str(student_onnx), providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(str(model_onnx), providers=["CPUExecutionProvider"])
     sig = _signature(sess)
-    problems = _assert_teacher_signature(sig)
+    problems = _assert_field_signature(sig)
     print("\n[1] signature:", "OK" if not problems else "FAIL")
     for p in problems:
         print("   -", p)
     ok &= not problems
-
-    if args.teacher_model:
-        tsess = ort.InferenceSession(
-            str(args.teacher_model), providers=["CPUExecutionProvider"]
-        )
-        tsig = _signature(tsess)
-        same = tsig == sig
-        print("[1b] teacher signature identical:", "OK" if same else "FAIL")
-        ok &= same
 
     # sample frames from the dataset for behavioural checks
     samples = load_samples(args.dataset_root) if args.dataset_root else []
@@ -103,7 +92,7 @@ def run_check(student_onnx: Path, args) -> bool:
         return ok
 
     # [2] drop-in through the UNMODIFIED field_detector
-    fsess = create_field_session(student_onnx, use_gpu=False)
+    fsess = create_field_session(model_onnx, use_gpu=False)
     dropin_ok = True
     for s in samples:
         bgr = cv2.imread(str(s.jpg))
@@ -137,38 +126,17 @@ def run_check(student_onnx: Path, args) -> bool:
         "OK" if max_dev < 2.0 else "WARN",
     )
 
-    # [4] teacher vs student behaviour
-    if args.teacher_model:
-        tsess_f = create_field_session(args.teacher_model, use_gpu=False)
-        deltas, ious, gate_agree = [], [], []
-        for s in samples:
-            bgr = cv2.imread(str(s.jpg))
-            tk = detect_field_keypoints(bgr, tsess_f, score_threshold=0.0)
-            sk = detect_field_keypoints(bgr, fsess, score_threshold=0.0)
-            tp = np.array([[k[0], k[1]] for k in tk], np.float32)
-            sp = np.array([[k[0], k[1]] for k in sk], np.float32)
-            deltas.append(np.linalg.norm(tp - sp, axis=1).mean())
-            h, w = bgr.shape[:2]
-            ious.append(polygon_iou(tp / [w, h], sp / [w, h]))
-            t_gate = np.mean([k[2] for k in tk]) >= 0.70
-            s_gate = np.mean([k[2] for k in sk]) >= 0.70
-            gate_agree.append(t_gate == s_gate)
-        print(
-            f"[4] vs teacher: mean_pt_delta={np.mean(deltas):.1f}px "
-            f"iou={np.mean(ious):.3f} gate_agree={np.mean(gate_agree):.2f}"
-        )
     return ok
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Export + verify field-outline student"
+        description="Export + verify the field-outline model"
     )
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="Output .onnx path")
     parser.add_argument("--full-fp16", action="store_true")
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--teacher-model", type=Path, default=None)
     parser.add_argument("--dataset-root", type=Path, default=None)
     parser.add_argument("--num-parity", type=int, default=20)
     args = parser.parse_args()

@@ -9,7 +9,8 @@ printed once as the bar; each variant reports only what the tracker *selects*.
 Includes a **score-argmax (no tracker)** reference: pick the highest-score candidate per frame, no
 continuity. If that beats the full tracker, the tracker is actively hurting.
 
-    python -m training.cli.sweep_tracker --dump G:/ballresearch/distill/cands_spencerport.pkl
+    # RESEARCH_DIR = your research scratch directory
+    python -m training.cli.sweep_tracker --dump $RESEARCH_DIR/cands_spencerport.pkl
 """
 
 from __future__ import annotations

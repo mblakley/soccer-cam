@@ -121,7 +121,7 @@ print(
     flush=True,
 )
 
-# --- far-ball pixels vs input width trade-off (vs AutoCam-style 3264) ---
+# --- far-ball pixels vs input width trade-off (vs a 3264-wide input) ---
 print(
     "\n=== far-ball pixels vs input width (single full-frame, no tiles) ===", flush=True
 )

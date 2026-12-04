@@ -1,7 +1,7 @@
 """Camera-planning step — trajectory in, explicit per-frame camera path out.
 
 The dumb-renderer split (2026-07-09): ALL camera intelligence lives upstream in
-:mod:`video_grouper.inference.camera_planner` (AutoCam-calibrated aesthetics,
+:mod:`video_grouper.inference.camera_planner` (calibrated aesthetics,
 angular units, dead-ball/hold behavior); the render step then EXECUTES the
 resulting ``camera_path/1`` artifact and enforces only projection feasibility.
 This step is the production home of that planning pass:
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 class PlanCameraStepConfig(BaseModel):
     # Aesthetic tunables forwarded to the planner; defaults are the
-    # AutoCam-calibrated values (see PlannerConfig).
+    # calibrated values (see PlannerConfig).
     plan_zoom_scale: float = 0.90
     plan_lead_frames: float = 8.0
     plan_deadball_hfov_deg: float = 52.0
