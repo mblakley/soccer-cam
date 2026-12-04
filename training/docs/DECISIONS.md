@@ -79,6 +79,42 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-04: Release gate for the ball model: the ball stays in the rendered frame ≥90% of active play (Mark)
+
+**The gate (Mark).** A ball model ships only if, on held-out recent Reolink games that were not in
+training, during active play only (no warm-up, half-time or post-game), the rendered broadcast
+keeps the ball inside the output frame at least 90% of the time. Mark confirms by watching
+side-by-side renders. The release waits on this gate.
+
+**How it is measured.**
+- **Games.** Spencerport gold 2 (2026-05-31) and Irondequoit (2026-06-15), both Reolink
+  7680×2160; Irondequoit is the newest game on disk. These are the only two games held out from
+  every model the gate compares: the current detector (it trained on Fairport 06.06), the
+  current selector (its held-out list is exactly these two) and the clean-label arms (which hold
+  out five games). A newer recording, processed and kept out of every training set, would be
+  added as a third game.
+- **Active play.** The `game_state` halves with `source: human` in each game's `game.json`
+  (`active_play_ranges`). A game without human halves is not scored. Irondequoit's halves are
+  whistle-detected today, so a person confirms them first.
+- **Truth.** A time-uniform human sample: 200 frames per game drawn at random (fixed seed) from
+  active play, labelled by a person in the far-ball labeler (full frame, no hint) as ball,
+  not visible, or out of play. The existing labels cannot be used: they were collected for hard
+  frames, disagreements and losses, so a score on them is not a share of time. Not-visible and
+  out-of-play frames are reported and not scored.
+- **Our broadcast.** The product chain with default configuration: `ball_detect` (the arm's model
+  exported to ONNX, interval 4), `ball_select`, `plan_camera`, then the render step's own
+  per-frame view (`_frame_view`, default `RenderStepConfig`). No video is rendered for the score.
+- **In frame.** The labelled ball centre is projected through that frame's view with the render's
+  own cylindrical maps; it is in frame when it falls inside the output image. No inset.
+- **Score.** In-frame frames ÷ scored frames, per game and pooled, with a Wilson 95% interval.
+  **Pass = pooled point estimate ≥ 90%.** Then Mark watches side-by-side renders (ours above the
+  current render) on two or three of these games and confirms.
+
+**Why not the existing aim tier.** It scores a nominal 1200×500 box around a camera centre from the
+generic tracker (no learned selector), every 8th frame of one five-minute window, against labels
+chosen for hard frames. That is a useful relative signal, but it is not the rendered frame and it
+is not a share of active-play time.
+
 ## 2026-11-27: A person can skip a download that keeps failing (`skipped` file status) (Mark)
 
 **Context.** Since the 2026-08-06 watermark decision (shipped as PR #141), a recording the camera
