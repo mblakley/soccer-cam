@@ -12,11 +12,11 @@ The raw Reolink clips are GOP=20 and VFR. So to pull specific GLOBAL frames (whe
     by PTS.
 
 Corruption-isolated (a bad segment only loses its own frames) and fast (decode ~one GOP per label).
-``f`` is presentation order, exactly how AutoCam numbers detections, so the extracted frame is
+``f`` is presentation order, the same numbering the per-frame sidecars use, so the extracted frame is
 identical to the combined video's ``global = offset + f``.
 
 **Stream, don't accumulate.** ``iter_frames_from_segments`` yields ``(global, bgr)`` one at a time in
-ascending global order, so callers processing thousands of frames (eval, reference_label build) never hold
+ascending global order, so callers processing thousands of frames (eval, dataset builds) never hold
 more than one frame. ``extract_frames_from_segments`` is a dict convenience for *small* frame sets
 only — a full 7680×2160 frame is ~50 MB, so hundreds of them will thrash / OOM a 16 GB box.
 """

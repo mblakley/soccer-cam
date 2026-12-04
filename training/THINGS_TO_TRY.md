@@ -117,7 +117,7 @@ Standard focal loss treats all positive samples equally regardless of object siz
 Instead of YOLO's fixed FPN weights for combining multi-scale features, use content-aware fusion that adjusts weights based on input. The ball looks very different at r0 (8px blob) vs r2 (30px circle) — dynamic fusion adapts to this per-frame. SoccerDETR's SDFM module uses channel attention for fusion weights. May require custom model architecture changes rather than just training config.
 
 ### Consider Mamba-based detector for inference
-SoccerDETR achieves 78 FPS with 94.2% mAP using MobileMamba backbone — linear complexity instead of quadratic attention. Worth evaluating for real-time autocam inference where we need 30+ FPS. Not urgent for label improvement (batch processing), but relevant for deployment.
+SoccerDETR achieves 78 FPS with 94.2% mAP using MobileMamba backbone — linear complexity instead of quadratic attention. Worth evaluating for real-time auto-camera inference where we need 30+ FPS. Not urgent for label improvement (batch processing), but relevant for deployment.
 
 ### Increase batch size after testing
 Current batch=6 OOMs on GTX 1060 with yolo11m. Try batch=4 as a stable default. If model is switched to yolo11n, batch=16+ should work.
@@ -160,7 +160,7 @@ At inference, run detection on overlapping 640x640 crops of the full panorama. S
 Apply Kalman filter or simple exponential smoothing to ball position across frames. Reject spurious single-frame detections, interpolate through brief occlusions.
 
 ### Confidence calibration
-After training, analyze the confidence-vs-accuracy curve on the validation set. Set an optimal threshold that balances false positives and missed detections for the autocam use case.
+After training, analyze the confidence-vs-accuracy curve on the validation set. Set an optimal threshold that balances false positives and missed detections for the auto-camera use case.
 
 ### TensorRT/ONNX export for speed
 Export the final model to TensorRT or ONNX for faster inference on the GTX 1060. Can significantly reduce per-tile inference time.
