@@ -182,7 +182,7 @@ def blob_diameter(gray: np.ndarray, hx: int, hy: int, win: int = 61) -> float:
     value and the local median (handles bright-on-grass AND dark-on-line), take
     the connected component holding the peak, return its equivalent-circle
     diameter. Feeds ``Candidate.size_px`` so the tracker's size-continuity term
-    and the selector's size features can engage (EXP-DIST-47 Phase 4: a coach's
+    and the selector's size features can engage (EXP-BALL-47 Phase 4: a coach's
     head at ~210 px outranking an 8 px ball is exactly what size context kills).
     Moved here from ``training/cli/eval_detector.py`` — product home, so the
     runtime, eval CLIs, and dumps all measure size identically.

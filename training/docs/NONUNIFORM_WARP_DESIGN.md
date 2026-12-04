@@ -69,8 +69,8 @@ zero cost in any of the three areas below. Prefer it.
 **Yes, substantially.** Three existing decisions bear directly on this and must not be re-litigated:
 
 - **DECISIONS.md, "2026-06-26: Split preprocessing" — "Isotropic everywhere is a hard rule now."** Any
-  aspect-distorting resize is banned in this repository's preprocessing. Earned by **EXP-DIST-15**
-  (EXPERIMENTS.md, EXP-DIST-15): an aspect-distorting resize that squished
+  aspect-distorting resize is banned in this repository's preprocessing. Earned by **EXP-BALL-15**
+  (EXPERIMENTS.md, EXP-BALL-15): an aspect-distorting resize that squished
   Dahua frames vertically flipped **~16% of confident top-1 detections onto a different object**, with a
   systematic −8.1 px bias **[R]**. A horizontal-only mesh is locally aspect-distorting by
   construction and violates this rule as specified.
@@ -82,7 +82,7 @@ zero cost in any of the three areas below. Prefer it.
   by nothing under `video_grouper/` **[R]**. The project has already chosen round balls over
   reallocated pixels, on evidence.
 - **`training/docs/DECISIONS.md:1220-1223` — the pipeline already perspective-normalizes in
-  software**, isotropically, at student-training time.
+  software**, isotropically, at training time.
 
 **Where the covering docs are stale:** `PERSPECTIVE_NORMALIZED_DETECTOR.md` and `TILING_PLAN.md`
 are both pre-pivot (June and April respectively) and describe a 7×3×640 YOLO tile detector that is
@@ -116,10 +116,10 @@ through the new geometry **[R]**.
 has already ruled out.** Not on size — the detector already spans a 4→33 px ball
 (`warped_dataset.py:40-44` hardcodes the validated Reolink gradient `[8.5, 11.75, 21.0, 33.2]`
 **[R]**) and σ is a fixed 4.0 (`heatmap_dataset.py:95`), with σ=3 and σ=5 both rejected
-(EXP-DIST-52, EXP-DIST-58) **[R]**. The shift is on **shape**: a horizontal-only mesh makes the ball
+(EXP-BALL-52, EXP-BALL-58) **[R]**. The shift is on **shape**: a horizontal-only mesh makes the ball
 elliptical, position-dependently. The factory mesh already imposes 0.88:1–1.52:1 **[M]**; composing
 the proposed 2× edge magnification onto it pushes the outer edge to roughly **3:1** **[D]**. That is
-the EXP-DIST-15 failure mode and the W1 rejection, arriving from the camera instead of from a resize.
+the EXP-BALL-15 failure mode and the W1 rejection, arriving from the camera instead of from a resize.
 
 A note on how the mesh is built matters here. `Lut2D.from_mapping` synthesises a mesh from scratch
 (`reolink-duo3-tweaks/vpe/README.md`) **[R]**, and the factory mesh **is** the stitch
@@ -154,7 +154,7 @@ geometry and its old labels stay correct for it. The ledger:
 - Polygons: all **39 human-confirmed** polygons (DECISIONS 2026-07-22) become wrong for post-mesh
   footage and need re-confirmation per camera, **once**, not per game **[D]**.
 - Detector retrain: one from-scratch run (hn-family runs are 20–40 epochs, early-stopped ~ep 9,
-  `EXP-DIST-46`) **[R]**.
+  `EXP-BALL-46`) **[R]**.
 
 The real cost is not compute, it is **corpus bifurcation**: the archive splits into pre-mesh and
 post-mesh geometry, and per DECISIONS 2026-07-23 (b) generalization is judged by *geometry
@@ -214,9 +214,9 @@ principle and fails in practice, on two independent grounds:
    the same band **[M]**.
 
 On the isotropy question: **a projective stretch is still aspect-distorting** in the sense
-EXP-DIST-15 meant. Its local Jacobian is anisotropic everywhere except at the fixed point; that is
+EXP-BALL-15 meant. Its local Jacobian is anisotropic everywhere except at the fixed point; that is
 what "stretch" means. It is *smoothly* anisotropic rather than uniformly squished, which makes it
-less damaging than the EXP-DIST-15 squish but does not exempt it from the rule.
+less damaging than the EXP-BALL-15 squish but does not exempt it from the rule.
 
 **Geometry-agnostic in this area:** the Viterbi lattice structure, the static-persistence penalty
 (`cell_m = 2.0`, world cells), the OOB pin, the aerial cone, the selector's listwise architecture,

@@ -51,7 +51,7 @@ FEATURE_NAMES: tuple[str, ...] = (
     # feature_names stay a prefix of this tuple (load_selector pads its `keep`
     # with False), keeping shipped models loadable. Never reorder/insert.
     # (`field_depth` = homography field position was appended here 2026-07-21 and
-    # REVERTED, EXP-DIST-65: as a raw feature it let the net learn the
+    # REVERTED, EXP-BALL-65: as a raw feature it let the net learn the
     # position-biased training labels and SUPPRESS near candidates — near
     # product R15m 0.316->0.158. The append-only + keep-padding machinery in
     # load_selector stays, ready for the next feature.)

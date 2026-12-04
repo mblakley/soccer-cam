@@ -46,7 +46,7 @@ def main() -> None:
         "--stabilize",
         action="store_true",
         help="wind-align bands to each set's first decoded frame; label coords "
-        "corrected by the per-frame shift (EXP-DIST-57)",
+        "corrected by the per-frame shift (EXP-BALL-57)",
     )
     args = ap.parse_args()
 

@@ -182,7 +182,7 @@ def test_rerank_identity_anchor_propagates_bidirectionally():
     "Needs a real-landing-vs-distractor discriminator — the aerial-bridge math effort.",
 )
 def test_rerank_aerial_bridge_prefers_flight_consistent_landing():
-    """EXP-DIST-30 v0: a launched ball leaves the camera's view and lands far upfield.
+    """EXP-BALL-30 v0: a launched ball leaves the camera's view and lands far upfield.
     The legacy miss re-entry is distance-blind (flat 0.6), so the path re-enters on the
     brighter phantom near the launch point; the aerial bridge freezes the exit position
     and gives the flight-consistent landing a bonus — the track must land with the ball."""
@@ -237,7 +237,7 @@ def test_rerank_aerial_bridge_prefers_flight_consistent_landing():
 
 
 def test_rerank_aerial_bridge_ballistic_cone_uses_launch_direction():
-    """EXP-DIST-31 physics upgrade (Mark): with detections of the early flight before
+    """EXP-BALL-31 physics upgrade (Mark): with detections of the early flight before
     the ball leaves frame, momentum predicts the landing zone (exit + v * airtime).
     Two re-entry candidates sit at the SAME distance from the exit point — identical
     rate, indistinguishable to the direction-blind band — one along the launch
@@ -306,7 +306,7 @@ def test_rerank_aerial_bridge_ballistic_cone_uses_launch_direction():
 
 
 def test_rerank_physical_transitions_reject_impossible_ground_hop():
-    """EXP-DIST-31b: the sole candidate->candidate model prices transitions by REAL ball
+    """EXP-BALL-31b: the sole candidate->candidate model prices transitions by REAL ball
     speed plus depth-dependent measurement noise. A 41 m instant hop at gap 8 is not a
     ball: the default gate rejects it (the path takes the ~1 m rolling step), whereas a
     loose ball-speed ceiling would chase the bright distractor. A plausible ~13 m step at
@@ -338,7 +338,7 @@ def test_rerank_physical_transitions_reject_impossible_ground_hop():
 
 
 def test_rerank_oob_pin_holds_the_boundary_and_reacquires_at_the_crossing():
-    """EXP-DIST-35 (Mark's physics): a ball crossing the mask boundary does not
+    """EXP-BALL-35 (Mark's physics): a ball crossing the mask boundary does not
     disappear — the rules bring it back near where it left. The exit's velocity ray
     pins the miss expectation at the boundary crossing; during the dead time a
     brighter mid-field distractor must NOT steal the track, and the re-entry
@@ -399,7 +399,7 @@ def test_rerank_oob_pin_holds_the_boundary_and_reacquires_at_the_crossing():
 
 
 def test_rerank_oob_endline_restart_spots_cover_goal_kick():
-    """EXP-DIST-35b: an END-LINE exit does not restart at the crossing — the rules
+    """EXP-BALL-35b: an END-LINE exit does not restart at the crossing — the rules
     move the ball to the goal area (goal kick) or a corner. The restart spots must
     let the track re-acquire at the goal-kick spot even though it is far beyond the
     crossing cone (the Irondequoit retrieval failure mode)."""

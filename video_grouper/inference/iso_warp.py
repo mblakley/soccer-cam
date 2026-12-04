@@ -128,7 +128,7 @@ class BandStabilizer:
     Wind sways the camera mast: measured on the windy 2026-06-06 games, cumulative
     excursions vs the polygon's reference geometry reach 5-60 px and put ~21% of
     ball positions outside the static field mask (vs ~4% calm baseline;
-    EXP-DIST-57) — and masked pixels are zeroed before detection, so a displaced
+    EXP-BALL-57) — and masked pixels are zeroed before detection, so a displaced
     ball is undetectable by construction. This estimates each band frame's global
     (dx, dy) vs the ANCHOR (the first frame it sees — game/segment start, the
     polygon-fit era) by median phase-correlation over three patches (left/center/

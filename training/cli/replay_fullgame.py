@@ -1,8 +1,8 @@
 """Replay the LEARNED selector over a FULL-GAME candidate dump — the integration eval.
 
 This is where the three 2026-07-06 threads meet: learned listwise emission
-(EXP-DIST-29) x physical transitions (EXP-DIST-32) x aerial bridge/ballistic cone
-(EXP-DIST-30/31) — over an entire game instead of label-span eval dumps (which are
+(EXP-BALL-29) x physical transitions (EXP-BALL-32) x aerial bridge/ballistic cone
+(EXP-BALL-30/31) — over an entire game instead of label-span eval dumps (which are
 too short to contain a flight, so they cannot exercise the aerial machinery).
 
 Scores each config against the game's consolidated human labels (R15 by band +
@@ -27,8 +27,8 @@ import numpy as np
 # Game dirs flagged eval-only: a substring match against the lowercased game dir, so
 # "spencerport" flags EVERY Spencerport game (not only 05.31) and "2026.06.15" flags any game
 # dated 2026.06.15 (Irondequoit 06.15). Spencerport 05.31 + Irondequoit 06.15 are the held-out
-# eval games for the selector work (EXP-DIST-20 onward); before that, Irondequoit 06.15's
-# human labels were training data in the 2026-06-26 recall run (EXP-DIST-14).
+# eval games for the selector work (EXP-BALL-20 onward); before that, Irondequoit 06.15's
+# human labels were training data in the 2026-06-26 recall run (EXP-BALL-14).
 # "irondequoit" alone is NOT a held-out token — Irondequoit 06.04 is a legitimate
 # training game.
 HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
