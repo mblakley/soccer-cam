@@ -4,6 +4,100 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-2: what a customer install runs ball detection on, and what each GPU runtime would cost (2026-12-04)
+
+**Question:** with the onnxruntime the Windows installer ships, where does `ball_detect` run on a
+customer PC, and what would each way of shipping a GPU runtime cost (installer size, speed)?
+EXP-DEV-1 (branch `experiment/clean-ball-labels`) measured the candidate detectors per device;
+this experiment measures the shipped runtime.
+
+**What ships.** Unpacked `SoccerCamSetup.exe` from the CI build of main (run 47427024284,
+`7z x`). `_internal/onnxruntime/capi/` contains onnxruntime 1.24.4 with:
+- `onnxruntime.dll` 15 MB;
+- `onnxruntime_providers_cuda.dll` 313 MB;
+- `onnxruntime_providers_tensorrt.dll` 1 MB.
+
+It has no CUDA runtime, cuBLAS, cuFFT or cuDNN DLLs, and no `DirectML.dll`. In a venv with only
+the product's dependencies (the same DLL set), creating a session with
+`["CUDAExecutionProvider", "CPUExecutionProvider"]` logs
+`onnxruntime_providers_cuda.dll ... depends on "cublasLt64_12.dll" which is missing` and returns
+`get_providers() == ["CPUExecutionProvider"]`. That held on this laptop (Iris Xe, no NVIDIA) and on
+the GPU server (GTX 1060, driver 566.14, no CUDA on PATH).
+
+**Real runs of the product step.** Clip: 200 frames of 8K Reolink footage (the
+`tiny__h1.mp4` smoke clip, Spencerport away game), stride 4 = 50 detected frames, hn4 heatmap
+model, the game's human-set polygon, `ball_detect` with `model_path` and `device="cuda:0"`.
+The step ran through this inline driver (not committed):
+
+```python
+# python drive.py CLIP MODEL GAME_JSON WORK_DIR cuda:0
+import asyncio, json, sys
+from pathlib import Path
+from video_grouper.pipeline.base import StepContext
+from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.ball_detect import BallDetectStep, BallDetectStepConfig
+clip, model, game_json, work, device = sys.argv[1:6]; work = Path(work); work.mkdir()
+(work / "field.json").write_text(json.dumps({"polygon": json.load(open(game_json))["field_polygon"]}))
+alerts = []
+async def notify(title, msg): alerts.append(title); return True
+async def main():
+    m = PipelineManifest.load_or_init(work, clip, str(work / "out.mp4"))
+    m.put("field_polygon_path", str(work / "field.json"))
+    ctx = StepContext(group_dir=work, team_name=None, storage_path=work, notify=notify)
+    await BallDetectStep(BallDetectStepConfig(model_path=model, device=device)).run(m, ctx)
+asyncio.run(main())
+print(json.load(open(work / "detections.json"))["model"]["execution"], alerts)
+```
+
+| case | environment | placement | s per detected frame |
+|---|---|---|---|
+| GPU OK, CUDA | GTX 1060 server, product venv, `torch\lib` (CUDA 12.6, cuDNN 9.10) prepended to PATH; GPU shared at 100% with another job | 156 nodes on CUDA, no alert | 2.37 |
+| GPU OK, DirectML | i7-1270P laptop, Iris Xe, product deps + onnxruntime-directml 1.24.4 | 96 nodes on DirectML, no alert | 4.9 |
+| as installed | GTX 1060 server, no CUDA DLLs on PATH (ball-gate smoke run via `run_pipeline_chain`, same clip and model; CPU i5-7600K) | CUDA dropped, CPU | 8.7 |
+| as installed | i7-1270P laptop, product venv | CUDA dropped; 136 nodes on CPU, 72 of them Conv/ConvTranspose | 26.2 (26.8 in a first run) |
+
+As installed, the NTFY alert and the dashboard record were written at the first detected frame
+(23 s into the run).
+
+**Per-tile model time on the GTX 1060.** One 3x1552x2560 tile (the product's tile size on an 8K
+band), 2 warm-up runs then the median of 8, GPU shared at 100% with another job:
+
+```python
+import sys, time, numpy as np, onnxruntime as ort
+s = ort.InferenceSession(sys.argv[1], providers=[sys.argv[2], "CPUExecutionProvider"])
+x = np.random.rand(1, 3, 1552, 2560).astype(np.float32); n = s.get_inputs()[0].name
+for _ in range(2): s.run(None, {n: x})
+ts = [(t := time.perf_counter(), s.run(None, {n: x}), time.perf_counter() - t)[2] for _ in range(8)]
+print(s.get_providers(), np.median(ts))
+```
+
+| provider | venv | s per tile |
+|---|---|---|
+| CUDA | product venv + `torch\lib` on PATH | 0.286 |
+| DirectML | onnxruntime-directml 1.24.4 + numpy | 0.487 |
+| CPU (i5-7600K) | product venv | 2.436 |
+
+**Package sizes** (Windows wheels for cp313, DLLs only):
+- CUDA bundle, 1.91 GB uncompressed:
+  - nvidia-cublas-cu12 12.9.2.10: 772 MB (cublasLt64_12 669 MB);
+  - nvidia-cudnn-cu12 9.5.1.17: 849 MB;
+  - nvidia-cufft-cu12 11.4.1.4: 287 MB;
+  - nvidia-cuda-runtime-cu12 12.9.79: 1 MB.
+- The same CUDA DLLs compressed: 1.32 GB with deflate (as stored in the wheels), 931 MB with
+  `7z -m0=lzma2 -mx=5 -md=64m`.
+- onnxruntime-directml 1.24.4: 66 MB of DLLs, including DirectML.dll at 19 MB.
+- openvino 2026.5.0: 236 MB (83 MB deflated).
+- onnxruntime-openvino 1.24.1: 35 MB.
+
+**Conclusion.** Every customer install runs ball detection on the CPU. On the same machine
+that is 3.7x slower than CUDA (GTX 1060 server: 8.7 against 2.37 s per detected frame) and 5.3x
+slower than DirectML (Iris Xe laptop: 26.2 against 4.9). DirectML ran the product step with its
+default 2560-wide tiles on the Iris Xe: 4.9 s per detected frame, against 7.67 s at 1024-wide tiles
+in EXP-DEV-1. On the 1060 DirectML takes 1.7x CUDA's time per tile and is still 5x faster than
+the CPU. The options and their trade-offs are the pending DECISIONS entry of 2026-12-04.
+
+---
+
 ## EXP-FO-01: field outline v3 trained on human-set polygons only, with no-field frames — beats v2 on every held-out placement (2026-12-03)
 
 **Question:** can the field-outline model be trained from Mark's hand-set field polygons alone,

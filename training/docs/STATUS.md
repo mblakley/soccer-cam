@@ -1,6 +1,46 @@
 # Current Status
 
-*Last updated: 2026-12-04 — Team Tech Tools: repeated no-game lookups and reel fetches stopped.*
+*Last updated: 2026-12-04 — Ball detection reports when it runs on the CPU; the Windows installer cannot run it on a GPU (options measured).*
+
+## 2026-12-04 — Ball detection on the CPU is reported; the installer has no working GPU path
+
+Branch `fix/ball-detect-cpu-fallback-detection` (DECISIONS 2026-12-04).
+
+**What a customer install gets (checked on the installer CI built from main, run 47427024284).**
+`_internal/onnxruntime/capi/` holds onnxruntime 1.24.4 with `onnxruntime_providers_cuda.dll`
+(313 MB) and the TensorRT provider. It has no `cudart64_12`, `cublas64_12`/`cublasLt64_12`,
+`cufft64_11` or `cudnn*64_9` DLLs, and no DirectML. With that DLL set:
+- **NVIDIA GPU, no separate CUDA 12 + cuDNN 9 install:** session creation fails to load the CUDA
+  provider (`cublasLt64_12.dll` missing) and drops it. Detection runs on the CPU. This happened on
+  the GPU server, which has no CUDA on PATH, in a venv with only the product's dependencies.
+- **Intel/AMD GPU or no GPU:** the CPU, always.
+- CUDA runs only when CUDA 12 runtime + cuDNN 9 DLLs are on PATH. On the GTX 1060 they came from
+  torch's `lib` folder.
+
+**Measured on the 200-frame `tiny__h1` clip (8K Reolink, stride 4 = 50 detected frames, hn4 model,
+the product `ball_detect` step):**
+
+| case | machine | providers | s per detected frame |
+|---|---|---|---|
+| GPU OK | GTX 1060, CUDA 12.6 + cuDNN 9.10 from torch on PATH, GPU shared with another job at 100% | all 156 nodes on CUDA, no alert | 2.37 |
+| as installed | same server, no CUDA DLLs on PATH (the ball-gate smoke run of the same clip and model) | CUDA dropped, CPU (i5-7600K) | 8.7 |
+| as installed | i7-1270P laptop (Iris Xe), product venv | CUDA dropped, CPU | 26.2 |
+| GPU OK, DirectML | same laptop, onnxruntime-directml 1.24.4 instead of onnxruntime-gpu | all 96 nodes on DirectML, no alert | 4.9 |
+
+On the laptop the NTFY alert and the dashboard record were written 23 s into the run, at the first
+detected frame.
+
+**The fix in this branch** (detection and reporting only; packaging is unchanged):
+- `ball_detect` profiles the first detected frame to read the provider of every node.
+- It re-checks the providers every 100 detected frames.
+- It writes the result and the measured speed to `detections.json` (`model.execution`) and to
+  `<storage>/ball_detect_execution.json`.
+- The dashboard shows a banner while the last detection ran on the CPU.
+- The camera manager gets one NTFY alert per cause.
+
+**Open: a GPU runtime for the installer.** Four options are measured and pending in DECISIONS
+2026-12-04 ("pending"); the measurements and how to repeat them are in EXP-DEV-2. The ball
+detector is being redone, so the choice waits for it and is re-measured on DirectML then.
 
 ## 2026-12-04 — Team Tech Tools: stop repeating requests that can't change
 

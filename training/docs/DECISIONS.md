@@ -83,6 +83,25 @@ content or decision changed.*
 
 ---
 
+## 2026-12-04 (pending): A GPU runtime for the Windows installer
+
+**Status.** Not decided. The ball detector is being redone. Re-measure these options with the new
+detector (DirectML first) before choosing. Mark's lean: probably DirectML.
+
+**Context.** The installer ships onnxruntime-gpu's CUDA provider without the CUDA 12 / cuDNN 9
+libraries it loads, and no other GPU provider. Ball detection therefore runs on the CPU on every
+customer PC (STATUS 2026-12-04, EXP-DEV-2). Today's installer is 394 MB (NSIS default zlib).
+
+| option | installer change | hn4 speed (EXP-DEV-2) | runs on | redistribution | failure modes |
+|---|---|---|---|---|---|
+| A. Bundle CUDA 12.9 runtime, cuBLAS, cuFFT, cuDNN 9.5.1 | +1.91 GB of DLLs (cublasLt 669 MB, cuDNN 849 MB, cuFFT 287 MB). +1.32 GB deflate (installer ~1.7 GB); 931 MB with LZMA | 1060: 0.29 s per tile | NVIDIA only | CUDA EULA Attachment A and the cuDNN supplement §2 allow the runtime DLLs inside an application. The copy must be private to the app; "only for use in systems with NVIDIA GPUs" | Near NSIS's 2 GB limit with zlib. cuDNN newer than 9.5.1 fails on Pascal. Needs a driver new enough for CUDA 12.9. Every user downloads it, NVIDIA or not |
+| B. onnxruntime-directml 1.24.4 instead of onnxruntime-gpu | DirectML.dll (19 MB) replaces the 313 MB CUDA provider: smaller installer | 1060: 0.49 s per tile (1.7x CUDA). Iris Xe: 4.9 s per detected frame (CPU 26.2) | Any DirectX 12 GPU (NVIDIA, AMD, Intel) | Microsoft.AI.DirectML licence §1(a) allows distribution inside an application | Slower than CUDA on NVIDIA. The first inference compiles the graph (12 s on Iris Xe). iGPU memory. Cannot be installed alongside onnxruntime-gpu |
+| C. OpenVINO (onnxruntime-openvino 1.24.1 + openvino) | +236 MB DLLs (+83 MB deflate) | Iris Xe 4.24 s/frame (EXP-DEV-1, experiment/clean-ball-labels) | Intel CPU/iGPU/NPU only | Apache-2.0; runtime third-party notices not yet read | Doesn't help NVIDIA or AMD. Another ORT build to choose between |
+| D. Keep the installer; download NVIDIA's CUDA wheels on first run on an NVIDIA PC | none | as A | NVIDIA | Users fetch NVIDIA's own packages; we redistribute nothing | First run needs ~1.3 GB from the internet. More moving parts |
+
+Whatever is chosen, the CPU fallback check (next entry) stays: it is how a broken GPU path is
+seen.
+
 ## 2026-12-04: Ball detection checks where its nodes run, and tells the camera manager when it is on the CPU
 
 **Context.** The fallback report from the entry below went only to a log line and to
@@ -115,8 +134,8 @@ that stays registered while its nodes run on the CPU.
 - `session.disable_cpu_ep_fallback`: it refuses sessions where shape nodes legitimately run on
   the CPU.
 
-**Open.** The installer itself still cannot run CUDA (STATUS 2026-12-04 lists the packaging
-options with measurements). Fixing that is a separate decision.
+**Open.** The installer itself still cannot run on a GPU. Choosing a runtime is the pending
+entry above.
 
 ## 2026-12-04: Team Tech Tools failures are reported, not swallowed
 
