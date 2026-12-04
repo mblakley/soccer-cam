@@ -17,7 +17,7 @@ You need a 180-degree panoramic IP camera and a way to mount and power it at the
 | 180-degree IP camera | ~$120-230 | See supported models below |
 | 128GB+ microSD card | ~$20 | Goes in the camera; it records to the card |
 | Tall tripod or mast (12-15 ft) | ~$150-200 | Taller is better for the viewing angle |
-| PoE injector with 12V DC input | ~$35-50 | Powers the camera through the ethernet cable (the cheaper injectors need a wall outlet) |
+| PoE+ (802.3at) injector with 12V DC input | ~$35-50 | Powers the camera through the ethernet cable (the cheaper injectors need a wall outlet); the ReoLink Duo 3 PoE needs standard 802.3af PoE, and the kit's 802.3at (PoE+) injector powers it with headroom |
 | Portable battery pack | ~$30-80 | Powers the PoE injector at the field, for a full game |
 | Outdoor-rated ethernet cable, at least as long as the mast is tall (15 ft+) | ~$10-30 | From the injector's PoE Out port up to the camera; the 1 m cable in the camera's box is too short |
 | Universal pole mount bracket | ~$10 | Bought separately; holds the camera on the mast and tilts it toward the pitch |
@@ -63,6 +63,8 @@ There is nothing to change in your router or in the camera's network settings.
 5. **Network address** -- left as your router gives it; there is nothing to set. If the router later gives the camera a new address, soccer-cam finds it again by itself within about an hour. (Setup offers to keep the address fixed instead, an advanced option that is off by default and needs a matching setting in your router; most people should leave it off.)
 
 At a game: power the camera off, carry it to the field, set it up, and power it on. It records, with or without a network at the field.
+
+On stock firmware the always-on schedule records at home too. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on (**Resume Recording**) before every game. [Custom firmware](CUSTOM_FIRMWARE.md) does this by itself: off on your home network, on anywhere else.
 
 **Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Setup does not change this camera's own settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
 

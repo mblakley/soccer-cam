@@ -11,6 +11,25 @@ compares the two builds.
 This page is the contract between the two: what Soccer Cam reads from a custom
 build and what it changes because of it.
 
+## Stock or custom: which guide to follow
+
+- **Step by step, for camera owners:** the ReoLink Duo 3 setup guide at
+  <https://teamtechtools.com/soccer-cam/setup/reolink-duo-3> splits after setup
+  into a stock firmware path (what you still set by hand, marked where custom
+  firmware does it by itself) and a custom firmware path (what it adds, build,
+  flash, going back to stock), with security notes.
+- **Building and flashing:** the firmware project's
+  [build guide](https://github.com/mblakley/reolink-duo3-tweaks/blob/main/docs/PATCHING_GUIDE.md).
+- **Every difference, with evidence, what stock needs by hand, and the security
+  notes:** its
+  [stock vs custom page](https://github.com/mblakley/reolink-duo3-tweaks/blob/main/docs/STOCK_VS_CUSTOM.md).
+
+The one thing a stock camera needs by hand after setup: setup's always-on
+schedule records at home too. Pause it there (the tray's **Pause Recording** on
+Windows, or Enable Record off in the Reolink app) and switch it back on before
+each game, or let it record and be overwritten. Custom firmware switches this
+itself.
+
 ## How Soccer Cam tells custom firmware from stock
 
 Every build reports the stock version string, so Soccer Cam looks at what the
