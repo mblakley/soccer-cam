@@ -242,7 +242,7 @@ class TestClipRequestEndToEnd:
             ("PATCH", f"/api/clip-requests/{req_id}/start"),
         ]
         if start_status != "pending":
-            # TTT refused the start: the install asks the request's status (SC-L21).
+            # TTT refused the start: the install asks the request's status.
             expected_events.append(("GET", f"/api/clip-requests/{req_id}"))
         proc.drive_uploader.upload_and_share.assert_not_called()
         if start_status in {"fulfilled", "cancelled"}:

@@ -328,7 +328,7 @@ async def test_blocked_game_clip_reports_why_it_is_not_delivered():
 
 
 def _refused_start(client, wording="reworded by TTT"):
-    # The wording is deliberately not TTT's: the claim must not depend on it (SC-L21).
+    # The wording is deliberately not TTT's: the claim must not depend on it.
     client.start_clip_request.side_effect = TTTApiError(
         wording, status_code=400, response_body=json.dumps({"detail": wording})
     )
@@ -350,7 +350,7 @@ async def test_claim_clip_already_started_is_ours_to_continue():
 
 @pytest.mark.asyncio
 async def test_claim_clip_in_progress_for_someone_else_is_not_taken():
-    """Codex review (SC-L21): handed to another camera manager between the refused
+    """Codex review: handed to another camera manager between the refused
     start and the status read: not ours, so not cut by this install."""
     source, client = _source()
     _refused_start(client)
@@ -401,7 +401,7 @@ async def test_claim_clip_gone_after_a_refused_start_is_skipped():
 
 @pytest.mark.asyncio
 async def test_claim_clip_taken_by_another_manager_is_skipped(caplog):
-    """SC-L21: TTT's 409 (another camera manager took the unassigned request) is
+    """TTT's 409 (another camera manager took the unassigned request) is
     skipped and logged at INFO, not raised as an error."""
     source, client = _source()
     client.start_clip_request.side_effect = TTTApiError("taken", status_code=409)
