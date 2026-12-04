@@ -51,8 +51,8 @@ synthetic disparity, 0/1/2/3/4 px give 1.011/0.885/0.657/0.557/0.583 and
 that needs a magnitude must use SCR.
 
 CLI:
-    python seam_metric.py <frame.jpg> [--seam-x 3840] [--json]
-    python seam_metric.py --compare <before.jpg> <after.jpg>
+    python -m video_grouper.stitch.seam_metric <frame.jpg> [--seam-x 3840] [--json]
+    python -m video_grouper.stitch.seam_metric --compare <before.jpg> <after.jpg>
 """
 
 from __future__ import annotations
@@ -61,13 +61,14 @@ import json
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 import cv2
 import numpy as np
 
-# Panorama geometry, measured from /proc/hdal/vprc/info on this unit.
+# Panorama geometry of the Duo 3.
 SEAM_X = 3840
-BLEND_W = 256  # VIDEOPROC 2 out port 1 runs 256x2160 = {blend_w*2, h}
+BLEND_W = 256  # the blend window is 256 px wide, centred on SEAM_X
 SHOULDER_W = 384  # analysis band on each side, starting at the blend edge
 
 # The photometrically visible transition is much narrower than the configured
@@ -597,7 +598,7 @@ def check_acceptance(
 def measure(image: np.ndarray, seam_x: int = SEAM_X, blend_w: int = BLEND_W) -> dict:
     ssr = seam_sharpness_ratio(image, seam_x=seam_x, blend_w=blend_w)
     scr = seam_continuity_residual(image, seam_x=seam_x, blend_w=blend_w)
-    out = {
+    out: dict[str, Any] = {
         "seam_x": seam_x,
         "blend_window": [seam_x - blend_w // 2, seam_x + blend_w // 2],
         "band": list(ssr.band),

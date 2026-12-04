@@ -21,6 +21,14 @@ The exported ONNX keeps v2's interface and passes `export_field_outline --check`
   - `reolink-firmware-patching/fieldroi`, which reads `field_outline_v2.onnx` (re-export the
     `.frw` and re-run its parity test).
 
+
+## 2026-12-03 — Seam calibration: math in the package, camera add-on opt-in
+
+`/stitch` now imports `video_grouper.stitch` instead of loading files from the firmware
+tree. Applying a calibration to the camera, reading its mesh and pulling the pre-blend
+layers need the camera add-on from a firmware checkout (`SOCCERCAM_CAMERA_ADDON`); the
+installer and the Docker image no longer carry it. See DECISIONS.md (2026-12-03).
+
 ## 2026-12-02 — First-recording guide after setup
 
 Finishing setup for the first time opens `/setup/getting-started`: four illustrated

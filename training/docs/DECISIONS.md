@@ -3247,3 +3247,23 @@ documented manual move is enough.
 **Rejected.** Attaching the 1.0.0 installer under the old name (the duplicate install and
 reinstall loop above); migration code in the 1.0.0 installer (not worth it for the installs
 affected).
+
+## Decision: the seam math ships in the package; camera shell access is an opt-in add-on (2026-12-03)
+
+The `/stitch` page used to load its toolkit by path from `reolink-firmware-patching/vpe/`,
+and the installer and Docker image carried those files, including `stitch_apply.py` and
+`camsh.py`, which drive the custom firmware's root shell.
+
+- The math (`lut2d`, `seam_metric`, `seam_vertical`, `seam_echo`, `seam_layers`,
+  `stitch_solver`) is now `video_grouper.stitch`, imported normally. Snapshots and the
+  stitch scalars use the stock HTTP API (`video_grouper.stitch.camera_api`).
+- Reading or writing the live mesh and pulling the pre-blend layers stay with the
+  firmware (`stitch_apply.py`, the new `seam_capture.py`, `camsh.py`). They are no
+  longer bundled, and are loaded only when `SOCCERCAM_CAMERA_ADDON` names a firmware
+  checkout. Without it the page measures, proposes and saves a profile, and says how
+  to enable applying.
+
+**Why:** the app's installer is to be code-signed, and a signed app should not carry
+tools that open a root shell on a camera. Owners running the custom firmware already
+have its checkout. This is also the first step of moving the firmware tree to its own
+repository.
