@@ -336,7 +336,7 @@ def main():
         "--seed",
         type=int,
         default=None,
-        help="seed torch/numpy/python RNGs for reproducible runs. EXP-DIST-55: an "
+        help="seed torch/numpy/python RNGs for reproducible runs. EXP-BALL-55: an "
         "unseeded identical-protocol pair differed by 0.078 far-argmax on held-out "
         "— argmax comparisons need seeds or replicates. Default None = unseeded "
         "(legacy behavior).",
@@ -346,7 +346,7 @@ def main():
         type=int,
         default=None,
         help="train on this exact immutable index_vN.json snapshot of the store "
-        "(default None = pin + use the CURRENT index.json). EXP-DIST-55: stores "
+        "(default None = pin + use the CURRENT index.json). EXP-BALL-55: stores "
         "were mutated in place between runs; every run now records its data.",
     )
     ap.add_argument(
@@ -362,7 +362,7 @@ def main():
         action="store_true",
         help="Experiment A (dynamic ball size): per-sample target gaussian sigma scales with the "
         "ball's field DEPTH to match the real perspective size gradient. CropIsoWarp preserves "
-        "perspective (see EXP-DIST-49 correction), so ball apparent size runs ~4px (far) -> ~17px "
+        "perspective (see EXP-BALL-49 correction), so ball apparent size runs ~4px (far) -> ~17px "
         "(near) — fixed sigma=4 fits near but is ~4x too broad for far. Suggested --sigma-far ~1.5, "
         "--sigma-near ~5. Records depth (like --far-weight); train from scratch.",
     )
@@ -395,7 +395,7 @@ def main():
         help="ph1: JSON sidecar {crop_file: [[x1,y1,x2,y2,conf], ...]} of yolo26n "
         "person boxes on the stored crops (no store rebuild). Enables the out_ch=2 "
         "ball+person multi-task head: channel 1 learns person centers so shared "
-        "features separate a 22cm ball from a 22cm head (EXP-DIST-47). Crops "
+        "features separate a 22cm ball from a 22cm head (EXP-BALL-47). Crops "
         "absent from the sidecar are MASKED out of the person loss; the ball "
         "channel/loss is unchanged. Runtime slices channel 0 — no product change.",
     )

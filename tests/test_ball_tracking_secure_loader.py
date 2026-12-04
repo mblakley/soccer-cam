@@ -89,7 +89,7 @@ def _build_license_response(
     *,
     user_id: str = USER_ID,
     expires_at: datetime | None = None,
-    artifact_url: str = "https://cdn.example/balldet-1.0.0.enc",
+    artifact_url: str = "https://cdn.example/ball_detector-1.0.0.enc",
     tier: str = "free",
     version: str = VERSION,
 ) -> dict:

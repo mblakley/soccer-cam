@@ -288,7 +288,7 @@ def test_store_versioning_freeze_and_resolve(tmp_path):
     # idempotent: same content -> same version
     assert freeze_index(store) == (v1, s1)
 
-    # mutate the store in place (the EXP-DIST-55 hazard) -> next freeze = v2
+    # mutate the store in place (the EXP-BALL-55 hazard) -> next freeze = v2
     d = _json.loads((store / "index.json").read_text())
     d["items"].append({"file": "b.npy", "x": None, "y": None, "split": "train"})
     (store / "index.json").write_text(_json.dumps(d))

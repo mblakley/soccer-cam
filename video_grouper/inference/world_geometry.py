@@ -101,7 +101,7 @@ def _polygon_ordering_ok(poly: np.ndarray) -> bool:
     right->left). A near/far flip still fits a perfectly valid homography, so
     the reprojection catastrophe-gate cannot catch it — but it silently INVERTS
     ``field_depth`` and the size prior (found the hard way: 4 flipped 2024
-    polygons, EXP-DIST-66 / DECISIONS 2026-07-22). Checks, all from perspective
+    polygons, EXP-BALL-66 / DECISIONS 2026-07-22). Checks, all from perspective
     geometry of a ground-level camera:
 
     - near line is LOWER in the image than the far line (greater image y);

@@ -97,7 +97,7 @@ PRESETS: dict[str, list[_PresetStep]] = {
                 "select_static_w": 2.0,
                 "select_phys_sigma_px": 5.0,
                 "select_bridge_w": 2.0,
-                # KEPT at 2.0: EXP-DIST-48 tried oob0 (helped raw-selected recall) but the
+                # KEPT at 2.0: EXP-BALL-48 tried oob0 (helped raw-selected recall) but the
                 # PLANNED-VIEWPORT-vs-GT metric (what ships) favors oob_w=2 on BOTH held-out games.
                 "select_oob_w": 2.0,
             },

@@ -184,7 +184,7 @@ def test_reproj_gate_rejects_catastrophic_fit():
 def test_ordering_gate_rejects_near_far_swapped_polygon():
     # A near/far-SWAPPED polygon fits a perfectly valid homography (the reproj
     # gate cannot see it) but its field_depth + size prior come out BACKWARDS —
-    # exactly the 4 flipped 2024 polygons of EXP-DIST-66. The ordering gate must
+    # exactly the 4 flipped 2024 polygons of EXP-BALL-66. The ordering gate must
     # reject the METRIC stage (valid False, uniform size prior) while support
     # (perimeter-only) keeps working.
     poly = _make_polygon()

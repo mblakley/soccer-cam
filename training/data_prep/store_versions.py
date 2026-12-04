@@ -1,6 +1,6 @@
 """Immutable, versioned crop-store indexes — every dataset state is reproducible.
 
-Why (EXP-DIST-55): ``crops_reolink`` was mutated IN PLACE by successive mining
+Why (EXP-BALL-55): ``crops_reolink`` was mutated IN PLACE by successive mining
 rounds, so "the store" silently changed identity between runs — an entire
 experiment batch trained on hn5's data while believing it was hn4's, and the
 only recovery path was an ad-hoc backup file the miner happened to write.

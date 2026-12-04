@@ -9,11 +9,11 @@ Usage (server):
     python -m training.experiments.compose_verdict \
         --dump-dir G:/ballresearch/geodet --arms mg_ctrl mg_geo mg_norm
 
-Dump naming: cands_<instrument>_<arm>.pkl. Instrument registry (EXP-DIST-71,
+Dump naming: cands_<instrument>_<arm>.pkl. Instrument registry (EXP-BALL-71,
 amended 07-24): spc = SPC-134 (continuity) | spc18k = SPC-18k@5473 |
 spcfull = SPC-FULL (whole 1,351-GT pool) | fair = FAIR-6k@47640 |
 iron18k = IRON-18k@1501, GOLDEN-HOUR STRESS row only — Iron 06.15 is the
-documented pure-lighting game (EXP-DIST-43/45: low-sun backlight, ball often
+documented pure-lighting game (EXP-BALL-43/45: low-sun backlight, ball often
 not a candidate at all), so its far events measure glare robustness, not
 ranking quality; demoted from primary by Mark 2026-07-24 before the composed
 read. Pittsford-human + viewport rows are appended manually when available
@@ -272,7 +272,7 @@ def main() -> None:
             # decisive-or-zero = the CALIBRATED pairwise read (2026-07-23,
             # three validations: settled factorial, the one known-real effect,
             # split-half null):
-            #  (i)  paired EVENT sign test (COUNT asymmetry; EXP-DIST-68) —
+            #  (i)  paired EVENT sign test (COUNT asymmetry; EXP-BALL-68) —
             #       v1's unpaired CI-exclusion wrongly called diff5 DECISIVE;
             #  (ii) paired PER-EVENT SIGN-FLIP PERMUTATION on the Δ-rate
             #       (MAGNITUDE asymmetry) — v2's Δ-bootstrap measured
