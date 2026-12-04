@@ -1,8 +1,8 @@
-"""Plan the camera path from the champion track and SCORE it against the benchmark.
+"""Plan the camera path from the champion track and SCORE it against human ball labels.
 
 The camera path is a first-class artifact (dumb-renderer architecture, Mark
 2026-07-09): per-source-frame ``{center_px, hfov_deg}`` commands. Because it is
-pure data, the viewport benchmark can grade the PLANNED camera — what viewers
+pure data, the game's human ball labels can grade the PLANNED camera — what viewers
 will actually get — before any pixel is rendered. Two scores are reported:
 
 - **fixed ellipse** (1200x500 source px): apples-to-apples with every track
@@ -53,12 +53,14 @@ def score_plan(
     traj: list | None = None,
     fixed: tuple[float, float] | None = (1200.0, 500.0),
 ) -> dict:
-    """Ball-in-planned-view rates by benchmark tier + sustained loss windows.
+    """Ball-in-planned-view rates by reference tier + sustained loss windows.
+
+    ``bench`` maps global frame -> ``{"x", "y", "tier"}`` reference ball rows.
 
     Rows where the planner had NO input (``traj[i] is None`` — outside active
     play / track coverage) are excluded and counted as ``uncovered``: the render
     is phase-gated there, so the camera cannot be graded on them."""
-    tally = {"human": [0, 0], "autocam": [0, 0]}
+    tally: dict[str, list[int]] = {}
     events: list[tuple[int, bool]] = []
     uncovered = 0
     for g, r in sorted(bench.items()):
@@ -75,8 +77,9 @@ def score_plan(
             hw = src_w * (hfov / 180.0) / 2.0
             hh = hw * (1080.0 / 1920.0)
         inside = ((r["x"] - cx) / hw) ** 2 + ((r["y"] - cy) / hh) ** 2 <= 1.0
-        tally[r["tier"]][1] += 1
-        tally[r["tier"]][0] += int(inside)
+        t = tally.setdefault(r["tier"], [0, 0])
+        t[1] += 1
+        t[0] += int(inside)
         events.append((g, inside))
     runs: list[list] = []
     for g, ok in events:
@@ -86,8 +89,7 @@ def score_plan(
             runs.append([ok, g, g])
     loss = [(r[1], r[2]) for r in runs if not r[0] and (r[2] - r[1]) >= 40]
     return {
-        "human": tally["human"],
-        "autocam": tally["autocam"],
+        "tiers": tally,
         "loss": loss,
         "uncovered": uncovered,
     }
@@ -107,7 +109,8 @@ def main() -> None:
     ap.add_argument("--static-w", type=float, default=2.0)
     args = ap.parse_args()
 
-    from training.cli.build_selector_labels import load_fullgame_candidates
+    from training.cli.dump_game_candidates import load_fullgame_candidates
+    from training.data_prep import game_sidecars as dd
     from training.models.selector_net import load_selector, pack_frames, predict_probs
     from training.world_model.camera_planner import (
         plan_camera,
@@ -202,22 +205,17 @@ def main() -> None:
     )
     print(f"{gd.name}: camera path {len(plan)} frames -> {args.out}")
 
-    bench_path = gd / "viewport_benchmark.jsonl"
-    if not bench_path.exists():
-        print("no viewport_benchmark.jsonl — skipping score")
+    labels_path = gd / "ball_labels.jsonl"
+    if not labels_path.exists():
+        print("no ball_labels.jsonl — skipping score")
         return
-    bench: dict[int, dict] = {}
-    for ln in bench_path.read_text(encoding="utf-8").splitlines():
-        if ln.strip():
-            r = json.loads(ln)
-            if r.get("tier") != "none":
-                bench[int(r["g"])] = r
+    hb, _hn = dd.load_human_labels(labels_path, dd.seg_offsets(gj["segments"]))
+    bench = {g: {"x": x, "y": y, "tier": "human"} for g, (x, y) in hb.items()}
     for label, fixed in (("fixed 1200x500", (1200.0, 500.0)), ("planned-view", None)):
         s = score_plan(plan, g_start, bench, src_w, traj=traj, fixed=fixed)
-        bh, ba = s["human"], s["autocam"]
+        bh = s["tiers"].get("human", [0, 0])
         print(
             f"  {label:14s} human {bh[0]}/{bh[1]} = {bh[0] / max(bh[1], 1):.3f}  "
-            f"autocam-tier {ba[0]}/{ba[1]} = {ba[0] / max(ba[1], 1):.3f}  "
             f"loss-windows {len(s['loss'])}  uncovered {s['uncovered']}"
         )
 

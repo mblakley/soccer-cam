@@ -132,7 +132,7 @@ def run_ingest_reviews(
                         )
                 elif action == "out_of_play":
                     verdict = "out_of_play"
-                    # Ball left the field — record for autocam
+                    # Ball left the field — record the out-of-play context
                     gap_ctx = None
                     for pitem in packet_manifest.get("items", []):
                         if pitem.get("tile_stem") == tile_stem:

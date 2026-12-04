@@ -28,7 +28,6 @@
   <span class="pill" id="kind">–</span>
   <span id="legend">
     <span><i class="sw" style="background:#3f5"></i>ours</span>
-    <span><i class="sw" style="background:#fa3"></i>AutoCam</span>
     <span><i class="sw" style="background:#f44"></i>GT ball</span>
     <span><i class="sw" style="background:#3df"></i>your view</span>
   </span>
@@ -38,7 +37,6 @@
     <span class="kbd">wheel</span> zoom view
     <span class="kbd">Enter</span> save
     <span class="kbd">A</span> ours-is-right
-    <span class="kbd">C</span> AutoCam-is-right
     <span class="kbd">I</span> interpolate from last label
     <span class="kbd">U</span> unsure
     <span class="kbd">&larr;/&rarr;</span> scrub
@@ -158,10 +156,6 @@ function draw() {
     boxAt(ctx, f.our[0] * s, f.our[1] * s, f.our[2], "#3f5");
     ctx.fillStyle = "#3f5"; ctx.beginPath(); ctx.arc(f.our[0] * s, f.our[1] * s, 5, 0, 7); ctx.fill();
   }
-  if (f.ac) {
-    boxAt(ctx, f.ac[0] * s, f.ac[1] * s, 42.3, "#fa3", [10, 7]);
-    ctx.fillStyle = "#fa3"; ctx.beginPath(); ctx.arc(f.ac[0] * s, f.ac[1] * s, 5, 0, 7); ctx.fill();
-  }
   if (f.gt) {
     ctx.fillStyle = "#f44"; ctx.beginPath(); ctx.arc(f.gt[0] * s, f.gt[1] * s, 7, 0, 7); ctx.fill();
     ctx.strokeStyle = "#f44"; ctx.lineWidth = 2;
@@ -218,10 +212,6 @@ document.addEventListener("keydown", (e) => {
     const f = cur();
     if (!f.our) { msg("no planned viewport on this frame"); return; }
     save({ action: "view", fx: f.our[0], fy: f.our[1], hfov_deg: f.our[2], agree: "ours" });
-  } else if (e.key === "c" || e.key === "C") {
-    const f = cur();
-    if (!f.ac) { msg("no AutoCam aim on this frame"); return; }
-    save({ action: "view", fx: f.ac[0], fy: f.ac[1], hfov_deg: 42.3, agree: "ac" });
   } else if (e.key === "u" || e.key === "U") {
     save({ action: "unsure", fx: null, fy: null, hfov_deg: null, agree: null });
   } else if (e.key === "i" || e.key === "I") {
