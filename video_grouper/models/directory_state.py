@@ -623,6 +623,22 @@ class DirectoryState:
             "Set ttt_recording_id to '%s' in %s", recording_id, self.state_file_path
         )
 
+    def ttt_registered_files(self) -> set[str] | None:
+        """Names of the files TTT has accepted for this group's recording, or
+        None for a group registered before this was recorded (2026-12-04)."""
+        value = self._load_state().get("ttt_registered_files")
+        return set(value) if isinstance(value, list) else None
+
+    def mark_ttt_registered(self, names: list[str]) -> None:
+        """Add *names* to the files TTT has accepted (see ttt_registered_files)."""
+
+        def add(data: dict) -> None:
+            known = data.get("ttt_registered_files")
+            known = known if isinstance(known, list) else []
+            data["ttt_registered_files"] = sorted(set(known) | set(names))
+
+        self._update_state("ttt_registered_files", add, strict=True)
+
     def choose_shared_game(
         self, game: dict | None, *, reviewed: bool = False
     ) -> dict | None:
