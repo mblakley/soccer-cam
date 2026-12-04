@@ -44,6 +44,7 @@ from training.field_outline.dataset import build_datasets, polygon_iou
 logger = logging.getLogger(__name__)
 
 _COLORS = [(0, 0, 255), (255, 0, 255), (255, 255, 0)]
+_COLOR_NAMES = ["red", "magenta", "cyan"]  # names of _COLORS (BGR), for the legend
 
 
 def gate_pass(scores: np.ndarray) -> bool:
@@ -176,7 +177,8 @@ def _draw(rec: dict) -> np.ndarray:
         for px, py in pts:
             cv2.circle(img, (int(px), int(py)), 4, color, -1)
     legend = "  ".join(
-        f"{n}=" + ("green" if n == "human" else ["red", "magenta", "cyan"][i - 1])
+        f"{n}="
+        + ("green" if n == "human" else _COLOR_NAMES[(i - 1) % len(_COLOR_NAMES)])
         for i, (n, _, _) in enumerate(polys)
     )
     cv2.putText(
@@ -224,6 +226,12 @@ def main() -> None:
     for name, m in models.items():
         s = summarize(records, name)
         out["models"][name] = {"path": str(m.path), "epoch": m.epoch, "overall": s}
+        if not s["n"]:  # no field frames in this split: only the no-field gate
+            print(
+                f"{name:>6} (epoch {m.epoch}): n=0 no_field_n={s['n_no_field']} "
+                f"no_field_gate_pass={s['no_field_gate_pass']:.2f}"
+            )
+            continue
         print(
             f"{name:>6} (epoch {m.epoch}): n={s['n']} px_mean={s['px_mean']:.2f} "
             f"px_median={s['px_median']:.2f} px_p95={s['px_p95']:.2f} "

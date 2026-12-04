@@ -27,11 +27,12 @@ Labels are the polygon's 10 points with a per-point score of 1 inside the frame 
 
 **No-field frames.** The first v3 run (no-field frames absent) passed the runtime gate on every
 frame from recordings with no pitch in view (rooms, walls), where v2 passed none. So 16 frames
-were sampled from each of 13 recordings with no pitch in view, all scores 0. Every one of the 208
-was checked on contact sheets. 22 were rejected and moved aside with reasons
-(`review_rejected/rejected.json` in the dataset): 16 from two recordings that show a real outdoor
-game, 4 showing an indoor futsal court, and 2 with a TV showing a match. That leaves 185 no-field
-frames.
+were sampled from each of 13 recordings with no pitch in view, all scores 0. Two samples of a
+one-second clip got the same file name, so 207 distinct frames were written. Every one was checked
+on contact sheets. 22 were rejected and moved aside with reasons
+(`review_rejected/rejected.json` in the dataset): 16 (8 each) from two recordings that show a real
+outdoor game, 4 showing an indoor futsal court, and 2 with a TV showing a match. That leaves 185
+no-field frames. (The label builder now gives such same-second samples distinct names.)
 
 **Split.** Placements are clustered by team and venue only (`--no-iou-merge`; IoU merging chained
 unrelated venues into one 622-frame test set). Test: 6 field placements v2 never trained on

@@ -284,6 +284,33 @@ def test_make_split_forced_test_clusters():
     assert "heat__parma" not in split["train"] + split["val"]
 
 
+def test_cached_split_refuses_a_stale_or_conflicting_request(tmp_path):
+    import pytest
+
+    from training.field_outline.dataset import load_or_make_split
+
+    samples = (
+        _samples("heat", "Davis Park", _ring(0.2, 0.8))
+        + _samples("heat", "Parma", _ring(0.0, 0.3))
+        + _samples("flash", "Home", _ring(0.3, 0.9))
+    )
+    info = build_clusters(samples)
+    first = load_or_make_split(tmp_path, info, seed=1, test_clusters={"heat__parma"})
+    # Same request: the cached split is reused.
+    assert (
+        load_or_make_split(tmp_path, info, seed=1, test_clusters={"heat__parma"})
+        == first
+    )
+    # A requested test cluster the cached split keeps out of test: refuse.
+    other = next(c for c in info if c not in first["test"])
+    with pytest.raises(ValueError, match="requested test clusters"):
+        load_or_make_split(tmp_path, info, seed=1, test_clusters={other})
+    # Clusters changed since the split was written: refuse.
+    fewer = {k: v for k, v in info.items() if k != other}
+    with pytest.raises(ValueError, match="current clusters"):
+        load_or_make_split(tmp_path, fewer, seed=1)
+
+
 def test_runtime_gate():
     from training.cli.eval_field_outline import gate_pass
 
@@ -361,3 +388,13 @@ def test_validation_counts_no_field_gate_and_skips_its_iou():
     stats = _run_epoch(_Stub(), [batch], "cpu")
     assert stats["iou"] > 0.99  # the field frame only
     assert stats["no_field_gate"] == 1.0  # the no-field frame was accepted
+
+
+def test_same_second_samples_get_distinct_names(tmp_path):
+    from training.cli.generate_field_outline_labels import _sample_stem
+
+    first = _sample_stem("clip.mp4", 0.2, tmp_path)
+    (tmp_path / f"{first}.jpg").write_bytes(b"")
+    second = _sample_stem("clip.mp4", 0.7, tmp_path)
+    assert first == "clip_t000000"
+    assert second != first
