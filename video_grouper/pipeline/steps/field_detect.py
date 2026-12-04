@@ -67,7 +67,7 @@ class FieldDetectStepConfig(BaseModel):
     model_path: str | None = None
     # The public model; set public_model_url to "" to disable it.
     public_model_url: str = PUBLIC_MODEL_URL
-    public_model_sha256: str | None = PUBLIC_MODEL_SHA256
+    public_model_sha256: str = PUBLIC_MODEL_SHA256
     field_detect_channel: str | None = None  # canary / beta / stable
     field_detect_pipeline_version: str | None = None
     device: str = "cuda:0"
@@ -85,11 +85,11 @@ class FieldDetectStepConfig(BaseModel):
     # their best frame so the polygon stays complete (10 points).
     field_fallback_to_best: bool = True
 
-    @field_validator("public_model_url", mode="before")
+    @field_validator("public_model_url", "public_model_sha256", mode="before")
     @classmethod
-    def _none_disables_public_model(cls, value: object) -> object:
-        # An explicit None means "off", stored as "" so it survives a config
-        # save (which drops None values) instead of reverting to the default.
+    def _none_is_empty(cls, value: object) -> object:
+        # An explicit None is stored as "" so it survives a config save (which
+        # drops None values) instead of reverting to the built-in default.
         return "" if value is None else value
 
 
