@@ -20,6 +20,7 @@ from video_grouper.api_integrations.moment_api_client import MomentApiClient
 from video_grouper.task_processors.clip_processor import (
     UPLOAD_LEDGER_FILE,
     ClipProcessor,
+    ClipUploadFailedError,
     ServerUpdateFailedError,
     UploadLedger,
 )
@@ -198,6 +199,13 @@ class TestRestartAfterUpload:
         uploader.upload_video.side_effect = accepted_then_discarded
         uploader.confirm_upload_settled.return_value = "discarded"
         processor = _processor(tmp_path, uploader)
+        # Holistic review F7: a cut clip YouTube gave no video for is retried by
+        # the queue first (often a passing failure), not failed at once ...
+        with pytest.raises(ClipUploadFailedError):
+            await processor.process_item(_clip_task(tmp_path))
+        assert uploader.upload_video.call_count == 1
+        # ... and failed only once the queue's retries are used up.
+        processor._retry_counts["ccc-333"] = processor._max_retries
         await processor.process_item(_clip_task(tmp_path))
 
         # No video, so not ready: TTT is told the clip failed, never "ready" with no id.
