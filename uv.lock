@@ -2654,7 +2654,7 @@ requires-dist = [
     { name = "lapx", marker = "extra == 'ml'", specifier = ">=0.5.0" },
     { name = "numpy", specifier = ">=2.2.0" },
     { name = "onnx", marker = "extra == 'ml'", specifier = ">=1.17" },
-    { name = "onnxruntime-gpu", specifier = ">=1.24.4" },
+    { name = "onnxruntime-gpu", specifier = ">=1.24.4,<1.25" },
     { name = "opencv-python-headless", specifier = ">=4.13.0" },
     { name = "pillow", specifier = ">=11.3.0" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.7.1" },

@@ -373,3 +373,128 @@ def test_training_dewarp_wrapper_accepts_stabilizer():
     # legacy 3-arg call still works
     out2 = _dewarp_mask_gray(frame, warp, mask)
     assert out2.shape == warp.shape
+
+
+# --- GPU execution-provider fallback -------------------------------------------
+
+
+class _ProvidersSession:
+    """Stands in for an onnxruntime session: only ``get_providers`` matters here."""
+
+    def __init__(self, providers):
+        self.providers = list(providers)
+
+    def get_providers(self):
+        return list(self.providers)
+
+
+def _gpu_build(
+    monkeypatch, available=("CUDAExecutionProvider", "CPUExecutionProvider")
+):
+    import video_grouper.inference.ball_detector as bd
+
+    monkeypatch.setattr(bd.ort, "get_available_providers", lambda: list(available))
+    monkeypatch.setattr(bd, "_gpu_name", lambda: "NVIDIA GeForce GTX 1060 6GB")
+    return bd
+
+
+def test_execution_status_reports_cuda_dropped_to_cpu(monkeypatch):
+    bd = _gpu_build(monkeypatch)
+    st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
+    assert st["gpu_fallback"] is True
+    assert st["requested_gpu"] == ["CUDAExecutionProvider"]
+    assert st["providers"] == ["CPUExecutionProvider"]
+    assert "GTX 1060" in st["warning"] and "CPU" in st["warning"]
+
+
+def test_execution_status_no_warning_when_gpu_active(monkeypatch):
+    bd = _gpu_build(monkeypatch)
+    sess = _ProvidersSession(["CUDAExecutionProvider", "CPUExecutionProvider"])
+    st = bd.execution_status(sess)
+    assert st["gpu_fallback"] is False and "warning" not in st
+
+
+def test_execution_status_cpu_requested_is_not_a_fallback(monkeypatch):
+    bd = _gpu_build(monkeypatch)
+    st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]), use_gpu=False)
+    assert st["gpu_fallback"] is False and st["requested_gpu"] == []
+
+
+def test_execution_status_cpu_only_build_is_not_a_fallback(monkeypatch):
+    bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
+    st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
+    assert st["gpu_fallback"] is False
+
+
+def test_execution_status_directml_dropped_has_no_nvidia_name(monkeypatch):
+    bd = _gpu_build(
+        monkeypatch, available=("DmlExecutionProvider", "CPUExecutionProvider")
+    )
+    st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
+    assert st["gpu_fallback"] is True
+    assert "DmlExecutionProvider" in st["warning"] and "GTX 1060" not in st["warning"]
+
+
+def test_execution_status_tolerates_non_ort_session(monkeypatch):
+    bd = _gpu_build(monkeypatch)
+    assert bd.execution_status(object())["gpu_fallback"] is False
+
+
+def test_create_session_warns_when_gpu_provider_is_dropped(monkeypatch, caplog):
+    bd = _gpu_build(monkeypatch)
+    requested = {}
+
+    def fake_session(path, providers):
+        requested["providers"] = providers
+        return _ProvidersSession(["CPUExecutionProvider"])
+
+    monkeypatch.setattr(bd.ort, "InferenceSession", fake_session)
+    with caplog.at_level("WARNING", logger=bd.__name__):
+        bd.create_session("m.onnx", use_gpu=True)
+    assert requested["providers"] == ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    assert any("running on CPUExecutionProvider" in r.message for r in caplog.records)
+
+
+def test_create_session_silent_when_cuda_runs(monkeypatch, caplog):
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(
+        bd.ort,
+        "InferenceSession",
+        lambda path, providers: _ProvidersSession(providers),
+    )
+    with caplog.at_level("WARNING", logger=bd.__name__):
+        bd.create_session("m.onnx", use_gpu=True)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_detect_records_run_time_fallback_in_artifact(tmp_path, monkeypatch, caplog):
+    """A provider that fails during inference is replaced by CPU only after the run,
+    so the step re-checks then and records it in the artifact."""
+    import json
+
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    sess = _ProvidersSession(["CUDAExecutionProvider", "CPUExecutionProvider"])
+
+    def fake_detect(*a, **k):
+        sess.providers = ["CPUExecutionProvider"]  # what ORT's run() fallback does
+        return {0: []}, {"src_w": 8, "src_h": 8, "fps": 20.0, "n_frames": 1}
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", fake_detect)
+    out = tmp_path / "detections.json"
+    info = {"source": "path", "path": "m.onnx"}
+    with caplog.at_level("WARNING", logger=ball_detect.__name__):
+        ball_detect._run_detection_with_session(
+            "game.mp4",
+            str(out),
+            sess,
+            np.zeros((10, 2)),
+            ball_detect.BallDetectStepConfig(model_path="m.onnx"),
+            info,
+            True,
+        )
+    ex = json.loads(out.read_text())["model"]["execution"]
+    assert ex["gpu_fallback"] is True and ex["providers"] == ["CPUExecutionProvider"]
+    assert any("GTX 1060" in r.message for r in caplog.records)
