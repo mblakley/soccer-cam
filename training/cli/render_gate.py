@@ -10,6 +10,17 @@ whose halves are not human-set is refused.
 
     python -m training.cli.render_gate truth-set \
       --game-dir "F:/Heat_2012s/2026.05.31 - vs Spencerport gold 2 (away)" --n 200
+
+``score`` scores one model's broadcast on one game: each labelled ball (``ball`` or ``obscured``
+with a position) is in frame when it falls inside the output image of the render step's own
+per-frame view (``_frame_view`` + ``_project_maps`` with the default ``RenderStepConfig``) for
+that frame's camera command. The camera path comes from the product chain
+(``run_pipeline_chain --stop-after plan_camera``). Not-visible and out-of-play frames are
+counted and not scored. ``pool`` combines per-game scores into the gate verdict.
+
+    python -m training.cli.render_gate score --game-dir <dir> --truth-dir <set dir> \
+      --work-dir <chain work dir> --model <name> --out <score.json>
+    python -m training.cli.render_gate pool <score.json> ...
 """
 
 from __future__ import annotations
@@ -100,6 +111,155 @@ def cmd_truth_set(a) -> None:
     )
 
 
+GATE = 0.90
+SCORED_ACTIONS = ("ball", "obscured")
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score interval for ``k`` successes in ``n`` trials."""
+    if n == 0:
+        return (0.0, 1.0)
+    p = k / n
+    den = 1 + z * z / n
+    mid = (p + z * z / (2 * n)) / den
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return (float(mid - half), float(mid + half))
+
+
+def output_border(map_x: np.ndarray, map_y: np.ndarray) -> np.ndarray:
+    """The output image's outline in source pixels: its border pixels traced through the maps."""
+    top = np.stack([map_x[0, :], map_y[0, :]], 1)
+    right = np.stack([map_x[:, -1], map_y[:, -1]], 1)
+    bottom = np.stack([map_x[-1, ::-1], map_y[-1, ::-1]], 1)
+    left = np.stack([map_x[::-1, 0], map_y[::-1, 0]], 1)
+    return np.concatenate([top, right, bottom, left]).astype(np.float32)
+
+
+def point_in_output(map_x: np.ndarray, map_y: np.ndarray, x: float, y: float) -> bool:
+    """Is source point ``(x, y)`` inside the rendered output image?"""
+    import cv2
+
+    border = output_border(map_x, map_y).reshape(-1, 1, 2)
+    return cv2.pointPolygonTest(border, (float(x), float(y)), False) >= 0
+
+
+def score_rows(rows: list[dict], view_for) -> dict:
+    """Score labelled rows. ``view_for(frame_idx) -> (map_x, map_y)``."""
+    counts = {"in": 0, "out": 0, "not_visible": 0, "out_of_play": 0, "unjudged": 0}
+    frames = []
+    for r in sorted(rows, key=lambda r: int(r["frame_idx"])):
+        a = r.get("action")
+        g = int(r["frame_idx"])
+        if a in SCORED_ACTIONS and r.get("x") is not None and r.get("y") is not None:
+            mx, my = view_for(g)
+            ok = point_in_output(mx, my, float(r["x"]), float(r["y"]))
+            counts["in" if ok else "out"] += 1
+            frames.append({"g": g, "action": a, "in": bool(ok)})
+        elif a in ("not_visible", "out_of_play"):
+            counts[a] += 1
+        else:
+            counts["unjudged"] += 1
+    n = counts["in"] + counts["out"]
+    return {
+        "counts": counts,
+        "scored": n,
+        "in_frame": counts["in"] / n if n else None,
+        "wilson95": wilson(counts["in"], n),
+        "frames": frames,
+    }
+
+
+def cmd_score(a) -> None:
+    from video_grouper.inference.field_geometry import field_lateral_yaw_extent
+    from video_grouper.pipeline.steps.render import (
+        RenderStepConfig,
+        _command_for,
+        _frame_view,
+        _load_commands,
+        _project_maps,
+        _resolve_geometry,
+    )
+
+    game_dir, work, truth = Path(a.game_dir), Path(a.work_dir), Path(a.truth_dir)
+    gj = load_game(game_dir)
+    segs = gj["segments"]
+    src_w, src_h = int(segs[0]["w"]), int(segs[0]["h"])
+    total = sum(int(s["frames"]) for s in segs)
+    det = json.loads((work / "detections.json").read_text(encoding="utf-8"))
+    # The truth frames are in game.json segment-global frames; the chain's frame index is
+    # the input video's. Refuse to score unless the two bases are the same length.
+    if int(det["n_frames"]) != total:
+        raise SystemExit(
+            f"frame basis mismatch: chain input has {det['n_frames']} frames, "
+            f"game.json segments {total}; refusing to score"
+        )
+    labels = json.loads((truth / "labels.json").read_text(encoding="utf-8"))
+    manifest = json.loads((truth / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("game_id") != gj["game_id"]:
+        raise SystemExit(
+            f"truth set is for {manifest.get('game_id')}, not {gj['game_id']}"
+        )
+    if len(labels) < a.min_labels:
+        raise SystemExit(
+            f"{truth.name}: {len(labels)} labels < --min-labels {a.min_labels}; not scoring "
+            "a partly labelled set"
+        )
+    cfg = RenderStepConfig()
+    out_w, out_h = cfg.render_output_width, cfg.render_output_height
+    polygon = np.asarray(gj["field_polygon"], dtype=np.float32)
+    geom = _resolve_geometry(src_w, src_h, cfg, polygon)
+    yaw_min, yaw_max = field_lateral_yaw_extent(polygon, src_w, geom.src_hfov_deg)
+    half = geom.src_hfov_deg / 2.0
+    yaw_min = max(yaw_min - cfg.render_yaw_padding_deg, -half)
+    yaw_max = min(yaw_max + cfg.render_yaw_padding_deg, half)
+    commands, g0 = _load_commands(str(work / "camera_path.json"))
+
+    def view_for(g: int):
+        params, yaw = _frame_view(
+            _command_for(commands, g0, g),
+            geom,
+            cfg,
+            yaw_min,
+            yaw_max,
+            src_w,
+            src_h,
+            out_w,
+            out_h,
+        )
+        return _project_maps(geom, cfg, params, yaw)
+
+    res = score_rows(labels, view_for)
+    res |= {"game_id": gj["game_id"], "model": a.model, "truth_set": truth.name}
+    Path(a.out).write_text(json.dumps(res, indent=1))
+    c = res["counts"]
+    lo, hi = res["wilson95"]
+    rate = res["in_frame"]
+    print(
+        f"{gj['game_id']} [{a.model}]: in frame {c['in']}/{res['scored']} "
+        f"= {rate if rate is None else round(rate, 3)} (95% {lo:.3f}-{hi:.3f}); "
+        f"not visible {c['not_visible']}, out of play {c['out_of_play']}, unjudged {c['unjudged']}"
+    )
+
+
+def cmd_pool(a) -> None:
+    by_model: dict[str, list[dict]] = {}
+    for p in a.scores:
+        r = json.loads(Path(p).read_text(encoding="utf-8"))
+        by_model.setdefault(r["model"], []).append(r)
+    for model, rs in by_model.items():
+        k = sum(r["counts"]["in"] for r in rs)
+        n = sum(r["scored"] for r in rs)
+        lo, hi = wilson(k, n)
+        rate = k / n if n else 0.0
+        games = ", ".join(
+            f"{r['game_id']} {r['counts']['in']}/{r['scored']}" for r in rs
+        )
+        verdict = "PASS" if rate >= GATE else "FAIL"
+        print(
+            f"{model}: {k}/{n} = {rate:.3f} (95% {lo:.3f}-{hi:.3f}) {verdict} | {games}"
+        )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -115,6 +275,25 @@ def main() -> None:
         "--gpu-decode", action="store_true", help="hardware decode (default: CPU)"
     )
     ts.set_defaults(fn=cmd_truth_set)
+    sc = sub.add_parser(
+        "score", help="in-frame share of one model's broadcast on one game"
+    )
+    sc.add_argument("--game-dir", required=True)
+    sc.add_argument(
+        "--truth-dir", required=True, help="the game's render_gate_truth set dir"
+    )
+    sc.add_argument(
+        "--work-dir",
+        required=True,
+        help="run_pipeline_chain work dir (detections.json + camera_path.json)",
+    )
+    sc.add_argument("--model", required=True, help="name for the report")
+    sc.add_argument("--out", required=True)
+    sc.add_argument("--min-labels", type=int, default=200)
+    sc.set_defaults(fn=cmd_score)
+    po = sub.add_parser("pool", help="pooled verdict per model over score files")
+    po.add_argument("scores", nargs="+")
+    po.set_defaults(fn=cmd_pool)
     a = ap.parse_args()
     a.fn(a)
 

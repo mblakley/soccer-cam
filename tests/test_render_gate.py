@@ -1,5 +1,7 @@
+import numpy as np
 import pytest
 
+import training.cli.render_gate as rg
 from training.cli.render_gate import sample_frames
 
 
@@ -35,3 +37,80 @@ def test_sample_frames_covers_inclusive_ends():
 def test_sample_frames_refuses_more_than_active_play():
     with pytest.raises(SystemExit):
         sample_frames([(0, 9)], 11, 0)
+
+
+def test_wilson_interval_brackets_the_rate():
+    lo, hi = rg.wilson(180, 200)
+    assert lo < 0.9 < hi
+    assert rg.wilson(0, 0) == (0.0, 1.0)
+
+
+def _grid_maps(x0, y0, w=40, h=20, step=2.0):
+    xs = x0 + step * np.arange(w, dtype=np.float32)
+    ys = y0 + step * np.arange(h, dtype=np.float32)
+    return np.meshgrid(xs, ys)
+
+
+def test_point_in_output_uses_the_mapped_border():
+    mx, my = _grid_maps(100.0, 50.0)  # output covers source x 100..178, y 50..88
+    assert rg.point_in_output(mx, my, 140.0, 70.0)
+    assert not rg.point_in_output(mx, my, 90.0, 70.0)
+    assert not rg.point_in_output(mx, my, 140.0, 95.0)
+
+
+def test_score_rows_scores_ball_and_obscured_only():
+    mx, my = _grid_maps(100.0, 50.0)
+    rows = [
+        {"frame_idx": 1, "action": "ball", "x": 140.0, "y": 70.0},
+        {"frame_idx": 2, "action": "obscured", "x": 10.0, "y": 10.0},
+        {"frame_idx": 3, "action": "not_visible", "x": None, "y": None},
+        {"frame_idx": 4, "action": "out_of_play", "x": None, "y": None},
+        {"frame_idx": 5, "action": "none", "x": None, "y": None},
+    ]
+    res = rg.score_rows(rows, lambda g: (mx, my))
+    assert res["counts"] == {
+        "in": 1,
+        "out": 1,
+        "not_visible": 1,
+        "out_of_play": 1,
+        "unjudged": 1,
+    }
+    assert res["scored"] == 2 and res["in_frame"] == 0.5
+
+
+def test_render_view_contains_its_command_point():
+    """Through the render step's own geometry, the commanded aim point is in frame and a
+    point on the far side of the panorama is not."""
+    from video_grouper.inference.field_geometry import field_lateral_yaw_extent
+    from video_grouper.pipeline.steps.render import (
+        RenderStepConfig,
+        _frame_view,
+        _project_maps,
+        _resolve_geometry,
+    )
+
+    src_w, src_h = 7680, 2160
+    poly = np.asarray(
+        [
+            [400, 1250],
+            [2300, 1450],
+            [3840, 1500],
+            [5400, 1450],
+            [7300, 1250],
+            [5600, 450],
+            [4700, 380],
+            [3840, 360],
+            [3000, 380],
+            [2100, 450],
+        ],
+        dtype=np.float32,
+    )
+    cfg = RenderStepConfig()
+    geom = _resolve_geometry(src_w, src_h, cfg, poly)
+    ymin, ymax = field_lateral_yaw_extent(poly, src_w, geom.src_hfov_deg)
+    params, yaw = _frame_view(
+        (2500.0, 900.0, 60.0), geom, cfg, ymin - 8, ymax + 8, src_w, src_h, 1920, 1080
+    )
+    mx, my = _project_maps(geom, cfg, params, yaw)
+    assert rg.point_in_output(mx, my, 2500.0, 900.0)
+    assert not rg.point_in_output(mx, my, 6500.0, 900.0)
