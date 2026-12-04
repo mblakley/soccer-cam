@@ -61,6 +61,13 @@ Duo 3. Reading the camera's live warp mesh, writing a calibration to it and
 pulling the two sensors' pre-blend layers all need a shell that only the
 custom firmware opens. That code is part of the firmware project
 (`vpe/stitch_apply.py`, `vpe/seam_capture.py`, `runtime/camsh.py`) and is
-never installed with Soccer Cam. To enable it, clone the firmware repository
-and set `SOCCERCAM_CAMERA_ADDON` to that folder in the Soccer Cam service's
-environment, then restart the service.
+never installed with Soccer Cam. To enable it:
+
+1. Use a firmware build with its network shell turned on. Builds leave it off
+   by default; the firmware project's
+   [build guide](https://github.com/mblakley/reolink-duo3-tweaks/blob/main/docs/PATCHING_GUIDE.md)
+   says how to turn it on, and what that exposes on your network.
+2. Clone the firmware repository and set `SOCCERCAM_CAMERA_ADDON` to that
+   folder in the Soccer Cam service's environment, then restart the service.
+   In Docker, mount the checkout into the container and set
+   `SOCCERCAM_CAMERA_ADDON` to its path inside the container.
