@@ -14,6 +14,7 @@ must be able to read step metadata without dragging in the ONNX/cv2 stack).
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
@@ -47,6 +48,9 @@ class StepContext:
             model by one step for a later step of the same run (e.g. the
             selector shipped inside the detector model), keyed
             by licensed model key and version or local selector SHA-256. Never written to disk.
+        notify: ``async (title, message) -> bool`` that tells the camera manager
+            about a problem through the install's notification channel (NTFY),
+            or ``None`` when there is none.
     """
 
     group_dir: Path
@@ -57,6 +61,7 @@ class StepContext:
     signing_public_keys: list[str] = field(default_factory=list)
     recordings: Any = None
     model_payloads: dict[str, bytes] = field(default_factory=dict)
+    notify: Callable[[str, str], Awaitable[bool]] | None = None
 
 
 @dataclass(frozen=True)

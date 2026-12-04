@@ -197,6 +197,7 @@ def render_all() -> dict[str, str]:
     dash = auth_server._DASHBOARD_BODY
     for placeholder, value in {
         "__AUTH_FLAGS_BANNER__": "",
+        "__DETECTION_CPU_BANNER__": "",
         "__FLASH_BANNER__": "",
         "__STUCK_BLOCK__": auth_server._render_stuck_downloads_section(_STUCK),
         "__AUTH_BLOCK__": '<p><span class="status-dot on"></span>'
