@@ -103,6 +103,48 @@ async def test_schedule_destination_must_be_registered_before_upload(tmp_path):
     client.register_recordings.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_a_late_file_missed_while_ttt_was_down_is_registered_before_publishing(
+    tmp_path,
+):
+    """Review (2026-12-04): a late file found while TTT was unreachable was never
+    registered. Publication sends only the files TTT doesn't have yet (TTT inserts
+    a row per call, so sending them all again would duplicate)."""
+    from video_grouper.models import DirectoryState, RecordingFile
+
+    group = _group(tmp_path)
+    client = _client()
+    client.get_camera_recording.return_value = {
+        "id": "rec-1",
+        "team_id": "team-1",
+        "camera_id": "cam",
+        "file_group": group.name,
+    }
+    (group / "match_info.ini").write_text(
+        f"[MATCH]\nfull_capture = true\nttt_game_id = game-id\n"
+        f"ttt_team_id = team-1\nttt_endpoint = {client.api_base_url}\n",
+        encoding="utf-8",
+    )
+    sink = TTTRecordingSink(client, "cam", team_id="team-1", storage_path=str(tmp_path))
+    state = DirectoryState(str(group))
+    first = RecordingFile(datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11), "a.mp4")
+    await state.add_file(first.file_path, first)
+    await sink.recording_found(str(group), [first], camera="cam")
+    late = RecordingFile(datetime(2026, 6, 1, 11), datetime(2026, 6, 1, 12), "b.mp4")
+    await state.add_file(late.file_path, late)
+    client.register_recordings.side_effect = RuntimeError("TTT down")
+    await sink.recording_found(str(group), [late], camera="cam")
+    client.register_recordings.side_effect = None
+    client.register_recordings.reset_mock()
+
+    assert await sink.prepare_publication(str(group))
+    rows = client.register_recordings.call_args.args[2]
+    assert [r["file_name"] for r in rows] == ["b.mp4"]
+    client.register_recordings.reset_mock()
+    assert await sink.prepare_publication(str(group))
+    client.register_recordings.assert_not_called()
+
+
 # -- choosing the implementation ---------------------------------------------
 
 

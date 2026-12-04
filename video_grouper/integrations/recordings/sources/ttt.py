@@ -292,6 +292,10 @@ class TTTRecordingSink(IRecordingSink):
                     else None
                 )
                 await state.set_ttt_recording_id(ttt_id, scope=scope)
+                await asyncio.to_thread(
+                    state.mark_ttt_registered,
+                    [os.path.basename(str(f.file_path)) for f in files],
+                )
                 logger.info("TTT: registered %d file(s) for %s", len(rows), file_group)
         except Exception as e:
             logger.warning("TTT: registering %s failed: %s", group_dir, e)
@@ -333,16 +337,35 @@ class TTTRecordingSink(IRecordingSink):
             camera_id = self._cameras.id_for(camera)
             if not camera_id:
                 return False
-            if not state.ttt_recording_scope:
+            wanted = [
+                file
+                for file in state.files.values()
+                if not file.skip and file.status != "skipped"
+            ]
+            if state.ttt_recording_scope:
+                # A file found while TTT was unreachable was never registered
+                # (TTT inserts on every call, so only the missing ones go).
+                known = await asyncio.to_thread(state.ttt_registered_files)
+                if known is None:
+                    # Registered before files were tracked: take what's there as
+                    # registered rather than send them all twice.
+                    await asyncio.to_thread(
+                        state.mark_ttt_registered,
+                        [os.path.basename(str(f.file_path)) for f in wanted],
+                    )
+                missing = [
+                    f
+                    for f in wanted
+                    if known is not None
+                    and os.path.basename(str(f.file_path)) not in known
+                ]
+                if missing:
+                    await self.recording_found(
+                        group_dir, missing, camera=camera, destination_team=team_id
+                    )
+            else:
                 await self.recording_found(
-                    group_dir,
-                    [
-                        file
-                        for file in state.files.values()
-                        if not file.skip and file.status != "skipped"
-                    ],
-                    camera=camera,
-                    destination_team=team_id,
+                    group_dir, wanted, camera=camera, destination_team=team_id
                 )
                 state = await asyncio.to_thread(DirectoryState, group_dir, strict=True)
         except (OSError, ValueError) as exc:
