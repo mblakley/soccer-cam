@@ -11,6 +11,10 @@ whose halves are not human-set is refused.
     python -m training.cli.render_gate truth-set \
       --game-dir "F:/Heat_2012s/2026.05.31 - vs Spencerport gold 2 (away)" --n 200
 
+``half-clips`` writes one clip per active-play half for the product chain: the whole segments
+that overlap the half, remuxed (no re-encode) into one file, so the clip's frame 0 is a segment's
+``global_offset``. A ``<clip>.json`` sidecar records that offset and the frame count.
+
 ``score`` scores one model's broadcast on one game: each labelled ball (``ball`` or ``obscured``
 with a position) is in frame when it falls inside the output image of the render step's own
 per-frame view (``_frame_view`` + ``_project_maps`` with the default ``RenderStepConfig``) for
@@ -18,8 +22,9 @@ that frame's camera command. The camera path comes from the product chain
 (``run_pipeline_chain --stop-after plan_camera``). Not-visible and out-of-play frames are
 counted and not scored. ``pool`` combines per-game scores into the gate verdict.
 
+    python -m training.cli.render_gate half-clips --game-dir <dir> --out-dir <dir>
     python -m training.cli.render_gate score --game-dir <dir> --truth-dir <set dir> \
-      --work-dir <chain work dir> --model <name> --out <score.json>
+      --work-dir <half 1 chain dir> <half 2 chain dir> --model <name> --out <score.json>
     python -m training.cli.render_gate pool <score.json> ...
 """
 
@@ -112,6 +117,80 @@ def cmd_truth_set(a) -> None:
 
 
 GATE = 0.90
+CLIP_META = "gate_clip.json"
+
+
+def segments_for(segs: list[dict], lo: int, hi: int) -> list[dict]:
+    """The segments (in order) that overlap the inclusive global range ``lo..hi``."""
+    out = []
+    for s in sorted(segs, key=lambda s: int(s["global_offset"])):
+        a = int(s["global_offset"])
+        b = a + int(s["frames"]) - 1
+        if a <= hi and b >= lo:
+            out.append(s)
+    return out
+
+
+def remux_concat(paths: list[Path], out: Path) -> int:
+    """Concatenate the video streams of ``paths`` into ``out`` without re-encoding. Returns
+    the packet count. Timestamps are shifted so they run on across files."""
+    import av
+
+    n = 0
+    with av.open(str(out), "w") as oc:
+        ostream = None
+        shift = 0
+        for p in paths:
+            with av.open(str(p)) as ic:
+                ist = ic.streams.video[0]
+                if ostream is None:
+                    ostream = oc.add_stream_from_template(ist)
+                first = last = None
+                dur = 0
+                for pkt in ic.demux(ist):
+                    if pkt.dts is None:
+                        continue
+                    if first is None:
+                        first = pkt.dts
+                    last = pkt.dts
+                    dur = pkt.duration or dur
+                    pkt.dts = pkt.dts - first + shift
+                    if pkt.pts is not None:
+                        pkt.pts = pkt.pts - first + shift
+                    pkt.stream = ostream
+                    oc.mux(pkt)
+                    n += 1
+                if first is not None:
+                    shift += (last - first) + max(int(dur), 1)
+    return n
+
+
+def cmd_half_clips(a) -> None:
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    out_dir = Path(a.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for k, (lo, hi) in enumerate(in_play_ranges(gj, 0.0), start=1):
+        segs = segments_for(gj["segments"], lo, hi)
+        clip = out_dir / f"{gj['game_id']}__h{k}.mp4"
+        expect = sum(int(s["frames"]) for s in segs)
+        meta = {
+            "game_id": gj["game_id"],
+            "half": k,
+            "play": [lo, hi],
+            "g_offset": int(segs[0]["global_offset"]),
+            "n_frames": expect,
+            "segments": [s["seg"] for s in segs],
+        }
+        if not clip.exists():
+            n = remux_concat([game_dir / f"{s['seg']}.mp4" for s in segs], clip)
+            if n != expect:
+                clip.unlink()
+                raise SystemExit(f"{clip.name}: {n} packets, segments say {expect}")
+        (out_dir / f"{clip.stem}.json").write_text(json.dumps(meta, indent=1))
+        print(f"{clip.name}: {len(segs)} segments, frames {meta['g_offset']}+{expect}")
+
+
 SCORED_ACTIONS = ("ball", "obscured")
 
 
@@ -180,19 +259,26 @@ def cmd_score(a) -> None:
         _resolve_geometry,
     )
 
-    game_dir, work, truth = Path(a.game_dir), Path(a.work_dir), Path(a.truth_dir)
+    game_dir, truth = Path(a.game_dir), Path(a.truth_dir)
     gj = load_game(game_dir)
     segs = gj["segments"]
     src_w, src_h = int(segs[0]["w"]), int(segs[0]["h"])
-    total = sum(int(s["frames"]) for s in segs)
-    det = json.loads((work / "detections.json").read_text(encoding="utf-8"))
-    # The truth frames are in game.json segment-global frames; the chain's frame index is
-    # the input video's. Refuse to score unless the two bases are the same length.
-    if int(det["n_frames"]) != total:
-        raise SystemExit(
-            f"frame basis mismatch: chain input has {det['n_frames']} frames, "
-            f"game.json segments {total}; refusing to score"
-        )
+    # Each chain ran on a half clip; its frame index is clip-local. The truth frames are
+    # segment-global, so map through the clip's offset, and refuse unless the chain decoded
+    # exactly the clip's segment frames.
+    chains = []
+    for w in a.work_dir:
+        work = Path(w)
+        meta = json.loads((work / CLIP_META).read_text(encoding="utf-8"))
+        if meta["game_id"] != gj["game_id"]:
+            raise SystemExit(f"{work} is a chain for {meta['game_id']}")
+        det = json.loads((work / "detections.json").read_text(encoding="utf-8"))
+        if int(det["n_frames"]) != int(meta["n_frames"]):
+            raise SystemExit(
+                f"frame basis mismatch in {work}: chain decoded {det['n_frames']} frames, "
+                f"its segments hold {meta['n_frames']}; refusing to score"
+            )
+        chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
     labels = json.loads((truth / "labels.json").read_text(encoding="utf-8"))
     manifest = json.loads((truth / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("game_id") != gj["game_id"]:
@@ -212,11 +298,18 @@ def cmd_score(a) -> None:
     half = geom.src_hfov_deg / 2.0
     yaw_min = max(yaw_min - cfg.render_yaw_padding_deg, -half)
     yaw_max = min(yaw_max + cfg.render_yaw_padding_deg, half)
-    commands, g0 = _load_commands(str(work / "camera_path.json"))
+    paths = {
+        work: _load_commands(str(work / "camera_path.json")) for _, _, work in chains
+    }
 
     def view_for(g: int):
+        hit = [(off, work) for off, n, work in chains if off <= g < off + n]
+        if not hit:
+            raise SystemExit(f"truth frame {g} is in no chain's clip")
+        off, work = hit[0]
+        commands, g0 = paths[work]
         params, yaw = _frame_view(
-            _command_for(commands, g0, g),
+            _command_for(commands, g0, g - off),
             geom,
             cfg,
             yaw_min,
@@ -285,12 +378,18 @@ def main() -> None:
     sc.add_argument(
         "--work-dir",
         required=True,
-        help="run_pipeline_chain work dir (detections.json + camera_path.json)",
+        nargs="+",
+        help="run_pipeline_chain work dirs, one per half clip (detections.json, "
+        f"camera_path.json, {CLIP_META})",
     )
     sc.add_argument("--model", required=True, help="name for the report")
     sc.add_argument("--out", required=True)
     sc.add_argument("--min-labels", type=int, default=200)
     sc.set_defaults(fn=cmd_score)
+    hc = sub.add_parser("half-clips", help="one chain input clip per active-play half")
+    hc.add_argument("--game-dir", required=True)
+    hc.add_argument("--out-dir", required=True)
+    hc.set_defaults(fn=cmd_half_clips)
     po = sub.add_parser("pool", help="pooled verdict per model over score files")
     po.add_argument("scores", nargs="+")
     po.set_defaults(fn=cmd_pool)

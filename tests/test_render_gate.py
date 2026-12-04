@@ -5,6 +5,12 @@ import training.cli.render_gate as rg
 from training.cli.render_gate import sample_frames
 
 
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():
+    """This module encodes and decodes real tiny videos: opt out of the suite's av mock."""
+    yield None
+
+
 def test_sample_frames_distinct_and_inside_ranges():
     ranges = [(3385, 38398), (44912, 79689)]
     frames = sample_frames(ranges, 200, 0)
@@ -114,3 +120,41 @@ def test_render_view_contains_its_command_point():
     mx, my = _project_maps(geom, cfg, params, yaw)
     assert rg.point_in_output(mx, my, 2500.0, 900.0)
     assert not rg.point_in_output(mx, my, 6500.0, 900.0)
+
+
+def test_segments_for_picks_overlapping_segments_in_order():
+    segs = [
+        {"seg": "b", "global_offset": 100, "frames": 100},
+        {"seg": "a", "global_offset": 0, "frames": 100},
+        {"seg": "c", "global_offset": 200, "frames": 100},
+    ]
+    assert [s["seg"] for s in rg.segments_for(segs, 150, 210)] == ["b", "c"]
+    assert [s["seg"] for s in rg.segments_for(segs, 99, 100)] == ["a", "b"]
+    assert [s["seg"] for s in rg.segments_for(segs, 0, 0)] == ["a"]
+
+
+def _tiny_video(path, n, shade):
+    import av
+
+    with av.open(str(path), "w") as oc:
+        st = oc.add_stream("libx264", rate=20)
+        st.width, st.height, st.pix_fmt = 64, 32, "yuv420p"
+        for i in range(n):
+            img = np.full((32, 64, 3), (shade + i) % 255, np.uint8)
+            for pkt in st.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
+                oc.mux(pkt)
+        for pkt in st.encode():
+            oc.mux(pkt)
+
+
+def test_remux_concat_decodes_every_frame_in_order(tmp_path):
+    import av
+
+    a, b, out = tmp_path / "a.mp4", tmp_path / "b.mp4", tmp_path / "ab.mp4"
+    _tiny_video(a, 23, 0)
+    _tiny_video(b, 17, 100)
+    assert rg.remux_concat([a, b], out) == 40
+    with av.open(str(out)) as c:
+        frames = [f.to_ndarray(format="rgb24")[0, 0, 0] for f in c.decode(video=0)]
+    assert len(frames) == 40
+    assert int(frames[22]) == 22 and abs(int(frames[23]) - 100) <= 2
