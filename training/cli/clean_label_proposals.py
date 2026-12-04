@@ -1270,6 +1270,149 @@ def cmd_link_score(a) -> None:
         Path(a.out).write_text(json.dumps(res, indent=1))
 
 
+def cmd_review_set(a) -> None:
+    """Linked labels -> a set for the far-ball labeler (``annotation_server`` far-label API:
+    ``<out-root>/<set>/manifest.json`` + ``strips/f<g>.jpg``). Every far-band label is queued
+    for a person to confirm, correct or mark "no game ball"; ``--audit-n`` near/mid labels per
+    game ride along as a cold audit of the auto-accepted bands. Frames that already carry a
+    human verdict are skipped. Each strip is a native-resolution crop centred on the hint, so
+    the labeler's persisted zoom stays on the candidate from item to item. Also reports how
+    many far labels the field-polygon gate removed (same linker run with the gate off)."""
+    import cv2  # noqa: PLC0415
+
+    from training.data_prep.segment_decode import (
+        iter_frames_from_segments,  # noqa: PLC0415
+    )
+    from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
+
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    segs = gj["segments"]
+    offs = dd.seg_offsets(segs)
+    inv = sorted((int(s["global_offset"]), s["seg"]) for s in segs)
+    poly = gj["field_polygon"]
+    geom = build_field_geometry(np.asarray(poly, float))
+    if not geom.valid:
+        raise SystemExit(f"{gj['game_id']}: invalid field geometry")
+    edges = dd.field_edges(poly)
+    rows, frames = _verified_rows(Path(a.props), offs, a.min_k)
+    kw = {"min_backed": a.min_backed, "static_px": a.static_px}
+    labels, st = link_bursts(rows, frames, geom, **kw)
+    open_labels, _ = link_bursts(rows, frames, geom, infield_margin=1e9, **kw)
+
+    def band(xy):
+        return depth_band(xy, edges)
+
+    far_on = sum(band(v[:2]) == "far" for v in labels.values())
+    far_off = sum(band(v[:2]) == "far" for v in open_labels.values())
+    far_off_outside = sum(
+        band(v[:2]) == "far"
+        and not bool(geom.is_in_support(np.asarray([v[:2]], float), margin_px=0.0)[0])
+        for v in open_labels.values()
+    )
+    balls, novis = human_gt(game_dir, offs)
+    have_human = set(balls) | novis
+    by_band: dict[str, list[int]] = {b: [] for b in BANDS}
+    for g, v in labels.items():
+        if g not in have_human:
+            by_band[band(v[:2])].append(g)
+    rng = np.random.default_rng(a.seed)
+    nm = sorted(by_band["mid"] + by_band["near"])
+    audit = sorted(
+        int(g) for g in rng.choice(nm, size=min(a.audit_n, len(nm)), replace=False)
+    )
+    items = sorted(by_band["far"]) + audit
+    w, h = int(segs[0]["w"]), int(segs[0]["h"])
+    cw, ch = min(a.crop_w, w), min(a.crop_h, h)
+    set_id = f"{gj['game_id']}__{a.set_tag}"
+    out = Path(a.out_root) / set_id
+    if (out / "labels.json").exists():
+        raise SystemExit(f"{out} already has human labels; refusing to overwrite")
+    (out / "strips").mkdir(parents=True, exist_ok=True)
+    bursts = {g: b for b in _bursts(frames, 8) for g in b}
+    recs = []
+    for g in items:
+        x, y, s = labels[g]
+        x0 = int(min(max(0, round(x - cw / 2)), w - cw))
+        y0 = int(min(max(0, round(y - ch / 2)), h - ch))
+        ctxp = [
+            {"x": labels[o][0], "y": labels[o][1], "df": o - g}
+            for o in bursts.get(g, [])
+            if o != g and o in labels
+        ]
+        i = max(k for k in range(len(inv)) if inv[k][0] <= g)
+        recs.append(
+            {
+                "frame_idx": g,
+                "file": f"f{g:06d}.jpg",
+                "seg": inv[i][1],
+                "f": g - inv[i][0],
+                "hint_x": round(x, 1),
+                "hint_y": round(y, 1),
+                "seeded": True,
+                "hint_conf": round(s, 4),
+                "band": band((x, y)),
+                "reason": "far" if g in by_band["far"] else "audit",
+                "crop_x0": x0,
+                "crop_y0": y0,
+                "crop_w": cw,
+                "crop_h": ch,
+                "context": ctxp,
+            }
+        )
+    want = {r["frame_idx"]: r for r in recs}
+    n = 0
+    for g, bgr in iter_frames_from_segments(
+        game_dir, segs, sorted(want), gj.get("video_rotation", 0), strict=True
+    ):
+        r = want[g]
+        crop = bgr[r["crop_y0"] : r["crop_y0"] + ch, r["crop_x0"] : r["crop_x0"] + cw]
+        cv2.imwrite(
+            str(out / "strips" / r["file"]), crop, [cv2.IMWRITE_JPEG_QUALITY, 92]
+        )
+        n += 1
+    if n != len(want):
+        raise SystemExit(f"{set_id}: decoded {n}/{len(want)} frames")
+    manifest = {
+        "set": set_id,
+        "game_id": gj["game_id"],
+        "clip": str(game_dir),
+        "frame_basis": "game.json segments global_offset + f",
+        "fps": gj.get("fps"),
+        "src_w": w,
+        "src_h": h,
+        "crop_w": cw,
+        "crop_h": ch,
+        "full_frame": False,
+        "review_all": True,
+        "criteria": f"linked open-model labels, min_k {a.min_k} min_backed {a.min_backed} "
+        f"static_px {a.static_px}; far band all, near/mid audit {len(audit)}",
+        "hint_source": "open-model cascade + burst linker (machine hint; person confirms)",
+        "polygon": poly,
+        "polygon_source": gj.get("field_polygon_source"),
+        "priority": a.priority,
+        "n_frames": len(recs),
+        "frames": recs,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    print(
+        json.dumps(
+            {
+                "set": set_id,
+                "items": len(recs),
+                "far": len(by_band["far"]),
+                "audit": len(audit),
+                "auto_mid_near": len(nm),
+                "skipped_human": sum(g in have_human for g in labels),
+                "far_gate_on": far_on,
+                "far_gate_off": far_off,
+                "far_gate_off_outside_polygon": far_off_outside,
+                "offfield_rows": st["offfield_rows"],
+            }
+        )
+    )
+
+
 def cmd_export(a) -> None:
     """Cascade proposals -> a trainer detections file (``{seg,f,x,y,conf}``, the schema
     ``build_reference_label_dataset --detections-dir`` reads): conf = mean confidence over all labelers
@@ -1395,6 +1538,19 @@ def main() -> None:
     ls.add_argument("--static-px", nargs="+", type=float, default=[6.0, 15.0])
     ls.add_argument("--radius", type=float, default=30.0)
     ls.add_argument("--out", default=None)
+    rs = sub.add_parser("review-set")
+    rs.add_argument("--props", required=True)
+    rs.add_argument("--game-dir", required=True)
+    rs.add_argument("--out-root", default="D:/training_data/far_label")
+    rs.add_argument("--set-tag", default="cleanlink_far")
+    rs.add_argument("--min-k", type=int, required=True)
+    rs.add_argument("--min-backed", type=int, required=True)
+    rs.add_argument("--static-px", type=float, required=True)
+    rs.add_argument("--audit-n", type=int, default=2)
+    rs.add_argument("--seed", type=int, default=0)
+    rs.add_argument("--crop-w", type=int, default=2048)
+    rs.add_argument("--crop-h", type=int, default=1024)
+    rs.add_argument("--priority", type=int, default=50)
     m = sub.add_parser("aim")
     m.add_argument("--game-dir", required=True)
     m.add_argument("--dumps", nargs="+", required=True)
@@ -1427,6 +1583,7 @@ def main() -> None:
         "export": cmd_export,
         "link": cmd_link,
         "link-score": cmd_link_score,
+        "review-set": cmd_review_set,
         "clicks": cmd_clicks,
     }[a.cmd](a)
 
