@@ -27,37 +27,31 @@ Soccer-cam has a modular camera system. See [ADDING_A_CAMERA.md](ADDING_A_CAMERA
 
 | Item | Approx. Cost | Notes |
 |------|-------------|-------|
-| 180-degree security camera | $200-300 | See compatible cameras above |
-| 16' telescoping tripod | $100-150 | Taller = better angle |
+| 180-degree security camera | ~$120-230 | See compatible cameras above |
+| Tall tripod or mast (12-15 ft) | ~$150-200 | Taller = better angle |
 | 128GB+ microSDXC card | ~$20 | For camera recording storage |
-| 12V DC battery pack (5A + USB) | ~$70 | Powers camera + optional router |
-| 16'+ DC extension cable (5.5x2.5mm) | ~$10 | Runs power up the tripod |
-| Universal pole mount bracket | ~$10 | Attaches camera to tripod |
-| Nut + washer for bracket | <$1 | Secures bracket to tripod mount |
-| Non-slip drawer liner | ~$10 | Prevents camera from sliding |
-| Metal pipe strap | ~$5 | Secures camera to bracket |
-| Ethernet cable | ~$5 | Connects camera to network |
-| (Optional) USB wireless router | ~$40 | For field preview on phone |
+| PoE injector with 12V DC input | ~$35-50 | Powers the camera through the ethernet cable; the cheaper injectors need a wall outlet |
+| Portable battery pack | ~$30-80 | Powers the PoE injector at the field (there is no outlet at a pitch) |
+| Outdoor-rated ethernet cable, at least as long as the mast is tall (15 ft+) | ~$10-30 | Injector's PoE Out port to the camera's waterproof connector; the 1 m cable in the box is too short |
+| Universal pole mount bracket | ~$10 | Bought separately; holds the camera on the mast and tilts it down toward the pitch |
+| (Optional) Portable Wi-Fi router | ~$30-50 | Only to check the framing from your phone |
 | (Optional) Braided cable sleeve | ~$10 | Cable management |
 
-**Total: under $600**
+**Total: about $400-600**
 
 ## Physical Setup
 
 1. Insert the microSDXC card into the camera
-2. Attach the wedge adapter to the top of the tripod using the washer and nut
-3. Attach metal pipe strap to one side of the wedge adapter
-4. Place non-slip drawer liner on top of the wedge adapter
-5. Place the camera on top (right-side up) and secure with the pipe strap
-6. Adjust the wedge adapter to angle the camera slightly downward toward the field
-7. Connect the DC extension cable between battery pack and camera
+2. Fix the pole mount bracket to the top of the mast; the camera bolts to it through the threaded hole on its underside
+3. Tilt the bracket so the camera looks slightly down toward the field
+4. Run the ethernet cable from the camera down the mast to the PoE injector's PoE Out port
+5. Connect the battery pack to the PoE injector's 12V DC input
 
 ### Optional: Field Preview Setup
-1. Connect ethernet cable between wireless router and camera
-2. Connect USB power from router to battery pack
-3. On your phone, connect to the router's WiFi
-4. Open a browser and navigate to the camera's IP address
-5. Log in and use the live preview to aim the camera
+1. Connect the portable router to the PoE injector's LAN In port
+2. On your phone, connect to the router's Wi-Fi
+3. Open a browser and navigate to the camera's IP address
+4. Log in and use the live preview to aim the camera
 
 ## Camera Configuration
 
@@ -99,8 +93,8 @@ baichuan_port = 9000
 
 ### After the Game
 1. Power off the battery pack (stops recording)
-2. At home, connect the camera to your network via ethernet
-3. Power on the battery pack to start the camera
+2. At home, connect the PoE injector's LAN In port to your router
+3. Power the PoE injector (battery pack or wall adapter) to start the camera
 4. Run soccer-cam -- it will detect the camera, download recordings, and process them
 5. Once downloads complete (check logs or NTFY notification), you can unplug the camera
 

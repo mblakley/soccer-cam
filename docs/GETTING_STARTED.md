@@ -14,15 +14,15 @@ You need a 180-degree panoramic IP camera and a way to mount and power it at the
 
 | Item | Cost | Notes |
 |------|------|-------|
-| 180-degree IP camera | $200-300 | See supported models below |
-| 128GB+ microSD card | ~$20 | Goes in the camera |
-| 16-foot telescoping tripod | $100-150 | Taller is better for viewing angle |
-| 12V DC battery pack (5A output) | ~$70 | Powers the camera for 2+ hours |
-| DC extension cable (5.5x2.5mm, 16ft+) | ~$10 | Runs power up the tripod |
-| Universal pole mount bracket | ~$10 | Attaches camera to tripod head |
-| Ethernet cable | ~$5 | Connects camera to your home network after the game |
+| 180-degree IP camera | ~$120-230 | See supported models below |
+| 128GB+ microSD card | ~$20 | Goes in the camera; it records to the card |
+| Tall tripod or mast (12-15 ft) | ~$150-200 | Taller is better for the viewing angle |
+| PoE injector with 12V DC input | ~$35-50 | Powers the camera through the ethernet cable (the cheaper injectors need a wall outlet) |
+| Portable battery pack | ~$30-80 | Powers the PoE injector at the field, for a full game |
+| Outdoor-rated ethernet cable, at least as long as the mast is tall (15 ft+) | ~$10-30 | From the injector's PoE Out port up to the camera; the 1 m cable in the camera's box is too short |
+| Universal pole mount bracket | ~$10 | Bought separately; holds the camera on the mast and tilts it toward the pitch |
 
-**Total: ~$400-550**
+**Total: about $400-600**
 
 ### Supported Cameras
 
@@ -34,9 +34,7 @@ You need a 180-degree panoramic IP camera and a way to mount and power it at the
 
 ### Optional
 
-- USB-powered wireless router (~$40) -- lets you preview the camera feed from your phone at the field
-- Non-slip drawer liner (~$10) -- prevents camera from sliding on the mount
-- Metal pipe strap (~$5) -- secures camera to bracket
+- Portable Wi-Fi router (~$30-50) -- only to check the framing from your phone at the field
 - Braided cable sleeve (~$10) -- keeps cables tidy
 
 For detailed hardware assembly instructions, see [HARDWARE_SETUP.md](HARDWARE_SETUP.md).
@@ -48,9 +46,9 @@ For detailed hardware assembly instructions, see [HARDWARE_SETUP.md](HARDWARE_SE
 ### Physical Setup (One-Time)
 
 1. Insert the microSD card into the camera
-2. Mount the camera on the tripod using the bracket and pipe strap
-3. Plug the camera into your home router with an ethernet cable (a Reolink Duo 3 PoE goes through its PoE injector, which also powers it)
-4. Power the camera (PoE injector, battery pack or wall adapter)
+2. Mount the camera on the mast with the pole mount bracket
+3. At home, connect the camera's ethernet cable to the PoE injector's PoE Out port, and the injector's LAN In port to your home router
+4. Power the PoE injector (from the battery pack, or a wall adapter at home); it powers the camera through the cable
 
 There is nothing to change in your router or in the camera's network settings.
 

@@ -327,25 +327,88 @@ async def test_blocked_game_clip_reports_why_it_is_not_delivered():
         await source.blocked(item, "again")
 
 
+def _refused_start(client, wording="reworded by TTT"):
+    # The wording is deliberately not TTT's: the claim must not depend on it (SC-L21).
+    client.start_clip_request.side_effect = TTTApiError(
+        wording, status_code=400, response_body=json.dumps({"detail": wording})
+    )
+
+
 @pytest.mark.asyncio
 async def test_claim_clip_already_started_is_ours_to_continue():
     source, client = _source()
-    detail = "Cannot start a request with status 'in_progress'. Must be 'pending'."
-    client.start_clip_request.side_effect = TTTApiError(
-        detail, status_code=400, response_body=json.dumps({"detail": detail})
-    )
+    _refused_start(client)
+    client.current_user_id.return_value = "me"
+    client.get_clip_request.return_value = {
+        "id": "w-1",
+        "status": "in_progress",
+        "camera_manager": {"user_id": "me"},
+    }
     assert await source.claim(_item(CLIP)) == {}
+    client.get_clip_request.assert_called_once_with("w-1")
+
+
+@pytest.mark.asyncio
+async def test_claim_clip_in_progress_for_someone_else_is_not_taken():
+    """Codex review (SC-L21): handed to another camera manager between the refused
+    start and the status read: not ours, so not cut by this install."""
+    source, client = _source()
+    _refused_start(client)
+    client.current_user_id.return_value = "me"
+    client.get_clip_request.return_value = {
+        "id": "w-1",
+        "status": "in_progress",
+        "camera_manager": {"user_id": "someone-else"},
+    }
+    assert await source.claim(_item(CLIP)) is None
+
+
+@pytest.mark.asyncio
+async def test_claim_clip_in_progress_with_no_known_owner_fails_this_try():
+    source, client = _source()
+    _refused_start(client)
+    client.current_user_id.return_value = "me"
+    client.get_clip_request.return_value = {"id": "w-1", "status": "in_progress"}
+    with pytest.raises(TTTApiError):
+        await source.claim(_item(CLIP))
 
 
 @pytest.mark.parametrize("status", ["cancelled", "fulfilled"])
 @pytest.mark.asyncio
 async def test_claim_clip_closed_after_poll_stops_processing(status):
     source, client = _source()
-    detail = f"Cannot start a request with status '{status}'. Must be 'pending'."
-    client.start_clip_request.side_effect = TTTApiError(
-        detail, status_code=400, response_body=json.dumps({"detail": detail})
-    )
+    _refused_start(client)
+    client.get_clip_request.return_value = {"id": "w-1", "status": status}
     assert await source.claim(_item(CLIP)) is None
+
+
+@pytest.mark.asyncio
+async def test_claim_clip_still_pending_after_a_refused_start_fails_this_try():
+    source, client = _source()
+    _refused_start(client)
+    client.get_clip_request.return_value = {"id": "w-1", "status": "pending"}
+    with pytest.raises(TTTApiError):
+        await source.claim(_item(CLIP))
+
+
+@pytest.mark.asyncio
+async def test_claim_clip_gone_after_a_refused_start_is_skipped():
+    source, client = _source()
+    _refused_start(client)
+    client.get_clip_request.side_effect = TTTApiError("gone", status_code=404)
+    assert await source.claim(_item(CLIP)) is None
+
+
+@pytest.mark.asyncio
+async def test_claim_clip_taken_by_another_manager_is_skipped(caplog):
+    """SC-L21: TTT's 409 (another camera manager took the unassigned request) is
+    skipped and logged at INFO, not raised as an error."""
+    source, client = _source()
+    client.start_clip_request.side_effect = TTTApiError("taken", status_code=409)
+    with caplog.at_level("INFO"):
+        assert await source.claim(_item(CLIP)) is None
+    assert not [r for r in caplog.records if r.levelname in ("ERROR", "WARNING")]
+    client.get_clip_request.assert_not_called()
 
 
 @pytest.mark.asyncio
