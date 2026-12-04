@@ -387,10 +387,33 @@ class ClipProcessor(QueueProcessor):
                 pass
             await asyncio.sleep(self.ttt_retry_seconds)
 
+    async def _highlight_settled(self, task: HighlightCompilationTask) -> bool:
+        """True when TTT already has a final result for this reel."""
+        get = getattr(self.api_client, "get_highlight", None)
+        if get is None:
+            return False
+        try:
+            reel = await get(task.highlight_id)
+        except Exception as exc:  # noqa: BLE001 -- unknown: build it as before
+            logger.warning(
+                "CLIP_PROC: could not check highlight %s: %s", task.highlight_id, exc
+            )
+            return False
+        if reel is None:
+            logger.info("CLIP_PROC: highlight %s no longer exists", task.highlight_id)
+            return True
+        return reel.get("status") in ("ready", "failed")
+
     async def _process_highlight(self, task: HighlightCompilationTask) -> None:
         """Compile a highlight reel, upload to YouTube, and update the API."""
         ledger_key = f"highlight:{task.highlight_id}"
         youtube_video_id = await self._already_uploaded(ledger_key)
+
+        if youtube_video_id is None and await self._highlight_settled(task):
+            # TTT already recorded this reel (a restart after it acknowledged
+            # and the receipt was cleared, before the queue let go of the task):
+            # don't compile and upload it again.
+            return
 
         if youtube_video_id is None:
             success = await task.execute()
