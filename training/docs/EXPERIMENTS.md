@@ -4,6 +4,71 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-FO-01: field outline v3 trained on human-set polygons only, with no-field frames — beats v2 on every held-out placement (2026-12-03)
+
+**Question:** can the field-outline model be trained from Mark's hand-set field polygons alone,
+with no model's output anywhere in the labels, and match or beat v2 on placements neither model
+trained on?
+
+**Label lineage (checked from the data).** v2's 2,278 training labels were all labels from a
+reference model, generated 2026-06-14; none of the human polygons were used. The human polygons
+are the 10-point `field_polygon` in each game's `game.json` with source `human` (38 outlines set
+in April 2026) or `human_field_edit` (39 saves from the field editor, July 2026). Some editor
+saves started from an automatic outline, which Mark then corrected by hand; where the starting
+outline was recorded, every point had been moved. The saved polygon is what is used here.
+
+**Data.** `training.cli.generate_field_outline_labels` reads those polygons from the registry's
+games. It excludes `camera__` recordings, registry-excluded games, processed (not raw) video,
+polygons noted as excluded, and anything that is not exactly 10 points. 60 games remain. 30
+frames are sampled per game. Frames whose camera pose differs from the game's typical frame
+(setup and teardown: walls, a car, a re-aimed camera) are dropped by a gradient-similarity check
+(similarity to the medoid frame < 0.6), which removed 57 frames. That leaves 1,743 field frames.
+Labels are the polygon's 10 points with a per-point score of 1 inside the frame and 0 outside.
+
+**No-field frames.** The first v3 run (no-field frames absent) passed the runtime gate on every
+frame from recordings with no pitch in view (rooms, walls), where v2 passed none. So 16 frames
+were sampled from each of 13 recordings with no pitch in view, all scores 0. Two samples of a
+one-second clip got the same file name, so 207 distinct frames were written. Every one was checked
+on contact sheets. 22 were rejected and moved aside with reasons
+(`review_rejected/rejected.json` in the dataset): 16 (8 each) from two recordings that show a real
+outdoor game, 4 showing an indoor futsal court, and 2 with a TV showing a match. That leaves 185
+no-field frames. (The label builder now gives such same-second samples distinct names.)
+
+**Split.** Placements are clustered by team and venue only (`--no-iou-merge`; IoU merging chained
+unrelated venues into one 622-frame test set). Test: 6 field placements v2 never trained on
+(heat Chili 2024-06-20, heat Chili Vortex 2026-05-27, heat Irondequoit 2026-06-04, flash RNYFC
+MLS Next 2024-10-04, flash Hershey 2024-05-25, flash Saratoga 2025-05-03) plus 2 no-field
+recordings. Train 1,554 / val 165 / test 209 frames (177 field + 32 no-field).
+
+**Training.** ResNet18 from torchvision's ImageNet weights; v2 not used for weights or labels.
+100 epochs max, patience 15. The checkpoint is chosen by the fewest no-field gate passes on
+validation, then the lowest pixel error. Best epoch 29 of 44.
+
+**Result** (held-out test, `training.cli.eval_field_outline`; JSON: `F:/training_checkpoints/field_outline/v3/run_field_outline_v3_neg/eval_heldout.json`,
+the exported ONNX in `eval_heldout_onnx.json`; the first run in `.../run_field_outline_v3_without_no_field/eval_heldout.json`):
+
+| model | px mean | px median | px p95 | IoU | IoU ≥ 0.90 | gate pass (field) | gate pass (no field) |
+|---|---|---|---|---|---|---|---|
+| **v3 (with no-field frames)** | **19.2** | **16.5** | **40.8** | **0.897** | **0.66** | **1.00** | **0.00** |
+| v3 without no-field frames | 23.6 | 22.0 | 45.3 | 0.876 | 0.35 | 1.00 | 1.00 |
+| v2 | 54.2 | 25.0 | 192.8 | 0.814 | 0.00 | 0.69 | 0.00 |
+
+Pixel error is in 768x384 model space over points inside the frame; the gate is at least 6 of
+10 points scoring ≥ 0.5. v3 has the lowest pixel error on all 6 field placements (13.1–23.5 px
+against v2's 44.2–69.2). Its IoU is above v2's on all six and within 0.015 of the first v3 run on
+the two where that run is higher. v2's error is concentrated on near-sideline points 1 and 3
+(190 and 165 px): it places them close to the corners, so its near edge cuts across the field.
+v2's gate fails on most Saratoga and RNYFC frames.
+
+The exported ONNX keeps v2's interface (fp16 input `[1,3,384,768]`, `keypoints [1,10,2]`,
+`scores [1,10]`). It passes `export_field_outline --check`: the signature, the drop-in through
+`field_detector` on 20 frames, and parity with the checkpoint at 0.24 px maximum. Its held-out
+numbers equal the checkpoint's.
+
+**Conclusion:** v3 replaces v2. Human-set polygons are enough, and frames with no pitch are what
+teach the gate to refuse a frame without a field.
+
+
 ## EXP-ENC-15: how high the recorder can go, and for how long — 35 Mbps is the default; no rate was free of missing frames (2026-11-29)
 
 **Question:** EXP-ENC-14 recorded two minutes at 30 Mbps. What is the highest rate the camera can
