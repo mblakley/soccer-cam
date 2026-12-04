@@ -18,7 +18,7 @@ The exported ONNX keeps v2's interface and passes `export_field_outline --check`
 - Publish v3 as an open release.
 - Move the consumers that still use v2 to v3:
   - the published model the pipeline's `field_detect` step loads under the `field_outline` key;
-  - `reolink-firmware-patching/fieldroi`, which reads `field_outline_v2.onnx` (re-export the
+  - `fieldroi/` in the firmware repository (reolink-duo3-tweaks), which reads `field_outline_v2.onnx` (re-export the
     `.frw` and re-run its parity test).
 
 
