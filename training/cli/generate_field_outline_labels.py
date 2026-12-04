@@ -33,6 +33,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import logging
 import math
@@ -183,7 +184,7 @@ def _segment_videos(game: HumanGame) -> list[Path]:
         else:
             hits = sorted(
                 h
-                for h in game.video_dir.glob(name + "*")
+                for h in game.video_dir.glob(glob.escape(name) + "*")
                 if h.suffix.lower() in _VIDEO_EXTS
             )
             if hits:
@@ -427,9 +428,10 @@ def process_negative(reg: dict, args) -> dict:
     """Write all-zero "no field" labels for a recording with no pitch in view."""
     gid = reg["game_id"]
     vd = Path(reg["path"])
-    if vd.is_file():
-        vd = vd.parent
-    videos = sorted(p for p in vd.glob("*") if p.suffix.lower() in _VIDEO_EXTS)
+    if vd.is_file():  # one reviewed recording: never its neighbours
+        videos = [vd]
+    else:
+        videos = sorted(p for p in vd.glob("*") if p.suffix.lower() in _VIDEO_EXTS)
     labels_dir = args.output_root / "labels" / gid
     frames_dir = args.output_root / "frames" / gid
     _fresh_dirs(labels_dir, frames_dir)
@@ -485,6 +487,9 @@ def main() -> None:
 
     games, skipped = discover_human_games(args.registry)
     if args.only:
+        unknown = set(args.only) - {g.game_id for g in games}
+        if unknown:
+            raise SystemExit(f"--only: not a usable human-set game: {sorted(unknown)}")
         games = [g for g in games if g.game_id in set(args.only)]
     for gid, why in skipped:
         logger.info("skip %-55s %s", gid, why)
@@ -503,6 +508,13 @@ def main() -> None:
         return
 
     args.output_root.mkdir(parents=True, exist_ok=True)
+    if not args.only:  # a full build: drop games this build no longer includes
+        keep = {g.game_id for g in games} | set(args.negative_games)
+        for sub in ("labels", "frames"):
+            for d in (args.output_root / sub).glob("*"):
+                if d.is_dir() and d.name not in keep:
+                    logger.info("remove %s (not in this build)", d)
+                    shutil.rmtree(d)
     results = []
     for g in games:
         r = process_game(g, args)
