@@ -3296,3 +3296,32 @@ and the installer and Docker image carried those files, including `stitch_apply.
 tools that open a root shell on a camera. Owners running the custom firmware already
 have its checkout. This is also the first step of moving the firmware tree to its own
 repository.
+
+## Decision: save recording publication before archive (2026-12-02)
+
+YouTube can finish before Team Tech Tools accepts the recording report. Save
+the report outside the working recording folder so the archive can reclaim
+footage after local persistence. Use the original registration's endpoint,
+team and recording ID for retries. Keep both video IDs and each view's timing
+in the report, including when YouTube uploading is later turned off.
+
+Team Tech Tools stores both views for a registered recording even when it
+cannot choose a game. A valid response with either match outcome settles the
+retry. Camera managers can choose the game in Team Tech Tools.
+
+## Decision: select a managed recording team in setup (2026-12-02)
+
+For a Soccer Cam installation, use the chosen recording team for both schedule
+lookup and new recordings. A signed-in camera manager with one team can use
+that team automatically. When more than one team is available, ask the operator
+to choose. If access to the saved team is removed, the operator can change it
+in Settings. Late files and reports keep the recorded destination of their
+group.
+
+## Decision: keep the full capture for schedule-only processing (2026-12-02)
+
+Schedule entries identify candidate games. The packet-derived recording spans
+confirm the footage overlaps a game and exclude gaps and skipped material.
+Require one eligible game when NTFY is disabled. Keep the full capture because
+the schedule provides no operator-confirmed trim points. Before the first
+upload, resolve the stored Team Tech Tools team and camera recording.

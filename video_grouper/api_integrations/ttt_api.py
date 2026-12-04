@@ -25,6 +25,26 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+def managed_team_choices(assignments: Any) -> dict[str, str]:
+    """Names by team ID from the signed-in camera manager's assignments."""
+    if not isinstance(assignments, list):
+        return {}
+    return {
+        row["team_id"]: str(row.get("team_name") or "")
+        for row in assignments
+        if isinstance(row, dict)
+        and isinstance(row.get("team_id"), str)
+        and row["team_id"]
+    }
+
+
+def select_recording_team(choices: dict[str, str], configured_id: str) -> str | None:
+    """Use the configured managed team, or the sole choice for legacy installs."""
+    if configured_id:
+        return configured_id if configured_id in choices else None
+    return next(iter(choices)) if len(choices) == 1 else None
+
+
 class TTTApiError(Exception):
     """Raised when a TTT API call fails."""
 
@@ -84,9 +104,34 @@ def resolve_api_base_url(configured: str | None = "") -> str:
     # dynamically rather than as a static import mypy would chase.
     try:
         built = importlib.import_module("video_grouper.utils._ttt_config")
-        return str(built.TTT_API_BASE_URL).rstrip("/")
+        override = str(built.TTT_API_BASE_URL).strip().rstrip("/")
     except (ImportError, AttributeError):
         return _DEFAULT_API_BASE_URL
+    return override or _DEFAULT_API_BASE_URL
+
+
+def read_saved_session(token_file: Path, api_base_url: str) -> dict[str, Any] | None:
+    """Read saved tokens only when they belong to the selected endpoint."""
+    try:
+        data = json.loads(token_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError):
+        logger.warning("Could not read the saved Team Tech Tools session")
+        return None
+    if not isinstance(data, dict) or data.get("api_base_url") != api_base_url:
+        return None
+    return data
+
+
+def saved_session_path(storage_path: str | Path, api_base_url: str) -> Path:
+    """Keep alternate environments away from the default binary's token file."""
+    api_base_url = api_base_url.strip().rstrip("/")
+    directory = Path(storage_path) / "ttt"
+    if api_base_url == _DEFAULT_API_BASE_URL:
+        return directory / "tokens.json"
+    endpoint = hashlib.sha256(api_base_url.encode("utf-8")).hexdigest()
+    return directory / f"tokens-{endpoint}.json"
 
 
 class TTTApiClient:
@@ -107,11 +152,10 @@ class TTTApiClient:
     REFRESH_BACKOFF_SECONDS = 60.0
 
     def __init__(self, api_base_url: str, storage_path: str) -> None:
-        self.api_base_url = api_base_url.rstrip("/")
+        self.api_base_url = api_base_url.strip().rstrip("/")
         self.storage_path = Path(storage_path)
 
-        self._token_dir = self.storage_path / "ttt"
-        self._token_file = self._token_dir / "tokens.json"
+        self._token_file = saved_session_path(self.storage_path, self.api_base_url)
 
         self._access_token: str | None = None
         self._refresh_token_value: str | None = None
@@ -135,23 +179,20 @@ class TTTApiClient:
 
     def _load_tokens(self) -> None:
         """Load stored tokens from disk, if available."""
-        if not self._token_file.exists():
-            logger.debug("No stored TTT tokens found at %s", self._token_file)
-            return
         try:
-            data = json.loads(self._token_file.read_text(encoding="utf-8"))
-            self._access_token = data.get("access_token")
-            self._refresh_token_value = data.get("refresh_token")
-            self._expires_at = data.get("expires_at")
             self._token_mtime = self._token_file.stat().st_mtime
-            logger.debug("Loaded TTT tokens from %s", self._token_file)
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.warning("Failed to load TTT tokens: %s", exc)
+        except OSError:
+            self._token_mtime = None
+        data = read_saved_session(self._token_file, self.api_base_url) or {}
+        self._access_token = data.get("access_token")
+        self._refresh_token_value = data.get("refresh_token")
+        self._expires_at = data.get("expires_at")
 
     def _save_tokens(self) -> None:
         """Persist current tokens to disk."""
-        self._token_dir.mkdir(parents=True, exist_ok=True)
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
         data = {
+            "api_base_url": self.api_base_url,
             "access_token": self._access_token,
             "refresh_token": self._refresh_token_value,
             "expires_at": self._expires_at,
@@ -196,12 +237,20 @@ class TTTApiClient:
         return bool(self._refresh_token_value or self.is_authenticated())
 
     def clear_session(self) -> None:
-        """Forget the stored session (sign out)."""
-        self._access_token = None
-        self._refresh_token_value = None
-        self._expires_at = None
-        self._token_mtime = None
-        self._token_file.unlink(missing_ok=True)
+        """Forget the stored session (sign out).
+
+        Under the refresh lock: a refresh in flight finishes (and saves) first,
+        then is deleted, instead of writing the session back after sign-out."""
+        from video_grouper.utils.locking import FileLock
+
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(self._token_file), timeout=30):
+            self._access_token = None
+            self._refresh_token_value = None
+            self._expires_at = None
+            self._token_mtime = None
+            if read_saved_session(self._token_file, self.api_base_url) is not None:
+                self._token_file.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # Auth (TTT device sign-in)
@@ -250,7 +299,7 @@ class TTTApiClient:
     def refresh_token(self) -> None:
         """Swap the stored refresh token for a new session via TTT.
 
-        Several clients share tokens.json (app, web server, per-step clients).
+        Several clients share one endpoint's token file (app, web server, per-step clients).
         Refresh under a file lock and re-read first: if another instance already
         refreshed, adopt its tokens instead of spending the same refresh token
         twice (a rotated-out refresh token is rejected, and reuse can revoke
@@ -258,7 +307,7 @@ class TTTApiClient:
         """
         from video_grouper.utils.locking import FileLock
 
-        self._token_dir.mkdir(parents=True, exist_ok=True)
+        self._token_file.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(self._token_file), timeout=30):
             stale = self._refresh_token_value
             self._sync_from_disk()
@@ -342,14 +391,27 @@ class TTTApiClient:
             return False
 
     def current_user_id(self) -> str | None:
-        """Return the authenticated user's id (JWT `sub` claim), or None."""
-        if not self._access_token:
+        """Return the current local sign-in's user ID without a network call."""
+        with self._auth_lock:
+            self._sync_from_disk()
+            access_token = self._access_token
+        if not access_token:
             return None
         try:
-            payload = _decode_jwt_payload(self._access_token)
+            payload = _decode_jwt_payload(access_token)
         except Exception:
             return None
         return payload.get("sub")
+
+    def close(self) -> None:
+        """Release the connection pool when a short-lived client is finished."""
+        self._http.close()
+
+    def access_token_for_request(self) -> str | None:
+        """Get the current user JWT for another transport sharing this sign-in."""
+        if self.ensure_signed_in():
+            return self._access_token
+        return None
 
     def check_entitlement(self, entitlement_key: str) -> bool:
         """Return True if the current user holds the named entitlement.
@@ -513,6 +575,49 @@ class TTTApiClient:
         url = f"{self.api_base_url}/api/internal/device-link/clip-requests"
         logger.debug("Fetching pending clip requests from %s", url)
         return self._request("GET", url)
+
+    def get_recorded_clip_requests(self, machine_id: str) -> Any:
+        """List exact-recording requests for this installation."""
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded"
+        return self._request("GET", url, params={"machine_id": machine_id})
+
+    def claim_recorded_clip_request(
+        self, request_id: str, machine_id: str, recording_id: str
+    ) -> Any:
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/claim"
+        return self._request(
+            "PATCH",
+            url,
+            params={"machine_id": machine_id, "recording_id": recording_id},
+        )
+
+    def release_recorded_clip_request(
+        self, request_id: str, machine_id: str, recording_id: str
+    ) -> Any:
+        """Hand a claimed request back: this install can't cut it after all, so the
+        camera manager fulfils it by hand."""
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/release"
+        return self._request(
+            "PATCH",
+            url,
+            params={"machine_id": machine_id, "recording_id": recording_id},
+        )
+
+    def fulfill_recorded_clip_request(
+        self,
+        request_id: str,
+        machine_id: str,
+        recording_id: str,
+        url: str,
+        notes: str | None = None,
+    ) -> Any:
+        endpoint = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/fulfill"
+        return self._request(
+            "PATCH",
+            endpoint,
+            params={"machine_id": machine_id, "recording_id": recording_id},
+            json={"fulfilled_url": url, "fulfilled_notes": notes},
+        )
 
     def start_clip_request(self, request_id: str) -> Any:
         """Mark a clip request as started.
@@ -764,6 +869,11 @@ class TTTApiClient:
         game_id: str | None = None,
         full_field_video_url: str | None = None,
         recording_group_dir: str | None = None,
+        tracked_playback_timeline: dict[str, Any] | None = None,
+        full_field_playback_timeline: dict[str, Any] | None = None,
+        recording_id: str | None = None,
+        *,
+        exact_game: bool = False,
     ) -> dict[str, Any]:
         """Attach a recording's uploaded videos to its TTT game.
 
@@ -773,7 +883,9 @@ class TTTApiClient:
         to from the TTT schedule, when known; TTT attaches to it directly.
         Without it, TTT matches on ``recorded_at``. ``recording_group_dir`` is
         the recording's folder name (the ``file_group`` its files were
-        registered under), so TTT links the videos to that recording.
+        registered under). ``recording_id`` identifies that recording even if
+        another camera uses the same folder name. Scheduled reports use
+        ``exact_game`` to keep the upload for review if the selected game disappears.
 
         POST {api_base_url}/api/internal/device-link/auto-match-video
         """
@@ -789,7 +901,16 @@ class TTTApiClient:
             body["game_id"] = game_id
         if recording_group_dir:
             body["recording_group_dir"] = recording_group_dir
+        if recording_id:
+            body["recording_id"] = recording_id
+        if tracked_playback_timeline:
+            body["tracked_playback_timeline"] = tracked_playback_timeline
+        if full_field_playback_timeline:
+            body["full_field_playback_timeline"] = full_field_playback_timeline
         logger.debug("Auto-matching video for team %s at %s", team_id, recorded_at)
+        if exact_game:
+            exact_url = f"{self.api_base_url}/api/internal/device-link/auto-match-video/exact-game"
+            return self._request("POST", exact_url, json=body)
         return self._request("POST", url, json=body)
 
     # ------------------------------------------------------------------
@@ -1120,6 +1241,37 @@ class TTTApiClient:
             body["pipeline_preset"] = pipeline_preset
         logger.debug("Updating recording %s: step %s=%s", recording_id, step_id, status)
         return self._request("PATCH", url, json=body)
+
+    def mark_recording_video_unavailable(
+        self, recording_id: str, video_url: str, reason: str
+    ) -> dict[str, Any] | None:
+        """A published video of the recording no longer plays (blocked by YouTube).
+
+        POST {api_base_url}/api/internal/device-link/recordings/{recording_id}/video-unavailable
+
+        TTT shows the reason instead of the player; publishing the same video
+        again (auto_match_video) clears it. Returns ``{"marked": n}``.
+        """
+        url = (
+            f"{self.api_base_url}/api/internal/device-link/recordings/"
+            f"{recording_id}/video-unavailable"
+        )
+        return self._request(
+            "POST", url, json={"video_url": video_url, "reason": reason[:300]}
+        )
+
+    def mark_recording_video_available(
+        self, recording_id: str, video_url: str
+    ) -> dict[str, Any] | None:
+        """Undo mark_recording_video_unavailable: the video plays again.
+
+        POST {api_base_url}/api/internal/device-link/recordings/{recording_id}/video-available
+        """
+        url = (
+            f"{self.api_base_url}/api/internal/device-link/recordings/"
+            f"{recording_id}/video-available"
+        )
+        return self._request("POST", url, json={"video_url": video_url})
 
     def enhanced_heartbeat(
         self, service_id: str, metrics: dict

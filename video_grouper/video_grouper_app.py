@@ -209,9 +209,10 @@ class SoccerCamApp:
         # UploadProcessor of its own. StateAuditor only runs at startup so it
         # can't catch the transition post-boot. This polling processor scans
         # state.json files every 60s and queues uploads to the service's
-        # UploadProcessor. Also acts as a safety net for the in-process handoff.
+        # UploadProcessor. Team Tech Tools publications can still be retried
+        # after YouTube uploading is turned off.
         self.upload_recovery_processor = None
-        if self.config.youtube.enabled:
+        if self.config.youtube.enabled or self.config.ttt.enabled:
             from video_grouper.task_processors.upload_recovery_processor import (
                 UploadRecoveryProcessor,
             )
@@ -507,7 +508,10 @@ class SoccerCamApp:
                         )
 
                         self.ntfy_processor.match_info_service.add_source(
-                            TTTScheduleSource(schedule_service)
+                            TTTScheduleSource(
+                                schedule_service,
+                                shared_routing=bool(self.config.ttt.shared_team_ids),
+                            )
                         )
                 except Exception:
                     logger.warning(
@@ -521,14 +525,26 @@ class SoccerCamApp:
         self.clip_discovery_processor = None
         self._moment_api_client = None
 
-        if self.config.moment_tagging.enabled:
+        if self.config.ttt.enabled or self.config.moment_tagging.enabled:
             from video_grouper.api_integrations.moment_api_client import MomentApiClient
 
             logger.info("Moment tagging enabled -- initializing clip processors")
-            self._moment_api_client = MomentApiClient(
-                api_base_url=self.config.moment_tagging.api_base_url,
-                bearer_token=self.config.moment_tagging.service_role_key,
+            use_shared_session = self.config.ttt.enabled and not (
+                self.config.moment_tagging.enabled
+                and self.config.moment_tagging.service_role_key
             )
+            if use_shared_session:
+                moment_session = self.integrations.shared_ttt_client()
+                self._moment_api_client = MomentApiClient(
+                    api_base_url=moment_session.api_base_url,
+                    get_token=moment_session.access_token_for_request,
+                    allow_legacy_pending=False,
+                )
+            else:
+                self._moment_api_client = MomentApiClient(
+                    api_base_url=self.config.moment_tagging.api_base_url,
+                    bearer_token=self.config.moment_tagging.service_role_key,
+                )
 
             # Reuse existing YouTube uploader if available
             youtube_uploader = None
@@ -562,6 +578,7 @@ class SoccerCamApp:
                 api_client=self._moment_api_client,
                 clip_processor=self.clip_processor,
                 poll_interval=self.poll_interval,
+                discover_legacy_highlights=not use_shared_session,
             )
 
         # TTT job handler (optional) + single TTTPoller.
@@ -672,6 +689,21 @@ class SoccerCamApp:
             poll_interval=self.poll_interval,
             ntfy_processor=self.ntfy_processor,
         )
+        schedule_service = getattr(self, "_schedule_service", None)
+        if schedule_service is not None:
+            from video_grouper.schedule.sources.ttt import TTTScheduleSource
+
+            self.state_auditor.match_info_service.add_source(
+                TTTScheduleSource(
+                    schedule_service,
+                    full_capture=self.ntfy_processor is None,
+                    shared_routing=bool(self.config.ttt.shared_team_ids),
+                )
+            )
+            if self.video_processor.match_info_service is None:
+                self.video_processor.match_info_service = (
+                    self.state_auditor.match_info_service
+                )
         # Recovery net for archiving: the upload task pushes finished groups
         # onto the archive queue directly, so this only catches groups that
         # missed that path (a crash between upload and enqueue, or a group
@@ -890,6 +922,7 @@ class SoccerCamApp:
                     config_path=self.config_path,
                     node_role=self.config.node.role,
                     update_processor=self.update_check_processor,
+                    resume_recording=self.video_processor._on_combine_complete,
                 )
 
                 # Pre-create the listening socket with SO_REUSEADDR so

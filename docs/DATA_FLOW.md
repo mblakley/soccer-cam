@@ -62,6 +62,8 @@ stateDiagram-v2
     trimmed --> autocam_complete: autocam processing (optional)
     autocam_complete --> complete: uploaded to YouTube
     trimmed --> complete: uploaded to YouTube (no autocam)
+    autocam_complete --> upload_blocked: uploaded, but YouTube will not play it
+    upload_blocked --> complete: YouTube plays it (claim released)
 
     combined --> not_a_game: user says no game in recording
 ```
@@ -168,6 +170,7 @@ storage_path/
   +-- video_queue_state.json        # Persisted video processing queue
   +-- upload_queue_state.json       # Persisted upload queue
   +-- ntfy_service_state.json       # NTFY pending requests
+  +-- clip_youtube_uploads.json     # Clips/highlights on YouTube whose id the server hasn't recorded yet
   |
   +-- logs/
   |     +-- video_grouper.log       # Application log (rotated daily)

@@ -5,7 +5,9 @@ import os
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import google.oauth2.credentials
 from google.auth.transport.requests import Request
@@ -29,9 +31,15 @@ class YouTubeUploadRejectedError(Exception):
     """YouTube processed the upload and rejected it (duplicate, copyright,
     length, ...). Sending the same file again gets the same answer, so this is
     never retried: the queue fails the item instead of re-uploading a whole
-    game up to three times."""
+    game up to three times.
 
-    pass
+    ``video_id`` is the rejected video's id when YouTube gave one (the upload
+    itself went through), so the caller can record it instead of uploading the
+    same file again."""
+
+    def __init__(self, message: str, video_id: str | None = None):
+        super().__init__(message)
+        self.video_id = video_id
 
 
 class YouTubeChannelNotVerifiedError(YouTubeQuotaError):
@@ -84,6 +92,93 @@ def _video_duration_seconds(path: str) -> float | None:
 
 UPLOAD_SETTLE_TIMEOUT_SECONDS = 180
 UPLOAD_SETTLE_POLL_SECONDS = 10
+
+
+# What YouTube's rejectionReason values mean to a camera manager.
+_REJECTION_REASONS = {
+    "claim": "blocked by a Content ID claim (usually music heard in the video)",
+    "copyright": "removed for a copyright complaint",
+    "duplicate": "rejected as a duplicate of a video already on the channel",
+    "inappropriate": "rejected as inappropriate",
+    "legal": "rejected for legal reasons",
+    "length": "rejected as too long for this channel",
+    "termsOfUse": "rejected for breaking YouTube's terms of use",
+    "trademark": "rejected for a trademark complaint",
+    "uploaderAccountClosed": "rejected: the YouTube account is closed",
+    "uploaderAccountSuspended": "rejected: the YouTube account is suspended",
+}
+
+
+@dataclass(frozen=True)
+class VideoAvailability:
+    """Whether an uploaded video can be watched, from YouTube's own status.
+
+    ``state`` is ``ready`` (processed and playable), ``processing`` (still
+    being transcoded), ``blocked`` (rejected, claimed, blocked everywhere or
+    failed processing), ``gone`` (no longer on YouTube) or ``unknown`` (the
+    status could not be read). ``reason`` says why, in words for the camera
+    manager; for a ``ready`` video it may note a partial region block.
+    """
+
+    state: str
+    reason: str = ""
+
+    @property
+    def playable(self) -> bool:
+        return self.state == "ready"
+
+    @property
+    def settled(self) -> bool:
+        """True once the state will not change by waiting."""
+        return self.state in ("ready", "blocked", "gone")
+
+
+def availability_from_item(item: dict[str, Any] | None) -> VideoAvailability:
+    """Read a ``videos.list`` item (parts ``status``, ``processingDetails``,
+    ``contentDetails``) into a :class:`VideoAvailability`.
+
+    ``None`` -- the video is not in the response -- means YouTube no longer has
+    it. ``processingDetails`` is only returned to the video's owner, which
+    this uploader is.
+    """
+    if not item:
+        return VideoAvailability("gone", "YouTube no longer has this video")
+    status = item.get("status") or {}
+    upload = status.get("uploadStatus")
+    if upload == "rejected":
+        why = status.get("rejectionReason") or "unknown"
+        return VideoAvailability(
+            "blocked", _REJECTION_REASONS.get(why, f"rejected by YouTube ({why})")
+        )
+    if upload == "failed":
+        why = status.get("failureReason") or "unknown"
+        return VideoAvailability("blocked", f"YouTube could not process it ({why})")
+    if upload == "deleted":
+        return VideoAvailability("gone", "the video was deleted from YouTube")
+
+    processing = item.get("processingDetails") or {}
+    proc_state = processing.get("processingStatus")
+    if proc_state in ("failed", "terminated"):
+        why = processing.get("processingFailureReason") or proc_state
+        return VideoAvailability("blocked", f"YouTube could not process it ({why})")
+
+    region = (item.get("contentDetails") or {}).get("regionRestriction") or {}
+    if "allowed" in region and not region["allowed"]:
+        # An empty allow-list blocks the video in every country.
+        return VideoAvailability(
+            "blocked", "blocked in every country (usually a Content ID claim)"
+        )
+
+    if upload != "processed" or proc_state == "processing":
+        return VideoAvailability("processing", "YouTube is still processing it")
+
+    note = ""
+    if region.get("allowed"):
+        note = f"viewable only in {', '.join(sorted(region['allowed']))}"
+    elif region.get("blocked"):
+        note = f"blocked in {', '.join(sorted(region['blocked']))}"
+    return VideoAvailability("ready", note)
+
 
 # If modifying these scopes, delete the token.json file.
 # ``youtube`` already includes read access, so ``youtube.readonly`` is not
@@ -613,6 +708,46 @@ class YouTubeUploader:
             self._long_uploads_status = status
         return status
 
+    def confirm_upload_settled(self, video_id: str) -> str:
+        """Public form of the post-upload check, for callers that saved an id
+        from an earlier attempt: "processed", "present" or "discarded".
+
+        Signs in headlessly first (a fresh uploader after a restart has not).
+        When it can't sign in there is no answer to get: "present", the same as
+        when every status check fails (keep the id rather than upload a
+        duplicate)."""
+        if not self.youtube and not self._authenticate_headless():
+            logger.error(
+                "Could not sign in to YouTube to confirm %s; keeping it as uploaded",
+                video_id,
+            )
+            return "present"
+        return self._confirm_upload_settled(video_id)
+
+    def check_availability(self, video_id: str) -> VideoAvailability:
+        """Ask YouTube whether *video_id* can be watched yet. Never raises.
+
+        Signs in headlessly when this uploader has not uploaded anything yet
+        (a re-check in a later run). In smoke-test mode (no real upload) the
+        fake id is reported as playable."""
+        if self.skip_upload:
+            return VideoAvailability("ready", "smoke-test mode: nothing uploaded")
+        if not self.youtube and not self._authenticate_headless():
+            return VideoAvailability("unknown", "could not sign in to YouTube")
+        try:
+            resp = (
+                self.youtube.videos()
+                .list(part="status,processingDetails,contentDetails", id=video_id)
+                .execute()
+            )
+        except Exception as exc:  # noqa: BLE001 -- a failed check is "unknown"
+            logger.warning("Could not check YouTube status of %s: %s", video_id, exc)
+            return VideoAvailability("unknown", f"could not read its status: {exc}")
+        if not isinstance(resp, dict):
+            return VideoAvailability("unknown", "unexpected answer from YouTube")
+        items = resp.get("items") or []
+        return availability_from_item(items[0] if items else None)
+
     def _confirm_upload_settled(self, video_id: str) -> str:
         """Watch a freshly uploaded video long enough to trust it.
 
@@ -661,7 +796,8 @@ class YouTubeUploader:
                 reason = status.get("rejectionReason") or status.get("failureReason")
                 raise YouTubeUploadRejectedError(
                     f"YouTube {state} video {video_id}: {reason}. Not retrying: "
-                    "the same file would get the same answer."
+                    "the same file would get the same answer.",
+                    video_id=video_id,
                 )
         if ever_seen:
             return "present"
@@ -686,6 +822,7 @@ class YouTubeUploader:
         privacy_status: str = "unlisted",
         playlist_id: str | None = None,
         on_progress: Callable[[int], None] | None = None,
+        on_video_id: Callable[[str], None] | None = None,
     ) -> str | None:
         """Upload a video to YouTube.
 
@@ -699,6 +836,12 @@ class YouTubeUploader:
             on_progress: Optional callable(percent_int 0-100) invoked after each
                 chunk upload completes. Exceptions raised by the callback are
                 caught and logged; they never abort the upload.
+            on_video_id: Optional callable(video_id) invoked as soon as YouTube
+                has accepted the upload and assigned its id, before the
+                processing check (up to UPLOAD_SETTLE_TIMEOUT_SECONDS) and
+                the playlist step. A caller can save the id there so a
+                restart does not upload the same file again. Exceptions it
+                raises are caught and logged.
 
         Returns:
             str: Video ID if upload was successful, None otherwise
@@ -860,6 +1003,11 @@ class YouTubeUploader:
                 video_id = response["id"]
                 logger.info(f"Upload transferred: {title} (ID: {video_id})")
                 logger.info(f"Upload completed in {total_time:.1f}s")
+                if on_video_id is not None:
+                    try:
+                        on_video_id(video_id)
+                    except Exception as cb_exc:
+                        logger.warning("on_video_id callback raised: %s", cb_exc)
 
                 # A returned id does not mean the video survived -- YouTube can
                 # accept an upload and then destroy it. Confirm before telling
@@ -876,7 +1024,8 @@ class YouTubeUploader:
                     return None
                 if settled == "present":
                     logger.warning(
-                        "Video %s still transcoding after %ds; treating as uploaded.",
+                        "Video %s still transcoding after %ds; recorded as uploaded, "
+                        "and published only once YouTube says it plays.",
                         video_id,
                         UPLOAD_SETTLE_TIMEOUT_SECONDS,
                     )

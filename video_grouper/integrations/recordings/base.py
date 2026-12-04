@@ -1,9 +1,7 @@
 """IRecordingSink: where soccer-cam reports what happens to a recording.
 
-Every method is best-effort: it never raises and never blocks the pipeline on
-a reporting problem -- the local state (state.json, phases.json) stays the
-source of truth. Recordings are named by their group directory; a sink keeps
-whatever ids of its own it needs.
+Remote reporting is best-effort. A sink may require a local publication
+checkpoint before the pipeline can reclaim a recording's files.
 """
 
 from __future__ import annotations
@@ -11,9 +9,15 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from video_grouper.integrations.registry import Provider
+from video_grouper.utils.recording_timeline import UploadSpans
+
+
+class PublicationSaveError(Exception):
+    """Local publication metadata could not be saved for retry."""
 
 
 @dataclass(frozen=True)
@@ -52,11 +56,50 @@ class IRecordingSink(Provider, ABC):
         video_url: str | None,
         recorded_at: datetime,
         full_field_video_url: str | None = None,
+        playback_spans: UploadSpans | None = None,
     ) -> None:
         """The game's videos are online: ``video_url`` is the processed (ball-
         following) video and ``full_field_video_url`` the trimmed full-field
         video. Either may be None (a recording that wasn't processed has only
-        the full-field video), never both."""
+        the full-field video), never both. Raises PublicationSaveError if a
+        required checkpoint could not be saved locally."""
+
+    async def retry_publications(self) -> None:
+        """Deliver any saved publication reports that are still pending."""
+
+    async def prepare_publication(self, group_dir: str) -> bool:
+        """Whether this recording is ready to leave the local storage."""
+        from video_grouper.models import MatchInfo
+
+        path = Path(group_dir) / "match_info.ini"
+        match = MatchInfo.from_file(str(path)) if path.is_file() else None
+        return not (match and (match.full_capture or match.ttt_team_id))
+
+    def recording_ref(self, group_dir: str) -> str | None:
+        """The sink's own id for this recording, if it has one: kept so a
+        later report (video_unavailable) still reaches it after the group's
+        folder is archived. None by default."""
+        return None
+
+    async def video_unavailable(
+        self,
+        group_dir: str,
+        video_url: str,
+        reason: str,
+        *,
+        recording_ref: str | None = None,
+    ) -> bool:
+        """A video already published for the recording no longer plays
+        (YouTube blocked it). Publishing it again (``published``) undoes it.
+        True iff the sink recorded it. Not supported by default."""
+        return False
+
+    async def video_available(
+        self, group_dir: str, video_url: str, *, recording_ref: str | None = None
+    ) -> bool:
+        """A video reported unavailable plays again (the claim was released):
+        undo ``video_unavailable``. True iff the sink recorded it."""
+        return False
 
     @abstractmethod
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:

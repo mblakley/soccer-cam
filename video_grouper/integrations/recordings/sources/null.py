@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from video_grouper.integrations.registry import NULL_PRIORITY, provides
+from video_grouper.utils.recording_timeline import UploadSpans
 
 from ..base import IRecordingSink, StepReport
 
@@ -33,6 +34,7 @@ class NullRecordingSink(IRecordingSink):
         video_url: str | None,
         recorded_at: datetime,
         full_field_video_url: str | None = None,
+        playback_spans: UploadSpans | None = None,
     ) -> None:
         return None
 

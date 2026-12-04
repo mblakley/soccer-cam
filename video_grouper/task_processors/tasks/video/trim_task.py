@@ -171,7 +171,7 @@ class TrimTask(BaseFfmpegTask):
         start_time = match_info.get_start_offset()  # This returns HH:MM:SS format
 
         end_time = None
-        if trim_end_enabled:
+        if trim_end_enabled and getattr(match_info, "full_capture", False) is not True:
             # Pass the game duration (not the absolute end position) so
             # _trim_video_sync can compute end_pts = start + duration without
             # double-counting the start offset.  The absolute end position in

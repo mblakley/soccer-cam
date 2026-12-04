@@ -4,11 +4,13 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
 from ..utils.locking import FileLock
 from ..utils.paths import get_state_file_path
+from ..utils.recording_timeline import CameraSpan
 from .recording_file import RecordingFile
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,10 @@ SETTLED_FILE_STATUSES = DOWNLOADED_FILE_STATUSES | GAVE_UP_FILE_STATUSES
 # in that state on disk. It is derived ("every file is skipped"), so the
 # auditor reopens the group if a file that is not skipped joins it later.
 SKIPPED_GROUP_STATUS = "skipped"
+# The group's videos are on YouTube but YouTube will not play them; the reason
+# is in error_message. Its availability is re-checked now and then, so a claim
+# that is released later still gets the game published.
+UPLOAD_BLOCKED_STATUS = "upload_blocked"
 # Group-level statuses that settle every file inside them regardless of the
 # individual file status — the group as a whole is finished with the camera.
 #
@@ -83,6 +89,9 @@ SETTLED_GROUP_STATUSES = frozenset(
         # missing locally; re-fetching them would undo the archive.
         "archived",
         SKIPPED_GROUP_STATUS,
+        # Uploaded, but YouTube will not play it (Content ID block, rejection,
+        # failed processing). Nothing left to download either way.
+        UPLOAD_BLOCKED_STATUS,
     }
 )
 # File statuses a person may skip. Anything with bytes is refused (nothing to
@@ -126,6 +135,11 @@ def skipped_file_names(
     }
 
 
+# The availability record of a group whose latest upload YouTube hasn't been asked
+# about yet (see DirectoryState.record_uploaded_video). Due at once.
+UNCHECKED_AVAILABILITY = {"outcome": "unchecked", "next_check": 0, "videos": {}}
+
+
 class DirectoryState:
     """Represents the state of files in a directory with state tracking.
 
@@ -137,7 +151,13 @@ class DirectoryState:
     provided we derive it from the parent folder of `directory_path`.
     """
 
-    def __init__(self, directory_path: str, storage_path: str | None = None):
+    def __init__(
+        self,
+        directory_path: str,
+        storage_path: str | None = None,
+        *,
+        strict: bool = False,
+    ):
         # Derive storage_path from directory_path if it was omitted.
         if storage_path is None:
             storage_path = os.path.dirname(os.path.abspath(directory_path))
@@ -150,6 +170,12 @@ class DirectoryState:
         self.status: str = "pending"
         self.error_message: str | None = None
         self.ttt_recording_id: str | None = None
+        self.ttt_recording_scope: dict[str, str] | None = None
+        self.ttt_publication_game_id: str | None = None
+        self.ttt_shared_game: dict | None = None
+        self.ttt_game_review_required = False
+        # Shared routing decided (or is deciding) this group's destination.
+        self.ttt_shared_routing = False
 
         # Validate directory name format before proceeding
         dir_name = os.path.basename(directory_path)
@@ -159,9 +185,9 @@ class DirectoryState:
             # Not a video group directory, return early
             return
 
-        self._load_state()
+        self._load_state(strict=strict)
 
-    def _load_state(self) -> dict:
+    def _load_state(self, *, strict: bool = False) -> dict:
         """Load the state from the JSON file.
 
         Returns the parsed JSON dict (empty dict if no state file exists).
@@ -178,6 +204,17 @@ class DirectoryState:
                         self.status = state_data.get("status", "pending")
                         self.error_message = state_data.get("error_message")
                         self.ttt_recording_id = state_data.get("ttt_recording_id")
+                        self.ttt_recording_scope = state_data.get("ttt_recording_scope")
+                        self.ttt_publication_game_id = state_data.get(
+                            "ttt_publication_game_id"
+                        )
+                        self.ttt_shared_game = state_data.get("ttt_shared_game")
+                        self.ttt_game_review_required = state_data.get(
+                            "ttt_game_review_required", False
+                        )
+                        self.ttt_shared_routing = bool(
+                            state_data.get("ttt_shared_routing")
+                        )
 
                         loaded_files = state_data.get("files", {})
                         for file_path, file_data in loaded_files.items():
@@ -195,14 +232,30 @@ class DirectoryState:
                         f"No existing state file found at {self.state_file_path}"
                     )
         except (json.JSONDecodeError, KeyError) as e:
+            if strict:
+                raise
             logger.error(f"Error loading directory state: {e}")
             self.files = {}
             self.status = "pending"
         except TimeoutError as e:
+            if strict:
+                raise
             logger.error(f"Timeout loading state for {self.directory_path}: {e}")
         except Exception as e:
+            if strict:
+                raise
             logger.error(f"Could not load state for {self.directory_path}: {e}")
         return state_data
+
+    @property
+    def camera_names(self) -> set[str]:
+        return {
+            name
+            for file in self.files.values()
+            if isinstance(file.metadata, dict)
+            and isinstance(name := file.metadata.get("camera_name"), str)
+            and name
+        }
 
     def _save_state_nolock(self):
         """Saves the current state to the JSON file without acquiring the lock.
@@ -240,7 +293,7 @@ class DirectoryState:
                     fp: fs.to_dict() for fp, fs in self.files.items()
                 }
                 if self.ttt_recording_id is not None:
-                    state_data["ttt_recording_id"] = self.ttt_recording_id
+                    state_data.setdefault("ttt_recording_id", self.ttt_recording_id)
                 # Atomic write: temp file then rename to prevent corruption on crash
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
@@ -544,14 +597,101 @@ class DirectoryState:
             logger.error(f"Timeout reading video_loss for {self.directory_path}: {e}")
         return None
 
-    async def set_ttt_recording_id(self, recording_id: str) -> None:
-        """Persist the TTT recording ID for this group to state.json."""
+    async def set_ttt_recording_id(
+        self, recording_id: str, *, scope: dict[str, str] | None = None
+    ) -> None:
+        """Keep the first registered ID within the destination and camera that issued it."""
+
+        def bind(data: dict) -> str:
+            if (
+                data.get("ttt_publication_game_id") is not None
+                and data.get("ttt_recording_scope") != scope
+            ):
+                raise ValueError(
+                    "A scheduled publication has already pinned this recording"
+                )
+            if (
+                data.get("ttt_recording_id")
+                and data.get("ttt_recording_scope") == scope
+            ):
+                return data["ttt_recording_id"]
+            data["ttt_recording_id"] = recording_id
+            data["ttt_recording_scope"] = scope
+            return recording_id
+
         async with self._lock:
-            self.ttt_recording_id = recording_id
-            self._save_state_nolock()
+            stored = self._update_state("ttt_recording_id", bind)
+            if isinstance(stored, str):
+                self.ttt_recording_id = stored
+                self.ttt_recording_scope = scope
         logger.debug(
             "Set ttt_recording_id to '%s' in %s", recording_id, self.state_file_path
         )
+
+    def ttt_registered_files(self) -> set[str] | None:
+        """Names of the files TTT has accepted for this group's recording, or
+        None for a group registered before this was recorded (2026-12-04)."""
+        value = self._load_state().get("ttt_registered_files")
+        return set(value) if isinstance(value, list) else None
+
+    def mark_ttt_registered(self, names: list[str]) -> None:
+        """Add *names* to the files TTT has accepted (see ttt_registered_files)."""
+
+        def add(data: dict) -> None:
+            known = data.get("ttt_registered_files")
+            known = known if isinstance(known, list) else []
+            data["ttt_registered_files"] = sorted(set(known) | set(names))
+
+        self._update_state("ttt_registered_files", add, strict=True)
+
+    def mark_shared_routing(self) -> None:
+        """Record that shared routing decides this group's destination."""
+
+        def mark(data: dict) -> None:
+            data["ttt_shared_routing"] = True
+
+        self._update_state("ttt_shared_routing", mark, strict=True)
+        self.ttt_shared_routing = True
+
+    def choose_shared_game(
+        self, game: dict | None, *, reviewed: bool = False
+    ) -> dict | None:
+        """Persist the first choice or require a manager to resolve an overlap."""
+
+        def choose(data: dict) -> dict | None:
+            existing = data.get("ttt_shared_game")
+            if existing:
+                return existing
+            if data.get("status") != "combined":
+                return None
+            if game is None:
+                data["ttt_game_review_required"] = True
+                return None
+            if data.get("ttt_game_review_required") and not reviewed:
+                return None
+            data["ttt_shared_game"] = game
+            return game
+
+        result = self._update_state("ttt_shared_game", choose, strict=True)
+        return result if isinstance(result, dict) else None
+
+    async def pin_ttt_publication(self, game_id: str) -> None:
+        """Persist the first verified game with the existing recording binding."""
+
+        def pin(data: dict) -> None:
+            if (
+                not self.ttt_recording_id
+                or not self.ttt_recording_scope
+                or data.get("ttt_recording_id") != self.ttt_recording_id
+                or data.get("ttt_recording_scope") != self.ttt_recording_scope
+            ):
+                raise ValueError("The registered recording changed before upload")
+            if data.setdefault("ttt_publication_game_id", game_id) != game_id:
+                raise ValueError("The recording already has a different scheduled game")
+
+        async with self._lock:
+            self._update_state("ttt_publication_game_id", pin, strict=True)
+            self.ttt_publication_game_id = game_id
 
     def get_youtube_playlist_name(self) -> str | None:
         """Get the YouTube playlist name from the state."""
@@ -593,7 +733,7 @@ class DirectoryState:
         """Remove the autocam_run marker (run finished successfully or failed)."""
         self._update_state_field("autocam_run", None)
 
-    def get_uploaded_videos(self) -> dict:
+    def get_uploaded_videos(self, *, strict: bool = False) -> dict:
         """Map of ``kind`` -> YouTube video id already uploaded for this group.
 
         Kinds are ``"processed"`` and ``"raw"``. Absent key means not yet
@@ -614,15 +754,133 @@ class DirectoryState:
                     value = state_data.get("uploaded_videos")
                     if isinstance(value, dict):
                         return value
-        except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
+        except FileNotFoundError:
             pass
+        except (json.JSONDecodeError, TimeoutError):
+            if strict:
+                raise
         return {}
 
-    def record_uploaded_video(self, kind: str, video_id: str) -> None:
-        """Remember that *kind* is already on YouTube as *video_id*."""
-        existing = self.get_uploaded_videos()
-        existing[kind] = video_id
-        self._update_state_field("uploaded_videos", existing)
+    def record_uploaded_video(
+        self, kind: str, video_id: str, playback_spans: list[CameraSpan] | None = None
+    ) -> None:
+        """Remember that *kind* is already on YouTube as *video_id*.
+
+        In the same write, a group with no availability record is marked
+        "unchecked": YouTube hasn't been asked whether this upload plays, so a
+        restart before that check must not restore the group as published.
+        """
+
+        def assign(state_data: dict) -> None:
+            for field, updates in (
+                ("uploaded_videos", {kind: video_id}),
+                (
+                    "uploaded_video_timelines",
+                    {video_id: playback_spans} if playback_spans else None,
+                ),
+            ):
+                if updates is None:
+                    continue
+                existing = state_data.get(field)
+                state_data[field] = {
+                    **(existing if isinstance(existing, dict) else {}),
+                    **updates,
+                }
+            if not isinstance(state_data.get("youtube_availability"), dict):
+                state_data["youtube_availability"] = {
+                    **UNCHECKED_AVAILABILITY,
+                    "videos": {},
+                }
+
+        self._update_state("uploaded_videos", assign, strict=True)
+
+    def get_uploaded_video_timelines(
+        self, *, strict: bool = False
+    ) -> dict[str, list[CameraSpan]]:
+        """Return timing snapshots for already published YouTube IDs."""
+        try:
+            with FileLock(self.state_file_path), open(self.state_file_path) as f:
+                value = json.load(f).get("uploaded_video_timelines")
+                if isinstance(value, dict):
+                    return value
+        except FileNotFoundError:
+            pass
+        except (TimeoutError, ValueError):
+            if strict:
+                raise
+        return {}
+
+    def get_youtube_availability(self) -> dict | None:
+        """What the last YouTube availability check found for this group's
+        uploaded videos, or None when nothing is pending (see
+        YoutubeUploadTask)."""
+        try:
+            with FileLock(self.state_file_path):
+                if os.path.exists(self.state_file_path):
+                    with open(self.state_file_path) as f:
+                        value = json.load(f).get("youtube_availability")
+                    if isinstance(value, dict):
+                        return value
+        except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
+            pass
+        return None
+
+    def forget_uploaded_videos(self, kinds: list[str]) -> None:
+        """Drop the upload receipts for *kinds* (YouTube no longer has those
+        videos) and the availability record, so the next run uploads them
+        again."""
+
+        def drop(state_data: dict) -> None:
+            uploaded = state_data.get("uploaded_videos")
+            if isinstance(uploaded, dict):
+                for kind in kinds:
+                    uploaded.pop(kind, None)
+            state_data["youtube_availability"] = None
+
+        self._update_state("uploaded_videos", drop, strict=True)
+
+    def set_youtube_availability(self, value: dict | None) -> None:
+        """Store (or with None, clear) the YouTube availability record."""
+        self._update_state_field("youtube_availability", value)
+
+    def mark_youtube_unchecked(self) -> None:
+        """Give a group with no availability record an "unchecked" one, due now
+        (see record_uploaded_video)."""
+
+        def assign(state_data: dict) -> None:
+            if not isinstance(state_data.get("youtube_availability"), dict):
+                state_data["youtube_availability"] = {
+                    **UNCHECKED_AVAILABILITY,
+                    "videos": {},
+                }
+
+        self._update_state("youtube_availability", assign, strict=True)
+
+    def mark_youtube_playable(self, video_ids: list[str]) -> None:
+        """Record, in one write, that YouTube said these videos play: clears the
+        availability record and remembers the ids as checked."""
+
+        def assign(state_data: dict) -> None:
+            state_data.pop("youtube_availability", None)
+            known = state_data.get("youtube_playable_ids")
+            state_data["youtube_playable_ids"] = sorted(
+                {*(known if isinstance(known, list) else []), *video_ids}
+            )
+
+        self._update_state("youtube_playable_ids", assign, strict=True)
+
+    def get_youtube_playable_ids(self) -> set[str]:
+        """Video ids YouTube has said play (see mark_youtube_playable)."""
+        try:
+            with FileLock(self.state_file_path):
+                if os.path.exists(self.state_file_path):
+                    with open(self.state_file_path) as f:
+                        value = json.load(f).get("youtube_playable_ids")
+                    if isinstance(value, list):
+                        return {str(v) for v in value}
+        except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
+            pass
+        return set()
 
     def get_autocam_run(self) -> dict | None:
         """Read the autocam_run marker, or None if no run is recorded."""
@@ -666,12 +924,40 @@ class DirectoryState:
             pass
         return None
 
-    def _update_state_field(self, key: str, value) -> None:
+    def _update_state_field(
+        self,
+        key: str,
+        value,
+        *,
+        merge: bool = False,
+        other_maps: dict | None = None,
+        strict: bool = False,
+    ) -> None:
         """Read-modify-write a single state.json field under FileLock.
 
         Setting *value* to ``None`` deletes the key. Atomic via temp file
         + os.replace so a crash mid-write can't corrupt state.json.
         """
+
+        def assign(state_data: dict) -> None:
+            if value is None:
+                state_data.pop(key, None)
+            elif merge:
+                patches = {key: value, **(other_maps or {})}
+                for field, updates in patches.items():
+                    existing = state_data.get(field)
+                    state_data[field] = {
+                        **(existing if isinstance(existing, dict) else {}),
+                        **updates,
+                    }
+            else:
+                state_data[key] = value
+
+        self._update_state(key, assign, strict=strict)
+
+    def _update_state(
+        self, key: str, update: Callable[[dict], object], *, strict: bool = False
+    ) -> object | None:
         try:
             with FileLock(self.state_file_path):
                 state_data = {"files": {}, "status": "pending", "error_message": None}
@@ -680,22 +966,27 @@ class DirectoryState:
                         with open(self.state_file_path) as f:
                             state_data = json.load(f)
                     except (json.JSONDecodeError, FileNotFoundError):
+                        if strict:
+                            raise
                         pass
 
-                if value is None:
-                    state_data.pop(key, None)
-                else:
-                    state_data[key] = value
+                result = update(state_data)
 
                 os.makedirs(os.path.dirname(self.state_file_path), exist_ok=True)
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
                 os.replace(temp_path, self.state_file_path)
+                return result
         except TimeoutError as e:
+            if strict:
+                raise
             logger.error("Timeout updating %s for %s: %s", key, self.directory_path, e)
         except Exception as e:
+            if strict:
+                raise
             logger.error("Could not update %s for %s: %s", key, self.directory_path, e)
+        return None
 
 
 # ----------------------------------------------------------------------
