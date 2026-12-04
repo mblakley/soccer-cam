@@ -1272,9 +1272,9 @@ These offsets are also written into each game's `ball_labels.jsonl` `_meta` head
 
 ## 2026-06-26: Frame indexing = canonical (seg,f) + derived global_offset; corruption handled via corrupt[] ranges + one decode policy
 
-**Context:** Producers currently disagree on frame keys — the #27 marathon keys detections by a running **global**
-frame; `gamedata` `labels.jsonl`/`track.jsonl` key by **(seg, f)** per-segment; the reference model's sidecar + `viewport.json`
-are global. Mark: store an overall frame offset so it's consistent, and handle the corrupt-frame case (the
+**Context:** Producers currently disagree on frame keys — some key by a running **global**
+frame; `gamedata` `labels.jsonl`/`track.jsonl` key by **(seg, f)** per-segment; `viewport.json`
+is global. Mark: store an overall frame offset so it's consistent, and handle the corrupt-frame case (the
 `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` reolink game that crash-looped the curve's crop builder).
 
 **Minimal investigation (06.08, the one confirmed-corrupt game):** 25 raw reolink segments + a 18.9 GB `combined.mp4`.
@@ -1329,7 +1329,7 @@ derived/droppable; they existed only for the retired tiling pipeline). Per-game 
 | `game.json` | meta (NOT jsonl) | game_id, team, camera, segments[], w/h/fps, field polygon, play_windows, schema_version |
 | `ball_labels.jsonl` | human GT + visibility (**precious**) | `{"seg","f","a","p":[x,y],"src","set","ts"}` (`p` only when a=ball)  a∈ball\|not_visible\|out_of_play |
 | `ball_track.jsonl` | canonical selected ball path | `{"seg","f","x","y"}` |
-| reference-detection sidecar | reference-model raw ball-detection candidates | `{"seg","f","x","y","conf"}` (1 row/candidate) |
+| reference-detection sidecar | reference-model raw ball detections (research input; layout not documented here) | — |
 | converted camera-framing file | research conversion of the app's camera center (not the app-native `.mp4.jsonl` `{t,xy}`) | `{"seg","f","x","y"}` |
 | `homegrown_detections.jsonl` | (future) our detector | `{"seg","f","x","y","conf","model"}` |
 | `homegrown_viewport.jsonl` | (future) our camera center | `{"seg","f","x","y","model"}` |
@@ -1347,12 +1347,10 @@ SQLite corruption, no whole-file rewrites like `detections.json`) · easy-read (
 easy-parse (`for line in f: json.loads`, or `gd`) · future-proof. Co-located with the video so a measurement can
 never be orphaned from its source; 100% on the F: permanent archive.
 
-**Migration (incremental, additive-first):** (1) switch the running #27 marathon to append
-the reference-detection sidecar into each video dir (also removes the whole-file-rewrite risk for the 3-4 day run);
-(2) convert the 61 `viewport.json` → the converted camera-framing file; (3) consolidate the 27 `D:\far_label` sets →
+**Migration (incremental, additive-first):** (1) convert the 61 `viewport.json` → the converted camera-framing file; (2) consolidate the 27 `D:\far_label` sets →
 per-game `ball_labels.jsonl` (carry `src`/`set`/`ts` provenance — gets the precious human labels off transient D:);
-(4) migrate `F:\gamedata\` `labels`/`track` jsonl next to the video and **repoint `gamedata.py` + DATA_INVENTORY.md**;
-(5) stop writing measurements to manifest.db. Do additive writes first; defer deletions/repointing until verified.
+(3) migrate `F:\gamedata\` `labels`/`track` jsonl next to the video and **repoint `gamedata.py` + DATA_INVENTORY.md**;
+(4) stop writing measurements to manifest.db. Do additive writes first; defer deletions/repointing until verified.
 
 **Trade-off / open:** layout is **flat files in the video dir** (matches the existing per-video `.mp4.jsonl` sidecar precedent) rather
 than a `measurements\` subdir. Retiring manifest.db is a go-forward stance for the *measurement streams*; a full
