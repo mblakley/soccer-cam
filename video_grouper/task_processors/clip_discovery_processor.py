@@ -133,6 +133,22 @@ class _ClipTimeline:
         return combined, trimmed, center
 
 
+# Privacy values a server may request for one clip's upload.
+_UPLOAD_PRIVACY = {"private", "unlisted", "public"}
+
+
+def requested_privacy(tag: dict) -> str | None:
+    """The YouTube privacy the server requested for this tag's clip, if any.
+
+    A server can ask for a specific privacy per clip (for example, ``unlisted``
+    for clips its users chose to share by link). Anything else falls back to
+    ``[YOUTUBE] privacy_status``.
+    """
+    value = tag.get("upload_privacy")
+    # isinstance first: an unhashable value (a list or object) must fall back, not raise.
+    return value if isinstance(value, str) and value in _UPLOAD_PRIVACY else None
+
+
 class ClipDiscoveryProcessor(PollingProcessor):
     """Discovers pending moment tags and queues clip extraction tasks."""
 
@@ -559,6 +575,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 }
                 if render_leases
                 else None,
+                privacy_status=requested_privacy(tag),
             )
             saved = await self.clip_processor.add_work(task, confirm_saved=retry_safe)
             if retry_safe and not saved:

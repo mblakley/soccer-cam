@@ -41,6 +41,8 @@ class ClipExtractionTask(BaseTask):
     youtube_video_id: str | None = None
     source_stamp: tuple[int, ...] | None = None
     render_plan: dict[str, Any] | None = field(default=None, hash=False)
+    # YouTube privacy the server asked for this clip; None uses the configured default.
+    privacy_status: str | None = None
 
     def source_is_current(self) -> bool:
         from ...recording_locator import ready_broadcast_for, trimmed_raw_for
@@ -106,6 +108,7 @@ class ClipExtractionTask(BaseTask):
             "youtube_video_id": self.youtube_video_id,
             "source_stamp": self.source_stamp,
             "render_plan": self.render_plan,
+            "privacy_status": self.privacy_status,
         }
 
     @classmethod
@@ -125,6 +128,7 @@ class ClipExtractionTask(BaseTask):
             if data.get("source_stamp")
             else None,
             render_plan=data.get("render_plan"),
+            privacy_status=data.get("privacy_status"),
         )
 
     def __str__(self) -> str:

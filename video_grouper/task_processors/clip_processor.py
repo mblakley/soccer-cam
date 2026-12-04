@@ -290,6 +290,7 @@ class ClipProcessor(QueueProcessor):
             task.clip_output_path,
             title=f"Clip {task.tag_id[:8]}",
             description=f"Moment clip from game session {task.game_session_id[:8]}",
+            privacy_status=task.privacy_status,
         )
 
     async def _retry_clip_api(
@@ -387,10 +388,16 @@ class ClipProcessor(QueueProcessor):
         return video_id
 
     async def _upload_to_youtube(
-        self, ledger_key: str, video_path: str, title: str, description: str
+        self,
+        ledger_key: str,
+        video_path: str,
+        title: str,
+        description: str,
+        privacy_status: str | None = None,
     ) -> str | None:
         """Upload a video to YouTube if the uploader is configured.
 
+        ``privacy_status`` overrides ``[YOUTUBE] privacy_status`` for this upload.
         Returns the YouTube video ID, or None.
         """
         if not self.youtube_uploader:
@@ -409,7 +416,7 @@ class ClipProcessor(QueueProcessor):
                 video_path,
                 title=title,
                 description=description,
-                privacy_status=self.config.youtube.privacy_status,
+                privacy_status=privacy_status or self.config.youtube.privacy_status,
                 on_video_id=lambda vid: self.upload_ledger.record(ledger_key, vid),
             )
             if video_id:
