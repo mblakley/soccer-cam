@@ -1055,3 +1055,15 @@ def test_a_401_for_a_token_already_replaced_marks_nothing_stale(tmp_path):
     with pytest.raises(TTTApiError):
         c._request("GET", "https://ttt.example/api/x")
     assert c._expires_at > _time.time()
+
+
+def test_a_stale_token_refresh_that_fails_backs_off(tmp_path):
+    """Codex review round 3: after a failed refresh, calls don't each hit TTT again."""
+    c = _signed_in(tmp_path, expires_in=-10)
+    c._http.post.return_value = _mock_response(503, text='{"detail":"later"}')
+    for _ in range(3):
+        with pytest.raises(TTTApiError):
+            c._request("GET", "https://ttt.example/api/x")
+    assert c._http.post.call_count == 1
+    c._http.request.assert_not_called()
+    assert c.has_session() is True

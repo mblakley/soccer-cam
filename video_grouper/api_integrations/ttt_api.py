@@ -453,8 +453,22 @@ class TTTApiClient:
             if self._expires_at and (
                 time.time() > self._expires_at - self.REFRESH_MARGIN_SECONDS
             ):
+                if time.monotonic() < self._refresh_retry_at:
+                    # A refresh failed recently: don't hit TTT again on every call.
+                    # Use the token while it lasts; past that, fail fast.
+                    if time.time() < self._expires_at:
+                        return
+                    raise TTTApiError(
+                        "TTT session refresh is backing off after a failure"
+                    )
                 logger.debug("Access token expiring soon, refreshing")
-                self.refresh_token()
+                try:
+                    self.refresh_token()
+                except Exception:
+                    self._refresh_retry_at = (
+                        time.monotonic() + self.REFRESH_BACKOFF_SECONDS
+                    )
+                    raise
 
     # ------------------------------------------------------------------
     # API helpers

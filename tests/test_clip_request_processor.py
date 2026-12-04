@@ -1263,3 +1263,29 @@ class TestDeliveryProblemReports:
         assert work.calls[1].args[0] == (
             "Soccer-Cam could not prepare the clips for delivery."
         )
+
+    @pytest.mark.asyncio
+    async def test_a_prepare_failure_hands_an_exact_recording_back_only_if_it_repeats(
+        self, tmp_path
+    ):
+        """Codex review round 3: a full disk can pass; three failures in a row can't."""
+        proc = _make_processor(tmp_path, work=FakeWorkSource())
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture"}
+        released = []
+
+        async def release(item, reason):
+            released.append(reason)
+
+        proc._release = release
+        proc._verified_source = AsyncMock(return_value="source.mp4")
+        proc.work.claim = AsyncMock(return_value=req)
+        proc._extract_segments = AsyncMock(return_value=["a.mp4"])
+        proc._upload_via_youtube = AsyncMock(side_effect=RuntimeError("disk full"))
+        for attempt in range(1, proc.PREPARE_ATTEMPTS + 1):
+            await proc._process_request(req)
+            assert released == (
+                []
+                if attempt < proc.PREPARE_ATTEMPTS
+                else ["Soccer-Cam could not prepare the clips for delivery."]
+            )
