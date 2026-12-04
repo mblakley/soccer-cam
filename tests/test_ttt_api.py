@@ -909,3 +909,31 @@ def test_second_client_adopts_a_refresh_instead_of_reusing_the_token(tmp_path):
     b.refresh_token()  # b still holds r1 in memory
     b._http.post.assert_not_called()
     assert b._refresh_token_value == "r2"
+
+
+def test_sign_out_waits_for_a_refresh_in_flight(tmp_path):
+    """Review (2026-12-04): signing out while another client is mid-refresh must
+    not let that refresh write the session back afterwards."""
+    import threading
+
+    from video_grouper.utils.locking import FileLock
+
+    client = _client(tmp_path)
+    client._store_auth_response(
+        {"access_token": "a", "refresh_token": "r", "expires_in": 3600}
+    )
+    holding = FileLock(str(client._token_file), timeout=5)
+    holding.acquire()
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (client.clear_session(), done.set()))
+    t.start()
+    try:
+        assert not done.wait(0.5), "sign-out must wait for the refresh lock"
+        # The refresh finishes and saves a new session while sign-out waits.
+        client._token_file.write_text(client._token_file.read_text())
+    finally:
+        holding.release()
+    t.join(10)
+    assert done.is_set()
+    assert not client._token_file.exists()
+    assert not client.has_session()
