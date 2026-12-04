@@ -242,6 +242,15 @@ def client(tmp_path, calls, monkeypatch):
     app.include_router(sc.build_router(config_path, tmp_path))
     with TestClient(app) as c:
         yield c
+    # A background thread still running from this test (detection, auto-tune,
+    # camera calibration) calls load_toolkit(); once the cache is cleared it would
+    # fill it with the real camera module, which the next test then hits over
+    # the network (seen on Windows CI). Let them finish first.
+    import threading
+
+    for t in threading.enumerate():
+        if t.name.startswith("stitch-"):
+            t.join(timeout=30)
     sc._toolkit_cache.clear()
 
 
