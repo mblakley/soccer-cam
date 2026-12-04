@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 from collections import defaultdict
 from pathlib import Path
 
@@ -163,6 +164,17 @@ def summarize(records: list[dict], name: str) -> dict:
     }
 
 
+def _json_safe(obj):
+    """Replace NaN (a metric with nothing to measure) by null for strict JSON."""
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, float) and math.isnan(obj):
+        return None
+    return obj
+
+
 def _draw(rec: dict) -> np.ndarray:
     img = cv2.imread(str(rec["jpg"]))
     h, w = img.shape[:2]
@@ -286,7 +298,9 @@ def main() -> None:
 
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(out, indent=2), encoding="utf-8")
+        args.json_out.write_text(
+            json.dumps(_json_safe(out), indent=2), encoding="utf-8"
+        )
 
     if args.overlays_dir:
         args.overlays_dir.mkdir(parents=True, exist_ok=True)
