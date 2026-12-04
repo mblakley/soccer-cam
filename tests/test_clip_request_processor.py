@@ -5,6 +5,7 @@ tests/integrations/work/test_ttt_work_source.py."""
 import asyncio
 import json
 import os
+import shutil
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -504,6 +505,23 @@ class TestProcessRequestDispatch:
         assert [call.verb for call in work.calls] == ["claim"] * proc.CUT_ATTEMPTS + [
             "blocked"
         ]
+
+    @pytest.mark.asyncio
+    async def test_our_claimed_request_is_released_when_its_footage_is_gone(
+        self, tmp_path
+    ):
+        """Codex review round 11: claimed earlier (in_progress, listed only to the
+        claiming machine), the footage since discarded: hand it back, don't hold it."""
+        storage, group, scope, req = self._registered(tmp_path)
+        work = FakeWorkSource()
+        proc = self._processor(storage, scope, work)
+        shutil.rmtree(storage / group)
+        await proc._process_request(dict(req, status="in_progress"))
+        assert [call.verb for call in work.calls] == ["blocked"]
+        # A request not yet claimed just waits for its footage.
+        work.calls.clear()
+        await proc._process_request(dict(req, status="pending"))
+        assert work.calls == []
 
     @pytest.mark.asyncio
     async def test_registered_request_is_released_after_repeated_compile_failures(
