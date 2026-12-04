@@ -174,6 +174,8 @@ class DirectoryState:
         self.ttt_publication_game_id: str | None = None
         self.ttt_shared_game: dict | None = None
         self.ttt_game_review_required = False
+        # Shared routing decided (or is deciding) this group's destination.
+        self.ttt_shared_routing = False
 
         # Validate directory name format before proceeding
         dir_name = os.path.basename(directory_path)
@@ -209,6 +211,9 @@ class DirectoryState:
                         self.ttt_shared_game = state_data.get("ttt_shared_game")
                         self.ttt_game_review_required = state_data.get(
                             "ttt_game_review_required", False
+                        )
+                        self.ttt_shared_routing = bool(
+                            state_data.get("ttt_shared_routing")
                         )
 
                         loaded_files = state_data.get("files", {})
@@ -638,6 +643,15 @@ class DirectoryState:
             data["ttt_registered_files"] = sorted(set(known) | set(names))
 
         self._update_state("ttt_registered_files", add, strict=True)
+
+    def mark_shared_routing(self) -> None:
+        """Record that shared routing decides this group's destination."""
+
+        def mark(data: dict) -> None:
+            data["ttt_shared_routing"] = True
+
+        self._update_state("ttt_shared_routing", mark, strict=True)
+        self.ttt_shared_routing = True
 
     def choose_shared_game(
         self, game: dict | None, *, reviewed: bool = False

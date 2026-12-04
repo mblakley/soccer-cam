@@ -94,6 +94,22 @@ def _read_match(group_dir: str) -> MatchInfo | None:
     return match
 
 
+# Group statuses after the schedule step (which runs at "combined").
+_PAST_SCHEDULE_STEP = frozenset(
+    {
+        "trimmed",
+        "ball_tracking_complete",
+        "pipeline_queued_reprocess",
+        "pipeline_complete",
+        "pipeline_failed",
+        "pipeline_cancelled",
+        "upload_blocked",
+        "complete",
+        "archived",
+    }
+)
+
+
 @provides(IRecordingSink)
 class TTTRecordingSink(IRecordingSink):
     name = "ttt"
@@ -148,6 +164,16 @@ class TTTRecordingSink(IRecordingSink):
         )
 
     # -- helpers -------------------------------------------------------------
+
+    def _awaits_shared_choice(self, state) -> bool:
+        """Shared routing decides this group's team and game: it reached the
+        schedule step under shared routing (or is at it now). A group already
+        past that step when shared routing was turned on keeps the destination
+        it was given then, instead of waiting for a choice that is only ever
+        made at that step."""
+        return self._shared_routing and (
+            state.status not in _PAST_SCHEDULE_STEP or bool(state.ttt_shared_routing)
+        )
 
     async def _signed_in(self) -> bool:
         """The shared session is usable (refreshed when expired), checked off
@@ -236,7 +262,9 @@ class TTTRecordingSink(IRecordingSink):
                 if destination_team and destination_team != chosen["ttt_team_id"]:
                     return
                 destination_team = chosen["ttt_team_id"]
-            elif (self._shared_routing or state.ttt_game_review_required) and not scope:
+            elif (
+                self._awaits_shared_choice(state) or state.ttt_game_review_required
+            ) and not scope:
                 return
             if state.ttt_publication_game_id is not None and (
                 not scope or scope.get("endpoint") != endpoint
@@ -316,7 +344,8 @@ class TTTRecordingSink(IRecordingSink):
                         return False
                 else:
                     if state.ttt_game_review_required or (
-                        self._shared_routing and not state.ttt_recording_scope
+                        self._awaits_shared_choice(state)
+                        and not state.ttt_recording_scope
                     ):
                         return False
                     match = await asyncio.to_thread(_read_match, group_dir)

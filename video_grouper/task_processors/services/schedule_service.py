@@ -20,7 +20,11 @@ from video_grouper.api_integrations.ttt_api import (
 from video_grouper.models import DirectoryState
 from video_grouper.utils.game_selection import overlapping_games, select_best_game
 from video_grouper.utils.paths import get_combined_video_path
-from video_grouper.utils.recording_timeline import CameraSpan, camera_spans
+from video_grouper.utils.recording_timeline import (
+    CameraSpan,
+    camera_spans,
+    read_media_spans,
+)
 
 if TYPE_CHECKING:
     from video_grouper.api_integrations.ttt_api import TTTApiClient
@@ -149,10 +153,25 @@ class ScheduleService:
             for file in state.files.values()
             if not file.skip and file.status != "skipped"
         ]
-        spans: list[CameraSpan] = camera_spans(
-            get_combined_video_path(state.directory_path, str(self._storage_path)),
-            files,
+        combined = get_combined_video_path(
+            state.directory_path, str(self._storage_path)
         )
+        spans: list[CameraSpan] = camera_spans(combined, files)
+        if not spans and not read_media_spans(combined):
+            # No timing sidecar for this combined video (made by a version that
+            # wrote none, or a stop between replacing the video and saving it):
+            # fall back to the files' own camera times rather than wait forever.
+            spans = [
+                CameraSpan(
+                    file_name=os.path.basename(str(f.file_path)),
+                    file_start=f.start_time.isoformat(),
+                    source_offset=0.0,
+                    video_start=0.0,
+                    duration=(f.end_time - f.start_time).total_seconds(),
+                )
+                for f in files
+                if f.start_time and f.end_time and f.end_time > f.start_time
+            ]
         if (
             sum(span["duration"] for span in spans)
             < self._config.recording.min_duration
@@ -254,6 +273,9 @@ class ScheduleService:
                 return saved
             if state.status != "combined":
                 return None
+            # This group's destination is decided by shared routing (see
+            # TTTRecordingSink.prepare_publication).
+            state.mark_shared_routing()
             candidates = self._shared_candidates(state)
             if reviewed_game:
                 choice = next(
