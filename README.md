@@ -41,7 +41,7 @@ The pipeline is fully automatic after initial setup. It recovers from crashes, r
 
 ### Option 1: Windows Installer
 
-1. Download `SoccerCamSetup.exe` from the [Releases](https://github.com/mblakley/soccer-cam/releases) page
+1. Download `SoccerCamSetup.exe` from the [Releases](https://github.com/mblakley/soccer-cam/releases) page (see the [Code signing policy](CODE_SIGNING_POLICY.md))
 2. Run the installer
 3. The service starts automatically. Open `http://localhost:8765` in your browser, complete the onboarding wizard at `/setup`, and adjust settings later from `/config`. The tray icon's "Open Dashboard" item points at the same URL.
 
@@ -211,6 +211,24 @@ For detailed architecture documentation, see [video_grouper/docs/README.md](vide
 - **Release**: Publishes installers when tags are created
 - **Pre-commit.ci**: Automated linting and formatting
 
+## Code signing policy
+
+Signing is not yet active: releases published so far are unsigned. Once the project
+is accepted: free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org). See the [Code signing policy](CODE_SIGNING_POLICY.md)
+for team roles and how releases are built and approved.
+
+## Privacy
+
+The Windows installer asks whether soccer-cam should check GitHub for updates.
+Docker, source and silent (`/S`) installs check by default; set
+`[APP] auto_update = false` to stop it. With it off, the dashboard's **Check
+for updates now** button still runs one check when you press it. The
+[privacy policy](PRIVACY.md) lists every network connection it makes and which
+ones you can turn off.
+
 ## License
 
-MIT
+soccer-cam is licensed under the [GNU General Public License v3.0](LICENSE). Bundled
+third-party components keep their own licenses; see
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

@@ -26,6 +26,16 @@
 !define STORAGE_PATH "$APPDATA\${APPNAME}"
 !define NSIS_PHASE_FILE "${STORAGE_PATH}\update\nsis-phase.txt"
 
+; Code signing needs the uninstaller as a file before the installer that
+; carries it is built, so a signed release compiles this script twice:
+;   1. /DUNINSTALLER_OUT=<path>    copies the generated uninstaller to <path>
+;   2. /DSIGNED_UNINSTALLER=<path> packs that file, once signed, in place of
+;                                  the one NSIS would generate
+; Neither is defined in an ordinary build. See docs/CODE_SIGNING.md.
+!ifdef UNINSTALLER_OUT
+    !uninstfinalize 'cmd /c copy /y "%1" "${UNINSTALLER_OUT}"' = 0
+!endif
+
 ; General settings
 Name "${DISPLAYNAME}"
 OutFile "..\dist\SoccerCamSetup.exe"
@@ -47,11 +57,13 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${COMPANYNAME}"
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "Welcome to ${DISPLAYNAME} ${FULL_VERSION} Setup"
-!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${FULL_VERSION} on your computer.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${FULL_VERSION} on your computer: a Windows service that starts with Windows, and a task that starts the tray icon when you sign in.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
 
 ; Pages (simplified - configuration is handled by the onboarding wizard)
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
+!insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
+!include "privacy_page.nsh"
+Page custom PrivacyPageShow PrivacyPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -250,6 +262,24 @@ Section "Install" SecInstall
     ; skipped payload still reached "complete". `try` sets the error
     ; flag instead, and we hard-fail on it: a partial copy must never
     ; be reported as a successful install.
+
+    ; Builds before the seam math moved into the package bundled the camera
+    ; add-on (vpe\stitch_apply.py, runtime\camsh.py ...) under _internal.
+    ; The payload no longer has them, and copying over an old install would
+    ; leave them behind, so remove them first.
+    RMDir /r "$INSTDIR\_internal\vpe"
+    Delete "$INSTDIR\_internal\runtime\camsh.py"
+    Delete "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"
+    RMDir "$INSTDIR\_internal\runtime\__pycache__"
+    RMDir "$INSTDIR\_internal\runtime"
+    ${If} ${FileExists} "$INSTDIR\_internal\vpe\*.*"
+    ${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\camsh.py"
+    ${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"
+        !insertmacro WritePhase "legacy-addon-remove-failed"
+        SetErrorLevel 2
+        Abort
+    ${EndIf}
+
     ClearErrors
     SetOverwrite try
     File "..\icon.ico"
@@ -262,6 +292,13 @@ Section "Install" SecInstall
     ${EndIf}
 
     !insertmacro WritePhase "files-copied"
+
+    ; The update-check choice from the privacy page (privacy_page.nsh).
+    ; Written BEFORE the service is registered or started: the service
+    ; applies it to config.ini as it starts, ahead of its first update
+    ; check, so a "no" is honoured from the very first start -- and if the
+    ; write fails, the install stops before an auto-start service exists.
+    !insertmacro WriteUpdateChoice
 
     ; Register the Windows service with delayed-auto-start so it
     ; survives reboots without slowing boot. pywin32's
@@ -359,7 +396,11 @@ Section "Install" SecInstall
     !insertmacro WritePhase "tray-launched"
 
     ; Create uninstaller
+!ifdef SIGNED_UNINSTALLER
+    File "/oname=$INSTDIR\uninstall.exe" "${SIGNED_UNINSTALLER}"
+!else
     WriteUninstaller "$INSTDIR\uninstall.exe"
+!endif
 
     ; Add uninstall information to Add/Remove Programs
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayName" "${DISPLAYNAME}"
@@ -387,7 +428,6 @@ Section "Install" SecInstall
     ; and leaves the old directory behind -- and the auto-updater runs the
     ; installer with no /D, so it is the upgrade path that hits this.
     WriteRegStr HKLM "Software\${APPNAME}" "Install_Dir" "$INSTDIR"
-
     !insertmacro WritePhase "complete"
 SectionEnd
 

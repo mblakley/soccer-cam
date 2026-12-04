@@ -89,6 +89,9 @@ jobs:
     - name: Check the image carries the seam-calibration toolkit
       run: |
         docker run --rm --entrypoint python           "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"           -c "from video_grouper.web import stitch_calibration as s; t = s.load_toolkit(); assert not t['errors'], t['errors']; assert t['calibration'] is None; print('toolkit ok')"
+        # And none of the add-on's files are anywhere in the image.
+        found=$(docker run --rm --entrypoint sh "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}" -c "find / -xdev \( -name stitch_apply.py -o -name seam_capture.py -o -name camsh.py \) 2>/dev/null")
+        if [ -n "$found" ]; then echo "camera add-on files in the image: $found"; exit 1; fi
 
     # Start the image with its own command, as a first boot with no config and
     # no network, and wait for the dashboard. An import error or any other

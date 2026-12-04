@@ -28,6 +28,10 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from video_grouper.inference.ort_privacy import disable_ort_telemetry
+
+disable_ort_telemetry(ort)
+
 logger = logging.getLogger(__name__)
 
 INPUT_W = 768

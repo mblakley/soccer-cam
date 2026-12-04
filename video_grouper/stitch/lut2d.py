@@ -1,18 +1,14 @@
-"""Read, edit and rebuild the Duo 3's DCE 2-D geometric warp mesh.
+"""Read, edit and rebuild the Duo 3's 2-D warp mesh.
 
-The VPE's Distortion Correction Engine warps each sensor image through a
-coarse control-point mesh before the stitcher composes the panorama. The mesh
-is what actually decides where every source pixel lands, so writing it directly
-is the only route that gives an exactly-specified mapping — the firmware's own
-`Na_calc_2dlut_data` is an iterative optimiser that reinterprets whatever camera
-model you hand it (see docs/FIRMWARE_PATCH_NOTES.md).
+The camera warps each sensor image through a coarse control-point mesh before
+composing the panorama. The mesh decides where every source pixel lands, so
+editing it directly gives an exactly-specified mapping.
 
-Format, as confirmed against a live dump from `/dev/nvt_vpe`
-(`VPE_IOC_GET_2DLUT = 0xc008760d`) on firmware v3.0.0.4867_2505072124:
+Mesh file format:
 
     header      2 or 3 u32 (see `_find_table_offset`) — preserved verbatim
     table       n rows of `stride` u32, stride = align4(n)
-    n           mesh dimension, 257 on this unit (`vpe_2dlut_size`)
+    n           mesh dimension, 257 on the Duo 3
     stride      260 for n=257; entries n..stride-1 are padding and read zero
     entry       (y << 16) | x, each half unsigned Q14.2
 
@@ -20,17 +16,10 @@ Each entry is the *source* pixel the destination control point samples from,
 in quarter-pixel units, so the representable range is 0 .. 16383.75 and every
 decodable coordinate is a multiple of 0.25.
 
-On-camera read layout, established by sweeping against the procfs oracle
-`get_2dlut_param`: `ioctl(fd, 0xc008760d, buf)` where the argument IS the
-buffer, `buf[0]` is the VPE id and **`buf[1]` is the mesh dimension n**.
-The driver writes `align4(n)*n` entries from `buf[2]`, so n=0 returns an
-empty table *and* reports success.
-
-A production mesh is never generated from scratch: it is the *factory* mesh
-with a seam correction composed onto it (`compose_correction`). The factory
-mesh is this physical unit's stitch calibration, recovered from `CamStitchPara`
-in `mtd11` at every boot; regenerating one from a parametric model throws that
-away and cannot be recovered without the vendor's own optimiser.
+A production mesh is never generated from scratch: it is the camera's
+*factory* mesh with a seam correction composed onto it (`compose_correction`).
+The factory mesh holds this physical unit's own stitch calibration, which a
+mesh regenerated from a parametric model would throw away.
 
 CLI:
     python -m video_grouper.stitch.lut2d info     <lut.bin>
@@ -54,10 +43,9 @@ FRAC_SCALE = 1 << FRAC_BITS
 COORD_MAX = (1 << 16) - 1
 COORD_MAX_PX = COORD_MAX / FRAC_SCALE
 
-# Geometry of one warped half on the Duo 3. VIDEOPROC 0 takes 3840x2160 in and
-# puts 3840x2160 out; VIDEOPROC 2 (VSP) butt-joins two of those into 7680x2160
-# with a 256-px blend window centred on x = 3840. Measured from
-# /proc/hdal/vprc/info, 2026-08-17.
+# Geometry of one warped half on the Duo 3: each half is 3840x2160, and the
+# two are joined into a 7680x2160 panorama with a 256-px blend window centred
+# on x = 3840.
 DEFAULT_HALF_WIDTH = 3840.0
 DEFAULT_HALF_HEIGHT = 2160.0
 DEFAULT_PANORAMA_WIDTH = 7680.0
@@ -65,7 +53,7 @@ DEFAULT_PANORAMA_WIDTH = 7680.0
 # Nothing physical needs a seam shear beyond this; a larger value in an anchor
 # file means the file is corrupt, not that the camera is badly aligned.
 MAX_ABS_DX_PX = 64.0
-# Below this the mesh folds and the DCE tears the image.
+# Below this the mesh folds and the warped image tears.
 MIN_MONOTONIC_FRACTION = 0.95
 # A uniform destination-space shift walks the far edge of the half off the
 # sensor; the outermost control columns then clamp. That is cosmetically
@@ -77,14 +65,13 @@ MAX_CLAMP_FRACTION = 0.02
 # ([3712, 3840), 128 px) and its shoulder.
 PROTECTED_SEAM_COLS = 32
 
-# Header layouts seen in the wild. The kernel's own ioctl buffer is
-# {id, reserved, n} (12 bytes, per vpe_uti_calc_2dlut_ioctl_size); some dumps
-# were saved from +4 and so start at {reserved, n}.
+# Header layouts: a 12-byte {id, reserved, n} header, or the 8-byte
+# {reserved, n} form some saved meshes start with.
 HEADER_SIZES = (8, 12)
 
 
 def align4(n: int) -> int:
-    """Row stride in entries — the driver pads each row up to a multiple of 4."""
+    """Row stride in entries — each row is padded up to a multiple of 4."""
     return (n + 3) & ~3
 
 
@@ -203,7 +190,7 @@ class Lut2D:
         """Fraction of steps where x increases along rows / y increases down columns.
 
         A sane warp is close to 1.0 for both. A low value means the mesh folds,
-        which the DCE will render as a torn image.
+        which renders as a torn image.
         """
         ok_x = tot_x = ok_y = tot_y = 0
         for r in range(self.n):
@@ -231,7 +218,7 @@ class Lut2D:
 def quantise(px: float) -> int:
     """Pixels -> quarter-pixel integer, rounding halves away from zero.
 
-    Stated explicitly because the on-camera composer (`lut2d_ioctl compose`)
+    Stated explicitly because the on-camera composer
     must produce output byte-identical to this module, and the two languages
     disagree by default: Python's `round` is banker's rounding, C's `lround` is
     half-away-from-zero. Picking C's rule keeps the C side a one-liner and the
@@ -411,7 +398,7 @@ def compose_correction(
 
     Raises `Lut2DError` rather than warning on every guard -- a composer that
     warns and writes anyway is the one failure this path cannot afford, since
-    the result goes straight into a boot hook nobody watches.
+    the camera applies the result at startup with nobody watching.
     """
     n = factory.n
     if n < 3:
@@ -540,7 +527,7 @@ def compose_correction(
 def crc32(lut: Lut2D) -> int:
     """CRC32 over the table only, header excluded.
 
-    The header carries the VPE id and n, which the reader stamps itself, so a
+    The header carries a channel id and n, which the reader stamps itself, so a
     dump taken with a different header layout must still compare equal. Used as
     the `baseline` change-detector in `anchors.txt`: the on-camera composer has
     no sha256 and no room to grow one, and the property needed here is
@@ -553,8 +540,8 @@ def crc32(lut: Lut2D) -> int:
 
 # -- anchors.txt: the artifact projection the camera can parse ------------
 #
-# The device has no python, no perl and no JSON parser, so the calibration
-# artifact is projected to plain text for the boot hook. This is the only file
+# The camera has no python, no perl and no JSON parser, so the calibration
+# artifact is projected to plain text for it to apply at startup. This is the only file
 # routinely written to the camera; the composed mesh itself is never stored.
 
 
@@ -623,8 +610,8 @@ def compose_from_anchors_file(
 
     `require_baseline` is the *interactive* mode: it refuses when the anchors
     were composed against a different factory mesh, which is how a `SetStitch`
-    slipped in after the baseline dump gets caught (see `stitch_apply.py`). The
-    boot hook deliberately does NOT set it -- see the note in that tool.
+    slipped in after the baseline read gets caught. Applying at camera startup
+    deliberately does NOT set it.
     """
     anchors, meta = parse_anchors(text)
     if meta["baseline_crc32"] is not None:
@@ -633,7 +620,7 @@ def compose_from_anchors_file(
             raise Lut2DError(
                 f"anchors were composed against baseline crc32 "
                 f"{meta['baseline_crc32']:08x}, this mesh is {actual:08x}. "
-                "Something re-ran the firmware's optimiser (SetStitch?) after "
+                "Something re-ran the camera's own stitch calibration (SetStitch?) after "
                 "the baseline was taken."
             )
     dst_width = kw.get("dst_width", DEFAULT_HALF_WIDTH)
@@ -717,9 +704,8 @@ def selftest(fixture: str | None = None) -> int:
     # Liveness FIRST. An all-zero table satisfies every structural invariant
     # below by construction -- right size, zero padding, byte-identical
     # round-trip, whole quarter-pixels -- so without this the suite blesses an
-    # empty read as a valid mesh. That is not hypothetical: the on-camera
-    # reader put the mesh dimension in the wrong argument word, the driver
-    # returned align4(0)*0 entries with a success code, and selftest reported
+    # empty read as a valid mesh. That is not hypothetical: a faulty read
+    # once returned an empty table with a success code, and selftest reported
     # 17/17 on a file containing nothing.
     live = sum(1 for v in lut.entries if v)
     expect = lut.n * lut.n

@@ -25,9 +25,11 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   `flash__2026.05.10_vs_Upper_90_FC_home_11.19` — each has a same-date sibling entry that IS the real
   game. `heat__2025.07.12` has NO game footage at all. All `camera__*` entries are raw captures,
   auto-hidden from the field-edit picker.
-- **reference-label coverage (for the geometry-conditioned detector):** 39/47 confirmed-polygon Dahua
-  games have `*.mp4.jsonl` detections; thin outliers: `heat__2024.05.31_vs_Fairport_home` (167 lines),
-  `flash__2025.06.14_vs_Vestal_home` (1,761).
+- **App sidecar coverage:** 39/47 confirmed-polygon Dahua
+  games have a `*.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball detections
+  (EXP-BALL-18); thin outliers at the time of this audit:
+  `heat__2024.05.31_vs_Fairport_home` (167 lines), `flash__2025.06.14_vs_Vestal_home` (1,761) (STATUS records
+  a different count for these files; the records do not say why).
 
 ---
 
@@ -211,17 +213,16 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   (DECISIONS 2026-06-15: WDR on, drc 150, dayNight=Color locked, saturation 150, contrast 140,
   sharpen 145, baked into `ReolinkCamera.apply_optimal_settings`). This is the first real-game footage
   shot with that profile, so it is **high-value for the ball detector if the calibration improved
-  far-ball contrast** — exactly the far-field separability the v4/reference_label detector is bottlenecked on.
+  far-ball contrast** — exactly the far-field separability the v4 heatmap detector is bottlenecked on.
   Worth prioritising for detections + a side-by-side far-ball-contrast comparison vs a pre-calibration
   Reolink game (e.g. 06-04 Irondequoit, same opponent/camera) once labels exist.
-- **Why no detections:** AutoCam ball-detection **crashed on 2026-06-15** (RDP-GPU contention — see the
-  AutoCam RDP/RAM-thrash notes); the per-segment `.mp4.jsonl` sidecar is empty (0 bytes). No ball
-  detections were produced, so the game is **not yet trainable**.
-- **Next step to make it trainable:** generate ball detections via a post-curve reference-label run
-  (decrypted `ball_detector_fp16_dec.onnx` @ max_width 1600, the standard
-  `F:\archive\ball_reference_label\<game>\{ball_track.json,detections\segNN.json}` pipeline), **or** human
-  far-labels with the canonical far-label tool. Do NOT run that on the shared GPU while the reference-label
-  curve is using CUDA.
+- **Why no viewport:** the app's run on this game **failed on 2026-06-15** (GPU contention on the
+  server); its per-segment `.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball
+  detections (EXP-BALL-18) — stops when the run crashed: it covers only frames 1–1078 (the first 54.5 s;
+  56,648 bytes, checked 2026-12-03; EXP-BALL-10), so there is no usable viewport for this game, and with no
+  ball positions either it was **not yet trainable**. A separate detection run on this game is recorded in
+  EXP-BALL-10.
+- **Next step to make it trainable (as of 2026-06-24):** human far-labels with the canonical far-label tool.
 - **Update 2026-07-12 — GOLDEN HOUR is a DETECTOR wall (EXP-BALL-43; supersedes the "no detections /
   not labeled" status above):** this is now a HELD-OUT eval game. Our HeatmapNet candidate dump exists
   (`G:\ballresearch\selector\fullgame_heldout\heat__2026.06.15_vs_Irondequoit_away`, stride-4, 8 parts)

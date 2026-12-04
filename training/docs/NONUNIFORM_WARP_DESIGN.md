@@ -68,10 +68,10 @@ zero cost in any of the three areas below. Prefer it.
 
 **Yes, substantially.** Three existing decisions bear directly on this and must not be re-litigated:
 
-- **`training/docs/DECISIONS.md:1235-1236` — "Isotropic everywhere is a hard rule now."** Any
-  aspect-distorting resize is banned in all three preprocessing stages. Earned by **EXP-BALL-15**
-  (`EXPERIMENTS.md:2892-2918`): a hardcoded 1600×448 resize squished 4096×1800 Dahua ~36%
-  vertically and flipped **~16% of confident top-1 detections onto a different object**, with a
+- **DECISIONS.md, "2026-06-26: Split preprocessing" — "Isotropic everywhere is a hard rule now."** Any
+  aspect-distorting resize is banned in this repository's preprocessing. Earned by **EXP-BALL-15**
+  (EXPERIMENTS.md, EXP-BALL-15): an aspect-distorting resize that squished
+  Dahua frames vertically flipped **~16% of confident top-1 detections onto a different object**, with a
   systematic −8.1 px bias **[R]**. A horizontal-only mesh is locally aspect-distorting by
   construction and violates this rule as specified.
 - **`training/docs/V4_EXPERIMENT_TRACKER.md:36-42` — the W0/W1/W2 warp bake-off.** W1
@@ -216,7 +216,7 @@ principle and fails in practice, on two independent grounds:
 On the isotropy question: **a projective stretch is still aspect-distorting** in the sense
 EXP-BALL-15 meant. Its local Jacobian is anisotropic everywhere except at the fixed point; that is
 what "stretch" means. It is *smoothly* anisotropic rather than uniformly squished, which makes it
-less damaging than the 1600×448 bug but does not exempt it from the rule.
+less damaging than the EXP-BALL-15 squish but does not exempt it from the rule.
 
 **Geometry-agnostic in this area:** the Viterbi lattice structure, the static-persistence penalty
 (`cell_m = 2.0`, world cells), the OOB pin, the aerial cone, the selector's listwise architecture,
@@ -328,8 +328,8 @@ Ordered by what must ship together vs what is independently safe.
    `MAX_REPROJ_ERROR_PX` from its catastrophe-only 1000.0 to something that can actually detect
    non-projectivity. Without step 5, step 4 fails silently — this is the single highest-risk
    dependency in the plan.
-6. Detector: rebuild the 76,875-crop store from archived video (labels unchanged), retrain, re-gate
-   on product viewport capture vs AutoCam per DECISIONS CURRENT STATE line 41.
+6. Detector: retrain on the new warp, re-gate
+   on product viewport capture vs the app's framing per DECISIONS CURRENT STATE line 41.
 
 **Never independent:** 4, 5, 6. A mesh write with a stale homography passes every existing guard.
 

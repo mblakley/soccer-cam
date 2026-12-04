@@ -24,7 +24,7 @@ the time — it is genuinely dim. The tracker recovers it from context. Verified
 (held-out, R15m viewport): brightness-argmax 0.33 -> + re-ranker (static-persistence penalty
 + motion-blob support + meters-smooth Viterbi) 0.49 -> + action-density prior (player
 clusters) 0.54 -> + Kalman RTS smoother/occlusion-coast 0.58 (leave-one-clip-out CV: 0.56).
-AutoCam scores ~0 on these (its blind clips). Components live in `reranker.py`.
+The reference model scores ~0 on these (its blind clips). Components live in `reranker.py`.
 
 ## D3 (2026-06-17) — Evaluate at VIEWPORT scale (meters), not strict pixel/▒5m
 **Decision:** the headline metric is recall within a viewport tolerance in METERS on the

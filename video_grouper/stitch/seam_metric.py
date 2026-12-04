@@ -66,9 +66,9 @@ from typing import Any
 import cv2
 import numpy as np
 
-# Panorama geometry, measured from /proc/hdal/vprc/info on this unit.
+# Panorama geometry of the Duo 3.
 SEAM_X = 3840
-BLEND_W = 256  # VIDEOPROC 2 out port 1 runs 256x2160 = {blend_w*2, h}
+BLEND_W = 256  # the blend window is 256 px wide, centred on SEAM_X
 SHOULDER_W = 384  # analysis band on each side, starting at the blend edge
 
 # The photometrically visible transition is much narrower than the configured
