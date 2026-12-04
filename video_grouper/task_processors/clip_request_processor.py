@@ -112,6 +112,13 @@ class ClipRequestProcessor(QueueProcessor):
                     return
                 source_path = await self._verified_source(source)
                 if not source_path:
+                    if req.get("status") == "in_progress":
+                        # TTT lists an in-progress exact-recording request only to
+                        # the machine that claimed it: ours, from an earlier attempt
+                        # (or before a restart). The footage is gone since, so hand
+                        # it back rather than hold it with nothing to cut.
+                        await self._release(work_item, "footage no longer verifiable")
+                        return
                     self._notify_missing_footage(
                         req, str(source.get("recording_group_dir") or "")
                     )
