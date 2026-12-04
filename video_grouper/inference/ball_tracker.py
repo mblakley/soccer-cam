@@ -152,8 +152,8 @@ class RerankConfig:
     # physical candidate->candidate gate does NOT cover miss->re-acquisition, so this
     # hard-forbids it. Cap = ball_vmax * miss-duration + base, ceilinged at cap_max.
     # OOB / aerial travel is exempt (their own re-entry cones handle legit far travel).
-    # cap_max tuned on the reference-viewport containment metric (Spencerport v6, stride-4): 30 was
-    # too tight (over-blocks legit far re-acquisitions after long misses — reference-agree
+    # cap_max tuned on the app-viewport containment metric (Spencerport v6, stride-4): 30 was
+    # too tight (over-blocks legit far re-acquisitions after long misses — app-viewport-agree
     # .334->.252); 60 kills the 0:28 teleport swing (13474px->1085px, off-field 58->0)
     # while nudging agreement up (.334->.340). Duration-scaled below the ceiling.
     reacq_cap_base_m: float = 8.0  # slack over the ball-speed bound (m)
@@ -1019,8 +1019,8 @@ def track_ball(
     ball position at EVERY frame index in the track span (occluded frames coasted), in source
     pixels — the stable per-frame signal the broadcast renderer's "follow the ball" needs.
 
-    Held-out Spencerport (clips where the reference model loses the ball, viewport scale R=15 m):
-    **0.58** (leave-one-clip-out CV 0.56), vs the reference model ~0, on five selected clips. Detection augmentation and learned
+    Held-out Spencerport (clips where the app's framing loses the ball, viewport scale R=15 m):
+    **0.58** (leave-one-clip-out CV 0.56), vs the app's framing ~0, on five selected clips. Detection augmentation and learned
     appearance discrimination were both tested and did not improve on it (see DECISIONS.md D1/D4); the intelligence is here, in context.
 
     Args:
