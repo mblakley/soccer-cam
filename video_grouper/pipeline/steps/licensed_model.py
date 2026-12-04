@@ -77,7 +77,7 @@ def acquire_licensed_model(
         model_key,
         channel=channel,
         pipeline_version=pipeline_version or app_pipeline_version(),
-        session_options=session_options,
+        **({"session_options": session_options} if session_options else {}),
     )
     logger.info(
         "%s: licensed %s v%s (%s, provider=%s)",

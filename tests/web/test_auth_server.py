@@ -917,6 +917,35 @@ def test_dashboard_banner_clears_when_flag_removed(storage, client):
     assert 'class="banner"' not in client.get("/").text
 
 
+def test_dashboard_banner_while_ball_detection_runs_on_the_cpu(storage, client):
+    from video_grouper.inference import execution_report
+
+    execution_report.record(
+        storage,
+        {
+            "providers": ["CPUExecutionProvider"],
+            "requested_gpu": ["CUDAExecutionProvider"],
+            "gpu_fallback": True,
+            "warning": "Ball detection asked for CUDAExecutionProvider <b>",
+            "seconds_per_detected_frame": 8.7,
+        },
+        "flash__2026.05.31_vs_Spencerport_away",
+    )
+    body = client.get("/").text
+    assert "Ball detection is running on the CPU" in body
+    assert "8.7 s per detected frame" in body
+    assert "flash__2026.05.31_vs_Spencerport_away" in body
+    assert "CUDAExecutionProvider &lt;b&gt;" in body  # escaped
+
+    # A later run on the GPU replaces the record and clears the banner.
+    execution_report.record(
+        storage,
+        {"providers": ["CUDAExecutionProvider"], "gpu_fallback": False},
+        "next",
+    )
+    assert "running on the CPU" not in client.get("/").text
+
+
 def test_is_hard_youtube_auth_failure_classifier():
     from video_grouper.web.auth_status import is_hard_youtube_auth_failure
 

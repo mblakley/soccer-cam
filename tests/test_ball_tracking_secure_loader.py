@@ -188,6 +188,23 @@ class TestAcquireHappyPath:
         args, kwargs = fake_session_class.call_args
         assert args[0] == plaintext
 
+    def test_passes_session_options_to_onnxruntime(self, monkeypatch):
+        priv, pub_hex = _gen_keypair()
+        content_key = b"$" * 32
+        artifact = _build_artifact(b"x", content_key)
+        license_response = _build_license_response(priv, artifact, content_key)
+        fake_session_class = _fake_session_factory(monkeypatch)
+        loader = SecureLoader(
+            _make_ttt_client(license_response),
+            [pub_hex],
+            http_client=_make_http_client(artifact),
+        )
+        opts = object()
+
+        loader.acquire(MODEL_KEY, session_options=opts)
+
+        assert fake_session_class.call_args.kwargs["sess_options"] is opts
+
     def test_passes_channel_through_to_ttt(self, monkeypatch):
         priv, pub_hex = _gen_keypair()
         content_key = b"\x33" * 32

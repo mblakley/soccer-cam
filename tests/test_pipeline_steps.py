@@ -159,7 +159,7 @@ async def test_a_hand_set_stitch_profile_wins_over_the_saved_one(tmp_path, monke
 async def test_detect_step_local_path(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_create_session(model_path, use_gpu=False):
+    def fake_create_session(model_path, use_gpu=False, **kwargs):
         captured["model_path"] = str(model_path)
         captured["use_gpu"] = use_gpu
         return object()
@@ -296,7 +296,7 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
         def __init__(self, *a, **k):
             pass
 
-        def acquire(self, key, channel=None, pipeline_version=None):
+        def acquire(self, key, channel=None, pipeline_version=None, **kwargs):
             calls.append((key, channel, pipeline_version))
             return loaded
 
@@ -333,7 +333,7 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
     )
     monkeypatch.setattr(
         "video_grouper.pipeline.steps.field_detect.create_field_session",
-        lambda path, use_gpu=False: object(),
+        lambda path, use_gpu=False, **kwargs: object(),
     )
     for _, name, config in PRESETS["homegrown"]:
         if name in ("field_detect", "ball_detect"):
@@ -415,7 +415,7 @@ async def test_detect_local_model_path_wins_over_sign_in(tmp_path, monkeypatch):
     _fake_detect(monkeypatch)
     monkeypatch.setattr(
         "video_grouper.pipeline.steps.ball_detect.create_session",
-        lambda path, use_gpu: _Session(),
+        lambda path, use_gpu, **kwargs: _Session(),
     )
     ent = FakeEntitlements(licensee="u1")
     ctx = StepContext(

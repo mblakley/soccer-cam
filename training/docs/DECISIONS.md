@@ -83,6 +83,41 @@ content or decision changed.*
 
 ---
 
+## 2026-12-04: Ball detection checks where its nodes run, and tells the camera manager when it is on the CPU
+
+**Context.** The fallback report from the entry below went only to a log line and to
+`detections.json`, and nobody reads either while a game is processing. The Windows installer built
+from main ships onnxruntime-gpu's CUDA provider (`onnxruntime_providers_cuda.dll`, 313 MB) but no
+CUDA 12 runtime, cuBLAS, cuFFT or cuDNN DLLs, and no DirectML. On a PC without a separate CUDA 12 +
+cuDNN 9 install, session creation drops CUDA (`cublasLt64_12.dll` missing) and every ball detection
+runs on the CPU. A 90-minute game then takes days. `get_providers()` also cannot see a GPU provider
+that stays registered while its nodes run on the CPU.
+
+**Decision.**
+- **Check node placement.** `ball_detect` opens its session with ONNX Runtime profiling on. After
+  the first detected frame it ends profiling and reads the provider of every node from the trace.
+  The trace is removed and later frames are not profiled. A run counts as a GPU fallback when a GPU
+  provider was requested and either the provider was dropped, no node ran on it, or more than half
+  of the kernel time was in CPU kernels. The final check after the run (a provider that failed
+  mid-run) stays.
+- **Report it at the first frame, not at the end.** The status goes to
+  `<storage>/ball_detect_execution.json`. The dashboard shows a banner while the latest record is a
+  fallback; a later run on the GPU replaces the record and clears the banner. The camera manager
+  also gets one NTFY alert per cause per service run, through `StepContext.notify`.
+- **Record it in `detections.json`.** `model.execution` gains `placement` (nodes and kernel time
+  per provider, CPU share) and `seconds_per_detected_frame`.
+- **Still not fatal.** A PC with no usable GPU can only run detection on the CPU. Failing the step
+  would leave those users with no detection at all.
+
+**Rejected.**
+- A timed probe against a per-device speed table: speeds vary too much between GPUs to separate
+  a slow GPU from a CPU, and the trace names the provider directly.
+- `session.disable_cpu_ep_fallback`: it refuses sessions where shape nodes legitimately run on
+  the CPU.
+
+**Open.** The installer itself still cannot run CUDA (STATUS 2026-12-04 lists the packaging
+options with measurements). Fixing that is a separate decision.
+
 ## 2026-12-04: Team Tech Tools failures are reported, not swallowed
 
 **Context.** The 2026-12-04 integration audit found the install's TTT work failing silently: a
@@ -101,7 +136,7 @@ retried every minute forever, and a clip whose upload produced no video was repo
 **Rejected.** Releasing a game-session request back to the team on failure: a request the
 install will deliver once the game is trimmed would bounce between states on every poll.
 
-, and ball detection reports a GPU-to-CPU fallback
+## 2026-12-04: onnxruntime-gpu stays below 1.25, and ball detection reports a GPU-to-CPU fallback
 
 **Context.** On a GTX 1060 (Pascal, driver 566.14) two runtime combinations failed in the same way:
 - onnxruntime-gpu 1.32 with its `[cuda,cudnn]` extras brings CUDA 13 libraries, which have no

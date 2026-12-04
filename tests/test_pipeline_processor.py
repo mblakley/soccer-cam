@@ -270,3 +270,30 @@ class TestGetItemKey:
             output_path=str(group_dir / "other.mp4"),
         )
         assert processor.get_item_key(a) != processor.get_item_key(b)
+
+
+class TestStepAlerts:
+    """Steps reach the camera manager through StepContext.notify (NTFY)."""
+
+    @pytest.mark.asyncio
+    async def test_runner_context_carries_notify(self, processor, group_dir):
+        task = _make_task(group_dir)
+        with _patch_runner(PipelineResult("complete")) as runner_factory:
+            await processor.process_item(task)
+        ctx = runner_factory.return_value.run.call_args.args[2]
+        assert ctx.notify == processor._notify_problem
+
+    @pytest.mark.asyncio
+    async def test_notify_sends_through_ntfy(self, processor):
+        service = MagicMock()
+        service.send_notification = AsyncMock(return_value=True)
+        processor.ntfy_processor = MagicMock(ntfy_service=service)
+        assert await processor._notify_problem("Title", "Body") is True
+        service.send_notification.assert_awaited_once_with(
+            message="Body", title="Title", tags=["warning"], priority=4
+        )
+
+    @pytest.mark.asyncio
+    async def test_notify_without_ntfy_is_not_sent(self, processor):
+        processor.ntfy_processor = None
+        assert await processor._notify_problem("Title", "Body") is False

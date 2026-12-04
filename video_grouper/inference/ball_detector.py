@@ -82,8 +82,8 @@ def create_session(
                 providers.append(p)
     providers.append("CPUExecutionProvider")
 
-    opts = placement_session_options() if profile_placement else None
-    sess = ort.InferenceSession(str(model_path), opts, providers=providers)
+    extra = {"sess_options": placement_session_options()} if profile_placement else {}
+    sess = ort.InferenceSession(str(model_path), providers=providers, **extra)
     logger.info("ONNX session using: %s", sess.get_providers())
     status = execution_status(sess, use_gpu)
     if status["gpu_fallback"]:

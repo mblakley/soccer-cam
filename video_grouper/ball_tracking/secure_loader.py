@@ -412,8 +412,9 @@ class SecureLoader:
 
         providers = _select_providers()
         try:
+            extra = {"sess_options": session_options} if session_options else {}
             session = _onnxruntime().InferenceSession(
-                plaintext, session_options, providers=providers
+                plaintext, providers=providers, **extra
             )
         except Exception as exc:
             raise SecureLoaderError(f"ONNX Runtime rejected the model: {exc}") from exc
