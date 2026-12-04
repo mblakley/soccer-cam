@@ -202,7 +202,9 @@ class ClipRequestProcessor(QueueProcessor):
                             req, clip_paths, delivery_key
                         )
                     else:
-                        result = await self._upload_via_drive(req, clip_paths)
+                        result = await self._upload_via_drive(
+                            req, clip_paths, delivery_key
+                        )
                 except Exception as e:
                     # Joining the clips (FFmpeg) failed. It may pass next time (a
                     # timeout, a full disk); CUT_ATTEMPTS failures in a row of this
@@ -296,6 +298,7 @@ class ClipRequestProcessor(QueueProcessor):
             return False
         logger.info(f"Fulfilled clip request {work_item.id}: {url}")
         self.delivery_ledger.forget(delivery_key)
+        self.delivery_ledger.forget_prefix(f"{delivery_key}:part:")
         return True
 
     async def _release(self, work_item: WorkItem, reason: str) -> None:
@@ -306,7 +309,7 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(f"Failed to release clip request {work_item.id}: {e}")
 
     async def _upload_via_drive(
-        self, req: dict, clip_paths: list[str]
+        self, req: dict, clip_paths: list[str], delivery_key: str | None = None
     ) -> tuple[str, list[str]] | None:
         """Upload clips to Google Drive. Returns (fulfilled_url, upload_paths) or None on failure.
 
@@ -356,13 +359,22 @@ class ClipRequestProcessor(QueueProcessor):
             return None
 
         share_urls = []
-        for path in upload_paths:
+        for index, path in enumerate(upload_paths):
             filename = os.path.basename(path)
+            # Each file's link is saved as it is shared, so a stop part way
+            # through doesn't upload the ones already in Drive again.
+            part_key = f"{delivery_key}:part:{index}" if delivery_key else None
+            saved = self.delivery_ledger.get(part_key) if part_key else None
+            if saved:
+                share_urls.append(saved)
+                continue
             try:
                 url = await asyncio.to_thread(
                     self.drive_uploader.upload_and_share, path, folder_id, filename
                 )
                 share_urls.append(url)
+                if part_key and url:
+                    self.delivery_ledger.record(part_key, url)
             except Exception as e:
                 logger.error(f"Failed to upload {filename} to Drive: {e}")
                 return None
