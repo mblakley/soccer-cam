@@ -243,6 +243,14 @@ class ClipRequestProcessor(QueueProcessor):
                             "Soccer-Cam could not cut every clip from the recording; "
                             "the camera manager can deliver it by hand.",
                         )
+                    else:
+                        # Kept and tried again: tell the requester why it's late.
+                        await self._report_problem(
+                            work_item,
+                            f"Soccer-Cam could cut only {len(clip_paths)} of "
+                            f"{len(segments)} clips from the recording; it will "
+                            "try again.",
+                        )
                 else:
                     await self._report_problem(
                         work_item,

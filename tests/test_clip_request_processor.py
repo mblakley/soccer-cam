@@ -500,11 +500,16 @@ class TestProcessRequestDispatch:
         with patch.object(proc, "_extract_segments", new=AsyncMock(return_value=[])):
             for _ in range(proc.CUT_ATTEMPTS - 1):
                 await proc._process_request(req)
-            assert "blocked" not in [call.verb for call in work.calls]
+            # Not handed back yet; the requester is told why, once (keeping the claim).
+            assert [c.args[1] for c in work.calls if c.verb == "blocked"] == [
+                {"retryable": True}
+            ]
             await proc._process_request(req)
-        assert [call.verb for call in work.calls] == ["claim"] * proc.CUT_ATTEMPTS + [
-            "blocked"
+        assert [c.args[1] for c in work.calls if c.verb == "blocked"] == [
+            {"retryable": True},
+            None,  # the release
         ]
+        assert [c.verb for c in work.calls].count("claim") == proc.CUT_ATTEMPTS
 
     @pytest.mark.asyncio
     async def test_our_claimed_request_is_released_when_its_footage_is_gone(
@@ -542,6 +547,28 @@ class TestProcessRequestDispatch:
         # Never handed back; the failed upload only told the requester why (MUST 2).
         blocked = work.called("blocked")
         assert blocked and all(c.args[1] == {"retryable": True} for c in blocked)
+
+    @pytest.mark.asyncio
+    async def test_a_partial_cut_of_a_recording_tells_the_requester_before_release(
+        self, tmp_path
+    ):
+        """Codex holistic review (2026-12-04): a recorded request cut only in part
+        kept its claim silently until the release; the requester now sees why."""
+        storage, _, scope, req = self._registered(tmp_path)
+        work = FakeWorkSource()
+        proc = self._processor(storage, scope, work)
+        req["delivery_method"] = "youtube"
+        partial = ["a.mp4"] * (len(req["segments"]) - 1)
+        with patch.object(
+            proc, "_extract_segments", new=AsyncMock(return_value=partial)
+        ):
+            for _ in range(proc.CUT_ATTEMPTS):
+                await proc._process_request(req)
+        blocked = [c.args for c in work.calls if c.verb == "blocked"]
+        assert blocked[0][1] == {"retryable": True}
+        assert blocked[0][0].startswith("Soccer-Cam could cut only")
+        assert blocked[-1][1] is None  # handed back at the last attempt
+        assert len(blocked) == 2  # the same reason is told once
 
     @pytest.mark.asyncio
     async def test_registered_request_is_released_after_repeated_compile_failures(

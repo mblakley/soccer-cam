@@ -378,9 +378,10 @@ class TTTWorkSource(IWorkSource):
                         reason,
                     )
                 except TTTApiError as exc:
-                    # 404/405: an older TTT without the route (or not ours any more).
-                    # 409: no longer claimed (cancelled, fulfilled by hand).
-                    if exc.status_code not in (404, 405, 409):
+                    # 409: no longer claimed (cancelled, fulfilled by hand): nothing to
+                    # tell. A 404/405 (a TTT without the route yet, or not ours) raises,
+                    # so the caller doesn't take it as reported and tries again later.
+                    if exc.status_code != 409:
                         raise
                 return
             logger.info("TTT: releasing clip request %s: %s", item.id, reason)

@@ -280,7 +280,8 @@ async def test_blocked_recorded_clip_hands_the_claim_back():
 async def test_a_retryable_problem_with_a_claimed_recording_keeps_the_claim():
     """MUST 2 (2026-12-04): a recorded request whose upload failed reports why to
     the requester through the recorded route, keeping its claim; it is not handed
-    back. An older TTT without the route, or a claim gone meanwhile, is not an error."""
+    back. A claim gone meanwhile (409) is not an error; a TTT without the route
+    (404/405) raises, so the report isn't taken as sent and is tried again."""
     client = _client()
     source = TTTWorkSource(client, machine_id="install")
     item = _item(CLIP, {"recording_source": {"recording_id": "capture"}})
@@ -290,16 +291,16 @@ async def test_a_retryable_problem_with_a_claimed_recording_keeps_the_claim():
     )
     client.release_recorded_clip_request.assert_not_called()
     client.report_clip_delivery_error.assert_not_called()
-    for status in (404, 405, 409):
-        client.report_recorded_clip_delivery_error.side_effect = TTTApiError(
-            "gone", status_code=status
-        )
-        await source.blocked(item, "again", {"retryable": True})
     client.report_recorded_clip_delivery_error.side_effect = TTTApiError(
-        "down", status_code=502
+        "gone", status_code=409
     )
-    with pytest.raises(TTTApiError):
-        await source.blocked(item, "again", {"retryable": True})
+    await source.blocked(item, "again", {"retryable": True})
+    for status in (404, 405, 502):
+        client.report_recorded_clip_delivery_error.side_effect = TTTApiError(
+            "no", status_code=status
+        )
+        with pytest.raises(TTTApiError):
+            await source.blocked(item, "again", {"retryable": True})
     client.release_recorded_clip_request.assert_not_called()
 
 
