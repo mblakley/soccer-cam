@@ -3228,3 +3228,22 @@ app updates until an app release was marked Latest again.
 already published); relying on the publish flag alone (one forgotten flag would break update checks
 again).
 
+## Decision: 0.5.x (VideoGrouper) installs move to 1.0.0 by hand (2026-12-03)
+
+**What.** The 1.0.0 installer does not migrate a 0.5.x install, and no release attaches an
+installer under the old name `VideoGrouperSetup.exe`. Users of 0.5.x follow the manual steps in
+`docs/GETTING_STARTED.md` ("Upgrading from 0.5.x"): turn off automatic updates, uninstall
+VideoGrouper keeping its data, install Soccer-Cam, then copy `config.ini` across or run setup
+again.
+
+**Why.** From 1.0.0 the service, install folder, registry key, data folder and tray task are
+named Soccer-Cam instead of VideoGrouper. 0.5.x checks `releases/latest`, needs an asset named
+`VideoGrouperSetup.exe` and installs it silently (`auto_update` defaults to true). A 1.0.0
+installer under that name would install alongside the old one: the old service would stay
+registered and start at boot, both would serve port 8765 and poll the camera, and the old one
+would download and run the installer again on every check. Few installs run 0.5.x, so a
+documented manual move is enough.
+
+**Rejected.** Attaching the 1.0.0 installer under the old name (the duplicate install and
+reinstall loop above); migration code in the 1.0.0 installer (not worth it for the installs
+affected).

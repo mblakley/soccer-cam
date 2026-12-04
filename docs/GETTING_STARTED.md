@@ -117,6 +117,26 @@ Run:
 uv run python run.py
 ```
 
+### Upgrading from 0.5.x (VideoGrouper)
+
+Releases up to 0.5.14 installed the app as **VideoGrouper**. From 1.0.0 it is **Soccer-Cam**,
+with a new service name, install folder and data folder, so a 0.5.x install does not upgrade
+itself to 1.0.0. Move over by hand:
+
+1. **Turn off automatic updates in 0.5.x.** In `C:\ProgramData\VideoGrouper\config.ini`, set
+   `auto_update = false` under `[APP]`, then restart the VideoGrouper service (or reboot).
+2. **Uninstall VideoGrouper** from *Settings → Apps*. If it asks, keep your data: don't choose a
+   clean reinstall. The uninstaller removes the program and its service and leaves
+   `C:\ProgramData\VideoGrouper` and your video folder in place.
+3. **Install Soccer-Cam 1.0.0** with `SoccerCamSetup.exe` from the
+   [Releases page](https://github.com/mblakley/soccer-cam/releases).
+4. **Bring your settings across**, either way:
+   - Copy `C:\ProgramData\VideoGrouper\config.ini` to `C:\ProgramData\SoccerCam\config.ini`,
+     then restart the Soccer-Cam service (or reboot). Your video folder, and the YouTube, Google
+     Drive and Team Tech Tools sign-ins kept inside it, stay where `[STORAGE] path` points.
+   - Or run setup again from the dashboard.
+5. Once Soccer-Cam is working, you can delete `C:\ProgramData\VideoGrouper`.
+
 ---
 
 ## Step 4: Record a Game
