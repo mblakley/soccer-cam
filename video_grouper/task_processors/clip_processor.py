@@ -253,7 +253,17 @@ class ClipProcessor(QueueProcessor):
             if task.status_to_report is None:
                 task.clip_start = owned["clip_start_offset"]
                 task.clip_end = owned["clip_end_offset"]
-                if task.source_is_current():
+                # This same render may already be on YouTube (accepted just before a
+                # restart): reuse it rather than cut, and risk failing, again.
+                uploaded = (
+                    await self._already_uploaded(current_key)
+                    if task.source_is_current()
+                    else None
+                )
+                if uploaded is not None:
+                    task.youtube_video_id = uploaded
+                    task.status_to_report = "ready"
+                elif task.source_is_current():
                     success = await task.execute()
                     if lost.is_set():
                         return
