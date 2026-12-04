@@ -65,7 +65,7 @@ def _events(frames: list[int]) -> list[list[int]]:
 
 def _load_strata(game_dir: Path) -> dict[int, str]:
     """frame -> NORMAL/HARD/AGREE from ball_labels set provenance."""
-    from training.data_prep import distill_dataset as dd
+    from training.data_prep import game_sidecars as dd
 
     out: dict[int, str] = {}
     p = game_dir / "ball_labels.jsonl"

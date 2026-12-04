@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,39 @@ REQUIRED_ASSETS = ("SoccerCamSetup.exe",)
 INSTALLER_ASSET = "SoccerCamSetup.exe"
 
 UPDATE_API_URL_ENV = "SOCCER_CAM_UPDATE_API_URL"
+
+# App releases are tagged vX.Y.Z. Other releases in the same repository (model
+# releases such as field-outline-v3.0.0) are never app updates.
+_APP_TAG_RE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)")
+
+
+def app_version(tag_name: str) -> Version | None:
+    """The app version a release tag names, or None for a non-app release."""
+    m = _APP_TAG_RE.fullmatch(tag_name or "")
+    return Version(m.group(1)) if m else None
+
+
+def release_list_url(latest_url: str) -> str | None:
+    """The release-list URL for a ``.../releases/latest`` URL, else None."""
+    url = latest_url.rstrip("/")
+    suffix = "/releases/latest"
+    if not url.endswith(suffix):
+        return None
+    return f"{url[: -len(suffix)]}/releases?per_page=100"
+
+
+def newest_app_release(releases: object) -> dict | None:
+    """The published, non-prerelease app release with the highest version."""
+    if not isinstance(releases, list):
+        return None
+    best: tuple[Version, dict] | None = None
+    for r in releases:
+        if not isinstance(r, dict) or r.get("draft") or r.get("prerelease"):
+            continue
+        v = app_version(r.get("tag_name", ""))
+        if v is not None and (best is None or v > best[0]):
+            best = (v, r)
+    return best[1] if best else None
 
 
 def resolve_api_url(github_repo: str, override: str | None = None) -> tuple[str, str]:
@@ -126,6 +160,27 @@ class UpdateManager:
                     response.raise_for_status()
                     release = response.json()
 
+                    # The repository's "latest" release can be a model
+                    # release; then look for the newest app release instead.
+                    tag = (
+                        release.get("tag_name", "") if isinstance(release, dict) else ""
+                    )
+                    if app_version(tag) is None:
+                        logger.debug(
+                            "Latest release %r is not an app release; "
+                            "checking the release list",
+                            tag,
+                        )
+                        list_url = release_list_url(api_url)
+                        if list_url is None:
+                            return False, None
+                        listed = await client.get(list_url, headers=headers)
+                        listed.raise_for_status()
+                        release = newest_app_release(listed.json())
+                        if release is None:
+                            logger.debug("No app release found in the release list")
+                            return False, None
+
                 except httpx.HTTPStatusError as e:
                     logger.error(f"HTTP error checking for updates: {e}")
                     return False, None
@@ -142,15 +197,17 @@ class UpdateManager:
                 raise UpdateCheckError(f"Failed to check for updates: {e}") from e
             raise
 
-        # Parse version from tag
+        # Parse version from tag (an app tag, checked above)
         tag_name = release.get("tag_name", "")
-        version_str = tag_name.lstrip("v")
+        remote_version = app_version(tag_name)
+        if remote_version is None:
+            return False, None
+        version_str = str(remote_version)
 
         try:
-            remote_version = Version(version_str)
             local_version = Version(self.current_version)
         except InvalidVersion as e:
-            logger.error(f"Invalid version format: {e}")
+            logger.error(f"Invalid local version format: {e}")
             return False, None
 
         if remote_version <= local_version:

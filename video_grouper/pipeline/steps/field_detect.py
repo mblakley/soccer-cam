@@ -12,9 +12,17 @@ look for it:
   rejects off-field detections, and bounds the pan to the field's lateral
   extent.
 
-A local model_path takes precedence. Signed-in installs request the configured
-model_key or field_outline by default. Downstream heatmap detection and world
-geometry require a complete ten-point outline.
+Where the model comes from, first match wins:
+
+1. ``model_path``: a local plaintext ``.onnx`` (community / bring-your-own).
+2. ``model_key``: a licensed model from Team Tech Tools (requires sign-in).
+3. The public field model (``public_model_url`` + its pinned
+   ``public_model_sha256``), downloaded once, verified, cached under
+   ``<storage>/model_cache`` and loaded from there. No account needed. Set
+   ``public_model_url`` empty to turn it off.
+
+Downstream heatmap detection and world geometry require a complete ten-point
+outline.
 """
 
 from __future__ import annotations
@@ -25,7 +33,7 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 # Top-level import: pulls in onnxruntime/cv2. In a bundle without the inference
 # stack importing this module fails and register_steps' try/except omits the
@@ -43,13 +51,23 @@ from video_grouper.pipeline.steps.licensed_model import build_secure_loader_sess
 
 logger = logging.getLogger(__name__)
 
+# The openly published field model (GPL-3.0), pinned by sha256.
+PUBLIC_MODEL_URL = (
+    "https://github.com/mblakley/soccer-cam/releases/download/"
+    "field-outline-v3.0.0/field_outline_v3.onnx"
+)
+PUBLIC_MODEL_SHA256 = "88953b77a54261c8e0b9ace8eaf35a48f67467d19a91b5489e058fbb16251203"
+
 
 class FieldDetectStepConfig(BaseModel):
-    # A local model takes precedence over the licensed key.
-    #   model_key:  ask TTT for a license + encrypted artifact (free tier)
+    # First match wins: model_path, then model_key, then the public model.
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
+    #   model_key:  ask TTT for a licence + encrypted artifact (requires sign-in)
     model_key: str | None = None
     model_path: str | None = None
+    # The public model; set public_model_url to "" to disable it.
+    public_model_url: str = PUBLIC_MODEL_URL
+    public_model_sha256: str = PUBLIC_MODEL_SHA256
     field_detect_channel: str | None = None  # canary / beta / stable
     field_detect_pipeline_version: str | None = None
     device: str = "cuda:0"
@@ -66,6 +84,13 @@ class FieldDetectStepConfig(BaseModel):
     # Fill never-confident keypoints (occluded near-sideline foreground) from
     # their best frame so the polygon stays complete (10 points).
     field_fallback_to_best: bool = True
+
+    @field_validator("public_model_url", "public_model_sha256", mode="before")
+    @classmethod
+    def _none_is_empty(cls, value: object) -> object:
+        # An explicit None is stored as "" so it survives a config save (which
+        # drops None values) instead of reverting to the built-in default.
+        return "" if value is None else value
 
 
 def _sample_times(duration: float, n: int) -> list[float]:
@@ -168,22 +193,26 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
         cfg = self.config
         in_path = Path(cast(str, manifest.get("input_path")))
 
+        use_gpu = cfg.device.startswith(("cuda", "gpu"))
         if cfg.model_path:
-            use_gpu = cfg.device.startswith(("cuda", "gpu"))
             session = await asyncio.to_thread(
                 create_field_session, Path(cfg.model_path), use_gpu
             )
             source = "model_path"
-        else:
+        elif cfg.model_key:
             session = await asyncio.to_thread(
                 build_secure_loader_session,
                 self.name,
-                cfg.model_key or "field_outline",
+                cfg.model_key,
                 cfg.field_detect_channel,
                 cfg.field_detect_pipeline_version,
                 ctx,
             )
             source = "model_key"
+        else:
+            path = await self._fetch_public_model(ctx)
+            session = await asyncio.to_thread(create_field_session, path, use_gpu)
+            source = "public"
 
         result = await asyncio.to_thread(
             _detect_field_polygon,
@@ -219,6 +248,39 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
         )
         manifest.put("field_polygon_path", str(polygon_path))
         return True
+
+    async def _fetch_public_model(self, ctx: StepContext) -> Path:
+        """The public model's cached path, downloading and verifying it once."""
+        from video_grouper.ball_tracking.model_cache import (
+            ModelCache,
+            cache_dir,
+            fetch_public_model,
+            normalize_sha256,
+        )
+
+        cfg = self.config
+        url = cfg.public_model_url
+        if not url:
+            raise RuntimeError(
+                "field_detect: no field model is configured. Set model_path to a "
+                "local .onnx, set model_key for a licensed model, or set "
+                "public_model_url."
+            )
+        sha = normalize_sha256(cfg.public_model_sha256)
+        if sha is None:
+            raise RuntimeError(
+                "field_detect: public_model_url needs public_model_sha256 (64 hex "
+                "characters); an unpinned download is never loaded."
+            )
+        path = await asyncio.to_thread(
+            fetch_public_model,
+            url,
+            sha,
+            ModelCache(cache_dir(ctx.storage_path)),
+            "public-field",
+        )
+        logger.info("field_detect: public model %s", sha[:12])
+        return path
 
 
 register_step(FieldDetectStep.name, FieldDetectStep, FieldDetectStepConfig)

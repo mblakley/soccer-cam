@@ -98,14 +98,14 @@ def test_evaluate_recall_splits():
     # frame 0 hit, frame 1 wrong (false fire), frame 2 (near) hit.
     preds = {0: (105.0, 100.0), 1: (400.0, 100.0), 2: (100.0, 795.0)}
     res = evaluate_recall(
-        preds, gt, radius_px=20.0, far_y_threshold=450.0, acmissed_frames={0}
+        preds, gt, radius_px=20.0, far_y_threshold=450.0, refmissed_frames={0}
     )
     assert res.n_all == 3 and res.hits_all == 2
     assert abs(res.recall_all - 2 / 3) < 1e-9
     # veryfar = frames 0,1 (y<=450); only frame 0 hit.
     assert res.n_veryfar == 2 and res.hits_veryfar == 1
-    # acmissed = {0}, hit.
-    assert res.n_acmissed == 1 and res.recall_acmissed == 1.0
+    # refmissed = {0}, hit.
+    assert res.n_refmissed == 1 and res.recall_refmissed == 1.0
     assert res.false_fire == 1
 
 

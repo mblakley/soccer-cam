@@ -169,3 +169,13 @@ If the page starts importing another toolkit file, add it in both places;
 bundled file imports one that is not bundled. The Windows build job also
 requests `/stitch` from the built service, and the Docker job imports the
 toolkit inside the image.
+
+## Release checklist
+
+- An app release is a `vX.Y.Z` tag; `build-windows-service.yml` builds it and publishes
+  `SoccerCamSetup.exe`, marked Latest.
+- **Never attach an installer named `VideoGrouperSetup.exe`.** With automatic updates on (the
+  default), 0.5.x installs silently install a newer `vX.Y.Z` Latest release that carries that
+  name, and the 1.0.0 installer does not migrate a VideoGrouper install
+  (see "Upgrading from 0.5.x" in `docs/GETTING_STARTED.md`).
+- Model releases (`field-outline-vX.Y.Z`, ...) are published with `--latest=false`.

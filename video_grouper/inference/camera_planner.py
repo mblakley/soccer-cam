@@ -7,10 +7,10 @@ HERE, upstream, where the ball-state machine's information is: a second control
 system inside the renderer would double-filter the track and reopen the
 validation gap between what we score and what viewers see.
 
-Behavioral spec: AutoCam's rendering FEEL (we improved the input, not the
-cinematography). The aesthetic tunables are ported from the calibrated
+Behavioral spec: a conventional broadcast rendering feel (we improved the input,
+not the cinematography). The aesthetic tunables are ported from the calibrated
 ``feat/broadcast-camera-render`` camera modes (zoom curve vision-matched to
-AutoCam's framing on the Reolink Duo 3; smoothing/lead-room constants tuned on
+a broadcast framing on the Reolink Duo 3; smoothing/lead-room constants tuned on
 real footage there). What is deliberately NOT ported is that branch's defensive
 input-cleaning — detection teleport gates (700 px), reacquisition timers,
 recency-window averaging — which exists to survive raw noisy detections. Our
@@ -33,7 +33,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class PlannerConfig:
-    """Aesthetic tunables (defaults = the AutoCam-calibrated render-branch values)."""
+    """Aesthetic tunables (defaults = the calibrated render-branch values)."""
 
     fps: float = 20.0
     # pan/tilt follow: EMA whose gain rises with normalized error (steady when on
@@ -47,7 +47,7 @@ class PlannerConfig:
     lead_frames: float = 8.0  # aim this many frames ahead along the velocity
     max_lead_room_fraction: float = 0.20
     # calibrated zoom curve (degrees of view HFOV): far/slow -> tight, near OR
-    # fast -> wide; 0.90 scale vision-matched to AutoCam's framing (cmp3 study)
+    # fast -> wide; 0.90 scale vision-matched to a broadcast framing (cmp3 study)
     zoom_base_deg: float = 47.0
     zoom_min_deg: float = 46.0
     zoom_max_deg: float = 58.0
@@ -57,7 +57,7 @@ class PlannerConfig:
     zoom_speed_gain_deg: float = 8.0
     zoom_depth_gain_deg: float = 5.0
     zoom_scale: float = 0.90
-    zoom_smoothing: float = 0.03  # incremental zoom (AutoCam's slow ease)
+    zoom_smoothing: float = 0.03  # incremental zoom (slow ease)
     # dead ball: sustained slow ball -> ease wider (restarts, keeper holds)
     deadball_speed_degf: float = 0.094  # 4 px/f at the Reolink calibration
     deadball_frames: int = 15
