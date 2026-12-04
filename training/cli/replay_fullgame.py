@@ -6,12 +6,7 @@ This is where the three 2026-07-06 threads meet: learned listwise emission
 too short to contain a flight, so they cannot exercise the aerial machinery).
 
 Scores each config against the game's consolidated human labels (R15 by band +
-run-structure continuity + raw-teleport count) and, when ``autocam_viewport.jsonl``
-exists, against AutoCam's own viewport: ball-in-viewport agreement uses a nominal
-rendered-viewport ELLIPSE in source pixels — NOT raw far-band meters, which are
-dominated by the homography's exploding depth derivative (an 8 px offset at the far
-line reads as tens of meters; the spc_eval_spans vision check proved the viewport was
-on the action while "48 m away").
+run-structure continuity + raw-teleport count).
 
     python -m training.cli.replay_fullgame \
       --net G:/ballresearch/selector/selector_v4.pt \
@@ -29,70 +24,14 @@ from pathlib import Path
 
 import numpy as np
 
-from training.cli.kill_test_selector import HELD_OUT_TOKENS
-
-
-def load_viewport(game_dir: Path, offs: dict) -> dict[int, tuple[float, float]]:
-    """``{global_frame: (x, y) source px}`` from autocam_viewport.jsonl (empty if none)."""
-    p = game_dir / "autocam_viewport.jsonl"
-    vp: dict[int, tuple[float, float]] = {}
-    if not p.exists():
-        return vp
-    for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-        if not ln.strip():
-            continue
-        r = json.loads(ln)
-        g = offs.get(r.get("seg"))
-        if g is not None:
-            vp[g + int(r["f"])] = (float(r["x"]), float(r["y"]))
-    return vp
-
-
-def viewport_agreement(
-    track_px: dict[int, tuple[float, float]],
-    ef: list[int],
-    vp: dict[int, tuple[float, float]],
-    *,
-    half_w: float = 1200.0,
-    half_h: float = 500.0,
-    min_run_s: float = 2.0,
-    fps: float = 20.0,
-) -> dict:
-    """Our track vs AutoCam's viewport center: fraction of frames our pick falls
-    inside AutoCam's nominal rendered ellipse, plus sustained-divergence windows
-    (global-frame spans) for adjudication. Divergence != error — it is WHERE the
-    two systems disagree; human GT decides who was right there."""
-    if not vp:
-        return {}
-    vk = np.asarray(sorted(vp), int)
-    events: list[tuple[int, bool]] = []
-    for i, g in enumerate(ef):
-        if i not in track_px:
-            continue
-        j = int(np.clip(np.searchsorted(vk, g), 0, len(vk) - 1))
-        j = min((j - 1, j), key=lambda k: abs(int(vk[max(k, 0)]) - g))
-        gv = int(vk[max(j, 0)])
-        if abs(gv - g) > 4:
-            continue
-        vx, vy = vp[gv]
-        x, y = track_px[i]
-        inside = ((x - vx) / half_w) ** 2 + ((y - vy) / half_h) ** 2 <= 1.0
-        events.append((g, bool(inside)))
-    if not events:
-        return {}
-    runs: list[list] = []
-    for g, ok in events:
-        if runs and runs[-1][0] == ok and g - runs[-1][2] <= 48:
-            runs[-1][2] = g
-        else:
-            runs.append([ok, g, g])
-    min_len = int(min_run_s * fps)
-    div = [(r[1], r[2]) for r in runs if not r[0] and (r[2] - r[1]) >= min_len]
-    return {
-        "agree": sum(1 for _g, ok in events if ok) / len(events),
-        "n": len(events),
-        "divergence_windows": div,
-    }
+# Game dirs flagged eval-only: a substring match against the lowercased game dir, so
+# "spencerport" flags EVERY Spencerport game (not only 05.31) and "2026.06.15" flags any game
+# dated 2026.06.15 (Irondequoit 06.15). Spencerport 05.31 + Irondequoit 06.15 are the held-out
+# eval games for the selector work (EXP-BALL-20 onward); before that, Irondequoit 06.15's
+# human labels were training data in the 2026-06-26 recall run (EXP-BALL-14).
+# "irondequoit" alone is NOT a held-out token — Irondequoit 06.04 is a legitimate
+# training game.
+HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
 
 
 def main() -> None:
@@ -125,18 +64,12 @@ def main() -> None:
     ap.add_argument("--bridge-w", nargs="+", type=float, default=[0.0, 1.0])
     ap.add_argument("--phys-sigma-px", nargs="+", type=float, default=[0.0, 5.0])
     ap.add_argument("--far-px", type=float, default=8.0)
-    ap.add_argument(
-        "--benchmark",
-        default=None,
-        help="viewport_benchmark.jsonl (best-of AutoCam + human) to score against "
-        "game-wide; defaults to the game dir's file when present",
-    )
     ap.add_argument("--out", default=None, help="also write a JSON report here")
     args = ap.parse_args()
 
-    from training.cli.build_selector_labels import load_fullgame_candidates
+    from training.cli.dump_game_candidates import load_fullgame_candidates
     from training.cli.sweep_tracker import continuity_line, track_continuity
-    from training.data_prep import reference_label_dataset as dd
+    from training.data_prep import game_sidecars as dd
     from training.models.selector_net import load_selector, pack_frames, predict_probs
     from training.world_model.geometry import build_field_geometry
     from training.world_model.reranker import RerankConfig, kalman_smooth, rerank
@@ -155,17 +88,6 @@ def main() -> None:
         if (gd / "ball_labels.jsonl").exists()
         else ({}, set())
     )
-    vp = load_viewport(gd, offs)
-    bench_path = (
-        Path(args.benchmark) if args.benchmark else gd / "viewport_benchmark.jsonl"
-    )
-    bench: dict[int, dict] = {}
-    if bench_path.exists():
-        for ln in bench_path.read_text(encoding="utf-8").splitlines():
-            if ln.strip():
-                r = json.loads(ln)
-                if r.get("tier") != "none":
-                    bench[int(r["g"])] = r
     frames = [
         [Candidate(x=x, y=y, score=s, size_px=None) for (x, y, s, _z) in cands[g]]
         for g in ef
@@ -194,8 +116,7 @@ def main() -> None:
     is_eval_only = any(t in str(gd).lower() for t in HELD_OUT_TOKENS)
     print(
         f"{gd.name}: {len(ef)} frames, {len(hb)} human labels"
-        f"{' [HELD-OUT: eval-only]' if is_eval_only else ''}, "
-        f"viewport rows {len(vp)}"
+        f"{' [HELD-OUT: eval-only]' if is_eval_only else ''}"
     )
     report = []
     base = replace(
@@ -244,60 +165,6 @@ def main() -> None:
                 if float(np.linalg.norm(wpt(track[i]) - wpt(xy))) <= 15.0:
                     hits[band][0] += 1
             cont = track_continuity(track, ef, hb, geom, stride=8)
-            va = viewport_agreement(track, ef, vp)
-            # game-wide benchmark scoring: our pick inside the nominal viewport
-            # ellipse around the best-of reference, by tier
-            bm: dict = {}
-            if bench:
-                bk = np.asarray(sorted(bench), int)
-                hw2, hh2 = 1200.0, 500.0
-                tally = {"human": [0, 0], "autocam": [0, 0]}
-                bevents: list[tuple[int, bool]] = []
-                for i, g in enumerate(ef):
-                    if i not in track:
-                        continue
-                    j = int(np.clip(np.searchsorted(bk, g), 1, len(bk) - 1))
-                    gb = (
-                        int(bk[j - 1])
-                        if abs(int(bk[j - 1]) - g) <= abs(int(bk[j]) - g)
-                        else int(bk[j])
-                    )
-                    if abs(gb - g) > 4:
-                        continue
-                    r = bench[gb]
-                    x, y = track[i]
-                    inside = ((x - r["x"]) / hw2) ** 2 + (
-                        (y - r["y"]) / hh2
-                    ) ** 2 <= 1.0
-                    tally[r["tier"]][1] += 1
-                    tally[r["tier"]][0] += int(inside)
-                    bevents.append((g, inside))
-                miss_runs: list[tuple[int, int]] = []
-                run_s = None
-                prev_g = None
-                for g, ok in bevents:
-                    if not ok:
-                        if run_s is None or (prev_g is not None and g - prev_g > 48):
-                            if run_s is not None and prev_g - run_s >= 40:
-                                miss_runs.append((run_s, prev_g))
-                            run_s = g
-                    else:
-                        if (
-                            run_s is not None
-                            and prev_g is not None
-                            and prev_g - run_s >= 40
-                        ):
-                            miss_runs.append((run_s, prev_g))
-                        run_s = None
-                    prev_g = g
-                if run_s is not None and prev_g is not None and prev_g - run_s >= 40:
-                    miss_runs.append((run_s, prev_g))
-                bm = {
-                    "human": tally["human"],
-                    "autocam": tally["autocam"],
-                    "n": len(bevents),
-                    "our_loss_windows": miss_runs,
-                }
             n_n, n_f = hits["near"], hits["far"]
             row = {
                 "phys": phys,
@@ -307,8 +174,6 @@ def main() -> None:
                 "teleports": tele,
                 "miss_frames": len(ef) - len(sel),
                 "continuity": cont,
-                "viewport": va,
-                "benchmark": bm,
             }
             report.append(row)
             print(
@@ -317,20 +182,6 @@ def main() -> None:
                 f"miss {row['miss_frames']}"
             )
             print("      " + continuity_line(cont))
-            if va:
-                print(
-                    f"      viewport agree {va['agree']:.2f} (n={va['n']}), "
-                    f"divergence windows {len(va['divergence_windows'])}: "
-                    f"{va['divergence_windows'][:6]}"
-                )
-            if bm:
-                bh, ba = bm["human"], bm["autocam"]
-                print(
-                    f"      BENCHMARK ball-in-viewport: human {bh[0]}/{bh[1]} = "
-                    f"{bh[0] / max(bh[1], 1):.3f}  autocam-tier {ba[0]}/{ba[1]} = "
-                    f"{ba[0] / max(ba[1], 1):.3f}  | our-loss windows "
-                    f"{len(bm['our_loss_windows'])}: {bm['our_loss_windows'][:5]}"
-                )
     if args.out:
         Path(args.out).write_text(json.dumps(report, default=str))
 

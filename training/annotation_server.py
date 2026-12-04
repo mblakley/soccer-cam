@@ -1731,10 +1731,10 @@ async def get_field_boundary_panoramic(
 # ------------------------------------------------------------------
 # Far-ball labeling API (v4)
 # ------------------------------------------------------------------
-# Self-contained click-to-locate labeler for FAR balls — the ones the reference
-# detector (AutoCam) misses, so it can't be ground truth there. Each "set" is a
-# directory under FAR_LABEL_DIR with a manifest.json (built by the far-label
-# builder from a raw clip + far_ball_miner) and pre-extracted far-field crop
+# Self-contained click-to-locate labeler for FAR balls — the hard cases where no
+# automatic detection can stand in for ground truth. Each "set" is a
+# directory under FAR_LABEL_DIR with a manifest.json (produced outside this
+# server; existing sets are served as-is) and pre-extracted far-field crop
 # strips. Labels are collected in SOURCE pixel coords and stored next to the set.
 # Independent of the tile-pack/manifest system (clips aren't tiled).
 
@@ -1854,10 +1854,10 @@ async def submit_far_label(set_id: str, result: dict):
 # Viewport labeling API — label the EXPECTED RENDERED OUTPUT (Mark, 2026-07-19)
 # ------------------------------------------------------------------
 # Instead of labeling balls, the annotator sees the currently planned viewport
-# (+ AutoCam's aim + GT ball when known) on a full-frame strip and places the
-# focal point the broadcast SHOULD be looking at, sizing the view around it.
-# Sets are built by cli/build_viewport_label_queue.py from the worst
-# swing/divergence segments of a planned camera path. Same set-dir layout as
+# (+ GT ball when known) on a full-frame strip and places the focal point the
+# broadcast SHOULD be looking at, sizing the view around it. Sets are built by
+# cli/build_viewport_label_queue.py from the worst swing segments of a planned
+# camera path. Same set-dir layout as
 # far-label: manifest.json + strips/ + labels.json.
 
 VIEWPORT_LABEL_DIR = Path("D:/training_data/viewport_label")
@@ -1929,7 +1929,7 @@ async def submit_viewport_label(set_id: str, result: dict):
     "action": "view"|"unsure"|"skip",
     "fx": float|null, "fy": float|null,   # intended focal point, SOURCE px
     "hfov_deg": float|null,               # intended view width
-    "agree": "ours"|"ac"|null}            # shortcut verdicts (A/C keys)
+    "agree": "ours"|null}                 # shortcut verdict (A key)
     """
     _vp_set_dir(set_id)
     labels = _load_vp_labels(set_id)

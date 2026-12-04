@@ -461,14 +461,10 @@ def test_empty_public_model_url_survives_load_and_save(tmp_path):
         """\
         [PIPELINE]
         enabled = true
-        steps = field_detect, ball_detect
+        steps = field_detect
 
         [PIPELINE.field_detect]
         type = field_detect
-        public_model_url =
-
-        [PIPELINE.ball_detect]
-        type = ball_detect
         public_model_url =
         """
     )

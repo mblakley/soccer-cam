@@ -1,4 +1,4 @@
-"""Camera planner: AutoCam-like aesthetics driven by OUR track (dumb-renderer split).
+"""Camera planner: broadcast aesthetics driven by OUR track (dumb-renderer split).
 
 The planner must follow its input honestly (the ball-state machine already
 cleaned it) — no gates, no reacquisition timers — while keeping the calibrated
