@@ -253,6 +253,16 @@ class Runner:
                 raise SystemExit(f"{prov[0]} unavailable (got {self.providers})")
             self._ins, self._outs = self.sess.get_inputs(), self.sess.get_outputs()
 
+    def assert_provider(self) -> None:
+        """Call after a warm-up run. onnxruntime retries a session on CPU when the GPU EP fails
+        at run time (e.g. a cuDNN build without the GPU's architecture) and only logs it, so
+        a GPU number may silently be a CPU number."""
+        if self.ep.startswith("ov-"):
+            return
+        now = self.sess.get_providers()
+        if now[0] != self.providers[0]:
+            raise SystemExit(f"{self.providers[0]} fell back to {now} at run time")
+
     def get_inputs(self):
         return self._ins
 
@@ -384,8 +394,9 @@ def cmd_run(a) -> None:
         extra["band_hw"] = list(band)
     else:
         fn, n_tiles = _box_pipeline(runner, meta, polygon, w, h)
-    for _ in range(a.warmup):
+    for _ in range(max(1, a.warmup)):
         fn(bgr)
+    runner.assert_provider()
     runner.run_ms.clear()
     frame_ms = []
     for _ in range(a.frames):
@@ -434,8 +445,9 @@ def cmd_tile(a) -> None:
         ),
     ]
     x = np.zeros(shape, np.float32)
-    for _ in range(a.warmup):
+    for _ in range(max(1, a.warmup)):
         runner.run(None, {inp.name: x})
+    runner.assert_provider()
     runner.run_ms.clear()
     for _ in range(a.iters):
         runner.run(None, {inp.name: x})
