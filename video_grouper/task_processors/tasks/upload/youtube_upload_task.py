@@ -173,10 +173,9 @@ class YoutubeUploadTask(BaseUploadTask):
             # YouTube was still processing or blocking a video at the last
             # check: execute() asks again before anything is published.
             return False
-        if not uploaded.get("processed"):
-            raw_path, processed_path = self._video_paths(group_dir)
-            if not raw_path or (processed_path and os.path.isfile(processed_path)):
-                return False
+        if not _only_recheck_needed(group_dir):
+            # A ball-following video is still to upload: execute() does that.
+            return False
         saved = {v for v in (uploaded.get("raw"), uploaded.get("processed")) if v}
         if not saved <= state.get_youtube_playable_ids():
             # Never confirmed playable (an upload saved by a version before
