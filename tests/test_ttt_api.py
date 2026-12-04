@@ -948,45 +948,6 @@ def test_a_refresh_ttt_cannot_answer_now_keeps_the_session(tmp_path):
         assert c.has_session() is True
 
 
-def test_a_401_refreshes_once_and_retries(tmp_path):
-    c = _signed_in(tmp_path)
-    c._http.request.side_effect = [
-        _mock_response(401, text='{"detail":"expired"}'),
-        _mock_response(200, json_data=[{"team_id": "t"}]),
-    ]
-    c._http.post.return_value = _mock_response(
-        200,
-        json_data={
-            "access_token": "new.e30.s",
-            "refresh_token": "refresh-2",
-            "expires_in": 3600,
-        },
-    )
-    assert c._request("GET", "https://ttt.example/api/device-link/me") == [
-        {"team_id": "t"}
-    ]
-    assert c._http.post.call_count == 1
-    retried = c._http.request.call_args_list[1]
-    assert retried.kwargs["headers"]["Authorization"] == "Bearer new.e30.s"
-
-
-def test_a_second_401_is_an_error_not_a_loop(tmp_path):
-    c = _signed_in(tmp_path)
-    c._http.request.return_value = _mock_response(401, text='{"detail":"no"}')
-    c._http.post.return_value = _mock_response(
-        200,
-        json_data={
-            "access_token": "new.e30.s",
-            "refresh_token": "refresh-2",
-            "expires_in": 3600,
-        },
-    )
-    with pytest.raises(TTTApiError) as err:
-        c._request("GET", "https://ttt.example/api/device-link/me")
-    assert err.value.status_code == 401
-    assert c._http.request.call_count == 2
-
-
 def test_reel_claim_and_blocker_omit_an_unknown_camera(tmp_path):
     """TTT validates camera_id as a UUID: "" was a 422 on every moment-tagger reel."""
     c = _signed_in(tmp_path)
@@ -1048,35 +1009,49 @@ def test_a_refused_refresh_keeps_a_sign_in_that_landed_meanwhile(tmp_path):
     assert c.has_session() is True
 
 
-def test_a_401_after_another_client_refreshed_just_retries(tmp_path):
-    import time as _time
-
+def test_a_401_is_not_replayed_and_the_next_call_refreshes(tmp_path):
+    """Codex review round 2 (2026-12-04): replaying a call after a 401 could send it as
+    another account (a sign-in landed meanwhile) or revive a signed-out session. The
+    call fails; the token is marked stale and the next call refreshes first."""
     c = _signed_in(tmp_path)
-    other = _client(tmp_path)
+    c._http.request.side_effect = [
+        _mock_response(401, text='{"detail":"expired"}'),
+        _mock_response(200, json_data=[]),
+    ]
+    c._http.post.return_value = _mock_response(
+        200,
+        json_data={
+            "access_token": "new.e30.s",
+            "refresh_token": "refresh-2",
+            "expires_in": 3600,
+        },
+    )
+    with pytest.raises(TTTApiError) as err:
+        c._request("PATCH", "https://ttt.example/api/x", json={})
+    assert err.value.status_code == 401
+    assert c._http.request.call_count == 1  # not replayed
+    c._http.post.assert_not_called()
 
-    def first_call(*args, **kwargs):
-        other._access_token = "rotated.e30.s"
-        other._refresh_token_value = "refresh-2"
-        other._expires_at = _time.time() + 3600
-        other._save_tokens()
-        return _mock_response(401, text='{"detail":"expired"}')
-
-    responses = iter([first_call, lambda *a, **k: _mock_response(200, json_data=[])])
-    c._http.request.side_effect = lambda *a, **k: next(responses)(*a, **k)
     assert c._request("GET", "https://ttt.example/api/device-link/me") == []
-    c._http.post.assert_not_called()  # no second rotation of the newest token
+    assert c._http.post.call_count == 1  # refreshed before the next call
     assert (
         c._http.request.call_args.kwargs["headers"]["Authorization"]
-        == "Bearer rotated.e30.s"
+        == "Bearer new.e30.s"
     )
 
 
-def test_a_401_whose_refresh_fails_backs_off(tmp_path):
+def test_a_401_for_a_token_already_replaced_marks_nothing_stale(tmp_path):
+    """The 401 was for an older token another thread already replaced."""
+    import time as _time
+
     c = _signed_in(tmp_path)
-    c._http.request.return_value = _mock_response(401, text='{"detail":"no"}')
-    c._http.post.return_value = _mock_response(503, text='{"detail":"later"}')
-    for _ in range(3):
-        with pytest.raises(TTTApiError):
-            c._request("GET", "https://ttt.example/api/device-link/me")
-    assert c._http.post.call_count == 1  # one refresh, then the backoff holds
-    assert c.has_session() is True
+
+    def rejected(*args, **kwargs):
+        c._access_token = "newer.e30.s"  # another thread refreshed meanwhile
+        c._expires_at = _time.time() + 3600
+        return _mock_response(401, text='{"detail":"expired"}')
+
+    c._http.request.side_effect = rejected
+    with pytest.raises(TTTApiError):
+        c._request("GET", "https://ttt.example/api/x")
+    assert c._expires_at > _time.time()

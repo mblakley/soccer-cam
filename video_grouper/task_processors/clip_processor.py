@@ -109,6 +109,9 @@ class ClipProcessor(QueueProcessor):
     """Processes clip extraction and highlight compilation tasks."""
 
     ttt_retry_seconds = 15.0
+    # Tries at reporting a reel "failed" before the task goes back to the queue
+    # (with ttt_retry_seconds between them: about 5 minutes).
+    highlight_report_attempts = 20
     lease_renewal_seconds = 60.0
 
     def __init__(
@@ -344,13 +347,22 @@ class ClipProcessor(QueueProcessor):
     async def _fail_highlight(self, task: HighlightCompilationTask) -> None:
         """Report a reel failed; raise (so the task is retried) if the server didn't
         record it, rather than leave the reel "generating" forever."""
-        recorded = await self.api_client.update_highlight(
-            task.highlight_id, status="failed"
+        # update_highlight returns None on any failure; wait out a short outage
+        # (the reel's footage work is not redone) before handing it to the queue's
+        # retries.
+        for attempt in range(self.highlight_report_attempts):
+            if attempt:
+                await asyncio.sleep(self.ttt_retry_seconds)
+            if (
+                await self.api_client.update_highlight(
+                    task.highlight_id, status="failed"
+                )
+                is not None
+            ):
+                return
+        raise ServerUpdateFailedError(
+            f"server did not record highlight {task.highlight_id} as failed"
         )
-        if recorded is None:
-            raise ServerUpdateFailedError(
-                f"server did not record highlight {task.highlight_id} as failed"
-            )
 
     async def _process_highlight(self, task: HighlightCompilationTask) -> None:
         """Compile a highlight reel, upload to YouTube, and update the API."""

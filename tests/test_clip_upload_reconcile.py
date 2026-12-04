@@ -425,9 +425,18 @@ class TestFailedIsReported:
         )
         object.__setattr__(task, "execute", AsyncMock(return_value=False))
         processor = _processor(tmp_path, None)
+        processor.ttt_retry_seconds = 0
         processor.api_client.update_highlight = AsyncMock(return_value=None)
         with pytest.raises(ServerUpdateFailedError):
             await processor._process_highlight(task)
+        assert (
+            processor.api_client.update_highlight.await_count
+            == processor.highlight_report_attempts
+        )
+        # A short outage is waited out without redoing the reel.
+        processor.api_client.update_highlight = AsyncMock(side_effect=[None, None, {}])
+        await processor._process_highlight(task)
+        assert processor.api_client.update_highlight.await_count == 3
 
     @pytest.mark.asyncio
     async def test_an_old_ready_checkpoint_without_a_video_reports_failed(
