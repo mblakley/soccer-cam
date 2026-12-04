@@ -26,12 +26,18 @@ The terminal step is gated by ``config.app.auto_update``:
 
 The legacy ``UpdateManager.install_update`` exe-swap path is gone --
 ``spawn_installer`` is the only install entry point.
+
+Only the installed Windows app can install a release (the asset is the
+NSIS installer). Elsewhere (Docker, a source checkout) a check stops at
+"update available": nothing is downloaded or run, and the status says to
+update the image or checkout instead.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -52,6 +58,19 @@ from video_grouper.update.update_manager import (
     resolve_api_url,
 )
 from video_grouper.utils.config import Config
+
+
+def installs_on_this_platform() -> bool:
+    """Whether a release can be installed here. Its asset is the Windows
+    installer, so only the installed Windows app (a frozen build) downloads
+    and runs it; Docker and source checkouts, on any OS, only report it."""
+    return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
+
+
+#: What a non-Windows install is told when a newer release exists.
+UPDATE_ELSEWHERE_HINT = (
+    "Update your Docker image (docker pull) or source checkout (git pull) to get it."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +100,9 @@ class UpdateStatus:
     pending_digest: str | None = None
     pending_download_path: str | None = None
     nsis_phase_from_last_install: str | None = None
+    # False on Docker / source installs: a newer release is reported, never
+    # downloaded or installed.
+    can_install: bool = True
     history: list[dict] = field(default_factory=list)
 
 
@@ -251,6 +273,9 @@ class UpdateCheckProcessor(PollingProcessor):
 
         if not has_update or version_info is None:
             adapter.info("no update available")
+            if self._pending_installer_path is None:
+                # A version reported earlier (not staged) is no longer newer.
+                self._pending_version = None
             entry.finalize("skipped")
             manager.cleanup()
             return
@@ -258,6 +283,16 @@ class UpdateCheckProcessor(PollingProcessor):
         remote_version = version_info.get("version")
         entry.to_version = remote_version
         adapter.info("update available: %s -> %s", self.current_version, remote_version)
+
+        if not installs_on_this_platform():
+            # The release asset is the Windows installer: never download or
+            # run it here. Report the version; the user updates the image or
+            # checkout.
+            adapter.info("not installing here. %s", UPDATE_ELSEWHERE_HINT)
+            entry.finalize("available")
+            self._pending_version = remote_version
+            manager.cleanup()
+            return
 
         # ---------- quiescence ----------
         is_idle, busy_reason = await self.quiescence_check()
@@ -362,6 +397,8 @@ class UpdateCheckProcessor(PollingProcessor):
         spawn -- otherwise a tray click that races with new pipeline
         work would interrupt it.
         """
+        if not installs_on_this_platform():
+            return False, f"Updates are not installed here. {UPDATE_ELSEWHERE_HINT}"
         if not self._pending_version or not self._pending_installer_path:
             return False, "No update pending."
         if self._pending_manager is None:
@@ -484,6 +521,7 @@ class UpdateCheckProcessor(PollingProcessor):
             pending_digest=self._pending_digest,
             pending_download_path=self._pending_download_path,
             nsis_phase_from_last_install=self._nsis_phase_from_last_install,
+            can_install=installs_on_this_platform(),
         )
 
     def get_queue_size(self) -> int:

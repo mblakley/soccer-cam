@@ -1357,9 +1357,10 @@ class TestSkipFailingDownloads:
 
 
 class _CheckableUpdateProcessor(_StubUpdateProcessor):
-    def __init__(self, auto_update, downloaded=True):
+    def __init__(self, auto_update, downloaded=True, can_install=True):
         self.auto_update = auto_update
         self.downloaded = downloaded
+        self.can_install = can_install
         self.requests = 0
 
     def build_status(self):
@@ -1373,6 +1374,7 @@ class _CheckableUpdateProcessor(_StubUpdateProcessor):
             next_check_at=0.0,
             pending_version="9.9.9",
             pending_download_path="C:/tmp/update" if self.downloaded else None,
+            can_install=self.can_install,
         )
 
     def request_immediate_check(self):
@@ -1432,3 +1434,14 @@ def test_no_update_processor_means_no_button(client):
     page = client.get("/").text
     assert "Update checks are not running" in page
     assert 'action="/updates/check"' not in page
+
+
+def test_updates_panel_on_docker_says_to_update_the_image(storage):
+    proc = _CheckableUpdateProcessor(True, downloaded=False, can_install=False)
+    app = create_app(_ttt_config(), str(storage), update_processor=proc)
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        page = c.get("/").text
+    assert "9.9.9" in page
+    assert "docker pull" in page
+    assert "downloads once no work is running" not in page
+    assert "is downloaded and ready" not in page

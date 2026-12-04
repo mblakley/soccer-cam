@@ -18,6 +18,17 @@ from video_grouper.task_processors.update_check_processor import (
 )
 from video_grouper.update.update_manager import NetworkError
 
+
+@pytest.fixture(autouse=True)
+def _windows_install(monkeypatch):
+    """These tests cover the Windows install path; TestNotWindows below
+    covers Docker / source installs."""
+    monkeypatch.setattr(
+        "video_grouper.task_processors.update_check_processor.installs_on_this_platform",
+        lambda: True,
+    )
+
+
 SAMPLE_VERSION_INFO = {
     "version": "0.3.7",
     "tag_name": "v0.3.7",
@@ -477,3 +488,93 @@ class TestCheckOff:
             MockMgr.return_value = instance
             await proc.discover_work()
         MockMgr.assert_called_once()
+
+
+class TestNotWindows:
+    """Docker / source installs: a newer release is reported, never
+    downloaded or run (the asset is the Windows installer)."""
+
+    @pytest.fixture(autouse=True)
+    def _not_windows(self, monkeypatch):
+        monkeypatch.setattr(
+            "video_grouper.task_processors.update_check_processor.installs_on_this_platform",
+            lambda: False,
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_newer_release_is_reported_not_downloaded(
+        self, processor, tmp_path
+    ):
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = _make_manager_mock(tmp_path)
+            MockMgr.return_value = instance
+            await processor._run_one_check()
+
+        instance.download_update.assert_not_called()
+        instance.spawn_installer.assert_not_called()
+        assert processor._last_check_outcome == "available"
+        assert processor._pending_version == "0.3.7"
+        assert processor._pending_installer_path is None
+        status = processor.build_status()
+        assert status.can_install is False
+        assert status.pending_download_path is None
+
+    @pytest.mark.asyncio
+    async def test_apply_refuses_and_says_what_to_do(self, processor):
+        processor._pending_version = "0.3.7"
+        processor._pending_installer_path = "/tmp/x/SoccerCamSetup.exe"
+        processor._pending_manager = MagicMock()
+        ok, message = await processor.apply_pending()
+        assert ok is False
+        assert "docker pull" in message
+        processor._pending_manager.spawn_installer.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("platform", "frozen", "expected"),
+    [
+        ("win32", True, True),  # the installed Windows app
+        ("win32", False, False),  # a source checkout on Windows
+        ("linux", False, False),  # Docker / source
+        ("linux", True, False),
+    ],
+)
+def test_only_the_installed_windows_app_installs(
+    monkeypatch, platform, frozen, expected
+):
+    import sys
+
+    from video_grouper.task_processors import update_check_processor as ucp
+
+    monkeypatch.undo()  # drop the autouse Windows override; test the real predicate
+    monkeypatch.setattr(sys, "platform", platform)
+    if frozen:
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+    else:
+        monkeypatch.delattr(sys, "frozen", raising=False)
+    assert ucp.installs_on_this_platform() is expected
+
+
+@pytest.mark.asyncio
+async def test_a_reported_version_clears_when_no_longer_newer(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "video_grouper.task_processors.update_check_processor.installs_on_this_platform",
+        lambda: False,
+    )
+    proc = UpdateCheckProcessor(
+        storage_path=str(tmp_path),
+        config=_make_config(),
+        current_version="0.3.6",
+        quiescence_check=_always_idle,
+    )
+    proc._pending_version = "0.3.7"
+    with patch(
+        "video_grouper.task_processors.update_check_processor.UpdateManager"
+    ) as MockMgr:
+        instance = _make_manager_mock(tmp_path)
+        instance.check_for_updates = AsyncMock(return_value=(False, None))
+        MockMgr.return_value = instance
+        await proc._run_one_check()
+    assert proc._pending_version is None
