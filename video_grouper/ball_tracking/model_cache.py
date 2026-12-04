@@ -265,10 +265,20 @@ class ModelCache:
         entries = index.get(group, {})
         newest_first = sorted(entries, key=lambda n: entries[n], reverse=True)
         for name in newest_first[self.keep :]:
-            del entries[name]
+            last_used = entries.pop(name)
             # Another group may still use the same file (same sha256).
-            if not any(name in other for other in index.values()):
-                self._unlink(self.root / name)
+            if any(name in other for other in index.values()):
+                continue
+            path = self.root / name
+            try:
+                written = path.stat().st_mtime
+            except OSError:
+                continue
+            # Written after its last recorded use: another process has just
+            # (re)published it without the lock and is about to use it.
+            if written > last_used:
+                continue
+            self._unlink(path)
 
     @staticmethod
     def _unlink(path: Path) -> None:
