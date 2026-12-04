@@ -275,6 +275,10 @@ class ClipRequestProcessor(QueueProcessor):
                     )
                     self._upload_error_retryable = failures < self.CUT_ATTEMPTS
                     result = None
+                else:
+                    # Cut and prepared: the run of cut/prepare failures is over,
+                    # whatever the upload's outcome.
+                    self._cut_failures.pop(delivery_key, None)
             else:
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"
@@ -296,7 +300,6 @@ class ClipRequestProcessor(QueueProcessor):
                 )
                 return
             fulfilled_url, upload_paths = result
-            self._cut_failures.pop(delivery_key, None)
             self.delivery_ledger.record(delivery_key, fulfilled_url)
             if not await self._complete(
                 work_item, fulfilled_url, len(segments), delivery_key
