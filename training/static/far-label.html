@@ -207,8 +207,10 @@ function arrowMark(nx,ny,color,dashed,k){
 function draw(){
   ctx.clearRect(0,0,ov.width,ov.height);
   const f=frame(); const k=baseScale/z;
-  (f.context||[]).forEach(c=>{ const gx=c.x-f.crop_x0, gy=c.y-f.crop_y0, r=Math.max(3,5*k);
-    ctx.beginPath(); ctx.arc(gx,gy,r,0,2*Math.PI); ctx.fillStyle=c.df<0?"rgba(80,170,255,0.55)":"rgba(255,160,40,0.55)"; ctx.fill(); });
+  // ghost path = the hint's position in neighbouring frames; hollow rings so a ball under one stays visible
+  (f.context||[]).forEach(c=>{ const gx=c.x-f.crop_x0, gy=c.y-f.crop_y0, r=Math.max(6,8*k);
+    ctx.beginPath(); ctx.arc(gx,gy,r,0,2*Math.PI); ctx.setLineDash([]); ctx.lineWidth=Math.max(0.6,1.5*k);
+    ctx.strokeStyle=c.df<0?"rgba(80,170,255,0.8)":"rgba(255,160,40,0.8)"; ctx.stroke(); });
   const lab=labels[f.frame_idx];
   if (lab && lab.action==="obscured" && lab.x!=null){ const ox=lab.x-f.crop_x0, oy=lab.y-f.crop_y0;
     ctx.strokeStyle="#ffd24a"; ctx.lineWidth=Math.max(2,3*k); ctx.setLineDash([6*k,4*k]);
