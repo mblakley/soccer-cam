@@ -1,12 +1,16 @@
 """Unit tests for MomentApiClient with mocked httpx."""
 
-from unittest.mock import AsyncMock, MagicMock
+from contextlib import aclosing
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import httpx
 import pytest
 import pytest_asyncio
 
-from video_grouper.api_integrations.moment_api_client import MomentApiClient
+from video_grouper.api_integrations.moment_api_client import (
+    MomentApiClient,
+    _SessionAuth,
+)
 
 
 @pytest_asyncio.fixture
@@ -15,6 +19,7 @@ async def client():
     c = MomentApiClient.__new__(MomentApiClient)
     c._base_url = "http://test:8000"
     c._client = AsyncMock()
+    c._allow_legacy_pending = True
     yield c
 
 
@@ -33,6 +38,21 @@ def _error_response(status_code=500):
         side_effect=httpx.HTTPStatusError("error", request=MagicMock(), response=resp)
     )
     return resp
+
+
+@pytest.mark.asyncio
+async def test_shared_sign_in_auth_reads_the_current_token_for_every_request():
+    auth = _SessionAuth(Mock(side_effect=["first", "refresh", None]))
+    for token in ("first", "refresh"):
+        request = httpx.Request("GET", "http://example.test/api/moment-tags")
+        async with aclosing(auth.async_auth_flow(request)) as flow:
+            prepared = await anext(flow)
+        assert prepared.headers["Authorization"] == f"Bearer {token}"
+
+    request = httpx.Request("GET", "http://example.test/api/moment-tags")
+    with pytest.raises(httpx.RequestError, match="sign-in is unavailable"):
+        await anext(auth.async_auth_flow(request))
+    assert "Authorization" not in request.headers
 
 
 # ---------------------------------------------------------------------------
@@ -75,12 +95,40 @@ class TestGetPendingTags:
         client._client.get.return_value = _ok_response(tags)
         result = await client.get_pending_tags("gs-1")
         assert len(result) == 2
+        assert all(tag["retry_safe_clip"] for tag in result)
+        assert client._client.get.call_args.args == (
+            "/api/internal/moment-tags/pending-clips",
+        )
 
     @pytest.mark.asyncio
-    async def test_returns_empty_on_error(self, client):
-        client._client.get.return_value = _error_response()
+    @pytest.mark.parametrize("status_code", [404, 405])
+    async def test_uses_legacy_queue_when_server_does_not_have_the_route(
+        self, client, status_code
+    ):
+        tags = [{"id": "legacy"}]
+        client._client.get.side_effect = [
+            _error_response(status_code),
+            _ok_response([*tags, {"id": "private", "goal_sentiment": "improvement"}]),
+        ]
+        assert await client.get_pending_tags("gs-1") == tags
+        assert client._client.get.call_args.kwargs["params"]["pending_offset"] == "true"
+
+    @pytest.mark.asyncio
+    async def test_normal_install_waits_for_a_server_that_supports_clip_retries(
+        self, client
+    ):
+        client._allow_legacy_pending = False
+        client._client.get.return_value = _error_response(405)
+        assert await client.get_pending_tags("gs-1") == []
+        client._client.get.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status_code", [403, 500])
+    async def test_returns_empty_on_error(self, client, status_code):
+        client._client.get.return_value = _error_response(status_code)
         result = await client.get_pending_tags("gs-1")
         assert result == []
+        client._client.get.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

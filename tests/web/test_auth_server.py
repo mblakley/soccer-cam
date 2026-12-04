@@ -3,14 +3,22 @@
 import base64
 import json
 import time
-from unittest.mock import patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
 
-from video_grouper.api_integrations.ttt_api import TTTApiError
-from video_grouper.utils.config import TTTConfig
+from video_grouper.api_integrations.ttt_api import (
+    TTTApiClient,
+    TTTApiError,
+    resolve_api_base_url,
+    saved_session_path,
+)
+from video_grouper.models import DirectoryState
+from video_grouper.task_processors.services.schedule_service import ScheduleService
+from video_grouper.utils.config import Config, StorageConfig, TTTConfig, save_config
 from video_grouper.web import auth_server
 from video_grouper.web.auth_server import create_app
 
@@ -35,12 +43,16 @@ def _ttt_config(**overrides) -> TTTConfig:
     return TTTConfig(**overrides)
 
 
-def _write_tokens(storage, *, jwt: str, refresh: str = "r", expires_at: float):
-    ttt_dir = storage / "ttt"
-    ttt_dir.mkdir(parents=True, exist_ok=True)
-    (ttt_dir / "tokens.json").write_text(
+def _write_tokens(
+    storage, *, jwt: str, refresh: str = "r", expires_at: float, endpoint: str = ""
+):
+    api_base_url = resolve_api_base_url(endpoint)
+    token_file = saved_session_path(storage, api_base_url)
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text(
         json.dumps(
             {
+                "api_base_url": api_base_url,
                 "access_token": jwt,
                 "refresh_token": refresh,
                 "expires_at": expires_at,
@@ -81,6 +93,71 @@ def client(storage):
 # Same-origin headers for state-changing POSTs (matches the test client's
 # base_url). The middleware now requires Origin or Referer to be present.
 _SAME_ORIGIN = {"origin": "http://localhost:8765"}
+
+
+def test_shared_recording_review_uses_current_schedule_and_resumes(
+    storage, monkeypatch
+):
+    group = "2026.08.22-09.30.00"
+    _write_game(storage, group, "combined")
+    teams = ["north", "south"]
+    config = Config(
+        storage=StorageConfig(path=str(storage)),
+        ttt=TTTConfig(enabled=True, shared_team_ids=teams),
+    )
+    config.setup.onboarding_completed = True
+    path = storage / "config.ini"
+    save_config(config, path)
+    start = datetime(2026, 8, 22, 13, 30, tzinfo=UTC)
+    end = start + timedelta(hours=1)
+    monkeypatch.setattr(
+        ScheduleService, "_recording_windows", lambda *_: [(start, end)]
+    )
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_team_assignments",
+        lambda _: [{"team_id": t, "team_name": t} for t in teams],
+    )
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_schedule",
+        lambda _, team, **_dates: [
+            {
+                "game_id": f"game-{team}",
+                "start_time": start.isoformat(),
+                "end_time": end.isoformat(),
+                "opponent_name": "<Rivals>",
+            }
+        ],
+    )
+    resume = AsyncMock()
+    server = create_app(
+        config.ttt, str(storage), config_path=path, resume_recording=resume
+    )
+    review = f"/recordings/{group}/game"
+    with TestClient(server, base_url="http://localhost:8765") as browser:
+        assert f'href="{review}"' in browser.get("/").text
+        page = browser.get(review)
+        assert 'value="north/game-north"' in page.text
+        assert "&lt;Rivals&gt;" in page.text
+        payload = {"destination": "south/game-south"}
+        assert browser.post(review, data=payload).status_code == 403
+        rejected = browser.post(
+            review,
+            data={"destination": "north/game-south"},
+            headers=_SAME_ORIGIN,
+        )
+        assert rejected.status_code == 409
+        resume.assert_not_awaited()
+        selected = browser.post(
+            review, data=payload, headers=_SAME_ORIGIN, follow_redirects=False
+        )
+        assert selected.status_code == 303
+        assert f'href="{review}"' not in browser.get("/").text
+    state = DirectoryState(str(storage / group), strict=True)
+    assert state.ttt_shared_game["ttt_team_id"] == "south"
+    assert state.ttt_shared_game["game_id"] == "game-south"
+    resume.assert_awaited_once_with(str(storage / group))
 
 
 # ---------------------------------------------------------------------------
@@ -739,7 +816,7 @@ def test_post_logout_rejects_cross_origin(client, storage):
     )
     assert resp.status_code == 403
     # Token should NOT have been deleted.
-    assert (storage / "ttt" / "tokens.json").exists()
+    assert saved_session_path(storage, resolve_api_base_url()).exists()
 
 
 def test_post_logout_accepts_same_origin(client, storage):
@@ -754,7 +831,7 @@ def test_post_logout_accepts_same_origin(client, storage):
         follow_redirects=False,
     )
     assert resp.status_code == 303
-    assert not (storage / "ttt" / "tokens.json").exists()
+    assert not saved_session_path(storage, resolve_api_base_url()).exists()
 
 
 @pytest.mark.parametrize(
@@ -779,7 +856,7 @@ def test_post_rejects_same_host_on_another_port(client, storage, headers):
     resp = client.post("/logout", headers=headers, follow_redirects=False)
     assert resp.status_code == 403
     assert "does not match this server" in resp.text
-    assert (storage / "ttt" / "tokens.json").exists()
+    assert saved_session_path(storage, resolve_api_base_url()).exists()
 
 
 def test_post_accepts_same_origin_on_a_configured_port(storage):
@@ -803,7 +880,7 @@ def test_post_accepts_same_origin_on_a_configured_port(storage):
             follow_redirects=False,
         )
     assert accepted.status_code == 303
-    assert not (storage / "ttt" / "tokens.json").exists()
+    assert not saved_session_path(storage, resolve_api_base_url()).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -873,7 +950,7 @@ def test_list_auth_needed_collects_multiple_flags(storage):
 def test_logout_redirects_to_dashboard_and_is_idempotent(storage, client):
     exp = int(time.time()) + 60
     _write_tokens(storage, jwt=_make_jwt(exp=exp), expires_at=float(exp))
-    token_file = storage / "ttt" / "tokens.json"
+    token_file = saved_session_path(storage, resolve_api_base_url())
 
     resp = client.post("/logout", headers=_SAME_ORIGIN, follow_redirects=False)
     assert resp.status_code == 303
@@ -1098,16 +1175,20 @@ def test_login_respects_x_forwarded_proto(storage):
     assert q["redirect_uri"] == ["https://localhost:8765/ttt/callback"]
 
 
-def test_api_url_resolution(storage, monkeypatch):
+@pytest.mark.parametrize("built_url", [" https://built.example/ ", ""])
+def test_api_url_resolution(monkeypatch, built_url):
     from video_grouper.api_integrations import ttt_api
 
     assert ttt_api.resolve_api_base_url("https://dev.example/") == "https://dev.example"
     monkeypatch.setitem(
         __import__("sys").modules,
         "video_grouper.utils._ttt_config",
-        type("M", (), {"TTT_API_BASE_URL": "https://built.example"}),
+        type("M", (), {"TTT_API_BASE_URL": built_url}),
     )
-    assert ttt_api.resolve_api_base_url("") == "https://built.example"
+    assert ttt_api.resolve_api_base_url("") == (
+        built_url.strip().rstrip("/") or ttt_api._DEFAULT_API_BASE_URL
+    )
+    assert ttt_api.resolve_api_base_url("https://dev.example/") == "https://dev.example"
 
 
 def _redeem(client, storage, *, auto_claim=None, token_status=200):
@@ -1146,7 +1227,7 @@ def test_callback_redeems_code_and_stores_refreshable_session(storage, client):
     assert seen["json"]["code"] == "one-time"
     assert seen["json"]["redirect_uri"] == "http://localhost:8765/ttt/callback"
     assert len(seen["json"]["code_verifier"]) >= 43
-    stored = json.loads((storage / "ttt" / "tokens.json").read_text())
+    stored = json.loads(saved_session_path(storage, resolve_api_base_url()).read_text())
     # The old OAuth path dropped this, so sessions died after an hour.
     assert stored["refresh_token"] == "device-refresh"
     claim.assert_called_once()
@@ -1175,7 +1256,7 @@ def test_callback_cancelled_by_user(client):
 def test_callback_surfaces_rejected_code(storage, client):
     resp, _, claim = _redeem(client, storage, token_status=403)
     assert resp.status_code == 400
-    assert not (storage / "ttt" / "tokens.json").exists()
+    assert not saved_session_path(storage, resolve_api_base_url()).exists()
     claim.assert_not_called()
 
 
@@ -1196,6 +1277,21 @@ def test_dashboard_stays_signed_in_on_refresh_token(storage, client):
     )
     body = client.get("/").text
     assert "Signed in as" in body and "Session expired" not in body
+
+
+def test_dashboard_offers_sign_in_after_the_endpoint_changes(storage):
+    expires = int(time.time()) + 3600
+    _write_tokens(
+        storage,
+        jwt=_make_jwt(exp=expires, email="previous@example.com"),
+        expires_at=expires,
+        endpoint="https://previous.example",
+    )
+    app = create_app(_ttt_config(api_base_url="https://next.example"), str(storage))
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        body = c.get("/").text
+    assert "Sign in to Team Tech Tools" in body
+    assert "previous@example.com" not in body
 
 
 def test_login_from_a_lan_address_explains_instead_of_failing(storage):

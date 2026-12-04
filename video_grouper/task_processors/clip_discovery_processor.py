@@ -4,23 +4,33 @@ computes video offsets, creates clip records, and queues extraction tasks.
 
 Which recordings have their tags cut, and from which file, is decided by the
 group's status (``_AWAITING_RENDER_STATUSES`` / ``_SETTLED_STATUSES`` below).
-A tag is turned into a clip exactly once: it is "pending" until its video
-offset has been written back, and the clip is created only after that write
-succeeded.
+The retry-safe API registers one clip per tag. Discovery acknowledges the
+offset after the clip is durably queued, or after it has already finished.
 """
 
 import logging
 import os
 import time
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import uuid4
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
-from video_grouper.models import DirectoryState, MatchInfo
+from video_grouper.integrations.ttt_recording_time import playback_spans
+from video_grouper.models import DirectoryState, MatchInfo, RecordingFile
 from video_grouper.task_processors.recording_locator import (
+    find_combined_video,
     ready_broadcast_for,
     trimmed_raw_for,
 )
 from video_grouper.utils.config import Config
+from video_grouper.utils.ffmpeg_utils import get_video_stream_timing
+from video_grouper.utils.recording_timeline import (
+    CameraSpan,
+    PlaybackSpan,
+    camera_spans,
+    match_playback_span,
+)
 
 from .base_polling_processor import PollingProcessor
 from .services.timestamp_matcher import (
@@ -28,10 +38,12 @@ from .services.timestamp_matcher import (
     compute_combined_offset,
     compute_trimmed_offset,
 )
-from .tasks.clips.clip_extraction_task import ClipExtractionTask
+from .tasks.clips.clip_extraction_task import ClipExtractionTask, source_version
 from .tasks.clips.highlight_compilation_task import HighlightCompilationTask
 
 logger = logging.getLogger(__name__)
+
+type _RecordingVersion = tuple[float, str, tuple[int, int, int] | None]
 
 # Tags are placed on the trimmed, game-clock timeline, so a group with no
 # trimmed video (pending, downloaded, combined, combine_failed, trim_failed,
@@ -66,6 +78,61 @@ _SETTLED_STATUSES = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class _ClipTimeline:
+    recording_files: list[RecordingFile]
+    camera_timezone: str
+    requested_trim: str
+    video_origin: float
+    video_duration: float
+    clip_camera_spans: list[CameraSpan]
+    clip_spans: list[PlaybackSpan]
+    combined_spans_by_file: dict[str, list[PlaybackSpan]]
+    source_stamp: tuple[int, ...]
+
+    def offsets(self, tagged_at: datetime) -> tuple[float, float, float] | None:
+        """Return the combined offset, playback position, and cutter position."""
+        trimmed: float | None
+        center: float | None
+        if self.clip_spans:
+            match = match_playback_span(tagged_at, self.clip_spans)
+            if match is None:
+                return None
+            index, trimmed = match
+            file_name = self.clip_camera_spans[index]["file_name"]
+            combined_spans = self.combined_spans_by_file.get(file_name)
+            if combined_spans:
+                combined_match = match_playback_span(tagged_at, combined_spans)
+                combined = combined_match[1] if combined_match is not None else None
+            else:
+                combined = compute_combined_offset(
+                    tagged_at,
+                    self.recording_files,
+                    self.camera_timezone,
+                    source_file=file_name,
+                )
+            # The sidecar uses muxed PTS. The cutter starts at the first video frame.
+            center = trimmed - self.video_origin
+        else:
+            combined = compute_combined_offset(
+                tagged_at, self.recording_files, self.camera_timezone
+            )
+            trimmed = (
+                compute_trimmed_offset(combined, self.requested_trim)
+                if combined is not None
+                else None
+            )
+            center = trimmed
+        if (
+            combined is None
+            or trimmed is None
+            or center is None
+            or not 0 <= center < self.video_duration
+        ):
+            return None
+        return combined, trimmed, center
+
+
 class ClipDiscoveryProcessor(PollingProcessor):
     """Discovers pending moment tags and queues clip extraction tasks."""
 
@@ -81,27 +148,28 @@ class ClipDiscoveryProcessor(PollingProcessor):
         api_client: MomentApiClient,
         clip_processor,  # forward ref to ClipProcessor
         poll_interval: int = 60,
+        *,
+        discover_legacy_highlights: bool = True,
     ):
         super().__init__(storage_path, config, poll_interval)
         self.api_client = api_client
         self.clip_processor = clip_processor
+        self._discover_legacy_highlights = discover_legacy_highlights
         # In-memory set of tag ids currently being processed. Discovery polls
         # can overlap (cycle 2 starts before cycle 1 finishes PATCHing all
         # offsets), so without this guard the same tag is processed twice and
         # we get duplicate moment_clips rows. Same pattern as
         # ClipRequestProcessor._processing.
         self._processing: set[str] = set()
-        # Tags whose offset this process has written. The offset write is what
-        # takes a tag off the pending list; should the list hand one back
-        # anyway, it is not cut a second time.
+        # Acknowledged tags can still appear until their clip starts.
         self._placed: set[str] = set()
         # Tags that cannot be placed on the trimmed video (outside the
-        # recording, or before the trim start), with the state.json mtime they
+        # recording, or before the trim start), with the recording version they
         # were judged at. They stay pending upstream; they are looked at again
-        # only when the group's state changes (a re-trim).
-        self._unplaceable: dict[str, float] = {}
-        # group_dir -> (state.json mtime, monotonic time) of its last tag check.
-        self._checked: dict[str, tuple[float, float]] = {}
+        # only when the group state or footage changes (a re-trim).
+        self._unplaceable: dict[str, _RecordingVersion] = {}
+        # group_dir -> (recording version, monotonic time) of its last tag check.
+        self._checked: dict[str, tuple[_RecordingVersion, float]] = {}
         # Conditions already logged, so a poll does not repeat them every minute.
         self._said: set[tuple[str, str]] = set()
         self._clock = time.monotonic
@@ -109,7 +177,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
     async def discover_work(self) -> None:
         """Scan local group dirs for trimmed videos and discover pending tags."""
         await self._discover_pending_tags()
-        await self._discover_pending_highlights()
+        if self._discover_legacy_highlights:
+            await self._discover_pending_highlights()
 
     async def _discover_pending_tags(self) -> None:
         """Queue clips for the pending tags of every recording that is ready."""
@@ -179,11 +248,11 @@ class ClipDiscoveryProcessor(PollingProcessor):
         except OSError:
             return 0.0
 
-    def _check_due(self, group_dir: str, state_mtime: float) -> bool:
+    def _check_due(self, group_dir: str, recording_version: _RecordingVersion) -> bool:
         """This group's tags should be asked for now: never checked, changed
         since the last check, or not checked for ``settled_recheck_seconds``."""
         last = self._checked.get(group_dir)
-        if last is None or last[0] != state_mtime:
+        if last is None or last[0] != recording_version:
             return True
         return self._clock() - last[1] >= self.settled_recheck_seconds
 
@@ -234,8 +303,13 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 )
             return
 
-        state_mtime = self._state_mtime(group_dir)
-        if not self._check_due(group_dir, state_mtime):
+        clip_source = ready_broadcast_for(trimmed_path, group_dir)
+        recording_version = (
+            self._state_mtime(group_dir),
+            clip_source,
+            source_version(clip_source),
+        )
+        if not self._check_due(group_dir, recording_version):
             return
 
         # Look up the game session via API
@@ -252,14 +326,12 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 pending_tags,
                 group_dir,
                 state_data,
-                trimmed_path,
-                state_mtime,
+                recording_version,
             )
-        # A tag left for a retry (its offset could not be saved) is retried on
-        # the next poll; otherwise the group is not asked about again until it
-        # changes or the recheck interval passes.
+        # Retry an unfinished handoff on the next poll. Otherwise wait for
+        # the recording to change or the recheck interval to pass.
         if all_settled:
-            self._checked[group_dir] = (state_mtime, self._clock())
+            self._checked[group_dir] = (recording_version, self._clock())
         else:
             self._checked.pop(group_dir, None)
 
@@ -269,8 +341,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         pending_tags: list[dict],
         group_dir: str,
         state_data: dict,
-        trimmed_path: str,
-        state_mtime: float,
+        recording_version: _RecordingVersion,
     ) -> bool:
         """Cut every pending tag that can be placed. False when one was left
         for a retry."""
@@ -278,8 +349,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
         todo = [
             tag
             for tag in pending_tags
-            if tag["id"] not in self._placed
-            and self._unplaceable.get(tag["id"]) != state_mtime
+            if (tag.get("render_leases") or tag["id"] not in self._placed)
+            and self._unplaceable.get(tag["id"]) != recording_version
         ]
         if not todo:
             return True
@@ -304,7 +375,39 @@ class ClipDiscoveryProcessor(PollingProcessor):
         # finished rendering from this trim (decided 2026-11-26,
         # training/docs/DECISIONS.md), else from the trimmed full-field
         # video. Same timeline either way. Never combined.mp4 (untrimmed).
-        clip_source = ready_broadcast_for(trimmed_path, group_dir)
+        _, clip_source, source_stamp = recording_version
+        timing = await get_video_stream_timing(clip_source)
+        if source_stamp is None or timing is None:
+            return False
+        clip_camera_spans = camera_spans(clip_source, recording_files)
+        clip_spans = playback_spans(clip_camera_spans, camera_tz)
+        combined_path = find_combined_video(group_dir) if clip_spans else None
+        combined_spans_by_file: dict[str, list[PlaybackSpan]] = {}
+        if combined_path:
+            combined_camera_spans = camera_spans(combined_path, recording_files)
+            for camera_span, span in zip(
+                combined_camera_spans,
+                playback_spans(combined_camera_spans, camera_tz),
+                strict=False,
+            ):
+                combined_spans_by_file.setdefault(camera_span["file_name"], []).append(
+                    span
+                )
+
+        origin, duration = timing
+        if source_version(clip_source) != source_stamp:
+            return False
+        timeline = _ClipTimeline(
+            recording_files,
+            camera_tz,
+            start_time_offset,
+            origin,
+            duration,
+            clip_camera_spans,
+            clip_spans,
+            combined_spans_by_file,
+            source_stamp,
+        )
 
         all_settled = True
         for tag in todo:
@@ -312,11 +415,9 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 tag,
                 gs_id,
                 group_dir,
-                recording_files,
-                camera_tz,
-                start_time_offset,
                 clip_source,
-                state_mtime,
+                recording_version,
+                timeline,
             )
             all_settled = all_settled and settled
         return all_settled
@@ -326,11 +427,9 @@ class ClipDiscoveryProcessor(PollingProcessor):
         tag: dict,
         gs_id: str,
         group_dir: str,
-        recording_files,
-        camera_tz: str,
-        start_time_offset: str,
         clip_source: str,
-        state_mtime: float,
+        recording_version: _RecordingVersion,
+        timeline: _ClipTimeline,
     ) -> bool:
         """Compute offsets for a single tag, create a clip record, and queue
         extraction. False when the tag should be tried again on the next poll."""
@@ -347,11 +446,9 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 tag,
                 gs_id,
                 group_dir,
-                recording_files,
-                camera_tz,
-                start_time_offset,
                 clip_source,
-                state_mtime,
+                recording_version,
+                timeline,
             )
         finally:
             self._processing.discard(tag_id)
@@ -361,57 +458,44 @@ class ClipDiscoveryProcessor(PollingProcessor):
         tag: dict,
         gs_id: str,
         group_dir: str,
-        recording_files,
-        camera_tz: str,
-        start_time_offset: str,
         clip_source: str,
-        state_mtime: float,
+        recording_version: _RecordingVersion,
+        timeline: _ClipTimeline,
     ) -> bool:
         tag_id = tag["id"]
-        tagged_at_str = tag["tagged_at"]
-
-        # Parse the tag's UTC timestamp
-        tagged_at = datetime.fromisoformat(tagged_at_str)
-
-        # Compute combined offset
-        combined_offset = compute_combined_offset(tagged_at, recording_files, camera_tz)
-        if combined_offset is None:
-            logger.warning(
-                "CLIP_DISCOVERY: Could not compute offset for tag %s", tag_id
-            )
-            self._unplaceable[tag_id] = state_mtime
-            return True
-
-        # Compute trimmed offset
-        trimmed_offset = compute_trimmed_offset(combined_offset, start_time_offset)
-        if trimmed_offset is None:
-            logger.warning(
-                "CLIP_DISCOVERY: Tag %s is before trim start, skipping", tag_id
-            )
-            self._unplaceable[tag_id] = state_mtime
-            return True
-
-        # Update tag with computed offsets. This write is what takes the tag
-        # off the pending list, so without it no clip is created: the tag
-        # would come back on the next poll and be cut a second time.
-        updated = await self.api_client.update_tag_offset(
-            tag_id, combined_offset, trimmed_offset
-        )
-        if updated is None:
-            logger.warning(
-                "CLIP_DISCOVERY: Could not save the offset for tag %s; no clip "
-                "created, it will be retried on the next poll",
-                tag_id,
-            )
+        # Older TTT versions lack the recording-clock timestamp.
+        tagged_at_str = tag.get("recording_tagged_at", tag["tagged_at"])
+        if not tagged_at_str:
             return False
-        self._placed.add(tag_id)
+        tagged_at = datetime.fromisoformat(tagged_at_str)
+        if tagged_at.tzinfo is None:
+            tagged_at = tagged_at.replace(tzinfo=UTC)
 
-        # Compute clip boundaries
+        offsets = timeline.offsets(tagged_at)
+        if offsets is None:
+            logger.warning(
+                "CLIP_DISCOVERY: Tag %s cannot be placed in the available video", tag_id
+            )
+            self._unplaceable[tag_id] = recording_version
+            return True
+
+        combined_offset, trimmed_offset, center = offsets
+
+        retry_safe = tag.get("retry_safe_clip", False)
+        render_leases = tag.get("render_leases", False)
+        if not retry_safe:
+            # Older servers may create a fresh clip every time they get a POST.
+            updated = await self.api_client.update_tag_offset(
+                tag_id, combined_offset, trimmed_offset
+            )
+            if updated is None:
+                return False
+            self._placed.add(tag_id)
+
         clip_start, clip_end = compute_clip_boundaries(
-            trimmed_offset, buffer_seconds=15.0
+            center, buffer_seconds=15.0, video_duration=timeline.video_duration
         )
 
-        # Create clip record via API
         clip = await self.api_client.create_clip(
             moment_tag_id=tag_id,
             game_session_id=gs_id,
@@ -420,37 +504,73 @@ class ClipDiscoveryProcessor(PollingProcessor):
             clip_duration=clip_end - clip_start,
         )
         if not clip:
-            # The tag's offset is saved, so it is no longer pending and will
-            # not come back; say plainly that it has no clip.
-            logger.error(
-                "CLIP_DISCOVERY: Offset saved for tag %s but its clip record "
-                "could not be created; this tag has no clip",
-                tag_id,
+            if not retry_safe:
+                logger.error(
+                    "CLIP_DISCOVERY: Offset saved for tag %s but the legacy server "
+                    "could not create its clip record",
+                    tag_id,
+                )
+            return not retry_safe
+
+        if clip.get("status") not in {"ready", "failed"}:
+            stored_start = clip.get("clip_start_offset")
+            stored_end = clip.get("clip_end_offset")
+            if (
+                not render_leases
+                and stored_start is not None
+                and stored_end is not None
+            ):
+                if (
+                    retry_safe
+                    and not 0
+                    <= stored_start
+                    <= center
+                    < stored_end
+                    <= timeline.video_duration + 1e-6
+                ):
+                    logger.warning(
+                        "CLIP_DISCOVERY: Saved clip bounds no longer contain tag %s "
+                        "within the current recording",
+                        tag_id,
+                    )
+                    return False
+                clip_start, clip_end = stored_start, stored_end
+
+            clips_dir = os.path.join(group_dir, "clips")
+            clip_filename = f"clip_{tag_id[:8]}_{clip_start:.0f}s.mp4"
+            task = ClipExtractionTask(
+                tag_id=tag_id,
+                clip_id=clip["id"],
+                game_session_id=gs_id,
+                group_dir=group_dir,
+                trimmed_video_path=clip_source,
+                clip_start=clip_start,
+                clip_end=clip_end,
+                clip_output_path=os.path.join(clips_dir, clip_filename),
+                source_stamp=timeline.source_stamp if render_leases else None,
+                render_plan={
+                    "attempt_id": str(uuid4()),
+                    "combined_offset": combined_offset,
+                    "playback_offset": trimmed_offset,
+                    "center": center,
+                    "start": clip_start,
+                    "end": clip_end,
+                    "duration": timeline.video_duration,
+                }
+                if render_leases
+                else None,
             )
-            return True
+            saved = await self.clip_processor.add_work(task, confirm_saved=retry_safe)
+            if retry_safe and not saved:
+                return False
 
-        # Build output path
-        clips_dir = os.path.join(group_dir, "clips")
-        clip_filename = f"clip_{tag_id[:8]}_{clip_start:.0f}s.mp4"
-        clip_output = os.path.join(clips_dir, clip_filename)
-
-        # Queue extraction task
-        task = ClipExtractionTask(
-            tag_id=tag_id,
-            clip_id=clip["id"],
-            game_session_id=gs_id,
-            group_dir=group_dir,
-            trimmed_video_path=clip_source,
-            clip_start=clip_start,
-            clip_end=clip_end,
-            clip_output_path=clip_output,
-        )
-        await self.clip_processor.add_work(task)
-        logger.info(
-            "CLIP_DISCOVERY: Queued clip extraction for tag %s from %s",
-            tag_id[:8],
-            os.path.basename(clip_source),
-        )
+        if retry_safe and not render_leases:
+            updated = await self.api_client.update_tag_offset(
+                tag_id, combined_offset, trimmed_offset
+            )
+            if updated is None:
+                return False
+            self._placed.add(tag_id)
         return True
 
     async def _discover_pending_highlights(self) -> None:
@@ -499,10 +619,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 len(clip_paths),
             )
 
-    def _get_recording_files(self, state_data: dict):
+    def _get_recording_files(self, state_data: dict) -> list[RecordingFile]:
         """Extract RecordingFile objects from directory state data."""
-        from video_grouper.models import RecordingFile
-
         files_data = state_data.get("files", {})
         result = []
         for _path, file_data in files_data.items():

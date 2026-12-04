@@ -6,7 +6,7 @@ challenge and a loopback ``redirect_uri`` (``/ttt/callback`` on this server).
 The user signs in on TTT's site and approves the device; TTT redirects back
 with a one-time code, which ``/ttt/callback`` redeems for this install's own
 session (``TTTApiClient.complete_sign_in``) and writes
-``shared_data/ttt/tokens.json`` for the rest of the pipeline.
+an endpoint-specific session under ``shared_data/ttt/`` for the rest of the pipeline.
 
 The dashboard at ``/`` shows auth state, pipeline queue sizes, camera
 connectivity, and per-game progress. Live state (queues, cameras) comes
@@ -24,7 +24,7 @@ import logging
 import re
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -38,9 +38,12 @@ from video_grouper.api_integrations.ttt_api import (
     TTTApiClient,
     TTTApiError,
     _decode_jwt_payload,
+    read_saved_session,
     resolve_api_base_url,
+    saved_session_path,
 )
 from video_grouper.models.directory_state import (
+    DirectoryState,
     SkipDownloadError,
     list_stuck_downloads,
     skip_download,
@@ -187,8 +190,7 @@ def _capture_state(status: dict | None) -> str:
 _SUCCESS_PAGE = _chrome.notice_page(
     "Signed in",
     "Signed in to Team Tech Tools",
-    '<p class="muted">Tokens saved to <code>shared_data/ttt/tokens.json</code>. '
-    "Returning to status&hellip;</p>"
+    '<p class="muted">Returning to status&hellip;</p>'
     '<p><a href="/">Continue now</a></p>',
     tone="ok",
     extra_js='setTimeout(function(){location.href="/";}, 2000);',
@@ -356,7 +358,7 @@ def _read_youtube_status(token_file: Path) -> dict:
     }
 
 
-def _read_status(token_file: Path) -> dict:
+def _read_status(token_file: Path, api_base_url: str) -> dict:
     """Read tokens.json from disk and summarize auth state.
 
     Returns ``identity`` (email when the JWT carries one, else ``sub``)
@@ -369,12 +371,8 @@ def _read_status(token_file: Path) -> dict:
         "identity": None,
         "expires_at": None,
     }
-    if not token_file.exists():
-        return empty
-    try:
-        data = json.loads(token_file.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("Failed to read tokens.json: %s", exc)
+    data = read_saved_session(token_file, api_base_url)
+    if data is None:
         return empty
 
     access_token = data.get("access_token")
@@ -441,6 +439,8 @@ def _scan_games(storage_path: Path) -> list[dict]:
                 "current_strength": current_strength,
                 "running": is_pipeline_running(child),
                 "pipeline_steps": pipeline_step_statuses(child),
+                "has_schedule_choice": bool(data.get("ttt_shared_game")),
+                "game_review_required": bool(data.get("ttt_game_review_required")),
             }
         )
     games.sort(key=lambda g: g["name"], reverse=True)
@@ -906,13 +906,21 @@ def _render_byo_youtube_section(storage: Path, config_path: Path | None = None) 
     )
 
 
-def _render_auth_section(token_file: Path) -> str:
-    s = _read_status(token_file)
+def _render_auth_section(
+    token_file: Path, api_base_url: str, *, show_team_settings: bool = False
+) -> str:
+    s = _read_status(token_file, api_base_url)
     if s["authenticated"]:
         ident = html.escape(s["identity"] or "?")
+        team = (
+            '<a class="btn btn-ghost" href="/setup/ttt/team">Recording team</a>'
+            if show_team_settings
+            else ""
+        )
         return (
             f'<p><span class="status-dot on"></span>Signed in as <code>{ident}</code> '
             f"&mdash; expires {_fmt_ts(s['expires_at'])}.</p>"
+            f"{team}"
             '<form method="post" action="/logout" class="inline">'
             '<button type="submit" class="btn btn-ghost">Sign out</button></form>'
         )
@@ -1170,7 +1178,10 @@ def _render_restart_controls(
 
 
 def _render_games_section(
-    games: list[dict], configured_steps: list[str] | None = None
+    games: list[dict],
+    configured_steps: list[str] | None = None,
+    *,
+    shared_routing: bool = False,
 ) -> str:
     if not games:
         return '<p class="muted">No game groups in storage yet.</p>'
@@ -1184,6 +1195,15 @@ def _render_games_section(
         running = bool(g.get("running"))
         manifest_steps = g.get("pipeline_steps") or []
         actions = _render_reprocess_form(g["name"], g.get("current_strength"), running)
+        status = str(g["status"])
+        if shared_routing and status == "combined" and not g.get("has_schedule_choice"):
+            state_label = (
+                "Choose game"
+                if g.get("game_review_required")
+                else "Review scheduled games"
+            )
+            link = f"/recordings/{html.escape(g['name'])}/game"
+            actions = f'<a class="btn btn-sm" href="{link}">{state_label}</a>' + actions
         if not running:
             actions += _render_restart_controls(
                 g["name"], str(g["status"]), manifest_steps, configured
@@ -1230,6 +1250,27 @@ def _fmt_when(iso: str | None) -> str:
         return datetime.fromisoformat(str(iso)).strftime("%Y-%m-%d %H:%M")
     except (TypeError, ValueError):
         return ""
+
+
+def _scheduled_game_form(path: str, games: list[dict]) -> str:
+    options = []
+    for game in games:
+        value = html.escape(f"{game['ttt_team_id']}/{game['game_id']}")
+        team = html.escape(game["team_name"])
+        opponent = html.escape(game["opponent_name"] or "Opponent unspecified")
+        kickoff = html.escape(_fmt_when(game["start_time"]))
+        location = game["location"]
+        place = f" &middot; {html.escape(location)}" if location else ""
+        options.append(
+            f'<option value="{value}">{team} vs {opponent} &middot; {kickoff}{place}</option>'
+        )
+    return (
+        f'<form method="post" action="{path}" class="col">'
+        '<label for="scheduled-game">Game</label>'
+        '<select id="scheduled-game" name="destination" required>'
+        f'<option value="">Select a game</option>{"".join(options)}</select>'
+        '<button class="btn" type="submit">Save game</button></form>'
+    )
 
 
 def _stuck_where(item: dict) -> str:
@@ -1349,6 +1390,7 @@ def create_app(
     config_path: Path | None = None,
     node_role: str = "standalone",
     update_processor: Any | None = None,
+    resume_recording: Callable[[str], Awaitable[None]] | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for the headless auth server.
 
@@ -1368,7 +1410,7 @@ def create_app(
         storage_path=storage_path,
     )
     storage = Path(storage_path)
-    token_file = storage / "ttt" / "tokens.json"
+    token_file = saved_session_path(storage, client.api_base_url)
 
     app = FastAPI(title="Soccer-Cam Headless TTT Auth", version="0.3.0")
 
@@ -1391,7 +1433,11 @@ def create_app(
         # editor — both need a writable config path.
         from video_grouper.web.setup.router import build_router as _build_setup
 
-        app.include_router(_build_setup(config_path, storage_path))
+        app.include_router(
+            _build_setup(
+                config_path, storage_path, client.api_base_url, ttt_client=client
+            )
+        )
 
         # And the stitch-seam calibration tool at /stitch/*. Same trigger
         # again -- it reads the camera credentials out of config.ini and
@@ -1557,7 +1603,14 @@ def create_app(
                 "__STUCK_BLOCK__",
                 _render_stuck_downloads_section(list_stuck_downloads(storage_path)),
             )
-            .replace("__AUTH_BLOCK__", _render_auth_section(token_file))
+            .replace(
+                "__AUTH_BLOCK__",
+                _render_auth_section(
+                    token_file,
+                    client.api_base_url,
+                    show_team_settings=config_path is not None,
+                ),
+            )
             .replace(
                 "__YOUTUBE_BLOCK__",
                 _render_youtube_section(storage, config_path),
@@ -1569,7 +1622,13 @@ def create_app(
             .replace(
                 "__GAMES_BLOCK__",
                 _render_games_section(
-                    _scan_games(storage), _configured_pipeline_steps(config_path)
+                    _scan_games(storage),
+                    _configured_pipeline_steps(config_path),
+                    shared_routing=bool(
+                        config_path
+                        and ttt_config.enabled
+                        and ttt_config.shared_team_ids
+                    ),
                 ),
             )
         )
@@ -1610,11 +1669,20 @@ def create_app(
             )
         redirect_uri = f"{proto}://{host}/ttt/callback"
         url, state, verifier = client.begin_sign_in(redirect_uri)
+        destination = _safe_return(return_to) if return_to else None
+        wizard_storage = ""
+        if destination == "/setup/ttt" and config_path is not None:
+            from video_grouper.web.setup.state import cookie_name, get
+
+            wizard = get(request.cookies.get(cookie_name()))
+            if wizard:
+                wizard_storage = wizard.storage_path
         _ttt_states_gc()
         _ttt_sign_in_states[state] = {
             "verifier": verifier,
             "redirect_uri": redirect_uri,
-            "return_to": _safe_return(return_to) if return_to else None,
+            "return_to": destination,
+            "wizard_storage": wizard_storage,
             "created_at": time.time(),
         }
         logger.info("Starting TTT sign-in")
@@ -1642,16 +1710,25 @@ def create_app(
                 ),
                 status_code=400,
             )
+        sign_in_storage = Path(entry.get("wizard_storage") or storage)
+        sign_in_client = client
+        if sign_in_storage.resolve() != storage.resolve():
+            sign_in_client = TTTApiClient(client.api_base_url, str(sign_in_storage))
         try:
-            client.complete_sign_in(code, entry["verifier"], entry["redirect_uri"])
-        except TTTApiError as exc:
+            sign_in_client.complete_sign_in(
+                code, entry["verifier"], entry["redirect_uri"]
+            )
+            auto_claim_camera_manager(sign_in_client)
+        except (OSError, TTTApiError) as exc:
             logger.error("TTT sign-in failed: %s", exc)
             return HTMLResponse(
                 _error_page(message="Team Tech Tools didn't accept the sign-in."),
                 status_code=400,
             )
-        auto_claim_camera_manager(client)
-        return HTMLResponse(_success_page(storage, entry["return_to"]))
+        finally:
+            if sign_in_client is not client:
+                sign_in_client.close()
+        return HTMLResponse(_success_page(sign_in_storage, entry["return_to"]))
 
     @app.post("/auth/youtube/upload-credentials", response_class=HTMLResponse)
     async def youtube_upload_credentials(
@@ -1816,6 +1893,93 @@ def create_app(
         clear_auth_needed(storage_path, "youtube")
         logger.info("YouTube OAuth complete, token saved to %s", token_path)
         return RedirectResponse(url=entry["return_to"], status_code=303)
+
+    def _shared_schedule(name: str):
+        from video_grouper.task_processors.services.schedule_service import (
+            ScheduleService,
+        )
+        from video_grouper.utils.config import load_config
+
+        if not _GAME_DIR_RE.fullmatch(name):
+            raise HTTPException(status_code=400, detail="Invalid recording name.")
+        group = (storage / name).resolve()
+        if group.parent != storage.resolve() or not group.is_dir():
+            raise HTTPException(status_code=404, detail="Recording folder not found.")
+        running_teams = ttt_config.shared_team_ids
+        if config_path is None or not config_path.is_file() or not running_teams:
+            raise HTTPException(
+                status_code=404,
+                detail="Set up shared camera teams to review recordings.",
+            )
+        config = load_config(config_path)
+        if (
+            not config.ttt.enabled
+            or config.ttt.shared_team_ids != running_teams
+            or Path(config.storage.path).resolve() != storage.resolve()
+            or resolve_api_base_url(config.ttt.api_base_url) != client.api_base_url
+        ):
+            raise HTTPException(
+                status_code=409, detail="Wait for Soccer Cam to reload its settings."
+            )
+        return group, ScheduleService(storage, config, client)
+
+    @app.get("/recordings/{name}/game")
+    def review_scheduled_games(name: str) -> Response:
+        group, schedule = _shared_schedule(name)
+        state = DirectoryState(str(group), str(storage), strict=True)
+        title = "Choose a game"
+        path = f"/recordings/{html.escape(name)}/game"
+        status_code = 200
+        if state.ttt_shared_game:
+            body = "<p>The game for this recording is saved.</p>"
+        elif state.status != "combined":
+            body = "<p>Review will be available after Soccer Cam combines the recording.</p>"
+        else:
+            games = schedule.shared_games_for_review(str(group))
+            if games is None:
+                body = '<p class="warn">Could not check every schedule and verify the recording. Try again when Team Tech Tools is available.</p>'
+                status_code = 503
+            elif not games:
+                body = "<p>There are no scheduled games during this recording. Check the team schedules in Team Tech Tools and try again.</p>"
+            else:
+                body = _scheduled_game_form(path, games)
+        body = (
+            f"<p>Recording <code>{html.escape(name)}</code></p>{body}"
+            f'<div class="row"><a class="btn btn-ghost" href="/">Back to status</a>'
+            f'<a class="btn btn-ghost" href="{path}">Check schedules again</a></div>'
+        )
+        return HTMLResponse(
+            _chrome.notice_page("Soccer Cam", title, body), status_code=status_code
+        )
+
+    @app.post("/recordings/{name}/game")
+    async def pick_scheduled_game(name: str, destination: str = Form(...)) -> Response:
+        import asyncio
+
+        group, schedule = _shared_schedule(name)
+        team_id, _, game_id = destination.partition("/")
+        if not team_id or not game_id:
+            raise HTTPException(status_code=422, detail="Choose a scheduled game.")
+        chosen = await asyncio.to_thread(
+            schedule.select_shared_game,
+            str(group),
+            reviewed_team=team_id,
+            reviewed_game=game_id,
+        )
+        if chosen is None:
+            path = f"/recordings/{html.escape(name)}/game"
+            return HTMLResponse(
+                _chrome.notice_page(
+                    "Soccer Cam",
+                    "Check the schedule",
+                    '<p class="warn">The game choice could not be saved. Check the current schedule and recording status.</p>'
+                    f'<a class="btn" href="{path}">Review scheduled games</a>',
+                ),
+                status_code=409,
+            )
+        if resume_recording:
+            await resume_recording(str(group))
+        return RedirectResponse("/", status_code=303)
 
     @app.post("/recordings/{name}/reprocess")
     async def reprocess_recording(name: str, request: Request) -> Response:
@@ -2057,15 +2221,13 @@ def create_app(
 
     @app.post("/logout")
     def logout() -> Response:
-        if token_file.exists():
-            try:
-                token_file.unlink()
-            except OSError as exc:
-                logger.warning("Failed to delete tokens.json: %s", exc)
-                raise HTTPException(
-                    status_code=500, detail="Could not delete tokens"
-                ) from exc
-        client.clear_session()
+        try:
+            client.clear_session()
+        except OSError as exc:
+            logger.warning("Failed to delete the stored Team Tech Tools session")
+            raise HTTPException(
+                status_code=500, detail="Could not delete tokens"
+            ) from exc
         # Send the user back to the dashboard so the new state is visible.
         return RedirectResponse(url="/", status_code=303)
 

@@ -97,8 +97,14 @@ class QueueProcessor(ABC):
         """Return priority for this item. Lower = higher priority. Default: 2 (normal)."""
         return 2
 
-    async def add_work(self, item: BaseTask, priority: int | None = None) -> None:
-        """Add work to the processor's queue."""
+    async def add_work(
+        self,
+        item: BaseTask,
+        priority: int | None = None,
+        *,
+        confirm_saved: bool = False,
+    ) -> bool:
+        """Add work and report whether the queue state was saved."""
         # Create queue if it doesn't exist
         if self._queue is None:
             self._queue = asyncio.PriorityQueue()
@@ -121,10 +127,12 @@ class QueueProcessor(ABC):
             )
 
             # Always persist state immediately
-            await self.save_state()
+            return await self.save_state()
 
         else:
             logger.debug(f"{self.__class__.__name__}: Item already queued: {item}")
+            # A prior enqueue could have reached memory before storage failed.
+            return await self.save_state() if confirm_saved else True
 
     async def start(self) -> None:
         """Start the queue processor."""
@@ -402,7 +410,7 @@ class QueueProcessor(ABC):
         else:
             return {"item": str(item)}
 
-    async def save_state(self) -> None:
+    async def save_state(self) -> bool:
         """Save the current queue state to disk, including any in-progress item."""
         state_file = os.path.join(self.storage_path, self.get_state_file_name())
 
@@ -433,9 +441,11 @@ class QueueProcessor(ABC):
             logger.info(
                 f"{self.__class__.__name__}: Saved state with {total_items} items ({len(serialized_items)} queued, {'1 in-progress' if self._in_progress_item else '0 in-progress'}) to {state_file}"
             )
+            return True
 
         except Exception as e:
             logger.error(f"{self.__class__.__name__}: Error saving state: {e}")
+            return False
 
     async def load_state(self) -> None:
         """Load queue state from disk, including any in-progress item."""

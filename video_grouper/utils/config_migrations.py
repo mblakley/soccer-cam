@@ -216,6 +216,14 @@ def _v3_drop_ttt_supabase_settings(
     return raw
 
 
+def _v4_recording_team_choice(
+    raw: dict[str, dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    if "TTT" in raw:
+        raw["TTT"].setdefault("team_id", "")
+    return raw
+
+
 # Ordered, contiguous from 1. Append only — never renumber or edit a shipped
 # migration, or configs part-way through the sequence will skip it.
 MIGRATIONS: list[Migration] = [
@@ -233,6 +241,11 @@ MIGRATIONS: list[Migration] = [
         version=3,
         description="[TTT] drop Supabase settings (sign-in goes through TTT's API)",
         apply=_v3_drop_ttt_supabase_settings,
+    ),
+    Migration(
+        version=4,
+        description="[TTT] make the recording team configurable",
+        apply=_v4_recording_team_choice,
     ),
 ]
 

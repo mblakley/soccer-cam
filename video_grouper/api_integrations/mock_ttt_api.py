@@ -159,6 +159,9 @@ class MockTTTApiClient:
     def get_pending_clip_requests(self) -> list[dict[str, Any]]:
         return [r for r in self._clip_requests if r["status"] == "pending"]
 
+    def get_recorded_clip_requests(self, machine_id: str) -> list[dict[str, Any]]:
+        return []
+
     def start_clip_request(self, request_id: str) -> dict[str, Any]:
         for r in self._clip_requests:
             if r["id"] == request_id:
@@ -293,6 +296,11 @@ class MockTTTApiClient:
         game_id: str | None = None,
         full_field_video_url: str | None = None,
         recording_group_dir: str | None = None,
+        tracked_playback_timeline: dict[str, Any] | None = None,
+        full_field_playback_timeline: dict[str, Any] | None = None,
+        recording_id: str | None = None,
+        *,
+        exact_game: bool = False,
     ) -> dict[str, Any]:
         logger.debug("Mock auto_match_video for team %s at %s", team_id, recorded_at)
         if self._games:
@@ -301,7 +309,10 @@ class MockTTTApiClient:
                 (g for g in self._games if game_id and g["game_id"] == game_id),
                 None,
             )
-            game = chosen or self._games[0]
+            game = chosen or (None if exact_game else self._games[0])
+        else:
+            game = None
+        if game:
             return {
                 "matched": True,
                 "game_id": game["game_id"],

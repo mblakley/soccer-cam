@@ -3,11 +3,13 @@
 import os
 import tempfile
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from video_grouper.models import RecordingFile
+from video_grouper.api_integrations.ttt_api import TTTApiClient
+from video_grouper.models import DirectoryState, MatchInfo, RecordingFile
 from video_grouper.task_processors.tasks.upload import YoutubeUploadTask
 from video_grouper.task_processors.tasks.video import CombineTask
 from video_grouper.utils.config import (
@@ -26,6 +28,7 @@ from video_grouper.utils.config import (
     YouTubeConfig,
 )
 from video_grouper.utils.logger import close_loggers
+from video_grouper.utils.recording_timeline import save_media_spans
 from video_grouper.video_grouper_app import SoccerCamApp
 
 
@@ -45,6 +48,7 @@ def temp_storage():
 
     with tempfile.TemporaryDirectory() as temp_dir:
         yield temp_dir
+        close_loggers()
         # Add a small delay to allow file handles to be released
         time.sleep(0.1)
         # Force cleanup of any remaining files
@@ -83,6 +87,78 @@ def mock_config(temp_storage):
         autocam=AutocamConfig(enabled=False),
         cloud_sync=CloudSyncConfig(enabled=False),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overlap_count", [0, 1, 2])
+async def test_ttt_schedule_advances_a_unique_combined_recording_without_ntfy(
+    temp_storage, mock_config, mock_camera, monkeypatch, overlap_count
+):
+    monkeypatch.setattr(os.path, "exists", lambda path: Path(path).exists())
+    mock_config.ttt.enabled = True
+    mock_config.ttt.api_base_url = "http://127.0.0.1:59836"
+    mock_config.ttt.team_id = "team-1"
+    mock_config.app.timezone = "America/New_York"
+    mock_config.processing.trim_end_enabled = True
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_team_assignments",
+        lambda self: [{"team_id": "team-1", "team_name": "Northside U14"}],
+    )
+    schedule = [
+        {
+            "game_id": f"game-{i}",
+            "start_time": "2026-06-01T14:05:00Z",
+            "end_time": "2026-06-01T16:30:00Z",
+            "opponent_name": "Rivals",
+        }
+        for i in range(overlap_count)
+    ] + [
+        {
+            "game_id": "nearby-but-not-overlapping",
+            "start_time": "2026-06-01T16:20:00Z",
+            "end_time": "2026-06-01T16:35:00Z",
+            "opponent_name": "Other Club",
+        }
+    ]
+    monkeypatch.setattr(
+        TTTApiClient, "get_schedule", lambda self, *args, **kwargs: schedule
+    )
+    app = SoccerCamApp(mock_config, mock_camera)
+    group = Path(temp_storage) / "2026.06.01-10.00.00"
+    group.mkdir()
+    combined = group / "combined.mp4"
+    combined.write_bytes(b"fixture video")
+    save_media_spans(
+        str(combined),
+        [
+            {
+                "file_name": "camera.mp4",
+                "source_offset": 0.0,
+                "video_start": 0.0,
+                "duration": 7200.0,
+            }
+        ],
+    )
+    state = DirectoryState(str(group), temp_storage)
+    await state.add_file(
+        "camera.mp4",
+        RecordingFile(datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 12), "camera.mp4"),
+    )
+    await state.update_group_status("combined")
+    await app.video_processor._on_combine_complete(group.name)
+
+    assert app.ntfy_processor is None
+    jobs = app.video_processor.get_queued_items()
+    if overlap_count != 1:
+        assert jobs == []
+        assert not (group / "match_info.ini").exists()
+        return
+    (trim,) = jobs
+    assert trim.start_time == "00:00:00" and trim.end_time is None
+    match = MatchInfo.from_file(str(group / "match_info.ini"))
+    assert match is not None and match.is_populated() and match.full_capture
+    assert (match.ttt_game_id, match.ttt_team_id) == ("game-0", "team-1")
 
 
 @pytest.fixture
@@ -133,6 +209,34 @@ def shutdown_app(app):
 
 class TestSoccerCamAppRefactored:
     """Test the refactored SoccerCamApp."""
+
+    def test_ttt_setup_enables_moment_clips_with_the_shared_session(
+        self, mock_config, mock_camera
+    ):
+        mock_config.ttt.enabled = True
+        mock_config.ttt.api_base_url = "http://127.0.0.1:8080"
+        mock_config.youtube.enabled = False
+        assert not mock_config.moment_tagging.enabled
+        assert not mock_config.moment_tagging.service_role_key
+
+        from video_grouper.api_integrations.moment_api_client import MomentApiClient
+
+        with patch(
+            "video_grouper.api_integrations.moment_api_client.MomentApiClient",
+            autospec=MomentApiClient,
+        ) as moment_api:
+            app = SoccerCamApp(mock_config, camera=mock_camera)
+            try:
+                assert app.clip_processor is not None
+                assert app.clip_discovery_processor is not None
+                assert not app.clip_discovery_processor._discover_legacy_highlights
+                moment_api.assert_called_once_with(
+                    api_base_url="http://127.0.0.1:8080",
+                    get_token=app.integrations.shared_ttt_client().access_token_for_request,
+                    allow_legacy_pending=False,
+                )
+            finally:
+                shutdown_app(app)
 
     def test_initialization(self, mock_config, mock_camera):
         """Test SoccerCamApp initialization."""

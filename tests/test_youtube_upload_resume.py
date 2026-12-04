@@ -14,14 +14,19 @@ past the quota with two games still unuploaded.
 from __future__ import annotations
 
 import os
-from unittest.mock import MagicMock, patch
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from video_grouper.models import DirectoryState
+from video_grouper.integrations.recordings.base import PublicationSaveError
+from video_grouper.integrations.recordings.sources.ttt import TTTRecordingSink
+from video_grouper.models import DirectoryState, RecordingFile
 from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
     YoutubeUploadTask,
 )
+from video_grouper.task_processors.upload_processor import UploadProcessor
+from video_grouper.utils.config import YouTubeConfig
 
 
 @pytest.fixture(autouse=True)
@@ -137,3 +142,183 @@ async def test_ids_already_on_youtube_are_still_exposed(tmp_path):
     assert ok is True
     assert uploaded == []
     assert ids == ("A", "B")
+
+
+@pytest.mark.asyncio
+async def test_full_capture_with_ttt_game_uploads_without_a_playlist(tmp_path):
+    storage, group = _make_group(tmp_path)
+    (group / "clips").mkdir()
+    with (group / "match_info.ini").open("a", encoding="utf-8") as fh:
+        fh.write("ttt_game_id = game-id\nfull_capture = true\n")
+    with (
+        patch(
+            "video_grouper.utils.youtube_upload.get_youtube_paths",
+            return_value=(
+                str(storage / "client_secret.json"),
+                str(storage / "tok.json"),
+            ),
+        ),
+        patch("video_grouper.utils.youtube_upload.YouTubeUploader") as uploader_cls,
+    ):
+        uploader = uploader_cls.return_value
+        uploader.upload_video.side_effect = ["trackedvid1", "fullfield1"]
+        task = YoutubeUploadTask(group_dir=group.name)
+        assert await task.execute(
+            youtube_config=YouTubeConfig(), storage_path=str(storage)
+        )
+        assert uploader.upload_video.call_count == 2
+        assert all(
+            call.kwargs["playlist_id"] is None
+            for call in uploader.upload_video.call_args_list
+        )
+        uploader.get_or_create_playlist.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_disabling_ttt_keeps_a_scheduled_recording_local(tmp_path):
+    storage, group = _make_group(tmp_path)
+    with (group / "match_info.ini").open("a", encoding="utf-8") as fh:
+        fh.write(
+            "ttt_game_id = game-id\nfull_capture = true\nttt_team_id = team-1\n"
+            "ttt_endpoint = http://127.0.0.1:59836\n"
+        )
+    state = DirectoryState(str(group), str(storage))
+    await state.update_group_status("pipeline_complete")
+    processor = UploadProcessor(str(storage), MagicMock())
+    with patch("video_grouper.utils.youtube_upload.ensure_valid_token") as authenticate:
+        await processor.process_item(YoutubeUploadTask(group_dir=group.name))
+        authenticate.assert_not_called()
+    assert DirectoryState(str(group), str(storage)).status == "pipeline_complete"
+
+
+def test_saved_full_field_video_only_finishes_an_upload_without_a_tracked_output(
+    tmp_path,
+):
+    storage, group = _make_group(tmp_path)
+    state = DirectoryState(str(group), str(storage))
+    state.record_uploaded_video("raw", "fullfield1")
+
+    assert not YoutubeUploadTask(group_dir=group.name).restore_completed_upload(
+        str(storage)
+    )
+    tracked = next(group.glob("*/g.mp4"))
+    tracked.unlink()
+    task = YoutubeUploadTask(group_dir=group.name)
+    assert task.restore_completed_upload(str(storage))
+    assert task.raw_youtube_video_id == "fullfield1"
+    assert task.youtube_video_id is None
+
+
+@pytest.mark.asyncio
+async def test_upload_keeps_group_until_publication_can_be_saved(tmp_path):
+    storage, group = _make_group(tmp_path)
+    state = DirectoryState(str(group), str(storage))
+    start = datetime(2026, 7, 11, 10, 56, 44)
+    file = RecordingFile(start, datetime(2026, 7, 11, 11, 56, 44), "camera.mp4")
+    await state.add_file(file.file_path, file)
+    await state.update_group_status("pipeline_complete")
+
+    client = MagicMock()
+    client.api_base_url = "http://127.0.0.1:24680"
+    client.ensure_signed_in.return_value = True
+    client.get_team_assignments.return_value = [{"team_id": "team-1"}]
+    client.register_recordings.return_value = [{"id": "rec-1"}]
+    client.auto_match_video.side_effect = ConnectionError("TTT temporarily offline")
+    sink = TTTRecordingSink(client, "cam", storage_path=str(storage), timezone="UTC")
+    await sink.recording_found(str(group), [file])
+
+    archive = MagicMock()
+    archive.add_work = AsyncMock()
+    config = MagicMock()
+    config.youtube.enabled = True
+    config.youtube.use_mock = False
+    config.youtube.privacy_status = "unlisted"
+    processor = UploadProcessor(str(storage), config, archive_processor=archive)
+    processor.recordings = sink
+    publication_dir = storage / "ttt"
+    publication_dir.mkdir(exist_ok=True)
+    outbox = publication_dir / "recording-publications.json"
+    outbox.write_text("{incomplete", encoding="utf-8")
+    with (
+        patch(
+            "video_grouper.utils.youtube_upload.get_youtube_paths",
+            return_value=(
+                str(storage / "client_secret.json"),
+                str(storage / "tok.json"),
+            ),
+        ),
+        patch(
+            "video_grouper.utils.youtube_upload.ensure_valid_token",
+            return_value=(True, "ok"),
+        ) as ensure_youtube_token,
+        patch("video_grouper.utils.youtube_upload.YouTubeUploader") as uploader_cls,
+        patch.object(
+            YoutubeUploadTask,
+            "_get_playlist_names",
+            return_value=("Processed PL", "Raw PL"),
+        ),
+    ):
+        uploader = uploader_cls.return_value
+        uploader.upload_video.side_effect = ["trackedvid1", "fullfield1"]
+        with pytest.raises(PublicationSaveError):
+            await processor.process_item(YoutubeUploadTask(group_dir=group.name))
+        assert DirectoryState(str(group), str(storage)).status == "pipeline_complete"
+        archive.add_work.assert_not_awaited()
+        client.auto_match_video.assert_not_called()
+        assert outbox.read_text(encoding="utf-8") == "{incomplete"
+
+        outbox.unlink()
+        config.youtube.enabled = False
+        await processor.process_item(YoutubeUploadTask(group_dir=group.name))
+        assert uploader.upload_video.call_count == 2
+        ensure_youtube_token.assert_called_once()
+    assert DirectoryState(str(group), str(storage)).status == "complete"
+    assert outbox.is_file()
+    client.auto_match_video.assert_called_once()
+    archive.add_work.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_retry_saves_a_provider_receipt_that_failed_to_write(tmp_path):
+    storage, group = _make_group(tmp_path)
+    task = YoutubeUploadTask(group_dir=group.name)
+    config = MagicMock()
+    config.privacy_status = "unlisted"
+    real_record = DirectoryState.record_uploaded_video
+
+    def fail_receipt_write(state, kind, video_id, spans):
+        if kind == "raw":
+            raise OSError("temporary write failure")
+        real_record(state, kind, video_id, spans)
+
+    with (
+        patch(
+            "video_grouper.utils.youtube_upload.get_youtube_paths",
+            return_value=(
+                str(storage / "client_secret.json"),
+                str(storage / "tok.json"),
+            ),
+        ),
+        patch("video_grouper.utils.youtube_upload.YouTubeUploader") as uploader_cls,
+        patch.object(
+            YoutubeUploadTask,
+            "_get_playlist_names",
+            return_value=("Processed PL", "Raw PL"),
+        ),
+        patch.object(DirectoryState, "record_uploaded_video", fail_receipt_write),
+    ):
+        uploader_cls.return_value.upload_video.side_effect = [
+            "trackedvid1",
+            "fullfield1",
+        ]
+        with pytest.raises(PublicationSaveError):
+            await task.execute(youtube_config=config, storage_path=str(storage))
+
+    state = DirectoryState(str(group), str(storage))
+    assert state.get_uploaded_videos() == {"processed": "trackedvid1"}
+    assert state.status != "complete"
+    assert task.restore_completed_upload(str(storage))
+    assert state.get_uploaded_videos() == {
+        "processed": "trackedvid1",
+        "raw": "fullfield1",
+    }

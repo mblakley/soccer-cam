@@ -2,6 +2,7 @@
 Match information service that coordinates between different data sources.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -50,6 +51,10 @@ class MatchInfoService:
             [s for s in self.sources if s.name != source.name] + [source],
             key=lambda s: s.priority,
         )
+
+    @property
+    def requires_schedule_choice(self) -> bool:
+        return any(source.enabled and source.exclusive for source in self.sources)
 
     def _get_recording_timespan(
         self, group_dir: str
@@ -152,7 +157,11 @@ class MatchInfoService:
         return recording_start, recording_end
 
     def find_game(
-        self, recording_start: datetime, recording_end: datetime
+        self,
+        recording_start: datetime,
+        recording_end: datetime,
+        *,
+        group_dir: str | None = None,
     ) -> ScheduledGame | None:
         """The scheduled game this recording is, from every enabled source.
 
@@ -164,11 +173,18 @@ class MatchInfoService:
             f"Looking up the scheduled game for {recording_start} to {recording_end}"
         )
         found: list[tuple[IScheduleSource, ScheduledGame]] = []
+        shared_routing = self.requires_schedule_choice
         for source in self.sources:
-            if not source.enabled:
+            if not source.enabled or (shared_routing and not source.exclusive):
                 continue
             try:
-                game = source.find_game(recording_start, recording_end)
+                game = (
+                    source.find_game_for_group(
+                        recording_start, recording_end, group_dir
+                    )
+                    if group_dir
+                    else source.find_game(recording_start, recording_end)
+                )
             except Exception as e:
                 logger.error(f"Error getting game from {source.name}: {e}")
                 continue
@@ -214,11 +230,17 @@ class MatchInfoService:
 
         # Check if already populated
         match_info_path = os.path.join(group_dir, "match_info.ini")
+        shared_routing = self.requires_schedule_choice
+        current = (
+            MatchInfo.from_file(match_info_path)
+            if os.path.isfile(match_info_path)
+            else None
+        )
         logger.info(f"Checking for existing match_info.ini at: {match_info_path}")
 
-        if os.path.exists(match_info_path):
+        if os.path.exists(match_info_path) and not shared_routing:
             logger.info("match_info.ini file exists, checking if populated...")
-            match_info = MatchInfo.from_file(match_info_path)
+            match_info = current
             if match_info and match_info.is_populated():
                 logger.info(
                     f"Match info already populated for {group_dir}, skipping API lookup"
@@ -241,18 +263,46 @@ class MatchInfoService:
             f"Recording timespan determined: {recording_start} to {recording_end}"
         )
 
-        selected_game = self.find_game(recording_start, recording_end)
+        selected_game = await asyncio.to_thread(
+            self.find_game, recording_start, recording_end, group_dir=group_dir
+        )
         if selected_game is None:
             logger.info(f"No scheduled game found for {group_dir}")
             return False
+        if (
+            selected_game.full_capture
+            and not shared_routing
+            and os.path.isfile(match_info_path)
+        ):
+            current = MatchInfo.from_file(match_info_path)
+            if current and current.is_populated():
+                return False
 
         team_info = selected_game.to_match_info()
+        if (
+            shared_routing
+            and current
+            and current.is_populated()
+            and (
+                current.ttt_game_id,
+                current.ttt_team_id,
+                current.ttt_endpoint,
+            )
+            == (
+                team_info["ttt_game_id"],
+                team_info["ttt_team_id"],
+                team_info["ttt_endpoint"],
+            )
+        ):
+            return True
         logger.info(f"Match info from {selected_game.source}: {team_info}")
 
         # Update match info file
         try:
             logger.info("Updating match_info.ini file...")
-            MatchInfo.update_team_info(group_dir, team_info)
+            updated = MatchInfo.update_team_info(group_dir, team_info)
+            if shared_routing and not (updated and updated.is_populated()):
+                return False
             source = selected_game.source
             logger.info(
                 f"Successfully updated match_info.ini with {source} data for {group_dir}: "

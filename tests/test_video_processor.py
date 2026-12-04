@@ -1,6 +1,7 @@
 """Tests for the VideoProcessor."""
 
 import asyncio
+import os
 import tempfile
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -229,7 +230,7 @@ class TestVideoProcessorTransitions:
             ntfy_processor=mock_ntfy,
         )
 
-        combine_task = CombineTask(group_dir="/test/group")
+        combine_task = CombineTask(group_dir="group")
         with patch.object(
             combine_task, "execute", new_callable=AsyncMock, return_value=True
         ):
@@ -238,7 +239,9 @@ class TestVideoProcessorTransitions:
         # Allow the fire-and-forget task to run
         await asyncio.sleep(0.05)
 
-        mock_mis.populate_match_info_from_apis.assert_called_once_with("/test/group")
+        mock_mis.populate_match_info_from_apis.assert_called_once_with(
+            os.path.join(temp_storage, "group")
+        )
 
     @pytest.mark.asyncio
     async def test_combine_success_triggers_ntfy_request(
@@ -258,7 +261,7 @@ class TestVideoProcessorTransitions:
             ntfy_processor=mock_ntfy,
         )
 
-        combine_task = CombineTask(group_dir="/test/group")
+        combine_task = CombineTask(group_dir="group")
         with patch.object(
             combine_task, "execute", new_callable=AsyncMock, return_value=True
         ):
@@ -268,7 +271,7 @@ class TestVideoProcessorTransitions:
 
         mock_ntfy.request_match_info_for_directory.assert_called_once()
         call_args = mock_ntfy.request_match_info_for_directory.call_args
-        assert call_args[0][0] == "/test/group"
+        assert call_args[0][0] == os.path.join(temp_storage, "group")
 
     @pytest.mark.asyncio
     async def test_combine_failure_does_not_trigger_transitions(
@@ -329,7 +332,7 @@ class TestVideoProcessorTransitions:
         populated.get_start_offset.return_value = "00:21:00"
         populated.get_total_duration_seconds.return_value = 0
 
-        combine_task = CombineTask(group_dir="/test/group")
+        combine_task = CombineTask(group_dir="group")
         with (
             patch.object(
                 combine_task, "execute", new_callable=AsyncMock, return_value=True
@@ -345,7 +348,7 @@ class TestVideoProcessorTransitions:
         # Exactly one TrimTask queued, built from match info (start_time present).
         trims = [t for t in queued if isinstance(t, TrimTask)]
         assert len(trims) == 1
-        assert trims[0].group_dir == "/test/group"
+        assert trims[0].group_dir == os.path.join(temp_storage, "group")
         assert trims[0].start_time == "00:21:00"
 
     @pytest.mark.asyncio

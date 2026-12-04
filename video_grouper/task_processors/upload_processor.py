@@ -1,13 +1,16 @@
+import asyncio
 import logging
 from typing import Any
 
 from video_grouper.integrations.recordings import IRecordingSink, StepReport
+from video_grouper.integrations.recordings.base import PublicationSaveError
 from video_grouper.integrations.recordings.sources.null import NullRecordingSink
+from video_grouper.models import DirectoryState
 from video_grouper.utils.config import Config
 
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
-from .tasks.upload import BaseUploadTask
+from .tasks.upload import BaseUploadTask, YoutubeUploadTask
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +72,10 @@ class UploadProcessor(QueueProcessor):
             # working directory (only the Windows service runs from storage).
             group_dir = str(_group_path(item.get_item_path(), self.storage_path))
 
+            if not await self.recordings.prepare_publication(group_dir):
+                logger.info("UPLOAD: waiting for publication destination for %s", item)
+                return
+
             await self.recordings.progress(
                 group_dir,
                 StepReport(
@@ -85,43 +92,19 @@ class UploadProcessor(QueueProcessor):
                 logger.info(f"UPLOAD: Successfully completed task: {item}")
                 return
 
-            # Validate YouTube token (non-interactive, no browser)
-            from video_grouper.utils.youtube_upload import (
-                ensure_valid_token,
-                get_youtube_paths,
-            )
-
-            credentials_file, token_file = get_youtube_paths(self.storage_path)
-            token_valid, message = ensure_valid_token(credentials_file, token_file)
-
-            if not token_valid:
-                logger.error(f"UPLOAD: YouTube auth issue: {message}")
-                # Phase 0b: write the cross-process flag so the dashboard
-                # banner + (later) tray notification surface a "needs
-                # interactive re-auth" state to the user.
-                from video_grouper.web.auth_status import write_auth_needed
-
-                write_auth_needed(self.storage_path, "youtube", message)
-                # Send NTFY notification if service available
-                if self.ntfy_service:
-                    try:
-                        await self.ntfy_service.send_notification(
-                            title="YouTube Authentication Required",
-                            message=message,
-                        )
-                    except Exception as ntfy_err:
-                        logger.warning(
-                            f"UPLOAD: Failed to send auth notification: {ntfy_err}"
-                        )
-                raise RuntimeError(f"YouTube authentication failed: {message}")
-
-            # Execute the task with dependencies
-            success = await item.execute(
-                youtube_config=self.config.youtube,
-                ntfy_service=self.ntfy_service,
-                storage_path=self.storage_path,
-                teams=getattr(self.config, "teams", None),
-            )
+            try:
+                restored = isinstance(
+                    item, YoutubeUploadTask
+                ) and await asyncio.to_thread(
+                    item.restore_completed_upload, self.storage_path
+                )
+            except (OSError, ValueError) as e:
+                raise PublicationSaveError(
+                    f"Could not read saved uploads for {group_dir}"
+                ) from e
+            if not restored and not self.config.youtube.enabled:
+                return
+            success = restored or await self._upload_to_youtube(item)
 
             if success:
                 logger.info(f"UPLOAD: Successfully completed task: {item}")
@@ -129,9 +112,9 @@ class UploadProcessor(QueueProcessor):
                 # valid, so any "needs re-auth" flag is stale. Clear it.
                 from video_grouper.web.auth_status import clear_auth_needed
 
-                clear_auth_needed(self.storage_path, "youtube")
-                # Report the upload and the finished videos (best-effort; the
-                # sink never raises and is Null when TTT is off).
+                if not restored:
+                    clear_auth_needed(self.storage_path, "youtube")
+                # The sink is Null when TTT is off.
                 # Both videos of the recording: the processed one and the
                 # trimmed full-field one. A recording that wasn't processed
                 # has only the full-field video, which is still reported.
@@ -157,11 +140,28 @@ class UploadProcessor(QueueProcessor):
                         ),
                     ),
                 )
-                recorded_at = _first_recording_start(group_dir)
-                if (yt_url or raw_url) and recorded_at is not None:
-                    await self.recordings.published(
-                        group_dir, yt_url, recorded_at, full_field_video_url=raw_url
+                recorded_at = (
+                    _first_recording_start(group_dir) if yt_url or raw_url else None
+                )
+                if recorded_at is not None:
+                    timeline = (
+                        {"playback_spans": item.playback_spans}
+                        if item.playback_spans
+                        else {}
                     )
+                    await self.recordings.published(
+                        group_dir,
+                        yt_url,
+                        recorded_at,
+                        full_field_video_url=raw_url,
+                        **timeline,
+                    )
+
+                # Keep the group eligible for recovery until publication has
+                # been sent or saved for retry outside the recording folder.
+                if isinstance(item, YoutubeUploadTask) and (yt_url or raw_url):
+                    state = DirectoryState(group_dir, self.storage_path)
+                    await state.update_group_status("complete")
 
                 # Hand the finished group straight to the archive queue.
                 # Pushed inline here rather than left for a periodic sweep to
@@ -200,9 +200,41 @@ class UploadProcessor(QueueProcessor):
         except Exception as e:
             from video_grouper.utils.youtube_upload import YouTubeQuotaError
 
-            if isinstance(e, YouTubeQuotaError):
-                raise  # Let base processor handle quota errors
+            if isinstance(e, YouTubeQuotaError | PublicationSaveError):
+                raise  # Let the queue hold for quota or retry local persistence.
             logger.error(f"UPLOAD: Error processing task {item}: {e}")
+
+    async def _upload_to_youtube(self, item: BaseUploadTask) -> bool:
+        from video_grouper.utils.youtube_upload import (
+            ensure_valid_token,
+            get_youtube_paths,
+        )
+        from video_grouper.web.auth_status import write_auth_needed
+
+        credentials_file, token_file = get_youtube_paths(self.storage_path)
+        token_valid, message = ensure_valid_token(credentials_file, token_file)
+        if not token_valid:
+            logger.error("UPLOAD: YouTube auth issue: %s", message)
+            write_auth_needed(self.storage_path, "youtube", message)
+            if self.ntfy_service:
+                try:
+                    await self.ntfy_service.send_notification(
+                        title="YouTube Authentication Required", message=message
+                    )
+                except Exception as e:
+                    logger.warning("UPLOAD: Failed to send auth notification: %s", e)
+            raise RuntimeError(f"YouTube authentication failed: {message}")
+
+        task_options = (
+            {"finalize_group": False} if isinstance(item, YoutubeUploadTask) else {}
+        )
+        return await item.execute(
+            youtube_config=self.config.youtube,
+            ntfy_service=self.ntfy_service,
+            storage_path=self.storage_path,
+            teams=getattr(self.config, "teams", None),
+            **task_options,
+        )
 
     def get_item_key(self, item: BaseUploadTask) -> str:
         """Get unique key for a BaseUploadTask."""
@@ -219,13 +251,14 @@ def _group_path(group_dir: str, storage_path: str):
 def _first_recording_start(group_dir: str):
     """When the game's recording began (earliest camera file), or None."""
     try:
-        from video_grouper.models import DirectoryState
-
+        state = DirectoryState(group_dir, strict=True)
         starts = [
-            f.start_time
-            for f in DirectoryState(group_dir).files.values()
-            if f.start_time is not None
+            f.start_time for f in state.files.values() if f.start_time is not None
         ]
-        return min(starts) if starts else None
-    except Exception:
-        return None
+    except Exception as e:
+        raise PublicationSaveError(
+            f"Could not read recording timing for {group_dir}"
+        ) from e
+    if state.ttt_recording_id and state.ttt_recording_scope and not starts:
+        raise PublicationSaveError(f"Recording timing is missing for {group_dir}")
+    return min(starts) if starts else None

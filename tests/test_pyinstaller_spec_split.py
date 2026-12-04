@@ -22,13 +22,17 @@ from __future__ import annotations
 
 import builtins
 import io
+import os
 import re
+import runpy
 import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from build_ttt_config import write_build_config
 
 _ROOT = Path(__file__).resolve().parent.parent
 _PACKAGE = _ROOT / "video_grouper"
@@ -57,8 +61,7 @@ def _module_names(package_dir: Path) -> set[str]:
     return names
 
 
-@pytest.fixture(scope="module")
-def build():
+def _record_build():
     """Run SoccerCam.spec against a recording PyInstaller; return what it asked for."""
     analyses: list[SimpleNamespace] = []
     calls: dict[str, list] = {"EXE": [], "COLLECT": []}
@@ -121,6 +124,65 @@ def build():
     assert len(analyses) == 2, "SoccerCam.spec should analyse the service and the tray"
     service, tray = analyses
     return SimpleNamespace(service=service, tray=tray, calls=calls)
+
+
+@pytest.fixture(scope="module")
+def build():
+    return _record_build()
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_service_bundles_the_generated_ttt_url_if_present(monkeypatch, configured):
+    config_path = _PACKAGE / "utils" / "_ttt_config.py"
+    original_isfile = os.path.isfile
+
+    def isfile(path):
+        if Path(path) == config_path:
+            return configured
+        return original_isfile(path)
+
+    monkeypatch.setattr(os.path, "isfile", isfile)
+    imports = _record_build().service.kwargs["hiddenimports"]
+    assert ("video_grouper.utils._ttt_config" in imports) is configured
+
+
+def test_build_config_preserves_the_url_and_resets_an_unset_override(tmp_path):
+    config = tmp_path / "_ttt_config.py"
+    url = "https://test.example/proxy's-prefix"
+    write_build_config(config, f" {url}/ ")
+    assert runpy.run_path(str(config))["TTT_API_BASE_URL"] == url
+
+    write_build_config(config, "")
+    assert runpy.run_path(str(config))["TTT_API_BASE_URL"] == ""
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://username:test-secret@test.example",
+        "https://test.example?token=test-secret",
+        "https://test.example#test-secret",
+        "http://test.example",
+    ],
+)
+def test_build_config_refuses_embedded_credentials_without_printing_the_value(
+    tmp_path, url
+):
+    config = tmp_path / "_ttt_config.py"
+    with pytest.raises(
+        ValueError, match="without credentials, query or fragment"
+    ) as error:
+        write_build_config(config, url)
+    assert url not in str(error.value)
+    assert not config.exists()
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["http://localhost:6789", "http://127.0.0.1", "http://[::1]"]
+)
+def test_build_config_allows_http_for_local_development(tmp_path, endpoint):
+    config = tmp_path / "_ttt_config.py"
+    assert write_build_config(config, endpoint) == endpoint
 
 
 def test_the_build_paths_all_use_the_shipping_spec():

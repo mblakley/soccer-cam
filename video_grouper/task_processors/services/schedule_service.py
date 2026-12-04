@@ -6,10 +6,21 @@ import json
 import logging
 import os
 import tempfile
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
+
+from video_grouper.api_integrations.ttt_api import (
+    TTTApiError,
+    managed_team_choices,
+    select_recording_team,
+)
+from video_grouper.models import DirectoryState
+from video_grouper.utils.game_selection import overlapping_games, select_best_game
+from video_grouper.utils.paths import get_combined_video_path
+from video_grouper.utils.recording_timeline import CameraSpan, camera_spans
 
 if TYPE_CHECKING:
     from video_grouper.api_integrations.ttt_api import TTTApiClient
@@ -41,35 +52,43 @@ class ScheduleService:
         self._ttt_client = ttt_client
         self._team_id: str | None = None
         self._team_name: str | None = None
+        self._user_id: str | None = None
         self._last_refresh_at: datetime | None = None
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _resolve_team_id(self) -> str | None:
-        """Resolve team_id from TTT assignments; cached after first call."""
-        if self._team_id:
+    def _sync_user(self) -> None:
+        current_user = getattr(self._ttt_client, "current_user_id", None)
+        user_id = current_user() if callable(current_user) else None
+        if self._user_id != user_id:
+            self._user_id = user_id
+            self._team_id = self._team_name = None
+            self._last_refresh_at = None
+
+    def _resolve_team_id(
+        self, *, refresh: bool = False, allow_offline: bool = False
+    ) -> str | None:
+        """Resolve the recording team, retaining the last known choice offline."""
+        self._sync_user()
+        if self._team_id and not refresh:
             return self._team_id
         try:
-            assignments = self._ttt_client.get_team_assignments()
-            if not assignments:
-                return None
-            if len(assignments) > 1:
-                logger.debug(
-                    "ScheduleService: %d team assignments; using first (team_id=%s)",
-                    len(assignments),
-                    assignments[0].get("team_id"),
-                )
-            team_id = assignments[0].get("team_id")
-            if team_id:
-                self._team_id = team_id
-                # /device-link/me carries the TTT team_name — use it for the
-                # {team}__... naming convention (config has no TTT team name).
-                self._team_name = assignments[0].get("team_name") or None
-            return team_id
+            choices = managed_team_choices(self._ttt_client.get_team_assignments())
+            team_id = select_recording_team(choices, self._config.ttt.team_id)
+            if team_id != self._team_id:
+                self._last_refresh_at = None
+            self._team_id = team_id
+            self._team_name = choices.get(self._team_id) if self._team_id else None
+            return self._team_id
         except Exception as exc:
             logger.error("ScheduleService: failed to resolve team_id: %s", exc)
+            if isinstance(exc, TTTApiError) and exc.status_code in (401, 403):
+                self._team_id = self._team_name = None
+                self._last_refresh_at = None
+            if allow_offline:
+                return self._team_id
             return None
 
     def _get_team_name(self) -> str:
@@ -89,7 +108,13 @@ class ScheduleService:
         return ""
 
     def _cache_path(self, team_id: str) -> Path:
-        return self._storage_path / "ttt" / f"schedule_{team_id}.json"
+        endpoint = getattr(self._ttt_client, "api_base_url", None)
+        prefix = (
+            f"{sha256(endpoint.encode()).hexdigest()[:12]}_"
+            if isinstance(endpoint, str)
+            else ""
+        )
+        return self._storage_path / "ttt" / f"schedule_{prefix}{team_id}.json"
 
     def _camera_tz(self) -> ZoneInfo:
         """The camera's local timezone (config.app.timezone), used to convert
@@ -106,27 +131,178 @@ class ScheduleService:
         except Exception:
             return ZoneInfo(_DEFAULT_TZ)
 
+    def _utc_camera_time(self, dt: datetime) -> datetime:
+        if dt.utcoffset() is None:
+            zone = self._camera_tz()
+            first = dt.replace(tzinfo=zone, fold=0)
+            second = dt.replace(tzinfo=zone, fold=1)
+            if first.utcoffset() != second.utcoffset():
+                raise ValueError("ambiguous camera clock time")
+            dt = first
+        return dt.astimezone(UTC)
+
+    def _recording_windows(
+        self, state: DirectoryState
+    ) -> list[tuple[datetime, datetime]]:
+        files = [
+            file
+            for file in state.files.values()
+            if not file.skip and file.status != "skipped"
+        ]
+        spans: list[CameraSpan] = camera_spans(
+            get_combined_video_path(state.directory_path, str(self._storage_path)),
+            files,
+        )
+        if (
+            sum(span["duration"] for span in spans)
+            < self._config.recording.min_duration
+        ):
+            return []
+        windows = []
+        for span in spans:
+            origin = self._utc_camera_time(datetime.fromisoformat(span["file_start"]))
+            lo = origin + timedelta(seconds=span["source_offset"])
+            windows.append((lo, lo + timedelta(seconds=span["duration"])))
+        return windows
+
+    def _shared_candidates(self, state: DirectoryState) -> list[dict[str, Any]]:
+        windows = self._recording_windows(state)
+        if not windows or len(state.camera_names) > 1:
+            raise ValueError("verified recording coverage is unavailable")
+        team_ids = list(dict.fromkeys(self._config.ttt.shared_team_ids))
+        if len(team_ids) < 2:
+            raise ValueError("select at least two teams for shared routing")
+        endpoint = self._ttt_client.api_base_url
+        scope = state.ttt_recording_scope
+        if scope:
+            if scope.get("endpoint") != endpoint or not scope.get("team_id"):
+                raise ValueError("recording was registered at another destination")
+            team_ids = [scope["team_id"]]
+        choices = managed_team_choices(self._ttt_client.get_team_assignments())
+        if any(team_id not in choices for team_id in team_ids):
+            raise ValueError("one or more routing teams are unavailable")
+
+        # Team schedules use a local date. Include adjacent dates so UTC
+        # midnight, team timezone differences, and games spanning midnight fit.
+        first = min(lo.date() for lo, _ in windows) - timedelta(days=2)
+        last = max(hi.date() for _, hi in windows) + timedelta(days=2)
+        candidates = []
+        for team_id in team_ids:
+            games = self._ttt_client.get_schedule(
+                team_id, start_date=first.isoformat(), end_date=last.isoformat()
+            )
+            if not isinstance(games, list):
+                raise ValueError("schedule response was not a game list")
+            for game in games:
+                start_raw = game.get("start_time")
+                if not start_raw:
+                    continue
+                start = self._utc_camera_time(datetime.fromisoformat(start_raw))
+                end_raw = game.get("end_time")
+                end = (
+                    self._utc_camera_time(datetime.fromisoformat(end_raw))
+                    if end_raw
+                    else start + timedelta(hours=2)
+                )
+                game_id = game.get("game_id")
+                if not isinstance(game_id, str) or not game_id or end <= start:
+                    raise ValueError("schedule included an invalid game")
+                candidate = {
+                    "game_id": game_id,
+                    "start_time": start.astimezone(self._camera_tz()).isoformat(),
+                    "team_name": choices[team_id] or team_id,
+                    "opponent_name": game.get("opponent_name"),
+                    "location": game.get("location"),
+                    "ttt_team_id": team_id,
+                    "ttt_endpoint": endpoint,
+                }
+                candidates.append((candidate, start, end))
+        overlapping = overlapping_games(candidates, windows)
+        # A game can be on both precisely opted-in teams' schedules. Each
+        # (team, game) is a distinct destination for ownership of the footage.
+        return list(
+            {
+                (game["ttt_team_id"], game["game_id"]): game for game in overlapping
+            }.values()
+        )
+
+    def shared_games_for_review(self, group_dir: str) -> list[dict] | None:
+        try:
+            state = DirectoryState(group_dir, str(self._storage_path), strict=True)
+            if state.status != "combined" or state.ttt_shared_game:
+                return []
+            return self._shared_candidates(state)
+        except Exception as exc:
+            logger.warning("Unable to check shared recording schedules: %s", exc)
+            return None
+
+    def select_shared_game(
+        self, group_dir: str, *, reviewed_team: str = "", reviewed_game: str = ""
+    ) -> dict | None:
+        """Save an exact choice from live schedules before routing the footage."""
+        try:
+            state = DirectoryState(group_dir, str(self._storage_path), strict=True)
+            if state.ttt_shared_game:
+                saved = state.ttt_shared_game
+                if saved.get("ttt_endpoint") != self._ttt_client.api_base_url:
+                    return None
+                if reviewed_game and (reviewed_team, reviewed_game) != (
+                    saved.get("ttt_team_id"),
+                    saved.get("game_id"),
+                ):
+                    return None
+                return saved
+            if state.status != "combined":
+                return None
+            candidates = self._shared_candidates(state)
+            if reviewed_game:
+                choice = next(
+                    (
+                        game
+                        for game in candidates
+                        if game["ttt_team_id"] == reviewed_team
+                        and game["game_id"] == reviewed_game
+                    ),
+                    None,
+                )
+                if choice is not None:
+                    result = state.choose_shared_game(choice, reviewed=True)
+                    if result is not None and (reviewed_team, reviewed_game) == (
+                        result["ttt_team_id"],
+                        result["game_id"],
+                    ):
+                        return result
+            elif len(candidates) > 1:
+                state.choose_shared_game(None)
+            elif len(candidates) == 1 and not state.ttt_game_review_required:
+                return state.choose_shared_game(candidates[0])
+        except Exception as exc:
+            logger.warning("Unable to route shared recording: %s", exc)
+        return None
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
-    def refresh(self) -> bool:
+    def refresh(self, *, force: bool = False) -> bool:
         """Fetch the schedule from TTT and write it to the local cache.
 
         Returns True on success, False on any error (never raises).
         Window: −30 days to +180 days from today.
         """
-        team_id = self._resolve_team_id()
-        if not team_id:
-            return False
+        self._sync_user()
         now = datetime.now()
         if (
-            self._last_refresh_at is not None
+            not force
+            and self._last_refresh_at is not None
             and now - self._last_refresh_at < _REFRESH_MIN_INTERVAL
         ):
             # Cache is still fresh — the poller calls this every cycle; don't
             # hit the API more than once per _REFRESH_MIN_INTERVAL.
             return True
+        team_id = self._resolve_team_id(refresh=True)
+        if not team_id:
+            return False
         try:
             start_date = (now - timedelta(days=30)).strftime("%Y-%m-%d")
             end_date = (now + timedelta(days=180)).strftime("%Y-%m-%d")
@@ -165,6 +341,9 @@ class ScheduleService:
         self,
         start: datetime,
         end: datetime,
+        *,
+        group_dir: str | None = None,
+        require_unique_overlap: bool = False,
     ) -> dict[str, Any] | None:
         """Find the best TTT game that overlaps the recording window.
 
@@ -176,9 +355,36 @@ class ScheduleService:
         Tags the returned dict with ``source="TTT"`` and ``team_name``.
         Never raises.
         """
-        team_id = self._resolve_team_id()
+        team_id = self._resolve_team_id(
+            refresh=bool(group_dir), allow_offline=not require_unique_overlap
+        )
         if not team_id:
             return None
+        windows: list[tuple[datetime, datetime]] = []
+        if group_dir:
+            try:
+                state = DirectoryState(group_dir, str(self._storage_path), strict=True)
+            except Exception as exc:
+                logger.warning(
+                    "ScheduleService: could not read recording scope: %s", exc
+                )
+                return None
+            scope = state.ttt_recording_scope
+            if scope and (
+                scope.get("endpoint") != self._ttt_client.api_base_url
+                or scope.get("team_id") != team_id
+            ):
+                return None
+            if require_unique_overlap:
+                try:
+                    windows = self._recording_windows(state)
+                except (ValueError, OverflowError):
+                    return None
+        if require_unique_overlap:
+            if not windows:
+                return None
+            if not self.refresh(force=True) or team_id != self._team_id:
+                return None
         cache = self._cache_path(team_id)
         if not cache.exists():
             return None
@@ -190,15 +396,14 @@ class ScheduleService:
             logger.warning("ScheduleService: could not read schedule cache: %s", exc)
             return None
 
-        from video_grouper.utils.game_selection import select_best_game
-
         cam_tz = self._camera_tz()
 
-        def _to_local_naive(raw: str) -> datetime:
+        def _match_time(dt: datetime) -> datetime:
+            if require_unique_overlap:
+                return self._utc_camera_time(dt)
             # TTT serialises game times as UTC (TIMESTAMPTZ). Recording times are
             # naive camera-local. Convert UTC -> camera tz BEFORE dropping tzinfo,
             # or a naive-UTC value would be off by the UTC offset and never match.
-            dt = datetime.fromisoformat(raw)
             if dt.tzinfo is not None:
                 dt = dt.astimezone(cam_tz).replace(tzinfo=None)
             return dt
@@ -210,9 +415,9 @@ class ScheduleService:
                 g_end_raw = game.get("end_time")
                 if not g_start_raw:
                     continue
-                g_start = _to_local_naive(g_start_raw)
+                g_start = _match_time(datetime.fromisoformat(g_start_raw))
                 g_end = (
-                    _to_local_naive(g_end_raw)
+                    _match_time(datetime.fromisoformat(g_end_raw))
                     if g_end_raw
                     else g_start + timedelta(hours=2)
                 )
@@ -221,16 +426,22 @@ class ScheduleService:
                 logger.debug(
                     "ScheduleService: skipping game with unparseable time: %s", exc
                 )
+                if require_unique_overlap:
+                    return None
 
         if not candidates:
             return None
 
-        selected = select_best_game(
-            candidates,
-            start,
-            end,
-            game_label_fn=lambda g: g.get("game_id", g.get("id", "?")),
-        )
+        if require_unique_overlap:
+            overlapping = overlapping_games(candidates, windows)
+            selected = overlapping[0] if len(overlapping) == 1 else None
+        else:
+            selected = select_best_game(
+                candidates,
+                _match_time(start),
+                _match_time(end),
+                game_label_fn=lambda g: g.get("game_id", g.get("id", "?")),
+            )
         if selected is None:
             return None
 
@@ -238,4 +449,7 @@ class ScheduleService:
         result = dict(selected)
         result["source"] = "TTT"
         result["team_name"] = self._get_team_name()
+        if require_unique_overlap:
+            result["ttt_team_id"] = team_id
+            result["ttt_endpoint"] = self._ttt_client.api_base_url
         return result
