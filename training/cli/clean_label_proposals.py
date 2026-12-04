@@ -1198,6 +1198,53 @@ def link_bursts(
     return out, st
 
 
+def apply_verdicts(labels: dict, set_dir: Path, gj: dict, edges):
+    """Fold a person's review of a ``review-set`` into linked labels. Every queued frame needs
+    a verdict; a far label exists only where the person accepted the hint or clicked the ball
+    (``ball``, their x/y, conf 1.0, src ``human``). "No game ball", out of play, obscured and
+    decoy-only rows remove the label. Near/mid labels without a verdict stay auto. Hard-fails
+    if the review set and this linker run disagree (a far label nobody reviewed, or a reviewed
+    frame this run did not produce): that would train on unreviewed far labels."""
+    m = json.loads((set_dir / "manifest.json").read_text())
+    if m["game_id"] != gj["game_id"]:
+        raise SystemExit(f"{set_dir.name}: verdicts are for {m['game_id']}")
+    queued = {int(f["frame_idx"]) for f in m["frames"]}
+    lp = set_dir / "labels.json"
+    rows = json.loads(lp.read_text()) if lp.exists() else []
+    verdict = {int(r["frame_idx"]): r for r in rows}
+    if missing := sorted(queued - set(verdict)):
+        raise SystemExit(
+            f"{set_dir.name}: {len(missing)} queued frames have no verdict"
+        )
+    if extra := sorted(queued - set(labels)):
+        raise SystemExit(
+            f"{set_dir.name}: {len(extra)} reviewed frames not produced by this link run "
+            f"(parameters differ from the review set?) e.g. {extra[:3]}"
+        )
+    unreviewed_far = [
+        g
+        for g, v in labels.items()
+        if g not in queued and depth_band(v[:2], edges) == "far"
+    ]
+    if unreviewed_far:
+        raise SystemExit(
+            f"{set_dir.name}: {len(unreviewed_far)} far labels were never reviewed "
+            f"e.g. {unreviewed_far[:3]}"
+        )
+    out, src, st = {}, {}, Counter()
+    for g, v in labels.items():
+        if g not in queued:
+            out[g], src[g] = v, "auto"
+            continue
+        r = verdict[g]
+        if r["action"] == "ball" and r.get("x") is not None:
+            out[g], src[g] = (float(r["x"]), float(r["y"]), 1.0), "human"
+            st["verdict_ball"] += 1
+        else:
+            st[f"verdict_drop_{r['action']}"] += 1
+    return out, src, dict(st)
+
+
 def cmd_link(a) -> None:
     """Cascade burst proposals -> clean per-frame labels (``{seg,f,x,y,conf}``, the
     ``build_reference_label_dataset --detections-dir --direct-labels`` schema)."""
@@ -1226,6 +1273,12 @@ def cmd_link(a) -> None:
         "ko_guard_frames": dropped,
         "ko_guard_labels": len(all_labels) - len(labels),
     }
+    src = dict.fromkeys(labels, "auto")
+    if a.verdicts:
+        labels, src, vst = apply_verdicts(
+            labels, Path(a.verdicts), gj, dd.field_edges(gj["field_polygon"])
+        )
+        st = st | vst
     dst = Path(a.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
     with dst.open("w") as fh:
@@ -1239,6 +1292,7 @@ def cmd_link(a) -> None:
                         "x": round(x, 1),
                         "y": round(y, 1),
                         "conf": round(s, 4),
+                        "src": src[g],
                     }
                 )
                 + "\n"
@@ -1674,6 +1728,9 @@ def main() -> None:
     lk.add_argument("--static-px", type=float, required=True)
     lk.add_argument("--min-moving-frac", type=float, default=0.0)
     lk.add_argument("--ko-guard-s", type=float, default=15.0)
+    lk.add_argument(
+        "--verdicts", default=None, help="reviewed review-set dir: fold in its verdicts"
+    )
     ls = sub.add_parser("link-score")
     ls.add_argument("--props", nargs="+", required=True, help="gtburst cascade files")
     ls.add_argument("--game-dirs", nargs="+", required=True)
