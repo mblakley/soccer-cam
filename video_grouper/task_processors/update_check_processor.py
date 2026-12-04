@@ -266,8 +266,11 @@ class UpdateCheckProcessor(PollingProcessor):
             adapter.info("deferred -- pipeline busy: %s", busy_reason)
             entry.finalize("deferred", deferred_reason=busy_reason)
             # Surface the pending version so the dashboard shows
-            # "0.3.7 detected, deferred until idle" between ticks.
-            self._pending_version = remote_version
+            # "0.3.7 detected, deferred until idle" between ticks -- unless
+            # an installer is already staged: _pending_version names that
+            # artifact, and /apply launches it.
+            if self._pending_installer_path is None:
+                self._pending_version = remote_version
             manager.cleanup()
             return
 

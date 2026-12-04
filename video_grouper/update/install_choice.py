@@ -36,7 +36,10 @@ def read_registry_choice() -> str | None:
         ) as key:
             value, _ = winreg.QueryValueEx(key, REGISTRY_VALUE)
             return str(value)
-    except OSError:
+    except FileNotFoundError:
+        return None  # no pending choice
+    except OSError as exc:
+        logger.error("could not read the installer's update choice: %s", exc)
         return None
 
 

@@ -203,6 +203,33 @@ class TestRunOneCheck:
         instance.download_update.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_busy_check_keeps_the_staged_installers_version(self, tmp_path):
+        """With 0.3.7 staged, a busy check that finds 0.3.8 must not relabel
+        the staged artifact: /apply launches what is staged."""
+        proc = UpdateCheckProcessor(
+            storage_path=str(tmp_path),
+            config=_make_config(),
+            current_version="0.3.6",
+            quiescence_check=_always_busy,
+        )
+        proc._pending_version = "0.3.7"
+        proc._pending_installer_path = str(tmp_path / "SoccerCamSetup.exe")
+        proc._pending_download_path = str(tmp_path)
+        newer = {**SAMPLE_VERSION_INFO, "version": "0.3.8"}
+        with patch(
+            "video_grouper.task_processors.update_check_processor.UpdateManager"
+        ) as MockMgr:
+            instance = MockMgr.return_value
+            instance.check_for_updates = AsyncMock(return_value=(True, newer))
+            instance.download_update = AsyncMock()
+
+            await proc._run_one_check()
+
+        assert proc._last_check_outcome == "deferred"
+        assert proc._pending_version == "0.3.7"
+        instance.download_update.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_network_error_recorded(self, processor):
         with patch(
             "video_grouper.task_processors.update_check_processor.UpdateManager"
