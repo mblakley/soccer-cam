@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -65,6 +66,17 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _timestamp(value: object) -> float | None:
+    """A finite index timestamp, or ``None`` for anything else (damaged index)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        ts = float(value)
+    except OverflowError:
+        return None
+    return ts if math.isfinite(ts) else None
+
+
 class ModelCache:
     def __init__(self, root: str | os.PathLike, keep: int = DEFAULT_KEEP):
         if keep < 1:
@@ -87,7 +99,10 @@ class ModelCache:
     def lookup(self, sha256: str, suffix: str, group: str) -> Path | None:
         """The cached file for ``sha256`` if present and intact, else ``None``.
 
-        A file whose contents no longer hash to its name is deleted.
+        A file whose contents no longer hash to its name is a miss. It is not
+        deleted here: another process may be publishing the intact file at the
+        same path, and an unlocked delete could remove that. The next store
+        replaces it atomically.
         """
         path = self.path_for(sha256, suffix)
         if not path.is_file():
@@ -98,8 +113,7 @@ class ModelCache:
             logger.warning("model cache: cannot read %s (%s)", path.name, exc)
             return None
         if actual != normalize_sha256(sha256):
-            logger.warning("model cache: %s is corrupt; discarding it", path.name)
-            self._unlink(path)
+            logger.warning("model cache: %s is corrupt; fetching it again", path.name)
             return None
         self._update_index(group, path.name, prune=False)
         return path
@@ -186,9 +200,9 @@ class ModelCache:
         # file outside the cache directory, whatever the index says.
         return {
             g: {
-                n: float(t)
+                n: ts
                 for n, t in entries.items()
-                if _NAME_RE.match(n) and isinstance(t, int | float)
+                if _NAME_RE.match(n) and (ts := _timestamp(t)) is not None
             }
             for g, entries in raw.items()
             if isinstance(g, str) and isinstance(entries, dict)
@@ -221,8 +235,8 @@ class ModelCache:
                 if prune:
                     self._prune(index, group)
                 self._write_index(index)
-        except TimeoutError:
-            logger.warning("model cache: index busy; %s not recorded", name)
+        except (TimeoutError, OSError) as exc:  # busy, or a read-only cache
+            logger.warning("model cache: %s not recorded in the index (%s)", name, exc)
 
     def _prune(self, index: dict[str, dict[str, float]], group: str) -> None:
         entries = index.get(group, {})
