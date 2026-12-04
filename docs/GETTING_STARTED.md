@@ -125,8 +125,8 @@ itself to 1.0.0. Move over by hand:
 
 1. **Turn off automatic updates in 0.5.x.** In `C:\ProgramData\VideoGrouper\config.ini`, set
    `auto_update = false` under `[APP]`, then restart the VideoGrouper service (or reboot).
-2. **Uninstall VideoGrouper** from *Settings → Apps*. If it asks, keep your data: don't choose a
-   clean reinstall. The uninstaller removes the program and its service and leaves
+2. **Uninstall VideoGrouper** from *Settings → Apps*. The uninstaller removes the program and
+   its service and leaves
    `C:\ProgramData\VideoGrouper` and your video folder in place.
 3. **Install Soccer-Cam 1.0.0** with `SoccerCamSetup.exe` from the
    [Releases page](https://github.com/mblakley/soccer-cam/releases).
