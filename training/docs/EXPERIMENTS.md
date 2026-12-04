@@ -4,6 +4,136 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-1: what the ball-detector candidates cost on real user hardware, and what windowed (scan + track) detection buys (2026-12-04)
+
+**Question:** inference runs on the camera manager's own machine. How long does each
+architecture from the clean-labels bake-off take per hour of video on a desktop GPU, a laptop
+with integrated graphics and an Android phone? Can a cheaper pipeline, with full-frame scans
+only occasionally and windows around the tracked ball in between, close the gap, and what
+does it cost in accuracy?
+
+**Models (ONNX, fp32; pretrained weights, since speed does not depend on training):** hn4
+heatmap (`hm_reolink_hn4/best.pt`, gray3, 4.3 MB); D-FINE small (COCO, 640 px input,
+41.9 MB); RF-DETR Small (512 px, its native and only exportable size, 122 MB); RF-DETR Base
+(560 px, 115 MB). D-FINE needed its encoder's float64 sine position embedding baked in as a
+constant: onnxruntime has no double `Cos` kernel. RF-DETR Small refuses export at 560 (patch
+16 x 2 windows needs a multiple of 32), so arm B now trains at 512 (a6ffa46).
+
+**Workload:** one 7680x2160 Reolink frame from the Spencerport eval game. Heatmap: the
+product `HeatmapDetector` (iso dewarp band 1552x7680, 3-frame stack, `infer_band` 2560/256
+gives 4 band tiles, peaks). Box arms: `field_band_rect` tiled at 560/64 overlap, which gives
+**60 tiles per frame**, then RGB, normalise and top-k decode. Times are end to end per frame
+with decode excluded. **Production rate:** the footage runs at 19.47 fps (game.json segments,
+5,840 frames per 5 min) and `ball_detect` runs at `detect_frame_interval = 4`, so
+**17,523 detected frames per hour of video**. Every frame is still decoded, and the heatmap
+also dewarps every frame. That decode cost is not in these numbers.
+
+**Tools:** `training/cli/device_bench.py` (export, `run` full frame, `tile` per tile) and
+`training/tools/ort_bench_android/ort_bench.cpp` (NDK binary on the ORT 1.32 Android AAR:
+CPU, XNNPACK, NNAPI, WebGPU).
+
+**Result 1: full frame, best execution provider per device.** Each cell gives seconds per 8K
+frame and **compute hours per hour of video** at stride 4.
+
+| device / EP | hn4 heatmap | D-FINE-S | RF-DETR-S | RF-DETR-B |
+|---|---|---|---|---|
+| GTX 1060 6 GB, ORT CUDA | 1.14 s / **5.5 h** | 1.88 / **9.2 h** | 2.60 / **12.7 h** | 3.32 / **16.2 h** |
+| Iris Xe (i7-1270P), OpenVINO GPU | 4.24 / **20.6 h** | 8.33 / **40.5 h** | 10.67 / **51.9 h** | 16.66 / **81.1 h** |
+| Iris Xe, ORT DirectML | 7.67* / 37 h | 9.27 / 45 h | 11.81 / 57 h | 16.42 / 80 h |
+| i7-1270P CPU, 4 threads (OV/ORT) | ~19 / ~94 h | 28.0 / 136 h | ~45 / ~218 h | ~83 / ~406 h |
+| Pixel 5a (SD 765G), ORT CPU 4 thr | ~49 / ~237 h | ~48 / ~235 h | ~89 / ~432 h | ~163 / ~792 h |
+| Pixel 9 | not yet measured | | | |
+
+\* DirectML heatmap was run at 1024-wide band tiles (10 per frame) to stay inside the laptop's
+memory limit. `~` marks an estimate: measured per-tile time x tiles / the measured
+inference share. The phone row is inference only.
+
+Per tile (ms): 1060 CUDA heatmap 2560 strip 273, D-FINE 26, RF-DETR-S 36, RF-DETR-B 47. Iris
+Xe OV-GPU heatmap 1024 strip 498, D-FINE 59, RF-DETR-S 131, RF-DETR-B 170. Pixel 5a CPU:
+heatmap 1024 strip 5,890, D-FINE 805, RF-DETR-S 1,481, RF-DETR-B 2,713. On the 5a, NNAPI
+(fp32 or fp16) and XNNPACK were slower than plain CPU for every model. WebGPU was slower too
+for the box models, and lost the device on the heatmap.
+
+**Peak host memory:** heatmap at the product 2560 tile is 5.3 GB on CPU EP and 2.6 GB on
+OpenVINO GPU, a real problem for 8 GB laptops; box models use 0.4–0.8 GB. On the phone it is
+1.4 GB for the heatmap 1024 strip and 0.3–0.6 GB for box models.
+
+**Pre/post** is 10–17% of the frame time (8K colour convert, crops, normalisation) on every
+device.
+
+**Result 2: windowed detection, accuracy.** `training/cli/roi_tracking_sim.py` replays a causal
+policy over full-frame hn4 stride-4 candidate dumps. Both detector families are local, so a
+window yields the full-frame candidates inside it, up to heatmap border effects (16 px edge
+dropped). It then scores the production `track_ball` against human GT in meters, using
+`eval_detector`'s gates and bands. Policy: scan the full frame every `rescan` sampled frames
+or when every track is lost. Otherwise run K windows (W x W source px) around
+constant-velocity predictions, seed tracks from the strongest scan candidates not already
+covered, and drop a track after 2 misses. **Games:** the 4 with existing full-game hn4 dumps
+and human GT (Pittsford 05-07, Chili 05-27, Fairport 05-30, Lakefront 06-07; 2,064 GT pooled).
+**These are hn4 training games**, so absolute levels are flattered. The full-vs-smart *drop*
+is the paired quantity. SPC-18k and IRON-18k have no hn4 full-frame dump (one 18k-window
+re-dump is about 1.5 GPU-hours).
+
+| policy (W px, rescan, K) | box tiles/frame (x full) | track R5 | track R15 | far R15 | cand. ceiling R15 |
+|---|---|---|---|---|---|
+| **full frame** | 60 (1.00) | **0.403** | **0.509** | **0.508** | 0.883 |
+| 1120, every 10 (0.5 s), K=12 | 32 (0.53) | 0.373 | 0.469 | 0.483 | 0.842 |
+| 1120, every 5, K=6 | 30 (0.50) | 0.347 | 0.434 | 0.454 | 0.833 |
+| 1680, every 10, K=6 | 49 (0.82) | 0.355 | 0.443 | 0.446 | 0.830 |
+| 1120, every 10, K=6 | 25 (0.42) | 0.338 | 0.430 | 0.448 | 0.812 |
+| 1120, every 20, K=6 | 21 (0.36) | 0.317 | 0.403 | 0.422 | 0.778 |
+| 1120, every 40, K=6 | 18 (0.29) | 0.281 | 0.360 | 0.379 | 0.728 |
+| 560, every 10, K=6 | 10.5 (0.18) | 0.278 | 0.367 | 0.374 | 0.742 |
+| 1120, every 10, K=3 | 16 (0.27) | 0.246 | 0.321 | 0.342 | 0.705 |
+| 1120, every 10, K=1 | 10 (0.17) | 0.178 | 0.261 | 0.280 | 0.379 |
+
+The trade-off is smooth and steep: every halving of compute costs about 4–8 points of R15.
+Single-window tracking (K=1) halves accuracy, because hn4's top-1 score often picks a
+distractor between rescans. Rescanning on *any* lost track (Fairport, K=6) pushed scans to
+21% of frames for no gain over "only when all are lost". On the heatmap, windows save less
+than on box arms: a 1152² crop costs 92 ms on the 1060, a third of a 2560-wide strip, so
+K=6 of them is about 0.5x the full frame.
+
+**Result 3: time per hour of video, full frame vs windowed** (K=6, 1120 px, rescan 0.5 s; the
+K=12 setting gives about 1.25x these numbers):
+
+| device | heatmap full → windowed | D-FINE-S full → windowed | RF-DETR-S full → windowed |
+|---|---|---|---|
+| GTX 1060 | 5.5 h → ~2.7 h | 9.2 h → ~3.8 h | 12.7 h → ~5.3 h |
+| Iris Xe (OV-GPU) | 20.6 h → ~10.4 h | 40.5 h → ~17 h | 51.9 h → ~22 h |
+| Pixel 5a CPU | ~237 h → ~138 h | ~235 h → ~99 h | ~432 h → ~182 h |
+
+**Conclusions:**
+1. **Nothing is real time.** That needs at most 0.21 s per 8K frame at stride 4; the best is
+   1.14 s (heatmap on a 1060).
+2. **Only a discrete NVIDIA GPU makes a game an overnight job:** heatmap on a 1060 is about
+   8 h per 90-minute game.
+3. **Laptop iGPUs are multi-day per game** (heatmap about 31 h per 90 min).
+4. **Phones are not viable** for full-game detection with any candidate: more than 1 week of
+   compute per game on a 5a.
+5. **The heatmap is the cheapest candidate on every device** except the phone, where it ties
+   D-FINE. Its 13 MP band is fewer pixels than the box arms' 60 tiles (19 MP of source).
+6. **Box arms rank by cost D-FINE-S < RF-DETR-S < RF-DETR-B on every device.**
+7. **Windowed detection buys about 2x for about 8 points of R15 at the hn4 score quality.**
+   It does not change any device's class: the laptop iGPU goes from multi-day to about
+   10 h per video hour.
+8. **Not recommended now.** The bigger levers are fewer pixels per frame (a lower-resolution
+   or decimated band) and a detector whose top-1 is reliable, which is what makes narrow
+   windows safe.
+9. **Revisit windowed detection** if a bake-off arm's score ordering is much better than
+   hn4's: re-run the sweep on that arm's full-frame dump.
+
+**Runtime hazards found:**
+1. `onnxruntime-gpu` 1.32's `[cuda,cudnn]` extras pull CUDA 13, which has no Pascal support.
+2. cuDNN 9.29 fails to initialise on the 1060.
+3. Both are silent: ORT logs an "EP_FAIL ... falling back to CPU" warning and retries the
+   whole session on CPU, so the provider list still reads CUDA.
+4. The working combination was ORT 1.24.4 + CUDA 12.9 + cuDNN 9.5.1.
+5. `device_bench` now hard-fails on such a fallback. The product's `create_session` only logs the
+   providers at load, before any run, so it would not catch this.
+
+---
+
 ## EXP-ENC-15: how high the recorder can go, and for how long — 35 Mbps is the default; no rate was free of missing frames (2026-11-29)
 
 **Question:** EXP-ENC-14 recorded two minutes at 30 Mbps. What is the highest rate the camera can

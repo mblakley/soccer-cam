@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-02 — setup ends in an illustrated first-recording guide.*
+*Last updated: 2026-12-04 — ball-detector inference cost measured per device (EXP-DEV-1).*
+
+## 2026-12-04 — Ball-detector inference cost per device; windowed detection evaluated
+
+Per hour of video at the production stride (4, 19.47 fps), full 8K frame, best runtime:
+- hn4 heatmap: 5.5 h on a GTX 1060, about 21 h on an Iris Xe iGPU (OpenVINO), about 240 h on
+  a Pixel 5a CPU.
+- The box candidates (D-FINE-S, RF-DETR-S/B) are 1.7–3x the heatmap's cost on GPUs.
+- Nothing runs in real time. Only a discrete NVIDIA GPU makes a game an overnight job.
+
+Windowed scan + track detection halves the compute and costs about 8 points of R15 on the
+tracker at hn4's score quality, so it is not adopted. Do not take onnxruntime-gpu's CUDA 13
+or cuDNN 9.29 builds on Pascal: they fail and silently fall back to CPU. Details and tools:
+EXP-DEV-1.
 
 ## 2026-12-02 — First-recording guide after setup
 
