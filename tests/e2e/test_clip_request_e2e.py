@@ -64,6 +64,20 @@ def _build_request(req_id: str, recording_group_dir: str, resumable_url: str) ->
     }
 
 
+def _unsigned_jwt(claims: dict) -> str:
+    """A JWT-shaped token: the install reads its user id (``sub``) from it."""
+    import base64
+
+    def part(obj):
+        raw = json.dumps(obj).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'none'})}.{part(claims)}.sig"
+
+
+E2E_TOKEN = _unsigned_jwt({"sub": "e2e-user"})
+
+
 class TestClipRequestEndToEnd:
     @pytest.mark.parametrize(
         ("delivery_method", "has_video_gap", "start_status"),
@@ -152,7 +166,7 @@ class TestClipRequestEndToEnd:
         def ttt_handler(request: httpx.Request) -> httpx.Response:
             endpoint = (request.method, request.url.path)
             events.append(endpoint)
-            assert request.headers["Authorization"] == "Bearer e2e-session"
+            assert request.headers["Authorization"] == f"Bearer {E2E_TOKEN}"
             if endpoint == ("GET", "/api/internal/device-link/clip-requests"):
                 return httpx.Response(200, json=[payload])
             if endpoint == ("PATCH", f"/api/clip-requests/{req_id}/start"):
@@ -160,6 +174,15 @@ class TestClipRequestEndToEnd:
                     detail = f"Cannot start a request with status '{start_status}'. Must be 'pending'."
                     return httpx.Response(400, json={"detail": detail})
                 return httpx.Response(200, json={"id": req_id, "status": "in_progress"})
+            if endpoint == ("GET", f"/api/clip-requests/{req_id}"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": req_id,
+                        "status": start_status,
+                        "camera_manager": {"user_id": "e2e-user"},
+                    },
+                )
             if endpoint == ("PATCH", f"/api/clip-requests/{req_id}/fulfill"):
                 fulfillment.append(json.loads(request.content))
                 return httpx.Response(200, json={"id": req_id, "status": "fulfilled"})
@@ -172,7 +195,7 @@ class TestClipRequestEndToEnd:
             json.dumps(
                 {
                     "api_base_url": api_base_url,
-                    "access_token": "e2e-session",
+                    "access_token": E2E_TOKEN,
                     "expires_at": time.time() + 3600,
                 }
             ),
@@ -218,6 +241,9 @@ class TestClipRequestEndToEnd:
             ("GET", "/api/internal/device-link/clip-requests"),
             ("PATCH", f"/api/clip-requests/{req_id}/start"),
         ]
+        if start_status != "pending":
+            # TTT refused the start: the install asks the request's status.
+            expected_events.append(("GET", f"/api/clip-requests/{req_id}"))
         proc.drive_uploader.upload_and_share.assert_not_called()
         if start_status in {"fulfilled", "cancelled"}:
             assert events == expected_events

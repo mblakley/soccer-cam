@@ -742,6 +742,14 @@ class TTTApiClient:
             json={"fulfilled_url": url, "fulfilled_notes": notes},
         )
 
+    def get_clip_request(self, request_id: str) -> Any:
+        """The clip request as TTT has it now.
+
+        GET {api_base_url}/api/clip-requests/{request_id}
+        """
+        url = f"{self.api_base_url}/api/clip-requests/{request_id}"
+        return self._request("GET", url)
+
     def start_clip_request(self, request_id: str) -> Any:
         """Mark a clip request as started.
 

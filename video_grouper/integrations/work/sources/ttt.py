@@ -47,7 +47,6 @@ the reels cut from it. Servers that don't know the parameter ignore it.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Awaitable, Collection
 from typing import Any
@@ -266,24 +265,19 @@ class TTTWorkSource(IWorkSource):
                     self._client.start_clip_request, item.id
                 )
             except TTTApiError as exc:
-                if exc.status_code != 400 or not exc.response_body:
-                    raise
-                try:
-                    body = json.loads(exc.response_body)
-                except json.JSONDecodeError:
-                    raise exc from None
-                detail = body.get("detail") if isinstance(body, dict) else None
-                if (
-                    detail
-                    == "Cannot start a request with status 'in_progress'. Must be 'pending'."
-                ):
-                    return {}
-                if detail in (
-                    "Cannot start a request with status 'cancelled'. Must be 'pending'.",
-                    "Cannot start a request with status 'fulfilled'. Must be 'pending'.",
-                ):
+                if exc.status_code == 409:
+                    # Another camera manager took this unassigned request first; the
+                    # next poll no longer lists it.
+                    logger.info(
+                        "TTT: clip request %s was taken by another camera manager",
+                        item.id,
+                    )
                     return None
-                raise
+                if exc.status_code != 400:
+                    raise
+                # It's no longer pending. Decide from its status and camera manager
+                # now, not from the wording of TTT's message.
+                return await self._clip_claim_after_refused_start(item, exc)
             return result if isinstance(result, dict) else {}
         if item.kind == HIGHLIGHT_REEL:
             # None on 409: another camera-manager has it.
@@ -302,6 +296,35 @@ class TTTWorkSource(IWorkSource):
             )
             return result if isinstance(result, dict) else {}
         raise self._unsupported("claim", item)
+
+    async def _clip_claim_after_refused_start(
+        self, item: WorkItem, refused: TTTApiError
+    ) -> dict[str, Any] | None:
+        """``claim``'s answer for a clip request TTT wouldn't start (HTTP 400)."""
+        try:
+            current = await asyncio.to_thread(self._client.get_clip_request, item.id)
+        except TTTApiError as exc:
+            if exc.status_code == 404:
+                return None  # gone: nothing to do
+            raise
+        status = current.get("status") if isinstance(current, dict) else None
+        if status in ("cancelled", "fulfilled"):
+            return None
+        if status == "in_progress":
+            # Ours only if its camera manager is still this account: between the
+            # refused start and this read it may have been handed to someone else.
+            manager = current.get("camera_manager") or {}
+            owner = manager.get("user_id") if isinstance(manager, dict) else None
+            me = await asyncio.to_thread(self._client.current_user_id)
+            if owner and me and str(owner) == str(me):
+                return {}  # started by this install before (e.g. before a restart)
+            if owner and me:
+                logger.info(
+                    "TTT: clip request %s is in progress for another camera manager",
+                    item.id,
+                )
+                return None
+        raise refused  # still pending (a race) or unknown: fail this try
 
     async def details(self, item: WorkItem) -> dict[str, Any]:
         if item.kind == HIGHLIGHT_REEL:

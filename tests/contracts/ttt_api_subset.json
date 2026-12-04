@@ -7,6 +7,7 @@
     "DELETE /api/sync-anchors/{}": null,
     "GET /api/camera-recordings/{}": null,
     "GET /api/cameras/{}": null,
+    "GET /api/clip-requests/{}": null,
     "GET /api/device-link/config": null,
     "GET /api/device-link/machine-cameras": null,
     "GET /api/device-link/machines": null,
