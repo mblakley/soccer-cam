@@ -18,7 +18,7 @@
   #stage { margin:10px auto; max-width:1700px; }
   #view { position:relative; overflow:hidden; background:#000; border-radius:6px; touch-action:none; cursor:crosshair; }
   #wrap { position:absolute; left:0; top:0; transform-origin:0 0; line-height:0; }
-  #img { display:block; }
+  #img { display:block; user-select:none; -webkit-user-drag:none; }
   #ov { position:absolute; inset:0; pointer-events:none; }
   /* the close-up sits in its own column so it never covers (and swallows clicks on) the frame */
   #stage { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-start; }
@@ -63,7 +63,7 @@
 <div id="stage">
   <div id="view">
     <div id="wrap">
-      <img id="img" alt="" />
+      <img id="img" alt="" draggable="false" />
       <canvas id="ov"></canvas>
     </div>
   </div>
@@ -83,7 +83,7 @@
   <button id="bNext" class="ghost">Next ▶ <kbd>→</kbd></button>
   <button id="bFar" class="primary">▶ Next far to review <kbd>F</kbd></button>
   <button id="bUnlab" class="ghost">Next unlabeled <kbd>U</kbd></button>
-  <button id="bReset" class="ghost">Reset zoom <kbd>0</kbd></button>
+  <button id="bReset" class="ghost" title="Zoom out to the whole frame width">Full width <kbd>0</kbd></button>
 </div>
 <p class="hint">
   Pre-seeded with automatic hints; far balls and frames without a hint need review. Press <kbd>F</kbd> to jump to the next
@@ -94,7 +94,8 @@
   The close-up (right of the frame) shows the native pixels ×4 around the mark, or around the pointer while it is over the frame. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
   (dashed yellow circle). <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
   several allowed, no auto-advance; <kbd>D</kbd>/<kbd>Esc</kbd> exits — then still judge the game ball itself).
-  Scroll = zoom, drag = pan.
+  Scroll = zoom, drag = pan, <kbd>0</kbd> = the whole frame width. Sets cut as whole frames open each item zoomed on its mark;
+  scroll out or drag to reach any part of the frame, and a click anywhere is saved at its full-frame position.
 </p>
 
 <div id="done">
@@ -115,6 +116,8 @@ const API = `/api/far-label/${SET}`;
 let M=null, frames=[], byIdx={}, labels={}, cur=0, FARY=480;
 let pending="ball";   // what the NEXT click does: "ball" (visible) / "obscured" / "distractor" (mark decoys)
 let z=1, tx=0, ty=0, baseScale=1, fitted=false;  // view transform (display px); `fitted` keeps zoom+pan across frames
+let userZ=null;  // whole-frame sets: the zoom last chosen with the wheel (each item still opens on its mark)
+let lastVW=0, lastVH=0;  // view size when the transform was last applied (a resize reads the new size)
 let dragging=false, moved=0, sx=0, sy=0, stx=0, sty=0;
 const view=document.getElementById("view"), wrap=document.getElementById("wrap");
 const img=document.getElementById("img"), ov=document.getElementById("ov"), ctx=ov.getContext("2d");
@@ -148,10 +151,25 @@ function _sizeStrip(){
   // size img/canvas/view to the strip; returns the fit-to-width scale
   img.width = img.naturalWidth; img.height = img.naturalHeight;
   ov.width = img.naturalWidth; ov.height = img.naturalHeight;
-  view.style.height = Math.round(view.clientWidth * img.naturalHeight / img.naturalWidth) + "px";
+  const fitH = view.clientWidth * img.naturalHeight / img.naturalWidth;
+  // whole-frame sets open zoomed on the mark: give the view a working height, not the panorama's sliver
+  view.style.height = Math.round(M && M.view_w ? Math.max(fitH, Math.min(innerHeight*0.62, view.clientWidth/2)) : fitH) + "px";
   return view.clientWidth / img.naturalWidth;
 }
+// Whole-frame sets (manifest view_w): every item opens centred on its mark (saved label, else
+// the hint), view_w source px wide, or at the zoom the labeler last chose with the wheel. The
+// whole frame stays reachable: scroll out / drag, or 0 = full width.
+function startView(){
+  const f=frame(), lab=labels[f.frame_idx];
+  const mx=(lab&&lab.x!=null?lab.x:f.hint_x), my=(lab&&lab.x!=null?lab.y:f.hint_y);
+  baseScale = _sizeStrip();
+  z = Math.max(baseScale, Math.min(userZ ?? view.clientWidth / M.view_w, baseScale*16));
+  if (mx==null){ z = baseScale; tx = 0; ty = 0; }
+  else { tx = view.clientWidth/2 - (mx-f.crop_x0)*z; ty = view.clientHeight/2 - (my-f.crop_y0)*z; }
+  clampPan(); applyTransform(); draw();
+}
 function applyDims(){
+  if (M && M.view_w) return startView();
   // Called on every frame load. Persist the user's zoom + pan across frames so
   // labeling stays zoomed on the same region (consecutive strips are the same
   // size). Only the FIRST frame fits to width; afterwards keep the zoom ratio
@@ -174,6 +192,7 @@ function resetZoom(){
 }
 function applyTransform(){
   wrap.style.transform = `translate(${tx}px,${ty}px) scale(${z})`;
+  lastVW = view.clientWidth; lastVH = view.clientHeight;
   document.getElementById("zoomLbl").textContent = (z/baseScale).toFixed(1)+"×";
 }
 function clampPan(){
@@ -271,11 +290,15 @@ view.addEventListener("wheel",(e)=>{
   const ix = (cx - tx)/z, iy = (cy - ty)/z;                      // image natural px under cursor
   const factor = e.deltaY < 0 ? 1.2 : 1/1.2;
   z = Math.max(baseScale, Math.min(z*factor, baseScale*16));
+  if (M && M.view_w) userZ = z > baseScale*1.01 ? z : null;  // zoomed all the way out = back to the default
   tx = cx - ix*z; ty = cy - iy*z;
   clampPan(); applyTransform();
 },{passive:false});
 
 view.addEventListener("pointerleave",()=>{ if(!dragging && frames.length) draw(); });
+// the browser's own image drag would cancel the pointer stream mid-pan (and leave `dragging` stuck)
+view.addEventListener("dragstart",(e)=>e.preventDefault());
+view.addEventListener("pointercancel",()=>{ dragging=false; });
 // drag to pan / click to label
 view.addEventListener("pointerdown",(e)=>{ dragging=true; moved=0; sx=e.clientX; sy=e.clientY; stx=tx; sty=ty; view.setPointerCapture(e.pointerId); });
 view.addEventListener("pointermove",(e)=>{
@@ -358,6 +381,7 @@ document.getElementById("bFar").onclick=gotoFar;
 document.getElementById("bUnlab").onclick=gotoUnlabeled;
 document.getElementById("bReset").onclick=resetZoom;
 addEventListener("keydown",(e)=>{
+  if(!SET || !frames.length || cur<0) return;   // set index / still loading: no item to act on
   if(e.key==="c"||e.key==="C") document.getElementById("bConfirm").click();
   else if(e.key==="b"||e.key==="B") document.getElementById("bObsc").click();
   else if(e.key==="d"||e.key==="D") document.getElementById("bDist").click();
@@ -370,7 +394,15 @@ addEventListener("keydown",(e)=>{
   else if(e.key==="f"||e.key==="F") gotoFar();
   else if(e.key==="0") resetZoom();
 });
-addEventListener("resize", ()=>{ if(SET) applyDims(); });
+addEventListener("resize", ()=>{
+  if(!SET || !frames.length || cur<0 || !img.naturalWidth) return;
+  if(!(M && M.view_w)) return applyDims();
+  // whole-frame sets: keep what the labeler is looking at (same point centred, same zoom vs fit)
+  const ratio=z/baseScale, cx=(lastVW/2-tx)/z, cy=(lastVH/2-ty)/z;  // view size as last laid out
+  baseScale=_sizeStrip(); z=baseScale*ratio;
+  tx=view.clientWidth/2-cx*z; ty=view.clientHeight/2-cy*z;
+  clampPan(); applyTransform(); draw();
+});
 
 // Landing view: no ?set= -> list every set with its labeling progress, click to open.
 async function showIndex(){
