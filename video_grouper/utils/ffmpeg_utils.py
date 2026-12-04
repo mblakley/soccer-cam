@@ -2,6 +2,15 @@ import asyncio
 import logging
 import os
 import shutil
+from fractions import Fraction
+from math import ceil
+
+from .recording_timeline import (
+    MediaSpan,
+    read_media_spans,
+    save_media_spans,
+    trim_media_spans,
+)
 
 
 # ``av`` is loaded lazily via the proxy below. The tray PyInstaller
@@ -35,6 +44,7 @@ FFMPEG_TIMEOUT = 1800
 # only hang-protection that actually works for av.open — asyncio.wait_for on a
 # thread can't kill the underlying C call since Python threads are unkillable.
 AV_IO_TIMEOUT = 30.0
+CLIP_VIDEO_TIME_BASE = Fraction(1, 90000)
 
 # Audio/video sync guards for the combine step (see _combine_copy and
 # detect_audio_video_gaps). Cameras occasionally drop audio for part of a
@@ -213,6 +223,27 @@ async def get_video_duration(file_path: str) -> float | None:
         return await asyncio.to_thread(_get_video_duration_sync, file_path)
     except Exception as e:
         logger.error(f"Error getting video duration: {e}")
+        return None
+
+
+def _video_stream_timing_sync(file_path: str) -> tuple[float, float] | None:
+    with av_open_read(file_path) as container:
+        if container.streams.video:
+            stream = container.streams.video[0]
+            if stream.time_base is not None and stream.duration:
+                return (
+                    float((stream.start_time or 0) * stream.time_base),
+                    float(stream.duration * stream.time_base),
+                )
+    return None
+
+
+async def get_video_stream_timing(file_path: str) -> tuple[float, float] | None:
+    """Read the video stream's presentation origin and duration in seconds."""
+    try:
+        return await asyncio.to_thread(_video_stream_timing_sync, file_path)
+    except (OSError, av.error.FFmpegError) as exc:
+        logger.warning("Could not read video timing for %s: %s", file_path, exc)
         return None
 
 
@@ -628,7 +659,11 @@ async def create_screenshot(
 
 
 def _trim_video_sync(
-    input_path: str, output_path: str, start_offset: str, duration: str | None
+    input_path: str,
+    output_path: str,
+    start_offset: str,
+    duration: str | None,
+    timeline_bounds: list[float] | None = None,
 ) -> bool:
     """Synchronous implementation: trim video with stream copy."""
     # Parse start offset
@@ -681,6 +716,8 @@ def _trim_video_sync(
             # Track first DTS per stream for normalization
             first_dts = {}
             end_pts = None
+            first_video_pts = None
+            last_video_end = None
 
             if duration_seconds is not None:
                 end_pts = int(
@@ -706,6 +743,8 @@ def _trim_video_sync(
                     # Normalize timestamps
                     if in_stream.index not in first_dts:
                         first_dts[in_stream.index] = packet.dts
+                    source_pts = packet.pts
+                    source_duration = packet.duration or 0
                     packet.dts -= first_dts[in_stream.index]
                     packet.pts -= first_dts[in_stream.index]
                     if packet.dts < 0:
@@ -713,8 +752,32 @@ def _trim_video_sync(
 
                     packet.stream = out_stream
                     output_container.mux(packet)
+                    if in_stream == video_stream and source_pts is not None:
+                        first_video_pts = (
+                            source_pts
+                            if first_video_pts is None
+                            else min(first_video_pts, source_pts)
+                        )
+                        source_end = source_pts + source_duration
+                        last_video_end = (
+                            source_end
+                            if last_video_end is None
+                            else max(last_video_end, source_end)
+                        )
                 except (av.InvalidDataError, av.error.FFmpegError):
                     continue
+
+            if (
+                timeline_bounds is not None
+                and first_video_pts is not None
+                and last_video_end is not None
+            ):
+                origin = first_dts[video_stream.index]
+                if origin <= first_video_pts < last_video_end:
+                    timeline_bounds.extend(
+                        float(i * video_stream.time_base)
+                        for i in (origin, first_video_pts, last_video_end)
+                    )
 
     return True
 
@@ -731,12 +794,24 @@ async def trim_video(
         f"Trimming {os.path.basename(input_path)} to {os.path.basename(output_path)}"
     )
     temp_output = output_path + ".tmp"
+    timeline_bounds: list[float] = []
     try:
         result = await _run_in_thread_with_timeout(
-            _trim_video_sync, input_path, temp_output, start_offset, duration
+            _trim_video_sync,
+            input_path,
+            temp_output,
+            start_offset,
+            duration,
+            timeline_bounds,
         )
         if result:
             os.replace(temp_output, output_path)
+            if len(timeline_bounds) == 3:
+                origin, start, end = timeline_bounds
+                save_media_spans(
+                    output_path,
+                    trim_media_spans(read_media_spans(input_path), origin, start, end),
+                )
             logger.info(
                 f"Successfully trimmed {os.path.basename(input_path)} to {os.path.basename(output_path)}"
             )
@@ -951,6 +1026,7 @@ def _combine_videos_sync(
     camera_name: str | None = None,
     camera_type: str | None = None,
     corrupt_starts: dict[str, float] | None = None,
+    timeline: list[MediaSpan] | None = None,
 ) -> bool:
     """Synchronous implementation: concatenate multiple video files (video copy, AAC re-encode).
 
@@ -1003,6 +1079,7 @@ def _combine_videos_sync(
             out_video_stream,
             out_audio_stream,
             corrupt_starts or {},
+            timeline,
         )
 
 
@@ -1012,6 +1089,7 @@ def _combine_copy(
     out_video_stream,
     out_audio_stream,
     corrupt_starts: dict[str, float] | None = None,
+    timeline: list[MediaSpan] | None = None,
 ) -> bool:
     """Concatenate files using stream copy (fast path for H.264 input).
 
@@ -1047,6 +1125,8 @@ def _combine_copy(
     """
     corrupt_starts = corrupt_starts or {}
     video_pts_offset = 0
+    timeline_time_base = None
+    mixed_time_bases = False
     # A decoded real frame, reused as the format/layout/rate template for any
     # silence we synthesize. Captured from the first segment that has audio.
     audio_template = None
@@ -1097,6 +1177,8 @@ def _combine_copy(
             max_video_pts = 0
             seg_audio_samples = 0
             seg_audio_rate = 0
+            segment_start = None
+            segment_end = None
             # Metadata video duration for this segment. Needed to trim
             # overrunning audio mid-stream, since the decode-accurate
             # ``max_video_pts`` isn't known until after the demux loop.
@@ -1165,8 +1247,20 @@ def _combine_copy(
 
                         packet.dts += video_pts_offset
                         packet.pts += video_pts_offset
+                        packet_pts = packet.pts
+                        packet_end = packet_pts + (packet.duration or 0)
                         packet.stream = out_video_stream
                         output_container.mux(packet)
+                        segment_start = (
+                            packet_pts
+                            if segment_start is None
+                            else min(segment_start, packet_pts)
+                        )
+                        segment_end = (
+                            packet_end
+                            if segment_end is None
+                            else max(segment_end, packet_end)
+                        )
 
                     elif packet.stream == in_audio and out_audio_stream:
                         for frame in packet.decode():
@@ -1213,7 +1307,28 @@ def _combine_copy(
                         out_audio_stream, output_container, audio_template, deficit
                     )
 
+            if timeline is not None and in_video is not None and in_video.time_base:
+                time_base = in_video.time_base
+                if timeline_time_base is None:
+                    timeline_time_base = time_base
+                mixed_time_bases |= timeline_time_base != time_base
+                if (
+                    segment_start is not None
+                    and segment_end is not None
+                    and segment_start < segment_end
+                ):
+                    timeline.append(
+                        MediaSpan(
+                            file_name=os.path.basename(file_path),
+                            source_offset=0.0,
+                            video_start=float(segment_start * time_base),
+                            duration=float((segment_end - segment_start) * time_base),
+                        )
+                    )
             video_pts_offset += max_video_pts
+
+    if timeline is not None and mixed_time_bases:
+        timeline.clear()
 
     # Flush audio encoder
     if out_audio_stream:
@@ -1250,6 +1365,7 @@ async def combine_videos(
     )
     temp_output = output_path + ".tmp"
     timeout = _scaled_timeout(file_paths)
+    timeline: list[MediaSpan] = []
     try:
         result = await _run_in_thread_with_timeout(
             _combine_videos_sync,
@@ -1258,10 +1374,12 @@ async def combine_videos(
             camera_name,
             camera_type,
             corrupt_starts,
+            timeline,
             timeout=timeout,
         )
         if result:
             os.replace(temp_output, output_path)
+            save_media_spans(output_path, timeline)
             logger.info(
                 f"Successfully combined videos to {os.path.basename(output_path)}"
             )
@@ -1278,55 +1396,10 @@ async def combine_videos(
         return False
 
 
-def _extract_clip_copy_sync(
-    input_path: str, start_sec: float, end_sec: float, output_path: str
-) -> bool:
-    """Synchronous implementation: extract clip with stream copy."""
-    with av_open_read(input_path) as input_container:
-        with av_open_write(output_path) as output_container:
-            stream_map = {}
-            for in_stream in input_container.streams:
-                if in_stream.type in ("video", "audio"):
-                    out_stream = output_container.add_stream_from_template(in_stream)
-                    stream_map[in_stream] = out_stream
-
-            video_stream = input_container.streams.video[0]
-            target_pts = int(start_sec / video_stream.time_base)
-            end_pts = int(end_sec / video_stream.time_base)
-            input_container.seek(target_pts, stream=video_stream)
-
-            first_dts = {}
-
-            for packet in input_container.demux(list(stream_map.keys())):
-                if packet.dts is None:
-                    continue
-
-                if packet.stream == video_stream and packet.dts > end_pts:
-                    break
-
-                try:
-                    in_stream = packet.stream
-                    out_stream = stream_map[in_stream]
-
-                    if in_stream.index not in first_dts:
-                        first_dts[in_stream.index] = packet.dts
-                    packet.dts -= first_dts[in_stream.index]
-                    packet.pts -= first_dts[in_stream.index]
-                    if packet.dts < 0:
-                        continue
-
-                    packet.stream = out_stream
-                    output_container.mux(packet)
-                except (av.InvalidDataError, av.error.FFmpegError):
-                    continue
-
-    return True
-
-
 def _extract_clip_reencode_sync(
     input_path: str, start_sec: float, end_sec: float, output_path: str
 ) -> bool:
-    """Synchronous implementation: extract clip with full re-encode (fallback)."""
+    """Decode from the preceding keyframe, then encode the requested range."""
     with av_open_read(input_path) as input_container:
         with av_open_write(output_path) as output_container:
             in_video = input_container.streams.video[0]
@@ -1337,9 +1410,9 @@ def _extract_clip_reencode_sync(
                     break
 
             # Set up output video with libx264
-            out_video = output_container.add_stream(
-                "libx264", rate=in_video.average_rate
-            )
+            frame_rate = in_video.average_rate or in_video.base_rate or 30
+            out_video = output_container.add_stream("libx264", rate=frame_rate)
+            out_video.codec_context.time_base = CLIP_VIDEO_TIME_BASE
             out_video.width = in_video.width
             out_video.height = in_video.height
             out_video.pix_fmt = "yuv420p"
@@ -1351,10 +1424,15 @@ def _extract_clip_reencode_sync(
                     "aac", rate=in_audio.rate or 44100
                 )
                 out_audio.bit_rate = 128000
+            last_video_end = None
+            video_done = False
+            audio_done = in_audio is None
 
-            # Seek to start
-            target_pts = int(start_sec / in_video.time_base)
-            end_pts = int(end_sec / in_video.time_base)
+            # The game clock is relative to the first presented video frame.
+            video_origin = (in_video.start_time or 0) * in_video.time_base
+            range_start = video_origin + Fraction(str(start_sec))
+            range_end = video_origin + Fraction(str(end_sec))
+            target_pts = int(range_start / in_video.time_base)
             input_container.seek(target_pts, stream=in_video)
 
             streams_to_decode = [in_video]
@@ -1362,21 +1440,73 @@ def _extract_clip_reencode_sync(
                 streams_to_decode.append(in_audio)
 
             for packet in input_container.demux(streams_to_decode):
-                if packet.stream == in_video:
+                if packet.stream == in_video and not video_done:
                     for frame in packet.decode():
-                        if frame.pts is not None and frame.pts > end_pts:
+                        if frame.pts is None:
+                            continue
+                        frame_time = frame.pts * frame.time_base
+                        if frame_time < range_start:
+                            continue
+                        if frame_time >= range_end:
+                            video_done = True
                             break
-                        frame.pts = None
+                        frame_duration = (
+                            frame.duration * frame.time_base
+                            if frame.duration
+                            else 1 / Fraction(frame_rate)
+                        )
+                        last_video_end = frame_time + frame_duration
+                        frame.pts = round(
+                            (frame_time - range_start) / CLIP_VIDEO_TIME_BASE
+                        )
+                        frame.time_base = CLIP_VIDEO_TIME_BASE
                         for out_packet in out_video.encode(frame):
                             output_container.mux(out_packet)
-                    else:
-                        continue
-                    break
-                elif packet.stream == in_audio and out_audio:
+                elif packet.stream == in_audio and out_audio and not audio_done:
                     for frame in packet.decode():
-                        frame.pts = None
+                        if frame.pts is None:
+                            continue
+                        frame_start = frame.pts * frame.time_base
+                        rate = frame.sample_rate
+                        first = max(0, ceil((range_start - frame_start) * rate))
+                        last = min(
+                            frame.samples, ceil((range_end - frame_start) * rate)
+                        )
+                        audio_done = (
+                            frame_start + Fraction(frame.samples, rate) >= range_end
+                        )
+                        if first >= last:
+                            if audio_done:
+                                break
+                            continue
+                        if first or last < frame.samples:
+                            step = (
+                                1
+                                if frame.format.is_planar
+                                else len(frame.layout.channels)
+                            )
+                            trimmed = frame.to_ndarray()[
+                                :, first * step : last * step
+                            ].copy()
+                            frame = av.AudioFrame.from_ndarray(
+                                trimmed,
+                                format=frame.format.name,
+                                layout=frame.layout.name,
+                            )
+                            frame.sample_rate = rate
+                        frame.pts = round((frame_start - range_start) * rate) + first
+                        frame.time_base = Fraction(1, rate)
                         for out_packet in out_audio.encode(frame):
                             output_container.mux(out_packet)
+                        if audio_done:
+                            break
+                if video_done and audio_done:
+                    break
+
+            if last_video_end is None:
+                raise ValueError("No video frames in the requested range")
+            if not video_done and range_end - last_video_end > in_video.time_base:
+                raise ValueError("The recording ends before the requested range")
 
             # Flush encoders
             for out_packet in out_video.encode(None):
@@ -1397,8 +1527,8 @@ async def extract_clip(
 ) -> str:
     """Extract a clip from a video file.
 
-    Uses stream copy for fast extraction. Falls back to re-encoding if
-    stream copy fails (e.g., keyframe alignment issues).
+    Re-encodes to cut at the requested game-clock boundaries, even if they
+    fall between keyframes.
 
     Returns:
         The output_path on success.
@@ -1410,28 +1540,16 @@ async def extract_clip(
 
     try:
         await _run_in_thread_with_timeout(
-            _extract_clip_copy_sync,
+            _extract_clip_reencode_sync,
             input_path,
             start_sec,
             end_sec,
             output_path,
             timeout=timeout,
         )
-    except Exception as copy_err:
-        logger.warning(
-            f"Stream copy failed for clip, falling back to re-encode: {copy_err}"
-        )
-        try:
-            await _run_in_thread_with_timeout(
-                _extract_clip_reencode_sync,
-                input_path,
-                start_sec,
-                end_sec,
-                output_path,
-                timeout=timeout,
-            )
-        except Exception as enc_err:
-            raise RuntimeError(f"Clip extraction failed: {enc_err}") from enc_err
+    except Exception as exc:
+        _cleanup_temp(output_path)
+        raise RuntimeError(f"Clip extraction failed: {exc}") from exc
 
     logger.info(f"Extracted clip: {output_path} ({duration:.1f}s)")
     return output_path
@@ -1452,9 +1570,9 @@ def _compile_clips_sync(clip_paths: list[str], output_path: str) -> bool:
                     in_audio = stream
                     break
 
-            out_video = output_container.add_stream(
-                "libx264", rate=in_video.average_rate
-            )
+            frame_rate = in_video.average_rate or in_video.base_rate or 30
+            out_video = output_container.add_stream("libx264", rate=frame_rate)
+            out_video.codec_context.time_base = CLIP_VIDEO_TIME_BASE
             out_video.width = in_video.width
             out_video.height = in_video.height
             out_video.pix_fmt = "yuv420p"
@@ -1466,27 +1584,48 @@ def _compile_clips_sync(clip_paths: list[str], output_path: str) -> bool:
                 )
                 out_audio.bit_rate = 128000
 
+        # Assign the encoders a single timeline across every input clip.
+        # Clearing PTS lets some PyAV builds encode every frame at timestamp zero.
+        clip_offset = Fraction(0)
         for clip_path in clip_paths:
             with av_open_read(clip_path) as input_container:
-                streams_to_decode = list(input_container.streams.video)
+                clip_video = input_container.streams.video[0]
+                if not clip_video.duration:
+                    raise ValueError("Clip is missing a video duration")
+                streams_to_decode = [clip_video]
                 if out_audio:
                     streams_to_decode.extend(list(input_container.streams.audio))
 
+                clip_has_video = False
                 for packet in input_container.demux(streams_to_decode):
-                    try:
-                        if packet.stream.type == "video":
-                            for frame in packet.decode():
-                                frame.pts = None
-                                for out_packet in out_video.encode(frame):
-                                    output_container.mux(out_packet)
-                        elif packet.stream.type == "audio" and out_audio:
-                            for frame in packet.decode():
-                                frame.pts = None
-                                for out_packet in out_audio.encode(frame):
-                                    output_container.mux(out_packet)
-                    except (av.InvalidDataError, av.error.FFmpegError):
-                        continue
+                    frames = packet.decode()
+                    if packet.stream.type == "video":
+                        for frame in frames:
+                            timestamp = frame.pts * frame.time_base + clip_offset
+                            frame.pts = round(timestamp / CLIP_VIDEO_TIME_BASE)
+                            frame.time_base = CLIP_VIDEO_TIME_BASE
+                            clip_has_video = True
+                            for out_packet in out_video.encode(frame):
+                                output_container.mux(out_packet)
+                    elif out_audio:
+                        for frame in frames:
+                            timestamp = frame.pts * frame.time_base + clip_offset
+                            frame.pts = round(timestamp * frame.sample_rate)
+                            frame.time_base = Fraction(1, frame.sample_rate)
+                            for out_packet in out_audio.encode(frame):
+                                output_container.mux(out_packet)
 
+                if not clip_has_video:
+                    raise ValueError(
+                        f"No video frames in {os.path.basename(clip_path)}"
+                    )
+                # Extraction timestamps are relative to the requested interval.
+                # Keep a leading gap in either stream and advance past both tracks.
+                clip_offset += max(
+                    ((stream.start_time or 0) + stream.duration) * stream.time_base
+                    for stream in streams_to_decode
+                    if stream.duration is not None
+                )
         # Flush encoders
         for out_packet in out_video.encode(None):
             output_container.mux(out_packet)

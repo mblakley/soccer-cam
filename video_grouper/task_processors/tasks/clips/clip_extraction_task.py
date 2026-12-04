@@ -4,15 +4,25 @@ Task for extracting a single clip from a trimmed video using FFmpeg.
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
-from video_grouper.utils.ffmpeg_utils import trim_video
+from video_grouper.utils.ffmpeg_utils import extract_clip
 
 from ...queue_type import QueueType
 from ..base_task import BaseTask
 
 logger = logging.getLogger(__name__)
+
+
+def source_version(path: str) -> tuple[int, int, int] | None:
+    try:
+        stat = os.stat(path)
+        return stat.st_size, stat.st_mtime_ns, stat.st_ino
+    except OSError:
+        return None
 
 
 @dataclass(unsafe_hash=True)
@@ -27,6 +37,21 @@ class ClipExtractionTask(BaseTask):
     clip_start: float
     clip_end: float
     clip_output_path: str
+    status_to_report: str | None = None
+    youtube_video_id: str | None = None
+    source_stamp: tuple[int, ...] | None = None
+    render_plan: dict[str, Any] | None = field(default=None, hash=False)
+
+    def source_is_current(self) -> bool:
+        from ...recording_locator import ready_broadcast_for, trimmed_raw_for
+
+        raw = trimmed_raw_for(self.group_dir)
+        return (
+            self.source_stamp is not None
+            and raw is not None
+            and ready_broadcast_for(raw, self.group_dir) == self.trimmed_video_path
+            and source_version(self.trimmed_video_path) == self.source_stamp
+        )
 
     @classmethod
     def queue_type(cls) -> QueueType:
@@ -40,36 +65,31 @@ class ClipExtractionTask(BaseTask):
         return self.clip_output_path
 
     async def execute(self) -> bool:
-        """Extract the clip using FFmpeg."""
-        os.makedirs(os.path.dirname(self.clip_output_path), exist_ok=True)
-
-        duration = self.clip_end - self.clip_start
-        start_offset = f"{self.clip_start:.2f}"
-        duration_str = f"{duration:.2f}"
+        """Extract the requested frame window and publish the file atomically."""
+        output = Path(self.clip_output_path)
 
         logger.info(
             "CLIP: Extracting %s → %s (%.1fs–%.1fs)",
-            os.path.basename(self.trimmed_video_path),
-            os.path.basename(self.clip_output_path),
+            Path(self.trimmed_video_path).name,
+            output.name,
             self.clip_start,
             self.clip_end,
         )
 
-        success = await trim_video(
-            self.trimmed_video_path,
-            self.clip_output_path,
-            start_offset,
-            duration_str,
-        )
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=output.parent, prefix=".moment-") as scratch:
+                staged = Path(scratch) / output.name
+                await extract_clip(
+                    self.trimmed_video_path, self.clip_start, self.clip_end, str(staged)
+                )
+                staged.replace(output)
+        except (OSError, RuntimeError) as exc:
+            logger.error("CLIP: Failed to extract %s: %s", output, exc)
+            return False
 
-        if success:
-            logger.info(
-                "CLIP: Extracted clip %s", os.path.basename(self.clip_output_path)
-            )
-        else:
-            logger.error("CLIP: Failed to extract clip %s", self.clip_output_path)
-
-        return success
+        logger.info("CLIP: Extracted clip %s", output)
+        return True
 
     def serialize(self) -> dict[str, Any]:
         return {
@@ -82,6 +102,10 @@ class ClipExtractionTask(BaseTask):
             "clip_start": self.clip_start,
             "clip_end": self.clip_end,
             "clip_output_path": self.clip_output_path,
+            "status_to_report": self.status_to_report,
+            "youtube_video_id": self.youtube_video_id,
+            "source_stamp": self.source_stamp,
+            "render_plan": self.render_plan,
         }
 
     @classmethod
@@ -95,6 +119,12 @@ class ClipExtractionTask(BaseTask):
             clip_start=float(data["clip_start"]),
             clip_end=float(data["clip_end"]),
             clip_output_path=data["clip_output_path"],
+            status_to_report=data.get("status_to_report"),
+            youtube_video_id=data.get("youtube_video_id"),
+            source_stamp=tuple(data["source_stamp"])
+            if data.get("source_stamp")
+            else None,
+            render_plan=data.get("render_plan"),
         )
 
     def __str__(self) -> str:

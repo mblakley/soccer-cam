@@ -21,6 +21,8 @@ def compute_combined_offset(
     recording_files: list[RecordingFile],
     camera_timezone: str = "America/New_York",
     gap_tolerance_seconds: float = 5.0,
+    *,
+    source_file: str | None = None,
 ) -> float | None:
     """Compute the offset (in seconds) into combined.mp4 for a given tag timestamp.
 
@@ -33,6 +35,7 @@ def compute_combined_offset(
         recording_files: Ordered list of recording files (by start_time).
         camera_timezone: IANA timezone of the camera (e.g. "America/New_York").
         gap_tolerance_seconds: Max gap between files to treat as continuous.
+        source_file: Camera file already identified by the exact trim timeline.
 
     Returns:
         Offset in seconds from the start of combined.mp4, or None if
@@ -62,6 +65,15 @@ def compute_combined_offset(
         file_end = _ensure_tz(rec.end_time, cam_tz)
         file_duration = (file_end - file_start).total_seconds()
 
+        if source_file is not None:
+            name = rec.file_path.replace("\\", "/").rsplit("/", 1)[-1]
+            if name.casefold() == source_file.casefold():
+                return cumulative_seconds + max(
+                    0.0, (tag_local - file_start).total_seconds()
+                )
+            cumulative_seconds += file_duration
+            continue
+
         if file_start <= tag_local <= file_end:
             offset_within_file = (tag_local - file_start).total_seconds()
             return cumulative_seconds + offset_within_file
@@ -76,6 +88,9 @@ def compute_combined_offset(
                 return cumulative_seconds + file_duration
 
         cumulative_seconds += file_duration
+
+    if source_file is not None:
+        return None
 
     # Tag is after all files — check if it's within tolerance of the last file's end
     last = active_files[-1]

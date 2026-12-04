@@ -4,7 +4,11 @@ import json
 from datetime import datetime
 from unittest.mock import MagicMock
 
+import pytest
+
+from video_grouper.models import DirectoryState, RecordingFile
 from video_grouper.task_processors.services.schedule_service import ScheduleService
+from video_grouper.utils.recording_timeline import save_media_spans
 
 
 def _mk_client(team_id="team-1", schedule=None):
@@ -20,6 +24,8 @@ def _mk_service(tmp_path, client=None, config=None):
     if config is None:
         config = MagicMock()
         config.ttt.team_name = ""
+    if not isinstance(config.ttt.team_id, str):
+        config.ttt.team_id = ""
     return ScheduleService(str(tmp_path), config, client)
 
 
@@ -67,6 +73,213 @@ def test_refresh_returns_false_when_no_team_id(tmp_path):
     result = svc.refresh()
 
     assert result is False
+    client.get_schedule.assert_not_called()
+
+
+def test_schedule_uses_the_configured_team_independently_of_assignment_order(tmp_path):
+    client = _mk_client()
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-1", "team_name": "First"},
+        {"team_id": "team-2", "team_name": "Selected"},
+    ]
+    assert not _mk_service(tmp_path, client).refresh()
+    client.get_schedule.assert_not_called()
+
+    config = MagicMock()
+    config.ttt.team_id = "team-2"
+    assert _mk_service(tmp_path, client, config).refresh()
+    assert client.get_schedule.call_args.args == ("team-2",)
+
+    client.get_team_assignments.return_value = [{"team_id": "team-1"}]
+    client.get_schedule.reset_mock()
+    assert not _mk_service(tmp_path, client, config).refresh()
+    client.get_schedule.assert_not_called()
+
+
+def test_schedule_does_not_match_another_teams_registered_group(tmp_path):
+    client = _mk_client(team_id="new-team")
+    client.api_base_url = "http://127.0.0.1:59836"
+    client.get_schedule.return_value = [
+        {
+            "id": "new-teams-game",
+            "start_time": "2026-06-01T10:00:00",
+            "end_time": "2026-06-01T12:00:00",
+        }
+    ]
+    service = _mk_service(tmp_path, client)
+    assert service.refresh()
+    old_group = tmp_path / "2026.06.01-10.00.00"
+    old_group.mkdir()
+    (old_group / "state.json").write_text(
+        json.dumps(
+            {
+                "files": {},
+                "ttt_recording_id": "old-recording",
+                "ttt_recording_scope": {
+                    "team_id": "old-team",
+                    "camera_id": "cam",
+                    "endpoint": client.api_base_url,
+                },
+            }
+        )
+    )
+    start = datetime(2026, 6, 1, 10)
+    end = datetime(2026, 6, 1, 12)
+    assert service.find_game_for_recording(start, end, group_dir=str(old_group)) is None
+    assert service.find_game_for_recording(start, end)["id"] == "new-teams-game"
+
+    client.current_user_id.return_value = "different-user"
+    client.get_team_assignments.side_effect = ConnectionError("offline")
+    assert service.find_game_for_recording(start, end) is None
+
+
+@pytest.mark.asyncio
+async def test_unattended_matching_uses_footage_instead_of_the_group_clock_bounds(
+    tmp_path,
+):
+    group = tmp_path / "2026.06.01-10.00.00"
+    group.mkdir()
+    state = DirectoryState(str(group), str(tmp_path))
+    start = datetime(2026, 6, 1, 10)
+    end = datetime(2026, 6, 1, 12, 10)
+    for name, lo, hi, skip in [
+        ("before.mp4", start, datetime(2026, 6, 1, 10, 10), False),
+        ("skipped.mp4", datetime(2026, 6, 1, 11), datetime(2026, 6, 1, 11, 30), True),
+        ("after.mp4", datetime(2026, 6, 1, 12), end, False),
+    ]:
+        file = RecordingFile(lo, hi, name, skip=skip)
+        await state.add_file(name, file)
+    combined = group / "combined.mp4"
+    combined.write_bytes(b"fixture")
+    save_media_spans(
+        str(combined),
+        [
+            {
+                "file_name": "before.mp4",
+                "source_offset": 0.0,
+                "video_start": 0.0,
+                "duration": 600.0,
+            },
+            {
+                "file_name": "after.mp4",
+                "source_offset": 0.0,
+                "video_start": 600.0,
+                "duration": 600.0,
+            },
+        ],
+    )
+    client = _mk_client()
+    client.api_base_url = "http://127.0.0.1:59836"
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-1", "team_name": "First"}
+    ]
+    client.get_schedule.return_value = [
+        {
+            "game_id": "gap-game",
+            "start_time": "2026-06-01T11:00:00Z",
+            "end_time": "2026-06-01T11:30:00Z",
+        }
+    ]
+    config = MagicMock()
+    config.app.timezone = "UTC"
+    config.recording.min_duration = 60
+    service = _mk_service(tmp_path, client, config)
+    options = {"group_dir": str(group), "require_unique_overlap": True}
+    assert service.find_game_for_recording(start, end, **options) is None
+    client.get_schedule.return_value = [
+        {
+            "game_id": "captured-game",
+            "start_time": "2026-06-01T12:01:00Z",
+            "end_time": "2026-06-01T12:02:00Z",
+        }
+    ]
+    matched = service.find_game_for_recording(start, end, **options)
+    assert matched is not None and matched["game_id"] == "captured-game"
+    config.recording.min_duration = 1201
+    assert service.find_game_for_recording(start, end, **options) is None
+
+
+@pytest.mark.asyncio
+async def test_shared_camera_checks_every_schedule_and_keeps_review_required(tmp_path):
+    group = tmp_path / "2026.06.01-10.00.00"
+    group.mkdir()
+    state = DirectoryState(str(group), str(tmp_path))
+    start, end = datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11)
+    await state.add_file("camera.mp4", RecordingFile(start, end, "camera.mp4"))
+    await state.update_group_status("combined")
+    combined = group / "combined.mp4"
+    combined.write_bytes(b"fixture")
+    save_media_spans(
+        str(combined),
+        [
+            {
+                "file_name": "camera.mp4",
+                "source_offset": 0.0,
+                "video_start": 0.0,
+                "duration": 3600.0,
+            }
+        ],
+    )
+    client = _mk_client()
+    client.api_base_url = "http://127.0.0.1:59836"
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-1", "team_name": "First"},
+        {"team_id": "team-2", "team_name": "Second"},
+        {"team_id": "not-selected", "team_name": "Unrelated"},
+    ]
+    game = {
+        "game_id": "derby",
+        "start_time": "2026-06-01T14:00:00Z",
+        "end_time": "2026-06-01T15:00:00Z",
+    }
+    outcomes = {"team-1": [game], "team-2": ConnectionError("unavailable")}
+
+    def schedule(team, **_):
+        result = outcomes[team]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    client.get_schedule.side_effect = schedule
+    config = MagicMock()
+    config.app.timezone = "America/New_York"
+    config.recording.min_duration = 60
+    config.ttt.shared_team_ids = ["team-1", "team-2"]
+    service = _mk_service(tmp_path, client, config)
+
+    assert service.select_shared_game(str(group)) is None
+    assert not DirectoryState(str(group)).ttt_shared_game
+    assert [item.args[0] for item in client.get_schedule.call_args_list] == [
+        "team-1",
+        "team-2",
+    ]
+
+    outcomes["team-2"] = [game]
+    assert service.select_shared_game(str(group)) is None
+    assert DirectoryState(str(group)).ttt_game_review_required
+    assert {g["ttt_team_id"] for g in service.shared_games_for_review(str(group))} == {
+        "team-1",
+        "team-2",
+    }
+
+    outcomes["team-1"] = []
+    assert service.select_shared_game(str(group)) is None
+    assert (
+        service.select_shared_game(
+            str(group), reviewed_team="team-1", reviewed_game="derby"
+        )
+        is None
+    )
+    chosen = service.select_shared_game(
+        str(group), reviewed_team="team-2", reviewed_game="derby"
+    )
+    assert chosen["ttt_team_id"] == "team-2"
+    assert chosen["game_id"] == "derby"
+
+    client.get_schedule.reset_mock(side_effect=True)
+    client.get_schedule.side_effect = ConnectionError("offline after choosing")
+    restarted = _mk_service(tmp_path, client, config)
+    assert restarted.select_shared_game(str(group)) == chosen
     client.get_schedule.assert_not_called()
 
 
@@ -153,6 +366,7 @@ def test_find_game_tags_team_name_from_config(tmp_path):
     client = _mk_client(team_id="team-1")
     config = MagicMock()
     config.ttt.team_name = "Flash"
+    config.ttt.team_id = ""
     svc = ScheduleService(str(tmp_path), config, client)
 
     result = svc.find_game_for_recording(
@@ -180,6 +394,7 @@ def test_find_game_tags_team_name_from_assignment(tmp_path):
     ]
     config = MagicMock()
     config.ttt.team_name = "ConfigOverride"
+    config.ttt.team_id = ""
     svc = ScheduleService(str(tmp_path), config, client)
 
     result = svc.find_game_for_recording(
@@ -208,6 +423,7 @@ def test_find_game_converts_utc_to_camera_timezone(tmp_path):
     client = _mk_client(team_id="team-1")
     config = MagicMock()
     config.ttt.team_name = ""
+    config.ttt.team_id = ""
     config.app.timezone = "America/New_York"
     svc = ScheduleService(str(tmp_path), config, client)
 

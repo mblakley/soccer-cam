@@ -9,16 +9,28 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import av
 import pytest
 
+from video_grouper.integrations.ttt_recording_time import playback_spans
 from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_discovery_processor import (
     ClipDiscoveryProcessor,
 )
+from video_grouper.task_processors.clip_processor import ClipProcessor
+from video_grouper.task_processors.register_tasks import register_service_tasks
+from video_grouper.utils.ffmpeg_utils import combine_videos, trim_video
 from video_grouper.utils.paths import get_trimmed_video_path
+from video_grouper.utils.recording_timeline import (
+    camera_spans,
+    match_playback_span,
+    save_media_spans,
+)
 
 GROUP = "2026.07.01-10.00.00"
 SESSION = "gs-1"
@@ -36,6 +48,24 @@ def mock_file_system():  # noqa: PT004
     yield None
 
 
+@pytest.fixture(autouse=True)
+def mock_ffmpeg(request, monkeypatch):
+    """Most tests exercise discovery with placeholder files."""
+    if (
+        request.node.name
+        != "test_late_clip_uses_the_published_timeline_and_ends_with_the_video"
+    ):
+
+        async def video_timing(_path):
+            return 0.0, 5100.0
+
+        monkeypatch.setattr(
+            "video_grouper.task_processors.clip_discovery_processor.get_video_stream_timing",
+            video_timing,
+        )
+    yield None
+
+
 class FakeMomentApi:
     """Sessions by directory name, tags, and the clips created for them."""
 
@@ -47,6 +77,8 @@ class FakeMomentApi:
         self.fail_offset_writes = 0  # this many update_tag_offset calls fail
         self.offset_writes_stick = True  # False: tags stay listed as pending
         self.fail_clip_creates = False
+        self.lose_create_response = False
+        self.retry_safe = False
 
     def add_tag(self, tag_id: str, tagged_at: str = TAG_AT_10_10) -> None:
         self.tags[tag_id] = {
@@ -63,10 +95,19 @@ class FakeMomentApi:
     async def get_pending_tags(self, game_session_id: str):
         self.calls.append(f"pending:{game_session_id}")
         return [
-            dict(t)
+            dict(t, retry_safe_clip=self.retry_safe)
             for t in self.tags.values()
             if t["game_session_id"] == game_session_id
-            and t["video_offset_seconds"] is None
+            and (
+                t["video_offset_seconds"] is None
+                or (
+                    self.retry_safe
+                    and not any(
+                        c["moment_tag_id"] == t["id"] and c["status"] != "pending"
+                        for c in self.clips
+                    )
+                )
+            )
         ]
 
     async def update_tag_offset(self, tag_id, video_offset, trimmed_offset=None):
@@ -83,8 +124,15 @@ class FakeMomentApi:
         self.calls.append(f"clip:{fields['moment_tag_id']}")
         if self.fail_clip_creates:
             return None
-        clip = {"id": f"clip-{len(self.clips) + 1}", **fields}
+        if self.retry_safe:
+            for clip in self.clips:
+                if clip["moment_tag_id"] == fields["moment_tag_id"]:
+                    return clip
+        clip = {"id": f"clip-{len(self.clips) + 1}", "status": "pending", **fields}
         self.clips.append(clip)
+        if self.lose_create_response:
+            self.lose_create_response = False
+            return None
         return clip
 
     async def get_pending_highlights(self):
@@ -95,8 +143,9 @@ class FakeClipProcessor:
     def __init__(self) -> None:
         self.tasks: list = []
 
-    async def add_work(self, task) -> None:
+    async def add_work(self, task, *, confirm_saved=False) -> bool:
         self.tasks.append(task)
+        return True
 
 
 class FakeClock:
@@ -193,6 +242,117 @@ def _api_with_tag() -> FakeMomentApi:
     api = FakeMomentApi()
     api.add_tag("tag-00000001")
     return api
+
+
+@pytest.mark.asyncio
+async def test_late_clip_uses_the_published_timeline_and_ends_with_the_video(tmp_path):
+    raw, _ = _stage_group(tmp_path, "complete")
+    group = tmp_path / GROUP
+    state_path = group / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    recordings = {}
+    for start, level in ((0, 35), (20, 170)):
+        path = group / f"camera-{start}.mp4"
+        with av.open(str(path), "w") as output:
+            stream = output.add_stream(
+                "libx264",
+                rate=Fraction(30000, 1001),
+                options={"g": "60", "sc_threshold": "0", "bf": "2"},
+            )
+            stream.width = stream.height = 64
+            stream.pix_fmt = "yuv420p"
+            for _ in range(301):
+                frame = av.VideoFrame(64, 64, "yuv420p")
+                for plane in frame.planes:
+                    plane.update(bytes([level]) * plane.buffer_size)
+                for packet in stream.encode(frame):
+                    output.mux(packet)
+            for packet in stream.encode():
+                output.mux(packet)
+        recordings[str(path)] = {
+            "file_path": str(path),
+            "start_time": f"2026-07-01T10:00:{start:02}",
+            "end_time": f"2026-07-01T10:00:{start + 10:02}",
+            "status": "trimmed",
+        }
+    state["files"] = recordings
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    match_path = group / "match_info.ini"
+    match_path.write_text(
+        match_path.read_text(encoding="utf-8").replace("00:05:00", "00:00:03"),
+        encoding="utf-8",
+    )
+    combined = str(group / "combined.mp4")
+    assert await combine_videos(list(recordings), combined)
+    assert await trim_video(combined, str(raw), "00:00:03")
+
+    api = _api_with_tag()
+    tag = api.tags["tag-00000001"]
+    tag["tagged_at"] = "2026-07-01T14:00:24+00:00"
+    tag["recording_tagged_at"] = "2026-07-01T14:00:28+00:00"
+    api.add_tag("gap", "2026-07-01T14:00:13+00:00")
+    processor, clips, _ = _processor(tmp_path, api)
+    await processor.discover_work()
+
+    [task] = clips.tasks
+    files = processor._get_recording_files(state)
+    spans = playback_spans(camera_spans(str(raw), files), "America/New_York")
+    match = match_playback_span(datetime(2026, 7, 1, 14, 0, 28, tzinfo=UTC), spans)
+    assert match is not None
+    _, expected = match
+    assert api.tags["gap"]["video_offset_seconds"] is None
+    assert tag["trimmed_offset_seconds"] == pytest.approx(expected)
+    with av.open(str(raw)) as source:
+        stream = source.streams.video[0]
+        origin = float(stream.start_time * stream.time_base)
+        assert origin > 0  # Reordered frames exercise the presentation origin.
+        assert task.clip_start + 15 == pytest.approx(expected - origin)
+        assert task.clip_end == pytest.approx(float(stream.duration * stream.time_base))
+    assert await task.execute()
+    with av.open(task.clip_output_path) as output:
+        frames = list(output.decode(video=0))
+        assert bytes(frames[-1].planes[0])[0] > 100  # The second recording's scene.
+
+
+@pytest.mark.asyncio
+async def test_trimmed_timeline_can_disambiguate_an_overlap_in_the_combined_video(
+    tmp_path,
+):
+    raw, _ = _stage_group(tmp_path, "complete")
+    group = tmp_path / GROUP
+    state_path = group / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    files = {}
+    for name in ("early.mp4", "later.mp4"):
+        path = str(group / name)
+        files[path] = {
+            "file_path": path,
+            "start_time": "2026-07-01T10:00:00",
+            "end_time": "2026-07-01T10:00:10",
+            "status": "trimmed",
+        }
+    state["files"] = files
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    first = {
+        "file_name": "early.mp4",
+        "source_offset": 0.0,
+        "video_start": 0.0,
+        "duration": 10.0,
+    }
+    second = {**first, "file_name": "later.mp4", "video_start": 10.0}
+    combined = group / "combined.mp4"
+    combined.touch()
+    save_media_spans(str(combined), [first, second])
+    save_media_spans(str(raw), [{**second, "video_start": 0.0}])
+
+    api = FakeMomentApi()
+    api.add_tag("known-source", "2026-07-01T14:00:03+00:00")
+    processor, clips, _ = _processor(tmp_path, api)
+    await processor.discover_work()
+
+    assert len(clips.tasks) == 1
+    assert api.tags["known-source"]["video_offset_seconds"] == 13.0
+    assert api.tags["known-source"]["trimmed_offset_seconds"] == 3.0
 
 
 # ---------------------------------------------------------------------------
@@ -501,6 +661,20 @@ async def test_a_finished_game_is_not_asked_about_on_every_poll(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_replacing_footage_rechecks_pending_tags_without_a_state_write(tmp_path):
+    raw, _ = _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    processor, clips, _ = _processor(tmp_path, api)
+    await processor.discover_work()
+
+    api.add_tag("tag-00000001")
+    raw.write_bytes(b"replacement recording")
+    await processor.discover_work()
+
+    assert len(clips.tasks) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_change_to_the_recording_is_checked_at_once(tmp_path):
     _stage_group(tmp_path, "ball_tracking_complete")
     api = FakeMomentApi()
@@ -572,7 +746,7 @@ async def test_no_clip_until_the_offset_is_saved_then_exactly_one(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_tag_whose_clip_record_fails_is_not_cut_or_repeated(tmp_path):
+async def test_legacy_server_keeps_the_offset_first_protocol(tmp_path):
     _stage_group(tmp_path, "complete")
     api = _api_with_tag()
     api.fail_clip_creates = True
@@ -584,6 +758,75 @@ async def test_a_tag_whose_clip_record_fails_is_not_cut_or_repeated(tmp_path):
 
     assert clips.tasks == []
     assert api.calls.count("clip:tag-00000001") == 1
+
+
+@pytest.mark.asyncio
+async def test_clip_handoff_retries_lost_response_and_disk_failure_across_restart(
+    tmp_path,
+):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.retry_safe = True
+    api.lose_create_response = True
+    processor, _, _ = _processor(tmp_path, api)
+    register_service_tasks()
+    queue = ClipProcessor(str(tmp_path), processor.config, api)
+    processor.clip_processor = queue
+    tag = api.tags["tag-00000001"]
+
+    # The server created the record, but the client did not receive it.
+    await processor.discover_work()
+    [clip] = api.clips
+    assert tag["video_offset_seconds"] is None
+
+    # The first queue write fails. A retry must re-save the same in-memory task.
+    queue_file = tmp_path / queue.get_state_file_name()
+    queue_file.mkdir()
+    await processor.discover_work()
+    assert tag["video_offset_seconds"] is None
+    queue_file.rmdir()
+    api.fail_offset_writes = 1
+    await processor.discover_work()
+    assert tag["video_offset_seconds"] is None
+    assert len(json.loads(queue_file.read_text(encoding="utf-8"))["queue"]) == 1
+    await queue.stop()
+
+    # The worker restarted before the acknowledgement. Restore the actual queue
+    # and prove discovery reuses the same record and local task.
+    restarted, _, _ = _processor(tmp_path, api)
+    restored_queue = ClipProcessor(str(tmp_path), restarted.config, api)
+    restarted.clip_processor = restored_queue
+    with patch.object(restored_queue, "_run", new_callable=AsyncMock):
+        await restored_queue.start()
+        await restarted.discover_work()
+        await restored_queue.stop()
+
+    assert api.clips == [clip]
+    assert tag["video_offset_seconds"] == 600.0
+    [persisted] = json.loads(queue_file.read_text(encoding="utf-8"))["queue"]
+    assert persisted["clip_id"] == clip["id"]
+
+
+@pytest.mark.asyncio
+async def test_recovered_clip_cannot_cut_a_stale_range_outside_the_tag(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.retry_safe = True
+    api.clips.append(
+        {
+            "id": "earlier-cut",
+            "moment_tag_id": "tag-00000001",
+            "status": "pending",
+            "clip_start_offset": 0.0,
+            "clip_end_offset": 30.0,
+        }
+    )
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert clips.tasks == []
+    assert api.tags["tag-00000001"]["video_offset_seconds"] is None
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,4 @@
-"""Polling discovery processor that recovers missed YouTube uploads.
+"""Poll for missed YouTube uploads and pending recording publications.
 
 Scans the storage tree on an interval for groups at a completion status —
 ``ball_tracking_complete`` (legacy path) or ``pipeline_complete`` (the
@@ -14,6 +14,7 @@ dedupe make double-enqueue a no-op there.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -40,8 +41,10 @@ class UploadRecoveryProcessor(PollingProcessor):
         self._recovered: set[str] = set()
 
     async def discover_work(self) -> None:
-        if not self.config.youtube.enabled:
-            return
+        await self._discover_uploads()
+        await self.upload_processor.recordings.retry_publications()
+
+    async def _discover_uploads(self) -> None:
         groups_dir = Path(self.storage_path)
         for group_dir in groups_dir.iterdir():
             if not group_dir.is_dir():
@@ -66,12 +69,23 @@ class UploadRecoveryProcessor(PollingProcessor):
 
     async def _recover_upload(self, group_dir: Path) -> None:
         key = str(group_dir)
-        if key in self._recovered:
-            return
         from .tasks.upload import YoutubeUploadTask
 
         relative = os.path.relpath(str(group_dir), self.storage_path)
         task = YoutubeUploadTask(group_dir=relative)
+        if key in self._recovered or not self.config.youtube.enabled:
+            # A saved YouTube upload can be picked up again after a local
+            # publication save error without re-running the provider upload.
+            try:
+                if not await asyncio.to_thread(
+                    task.restore_completed_upload, self.storage_path
+                ):
+                    return
+            except (OSError, ValueError) as e:
+                logger.warning(
+                    "UPLOAD_RECOVERY: could not restore %s: %s", group_dir, e
+                )
+                return
         await self.upload_processor.add_work(task)
         self._recovered.add(key)
         logger.info("UPLOAD_RECOVERY: queued YouTube upload for %s", group_dir.name)

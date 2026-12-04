@@ -1,28 +1,41 @@
-"""TTTRecordingSink: maps recording reports onto the TTT API. Best-effort --
-every failure is swallowed, nothing is called while signed out."""
+"""TTTRecordingSink maps and retries recording reports for the TTT API."""
 
+import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
+from video_grouper.api_integrations.ttt_api import TTTApiClient
 from video_grouper.integrations.recordings import StepReport
 from video_grouper.integrations.recordings.sources.ttt import (
     TTTRecordingSink,
     phases_to_session_fields,
 )
 from video_grouper.integrations.registry import IntegrationContext
+from video_grouper.task_processors.upload_processor import UploadProcessor
+from video_grouper.task_processors.upload_recovery_processor import (
+    UploadRecoveryProcessor,
+)
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    """Use real temporary storage so retries can open a saved publication."""
+    yield None
 
 
 def _client(signed_in=True):
     c = MagicMock()
+    c.api_base_url = "http://127.0.0.1:24680"
     c.ensure_signed_in.return_value = signed_in
     c.get_team_assignments.return_value = [{"team_id": "team-1"}]
     c.register_recordings.return_value = [{"id": "rec-1"}]
-    c.get_game_session_by_dir.return_value = {"id": "sess-1"}
+    c.get_game_sessions.return_value = [{"id": "sess-1"}]
     c.auto_match_video.return_value = {"matched": True, "message": "ok"}
     return c
 
@@ -44,6 +57,50 @@ def _file(name="a.mp4", start=datetime(2026, 6, 1, 10, 0)):
         start_time=start,
         end_time=start,
     )
+
+
+@pytest.mark.asyncio
+async def test_schedule_destination_must_be_registered_before_upload(tmp_path):
+    from video_grouper.models import DirectoryState, RecordingFile
+
+    group = _group(tmp_path)
+    client = _client(signed_in=False)
+    client.get_camera_recording.return_value = {
+        "id": "rec-1",
+        "team_id": "team-1",
+        "camera_id": "cam",
+        "file_group": group.name,
+    }
+    client.get_team_assignments.return_value = [
+        {"team_id": "another-team"},
+        {"team_id": "team-1"},
+    ]
+    (group / "match_info.ini").write_text(
+        f"[MATCH]\nfull_capture = true\nttt_game_id = game-id\n"
+        f"ttt_team_id = team-1\nttt_endpoint = {client.api_base_url}\n",
+        encoding="utf-8",
+    )
+    state = DirectoryState(str(group))
+    file = RecordingFile(
+        datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 11), "camera.mp4"
+    )
+    await state.add_file(file.file_path, file)
+    sink = TTTRecordingSink(
+        client, "cam", team_id="another-team", storage_path=str(tmp_path)
+    )
+    assert not await sink.prepare_publication(str(group))
+    client.register_recordings.assert_not_called()
+    client.ensure_signed_in.return_value = True
+    assert await sink.prepare_publication(str(group))
+    assert client.register_recordings.call_args.args[:2] == ("cam", "team-1")
+    state = DirectoryState(str(group))
+    assert state.ttt_recording_id == "rec-1"
+    assert state.ttt_publication_game_id == "game-id"
+    client.get_camera_recording.return_value["camera_id"] = "different-camera"
+    assert not await sink.prepare_publication(str(group))
+    client.api_base_url = "http://127.0.0.1:24681"
+    assert not await sink.prepare_publication(str(group))
+    client.register_recordings.assert_called_once()
 
 
 # -- choosing the implementation ---------------------------------------------
@@ -83,6 +140,23 @@ async def test_registers_files_and_keeps_ttts_id(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_upload_keeps_the_first_registered_id_after_another_file_arrives(
+    tmp_path,
+):
+    group = _group(tmp_path)
+    client = _client()
+    client.register_recordings.side_effect = [[{"id": "rec-1"}], [{"id": "rec-2"}]]
+    await TTTRecordingSink(client, "cam").recording_found(str(group), [_file()])
+    restarted = TTTRecordingSink(client, "cam")
+    await restarted.recording_found(str(group), [_file("later.mp4")])
+    await restarted.published(
+        str(group), "https://youtu.be/trackedvid1", datetime(2026, 6, 1)
+    )
+    assert client.auto_match_video.call_args.kwargs["recording_id"] == "rec-1"
+    assert json.loads((group / "state.json").read_text())["ttt_recording_id"] == "rec-1"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "camera_id, signed_in, teams",
     [
@@ -103,6 +177,28 @@ async def test_registration_skipped_without_camera_session_or_team(
 
 
 @pytest.mark.asyncio
+async def test_upload_uses_new_id_after_registering_at_a_different_destination(
+    tmp_path,
+):
+    group = _group(tmp_path)
+    original = _client()
+    await TTTRecordingSink(original, "cam").recording_found(str(group), [_file()])
+    new_client = _client()
+    new_client.api_base_url = "http://127.0.0.1:24681"
+    new_client.register_recordings.return_value = [{"id": "new-rec"}]
+    new_sink = TTTRecordingSink(new_client, "cam")
+    await new_sink.published(
+        str(group), "https://youtu.be/trackedvid1", datetime(2026, 6, 1)
+    )
+    new_client.auto_match_video.assert_not_called()
+    await new_sink.recording_found(str(group), [_file()])
+    await new_sink.published(
+        str(group), "https://youtu.be/trackedvid1", datetime(2026, 6, 1)
+    )
+    assert new_client.auto_match_video.call_args.kwargs["recording_id"] == "new-rec"
+
+
+@pytest.mark.asyncio
 async def test_registration_errors_are_swallowed(tmp_path):
     client = _client()
     client.register_recordings.side_effect = RuntimeError("503")
@@ -112,12 +208,57 @@ async def test_registration_errors_are_swallowed(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_team_id_is_looked_up_once(tmp_path):
+async def test_publication_rechecks_team_access(tmp_path):
     client = _client()
     sink = TTTRecordingSink(client, "cam")
-    await sink.recording_found(str(_group(tmp_path)), [_file()])
-    await sink.published(str(tmp_path), "https://youtu.be/v", datetime(2026, 6, 1))
-    assert client.get_team_assignments.call_count == 1
+    group = str(_group(tmp_path))
+    await sink.recording_found(group, [_file()])
+    client.get_team_assignments.return_value = [{"team_id": "team-2"}]
+    await sink.published(group, "https://youtu.be/v", datetime(2026, 6, 1))
+    client.auto_match_video.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_multiple_teams_require_a_choice_and_late_files_keep_their_team(tmp_path):
+    group = _group(tmp_path)
+    client = _client()
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-1"},
+        {"team_id": "team-2"},
+    ]
+    await TTTRecordingSink(client, "cam").recording_found(str(group), [_file()])
+    client.register_recordings.assert_not_called()
+
+    primary = TTTRecordingSink(client, "cam", team_id="team-2")
+    await primary.recording_found(str(group), [_file()])
+    assert client.register_recordings.call_args.args[1] == "team-2"
+
+    after_switch = TTTRecordingSink(client, "cam", team_id="team-1")
+    await after_switch.recording_found(str(group), [_file("late.mp4")])
+    assert client.register_recordings.call_args.args[1] == "team-2"
+    registration_count = client.register_recordings.call_count
+    await TTTRecordingSink(client, "changed-camera", team_id="team-1").recording_found(
+        str(group), [_file("different-camera.mp4")]
+    )
+    assert client.register_recordings.call_count == registration_count
+    await after_switch.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1))
+    assert client.auto_match_video.call_args.args[0] == "team-2"
+
+    new_folder = tmp_path / "2026.06.01-12.00.00"
+    new_folder.mkdir()
+    await after_switch.recording_found(str(new_folder), [_file("next.mp4")])
+    assert client.register_recordings.call_args.args[1] == "team-1"
+
+
+@pytest.mark.asyncio
+async def test_a_removed_selected_team_does_not_fall_back_to_another(tmp_path):
+    client = _client()
+    group = _group(tmp_path)
+    sink = TTTRecordingSink(client, "cam", team_id="team-removed")
+    await sink.recording_found(str(group), [_file()])
+    await sink.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1))
+    client.register_recordings.assert_not_called()
+    client.auto_match_video.assert_not_called()
 
 
 # -- progress -----------------------------------------------------------------
@@ -252,6 +393,38 @@ async def test_published_reports_both_videos_of_the_recording(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_published_preserves_trimmed_timing_across_a_camera_clock_change(
+    tmp_path,
+):
+    client = _client()
+    await TTTRecordingSink(client, "cam", timezone="America/New_York").published(
+        str(_group(tmp_path)),
+        None,
+        datetime(2026, 11, 1, 1, 59, 50),
+        full_field_video_url="https://youtu.be/fullfield1",
+        playback_spans={
+            "full_field": [
+                {
+                    "file_start": "2026-11-01T01:59:50",
+                    "source_offset": 30,
+                    "video_start": 0.2,
+                    "duration": 120,
+                }
+            ]
+        },
+    )
+    assert client.auto_match_video.call_args.kwargs["full_field_playback_timeline"] == {
+        "spans": [
+            {
+                "wall_start": "2026-11-01T06:00:20+00:00",
+                "video_start": 0.2,
+                "duration": 120,
+            }
+        ]
+    }
+
+
+@pytest.mark.asyncio
 async def test_published_with_only_the_full_field_video(tmp_path):
     """A recording that wasn't processed still reports its full-field video."""
     client = _client()
@@ -267,12 +440,241 @@ async def test_published_with_only_the_full_field_video(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("connection", ["offline", "signed_out", "changed_endpoint"])
+async def test_registered_publication_survives_restart_and_group_archive(
+    tmp_path, connection
+):
+    group = _group(tmp_path)
+    client = _client()
+    sink = TTTRecordingSink(
+        client, "cam", storage_path=str(tmp_path), timezone="America/New_York"
+    )
+    await sink.recording_found(str(group), [_file()])
+    client.ensure_signed_in.return_value = connection != "signed_out"
+    if connection == "changed_endpoint":
+        client.api_base_url = "http://127.0.0.1:24681"
+    client.auto_match_video.side_effect = ConnectionError("TTT temporarily offline")
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nttt_game_id = game-7\n", encoding="utf-8"
+    )
+    await sink.published(
+        str(group),
+        "https://youtu.be/trackedvid1",
+        datetime(2026, 6, 1, 10),
+        full_field_video_url="https://youtu.be/fullfield1",
+        playback_spans={
+            "tracked": [
+                {
+                    "file_start": "2026-06-01T10:00:00",
+                    "source_offset": 15,
+                    "video_start": 0.0,
+                    "duration": 90,
+                }
+            ],
+            "full_field": [
+                {
+                    "file_start": "2026-06-01T10:00:00",
+                    "source_offset": 10,
+                    "video_start": 0.1,
+                    "duration": 105,
+                }
+            ],
+        },
+    )
+    (group / "state.json").unlink()
+    (group / "match_info.ini").unlink()
+    group.rmdir()
+
+    config = MagicMock()
+    config.youtube.enabled = True
+    upload_processor = UploadProcessor(str(tmp_path), config)
+    upload_processor.add_work = AsyncMock()
+    recovery = UploadRecoveryProcessor(str(tmp_path), config, upload_processor)
+
+    other_endpoint = _client()
+    other_endpoint.api_base_url = "http://127.0.0.1:24681"
+    upload_processor.recordings = TTTRecordingSink(
+        other_endpoint, "cam", storage_path=str(tmp_path)
+    )
+    await recovery.discover_work()
+    other_endpoint.auto_match_video.assert_not_called()
+
+    other_team = _client()
+    other_team.get_team_assignments.return_value = [{"team_id": "team-2"}]
+    upload_processor.recordings = TTTRecordingSink(
+        other_team, "cam", storage_path=str(tmp_path)
+    )
+    await recovery.discover_work()
+    other_team.auto_match_video.assert_not_called()
+
+    reconnected = _client()
+    reconnected.get_team_assignments.return_value = [
+        {"team_id": "team-2"},
+        {"team_id": "team-1"},
+    ]
+    reconnected.auto_match_video.return_value = {"matched": False}
+    upload_processor.recordings = TTTRecordingSink(
+        reconnected, "cam", storage_path=str(tmp_path), timezone="UTC"
+    )
+    config.youtube.enabled = False
+    await recovery.discover_work()
+    await recovery.discover_work()
+    upload_processor.add_work.assert_not_awaited()
+    reconnected.auto_match_video.assert_called_once_with(
+        "team-1",
+        "https://youtu.be/trackedvid1",
+        "2026-06-01T10:00:00-04:00",
+        game_id="game-7",
+        full_field_video_url="https://youtu.be/fullfield1",
+        recording_group_dir=group.name,
+        recording_id="rec-1",
+        tracked_playback_timeline={
+            "spans": [
+                {
+                    "wall_start": "2026-06-01T14:00:15+00:00",
+                    "video_start": 0.0,
+                    "duration": 90,
+                }
+            ],
+        },
+        full_field_playback_timeline={
+            "spans": [
+                {
+                    "wall_start": "2026-06-01T14:00:10+00:00",
+                    "video_start": 0.1,
+                    "duration": 105,
+                }
+            ],
+        },
+    )
+    if connection == "offline":
+        assert (
+            reconnected.auto_match_video.call_args == client.auto_match_video.call_args
+        )
+    else:
+        client.auto_match_video.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_retries_exact_game_after_archive(tmp_path, monkeypatch):
+    group = _group(tmp_path)
+    client = TTTApiClient("http://127.0.0.1:24680", str(tmp_path))
+    monkeypatch.setattr(client, "_ensure_auth", lambda: None)
+    monkeypatch.setattr(client, "ensure_signed_in", lambda: True)
+    monkeypatch.setattr(client, "get_team_assignments", lambda: [{"team_id": "team-1"}])
+    monkeypatch.setattr(client, "register_recordings", lambda *_: [{"id": "rec-1"}])
+    monkeypatch.setattr(
+        client,
+        "get_camera_recording",
+        lambda _: {
+            "id": "rec-1",
+            "team_id": "team-1",
+            "camera_id": "cam",
+            "file_group": group.name,
+        },
+    )
+    calls = []
+    migrated = False
+
+    def respond(request):
+        calls.append((request.url.path, json.loads(request.content)))
+        if request.url.path == "/api/internal/device-link/auto-match-video":
+            return httpx.Response(200, json={"matched": True, "game_id": "wrong-game"})
+        return (
+            httpx.Response(200, json={"matched": False})
+            if migrated
+            else httpx.Response(404)
+        )
+
+    client._http.close()
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        monkeypatch.setattr(client, "_http", http)
+        sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+        await sink.recording_found(str(group), [_file()])
+        (group / "match_info.ini").write_text(
+            "[MATCH]\nttt_game_id = chosen-game\nttt_team_id = team-1\n"
+            f"ttt_endpoint = {client.api_base_url}\n",
+            encoding="utf-8",
+        )
+        assert await sink.prepare_publication(str(group))
+        (group / "match_info.ini").unlink()
+        sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+        assert await sink.prepare_publication(str(group))
+        await sink.published(
+            str(group),
+            "https://youtu.be/trackedvid1",
+            datetime(2026, 6, 1, 10),
+            full_field_video_url="https://youtu.be/fullfield01",
+        )
+        pending = tmp_path / "ttt" / "recording-publications.json"
+        assert json.loads(pending.read_text())
+        (group / "state.json").unlink()
+        group.rmdir()
+
+        sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+        await sink.retry_publications()
+        assert json.loads(pending.read_text())
+        migrated = True
+        await sink.retry_publications()
+        assert json.loads(pending.read_text()) == {}
+        await sink.retry_publications()
+
+    assert len(calls) == 3
+    assert calls[0] == calls[1] == calls[2]
+    path, body = calls[0]
+    assert path == "/api/internal/device-link/auto-match-video/exact-game"
+    assert body["team_id"] == "team-1"
+    assert body["game_id"] == "chosen-game"
+    assert body["recording_id"] == "rec-1"
+    assert body["video_url"] == "https://youtu.be/trackedvid1"
+    assert body["full_field_video_url"] == "https://youtu.be/fullfield01"
+
+
+@pytest.mark.asyncio
 async def test_published_with_no_video_reports_nothing(tmp_path):
     client = _client()
     await TTTRecordingSink(client, "cam").published(
         str(_group(tmp_path)), None, datetime(2026, 6, 1)
     )
     client.auto_match_video.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_retry_ignores_a_replaced_publication_from_an_older_snapshot(tmp_path):
+    client = _client()
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    first = _group(tmp_path)
+    second = tmp_path / "2026.06.01-12.00.00"
+    second.mkdir()
+    client.register_recordings.side_effect = [[{"id": "rec-1"}], [{"id": "rec-2"}]]
+    await sink.recording_found(str(first), [_file("first.mp4")])
+    await sink.recording_found(str(second), [_file("second.mp4")])
+    start = datetime(2026, 6, 1, 10)
+    client.ensure_signed_in.return_value = False
+    await sink.published(str(first), "https://youtu.be/waitingvid1", start)
+    await sink.published(str(second), "https://youtu.be/oldvid00001", start)
+
+    client.ensure_signed_in.return_value = True
+    sending_first = asyncio.Event()
+    finish_first = asyncio.Event()
+    sent = []
+
+    async def send(request):
+        if request["recording_id"] == "rec-1":
+            sending_first.set()
+            await finish_first.wait()
+        sent.append(request["video_url"])
+        return {"matched": False}
+
+    sink._send_publication = send
+    poll = asyncio.create_task(sink.retry_publications())
+    try:
+        await asyncio.wait_for(sending_first.wait(), timeout=3)
+        await sink.published(str(second), "https://youtu.be/newvid00001", start)
+    finally:
+        finish_first.set()
+        await poll
+    assert sent == ["https://youtu.be/newvid00001", "https://youtu.be/waitingvid1"]
 
 
 @pytest.mark.asyncio
@@ -322,13 +724,21 @@ def test_phase_fields_mapping():
 
 
 @pytest.mark.asyncio
-async def test_phases_write_the_session_found_by_dir_name(tmp_path):
+async def test_phases_write_the_session_in_the_original_team(tmp_path):
     client = _client()
-    ok = await TTTRecordingSink(client, "cam").phases(
-        str(tmp_path / "grp-1"), {"times": {"kickoff": 45.0}, "source": "human"}
+    group = _group(tmp_path)
+    await TTTRecordingSink(client, "cam").recording_found(str(group), [_file()])
+    client.get_team_assignments.return_value = [
+        {"team_id": "team-2"},
+        {"team_id": "team-1"},
+    ]
+    ok = await TTTRecordingSink(client, "cam", team_id="team-2").phases(
+        str(group), {"times": {"kickoff": 45.0}, "source": "human"}
     )
     assert ok is True
-    client.get_game_session_by_dir.assert_called_once_with("grp-1")
+    client.get_game_sessions.assert_called_once_with(
+        team_id="team-1", recording_group_dir=group.name
+    )
     args, kwargs = client.update_game_session_phases.call_args
     assert args == ("sess-1",)
     assert kwargs["phase_kickoff_offset"] == 45.0
@@ -339,7 +749,7 @@ async def test_phases_without_a_session_or_times_write_nothing(tmp_path):
     client = _client()
     sink = TTTRecordingSink(client, "cam")
     assert await sink.phases("grp", {"times": {}}) is False
-    client.get_game_session_by_dir.return_value = None
+    client.get_game_sessions.return_value = []
     assert await sink.phases("grp", {"times": {"end": 5.0}}) is False
     client.update_game_session_phases.assert_not_called()
 
@@ -401,6 +811,7 @@ async def test_a_camera_ttt_refused_is_not_reported_under_another_id(tmp_path, c
 
 @pytest.mark.asyncio
 async def test_an_expired_token_is_refreshed_and_phases_are_written(expired_ttt):
+    expired_ttt.routes[("GET", "/api/device-link/me")] = [{"team_id": "team-1"}]
     expired_ttt.routes[("GET", "/api/game-sessions")] = [{"id": "sess-1"}]
     expired_ttt.routes[("PATCH", "/api/internal/game-sessions/sess-1/phases")] = {}
     sink = TTTRecordingSink(expired_ttt.client, camera_id="cam-1")

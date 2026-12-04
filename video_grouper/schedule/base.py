@@ -40,6 +40,7 @@ class ScheduledGame:
     # match_info.ini and reported to TTT with the recording, so the video
     # attaches to that game instead of TTT re-matching on time.
     ttt_game_id: str = ""
+    full_capture: bool = field(default=False, kw_only=True)
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def to_match_info(self) -> dict[str, str]:
@@ -55,6 +56,10 @@ class ScheduledGame:
         # Always present: "" means "not a TTT game", which clears an id left by
         # an earlier match of the same recording.
         info["ttt_game_id"] = self.ttt_game_id
+        if self.full_capture:
+            info["full_capture"] = "true"
+            info["ttt_team_id"] = str(self.raw["ttt_team_id"])
+            info["ttt_endpoint"] = str(self.raw["ttt_endpoint"])
         return info
 
 
@@ -79,6 +84,7 @@ class IScheduleSource(ABC):
     name: ClassVar[str] = ""
     priority: ClassVar[int] = 50
     authoritative: ClassVar[bool] = False
+    exclusive: bool = False
 
     @classmethod
     @abstractmethod
@@ -95,6 +101,12 @@ class IScheduleSource(ABC):
         self, recording_start: datetime, recording_end: datetime
     ) -> ScheduledGame | None:
         """The scheduled game overlapping the recording, or None."""
+
+    def find_game_for_group(
+        self, recording_start: datetime, recording_end: datetime, group_dir: str
+    ) -> ScheduledGame | None:
+        """Search for a recording, with its local group when the source needs it."""
+        return self.find_game(recording_start, recording_end)
 
     def close(self) -> None:  # noqa: B027 - optional hook, most sources hold nothing
         """Release anything the source holds."""

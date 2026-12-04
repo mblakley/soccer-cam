@@ -8,8 +8,8 @@ verb              clip                    highlight_reel         process_recordi
 pending           get_pending_clip_       get_pending_           get_pending_jobs   get_reprocess_queue (pending +
                   requests                highlights(camera_id)                     this user's claimed / running)
 claim             start_clip_request      claim_highlight        claim_job          claim_reprocess_request
-                  ("Cannot start" = ours  (None on 409)
-                  already, carry on)
+                  (resume in_progress,   (None on 409)
+                  skip closed requests)
 details           --                      get_highlight_game_    --                 get_camera_recording
                                           clips / _moment_clips                     (payload recording_id)
                                           (by payload source)
@@ -47,10 +47,12 @@ the reels cut from it. Servers that don't know the parameter ignore it.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Collection
 from typing import Any
 
+from video_grouper.api_integrations.ttt_api import TTTApiError
 from video_grouper.integrations.registry import provides
 
 from ..base import (
@@ -164,7 +166,33 @@ class TTTWorkSource(IWorkSource):
 
     def _list(self, kind: str) -> Any:
         if kind == CLIP:
-            return self._client.get_pending_clip_requests()
+            # Two independent queues: one failing (an older TTT without the recorded
+            # route, a timeout, a non-JSON reply) never drops the other's work.
+            failures: list[Exception] = []
+            try:
+                legacy = list(self._client.get_pending_clip_requests() or [])
+            except Exception as exc:
+                logger.warning("TTT: clip request queue unavailable: %s", exc)
+                failures.append(exc)
+                legacy = []
+            machine_id = self._machine()
+            recorded: list[Any] = []
+            if machine_id:
+                try:
+                    rows = self._client.get_recorded_clip_requests(machine_id)
+                    if rows and not isinstance(rows, list):
+                        raise TTTApiError("Unexpected recorded clip queue response")
+                    recorded = list(rows or [])
+                except TTTApiError as exc:
+                    if exc.status_code != 404:
+                        logger.warning("TTT: recorded clip queue unavailable: %s", exc)
+                        failures.append(exc)
+                except Exception as exc:
+                    logger.warning("TTT: recorded clip queue unavailable: %s", exc)
+                    failures.append(exc)
+            if len(failures) == (2 if machine_id else 1):
+                raise failures[0]  # every queue failed: the poller logs it as a failure
+            return [*legacy, *recorded]
         if kind == HIGHLIGHT_REEL:
             return self._pending_reels()
         if kind == PROCESS_RECORDING:
@@ -213,14 +241,49 @@ class TTTWorkSource(IWorkSource):
 
     async def claim(self, item: WorkItem) -> dict[str, Any] | None:
         if item.kind == CLIP:
+            source = item.payload.get("recording_source")
+            if source is not None:
+                machine_id = self._machine()
+                recording_id = (
+                    source.get("recording_id") if isinstance(source, dict) else None
+                )
+                if not machine_id or not recording_id:
+                    return None
+                try:
+                    result = await asyncio.to_thread(
+                        self._client.claim_recorded_clip_request,
+                        item.id,
+                        machine_id,
+                        recording_id,
+                    )
+                except TTTApiError as exc:
+                    if exc.status_code in (404, 409):
+                        return None
+                    raise
+                return result if isinstance(result, dict) else None
             try:
                 result = await asyncio.to_thread(
                     self._client.start_clip_request, item.id
                 )
-            except Exception as exc:
-                if "Cannot start" not in str(exc):
+            except TTTApiError as exc:
+                if exc.status_code != 400 or not exc.response_body:
                     raise
-                result = None  # already in_progress: ours, being retried
+                try:
+                    body = json.loads(exc.response_body)
+                except json.JSONDecodeError:
+                    raise exc from None
+                detail = body.get("detail") if isinstance(body, dict) else None
+                if (
+                    detail
+                    == "Cannot start a request with status 'in_progress'. Must be 'pending'."
+                ):
+                    return {}
+                if detail in (
+                    "Cannot start a request with status 'cancelled'. Must be 'pending'.",
+                    "Cannot start a request with status 'fulfilled'. Must be 'pending'.",
+                ):
+                    return None
+                raise
             return result if isinstance(result, dict) else {}
         if item.kind == HIGHLIGHT_REEL:
             # None on 409: another camera-manager has it.
@@ -292,6 +355,30 @@ class TTTWorkSource(IWorkSource):
     async def blocked(
         self, item: WorkItem, reason: str, detail: dict[str, Any] | None = None
     ) -> None:
+        if item.kind == CLIP and item.payload.get("recording_source") is not None:
+            # A claimed exact-recording request this install can't cut after all: hand it
+            # back for manual fulfilment (TTT drops its source machine, so it isn't listed
+            # to any install again).
+            source = item.payload["recording_source"]
+            machine_id = self._machine()
+            recording_id = (
+                source.get("recording_id") if isinstance(source, dict) else None
+            )
+            if not machine_id or not recording_id:
+                return
+            logger.info("TTT: releasing clip request %s: %s", item.id, reason)
+            try:
+                await asyncio.to_thread(
+                    self._client.release_recorded_clip_request,
+                    item.id,
+                    machine_id,
+                    recording_id,
+                )
+            except TTTApiError as exc:
+                # 404/409: no longer ours to release (cancelled, fulfilled, reassigned).
+                if exc.status_code not in (404, 409):
+                    raise
+            return
         if item.kind == HIGHLIGHT_REEL:
             await asyncio.to_thread(
                 self._client.report_blocker, item.id, self._camera_for(item), reason
@@ -301,6 +388,25 @@ class TTTWorkSource(IWorkSource):
 
     async def complete(self, item: WorkItem, result: dict[str, Any]) -> None:
         if item.kind == CLIP:
+            source = item.payload.get("recording_source")
+            if source is not None:
+                machine_id = self._machine()
+                recording_id = (
+                    source.get("recording_id") if isinstance(source, dict) else None
+                )
+                if not machine_id or not recording_id:
+                    raise TTTApiError(
+                        "The clip request has no verified recording installation"
+                    )
+                await asyncio.to_thread(
+                    self._client.fulfill_recorded_clip_request,
+                    item.id,
+                    machine_id,
+                    recording_id,
+                    result["url"],
+                    result.get("notes"),
+                )
+                return
             await asyncio.to_thread(
                 self._client.fulfill_clip_request,
                 item.id,

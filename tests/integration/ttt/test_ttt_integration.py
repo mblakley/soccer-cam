@@ -13,7 +13,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from video_grouper.api_integrations.ttt_api import TTTApiClient, TTTApiError
+from video_grouper.api_integrations.ttt_api import (
+    TTTApiClient,
+    TTTApiError,
+    saved_session_path,
+)
 
 from .conftest import (
     CAMERA_ID,
@@ -46,7 +50,7 @@ class TestOnboardingWorkflow:
         seed_session(client)
         assert client.is_authenticated()
         # Tokens persisted to disk
-        token_file = tmp_path / "ttt" / "tokens.json"
+        token_file = saved_session_path(tmp_path, client.api_base_url)
         assert token_file.exists()
 
     def test_02_get_team_assignments(self, ttt_client):
