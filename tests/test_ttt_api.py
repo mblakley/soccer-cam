@@ -1040,6 +1040,34 @@ def test_a_401_is_not_replayed_and_the_next_call_refreshes(tmp_path):
     )
 
 
+def test_a_401_makes_every_client_sharing_the_session_refresh(tmp_path):
+    """Review (2026-12-04): the setup wizard uses a short-lived client per request.
+    A 401 marked the token stale only in that client, so the next one sent the same
+    rejected token again. It is now saved, and a fresh client refreshes first."""
+    import time as _time
+    from unittest.mock import MagicMock
+
+    first = _signed_in(tmp_path)
+    first._http.request.return_value = _mock_response(401, text='{"detail":"x"}')
+    with pytest.raises(TTTApiError):
+        first._request("GET", "https://ttt.example/api/device-link/me")
+
+    fresh = _client(tmp_path)
+    fresh._http = MagicMock()
+    fresh._http.post.return_value = _mock_response(
+        200,
+        json_data={
+            "access_token": "new.e30.s",
+            "refresh_token": "refresh-2",
+            "expires_in": 3600,
+        },
+    )
+    fresh._http.request.return_value = _mock_response(200, json_data=[])
+    assert fresh._expires_at is not None and fresh._expires_at < _time.time()
+    assert fresh._request("GET", "https://ttt.example/api/device-link/me") == []
+    assert fresh._http.post.call_count == 1  # refreshed before sending
+
+
 def test_a_401_for_a_token_already_replaced_marks_nothing_stale(tmp_path):
     """The 401 was for an older token another thread already replaced."""
     import time as _time
