@@ -235,9 +235,9 @@ class ModelCache:
         ``publish`` (moving a new file into place) runs under the same lock,
         before the entry is recorded. The lock serialises processes sharing the
         cache, so one never drops another's entry or prunes a file another has
-        just published. Bookkeeping is best-effort: if the lock can't be had,
-        the file is still published but isn't recorded (it is then never
-        pruned). Errors from ``publish`` itself always propagate.
+        just published. Without the lock nothing is published: the store fails
+        with :class:`ModelCacheError`. Recording a hit is best-effort: if the
+        lock can't be had, the hit simply isn't recorded.
         """
         from video_grouper.utils.locking import FileLock
 
@@ -246,9 +246,11 @@ class ModelCache:
         try:
             lock.acquire()
         except (TimeoutError, OSError) as exc:  # busy, or a read-only cache
-            logger.warning("model cache: %s not recorded in the index (%s)", name, exc)
             if publish is not None:
-                publish()
+                raise ModelCacheError(
+                    f"model cache is busy; not storing {name}"
+                ) from exc
+            logger.warning("model cache: %s not recorded in the index (%s)", name, exc)
             return
         try:
             if publish is not None:
@@ -265,20 +267,10 @@ class ModelCache:
         entries = index.get(group, {})
         newest_first = sorted(entries, key=lambda n: entries[n], reverse=True)
         for name in newest_first[self.keep :]:
-            last_used = entries.pop(name)
+            del entries[name]
             # Another group may still use the same file (same sha256).
-            if any(name in other for other in index.values()):
-                continue
-            path = self.root / name
-            try:
-                written = path.stat().st_mtime
-            except OSError:
-                continue
-            # Written after its last recorded use: another process has just
-            # (re)published it without the lock and is about to use it.
-            if written > last_used:
-                continue
-            self._unlink(path)
+            if not any(name in other for other in index.values()):
+                self._unlink(self.root / name)
 
     @staticmethod
     def _unlink(path: Path) -> None:
