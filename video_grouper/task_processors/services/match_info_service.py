@@ -6,7 +6,8 @@ import asyncio
 import logging
 import os
 import re
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from typing import Any
 
 from video_grouper.models import DirectoryState, MatchInfo
@@ -30,6 +31,15 @@ class MatchInfoService:
     Handles API lookups, conflict resolution, and NTFY fallbacks.
     """
 
+    # A recording with no scheduled game stays that way until someone adds the
+    # game, so a periodic caller asks about it less and less often: after a
+    # minute, doubling to hourly; for a recording over a week old, after an
+    # hour, doubling to daily. Each lookup asks the schedule sources live.
+    NO_GAME_RETRY_SECONDS = 60.0
+    NO_GAME_RETRY_MAX_SECONDS = 60.0 * 60
+    OLD_RECORDING = timedelta(days=7)
+    OLD_RECORDING_RETRY_MAX_SECONDS = 24 * 60.0 * 60
+
     def __init__(
         self,
         sources: list[IScheduleSource],
@@ -44,9 +54,14 @@ class MatchInfoService:
         """
         self.sources: list[IScheduleSource] = sorted(sources, key=lambda s: s.priority)
         self.ntfy_service = ntfy_service
+        # group_dir -> (recording timespan, time.monotonic() of the next
+        # periodic lookup, the wait that led to it) for lookups that found none.
+        self._no_game: dict[str, tuple[tuple[datetime, datetime], float, float]] = {}
+        self._clock = time.monotonic
 
     def add_source(self, source: IScheduleSource) -> None:
         """Add a source that starts later (the TTT schedule, after sign-in)."""
+        self._no_game.clear()  # the new source may know games the others didn't
         self.sources = sorted(
             [s for s in self.sources if s.name != source.name] + [source],
             key=lambda s: s.priority,
@@ -216,16 +231,45 @@ class MatchInfoService:
             logger.error(f"Error ensuring match info exists for {group_dir}: {e}")
             return False
 
-    async def populate_match_info_from_apis(self, group_dir: str) -> bool:
+    def _remember_no_game(
+        self, group_dir: str, timespan: tuple[datetime, datetime]
+    ) -> None:
+        known = self._no_game.get(group_dir)
+        wait = (
+            known[2] * 2
+            if known and known[0] == timespan
+            else self.NO_GAME_RETRY_SECONDS
+        )
+        if datetime.now() - timespan[1].replace(tzinfo=None) > self.OLD_RECORDING:
+            wait = min(
+                max(wait, self.NO_GAME_RETRY_MAX_SECONDS),
+                self.OLD_RECORDING_RETRY_MAX_SECONDS,
+            )
+        else:
+            wait = min(wait, self.NO_GAME_RETRY_MAX_SECONDS)
+        self._no_game[group_dir] = (timespan, self._clock() + wait, wait)
+
+    async def populate_match_info_from_apis(
+        self, group_dir: str, *, periodic: bool = False
+    ) -> bool:
         """
         Populate match info from API sources if not already populated.
 
         Args:
             group_dir: Directory path
+            periodic: A repeating caller: skip a recording that recently had no
+                scheduled game (see ``NO_GAME_RETRY_SECONDS``)
 
         Returns:
             True if match info was populated, False otherwise
         """
+        known = self._no_game.get(group_dir) if periodic else None
+        if (
+            known
+            and self._clock() < known[1]
+            and self._get_recording_timespan(group_dir) == known[0]
+        ):
+            return False
         logger.info(f"Attempting to populate match info from APIs for: {group_dir}")
 
         # Check if already populated
@@ -268,7 +312,9 @@ class MatchInfoService:
         )
         if selected_game is None:
             logger.info(f"No scheduled game found for {group_dir}")
+            self._remember_no_game(group_dir, timespan)
             return False
+        self._no_game.pop(group_dir, None)
         if (
             selected_game.full_capture
             and not shared_routing

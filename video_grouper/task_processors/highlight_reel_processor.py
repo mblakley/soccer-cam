@@ -35,6 +35,7 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from ..integrations.work import HIGHLIGHT_REEL, IWorkSource, WorkItem
@@ -93,9 +94,16 @@ class HighlightReelProcessor(QueueProcessor):
 
     The "source not local" skip-and-don't-claim path used to live in
     the polling loop; it now happens in ``process_item`` (the
-    processor sees an item the poller already enqueued, then defers it
-    by raising — the base class requeue logic handles retries).
+    processor sees an item the poller already enqueued and returns).
+
+    The reel stays pending upstream (another install may hold its footage),
+    so every work poll lists it again. Its clips are remembered and re-checked
+    against local files without asking TTT; they are fetched again when the
+    reel changes, when its footage turns up here, or after
+    ``unrenderable_recheck_seconds``.
     """
+
+    unrenderable_recheck_seconds: float = 60 * 60
 
     def __init__(
         self,
@@ -112,6 +120,35 @@ class HighlightReelProcessor(QueueProcessor):
         # Suppress repeat "skipped — source not local" logs across
         # retries. Used by `_process_reel_from_clips`.
         self._already_skipped: set[str] = set()
+        # reel id -> (clips, the reel's updated_at, when fetched) for reels
+        # this install could not render.
+        self._unrenderable: dict[str, tuple[list[dict], object, float]] = {}
+        self._clock = time.monotonic
+
+    def _still_unrenderable(self, reel: dict) -> bool:
+        """The reel was found unrenderable and nothing says that has changed.
+        Local files only: no request."""
+        known = self._unrenderable.get(reel["id"])
+        if known is None:
+            return False
+        clips, updated_at, fetched = known
+        if (
+            reel.get("updated_at") != updated_at
+            or self._clock() - fetched >= self.unrenderable_recheck_seconds
+            or (clips and all(self._clip_source(clip) for clip in clips))
+        ):
+            del self._unrenderable[reel["id"]]
+            return False
+        return True
+
+    def _clip_source(self, clip: dict) -> str | None:
+        recording_dir = resolve_recording_dir(
+            self.storage_path, clip.get("recording_group_dir")
+        )
+        return reel_source_for(recording_dir, clip) if recording_dir else None
+
+    def _remember_unrenderable(self, reel: dict, clips: list[dict]) -> None:
+        self._unrenderable[reel["id"]] = (clips, reel.get("updated_at"), self._clock())
 
     @property
     def queue_type(self) -> QueueType:
@@ -163,6 +200,8 @@ class HighlightReelProcessor(QueueProcessor):
         rules.
         """
         reel_id = reel["id"]
+        if self._still_unrenderable(reel):
+            return
         source = reel.get("source", "manual")
         if source == "moment_tagger":
             fetch_label = "MOMENT_REEL"
@@ -193,6 +232,7 @@ class HighlightReelProcessor(QueueProcessor):
 
         if not clips:
             logger.warning("%s: reel %s has no clips, skipping", fetch_label, reel_id)
+            self._remember_unrenderable(reel, [])
             return
 
         await self._process_reel_from_clips(work_item, clips, extract_offsets)
@@ -242,6 +282,7 @@ class HighlightReelProcessor(QueueProcessor):
                     self.storage_path, recording_group_dir
                 )
                 if not resolved_dir:
+                    self._remember_unrenderable(reel, clips)
                     if reel_id not in self._already_skipped:
                         reason = (
                             f"Clip {idx} source unavailable: "
@@ -262,6 +303,7 @@ class HighlightReelProcessor(QueueProcessor):
                     return
                 source = reel_source_for(resolved_dir, clip)
                 if not source:
+                    self._remember_unrenderable(reel, clips)
                     if reel_id not in self._already_skipped:
                         reason = (
                             f"Clip {idx}: no trimmed game video in {resolved_dir}. "

@@ -1,6 +1,22 @@
 # Current Status
 
-*Last updated: 2026-12-04 — Team Tech Tools integration: failures the requester can see, sessions that end cleanly, the production API host.*
+*Last updated: 2026-12-04 — Team Tech Tools: repeated no-game lookups and reel fetches stopped.*
+
+## 2026-12-04 — Team Tech Tools: stop repeating requests that can't change
+
+One idle install was making about 1,000 TTT requests an hour (about 24,000 a day), which used up
+the API host's monthly compute. Two loops are fixed here; the poll intervals themselves are being
+replaced by a single sync call in separate work. Branch `fix/ttt-idle-lookups`:
+- **A recording with no scheduled game is looked up less and less often.** The state audit asked
+  every minute for every such folder. Its repeat lookups now wait 1 minute, doubling to hourly;
+  for a recording over a week old, 1 hour doubling to daily. A first lookup, a resumed recording
+  and a restart still ask at once, and so does a folder whose footage changed. A game added to
+  the schedule afterwards can take up to that wait to be picked up.
+- **A full-capture lookup asks for the team list once**, not twice.
+- **A reel this install can't render is not fetched on every work poll.** TTT keeps it pending
+  (another install may hold the footage), and its clips were fetched again each minute. They are
+  now re-checked against local files, and fetched again when the reel changes, when the footage
+  turns up, or hourly.
 
 ## 2026-12-04 — Team Tech Tools integration: no more silent failures
 

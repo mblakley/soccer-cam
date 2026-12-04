@@ -427,10 +427,12 @@ class ScheduleService:
         if require_unique_overlap:
             if not windows:
                 return None
-            if team_name is None and (
-                not self.refresh(force=True) or team_id != self._team_id
-            ):
-                return None
+            if team_name is None:
+                # The team was resolved live just above: fetch its schedule
+                # without asking for the assignments a second time.
+                if not self._fetch_schedule(team_id):
+                    return None
+                self._last_refresh_at = datetime.now()
         cache = self._cache_path(team_id)
         if not cache.exists():
             return None
