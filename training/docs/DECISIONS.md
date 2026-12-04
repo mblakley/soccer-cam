@@ -3209,3 +3209,22 @@ model, so it failed without a signed-in account.
 
 **Rejected.** Keeping the licence request as the default (blocks installs without an account
 for a model anyone may download); an unpinned "latest" URL (an unverified file would be loaded).
+
+## Decision: only app releases are "Latest"; the update check skips model releases (2026-12-03)
+
+**What.** Model releases in this repository (`field-outline-vX.Y.Z`, `ball-detection-vX.Y.Z`, …)
+are published with `gh release create … --latest=false` (or `gh release edit … --latest=false`).
+The app release job (`build-windows-service.yml`) sets `make_latest: true`, so a `vX.Y.Z` app
+release is always the one marked Latest. The update check (`video_grouper/update/update_manager.py`)
+no longer assumes `releases/latest` is an app release: if its tag is not `vX.Y.Z`, it lists the
+releases and takes the newest published, non-prerelease `vX.Y.Z` release, then applies the usual
+version and required-asset checks. A non-app tag is logged at debug level, not as an error.
+
+**Why.** Publishing `field-outline-v3.0.0` made it the repository's Latest release. The update
+check parsed `field-outline-v3.0.0` as a version, logged an error on every check, and could not see
+app updates until an app release was marked Latest again.
+
+**Rejected.** Moving model releases to another repository (the release URL is pinned in code and
+already published); relying on the publish flag alone (one forgotten flag would break update checks
+again).
+
