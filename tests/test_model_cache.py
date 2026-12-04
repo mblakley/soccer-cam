@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from unittest.mock import MagicMock
 
 import httpx
@@ -61,13 +62,72 @@ class TestStoreAndLookup:
     def test_miss(self, tmp_path):
         assert ModelCache(tmp_path).lookup(_sha(b"x"), ".enc", "m") is None
 
-    def test_corrupt_file_is_discarded(self, tmp_path):
+    def test_corrupt_file_is_a_miss_and_is_replaced(self, tmp_path):
         cache = ModelCache(tmp_path)
         data = b"good bytes"
         path = cache.store_bytes(_sha(data), ".enc", "m", data)
         path.write_bytes(b"flipped bytes")
         assert cache.lookup(_sha(data), ".enc", "m") is None
-        assert not path.exists()
+        assert cache.store_bytes(_sha(data), ".enc", "m", data) == path
+        assert cache.lookup(_sha(data), ".enc", "m") == path
+
+    def test_damaged_index_timestamps_are_ignored(self, tmp_path):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        path = cache.store_bytes(_sha(data), ".enc", "m", data)
+        (tmp_path / "index.json").write_text(
+            '{"m": {"' + path.name + '": 1' + "0" * 400 + "}}", encoding="utf-8"
+        )
+        assert cache.lookup(_sha(data), ".enc", "m") == path
+
+    def test_deeply_nested_index_is_ignored(self, tmp_path):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        path = cache.store_bytes(_sha(data), ".enc", "m", data)
+        (tmp_path / "index.json").write_text(
+            "[" * 100000 + "]" * 100000, encoding="utf-8"
+        )
+        assert cache.lookup(_sha(data), ".enc", "m") == path
+
+    def test_publish_happens_under_the_index_lock(self, tmp_path, monkeypatch):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        seen: list = []
+        real_replace = os.replace
+
+        def spy(src, dst):
+            if str(dst).endswith(".enc"):
+                seen.append((tmp_path / "index.json.lock").exists())
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", spy)
+        cache.store_bytes(_sha(data), ".enc", "m", data)
+        assert seen == [True]
+
+    def test_store_publishes_nothing_when_the_index_is_locked_out(
+        self, tmp_path, monkeypatch
+    ):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+
+        def refuse(*a, **k):
+            raise TimeoutError("busy")
+
+        monkeypatch.setattr("video_grouper.utils.locking.FileLock.acquire", refuse)
+        with pytest.raises(ModelCacheError, match="busy"):
+            cache.store_bytes(_sha(data), ".enc", "m", data)
+        assert _files(tmp_path) == []
+
+    def test_hit_survives_an_index_that_cannot_be_written(self, tmp_path, monkeypatch):
+        cache = ModelCache(tmp_path)
+        data = b"good bytes"
+        path = cache.store_bytes(_sha(data), ".enc", "m", data)
+
+        def refuse(*a, **k):
+            raise PermissionError("read-only")
+
+        monkeypatch.setattr("video_grouper.utils.locking.FileLock.acquire", refuse)
+        assert cache.lookup(_sha(data), ".enc", "m") == path
 
     def test_wrong_hash_keeps_nothing(self, tmp_path):
         cache = ModelCache(tmp_path)
@@ -107,7 +167,10 @@ class TestStoreAndLookup:
     def test_recent_use_protects_from_pruning(self, tmp_path, monkeypatch):
         import video_grouper.ball_tracking.model_cache as mc
 
-        clock = iter(range(100, 200))
+        # A fake clock ahead of the files' real write times (prune spares a
+        # file written after its last recorded use).
+        start = int(mc.time.time()) + 1000
+        clock = iter(range(start, start + 100))
         monkeypatch.setattr(mc.time, "time", lambda: next(clock))
         cache = ModelCache(tmp_path, keep=2)
         cache.store_bytes(_sha(b"v1"), ".enc", "m", b"v1")

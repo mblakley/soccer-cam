@@ -230,10 +230,9 @@ async def test_detect_step_errors_without_model(tmp_path):
         tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
     )
     manifest.put("field_polygon_path", str(poly_path))
-    # neither model_key nor model_path, and the public model turned off
-    step = create_step("ball_detect", {"public_model_url": ""})
-    # not signed in -> plain error naming the options
-    with pytest.raises(RuntimeError, match="Sign in.*model_path"):
+    step = create_step("ball_detect", {})  # neither model_key nor model_path
+    # not signed in -> plain error naming both options
+    with pytest.raises(RuntimeError, match="Sign in to Team Tech Tools.*model_path"):
         await step.run(manifest, _ctx(tmp_path))
 
 
@@ -297,8 +296,8 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
         def __init__(self, *a, **k):
             pass
 
-        def acquire(self, key, channel=None, pipeline_version=None, allowed_tiers=None):
-            calls.append((key, channel, pipeline_version, allowed_tiers))
+        def acquire(self, key, channel=None, pipeline_version=None):
+            calls.append((key, channel, pipeline_version))
             return loaded
 
     monkeypatch.setattr(
@@ -339,10 +338,7 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
     for _, name, config in PRESETS["homegrown"]:
         if name in ("field_detect", "ball_detect"):
             assert await create_step(name, config).run(manifest, ctx)
-    assert calls == [
-        # No model configured: only a premium licence is taken over the public model.
-        (DEFAULT_MODEL_KEY, None, VERSION, {"premium"}),
-    ]
+    assert calls == [(DEFAULT_MODEL_KEY, None, VERSION)]
     art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
     assert art["model"]["source"] == "licensed"
     assert art["model"]["key"] == DEFAULT_MODEL_KEY
@@ -390,11 +386,8 @@ async def test_detect_reports_license_failure(
             TTTApiError("no", status_code=status, response_body=body)
         ),
     )
-    # With the public model turned off, the refusal itself is the error.
     with pytest.raises(SecureLoaderError, match=reason + ".*model_path"):
-        await create_step("ball_detect", {"public_model_url": ""}).run(
-            _detect_manifest(tmp_path), ctx
-        )
+        await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
     assert not (tmp_path / "detections.json").exists()
 
 

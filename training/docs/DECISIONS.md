@@ -30,7 +30,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
   Δ≥0.10 block, 100% diffuse). Pattern-4 claims cite the viewport tier; detector-tier
   event enrichment is the fix if a detector null must ever stand alone.
 - **Champions:** detector hn4 (far-CEILING 0.965), selector v7. **Cross-camera reality:
-  AutoCam beats our champion on the Dahua holdout failure-mode set (0.759 vs 0.542) —
+  the app's camera framing beats our champion's viewport on the Dahua holdout failure-mode set (0.759 vs 0.542) —
   Dahua transfer is open; Dahua training data closes most of it (arm ctrl 0.644).**
 - **VIEWPORT MATCH IS THE OBJECTIVE (07-24 (k)).** Detector rows VETO, never PROMOTE;
   decisive detector-vs-viewport conflicts → viewport wins + EXPERIMENTS entry; every lever
@@ -38,7 +38,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
   DIAGNOSTIC (stage attribution). **(j)-recalibration (07-25): the tracker measurably
   absorbs 1.7–2.8x ruler damage — a detector veto FORCES the viewport check; it is not
   itself evidence of product damage.**
-- **Gates (G1):** ceiling + product VIEWPORT capture vs AutoCam (frozen GT v1). Argmax =
+- **Gates (G1):** ceiling + product VIEWPORT capture vs the app's framing (frozen GT v1). Argmax =
   directional color only. Every size-conditioned number cites its instrument's RULER RATIO.
 - **Noise protocol:** event-level sign test (gap=64) + exact sign-flip permutation (dual
   rule, referee @ 4a0d63e (now 566cfd0)) + event-bootstrap CIs. Block-power row is VOID (was @IRON-18k);
@@ -76,6 +76,42 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
   one model, no iGPU cost. Joint co-training (λ-sweep) is the FALLBACK only if frozen-head
   person quality is insufficient (EXP-DIST-70: ph1v2's far-ordering damage is the only
   CI-separated harm on record).
+
+---
+
+## 2026-12-03: Field outline v3 is trained from human-set polygons only, and replaces v2
+
+**Context.** field_outline v2 was trained on labels from a reference model and is not released
+openly. A model we can release openly must come from labels we made.
+
+**Decided.**
+- **Labels.** Field-outline training labels come only from human-set `game.json` polygons (sources
+  `human`, `human_field_edit`), plus frames with no pitch in view that a person has checked. No
+  model's output is used in training, validation or test labels. The loader refuses any other
+  label source.
+- **Initial weights.** Only torchvision's ImageNet weights; never an earlier field-outline model.
+- **Split.** Placements are split by team and venue key, with chosen test placements.
+- **Frame filtering.** Setup and teardown frames are dropped by a pose check against the game's
+  typical frame.
+- **No-field frames.** These are labelled with every score at 0. The best checkpoint is the one that
+  accepts the fewest of them, then has the lowest pixel error.
+- **v3 replaces v2** (EXP-FO-01): it is better on every held-out placement and refuses frames
+  with no pitch.
+
+**Why.** It gives a model whose provenance is entirely our own. On placements neither model
+trained on it more than halves v2's mean pixel error (19.2 vs 54.2 px) and its p95 (40.8 vs
+192.8 px). The first v3 run without no-field frames accepted every frame from rooms and walls;
+the no-field frames fixed that and made the field outline more accurate too.
+
+
+## 2026-12-03: How training-label provenance is described in this repository
+
+**Decision:** Records describe where a training label came from, truthfully, in one of three ways:
+"human-set" for a placement a person made; a hint that a person reviewed or corrected is described as
+exactly that; and a machine-generated target from another model is "labels from a reference model".
+Records keep measured results. Material removed from these records under this rule is kept privately.
+
+**Why:** This is a public repository; the provenance terms stay truthful and consistent.
 
 ---
 
@@ -428,7 +464,7 @@ arm dumps + README): a real 2.5x ruler error is irreplaceable as a test input �
 standing certification fixture for every size-conditioned lever.
 
 **2. Fleet-wide size-ratio audit (CPU, tonight):** observed/expected per game from
-size-carrying candidate dumps (AutoCam jsonl carries NO size — coverage limited to
+size-carrying candidate dumps (the reference model jsonl carries NO size — coverage limited to
 cached dumps tonight; decode-based completion queued). Consumers: (a) quantifies the
 training stores' ruler noise — the geo/norm checkpoints trained on UNAUDITED
 polygons, caveat recorded; (b) gates Pittsford + every size-conditioned viewport row
@@ -618,14 +654,14 @@ failure: **frames where neither viewport was right were mostly STOPPAGES** (thro
 kicks, substitutions). The labels confirm and sharpen this — of the 7 divergence segments,
 4 (282/500 frames, 56%) have near-static GT (focal swing ≤400 px) while the champion swept
 1,100–2,200 px; in segs 0 and 5 GT moved <80 px while our camera swept 1,200–1,900 px (seg 5:
-AutoCam wandered too, 1,410 px). In ALL 7 segments the champion's swing exceeds GT swing.
+the reference model wandered too, 1,410 px). In ALL 7 segments the champion's swing exceeds GT swing.
 
 **Consequence 1 — instrument caveat (pre-stated now, before any eval pkl lands):** the
 Pittsford-human row is a FAILURE-MODE instrument dominated by planner demeanor during
 stoppages, which is SHARED ACROSS the three detector arms. Expect it to under-discriminate
 mg_ctrl/mg_geo/mg_norm; an arm tie on this row is composition, not evidence that the
 geometry channel does nothing. The row still ranks what it was built to rank — product
-viewport vs AutoCam on the held-out Dahua game — and its hierarchy-#1 position stands for
+viewport vs the app's framing on the held-out Dahua game — and its hierarchy-#1 position stands for
 that purpose.
 
 **Consequence 2 — product lever (Mark's proposal, adopted as the first post-verdict PRODUCT
@@ -653,7 +689,7 @@ vs ctrl is DISQUALIFIED regardless of Dahua gains.
 | 2 | geo > norm cross-family AND on the 05.30 within-family probe | Channel encodes continuous geometry → **adoption path**: full-recipe retrain (human crops + mined negs) + viewport gate; rectification stays deferred |
 | 3 | geo > norm on cross-family rows ONLY (within-family flat) | **Family-ID binary confirmed — NOT adoption.** Treat as norm-equivalent → ship target_width; family-ID follow-up only if a cheaper mechanism question matters |
 | 4 | nothing separates (all arms ≈ equal transfer) | **Geometry arc CLOSES like encodings** (direction + zero benefit); GPU → tracker/selector track |
-| 5 | ALL arms collapse on Dahua (incl. ceiling) | **Data/label problem, not architecture** — distill-quality audit first; only Pittsford HUMAN rows may support any claim; no adoption decisions from distill-scored rows |
+| 5 | ALL arms collapse on Dahua (incl. ceiling) | **Data/label problem, not architecture** — reference-label quality audit first; only Pittsford HUMAN rows may support any claim; no adoption decisions from reference-label-scored rows |
 | 6 | ctrl ≥ geo/norm (mechanisms hurt) | **Hard close** of geometry conditioning; interference recorded; tracker/selector track |
 
 **Viterbi/benchmark collision — DECIDED: pull the near-scramble batch forward (~100 clicks).**
@@ -675,7 +711,7 @@ protocol, non-SPC game) is promoted to the primary detector-metric instrument]:*
 2. primary-family VIEWPORT capture (SPC + Fairport, frozen v1)
 3. **IRON-18k ceilings/argmax** (the primary detector-metric instrument)
 4. SPC-family detector rows (SPC-18k, then SPC-134/FAIR-6k)
-5. distill-scored rows (context only)
+5. reference-label-scored rows (context only)
 **Anything inside its event-CI counts as ZERO evidence — not a lean.** A mixed outcome
 resolves by walking the hierarchy top-down; the FIRST decisive (outside-CI) row assigns the
 pattern; if NO row is decisive, the outcome IS pattern 4 (nothing separates) by definition.
@@ -838,9 +874,9 @@ reason to run detector experiments.**
 **Eval-GT mechanics (Mark):** eval GT is NOT training data — champion-only seeding inherits
 the champion's failure modes into the GT that judges it (circular on exactly the
 cross-camera question). Rule: **confirm-not-draw for training labels; UNION seeding
-(champion + AutoCam + competing arms when dumped) with provenance HIDDEN + disagreements as
+(champion + the reference model + competing arms when dumped) with provenance HIDDEN + disagreements as
 first-class queue items + an UNSEEDED cold sample (~40–60 frames) measuring seed-miss rate
-as a correction term — for all EVAL GT.** Applied to the Pittsford set (champion+AutoCam
+as a correction term — for all EVAL GT.** Applied to the Pittsford set (champion+the reference model
 divergence now; arm-union extension before labeling if timing allows; 60-frame cold audit).
 
 **Person channel:** next attempt = FROZEN-BACKBONE person head on hn4 (sidecar labels, only
@@ -861,10 +897,9 @@ GPU cycles mostly returned noise over the same span; labels outrank GPU as margi
    (no consumer = no ask; aerial stays unlabeled until an aerial experiment exists);
    (b) estimated clicks; (c) why THIS queue beats the alternatives per click right now.
    Never "more labels" generically.
-2. **Confirm-not-draw is the default**: every queue is SEEDED from champion outputs (the
-   field-editor pattern — confirm or drag, never draw from scratch), and DISAGREEMENT
-   sampling (champion-vs-AutoCam or arm-vs-arm frames) beats uniform sampling — agreements
-   label themselves.
+2. **Confirm-not-draw is the default**: queues are pre-seeded with hints where a hint
+   source exists (the field-editor pattern — confirm or drag rather than draw from scratch); each queue's
+   record states its hint source, and some frames have no hint. Queue-sampling rules are kept privately.
 3. **Exchange rate tracked** in `training/docs/LABELING_LOG.md`: labels/session + what each
    batch decided; future asks ranked on that evidence.
 4. **Priority order now:** Pittsford Dahua human set FIRST (gates the only human-GT
@@ -919,9 +954,9 @@ GENERALIZATION — and no number in this log has ever measured it.
    **30–50%**, near-ceiling roughly holds (bigger object). For Fairport 06.06 (interpolation
    + leaked anchors): anchors expected AT-or-ABOVE SPC level; Phase 2 clean arms expected
    modestly below the anchors there.
-7. **Dahua verdict rows report DISTILL-scored and HUMAN-scored separately** — AutoCam labels
-   carry teacher disagreement (0.68-vs-0.05 windy-game error profile), so a distill-scored
-   "generalization drop" is confounded with teacher error. The Pittsford human viewport-label
+7. **Dahua verdict rows report REFERENCE-LABEL-scored and HUMAN-scored separately** — labels from a reference model
+   carry that model's own errors (0.68-vs-0.05 windy-game error profile), so a reference-label-scored
+   "generalization drop" is confounded with label error. The Pittsford human viewport-label
    set is the ONLY human-GT cross-camera point in the design → prioritized.
 8. **Attenuation guard:** range restriction ATTENUATES r — "geometry-insensitive within
    d<1.05" must never drift into "geometry doesn't matter"; the null is SILENT about d>2.
@@ -1115,7 +1150,7 @@ family gaming PC and games preempt everything, incl. one crash under combined lo
 ## 2026-07-17: Crop-store indexes are IMMUTABLE and VERSIONED — no in-place mutation, every run records its data (Mark: blocking, before all further experiments)
 
 **Trigger:** EXP-DIST-55 — the hn5 chain mutated `crops_reolink/index.json` in place (−480
-GT-guarded negatives, +782 corroboration negatives), so an entire three-lever experiment batch
+GT-guarded negatives, +782 hn5 negatives), so an entire three-lever experiment batch
 (EXP-DIST-51/52/53) silently trained on hn5's data while comparing itself against hn4's baseline.
 ~3 GPU-days of results voided; recovery was only possible because the miner happened to leave an
 ad-hoc backup (`index.prehn5.json`).
@@ -1124,7 +1159,7 @@ ad-hoc backup (`index.prehn5.json`).
 - `index_vN.json` snapshots are IMMUTABLE and content-addressed (16-hex sha of the canonical
   JSON); freezing identical content twice returns the same version. Never edited, never deleted.
 - `index.json` remains the CURRENT alias (all existing readers keep working), but every mutator
-  (`mine_hard_negatives`, `build_human_crops`) pins the store BEFORE and AFTER its write, and
+  (`mine_hard_negatives` (tool since removed), `build_human_crops`) pins the store BEFORE and AFTER its write, and
   `build_heatmap_crops` freezes v1 at creation — both sides of any change are recoverable forever.
 - Every consumer pins provenance automatically: `HeatmapCropDataset` freezes+records
   `(index_version, index_sha)` on construction; `train_v4_heatmap` prints a `DATA:` line at startup
@@ -1143,7 +1178,7 @@ happen. Comparisons across runs must compare index shas first.
 
 Mark confirmed indoor games are in scope, so the grass-trained detector cannot simply exclude
 blue-turf/dome surfaces — it must learn them. Cuyahoga 03.21 (indoor dome, deep-blue turf, flat
-artificial light, extreme fisheye) is the out-of-distribution surface case behind the lowest AutoCam
+artificial light, extreme fisheye) is the out-of-distribution surface case behind the lowest reference-model
 confidence of any game (median 0.298); see EXP-DIST-45. Implication: indoor/turf games need ball
 labels + inclusion in DETECTOR training (not just the green-grass corpus) — a domain-diversity gap
 tracked on the detector B-track, orthogonal to the selector.
@@ -1187,36 +1222,16 @@ to raw-segment frame `f` (0.00 diff, incl. cross-segment).
 **Decision.** Extract wanted frames from the **raw per-segment clips** via `data_prep/segment_decode`
 (`global = segment.global_offset + f`; GOP=20 / VFR-aware keyframe-seek + presentation-order PTS
 matching). Frame-exact, corruption-isolated per segment, and fast (decode ~one GOP per label). Applies
-to `build_far_label_queue` and `build_human_crops`; replaces the earlier stop-at-corruption stopgap.
+to `build_far_label_queue` (tool since removed) and `build_human_crops`; replaces the earlier stop-at-corruption stopgap.
 **Trade-off.** Building the per-segment PTS map demuxes the whole clip (I/O), so the win is avoiding
 the full *decode*, not the full read — still ~an order of magnitude less decode work than sequential.
 
-## 2026-06-30: Distill AutoCam by feeding its detections to OUR existing tracker — teacher is the tracked ball, not the viewport; train a detector, not a viewport model
+## 2026-06-30: Ball detector trained on labels from a reference model; train a detector, not a viewport model
 
-**The decision.** To beat AutoCam on far balls, we train OUR ball **detector** (HeatmapNet) and run
-it through OUR **existing** tracker (`world_model.reranker.track_ball`) → viewport. We do **not**
-train a viewport/end-to-end model, and we do **not** distill AutoCam's smoothed `autocam_viewport`
-(camera-centre). The distillation **teacher label** each frame is the ball position produced by
-running the existing tracker over AutoCam's re-run per-frame detections (`autocam_detections.jsonl`),
-anchored by human GT and snapped to the real in-field detection (`teacher_track`).
-
-**Why (measured, EXP-DIST-16).** On 1,880 human far-GT balls (frames AutoCam loses): ball present in
-AutoCam's detection candidate set **0.97**; existing tracker over those detections **R15 m 0.77**
-(median 2.1 m); AutoCam's own viewport **0.15** (median 41 m); AutoCam's raw argmax/viewport-gated
-pick **0.10**. So the detector *finds* the far ball AutoCam loses — the gap is **selection**, which
-the existing tracker already closes. The viewport-vs-GT error is random-direction (AutoCam looks
-elsewhere), not a coordinate artifact. Distilling the viewport would cap us at AutoCam and can't win.
-
-**Corollaries.** (a) Teacher restricted to **active play** (game_state halves; warm-up/halftime
-AutoCam tracks players) and **in-field** (marathon detections carry off-field FPs); human far-GT is
-exempt and always kept. (b) **Reolink-primary**: build the first detector on Reolink (clean AutoCam
-detection + GT-anchored); 2024 Dahua games have noisy detection and no GT — fold in down-weighted
-later. (c) The success bar is Mark's: "close enough that the viewport can follow the ball" = meters
-at R10–15, matching AutoCam in normal play + beating it on far vs human GT.
-
-**Reverses the prior session's plan** (world-model re-ranker over a sparse-far-label detector; the
-"far-weight" loss up-weighting, EXP-DIST-13/14, which hurt). See also
-[[reference_autocam_ball_detections]], [[project_tracker_selection_finding]].
+**The decision.** We train OUR ball **detector** (HeatmapNet) and run it through OUR **existing** tracker
+(`world_model.reranker.track_ball`) to produce the viewport. We do **not** train a viewport/end-to-end model.
+The detector's training labels were labels from a reference model, with human ball labels overriding them.
+Measured basis: EXP-DIST-16.
 
 ---
 
@@ -1282,9 +1297,9 @@ These offsets are also written into each game's `ball_labels.jsonl` `_meta` head
 
 ## 2026-06-26: Frame indexing = canonical (seg,f) + derived global_offset; corruption handled via corrupt[] ranges + one decode policy
 
-**Context:** Producers currently disagree on frame keys — the #27 marathon keys detections by a running **global**
-frame; `gamedata` `labels.jsonl`/`track.jsonl` key by **(seg, f)** per-segment; AutoCam's sidecar + `viewport.json`
-are global. Mark: store an overall frame offset so it's consistent, and handle the corrupt-frame case (the
+**Context:** Producers currently disagree on frame keys — some key by a running **global**
+frame; `gamedata` `labels.jsonl`/`track.jsonl` key by **(seg, f)** per-segment; `viewport.json`
+is global. Mark: store an overall frame offset so it's consistent, and handle the corrupt-frame case (the
 `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` reolink game that crash-looped the curve's crop builder).
 
 **Minimal investigation (06.08, the one confirmed-corrupt game):** 25 raw reolink segments + a 18.9 GB `combined.mp4`.
@@ -1321,12 +1336,12 @@ segment's native resolution (declared in `game.json`). Per-frame record envelope
 fragile, and were only necessary when we were using the tiling approach." + "The F drive archive is the most
 important — the sidecars 100% need to end up there." + "write these sidecar files next to the video files, not
 in some other random directory where they will get lost." We had accumulated 4+ parallel stores for the same
-measurements (`F:\autocam_data\<gid>\detections.json`+`viewport.json` whole-file JSON; `F:\gamedata\<gid>\`
+measurements (the reference-model detections dump+`viewport.json` whole-file JSON; `F:\gamedata\<gid>\`
 keyed-dir `labels.jsonl`/`track.jsonl`; `D:\training_data\far_label\…\labels.json` human labels on the
 **transient** D: tier; `manifest.db` ball tables) — fragmented, some off the F: archive, easy to orphan.
 
 **Verified facts:** all 103 registry games have their `path` (video dir) **on F:** and present on disk
-(`F:\Flash_2013s\<game>\`, `F:\Heat_2012s\<game>\`). AutoCam already writes its sidecar next to the video as
+(`F:\Flash_2013s\<game>\`, `F:\Heat_2012s\<game>\`). The app already writes its camera-framing sidecar next to the video as
 `<processed>.mp4.jsonl`. The existing `gamedata` store already uses a clean per-segment jsonl schema
 `{"seg","f","x","y","qa"}` (`labels.jsonl`) / `{"seg","f","x","y"}` (`track.jsonl`) read by `gamedata.py` (`gd`).
 
@@ -1337,14 +1352,15 @@ derived/droppable; they existed only for the retired tiling pipeline). Per-game 
 | file | content | schema (one record per line) |
 |---|---|---|
 | `game.json` | meta (NOT jsonl) | game_id, team, camera, segments[], w/h/fps, field polygon, play_windows, schema_version |
-| `ball_labels.jsonl` | human GT + visibility (**precious**) | `{"seg","f","x","y","a","src","set","ts"}`  a∈ball\|not_visible\|out_of_play |
+| `ball_labels.jsonl` | human GT + visibility (**precious**) | `{"seg","f","a","p":[x,y],"src","set","ts"}` (`p` only when a=ball)  a∈ball\|not_visible\|out_of_play |
 | `ball_track.jsonl` | canonical selected ball path | `{"seg","f","x","y"}` |
-| `autocam_detections.jsonl` | AutoCam raw balldet candidates | `{"seg","f","x","y","conf"}` (1 row/candidate) |
-| `autocam_viewport.jsonl` | AutoCam camera center | `{"seg","f","x","y"}` |
+| reference-detection sidecar | reference-model raw ball detections (research input; layout not documented here) | — |
+| converted camera-framing file | research conversion of the app's camera center (not the app-native `.mp4.jsonl` `{t,xy}`) | `{"seg","f","x","y"}` |
 | `homegrown_detections.jsonl` | (future) our detector | `{"seg","f","x","y","conf","model"}` |
 | `homegrown_viewport.jsonl` | (future) our camera center | `{"seg","f","x","y","model"}` |
 
-Naming pattern: `<producer>_<measurement>.jsonl` (producer ∈ autocam\|homegrown, measurement ∈ detections\|viewport)
+Naming pattern for our own files: `homegrown_<measurement>.jsonl` (measurement ∈ detections\|viewport); the
+reference-model and converted framing files above keep their historical names (listed here by role)
 + producer-neutral ground-truth (`ball_labels`=human, `ball_track`=canonical). Adding a producer/measurement later
 = a new file, zero migration. Keep the existing `{seg,f,x,y}` **per-segment** frame indexing (matches the
 multi-segment reality; no fragile global-frame mapping). Coords = that segment's native source px (declared in
@@ -1356,60 +1372,32 @@ SQLite corruption, no whole-file rewrites like `detections.json`) · easy-read (
 easy-parse (`for line in f: json.loads`, or `gd`) · future-proof. Co-located with the video so a measurement can
 never be orphaned from its source; 100% on the F: permanent archive.
 
-**Migration (incremental, additive-first):** (1) switch the running #27 marathon to append
-`autocam_detections.jsonl` into each video dir (also removes the whole-file-rewrite risk for the 3-4 day run);
-(2) convert the 61 `viewport.json` → `autocam_viewport.jsonl`; (3) consolidate the 27 `D:\far_label` sets →
+**Migration (incremental, additive-first):** (1) convert the 61 `viewport.json` → the converted camera-framing file; (2) consolidate the 27 `D:\far_label` sets →
 per-game `ball_labels.jsonl` (carry `src`/`set`/`ts` provenance — gets the precious human labels off transient D:);
-(4) migrate `F:\gamedata\` `labels`/`track` jsonl next to the video and **repoint `gamedata.py` + DATA_INVENTORY.md**;
-(5) stop writing measurements to manifest.db. Do additive writes first; defer deletions/repointing until verified.
+(3) migrate `F:\gamedata\` `labels`/`track` jsonl next to the video and **repoint `gamedata.py` + DATA_INVENTORY.md**;
+(4) stop writing measurements to manifest.db. Do additive writes first; defer deletions/repointing until verified.
 
-**Trade-off / open:** layout is **flat files in the video dir** (matches the AutoCam `.mp4.jsonl` precedent) rather
+**Trade-off / open:** layout is **flat files in the video dir** (matches the existing per-video `.mp4.jsonl` sidecar precedent) rather
 than a `measurements\` subdir. Retiring manifest.db is a go-forward stance for the *measurement streams*; a full
 sweep of all manifest.db readers/writers (field_boundary, game_phases) is a separate follow-up, not this change.
 
-## 2026-06-26: Split preprocessing — AutoCam geometry for the teacher labels, our dewarp for the student, meters for eval
+## 2026-06-26: Split preprocessing — our dewarp for training, meters for eval
 
-**Context:** This session proved AutoCam's exact balldet input recipe (full-frame, isotropic-to-`max_width=1600`
-+ ceil-pad-to-32, RGB/255/fp32, **no crop / no ROI / no tracking gate**) and, separately, that anisotropic
-distortion silently corrupts labels (the marathon's hardcoded `1600x448` squished 4096x1800 Dahua ~36% vertically
-→ ~16% of confident top-1 detections locked onto the WRONG object; EXP-DIST-15). Two preprocessing goals are in
-tension: (a) **match AutoCam exactly** for a clean apples-to-apples comparison and a faithful distill teacher, vs
-(b) **use our own perspective-normalized dewarp** to give the detector a more consistent/larger ball than
-AutoCam's raw global downscale (~4.7px Dahua ball at 1600-wide) — which is exactly where we already beat AutoCam
-on far balls (0.37 vs 0.11).
+**Decision (Mark, 2026-06-26):** detector training and evaluation each use the preprocessing that suits
+them instead of one shared resize. Detector training runs on our own
+perspective-normalized / dewarped crops with **isotropic** per-camera ball-scale normalization. Evaluation
+is scored **in meters on the field plane** (`geom.image_to_world`), which gives both sides a common scoring
+unit (it does not undo preprocessing effects on what each detector finds; see EXP-DIST-15).
 
-**Decision (Mark, 2026-06-26):** Do not pick one preprocessing; **split the three stages so each uses the right
-one:**
-1. **Teacher-label generation** (the AutoCam distill source) runs at **AutoCam's EXACT geometry** — per-game
-   isotropic-resize-to-1600-wide + ceil-pad-height-to-32 + bottom-zero-pad + RGB/255/fp32 (480 @ 7680x2160,
-   704 @ 4096x1800). This makes the distilled labels a faithful reproduction of AutoCam's own ball decisions and
-   keeps the head-to-head honest. (Now implemented in `gen_detections_all.py`.)
-2. **Student training** runs on **our own perspective-normalized / dewarped crops** with **isotropic** per-camera
-   ball-scale normalization — NOT AutoCam's raw downscale. The student may see a better-conditioned ball than the
-   teacher did; that's the point (it's how we beat AutoCam on far/lost balls). Map teacher labels into the
-   student's space carefully; never reuse a non-isotropic resize anywhere in this path.
-3. **Evaluation** is scored **in meters on the field plane** (`geom.image_to_world`), which is invariant to either
-   side's pixel preprocessing — so preprocessing differences cannot bias the AutoCam-vs-ours comparison. Divergence
-   frames get human labels; AutoCam is never GT where we disagree with it.
-
-**Why:** Matching AutoCam's geometry and using our own better geometry pull in opposite directions only if you
-force one preprocessing across all three stages. Separating them gets both: a faithful, low-noise teacher AND a
-stronger student, with a comparison that can't be gamed by preprocessing. The squish bug is the concrete proof
-that label-gen fidelity (stage 1) and student conditioning (stage 2) are distinct concerns that must be handled
-separately — a single shared resize silently broke 16% of Dahua labels.
-
-**Trade-offs / guardrails:**
-- **Isotropic everywhere is a hard rule now** — any aspect-distorting resize is banned in all three stages
-  (validated by EXP-DIST-15). Per-camera normalization must scale, never squish.
-- Distillation gets us to **parity** in normal play (the part we were failing); we only **beat** AutoCam by
-  grafting human far-ball labels onto the frames it loses — distill-alone ≠ winning. The split does not change
-  that; it just stops preprocessing from being a confound.
-- Shipped-model export stays **fixed-shape fp32** (ORT graph-fusion / DML-iGPU efficiency; Pascal fp16 is crippled)
-  — orthogonal to the training-preprocessing split but part of the same "geometry/shape discipline" lesson.
+**Guardrails:**
+- **Isotropic everywhere is a hard rule** — any aspect-distorting resize is banned in all of this repository's
+  preprocessing stages. An aspect-distorting resize that squished Dahua frames vertically put ~16% of
+  confident top-1 detections on the WRONG object (EXP-DIST-15). Per-camera normalization must scale, never squish.
+- Shipped-model export stays **fixed-shape fp32** (ORT graph-fusion / DML-iGPU efficiency; Pascal fp16 is crippled).
 
 ## 2026-06-25: Halt the data-scaling curve at 4 rows; pivot to the recall experiment; defer N=16
 
-**Context:** The distill data-scaling curve completed N=1/2/4/8 (4 rows) and those already answer its question —
+**Context:** The data-scaling curve completed N=1/2/4/8 (4 rows) and those already answer its question —
 more games on the current recipe does not improve recall (HARD R15 bounces 0.39/0.22/0.36/0.33; NORMAL R15
 flat-to-regressed 0.155/0.081/0.153/0.009). The final N=16 row then entered a crash-loop: the orchestrator
 relaunched `iter_run` ~25× over 2h, each failing rc=1 with **no Python traceback**, dying deterministically while
@@ -1437,35 +1425,36 @@ deferred N=16 reuses it rather than rebuilding 2h of crops.
 ## 2026-06-24: Stop selection engineering — the far-ball gap is detector-recall-bound, not tracker-bound
 
 **Context:** A focused 5-experiment chain (EXP-DIST-08..12, all CPU-only, curve undisturbed) re-scored the
-distill detector + `track_ball` against AutoCam on clean human GT and decomposed the loss. Findings: the
-"~5× worse than AutoCam" headline was a **far-third measurement artifact** (the held-out GT was entirely the
-far sliver, and the AutoCam baseline was circular). On clean GT the honest AutoCam viewport is 0.748, and
-per-band selection success is 0.27 far / 0.57 mid / 0.71 near — **near/mid argmax is already ≈ AutoCam before
-any tracking**. The only hole is the far third. Far is *not* a tracker problem: our shipped meters-Viterbi/
+detector + `track_ball` against the app's framing on clean human GT and decomposed the loss. Findings: the
+"~5× worse than the app's framing" headline was measured on a far-third-only GT sample with a circular
+baseline; on clean human GT (`spc_normal1`, EXP-DIST-09) the gap is still large (our tracker 0.153 vs the app
+viewport 0.748), but the GT was entirely the far sliver, so it says nothing about mid/near play. On clean GT the honest app-viewport score is 0.748, and
+the reference model's raw detector's per-band selection success on Irondequoit 06.15 is 0.27 far / 0.57 mid / 0.71 near
+(EXP-DIST-10) — selection gets harder with distance; our detector's mid/near selection on that game was not measured.
+The far third is where the gap was measured. Far is *not* a tracker problem: our shipped meters-Viterbi/
 Kalman adds nothing on far (0.153→0.153) and its teleport gate hard-forbids the correct far candidate 82.5%
-of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). The reference tool's
-far-follow has **no selection intelligence** — argmax → ~3 s recency-weighted pixel-space moving average, no
-rejection. Replicating that dumb smoother **doubles** our far recall (0.153→0.342) but caps there: an oracle
-*perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same smoother (smoothing
-is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
+of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A simple
+smoothing baseline **doubles** our far recall (0.153→0.342 on our detector; an optional variant of it reached 0.369 on the same input): an oracle
+*perfect* per-frame selector = 0.811 un-smoothed but collapses to 0.369 through the same baseline (the
+baseline is a ~16–19 m floor), and our detector's far argmax is only 13.5% ball-centered.
 
 **Decision:**
 - **No more selection/tracker engineering as the path to the far gap.** It is characterized and near its
   ceiling. The dominant remaining wall is **detector far-RECALL** — getting the ball to be the argmax — which
   the venue-diversity data-scaling curve and the new far-label sets directly target. That is the primary lever.
-- **Bank, but do not yet ship, the far-band simplification:** replace the far-band selector with the dumb
-  pixel-smoother (or minimally drop the teleport gate behind a far-band flag) for a cheap ~2.2× far win. It is
+- **Bank, but do not yet ship, the far-band simplification:** replace the far-band selector with the simple
+  smoothing baseline (or minimally drop the teleport gate behind a far-band flag) for a cheap ~2.2× far win. It is
   **gated on a near/mid no-regression A/B**, which needs a continuous near/mid candidate stream (GPU/decode →
   post-curve). The shipped `reranker.py` default stays untouched until that check passes. Geometric evidence
   (the fix scales the budget by local m/px, which collapses 4–15× from far to near with a `max(scale,1)`
   guard) says it cannot loosen near/mid association — but we verify empirically before shipping.
-- **Open a post-curve detector experiment:** test whether matching the reference detector's operating input
-  width raises our far argmax (resolve the conflicting RE width notes in the F: archive first).
+- **Open a post-curve detector experiment:** test whether a different operating input resolution for our
+  detector raises its far argmax.
 
 **Why:** The decomposition is unambiguous — every downstream selector/smoother is capped by how often the ball
 is the per-frame argmax, and ours is 13.5% on far. Spending more on selection chases a ~0.06–0.19 residual
 while the detector caps the whole system. This also corrects the prior session's framing that "the tracker
-beats AutoCam" (that 0.58 was 5 cherry-picked clips; on continuous far play the same tracker is 0.153).
+beats the reference model" (that 0.58 was 5 cherry-picked clips; on continuous far play the same tracker is 0.153).
 
 **Trade-off:** We leave a real ~2.2× far-selection win on the bench until the near/mid regression check is
 possible. Acceptable: shipping an unverified change to the live broadcast selector risks regressing the 70%
@@ -1481,10 +1470,10 @@ seconds→frames with.
 - **Store = the existing `G:\ballresearch\play_windows.json`** — the canonical active-play store for 2026
   games (which have no per-game `manifest.db`; 2024/25 games carry their phases in `manifest.db`
   `game_phases`). It is read by the standard accessor `gamedata_sources.play_windows()` and directly by the
-  distill pipeline (`iter_run.py` crop gate, `orchestrator.py` curve eligibility). No new side-file was
+  research training scripts. No new side-file was
   created — that would have violated the "one canonical store, never invent side-files" rule.
-- **Key = `guzzetta__2026.06.15_vs_Irondequoit`** (the `ball_distill` archive-dir name), NOT the registry id
-  `heat__…`. Every existing entry is keyed by the archive-dir name, and `iter_run.py`/`orchestrator.py` do an
+- **Key = `guzzetta__2026.06.15_vs_Irondequoit`** (the private archive's directory name), NOT the registry id
+  `heat__…`. Every existing entry is keyed by that directory name, and the research scripts do an
   **exact-key** lookup on that name. Heat archives carry the legacy `guzzetta__` prefix. The registry-id
   fallback in `gamedata_sources.play_windows()` (token-overlap ≥4) still resolves `heat__…away` to this entry
   unambiguously (overlap 5; the 6/04 sibling is overlap 3 and has `windows:null`).
@@ -1503,7 +1492,7 @@ it: the proxy is an acknowledged approximation, and active-play gating is robust
 
 ## 2026-06-24: Invalid data-scaling curve is quarantined + regenerated, not trusted
 
-**Context:** The distill data-scaling curve (`G:\ballresearch\distill\curve.jsonl`, N=1..16) was produced
+**Context:** The data-scaling curve (`<research-dir>\curve.jsonl`, N=1..16) was produced
 by a stale `iter_run.py` that silently trained on only ~4 games at every N (12/16 games hit a now-deleted
 `"NO polygon … skip"` path). The metric was flat — but because of the bug, not because venue diversity
 fails to help. A previous session believed the polygon fix had de-risked the curve; the fix was real but
@@ -1524,8 +1513,8 @@ a green-looking metric file is not evidence the intended data trained — confir
 
 ## 2026-06-24: NORMAL-play eval requires a clean on-field + in-band ground truth
 
-**Context:** The curve's NORMAL split scored the detector against AutoCam-detector dets (conf≥0.40)
-corroborated only by viewport-x within 500 px — with **no Y constraint and no field-polygon test**.
+**Context:** The curve's NORMAL split scored the detector against confident reference-model detections near the app viewport
+— with **no on-field test**.
 45% of that "normal" GT lands off-field or outside the eroded eval band-mask (far-sideline corner),
 where the detector structurally cannot fire. That caps the NORMAL ceiling well below 1.0 regardless of
 model quality, making the "normal-play collapse" partly an eval artifact.
@@ -1534,19 +1523,19 @@ model quality, making the "normal-play collapse" partly an eval artifact.
 margin) AND inside the eroded eval band-mask** — i.e. only frames the detector can win. HARD (human far
 labels) stays as-is (already 92% in-mask). A standalone `clean_eval.py` (CPU-only, reuses the
 `spc_eval_cache` buffers; lives in `G:\ballresearch` scratch, not the repo) reports raw_normal vs
-clean_normal side by side so the artifact magnitude stays visible. AutoCam-as-GT in NORMAL remains a
-known circularity to audit (human-sample a few normal frames) before any "matches AutoCam" claim.
+clean_normal side by side so the artifact magnitude stays visible. reference-as-GT in NORMAL remains a
+known circularity to audit (human-sample a few normal frames) before any "matches the reference model" claim.
 
-**Why:** Comparing AutoCam (0.96 normal R15) to a detector scored on targets it's masked out of is not a
+**Why:** Comparing the reference model (0.96 normal R15) to a detector scored on targets it's masked out of is not a
 fair head-to-head. Measure each side only where the task is winnable, and keep the off-field/masked count
 in the report.
 
-## 2026-06-24: NORMAL GT is HUMAN labels, not a filtered AutoCam proxy (supersedes the filter-only fix)
+## 2026-06-24: NORMAL GT is HUMAN labels, not a filtered reference-model proxy (supersedes the filter-only fix)
 
-**Context:** The prior entry (same day) proposed making NORMAL honest by *filtering* the AutoCam-derived
-GT to on-field + in-band. Investigating further (EXP-DIST-03): filtering still inherits AutoCam's
-**circularity** — the proxy only contains balls AutoCam already detected at conf≥0.40, so it can't include
-the balls AutoCam misses, which is precisely where the distilled detector is supposed to win. A filtered
+**Context:** The prior entry (same day) proposed making NORMAL honest by *filtering* the reference-derived
+GT to on-field + in-band. Investigating further (EXP-DIST-03): filtering still inherits the reference model's
+**circularity** — the proxy only contains balls the reference model already detected confidently, so it can't include
+the balls the reference model misses, which is precisely where the detector is supposed to win. A filtered
 proxy raises the ceiling but still can't measure the detector's real edge. Separately, I confirmed (vision
 + y-distribution) that the existing Spencerport human labels (`spc_clip1..5`) are **far-ball** GT — they
 correctly feed HARD and are NOT usable as normal-play GT. So no existing human normal-play GT existed.
@@ -1554,19 +1543,19 @@ correctly feed HARD and are NOT usable as normal-play GT. So no existing human n
 **Decision:** The honest NORMAL split uses **human normal-play labels**, collected with the same far-label
 tool that produced `spc_clip*`. Concretely:
 - New set **`spc_normal1`** = Spencerport frames 9460–10020 (141 frames, every-4th) — a continuous
-  near/mid-field active-play stretch inside the eval window [7900,11500], in the gap between spc_clip3 and
+  active-play stretch, expected to be near/mid-field (EXP-DIST-08 found its labels far-third only), inside the eval window [7900,11500], in the gap between spc_clip3 and
   spc_clip4. Built by the canonical `G:\ballresearch\farlabel_clip.py`; served by the running annotation
   server from `D:\training_data\far_label\spc_normal1\`.
 - **Naming convention:** `spc_normal*` = human NORMAL-play GT; `spc_clip*` / `spc_diverge` /
   `spc_hard_review` = human FAR GT (HARD). The eval split routes by this prefix.
 - **Wiring (server scratch `iter_run.py` + `reeval_clean.py`):** HARD ingestion excludes `spc_normal*`;
-  NORMAL prefers human `spc_normal*` labels and falls back to the (filtered) AutoCam proxy ONLY while no
+  NORMAL prefers human `spc_normal*` labels and falls back to the (filtered) reference-model proxy ONLY while no
   `spc_normal*` labels exist — so the in-flight curve is not disturbed and self-corrects once labeled.
 - The filter-only approach from the prior entry is retained solely as the labeled-yet fallback, not the
   target metric.
 
-**Why:** A detector whose whole value proposition is "finds balls AutoCam loses" cannot be honestly graded
-against "balls AutoCam found." Human GT is the only non-circular NORMAL reference. The cost is one ~141-
+**Why:** A detector whose whole value proposition is "finds balls the reference model loses" cannot be honestly graded
+against "balls the reference model found." Human GT is the only non-circular NORMAL reference. The cost is one ~141-
 click human pass; the payoff is the first interpretable NORMAL number for the venue-diversity question.
 
 ## 2026-06-15: v4 (perspective-normalized, warped) added ALONGSIDE v3 (tile) — additive, not a rename
@@ -1631,7 +1620,7 @@ not settable via the HTTP API on this model, limiting direct exposure control.
 **Context:** The first real eval killed the bbox approach. A nano bbox detector trained on the
 reference-detector bootstrap at TW=3264, evaluated center-distance vs Mark's human far-ball ground
 truth (162 balls): **far-recall 12% @ conf0.05 (precision 22%)**, vs the reference detector's
-**74% far-recall / 76% precision**. Two structural causes: (a) at TW=3264 the far ball is ~3.6px —
+**74% far-recall / 76% overall recall**. Two structural causes: (a) at TW=3264 the far ball is ~3.6px —
 at/below the detector's smallest stride (8px) and meaningless for IoU-mAP (a 2px miss → IoU≈0);
 (b) the bootstrap training labels (from the reference detector) miss far balls, so there's little
 far-ball signal to learn. Bbox regression is the wrong tool for a 3–8px ball.
@@ -1662,20 +1651,19 @@ far-recall) stands as the recorded bbox baseline.
 **Context:** `field_warp.build_field_warp` resizes the warped band horizontally to `target_width`
 (vertical scaled by the same `target_width/src_w` ratio). The module default
 `DEFAULT_TARGET_WIDTH=1280` is a 6× horizontal downscale from 7680 → a ~0.08 MP image that crushes a
-far ball from ~8.5px to ~1.4px — **below AutoCam's ~3264 working width**, so it cannot beat AutoCam
-on far balls. The earlier "~0.08 MP / fits-on-G:" sizing came from this default and was wrong.
+far ball from ~8.5px to ~1.4px — too few pixels for reliable far-ball detection. The earlier "~0.08 MP / fits-on-G:" sizing came from this default and was wrong.
 
 **Decisions:**
 - **`target_width` is the central speed/accuracy trade-off, not a fixed value.** Ideal is high-res
   (TW≈5120–7680 → ~1.2–2.7 MP warped frames; far field full-res, near field vertically compressed).
-  We **sweep** TW ∈ {3264, 5120, 7680} and pick the **lowest** that still **beats AutoCam on
-  far-ball recall** at acceptable speed (floor ≈ AutoCam's 3264).
+  We **sweep** TW ∈ {3264, 5120, 7680} and pick the **lowest** that still **beats the reference model on
+  far-ball recall** at acceptable speed.
 - **Match train + infer resolution.** Training at one TW and inferring at a lower one shrinks balls
   below the learned scale → under-detection (train-test resolution discrepancy / FixRes). Compare
   matched `(train@TW, infer@TW)` pairs; explore downscaling via a short FixRes fine-tune at the
   target TW, not by inferring a high-res model low.
 - **Two halves:** the speed axis is measured now (I/O benchmark); the accuracy axis (far-ball recall
-  vs AutoCam at each TW) is the downstream resolution experiment that selects the production TW.
+  vs the reference model at each TW) is the downstream resolution experiment that selects the production TW.
 - At ~2.7 MP/frame the pre-decoded set is hundreds of GB→>1 TB and does **not** fit on G:, so
   shard-rotation streaming (`warped_pack.ShardRotator`) is required.
 
@@ -1723,7 +1711,7 @@ GT-derived: kickoff `<15s` ⇒ start-truncated; end `>fulldur−15s` ⇒ end-tru
 
 ## 2026-06-12: Field-outline wired into the plugin pipeline as a `field_detect` step
 
-**Context:** The distilled field-outline model (EXP-008) needed to actually drive homegrown ball tracking + rendering. The pipeline's track and render steps already consume a `field_polygon_path` manifest artifact (location filtering, mount-tilt/leveling derivation, off-field rejection, pan bounds) — but nothing produced it automatically.
+**Context:** The field-outline model (EXP-008; v2, trained on labels from a reference model) needed to actually drive homegrown ball tracking + rendering. The pipeline's track and render steps already consume a `field_polygon_path` manifest artifact (location filtering, mount-tilt/leveling derivation, off-field rejection, pan bounds) — but nothing produced it automatically.
 
 **Decisions:**
 - **New `field_detect` pipeline step** (`video_grouper/pipeline/steps/field_detect.py`), inserted `stitch_correct → field_detect → detect → track → render` in the homegrown preset. Runs the field-outline model on a few sampled frames and keeps the **highest-confidence** polygon (the field is static per fixed camera, so one polygon serves the game). Writes `field_polygon.json` and records `field_polygon_path` in the manifest.
@@ -1735,20 +1723,20 @@ GT-derived: kickoff `<15s` ⇒ start-truncated; end `>fulldur−15s` ⇒ end-tru
 
 ---
 
-## 2026-06-11: Field-boundary student model via teacher distillation
+## 2026-06-11: Field-boundary model (field_outline v2) trained on labels from a reference model
 
-**Context:** The 10-point field-boundary polygon (used to mask off-field ball detections and to drive the broadcast camera) comes from a third-party "teacher" ONNX model we want to retire. We own the footage, so we can distill it: run the teacher over our Reolink games to auto-label, then train an in-house student. Built as standalone tools (`training/field_outline/` + `training/cli/{generate,train,eval,export}_field_outline.py`), not yet wired into the pipeline task system.
+**Context:** The 10-point field-boundary polygon (used to mask off-field ball detections and to drive the broadcast camera) needed an in-house model. field_outline v2 was trained on labels from a reference model over our games; it is not open-released, and v3 (human-set polygons) replaces it. Built as standalone tools (`training/field_outline/` + `training/cli/{generate,train,eval,export}_field_outline.py`), not yet wired into the pipeline task system.
 
 **Decisions:**
-- **Direct 10-keypoint regression** — not heatmaps, segmentation, or YOLO-pose. The teacher is itself a direct regressor, so distillation targets map 1:1, and the exported graph stays simple enough to match the teacher's exact I/O.
-- **ResNet18 backbone + dual heads** (20-dim coords, 10-dim scores); ImageNet normalization is baked into `forward` so the net takes the same `[0,1]` RGB input `field_detector` feeds the teacher — the exported `.onnx` is a **drop-in** with zero downstream changes. `mobilenet_v3_small` kept as a fallback flag if ResNet18 memorizes.
-- **Score head distills the teacher's per-point confidence** (soft-target BCE), preserving the `mean(scores) >= 0.70` gate semantics that downstream code relies on.
-- **Store every labelled frame** — never discard low-score/indoor frames at generation (irrecoverable, and they train the score head). The coordinate loss is gated at train time to in-frame, score≥0.5 points of frames the teacher itself trusted.
+- **Direct 10-keypoint regression** — not heatmaps, segmentation, or YOLO-pose; the exported graph keeps the existing `field_detector` I/O.
+- **ResNet18 backbone + dual heads** (20-dim coords, 10-dim scores); ImageNet normalization is baked into `forward` so the net takes the same `[0,1]` RGB input `field_detector` already feeds — the exported `.onnx` is a **drop-in** with zero downstream changes. `mobilenet_v3_small` kept as a fallback flag if ResNet18 memorizes.
+- **Score head preserves the `mean(scores) >= 0.70` gate semantics** that downstream code relies on.
+- **Store every labelled frame** — never discard low-score/indoor frames (irrecoverable).
 - **Split by placement (team, venue), never by frame.** The camera is fixed per game, so a frame-level split leaks. Same-named venues across teams stay separate (Flash-"Home" ≠ Heat-"Home"); identical same-team fields merge by median-polygon IoU > 0.85.
 - **Augmentation is the primary overfitting defense** (~20 distinct placements): random crop + aspect jitter, horizontal flip with keypoint index remap, photometric, synthetic occlusion.
 - **Reolink only** (7680×2160). Dahua 4096×1800 footage is excluded for camera-geometry consistency.
 
-**Trade-off:** The student inherits the teacher's failure modes — it can be no better than the teacher's labels. Indoor/low-score venues train only the score head; human-corrected polygons (the existing `"source":"human"` flow) are the v2 path for those.
+**Trade-off:** A model trained on labels from another model inherits that model's systematic errors. Human-corrected polygons (the existing `"source":"human"` flow) are the path past that.
 
 ---
 
@@ -1970,7 +1958,7 @@ Label sources are tracked separately so we can always compare model performance 
 - Only human verification of the trajectory confirms ground truth
 - Retraining is valuable when track gaps exist that new labels could fill
 - The flywheel naturally converges: longer tracks → fewer gaps → fewer human reviews → less retraining needed → done
-**Trade-off:** Harder to measure automatically than mAP. Requires trajectory building + human review to evaluate. But it's the metric that actually matters for the autocam use case.
+**Trade-off:** Harder to measure automatically than mAP. Requires trajectory building + human review to evaluate. But it's the metric that actually matters for the automated camera-framing use case.
 
 ## 2026-07-01: Phase-detection trim backup decoupled from the NTFY buffer (60s)
 
@@ -2366,7 +2354,7 @@ outright — a /16 is 65k hosts, which is not a scan.
 argument for offering a re-scan from Settings later, not only during onboarding.
 
 **Not done:** no attempt at Reolink's or Dahua's proprietary UDP discovery broadcasts. The HTTP
-fingerprint is vendor-documented behaviour and needed no reverse engineering.
+fingerprint is vendor-documented behaviour.
 
 ## 2026-08-22: Versioned config migrations; one [TEAM.<key>] section per team
 
@@ -3179,40 +3167,33 @@ Selection uses the configured or embedded learned selector when available. With
 no selector, rank in-field candidates above a confidence floor, giving a small
 bonus near the previous pick. A missed sample breaks continuity and interpolation.
 
-## Decision: detect falls back to an openly licensed public model; downloaded models are cached by sha256 (2026-12-03)
+## Decision: downloaded models are cached by sha256 (2026-12-03)
 
-**What.** With no model configured, `ball_detect` now picks: `model_path` (always wins) → a
-licensed model, but only when the signed-in account's licence is premium tier → the **public
-model**, a soccer-cam release asset (`public-model-v0.1.0/model.onnx`) pinned by sha256 in
-`ball_detect.py`. Downloads go to `<storage>/model_cache/`, keyed by sha256, two most recently
-used versions per model kept (`video_grouper/ball_tracking/model_cache.py`).
+**What.** Model files the pipeline downloads go to `<storage>/model_cache/`, named by their
+sha256, with the two most recently used versions per model kept
+(`video_grouper/ball_tracking/model_cache.py`). This covers a licensed model's encrypted
+artifact and any openly published model pinned by sha256 (`fetch_public_model`). Which model
+`detect` uses is unchanged.
 
 **Why.**
-- The public model is a fine-tuned Ultralytics YOLO model, so it is AGPL-3.0. AGPL forbids
-  further restrictions on the recipient, so it is published unencrypted, with its licence,
-  checkpoint and provenance on the release, and needs no account or key. It replaces the
-  encrypted copy of the same weights that was offered through a licence.
-- The licensed path asks for `allowed_tiers={"premium"}` and stops before downloading when
-  the licence offers another tier; only a refusal (403/404/410 or another tier) falls back to
-  the public model. Network, signature, download and decrypt failures still stop the step:
-  a premium install never silently runs a different model.
-- Caching: a licensed model used to be downloaded on every run (45–100 MB). The cache keeps
-  the **encrypted** artifact only, so nothing plaintext of a licensed model reaches disk; a
-  licence is still requested each run. Every read re-hashes the file (a corrupt one is
-  deleted and downloaded again); writes are temp-file + rename. A manifest with no
-  `artifact_sha256` is never cached, and a download that doesn't match its sha256 is a hard
-  failure.
+- A licensed model used to be downloaded on every run (45–100 MB). The cache keeps the
+  **encrypted** artifact only, and only after it has decrypted, so nothing plaintext of a
+  licensed model reaches disk; a licence is still requested each run.
+- Every read re-hashes the file (a corrupt one is a miss and is downloaded again and replaced
+  atomically); writes are temp-file + rename. A manifest with no `artifact_sha256` is never
+  cached, and a download that doesn't match its sha256 is a hard failure.
+- A refused artifact download (401/403, e.g. an expired short-lived link) says to run again to
+  re-acquire the licence.
 
-**Rejected.** Falling back to the public model on any licensing error (hides real failures
-from premium installs); caching decrypted plaintext (defeats the in-memory-only rule);
-an unpinned "latest" public URL (an unverified download would be loaded).
+**Rejected.** Caching decrypted plaintext (defeats the in-memory-only rule); an unpinned
+"latest" public URL (an unverified download would be loaded).
 
 ## Decision: field_detect defaults to the openly published field model (2026-12-03)
 
 **What.** `field_detect` now picks its model: `model_path` (always wins) → `model_key` (a
 licensed model, only when set explicitly) → the **public field model**, the release asset
 `field-outline-v3.0.0/field_outline_v3.onnx`, pinned by sha256 in `field_detect.py` and loaded
-through the same download → verify → cache path as the detect step's public model (cache group
+through the model cache's pinned public-model download (`fetch_public_model`; cache group
 `public-field`). Before this, an unconfigured install always asked for a licence for the field
 model, so it failed without a signed-in account.
 

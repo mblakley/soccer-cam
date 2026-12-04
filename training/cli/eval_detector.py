@@ -1,13 +1,16 @@
 """Held-out eval: OUR detector -> peaks -> the EXISTING tracker -> vs human GT in meters.
 
-The real bar (Mark): beat AutoCam on far balls. On the frames AutoCam loses, its own viewport sits
-~0.15 R15m from the true ball while the tracker over *good* detections hits 0.77 — so the question is
-only whether our distilled detector produces detections that good. This runs our ``HeatmapNet`` over
-the held-out game's field band (tiled to fit the 1060), extracts peaks, maps them back to source px,
-tracks them with ``world_model.reranker.track_ball``, and scores the track against the human GT in
-meters (R5/10/15), split far vs near by apparent ball size, head-to-head with the AutoCam viewport.
+The bar (Mark): far balls. This runs our ``HeatmapNet`` over the held-out game's field band (tiled
+to fit the 1060), extracts peaks, maps them back to source px, tracks them with
+``world_model.reranker.track_ball``, and scores the track against the human GT in meters
+(R5/10/15), split far vs near by apparent ball size, alongside OUR candidate ceiling (the distance
+from the GT ball to the nearest of our detections on the nearest eligible sampled frame; rows with
+no candidates are left out of the ceiling). Both are computed only over
+labelled frames where the tracker produced output, so the ceiling bounds selection on those
+frames, not on the whole game.
 
-    python -m training.cli.eval_detector --ckpt G:/ballresearch/distill/runs/hm_reolink/best.pt \
+    # RESEARCH_DIR = your research scratch directory
+    python -m training.cli.eval_detector --ckpt $RESEARCH_DIR/runs/hm_reolink/best.pt \
         --game-dir "F:/Heat_2013s/2026.05.31 - vs Spencerport gold 2 (away)" --base 24
 """
 
@@ -19,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.data_prep import distill_dataset as dd
+from training.data_prep import game_sidecars as dd
 
 
 def _blob_diam(gray: np.ndarray, hx: int, hy: int, win: int = 61) -> float:
@@ -111,8 +114,8 @@ def main() -> None:
     ap.add_argument(
         "--no-infield-gate",
         action="store_true",
-        help="disable in-field candidate gating (default: gate — the teacher was in-field "
-        "filtered, so ungated eval peaks flood the tracker with off-field distractors)",
+        help="disable in-field candidate gating (default: gate — ungated eval peaks flood the "
+        "tracker with off-field distractors)",
     )
     ap.add_argument(
         "--infield-margin",
@@ -171,8 +174,7 @@ def main() -> None:
         "--stabilize",
         action="store_true",
         help="wind-align bands to the first decoded frame before inference; OUR "
-        "metrics + the dump score against shift-corrected GT (AutoCam reference "
-        "rows keep raw GT — they ran on raw frames). EXP-DIST-57.",
+        "metrics + the dump score against shift-corrected GT. EXP-DIST-57.",
     )
     args = ap.parse_args()
 
@@ -204,11 +206,6 @@ def main() -> None:
         )
     offs = dd.seg_offsets(gj["segments"])
     balls, _ = dd.load_human_labels(vdir / "ball_labels.jsonl", offs)
-    vps = (
-        dd.load_viewport(vdir / "autocam_viewport.jsonl", offs)
-        if (vdir / "autocam_viewport.jsonl").exists()
-        else {}
-    )
     if not balls:
         raise SystemExit("no human GT (ball_labels.jsonl) in the held-out game")
     if args.span_lo is not None or args.span_hi is not None:
@@ -383,39 +380,18 @@ def main() -> None:
             flush=True,
         )
 
-    # Reference: AutoCam's OWN detections through OUR tracker (same frames/gaps). This isolates
-    # detection from selection: if it beats OUR-detector->tracker on far, our detector is the gap;
-    # if it also loses on far, selection (the tracker) is the gap, not the detector.
-    ac_track = {}
-    ac_path = vdir / "autocam_detections.jsonl"
-    if ac_path.exists():
-        ac_dets = dd.load_detections(ac_path, offs)
-        ac_cands = [
-            [Candidate(x=x, y=y, score=cf) for (x, y, cf) in ac_dets.get(f, [])]
-            for f in ef
-        ]
-        ac_track = track_ball(ac_cands, geom, frame_gaps=gaps)
-
-    # Per-ball rows: (apparent_size_px, our_err, autocam_viewport_err|None, our_candidate_ceiling|None).
-    # The goal is a head-to-head: match AutoCam on near+medium, beat it on far. That only reads cleanly
-    # if BOTH our track AND AutoCam's viewport are split by the SAME size gate — so score them together
-    # per ball and split afterward, rather than reporting AutoCam as a single blended number.
+    # Per-ball rows: (apparent_size_px, our_err, our_candidate_ceiling|None), split by the
+    # same size gate afterward.
     rows = []
     for g, gt in balls.items():
         near = min(ef, key=lambda f: abs(f - g)) if ef else None
         if near is None or abs(near - g) > args.stride or fidx[near] not in track:
             continue
-        # OUR metrics score in the (possibly) anchor-registered space the detector
-        # ran in; the AutoCam references ran on raw frames and keep raw GT.
+        # OUR metrics score in the (possibly) anchor-registered space the detector ran in.
         gw = geom.image_to_world(np.asarray([_reg_gt(g, gt)], float))[0]
-        gw_raw = geom.image_to_world(np.asarray([gt], float))[0]
         tw = geom.image_to_world(np.asarray([track[fidx[near]]], float))[0]
         our = float(np.linalg.norm(tw - gw))
         size = float(geom.expected_ball_diameter_px(np.asarray(gt))[0])
-        vpe = None
-        if g in vps:
-            vw = geom.image_to_world(np.asarray([vps[g]], float))[0]
-            vpe = float(np.linalg.norm(vw - gw_raw))
         cands = frames_cands.get(near, [])
         ce = (
             min(
@@ -429,11 +405,7 @@ def main() -> None:
             if cands
             else None
         )
-        ace = None
-        if fidx[near] in ac_track:
-            aw = geom.image_to_world(np.asarray([ac_track[fidx[near]]], float))[0]
-            ace = float(np.linalg.norm(aw - gw_raw))
-        rows.append((size, our, vpe, ce, ace))
+        rows.append((size, our, ce))
 
     def _col(rws, i):
         return [r[i] for r in rws if r[i] is not None]
@@ -444,7 +416,7 @@ def main() -> None:
         f"\n=== HELD-OUT EVAL: {gj['game_id']} "
         f"(n={len(rows)} GT balls; far = apparent <{args.far_size_px}px) ==="
     )
-    print("  goal: OUR ~= AutoCam on NEAR+MED, and OUR beats AutoCam on FAR\n")
+    print()
 
     def _band(title, rws):
         if not rws:
@@ -452,11 +424,7 @@ def main() -> None:
         print(f"  [{title}]  n={len(rws)}")
         print(f"    OUR detector -> tracker : {_hits(_col(rws, 1), args.radii)}")
         if any(r[2] is not None for r in rws):
-            print(f"    AutoCam viewport        : {_hits(_col(rws, 2), args.radii)}")
-        if any(r[4] is not None for r in rws):
-            print(f"    AutoCam dets -> OUR trk : {_hits(_col(rws, 4), args.radii)}")
-        if any(r[3] is not None for r in rws):
-            print(f"    OUR candidate ceiling   : {_hits(_col(rws, 3), args.radii)}")
+            print(f"    OUR candidate ceiling   : {_hits(_col(rws, 2), args.radii)}")
 
     _band("ALL", rows)
     _band("NEAR+MED", near_rows)
