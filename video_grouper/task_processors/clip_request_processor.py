@@ -185,6 +185,8 @@ class ClipRequestProcessor(QueueProcessor):
                     await self._release(work_item, "TTT returned another source")
                     return
                 req = claimed
+                # Decisions from here on (a release, too) are about what was claimed.
+                work_item = WorkItem(CLIP, req_id, req)
 
             # Extract clips
             segments = req.get("segments", [])
