@@ -268,7 +268,9 @@ class TTTRecordingSink(IRecordingSink):
                 {
                     "file_name": os.path.basename(str(f.file_path)),
                     "file_group": file_group,
-                    "file_size_bytes": (f.metadata or {}).get("file_size"),
+                    # Cameras report it as "size" (the search result the poller
+                    # keeps as the file's metadata).
+                    "file_size_bytes": _file_size(f),
                     "duration_seconds": None,
                     "recording_start": recording_time_iso(f.start_time, self._timezone),
                     "recording_end": recording_time_iso(f.end_time, self._timezone),
@@ -705,3 +707,16 @@ class TTTRecordingSink(IRecordingSink):
         except Exception as e:
             logger.warning("TTT: game-session update for %s failed: %s", group_dir, e)
             return False
+
+
+def _file_size(f: Any) -> int | None:
+    meta = getattr(f, "metadata", None) or {}
+    for key in ("size", "file_size"):
+        try:
+            value = int(meta[key])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    total = getattr(f, "total_size", 0)
+    return total if isinstance(total, int) and total > 0 else None
