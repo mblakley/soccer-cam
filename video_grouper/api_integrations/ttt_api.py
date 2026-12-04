@@ -471,20 +471,18 @@ class TTTApiClient:
         """Make an authenticated API request, returning parsed JSON.
 
         A 401 means TTT no longer accepts the access token although its expiry
-        hasn't passed (e.g. the session was revoked or rotated elsewhere): refresh
-        once and retry once.
+        hasn't passed (e.g. it was rotated elsewhere): the token is marked stale so
+        the next call refreshes it first. The failed call is not replayed: by then
+        the saved session may belong to someone else, or have been signed out.
         """
         self._ensure_auth()
-        used = self._access_token
-
-        def send() -> httpx.Response:
-            return self._http.request(
-                method, url, headers=self._auth_headers(), **kwargs
-            )
-
-        resp = send()
-        if resp.status_code == 401 and self._refresh_after_401(used):
-            resp = send()
+        headers = self._auth_headers()
+        resp = self._http.request(method, url, headers=headers, **kwargs)
+        if resp.status_code == 401:
+            with self._auth_lock:
+                if headers["Authorization"] == f"Bearer {self._access_token}":
+                    # Long expired (0 would read as "no expiry known").
+                    self._expires_at = 1.0
         if resp.status_code >= 400:
             raise TTTApiError(
                 f"TTT API error {method} {url} (HTTP {resp.status_code}): {resp.text}",
@@ -494,26 +492,6 @@ class TTTApiClient:
         if resp.status_code == 204:
             return None
         return resp.json()
-
-    def _refresh_after_401(self, used: str | None) -> bool:
-        """After a 401 for access token ``used``: True when a newer token is ready to
-        retry with. Another client (or thread) may already have refreshed; a failed
-        refresh starts the same backoff as :meth:`ensure_signed_in`."""
-        with self._auth_lock:
-            self._sync_from_disk()
-            if self._access_token and self._access_token != used:
-                return True  # refreshed elsewhere meanwhile
-            if not self._refresh_token_value:
-                return False
-            if time.monotonic() < self._refresh_retry_at:
-                return False
-            try:
-                self.refresh_token()
-            except Exception as exc:
-                self._refresh_retry_at = time.monotonic() + self.REFRESH_BACKOFF_SECONDS
-                logger.warning("TTT: session refresh after a 401 failed: %s", exc)
-                return False
-            return bool(self._access_token and self._access_token != used)
 
     # ------------------------------------------------------------------
     # Public API methods

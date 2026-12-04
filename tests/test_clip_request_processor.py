@@ -1210,3 +1210,56 @@ class TestDeliveryProblemReports:
         proc._report_retry_at[req["id"]] = 0.0  # the wait is over
         await proc._report_problem(item, "Waiting for the game video")
         assert len(work.called("blocked")) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_release_ttt_refused_is_retried_alone_after_the_wait(
+        self, tmp_path
+    ):
+        """Codex review round 2: no reclaim and recut on every poll."""
+        work = FakeWorkSource(errors={"blocked": RuntimeError("503")})
+        proc = _make_processor(tmp_path, work=work)
+        req = _make_request(delivery_method="youtube")
+        req["recording_source"] = {"recording_id": "capture"}
+        item = WorkItem(CLIP, req["id"], req)
+        await proc._report_problem(item, "No YouTube", retryable=False)
+        assert proc._release_pending == {req["id"]: "No YouTube"}
+
+        await proc._process_request(req)  # next poll, inside the wait
+        assert [c.verb for c in work.calls] == ["blocked"]
+
+        work.errors.clear()
+        proc._report_retry_at[req["id"]] = 0.0  # the wait is over
+        await proc._process_request(req)
+        assert [c.verb for c in work.calls] == ["blocked", "blocked"]
+        assert proc._release_pending == {}
+
+    @pytest.mark.asyncio
+    async def test_clips_that_cannot_be_joined_are_reported_not_swallowed(
+        self, tmp_path
+    ):
+        _stage_recording(tmp_path, "game-x")
+        work = FakeWorkSource()
+        proc = _make_processor(tmp_path, work=work, youtube_uploader=MagicMock())
+        req = _make_request(
+            delivery_method="youtube",
+            recording_group_dir="game-x",
+            segments=[
+                {"start_time": 1, "end_time": 6},
+                {"start_time": 9, "end_time": 14},
+            ],
+        )
+        with (
+            patch(
+                "video_grouper.utils.ffmpeg_utils.extract_clip",
+                new=AsyncMock(return_value="ok"),
+            ),
+            patch(
+                "video_grouper.utils.ffmpeg_utils.compile_clips",
+                new=AsyncMock(side_effect=RuntimeError("ffmpeg died")),
+            ),
+        ):
+            await proc._process_request(req)
+        assert [c.verb for c in work.calls] == ["claim", "blocked"]
+        assert work.calls[1].args[0] == (
+            "Soccer-Cam could not prepare the clips for delivery."
+        )

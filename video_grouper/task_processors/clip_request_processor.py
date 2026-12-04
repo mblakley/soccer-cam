@@ -77,6 +77,8 @@ class ClipRequestProcessor(QueueProcessor):
         # time.monotonic() before which a report that failed isn't sent again, by
         # request: TTT busy or down must not get the same PATCH on every poll.
         self._report_retry_at: dict[str, float] = {}
+        # Exact-recording requests whose release TTT didn't take, with the reason.
+        self._release_pending: dict[str, str] = {}
 
     @property
     def queue_type(self) -> QueueType:
@@ -103,6 +105,12 @@ class ClipRequestProcessor(QueueProcessor):
         upload_paths: list[str] = []
         try:
             source = req.get("recording_source")
+            if source is not None and req_id in self._release_pending:
+                # Already decided to hand it back; only the release failed. Retry
+                # that alone (after the wait), without claiming or cutting again.
+                if time.monotonic() >= self._report_retry_at.get(req_id, 0.0):
+                    await self._release(work_item, self._release_pending[req_id])
+                return
             if source is not None:
                 if not isinstance(source, dict):
                     return
@@ -187,10 +195,24 @@ class ClipRequestProcessor(QueueProcessor):
 
             # Dispatch on delivery method
             delivery_method = req.get("delivery_method", "external_storage")
-            if delivery_method == "youtube":
-                result = await self._upload_via_youtube(req, clip_paths)
-            elif delivery_method == "external_storage":
-                result = await self._upload_via_drive(req, clip_paths)
+            if delivery_method in ("youtube", "external_storage"):
+                try:
+                    if delivery_method == "youtube":
+                        result = await self._upload_via_youtube(req, clip_paths)
+                    else:
+                        result = await self._upload_via_drive(req, clip_paths)
+                except Exception as e:
+                    # Joining the clips (FFmpeg) failed: the same input fails the
+                    # same way, so this isn't fixed by retrying.
+                    logger.error(
+                        f"Could not prepare clip request {req_id} for delivery: {e}",
+                        exc_info=True,
+                    )
+                    self._upload_error = (
+                        "Soccer-Cam could not prepare the clips for delivery."
+                    )
+                    self._upload_error_retryable = False
+                    result = None
             else:
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"
@@ -273,11 +295,23 @@ class ClipRequestProcessor(QueueProcessor):
         self._reported_problem[work_item.id] = reason
 
     async def _release(self, work_item: WorkItem, reason: str) -> None:
-        """Give a claimed exact-recording request back for manual fulfilment."""
+        """Give a claimed exact-recording request back for manual fulfilment. If
+        TTT doesn't take it, the release alone is retried after
+        ``REPORT_RETRY_SECONDS``."""
         try:
             await self.work.blocked(work_item, reason)
         except Exception as e:
-            logger.error(f"Failed to release clip request {work_item.id}: {e}")
+            self._release_pending[work_item.id] = reason
+            self._report_retry_at[work_item.id] = (
+                time.monotonic() + self.REPORT_RETRY_SECONDS
+            )
+            logger.error(
+                f"Failed to release clip request {work_item.id} (next try in "
+                f"{int(self.REPORT_RETRY_SECONDS)}s): {e}"
+            )
+            return
+        self._release_pending.pop(work_item.id, None)
+        self._report_retry_at.pop(work_item.id, None)
 
     async def _upload_via_drive(
         self, req: dict, clip_paths: list[str]
