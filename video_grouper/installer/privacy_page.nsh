@@ -82,8 +82,17 @@ Function PrivacyPageLeave
 FunctionEnd
 
 ; Called from the Install section (64-bit registry view already set).
+; A choice that cannot be recorded stops the install before the service
+; starts, so a "no" is never lost to the default.
 !macro WriteUpdateChoice
     ${If} $UpdateChoice != ""
+        ClearErrors
         WriteRegStr HKLM "Software\${APPNAME}" "AutoUpdateChoice" "$UpdateChoice"
+        ${If} ${Errors}
+            !insertmacro WritePhase "update-choice-write-failed"
+            MessageBox MB_ICONSTOP|MB_OK "Could not record the update choice in the registry." /SD IDOK
+            SetErrorLevel 2
+            Abort
+        ${EndIf}
     ${EndIf}
 !macroend
