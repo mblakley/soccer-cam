@@ -18,22 +18,3 @@ reproduced alongside the component and listed here.
   service). Provenance, hash, and regeneration steps are in
   [`video_grouper/models/README.md`](./video_grouper/models/README.md). These
   weights must remain on the soccer-cam (open-source) side only.
-
-## Downloaded model weights
-
-### The public model — release `public-model-v0.1.0`, asset `model.onnx`
-
-- **Component:** an Ultralytics YOLO detector fine-tuned by the soccer-cam
-  project, exported to ONNX. It is not in this repository: the `detect` step
-  downloads it on first use when no other model is configured, checks it against
-  the sha256 pinned in `video_grouper/pipeline/steps/ball_detect.py`, and caches
-  it. The release carries the licence text, the training checkpoint and the
-  provenance notes.
-- **License:** **AGPL-3.0** — the same text as
-  [`video_grouper/models/LICENSE-AGPL-3.0.txt`](./video_grouper/models/LICENSE-AGPL-3.0.txt),
-  also attached to the release.
-- **Copyright:** © Ultralytics (base model and training code,
-  https://github.com/ultralytics/ultralytics); fine-tuning © the soccer-cam
-  contributors.
-- **Notes:** published unencrypted, with no account or key required, as AGPL-3.0
-  requires.

@@ -5,15 +5,15 @@ Two kinds of file go through here:
 - a **licensed** model's encrypted artifact (ciphertext only: it is decrypted in
   memory on every run, exactly as when it is downloaded, so nothing plaintext of a
   licensed model ever touches disk);
-- the **public model**, a plaintext ``.onnx`` published openly with a pinned
-  sha256.
+- a **public model**, a plaintext ``.onnx`` published openly as a soccer-cam
+  release asset with a pinned sha256 (:func:`fetch_public_model`).
 
 A file is only ever cached under the sha256 the caller expected *and* verified, so
 the cache can never hand back bytes nobody vouched for. Every read re-hashes the
-file; a mismatch (corruption, tampering, a partial copy) deletes it and reports a
-miss, so the caller simply downloads again. Writes go to a temp file in the same
+file; a mismatch (corruption, tampering, a partial copy) is reported as a miss,
+so the caller downloads again and the new copy replaces it atomically. Writes go to a temp file in the same
 directory and are renamed into place, so a crash never leaves a half-written
-entry under a real name. Each ``group`` (a licensed model key, or the public
+entry under a real name. Each ``group`` (a licensed model key, or a public
 model) keeps its ``keep`` most recently used entries; older ones are deleted.
 
 No sha256, no cache: a caller without an expected hash downloads every time.

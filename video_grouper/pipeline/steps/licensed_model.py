@@ -23,7 +23,6 @@ import base64
 import binascii
 import hashlib
 import logging
-from collections.abc import Collection
 from typing import Any
 
 from video_grouper.pipeline.base import StepContext
@@ -48,15 +47,12 @@ def acquire_licensed_model(
     channel: str | None,
     pipeline_version: str | None,
     ctx: StepContext,
-    allowed_tiers: Collection[str] | None = None,
 ) -> Any:
     """Acquire a licence + decrypted ONNX session through the entitlements port.
 
     Returns the loader's ``LoadedModel`` (``session``, ``model_key``,
     ``version``, ``tier``, ``provider``). ``pipeline_version`` defaults to this
     install's version. ``step_name`` only scopes the log/error messages.
-    ``allowed_tiers`` makes the loader stop before downloading anything when the
-    licence offers another tier (``NoEntitledModelError``).
     """
     from video_grouper.ball_tracking.model_cache import ModelCache, cache_dir
     from video_grouper.ball_tracking.secure_loader import SecureLoader
@@ -80,7 +76,6 @@ def acquire_licensed_model(
         model_key,
         channel=channel,
         pipeline_version=pipeline_version or app_pipeline_version(),
-        allowed_tiers=allowed_tiers,
     )
     logger.info(
         "%s: licensed %s v%s (%s, provider=%s)",

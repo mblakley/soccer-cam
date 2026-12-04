@@ -7,23 +7,18 @@ top-scoring candidates per sampled frame above a low score floor — game-ball
 SELECTION happens cheaply downstream in the ``ball_select`` step, where it can be
 re-tuned without re-running detection.
 
-Model source, in order of precedence:
+Model source (the freemium boundary lives at TTT, not here — see the project's
+model-tiering notes):
 
-1. **Local / bring-your-own:** ``model_path`` loads a plaintext .onnx from disk.
-   No account required. Always wins.
-2. **Licensed:** an explicit ``model_key`` always asks the signed-in
-   entitlements provider for a licence and decrypts the artifact in memory (the
-   tier is resolved server-side). With no ``model_key``, a signed-in install
-   asks for :data:`DEFAULT_MODEL_KEY` and uses it only when the licence is
-   *premium*; nothing is downloaded otherwise.
-3. **Public model:** the openly licensed model published with soccer-cam
-   (``public_model_url`` + its pinned ``public_model_sha256``), downloaded once,
-   verified, cached and loaded as plaintext. No account required. Used when no
-   account is signed in or the account has no premium model. Set
-   ``public_model_url`` empty to turn it off.
-
-Any other licensing failure (network, signature, download, decrypt) stops the
-step rather than silently running a different model.
+- **TTT-licensed:** when ``model_key`` is set, acquire a license from TTT,
+  decrypt the artifact in memory, and run inference. A *free* TTT account
+  licenses the free model; a *premium* account licenses the premium model —
+  the tier is resolved server-side.
+- **Community / bring-your-own:** when ``model_path`` is set, load a plaintext
+  .onnx from disk. No TTT account required.
+- **Neither set:** if a TTT account is signed in, ask it for the licensed model
+  (:data:`DEFAULT_MODEL_KEY`); otherwise the step stops with an error naming
+  both options. A local ``model_path`` always wins.
 
 The artifact records where the model came from (``model``), so ``ball_select``
 can find the selector that ships inside the same model version.
@@ -63,26 +58,13 @@ logger = logging.getLogger(__name__)
 # The licensed model a signed-in install asks for when no model is configured.
 DEFAULT_MODEL_KEY = "ball_detection"
 
-# The openly licensed default model: a soccer-cam release asset, pinned by hash.
-# The release carries the model's licence text and provenance notes.
-PUBLIC_MODEL_URL = (
-    "https://github.com/mblakley/soccer-cam/releases/download/"
-    "public-model-v0.1.0/model.onnx"
-)
-PUBLIC_MODEL_SHA256 = "07c0b25cd7f22c31b64d20d5d0567487fe735fafc8958271703718c14de58423"
-
 
 class BallDetectStepConfig(BaseModel):
-    # Sources, in precedence order (see the module docstring):
+    # Pick exactly one source:
+    #   model_key:  ask TTT for a license + encrypted artifact (TTT free/premium)
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
-    #   model_key:  always use the licensed model with this key
-    #   (neither):  premium licence if the signed-in account has one, else the
-    #               public model below
     model_key: str | None = None
     model_path: str | None = None
-    # The public model; set public_model_url to "" to disable it.
-    public_model_url: str | None = PUBLIC_MODEL_URL
-    public_model_sha256: str | None = PUBLIC_MODEL_SHA256
     box_format: BoxFormat | None = None
     ball_class: int | None = None
     detect_channel: str | None = None  # canary / beta / stable
@@ -225,99 +207,15 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 "selector_sha256": digest,
             }
 
-        if cfg.model_key:
-            loaded = await asyncio.to_thread(
-                acquire_licensed_model,
-                self.name,
-                cfg.model_key,
-                cfg.detect_channel,
-                cfg.detect_pipeline_version,
-                ctx,
-            )
-            return self._licensed(cfg.model_key, loaded, ctx)
-
-        loaded = await asyncio.to_thread(self._premium_if_entitled, ctx)
-        if loaded is not None:
-            return self._licensed(DEFAULT_MODEL_KEY, loaded, ctx)
-
-        if not cfg.public_model_url:
-            raise RuntimeError(
-                "detect: no model available. Sign in to an account with a licensed "
-                "model, set model_path to a local .onnx, or set public_model_url."
-            )
-        return await self._open_public_model(ctx)
-
-    def _premium_if_entitled(self, ctx: StepContext) -> Any:
-        """The premium licensed model if a signed-in account has one, else None.
-
-        Runs in a worker thread: asking the provider whether it is signed in can
-        block. Only "no premium model here" returns None; every other licensing
-        failure propagates.
-        """
-        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
-
-        cfg = self.config
-        entitlements = ctx.entitlements
-        if entitlements is None or not entitlements.available:
-            return None
-        try:
-            return acquire_licensed_model(
-                self.name,
-                DEFAULT_MODEL_KEY,
-                cfg.detect_channel,
-                cfg.detect_pipeline_version,
-                ctx,
-                {"premium"},
-            )
-        except NoEntitledModelError as exc:
-            if not cfg.public_model_url:
-                raise
-            logger.info("detect: no premium model (%s); using the public model", exc)
-            return None
-
-    async def _open_public_model(self, ctx: StepContext) -> tuple[Any, dict]:
-        from video_grouper.ball_tracking.model_cache import (
-            ModelCache,
-            cache_dir,
-            fetch_public_model,
-            normalize_sha256,
+        model_key = cfg.model_key or DEFAULT_MODEL_KEY
+        loaded = await asyncio.to_thread(
+            acquire_licensed_model,
+            self.name,
+            model_key,
+            cfg.detect_channel,
+            cfg.detect_pipeline_version,
+            ctx,
         )
-
-        cfg = self.config
-        url = cfg.public_model_url
-        sha = normalize_sha256(cfg.public_model_sha256)
-        if not url:
-            raise RuntimeError("detect: public_model_url is not set")
-        if sha is None:
-            raise RuntimeError(
-                "detect: public_model_url needs public_model_sha256 (64 hex "
-                "characters); an unpinned download is never loaded."
-            )
-        path = await asyncio.to_thread(
-            fetch_public_model,
-            url,
-            sha,
-            ModelCache(cache_dir(ctx.storage_path)),
-        )
-        use_gpu = cfg.device.startswith(("cuda", "gpu"))
-        session = await asyncio.to_thread(create_session, path, use_gpu)
-        selector = embedded_selector(session)
-        digest = selector_digest(selector) if selector is not None else None
-        if selector is not None:
-            ctx.model_payloads[f"sha256:{digest}"] = selector
-        logger.info("detect: public model %s", sha[:12])
-        # Recorded as a local file: ball_select reopens it from the cache by path.
-        return session, {
-            "source": "path",
-            "path": str(path),
-            "selector_sha256": digest,
-            "public_sha256": sha,
-        }
-
-    def _licensed(
-        self, model_key: str, loaded: Any, ctx: StepContext
-    ) -> tuple[Any, dict]:
-        cfg = self.config
 
         selector = embedded_selector(loaded.session)
         if selector is not None:

@@ -38,11 +38,8 @@ def test_loads_through_the_port_with_soccer_cams_own_keys():
     args = loader_cls.call_args
     assert args.args[0] is ent and args.args[1] == ["k1", "k2"]
     loader_cls.return_value.acquire.assert_called_once_with(
-        "ball-v3", channel="beta", pipeline_version="2.0", allowed_tiers=None
+        "ball-v3", channel="beta", pipeline_version="2.0"
     )
-    # The encrypted artifact is cached under the shared-data root.
-    cache = args.kwargs["cache"]
-    assert cache.root == Path("s") / "model_cache"
 
 
 def test_pipeline_version_defaults_to_this_install():
@@ -54,7 +51,7 @@ def test_pipeline_version_defaults_to_this_install():
         loader_cls.return_value.acquire.return_value = loaded
         build_secure_loader_session("detect", "k", None, None, _ctx(ent))
     loader_cls.return_value.acquire.assert_called_once_with(
-        "k", channel=None, pipeline_version=VERSION, allowed_tiers=None
+        "k", channel=None, pipeline_version=VERSION
     )
 
 
