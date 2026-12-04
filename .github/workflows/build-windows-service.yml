@@ -11,10 +11,19 @@ jobs:
   build:
     name: Build Windows Service
     runs-on: windows-latest
+    # actions: read lets the signing steps (off by default) hand an uploaded
+    # artifact to the signing service.
+    permissions:
+      actions: read
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       build_number: ${{ steps.version.outputs.build_number }}
     env:
+      # Code signing is OFF until the repository variable SIGNPATH_ENABLED is
+      # set to "true" (see docs/CODE_SIGNING.md), and then applies to release
+      # tags only.
+      SIGNING: ${{ vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') }}
       # The NSIS release the installer is built with (see "Cache NSIS").
       NSIS_VERSION: "3.13"
       NSIS_SHA256: ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8
@@ -284,10 +293,96 @@ jobs:
         }
         Add-Content -Path $env:GITHUB_ENV -Value "MAKENSIS=$makensis"
 
-    - name: Build installer
+    # --- Signing, request 1 of 2: the executables and the uninstaller ---------
+    # The installer packs these, so they are signed before it is built. Each
+    # request waits for an approver to approve it by hand.
+    - name: Collect the executables and uninstaller to sign
+      if: env.SIGNING == 'true'
+      shell: pwsh
       run: |
-        & $env:MAKENSIS /DVERSION=${{ env.VERSION }} /DBUILD_NUMBER=${{ env.BUILD_NUMBER }} video_grouper/installer/installer.nsi
+        $dir = Join-Path $env:GITHUB_WORKSPACE "signing\inner"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        & $env:MAKENSIS /DVERSION=${{ env.VERSION }} /DBUILD_NUMBER=${{ env.BUILD_NUMBER }} "/DUNINSTALLER_OUT=$dir\uninstall.exe" video_grouper/installer/installer.nsi
         if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+        Copy-Item video_grouper\dist\SoccerCam\SoccerCamService.exe, video_grouper\dist\SoccerCam\SoccerCamTray.exe $dir
+
+    - name: Upload the executables and uninstaller
+      if: env.SIGNING == 'true'
+      id: unsigned-inner
+      uses: actions/upload-artifact@v7
+      with:
+        name: unsigned-inner
+        path: signing/inner/
+        if-no-files-found: error
+
+    - name: Sign the executables and uninstaller
+      if: env.SIGNING == 'true'
+      uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+      with:
+        api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+        organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+        signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        artifact-configuration-slug: inner
+        github-artifact-id: ${{ steps.unsigned-inner.outputs.artifact-id }}
+        parameters: |
+          productVersion: "${{ env.VERSION }}.${{ env.BUILD_NUMBER }}"
+        wait-for-completion-timeout-in-seconds: 7200
+        output-artifact-directory: signing/inner-signed
+
+    - name: Put the signed executables back into the bundle
+      if: env.SIGNING == 'true'
+      shell: pwsh
+      run: |
+        foreach ($name in "SoccerCamService.exe", "SoccerCamTray.exe", "uninstall.exe") {
+          $status = (Get-AuthenticodeSignature "signing\inner-signed\$name").Status
+          if ($status -ne "Valid") { throw "$name came back with signature status $status" }
+        }
+        Copy-Item signing\inner-signed\SoccerCamService.exe, signing\inner-signed\SoccerCamTray.exe video_grouper\dist\SoccerCam -Force
+
+    - name: Build installer
+      shell: pwsh
+      run: |
+        $signing = @()
+        if ($env:SIGNING -eq "true") {
+          $signing = @("/DSIGNED_UNINSTALLER=$env:GITHUB_WORKSPACE\signing\inner-signed\uninstall.exe")
+        }
+        & $env:MAKENSIS /DVERSION=${{ env.VERSION }} /DBUILD_NUMBER=${{ env.BUILD_NUMBER }} @signing video_grouper/installer/installer.nsi
+        if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+
+    # --- Signing, request 2 of 2: the installer -------------------------------
+    - name: Upload the unsigned installer
+      if: env.SIGNING == 'true'
+      id: unsigned-installer
+      uses: actions/upload-artifact@v7
+      with:
+        name: unsigned-installer
+        path: video_grouper/dist/SoccerCamSetup.exe
+        if-no-files-found: error
+
+    - name: Sign the installer
+      if: env.SIGNING == 'true'
+      uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+      with:
+        api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+        organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+        signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        artifact-configuration-slug: installer
+        github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+        parameters: |
+          productVersion: "${{ env.VERSION }}.${{ env.BUILD_NUMBER }}"
+        wait-for-completion-timeout-in-seconds: 7200
+        output-artifact-directory: signing/installer-signed
+
+    - name: Replace the installer with the signed one
+      if: env.SIGNING == 'true'
+      shell: pwsh
+      run: |
+        $signed = "signing\installer-signed\SoccerCamSetup.exe"
+        $status = (Get-AuthenticodeSignature $signed).Status
+        if ($status -ne "Valid") { throw "the installer came back with signature status $status" }
+        Copy-Item $signed video_grouper\dist\SoccerCamSetup.exe -Force
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v7
@@ -323,6 +418,10 @@ jobs:
 
           ## Windows Installer
           Download and run `SoccerCamSetup.exe` to install the Windows application.
+
+          ## Code signing policy
+          See the [Code signing policy](https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md)
+          and the [privacy policy](https://github.com/${{ github.repository }}/blob/main/PRIVACY.md).
         files: |
           artifacts/SoccerCamSetup.exe
       env:
