@@ -3166,3 +3166,24 @@ per-recording state.
 Selection uses the configured or embedded learned selector when available. With
 no selector, rank in-field candidates above a confidence floor, giving a small
 bonus near the previous pick. A missed sample breaks continuity and interpolation.
+
+## Decision: downloaded models are cached by sha256 (2026-12-03)
+
+**What.** Model files the pipeline downloads go to `<storage>/model_cache/`, named by their
+sha256, with the two most recently used versions per model kept
+(`video_grouper/ball_tracking/model_cache.py`). This covers a licensed model's encrypted
+artifact and any openly published model pinned by sha256 (`fetch_public_model`). Which model
+`detect` uses is unchanged.
+
+**Why.**
+- A licensed model used to be downloaded on every run (45–100 MB). The cache keeps the
+  **encrypted** artifact only, and only after it has decrypted, so nothing plaintext of a
+  licensed model reaches disk; a licence is still requested each run.
+- Every read re-hashes the file (a corrupt one is a miss and is downloaded again and replaced
+  atomically); writes are temp-file + rename. A manifest with no `artifact_sha256` is never
+  cached, and a download that doesn't match its sha256 is a hard failure.
+- A refused artifact download (401/403, e.g. an expired short-lived link) says to run again to
+  re-acquire the licence.
+
+**Rejected.** Caching decrypted plaintext (defeats the in-memory-only rule); an unpinned
+"latest" public URL (an unverified download would be loaded).
