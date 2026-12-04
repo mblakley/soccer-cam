@@ -47,6 +47,8 @@ class ClipRequestProcessor(QueueProcessor):
 
     # After a delivery-problem report fails, wait this long before sending it again.
     REPORT_RETRY_SECONDS = 300.0
+    # Failures in a row to prepare a request's clips before it's treated as permanent.
+    PREPARE_ATTEMPTS = 3
 
     def __init__(
         self,
@@ -79,6 +81,8 @@ class ClipRequestProcessor(QueueProcessor):
         self._report_retry_at: dict[str, float] = {}
         # Exact-recording requests whose release TTT didn't take, with the reason.
         self._release_pending: dict[str, str] = {}
+        # Consecutive failures to prepare a request's clips for delivery, by request.
+        self._prepare_failures: dict[str, int] = {}
 
     @property
     def queue_type(self) -> QueueType:
@@ -202,17 +206,24 @@ class ClipRequestProcessor(QueueProcessor):
                     else:
                         result = await self._upload_via_drive(req, clip_paths)
                 except Exception as e:
-                    # Joining the clips (FFmpeg) failed: the same input fails the
-                    # same way, so this isn't fixed by retrying.
+                    # Joining the clips (FFmpeg) failed. It may pass next time (a
+                    # full disk); after PREPARE_ATTEMPTS failures in a row it is taken
+                    # to be the clips themselves, and an exact-recording request is
+                    # handed back.
+                    failures = self._prepare_failures.get(req_id, 0) + 1
+                    self._prepare_failures[req_id] = failures
                     logger.error(
-                        f"Could not prepare clip request {req_id} for delivery: {e}",
+                        f"Could not prepare clip request {req_id} for delivery "
+                        f"(failure {failures} of {self.PREPARE_ATTEMPTS}): {e}",
                         exc_info=True,
                     )
                     self._upload_error = (
                         "Soccer-Cam could not prepare the clips for delivery."
                     )
-                    self._upload_error_retryable = False
+                    self._upload_error_retryable = failures < self.PREPARE_ATTEMPTS
                     result = None
+                else:
+                    self._prepare_failures.pop(req_id, None)
             else:
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"

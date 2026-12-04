@@ -536,3 +536,16 @@ def test_confirming_a_saved_upload_signs_in_first():
     ):
         assert up.confirm_upload_settled("vid") == "present"
     poll.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_reel_update_answered_with_a_non_json_page_is_not_recorded():
+    """Codex review round 3: a gateway's 200 maintenance page is a failure (None), so
+    the "failed" report keeps retrying instead of leaving the loop."""
+    client = MomentApiClient.__new__(MomentApiClient)
+    resp = MagicMock()
+    resp.raise_for_status.return_value = None
+    resp.json.side_effect = ValueError("not JSON")
+    client._client = MagicMock()
+    client._client.patch = AsyncMock(return_value=resp)
+    assert await client.update_highlight("h-1", status="failed") is None

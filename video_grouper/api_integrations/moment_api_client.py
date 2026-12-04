@@ -301,6 +301,8 @@ class MomentApiClient:
             )
             resp.raise_for_status()
             return resp.json()
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
+            # ValueError: a 200 that isn't JSON (a gateway's maintenance page)
+            # isn't the server recording the update either.
             logger.error("Failed to update highlight %s: %s", highlight_id, exc)
             return None
