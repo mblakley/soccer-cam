@@ -168,6 +168,7 @@ storage_path/
   +-- video_queue_state.json        # Persisted video processing queue
   +-- upload_queue_state.json       # Persisted upload queue
   +-- ntfy_service_state.json       # NTFY pending requests
+  +-- clip_youtube_uploads.json     # Clips/highlights on YouTube whose id the server hasn't recorded yet
   |
   +-- logs/
   |     +-- video_grouper.log       # Application log (rotated daily)

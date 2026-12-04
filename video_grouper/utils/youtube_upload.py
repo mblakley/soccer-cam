@@ -613,6 +613,11 @@ class YouTubeUploader:
             self._long_uploads_status = status
         return status
 
+    def confirm_upload_settled(self, video_id: str) -> str:
+        """Public form of the post-upload check, for callers that saved an id
+        from an earlier attempt: "processed", "present" or "discarded"."""
+        return self._confirm_upload_settled(video_id)
+
     def _confirm_upload_settled(self, video_id: str) -> str:
         """Watch a freshly uploaded video long enough to trust it.
 
@@ -686,6 +691,7 @@ class YouTubeUploader:
         privacy_status: str = "unlisted",
         playlist_id: str | None = None,
         on_progress: Callable[[int], None] | None = None,
+        on_video_id: Callable[[str], None] | None = None,
     ) -> str | None:
         """Upload a video to YouTube.
 
@@ -699,6 +705,12 @@ class YouTubeUploader:
             on_progress: Optional callable(percent_int 0-100) invoked after each
                 chunk upload completes. Exceptions raised by the callback are
                 caught and logged; they never abort the upload.
+            on_video_id: Optional callable(video_id) invoked as soon as YouTube
+                has accepted the upload and assigned its id, before the
+                processing check (up to UPLOAD_SETTLE_TIMEOUT_SECONDS) and
+                the playlist step. A caller can save the id there so a
+                restart does not upload the same file again. Exceptions it
+                raises are caught and logged.
 
         Returns:
             str: Video ID if upload was successful, None otherwise
@@ -860,6 +872,11 @@ class YouTubeUploader:
                 video_id = response["id"]
                 logger.info(f"Upload transferred: {title} (ID: {video_id})")
                 logger.info(f"Upload completed in {total_time:.1f}s")
+                if on_video_id is not None:
+                    try:
+                        on_video_id(video_id)
+                    except Exception as cb_exc:
+                        logger.warning("on_video_id callback raised: %s", cb_exc)
 
                 # A returned id does not mean the video survived -- YouTube can
                 # accept an upload and then destroy it. Confirm before telling
