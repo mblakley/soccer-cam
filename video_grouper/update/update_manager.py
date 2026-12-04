@@ -27,7 +27,7 @@ UPDATE_API_URL_ENV = "SOCCER_CAM_UPDATE_API_URL"
 
 # App releases are tagged vX.Y.Z. Other releases in the same repository (model
 # releases such as field-outline-v3.0.0) are never app updates.
-_APP_TAG_RE = re.compile(r"v(\d+\.\d+\.\d+)")
+_APP_TAG_RE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)")
 
 
 def app_version(tag_name: str) -> Version | None:
