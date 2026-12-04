@@ -1235,6 +1235,37 @@ class TTTApiClient:
         logger.debug("Updating recording %s: step %s=%s", recording_id, step_id, status)
         return self._request("PATCH", url, json=body)
 
+    def mark_recording_video_unavailable(
+        self, recording_id: str, video_url: str, reason: str
+    ) -> dict[str, Any] | None:
+        """A published video of the recording no longer plays (blocked by YouTube).
+
+        POST {api_base_url}/api/internal/device-link/recordings/{recording_id}/video-unavailable
+
+        TTT shows the reason instead of the player; publishing the same video
+        again (auto_match_video) clears it. Returns ``{"marked": n}``.
+        """
+        url = (
+            f"{self.api_base_url}/api/internal/device-link/recordings/"
+            f"{recording_id}/video-unavailable"
+        )
+        return self._request(
+            "POST", url, json={"video_url": video_url, "reason": reason[:300]}
+        )
+
+    def mark_recording_video_available(
+        self, recording_id: str, video_url: str
+    ) -> dict[str, Any] | None:
+        """Undo mark_recording_video_unavailable: the video plays again.
+
+        POST {api_base_url}/api/internal/device-link/recordings/{recording_id}/video-available
+        """
+        url = (
+            f"{self.api_base_url}/api/internal/device-link/recordings/"
+            f"{recording_id}/video-available"
+        )
+        return self._request("POST", url, json={"video_url": video_url})
+
     def enhanced_heartbeat(
         self, service_id: str, metrics: dict
     ) -> dict[str, Any] | None:
