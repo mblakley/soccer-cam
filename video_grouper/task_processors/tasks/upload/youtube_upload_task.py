@@ -46,12 +46,12 @@ def _only_recheck_needed(group_dir: str) -> bool:
     try:
         for sub in os.listdir(group_dir):
             sub_dir = os.path.join(group_dir, sub)
-            if not os.path.isdir(sub_dir):
+            if sub == "clips" or not os.path.isdir(sub_dir):
                 continue
             for name in os.listdir(sub_dir):
-                if name.endswith("-raw.mp4") and os.path.exists(
-                    os.path.join(sub_dir, name.replace("-raw.mp4", ".mp4"))
-                ):
+                # A tracked video, whether or not its full-field "-raw.mp4" is
+                # still beside it (that one may be deleted once uploaded).
+                if name.endswith(".mp4") and not name.endswith("-raw.mp4"):
                     return False  # a processed video still to upload
     except OSError:
         pass
