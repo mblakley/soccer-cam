@@ -275,9 +275,8 @@ class TTTWorkSource(IWorkSource):
                     return None
                 if exc.status_code != 400:
                     raise
-                # It's no longer pending. Decide from its status now, not from the
-                # wording of TTT's message: TTT checks the request is ours
-                # before it refuses a start, so "in progress" is our earlier claim.
+                # It's no longer pending. Decide from its status and camera manager
+                # now, not from the wording of TTT's message.
                 return await self._clip_claim_after_refused_start(item, exc)
             return result if isinstance(result, dict) else {}
         if item.kind == HIGHLIGHT_REEL:
