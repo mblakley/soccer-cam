@@ -96,7 +96,9 @@ If your game videos live elsewhere (e.g., a NAS mount), change `STORAGE.path` in
 
 ## Ball detection (homegrown ONNX, GPU-capable)
 
-Soccer-cam ships a homegrown ball-detection provider that runs an ONNX model via onnxruntime. The model is **licensed** — fetched at runtime via Team Tech Tools using the user's account, decrypted in memory, and never written to disk. Premium tier required.
+Soccer-cam ships a homegrown ball-detection provider that runs an ONNX model via onnxruntime. The model is **licensed** — fetched at runtime via Team Tech Tools using the user's account, decrypted in memory, and never written to disk in plaintext. The encrypted file is cached in `<STORAGE.path>/model_cache/` by its sha256, so a version is not downloaded again while it stays cached; the two most recently used versions are kept. Premium tier required.
+
+The `field_detect` step (the field boundary) needs no account. It uses `model_path` if set, then a licensed model only when `model_key` is set, and otherwise the public field model: a soccer-cam release asset (GPL-3.0) pinned by sha256, downloaded once into the same cache and verified. Set `public_model_url` empty to turn it off.
 
 ### Prerequisites
 

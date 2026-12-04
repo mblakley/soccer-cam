@@ -46,7 +46,7 @@ V4_PATIENCE = 15
 V4_FREEZE = 8
 V4_HSV_V = 0.2
 # Default warped resolution (the swept speed/accuracy knob; production value is
-# chosen by the downstream resolution experiment vs AutoCam, NOT the 1280 warp default).
+# chosen by the downstream resolution experiment, NOT the 1280 warp default).
 V4_TARGET_WIDTH = 7680
 # Persistent-worker DataLoader: the fix for the v3 starvation (workers=0).
 V4_WORKERS = 8

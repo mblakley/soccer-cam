@@ -120,7 +120,7 @@ from video_grouper.web import chrome
 
 logger = logging.getLogger(__name__)
 
-# Panorama geometry for the Duo 3, measured from /proc/hdal/vprc/info: two
+# Panorama geometry for the Duo 3: two
 # 3840-wide halves butt-joined at x=3840 with no crop, blended over 2*blend_w.
 PANORAMA_W = 7680
 PANORAMA_H = 2160

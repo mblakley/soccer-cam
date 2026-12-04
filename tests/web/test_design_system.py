@@ -239,6 +239,20 @@ def test_training_tools_use_the_shared_sheet(path: Path):
 # ---------------------------------------------------------------------------
 
 
+def test_fonts_are_served_by_the_app_not_a_font_service():
+    """Opening a page must not contact a third party: the fonts come from
+    ``static/fonts`` with their licences beside them."""
+    linked = chrome.page("T", "<main></main>")
+    assert '<link rel="stylesheet" href="/static/fonts/fonts.css">' in linked
+    assert "googleapis" not in linked and "gstatic" not in linked
+    fonts = chrome.STATIC_DIR / "fonts"
+    css = (fonts / "fonts.css").read_text(encoding="utf-8")
+    for url in re.findall(r"url\(([^)]+)\)", css):
+        assert (fonts / url).is_file(), url
+    for family in ("barlowcondensed", "inter", "jetbrainsmono"):
+        assert (fonts / f"OFL-{family}.txt").is_file()
+
+
 def test_every_page_ships_the_stylesheet_and_a_tally():
     """Linked or inlined, but never absent -- and always with a capture strip."""
     linked = chrome.page("T", "<main></main>")

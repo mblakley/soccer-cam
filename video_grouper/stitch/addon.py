@@ -50,7 +50,11 @@ def check() -> str | None:
         return HOW_TO_ENABLE
     missing = [
         str(p)
-        for p in (root / "vpe" / "stitch_apply.py", root / "runtime" / "camsh.py")
+        for p in (
+            root / "vpe" / "stitch_apply.py",
+            root / "vpe" / "seam_capture.py",
+            root / "runtime" / "camsh.py",
+        )
         if not p.is_file()
     ]
     if missing:

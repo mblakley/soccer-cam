@@ -59,10 +59,10 @@ from video_grouper.pipeline.manifest import PipelineManifest
 
 logger = logging.getLogger(__name__)
 
-# Per-frame viewport log. One JSON line per rendered frame, in Once AutoCam's
-# format ({"xy": [cx, cy], "f": frame, "t": seconds}) so our broadcast camera
-# aim can be diffed against AutoCam's the same way. ``xy`` is the source-pixel
-# the centre of the output frame maps back to. On its own child logger so an
+# Per-frame viewport log. One JSON line per rendered frame
+# ({"xy": [cx, cy], "f": frame, "t": seconds}), the same per-frame format as the
+# AutoCam provider's sidecar, so either provider's camera aim reads the same
+# way. ``xy`` is the source-pixel the centre of the output frame maps back to. On its own child logger so an
 # operator can route or silence the per-frame volume without touching the
 # step's normal logging.
 viewport_logger = logging.getLogger(__name__ + ".viewport")
@@ -105,7 +105,7 @@ class RenderStepConfig(BaseModel):
     # Allowed black top-cap (deg of source above the top edge). 0 = strict no-cap.
     # A positive value lets the camera aim up into a bounded cap rather than dumping
     # foreground when the ball is far upfield — matching a side-mounted broadcast
-    # camera that keeps a small sky cap (AutoCam's own renders show the same cap).
+    # camera that keeps a small sky cap.
     render_top_cap_deg: float = 8.0
     # Manifest key of the camera_path/1 artifact (from the plan_camera step). The
     # command stream is REQUIRED — a configured key with no artifact in the manifest
@@ -574,7 +574,7 @@ def _render_video(
                             out_w,
                             out_h,
                         )
-                        # AutoCam-format per-frame viewport line: where the
+                        # Per-frame viewport line: where the
                         # centre of this output frame points in source pixels.
                         cx, cy = yaw_pitch_to_pixel(
                             view_yaw,

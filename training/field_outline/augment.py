@@ -1,9 +1,9 @@
-"""Keypoint-aware augmentation for field-boundary distillation.
+"""Keypoint-aware augmentation for the field-boundary model.
 
 With only ~20 distinct camera placements, augmentation — not model
-capacity — is what makes the student generalize. Everything operates on
+capacity — is what makes the model generalize. Everything operates on
 the stored ~1920px RGB frame and transforms the 10 keypoints in lockstep,
-then squashes to the teacher's 768x384 input geometry.
+then squashes to the model's 768x384 input geometry.
 
 Coordinates are normalized ``[0, 1]`` throughout. The 10 points are
 ordered: 0-4 near sideline left->right, 5-9 far boundary right->left.
@@ -23,7 +23,7 @@ from training.field_outline import INPUT_H, INPUT_W, NUM_KEYPOINTS
 # after mirroring. near i -> 4-i, far i -> 14-i.
 FLIP_REMAP = np.array([4, 3, 2, 1, 0, 9, 8, 7, 6, 5], dtype=np.int64)
 
-# A point with teacher score below this is not used for coordinate loss.
+# A point with a label score below this is not used for coordinate loss.
 COORD_SCORE_MIN = 0.5
 
 # Crop sampling ranges.
@@ -143,7 +143,7 @@ def augment_sample(
     Returns ``(image, kpts, scores, in_frame)``:
       - ``image``: ``float32`` RGB ``[0, 1]`` of shape ``(384, 768, 3)``
       - ``kpts``: ``(10, 2)`` normalized, clamped to ``[0, 1]``
-      - ``scores``: ``(10,)`` teacher scores, reordered on flip and zeroed
+      - ``scores``: ``(10,)`` label scores, reordered on flip and zeroed
         for points pushed out of frame
       - ``in_frame``: ``(10,)`` bool — points eligible for coordinate loss
 

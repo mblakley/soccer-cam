@@ -181,9 +181,19 @@ def _camera_settings_samples():
 def render_all() -> dict[str, str]:
     """Return ``{filename: html}``: every served page, plus notable states
     and the four tally swatches. See ``_GROUPS`` for which is which."""
+    from video_grouper.task_processors.update_check_processor import UpdateStatus
     from video_grouper.web import auth_server, config_editor, stitch_calibration
     from video_grouper.web.setup import router as setup_router
 
+    update_status = UpdateStatus(
+        current_version="0.3.6",
+        auto_update=False,
+        source_url="https://api.github.com/repos/example/soccer-cam/releases/latest",
+        source="default",
+        next_check_at=0.0,
+        last_check_at=1764766800.0,
+        last_check_outcome="up to date",
+    )
     dash = auth_server._DASHBOARD_BODY
     for placeholder, value in {
         "__AUTH_FLAGS_BANNER__": "",
@@ -195,6 +205,7 @@ def render_all() -> dict[str, str]:
         "&ldquo;Rochester Flash 2013&rdquo;.</p>",
         "__TRAY_BLOCK__": '<p><span class="status-dot on"></span>'
         "Running &mdash; AutoCam parented.</p>",
+        "__UPDATES_BLOCK__": auth_server._render_updates_section(update_status),
         "__QUEUES_BLOCK__": auth_server._render_queues_section(_STATUS),
         "__CAMERAS_BLOCK__": auth_server._render_cameras_section(_STATUS),
         "__GAMES_BLOCK__": auth_server._render_games_section(_GAMES),
@@ -393,6 +404,7 @@ def write_to(out: Path) -> Path:
         out / "first-recording",
         dirs_exist_ok=True,
     )
+    shutil.copytree(chrome.STATIC_DIR / "fonts", out / "fonts", dirs_exist_ok=True)
     pages = render_all()
     pages["index.html"] = _index(list(pages))
     for name, html in pages.items():
@@ -400,6 +412,7 @@ def write_to(out: Path) -> Path:
         # drop auto-refresh so pages hold still while you look at them.
         html = html.replace("/static/soccer-cam.css", "soccer-cam.css")
         html = html.replace("/static/first-recording/", "first-recording/")
+        html = html.replace("/static/fonts/", "fonts/")
         html = html.replace('href="/#games"', 'href="dashboard.html#games"')
         html = html.replace('<meta http-equiv="refresh" content="10">', "")
         # Point the topbar at the rendered files so the preview is browsable

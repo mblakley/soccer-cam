@@ -117,6 +117,31 @@ Run:
 uv run python run.py
 ```
 
+### Upgrading from 0.5.x (VideoGrouper)
+
+Releases up to 0.5.14 installed the app as **VideoGrouper**. From 1.0.0 it is **Soccer-Cam**,
+with a new service name, install folder and data folder, so a 0.5.x install does not upgrade
+itself to 1.0.0. Move over by hand:
+
+1. **Turn off automatic updates in 0.5.x.** In `C:\ProgramData\VideoGrouper\config.ini`, set
+   `auto_update = false` under `[APP]`, then restart the VideoGrouper service (or reboot).
+2. **Uninstall VideoGrouper** from *Settings → Apps*. The uninstaller removes the program and
+   its service and leaves `C:\ProgramData\VideoGrouper` and your video folder in place.
+3. **Install Soccer-Cam 1.0.0** with `SoccerCamSetup.exe` from the
+   [Releases page](https://github.com/mblakley/soccer-cam/releases).
+4. **Bring your settings across**, either way:
+   - Copy `C:\ProgramData\VideoGrouper\config.ini` to `C:\ProgramData\SoccerCam\config.ini`,
+     then restart the Soccer-Cam service (or reboot). Soccer-Cam keeps using the video folder in
+     `[STORAGE] path` (by default `C:\ProgramData\VideoGrouper\storage`), and the YouTube,
+     Google Drive and Team Tech Tools sign-ins kept inside it. The copied file still says
+     `auto_update = false`; set it back to `true` if you want automatic updates.
+   - Or run setup again from the dashboard. To keep your videos and sign-ins, enter your old
+     storage folder (`[STORAGE] path` in the old `config.ini`) on the Storage step.
+5. **Keep `C:\ProgramData\VideoGrouper`** while `[STORAGE] path` points inside it, which is the
+   default. To tidy up, stop the Soccer-Cam service, move the storage folder, update
+   `[STORAGE] path` to match, start the service and check the dashboard. Only then delete the
+   old folder.
+
 ---
 
 ## Step 4: Record a Game

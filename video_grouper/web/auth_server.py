@@ -92,6 +92,7 @@ _DASHBOARD_BODY = """\
     <li><a href="#auth">Authentication</a></li>
     <li><a href="#youtube">YouTube</a></li>
     <li><a href="#tray">Tray</a></li>
+    <li><a href="#updates">Updates</a></li>
     <li><a href="#pipeline">Pipeline</a></li>
     <li><a href="#cameras">Cameras</a></li>
     <li><a href="#downloads">Failing downloads</a></li>
@@ -123,6 +124,11 @@ __YOUTUBE_BLOCK__
 <section class="panel" id="tray">
 <h2>Tray</h2>
 __TRAY_BLOCK__
+</section>
+
+<section class="panel" id="updates">
+<h2>Updates</h2>
+__UPDATES_BLOCK__
 </section>
 
 <section class="panel" id="pipeline">
@@ -510,6 +516,67 @@ yours, not shared) and drop the downloaded
 <a href="/setup/youtube">setup wizard's YouTube step</a> walks through
 the GCP Console clicks.</p>
 """
+
+
+def _render_updates_section(snapshot: Any | None) -> str:
+    """The dashboard's Updates panel: version, the auto-update setting, the
+    last check, and a button that runs one check now.
+
+    The button matters most when automatic updates are off: then no check
+    runs unless the user asks for one here. ``snapshot`` is the update
+    processor's ``UpdateStatus``; None when this process runs no update
+    checks (tests, standalone runs)."""
+    if snapshot is None:
+        return '<p class="muted">Update checks are not running in this process.</p>'
+    mode = (
+        "on: checked at startup and every hour"
+        if snapshot.auto_update
+        else "off: checked only when you press the button below"
+    )
+    rows = [
+        f"<p>Version <code>{html.escape(str(snapshot.current_version))}</code>. "
+        f"Automatic updates are {mode} "
+        '(change it in <a href="/config">Settings</a>, <code>[APP] auto_update</code>).</p>'
+    ]
+    if snapshot.currently_checking:
+        rows.append("<p>Checking for updates now.</p>")
+    elif snapshot.last_check_at:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(snapshot.last_check_at))
+        outcome = snapshot.last_check_outcome or "unknown"
+        rows.append(
+            f'<p class="muted">Last check: {html.escape(when)}, '
+            f"{html.escape(outcome)}.</p>"
+        )
+    if snapshot.last_check_error:
+        rows.append(
+            f'<p class="warn">Last check failed: '
+            f"{html.escape(str(snapshot.last_check_error))}</p>"
+        )
+    if snapshot.pending_version and snapshot.pending_download_path:
+        rows.append(
+            f"<p>Version <code>{html.escape(str(snapshot.pending_version))}</code> "
+            "is downloaded and ready. Install it from the tray icon's "
+            "<em>Install Update</em>.</p>"
+        )
+    elif snapshot.pending_version:
+        # Found while work was running, so not downloaded yet.
+        rows.append(
+            f"<p>Version <code>{html.escape(str(snapshot.pending_version))}</code> "
+            "is available. It downloads once no work is running"
+            + (
+                "."
+                if snapshot.auto_update
+                else "; press <em>Check for updates now</em> again then."
+            )
+            + "</p>"
+        )
+    disabled = " disabled" if snapshot.currently_checking else ""
+    rows.append(
+        '<form method="post" action="/updates/check">'
+        f'<button class="btn" type="submit"{disabled}>Check for updates now</button>'
+        "</form>"
+    )
+    return "\n".join(rows)
 
 
 def _render_tray_section(storage: Path) -> str:
@@ -1435,6 +1502,28 @@ def create_app(
         tone, message, _ = entry
         return f'<div class="banner banner--{tone}">{html.escape(message)}</div>'
 
+    def _update_snapshot() -> Any | None:
+        if update_processor is None:
+            return None
+        try:
+            return update_processor.build_status()
+        except Exception as exc:  # noqa: BLE001 -- the dashboard must render
+            logger.warning("update status unavailable: %s", exc)
+            return None
+
+    @app.post("/updates/check")
+    def check_for_updates_now() -> Response:
+        """Run one update check now, from the dashboard's Updates panel. Works
+        with automatic updates off; a newer release is downloaded and waits
+        for the user to install it."""
+        if update_processor is None:
+            raise HTTPException(status_code=404, detail="update checks are not running")
+        update_processor.request_immediate_check()
+        token = _add_flash(
+            "ok", "Checking for updates. The result shows here in a few seconds."
+        )
+        return RedirectResponse(url=f"/?flash={token}#updates", status_code=303)
+
     @app.get("/")
     def dashboard(flash: str | None = None) -> Response:
         # Phase 2 done-criterion: when shared_data has no real config yet
@@ -1465,6 +1554,7 @@ def create_app(
                 _render_youtube_section(storage, config_path),
             )
             .replace("__TRAY_BLOCK__", _render_tray_section(storage))
+            .replace("__UPDATES_BLOCK__", _render_updates_section(_update_snapshot()))
             .replace("__QUEUES_BLOCK__", _render_queues_section(status))
             .replace("__CAMERAS_BLOCK__", _render_cameras_section(status))
             .replace(

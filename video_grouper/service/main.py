@@ -134,6 +134,12 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
                 # still in the old shape.
                 migrate_config_file(config_path)
                 config = load_config(config_path)
+                # The installer's privacy-page answer (update check on/off).
+                from video_grouper.update.install_choice import (
+                    apply_installer_choice,
+                )
+
+                apply_installer_choice(config, config_path)
         except Exception as e:
             logger.error(f"Failed to load config: {e}")
             return

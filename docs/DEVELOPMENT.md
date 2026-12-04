@@ -168,3 +168,13 @@ loaded only when `SOCCERCAM_CAMERA_ADDON` names a firmware checkout
 (`video_grouper/stitch/addon.py`). Without it the page still measures and saves
 a profile, and says how to enable applying. The contract with the firmware,
 including the `build.txt` manifest, is in `docs/CUSTOM_FIRMWARE.md`.
+
+## Release checklist
+
+- An app release is a `vX.Y.Z` tag; `build-windows-service.yml` builds it and publishes
+  `SoccerCamSetup.exe`, marked Latest.
+- **Never attach an installer named `VideoGrouperSetup.exe`.** With automatic updates on (the
+  default), 0.5.x installs silently install a newer `vX.Y.Z` Latest release that carries that
+  name, and the 1.0.0 installer does not migrate a VideoGrouper install
+  (see "Upgrading from 0.5.x" in `docs/GETTING_STARTED.md`).
+- Model releases (`field-outline-vX.Y.Z`, ...) are published with `--latest=false`.
