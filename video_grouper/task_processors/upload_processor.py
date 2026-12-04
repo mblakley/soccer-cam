@@ -410,6 +410,19 @@ class UploadProcessor(QueueProcessor):
                 reason = f"YouTube: {_KIND_LABELS.get(kind, kind)}: {result.reason}"
                 change: dict = {**stamp, "blocked": reason}
                 reported = bool(video.get("reported"))
+                if not reported and not video.get("blocked"):
+                    # Save the block before telling the sink: if the service
+                    # stops after the sink takes the report, a later check
+                    # still knows to undo it once the video plays again.
+                    try:
+                        await asyncio.to_thread(
+                            watch.apply, key, {kind: {**stamp, "blocked": reason}}, now
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning(
+                            "UPLOAD: could not save the YouTube watch: %s", e
+                        )
+                        continue  # report it at the next check, once saved
                 if not reported:
                     reported = await self.recordings.video_unavailable(
                         group_dir, url, reason, recording_ref=ref
