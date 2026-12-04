@@ -40,7 +40,7 @@ def main() -> None:
 
     import cv2
 
-    from training.data_prep import reference_label_dataset as dd
+    from training.data_prep import game_sidecars as dd
     from training.data_prep.segment_decode import iter_frames_from_segments
     from training.data_prep.warped_dataset import resolve_video_rotation
 

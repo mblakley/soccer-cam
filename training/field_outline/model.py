@@ -1,13 +1,13 @@
-"""Trained_model field-outline model + ONNX export wrapper.
+"""Field-outline model + ONNX export wrapper.
 
 A small CNN backbone (ResNet18 by default) feeds two heads: a 20-dim
 coordinate regressor (10 ``(x, y)`` in ``[0, 1]``) and a 10-dim per-point
 score. ImageNet normalization is baked into ``forward`` so the network
 accepts the same ``[0, 1]`` RGB input that
-:mod:`video_grouper.inference.field_detector` feeds the reference_model — and the
-exported ONNX therefore needs zero downstream changes.
+:mod:`video_grouper.inference.field_detector` feeds the model — so the
+exported ONNX needs zero downstream changes.
 
-:class:`ExportWrapper` adapts the normalized outputs to the reference_model's
+:class:`ExportWrapper` adapts the normalized outputs to the field model's
 on-the-wire contract: ``input`` fp16 ``[1,3,384,768]`` ->
 ``keypoints`` fp16 ``[1,10,2]`` (768x384 pixel space) + ``scores`` fp16
 ``[1,10]``.
@@ -102,7 +102,7 @@ class FieldOutlineNet(nn.Module):
 
 
 class ExportWrapper(nn.Module):
-    """Adapt :class:`FieldOutlineNet` to the reference_model's fp16 wire contract.
+    """Adapt :class:`FieldOutlineNet` to the field model's fp16 wire contract.
 
     Input fp16 ``[1,3,384,768]`` (``/255`` RGB) -> ``keypoints`` fp16
     ``[1,10,2]`` in 768x384 pixel space + ``scores`` fp16 ``[1,10]``. The
@@ -123,9 +123,9 @@ class ExportWrapper(nn.Module):
 def export_onnx(
     model: FieldOutlineNet, out_path: Path, full_fp16: bool = False
 ) -> Path:
-    """Export to an ONNX with the exact reference_model I/O signature.
+    """Export to an ONNX with the field model I/O signature.
 
-    Fixed shape (no dynamic axes) matching the reference_model. With ``full_fp16``
+    Fixed shape (no dynamic axes) matching ``field_detector``. With ``full_fp16``
     the graph interior is also converted to fp16 to halve file size (parity
     check decides if acceptable).
     """

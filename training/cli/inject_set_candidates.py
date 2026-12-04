@@ -9,8 +9,9 @@ into each manifest frame's ``context`` — the deployed far-label UI already ren
 layer as dots (blue = top-5, orange = rest). The full ``candidates`` [[x, y, score]...]
 are stored alongside for training-time use.
 
+    # RESEARCH_DIR = your research scratch directory
     python -m training.cli.inject_set_candidates \
-      --ckpt G:/ballresearch/reference_label/runs/hm_reolink_hn2/best.pt \
+      --ckpt $RESEARCH_DIR/runs/hm_reolink_hn2/best.pt \
       --sets heat__2026.05.31_vs_Spencerport_gold_2_away__hard spc_hard_review
 """
 
