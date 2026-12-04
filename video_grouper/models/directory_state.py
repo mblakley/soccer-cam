@@ -799,6 +799,19 @@ class DirectoryState:
         """Store (or with None, clear) the YouTube availability record."""
         self._update_state_field("youtube_availability", value)
 
+    def mark_youtube_unchecked(self) -> None:
+        """Give a group with no availability record an "unchecked" one, due now
+        (see record_uploaded_video)."""
+
+        def assign(state_data: dict) -> None:
+            if not isinstance(state_data.get("youtube_availability"), dict):
+                state_data["youtube_availability"] = {
+                    **UNCHECKED_AVAILABILITY,
+                    "videos": {},
+                }
+
+        self._update_state("youtube_availability", assign, strict=True)
+
     def mark_youtube_playable(self, video_ids: list[str]) -> None:
         """Record, in one write, that YouTube said these videos play: clears the
         availability record and remembers the ids as checked."""

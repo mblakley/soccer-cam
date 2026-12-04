@@ -346,6 +346,14 @@ def test_an_upload_saved_before_the_upgrade_is_checked_before_publishing(tmp_pat
     state_file.write_text(_json.dumps(data), encoding="utf-8")
     task = YoutubeUploadTask(group_dir=group.name)
     assert not task.restore_completed_upload(str(storage))
+    # Marked unchecked, so execute() only re-checks the saved ids (no local files
+    # or match info needed), like after a fresh upload (codex round 14).
+    from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
+        _only_recheck_needed,
+        _waiting_on_youtube,
+    )
+
+    assert _waiting_on_youtube(str(group)) and _only_recheck_needed(str(group))
 
     DirectoryState(str(group), str(storage)).mark_youtube_playable(
         ["old-raw", "old-processed"]
