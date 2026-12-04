@@ -1251,7 +1251,7 @@ Sanity gate rejects implausible fits — never writes garbage.
 
 Design locked in DECISIONS.md (3 entries: store-next-to-video / split-preprocessing / frame-indexing+corruption).
 Mark: "start with implementation … just run this marathon until it completes." Marathon is NOT relaunched again —
-it finishes writing its current correct-geometry `detections.json`; we **convert** to the new format post-hoc.
+it finishes its current correct-geometry run; the new store takes its output afterwards.
 
 ### PROGRESS (2026-06-26)
 - **Step 1 (`game.json` builder) — DONE across all 103 games.** Tool: box-scratch `G:\ballresearch\measurement_store.py`
@@ -1303,15 +1303,12 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
   **2 sets still unmatched** (Pittsford `__queue` 60 — date-only clip; re-indexed `irondequoit` test clip 177). The vision HARD
   GATE caught the misalignment before shipping bad labels — see [[feedback_verify_label_semantics_with_vision]].
   NEXT: fix Pittsford `__queue` match (`18.28` token); `play_windows.json` phase fallback; viewport/detections/track converters → full audit.
-- **Steps 3–5 (viewport/detections/track converters) — DONE + validated (2026-06-27).** Tool: box-scratch
-  `G:\ballresearch\build_sidecars.py` (idempotent, mtime-gated, `--require-done` so only marathon-complete detections
-  convert; writes sidecars + `README.measurements.md` provenance next to each video on F:). **Format follows the locked
-  DECISIONS.md table** (flat fields), NOT the older `{seg,f,v}`/`{seg,f,d}` sketch in the build-order list below:
-  converted camera-framing file `{seg,f,x,y}` (a research conversion of the app's camera center; not the app-native `<video>.mp4.jsonl` `{t,xy}` the phase detector reads), `reference-detection sidecar {seg,f,x,y,conf}` **one row per
-  candidate**, `ball_track.jsonl {seg,f,x,y}` (gamedata `track.jsonl` was already this shape). Global→(seg,f) via
-  `game.json segments[].global_offset` (viewport keys 1-based → `g0=k-1`; detections keys 0-based global → `g0=k`).
-  **Coverage: viewport 55, detections 28 (= marathon-`.done`; tail auto-finalizes as the marathon completes — re-run is
-  idempotent), ball_track 27; READMEs 69.** Validated on `flash__2024.05.01_vs_RNYFC_away`: viewport 125,127 rows =
+- **Steps 3–5 (viewport/detections/track converters) — DONE + validated (2026-06-27).** Research-only converters
+  (not in this repository) wrote per-game sidecars + `README.measurements.md` provenance next to each video on F:: the
+  converted camera-framing file `{seg,f,x,y}` (a research conversion of the app's camera center; not the app-native
+  `<video>.mp4.jsonl` `{t,xy}` the phase detector reads), a reference-detection sidecar, and `ball_track.jsonl`
+  `{seg,f,x,y}` (gamedata `track.jsonl` was already this shape).
+  **Coverage: viewport 55, detections 28 (completed games), ball_track 27; READMEs 69.** Validated on `flash__2024.05.01_vs_RNYFC_away`: viewport 125,127 rows =
   `total_frames`, per-seg counts exact, **0 out-of-range, 0 value-mismatch vs raw source** (200 sampled); detections
   436,703 candidates / 31,280 frames, candidate counts+values match the raw frame; ball_track 232 = source, 0 invalid.
 - **Step 7 FULL METADATA AUDIT — first pass DONE (2026-06-27).** Tools: box-scratch `G:\ballresearch\{audit_store,coverage}.py`.
@@ -1326,7 +1323,7 @@ it finishes writing its current correct-geometry `detections.json`; we **convert
     main `...Upper_90_FC_home` game (it's in the DATA_INVENTORY held-out list — should not be).
   - Thin viewports — `heat__2024.05.31_vs_Fairport_home` (82) + `flash__2025.06.14_vs_Vestal_home` (841): the app's
     `-once-processed.mp4.jsonl` camera-framing sidecars were **truncated** (only 82/841 per-frame lines). Conversion is
-    faithful; the viewport needs the app's processing **re-run** on these games. Detections are unaffected (marathon regenerates them; heat__2024.05.31 in progress now).
+    faithful; the viewport needs the app's processing **re-run** on these games. Detections are unaffected.
   - Marathon: **28/72 `.done`** (Python `os.listdir` authoritative; the live probe's `Get-ChildItem` had under-counted to 19),
     in-progress `heat__2024.05.31_vs_Fairport_home`, prefetch active.
   NEXT: rebuild incomplete `game.json`s (re-ffprobe); `play_windows.json` phase fallback; repoint `gamedata.py` +
@@ -1408,8 +1405,7 @@ Build order (precious/at-risk data first; verify each on a sample game before bu
    `{seg,f,a,p,src,set,ts}`, provenance preserved. Gets the precious human labels off transient D:. Merge gamedata
    `labels.jsonl`.
 3. **converted camera-framing file** (research conversion, not the app-native `.mp4.jsonl`) — convert the 61 app viewport (camera-framing) dumps → next to video `{seg,f,v}`.
-4. **the reference-detection sidecar** — convert marathon `detections.json` → next to video `{seg,f,d:[[x,y,conf]]}` (run on
-   completed games; finalize when marathon hits 72/72).
+4. **the reference-detection sidecar** — next to video, for completed games.
 5. **`ball_track.jsonl`** — migrate gamedata `track.jsonl` → next to video.
 6. **Repoint `gamedata.py` (`gd`)** to read the per-game video dir; update `F:\DATA_INVENTORY.md`. Stop writing measurements
    to manifest.db (legacy DBs droppable AFTER the full audit verifies extraction).
