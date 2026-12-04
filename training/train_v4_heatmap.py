@@ -1,15 +1,15 @@
 """v4 ball detector — heatmap + multi-frame training entry.
 
-Assembles training games from the far-label sets (the human far-ball
-corrections + trusted reference near/mid detections), renders dewarped +
+Assembles training games from the far-label sets (far balls Mark reviewed in a
+hint-pre-seeded tool — accepted hints, corrections and new placements — plus labels from a
+reference model), renders dewarped +
 polygon-masked 3-frame crops with Gaussian center targets
 (:mod:`training.data_prep.heatmap_dataset`), trains the compact U-Net
 (:class:`training.models.heatmap_net.HeatmapNet`), and evaluates **center
-distance** (the metric AutoCam was scored on: a hit = predicted peak within
-``R`` px of the labelled ball — no IoU).
+distance** (a hit = predicted peak within ``R`` px of the labelled ball — no IoU).
 
-Train on the 05-27 sets; hold out the Irondequoit clip for eval vs AutoCam's
-74% far-recall. Run:
+Train on the 05-27 sets; hold out the Irondequoit clip for eval against the
+reference model's 74% far-recall. Run:
 
     python -m training.train_v4_heatmap --out G:/v4bench/hm_ds --epochs 40
 """
@@ -22,8 +22,8 @@ from pathlib import Path
 
 from training.data_prep.heatmap_dataset import HeatmapCropDataset
 
-# 05-27 sets share the (human-corrected) autocam-keypoint polygon; Irondequoit
-# has its own. Override via --polygon-* if these move.
+# 05-27 sets share one human-corrected polygon; Irondequoit has its own.
+# Override via --polygon-* if these move.
 DEFAULT_POLY_0527 = "D:/detect_work/field_polygon_autocam.json"
 DEFAULT_POLY_IRON = "D:/detect_work/v4_test_clips/irondequoit_field_polygon.json"
 
@@ -319,7 +319,7 @@ def main():
         "--base",
         type=int,
         default=24,
-        help="HeatmapNet base channel width (24 = the reference_label baseline capacity).",
+        help="HeatmapNet base channel width (24 = the baseline capacity).",
     )
     ap.add_argument(
         "--runs",
