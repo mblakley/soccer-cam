@@ -79,6 +79,31 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-03: Field outline v3 is trained from human-set polygons only, and replaces v2
+
+**Context.** field_outline v2 was trained on labels from a reference model and is not released
+openly. A model we can release openly must come from labels we made.
+
+**Decided.**
+- **Labels.** Field-outline training labels come only from human-set `game.json` polygons (sources
+  `human`, `human_field_edit`), plus frames with no pitch in view that a person has checked. No
+  model's output is used in training, validation or test labels. The loader refuses any other
+  label source.
+- **Initial weights.** Only torchvision's ImageNet weights; never an earlier field-outline model.
+- **Split.** Placements are split by team and venue key, with chosen test placements.
+- **Frame filtering.** Setup and teardown frames are dropped by a pose check against the game's
+  typical frame.
+- **No-field frames.** These are labelled with every score at 0. The best checkpoint is the one that
+  accepts the fewest of them, then has the lowest pixel error.
+- **v3 replaces v2** (EXP-FO-01): it is better on every held-out placement and refuses frames
+  with no pitch.
+
+**Why.** It gives a model whose provenance is entirely our own. On placements neither model
+trained on it more than halves v2's mean pixel error (19.2 vs 54.2 px) and its p95 (40.8 vs
+192.8 px). The first v3 run without no-field frames accepted every frame from rooms and walls;
+the no-field frames fixed that and made the field outline more accurate too.
+
+
 ## 2026-12-03: How training-label provenance is described in this repository
 
 **Decision:** Records describe where a training label came from, truthfully, in one of three ways:

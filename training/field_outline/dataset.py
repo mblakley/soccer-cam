@@ -21,13 +21,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.field_outline import GATE_THRESHOLD, NUM_KEYPOINTS
+from training.field_outline import (
+    HUMAN_LABEL_SOURCES,
+    NO_FIELD_LABEL_SOURCE,
+    NUM_KEYPOINTS,
+)
 from training.field_outline.augment import COORD_SCORE_MIN, augment_sample
 
 logger = logging.getLogger(__name__)
 
 IOU_MERGE_THRESHOLD = 0.85
-LOW_SCORE_CLUSTER = 0.60  # mean teacher score below this == "hard" (indoor)
+LOW_SCORE_CLUSTER = 0.60  # mean point visibility below this == "hard"
 _INDOOR_KEYWORDS = ("total sports", "indoor", "dome", "arena")
 
 
@@ -50,12 +54,24 @@ class Sample:
 
 
 def load_samples(dataset_root: Path) -> list[Sample]:
-    """Load every per-frame label JSON under ``dataset_root/labels``."""
+    """Load every per-frame label JSON under ``dataset_root/labels``.
+
+    Raises ``ValueError`` if any label is not human-set: the training, val and
+    test sets may only contain polygons a person set or confirmed.
+    """
     labels_root = dataset_root / "labels"
     frames_root = dataset_root / "frames"
     samples: list[Sample] = []
     for jf in sorted(labels_root.glob("*/*.json")):
         d = json.loads(jf.read_text(encoding="utf-8"))
+        if d.get("label_source") == NO_FIELD_LABEL_SOURCE:
+            if any(d["scores"]) or d.get("gate_pass"):
+                raise ValueError(f"{jf}: a no_field label must have zero scores")
+        elif d.get("label_source") not in HUMAN_LABEL_SOURCES:
+            raise ValueError(
+                f"{jf}: label_source={d.get('label_source')!r} is not human-set "
+                f"(allowed: {sorted(HUMAN_LABEL_SOURCES)})"
+            )
         jpg = frames_root / jf.parent.name / (jf.stem + ".jpg")
         if not jpg.exists():
             logger.warning("Missing frame for label %s", jf)
@@ -102,11 +118,13 @@ def polygon_iou(
     return inter / union if union else 0.0
 
 
-def build_clusters(samples: list[Sample]) -> dict[str, dict]:
+def build_clusters(samples: list[Sample], iou_merge: bool = True) -> dict[str, dict]:
     """Assign ``sample.cluster`` and return cluster_id -> info.
 
-    Initial clusters are unique ``(team, venue)`` keys; same-team clusters
-    whose median polygons overlap (IoU > threshold) are merged.
+    Initial clusters are unique ``(team, venue)`` keys; with ``iou_merge``,
+    same-team clusters whose median polygons overlap (IoU > threshold) are
+    merged. Fisheye views of different fields can exceed the threshold and
+    chain together, so human-polygon datasets cluster by key only.
     """
     keys = sorted({(s.team, s.venue) for s in samples})
     by_key: dict[tuple, list[Sample]] = defaultdict(list)
@@ -125,7 +143,7 @@ def build_clusters(samples: list[Sample]) -> dict[str, dict]:
 
     for i, ki in enumerate(keys):
         for kj in keys[i + 1 :]:
-            if ki[0] != kj[0]:  # never merge across teams
+            if not iou_merge or ki[0] != kj[0]:  # never merge across teams
                 continue
             if medians[ki] is None or medians[kj] is None:
                 continue
@@ -169,24 +187,31 @@ def build_clusters(samples: list[Sample]) -> dict[str, dict]:
 # ---------------------------------------------------------------------------
 
 
-def make_split(cluster_info: dict[str, dict], seed: int) -> dict[str, list[str]]:
+def make_split(
+    cluster_info: dict[str, dict],
+    seed: int,
+    test_clusters: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, list[str]]:
     """~80/10/10 split over whole clusters, stratified by (team, is_low).
 
     Stratifying buckets means val/test pick up both teams and the hard
     indoor placements when the data allows it. Tiny strata (one cluster)
-    fall to train.
+    fall to train. ``test_clusters`` go to test first; the stratified draw
+    then runs over the remaining clusters.
     """
     rng = np.random.default_rng(seed)
     buckets: dict[tuple, list[str]] = defaultdict(list)
     for cid, c in cluster_info.items():
+        if cid in test_clusters:
+            continue
         buckets[(c["team"], c["is_low"])].append(cid)
 
-    train, val, test = [], [], []
+    train, val, test = [], [], sorted(test_clusters & set(cluster_info))
     for _, cids in sorted(buckets.items()):
         cids = list(cids)
         rng.shuffle(cids)
         n = len(cids)
-        n_test = 1 if n >= 2 else 0
+        n_test = 1 if (n >= 2 and not test_clusters) else 0
         n_val = 1 if n >= 3 else 0
         test += cids[:n_test]
         val += cids[n_test : n_test + n_val]
@@ -201,16 +226,39 @@ def make_split(cluster_info: dict[str, dict], seed: int) -> dict[str, list[str]]
 
 
 def load_or_make_split(
-    dataset_root: Path, cluster_info: dict[str, dict], seed: int
+    dataset_root: Path,
+    cluster_info: dict[str, dict],
+    seed: int,
+    test_clusters: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, list[str]]:
-    """Load ``splits.json`` if present (never overwrite); else create it."""
+    """Load ``splits.json`` if present (never overwrite); else create it.
+
+    A cached split is used only if it covers exactly the current clusters
+    and already holds every requested test cluster in test; otherwise this
+    refuses, so a stale split never silently overrides the request.
+    """
     path = dataset_root / "splits.json"
     if path.exists():
         data = json.loads(path.read_text(encoding="utf-8"))
+        split = {k: data[k] for k in ("train", "val", "test")}
+        cached = {c for cids in split.values() for c in cids}
+        if cached != set(cluster_info):
+            raise ValueError(
+                f"{path} does not match the current clusters "
+                f"(only cached: {sorted(cached - set(cluster_info))}; "
+                f"only current: {sorted(set(cluster_info) - cached)}). "
+                "Move it aside to re-split."
+            )
+        not_test = sorted(set(test_clusters) - set(split["test"]))
+        if not_test:
+            raise ValueError(
+                f"{path} does not hold the requested test clusters in test: "
+                f"{not_test}. Move it aside to re-split."
+            )
         logger.info("Loaded existing split from %s", path)
-        return {k: data[k] for k in ("train", "val", "test")}
+        return split
 
-    split = make_split(cluster_info, seed)
+    split = make_split(cluster_info, seed, test_clusters)
     payload = {
         "seed": seed,
         "iou_merge_threshold": IOU_MERGE_THRESHOLD,
@@ -234,8 +282,8 @@ class FieldOutlineDataset:
     """Map-style dataset of ``image``/``kpts``/``scores``/``coord_valid``.
 
     ``coord_valid`` masks which of the 10 points contribute to the
-    coordinate loss: in-frame after augmentation, teacher score high enough,
-    and (frame-level) the teacher would have trusted the whole frame.
+    coordinate loss: in-frame after augmentation, visible in the label
+    (score high enough), and a frame whose label passed the gate.
 
     Not a ``torch.utils.data.Dataset`` subclass so this module stays
     importable without torch (the pure clustering/split logic is used by
@@ -282,14 +330,26 @@ def cluster_weights(samples: list[Sample]):
 
 
 def build_datasets(
-    dataset_root: Path, seed: int = 1234
+    dataset_root: Path,
+    seed: int = 1234,
+    test_games: list[str] | None = None,
+    iou_merge: bool = True,
 ) -> tuple[FieldOutlineDataset, FieldOutlineDataset, FieldOutlineDataset, dict]:
-    """Load samples, cluster, split, and return (train, val, test, split)."""
+    """Load samples, cluster, split, and return (train, val, test, split).
+
+    ``test_games`` forces the placement clusters holding those games into the
+    test split (only when the split is first created).
+    """
     samples = load_samples(dataset_root)
     if not samples:
         raise RuntimeError(f"No samples under {dataset_root}")
-    cluster_info = build_clusters(samples)
-    split = load_or_make_split(dataset_root, cluster_info, seed)
+    cluster_info = build_clusters(samples, iou_merge=iou_merge)
+    wanted = set(test_games or [])
+    test_clusters = frozenset(s.cluster for s in samples if s.game_id in wanted)
+    missing = wanted - {s.game_id for s in samples}
+    if missing:
+        raise ValueError(f"--test-games not in the dataset: {sorted(missing)}")
+    split = load_or_make_split(dataset_root, cluster_info, seed, test_clusters)
 
     by_cluster: dict[str, list[Sample]] = defaultdict(list)
     for s in samples:
@@ -312,7 +372,6 @@ def build_datasets(
 
 # Re-export for convenience.
 __all__ = [
-    "GATE_THRESHOLD",
     "NUM_KEYPOINTS",
     "Sample",
     "FieldOutlineDataset",
