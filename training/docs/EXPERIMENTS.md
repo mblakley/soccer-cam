@@ -25,7 +25,9 @@ clean-label chain games with human labels. Frames rendered and inspected for the
 | training games | 2954 | 158 | 94.7% | 24 | 37 | — | 91 |
 
 Training games by edge: near touchline 90 (≤1 d: 21, >3 d: 51), left end line 40, right end line 19,
-far side 9 (all >3 d). Every masked ball lies outside the raw polygon.
+far side 9 (all >3 d). Every masked ball lies outside the raw polygon. These counts are the games'
+existing human labels only. The clean-label review added 512 accepted balls, and the crop builder
+skipped 34 of them (6.6%) as outside the mask, against 150 of the 2489 human labels it used.
 
 On the frames, SPC-18k's 41 masked balls are about four events, and one is in play: a corner kick
 with the ball on the line at the flag (4 frames, ~0.4% of the labels). The rest are behind the goal
