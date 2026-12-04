@@ -510,3 +510,15 @@ class TestNonAppLatestRelease:
             assert await manager.check_for_updates() == (False, None)
         assert calls == ["https://mirror.example/soccer-cam/current"]
         assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+def test_only_vxyz_tags_are_app_releases():
+    from video_grouper.update.update_manager import app_version, release_list_url
+
+    assert str(app_version("v0.5.14")) == "0.5.14"
+    for tag in ("v9", "9.0", "v9.0.0.1", "0.2.0", "field-outline-v3.0.0", ""):
+        assert app_version(tag) is None
+    assert release_list_url("https://h/repos/o/r/releases/latest/") == (
+        "https://h/repos/o/r/releases?per_page=100"
+    )
+    assert release_list_url("https://mirror.example/releases/latest-model") is None
