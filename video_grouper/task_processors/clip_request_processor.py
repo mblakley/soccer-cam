@@ -198,7 +198,9 @@ class ClipRequestProcessor(QueueProcessor):
             if delivery_method in ("youtube", "external_storage"):
                 try:
                     if delivery_method == "youtube":
-                        result = await self._upload_via_youtube(req, clip_paths)
+                        result = await self._upload_via_youtube(
+                            req, clip_paths, delivery_key
+                        )
                     else:
                         result = await self._upload_via_drive(req, clip_paths)
                 except Exception as e:
@@ -413,7 +415,7 @@ class ClipRequestProcessor(QueueProcessor):
         return fulfilled_url, upload_paths
 
     async def _upload_via_youtube(
-        self, req: dict, clip_paths: list[str]
+        self, req: dict, clip_paths: list[str], delivery_key: str | None = None
     ) -> tuple[str, list[str]] | None:
         """Upload a single video to YouTube. Always produces one video (compiles if multi-segment).
 
@@ -446,12 +448,30 @@ class ClipRequestProcessor(QueueProcessor):
                 description,
                 None,  # tags
                 "unlisted",  # privacy_status
+                # Saved the moment YouTube returns the id, before its processing
+                # check: a stop in between reuses the upload instead of sending
+                # it again (the saved delivery is checked before any upload).
+                on_video_id=(
+                    (
+                        lambda vid: self.delivery_ledger.record(
+                            delivery_key, f"https://youtu.be/{vid}"
+                        )
+                    )
+                    if delivery_key
+                    else None
+                ),
             )
         except Exception as e:
+            if delivery_key:
+                self.delivery_ledger.forget(delivery_key)
             logger.error(f"YouTube upload failed for request {req_id}: {e}")
             return None
 
         if not video_id:
+            # YouTube discarded it after returning an id (or the upload failed):
+            # drop the id saved as it came back, so the next try uploads again.
+            if delivery_key:
+                self.delivery_ledger.forget(delivery_key)
             logger.error(f"YouTube upload returned no video id for request {req_id}")
             return None
 
