@@ -2,7 +2,7 @@
 
 Baseline at start (held-out Spencerport, clips 1-4 unless noted):
 - Detector: no-aug, ceiling 0.716 (R5m), top1 0.163.
-- Pipeline: re-ranker + action-prior(0.5) + Kalman = **R15 0.580**, R10 0.461, R5 0.342. The reference model ~0.
+- Pipeline: re-ranker + action-prior(0.5) + Kalman = **R15 0.580**, R10 0.461, R5 0.342. The app's camera framing ~0.
 
 Decision recorded: **augmentation is a dead end** (every variant incl. realistic track-shift
 lowers the detector ceiling; pipeline is recall-bound). Use no-aug + context tracker.
