@@ -430,6 +430,39 @@ class TestLeasedReceiptsAreKeyedByAttempt:
         api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "ready", "yt-1")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("archived", [True, False])
+    async def test_an_upload_survives_the_archive_removing_its_source(
+        self, tmp_path, archived, mock_file_system
+    ):
+        """Holistic review F6: the clip uploaded, then the archive step reclaimed
+        the game before TTT was told. The upload is of the right footage and is
+        attached; only a source replaced by a new render drops it."""
+        import json as _json
+        import os as _os
+
+        # The autouse fixture says every path exists; this source really is gone.
+        mock_file_system["exists"].side_effect = _os.path.lexists
+        UploadLedger(str(tmp_path)).record("clip:ccc-333:a-1", "yt-1")
+        (tmp_path / "state.json").write_text(
+            _json.dumps({"status": "archived" if archived else "pipeline_complete"})
+        )
+        api = MagicMock()
+        api.claim_clip = AsyncMock(
+            return_value={"clip_start_offset": 1, "clip_end_offset": 5}
+        )
+        api.finish_clip = AsyncMock(return_value={})
+        uploader = _uploader_that_accepts("should-not-upload")
+        processor = _processor(tmp_path, uploader, api=api)
+        task = self._leased(tmp_path, "a-1")  # trimmed.mp4 does not exist
+        with patch.object(type(task), "source_is_current", return_value=False):
+            await processor.process_item(task)
+        uploader.upload_video.assert_not_called()
+        if archived:
+            api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "ready", "yt-1")
+        else:
+            api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "pending", None)
+
+    @pytest.mark.asyncio
     async def test_a_lost_attempt_drops_its_upload(self, tmp_path):
         ledger = UploadLedger(str(tmp_path))
         ledger.record("clip:ccc-333:a-1", "yt-1")
