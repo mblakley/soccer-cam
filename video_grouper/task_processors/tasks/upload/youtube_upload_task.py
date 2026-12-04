@@ -551,6 +551,33 @@ class YoutubeUploadTask(BaseUploadTask):
 
         now = time.time()
         previous = state.get_youtube_availability() or {}
+        # YouTube no longer has a video it accepted (seen on two checks in a
+        # row, so one odd lookup can't cause a duplicate): forget its receipt
+        # so the next run uploads it again instead of re-checking a dead id.
+        gone = [
+            kind
+            for kind, r in results.items()
+            if r.state == "gone"
+            and ((previous.get("videos") or {}).get(kind) or {}).get("state") == "gone"
+            and ((previous.get("videos") or {}).get(kind) or {}).get("id")
+            == uploaded[kind]
+        ]
+        if gone:
+            state.forget_uploaded_videos(gone)
+            self.youtube_outcome = "waiting"
+            self.youtube_reason = (
+                "YouTube: no longer has the uploaded video; uploading it again"
+            )
+            if state.status == UPLOAD_BLOCKED_STATUS:
+                await state.update_group_status(
+                    "pipeline_complete", self.youtube_reason
+                )
+            logger.warning(
+                "YOUTUBE_UPLOAD: %s: YouTube no longer has %s; uploading again",
+                self.group_dir,
+                ", ".join(uploaded[k] for k in gone),
+            )
+            return False
         # The processing clock runs only while YouTube says "processing": a
         # stretch of failed lookups (or a block) before that does not count.
         was_processing = any(

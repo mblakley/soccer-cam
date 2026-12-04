@@ -795,6 +795,20 @@ class DirectoryState:
             pass
         return None
 
+    def forget_uploaded_videos(self, kinds: list[str]) -> None:
+        """Drop the upload receipts for *kinds* (YouTube no longer has those
+        videos) and the availability record, so the next run uploads them
+        again."""
+
+        def drop(state_data: dict) -> None:
+            uploaded = state_data.get("uploaded_videos")
+            if isinstance(uploaded, dict):
+                for kind in kinds:
+                    uploaded.pop(kind, None)
+            state_data["youtube_availability"] = None
+
+        self._update_state("uploaded_videos", drop, strict=True)
+
     def set_youtube_availability(self, value: dict | None) -> None:
         """Store (or with None, clear) the YouTube availability record."""
         self._update_state_field("youtube_availability", value)
