@@ -138,6 +138,15 @@ def test_the_update_choice_is_written_before_the_service_starts():
     )
 
 
+def test_the_update_choice_is_written_before_the_service_is_registered():
+    """A failed write aborts the install; it must do so before an
+    auto-start service exists that would start with the default."""
+    install = _install()
+    choice = install.index("!insertmacro WriteUpdateChoice")
+    assert choice < install.index("--startup delayed install")
+    assert choice < install.index("sc.exe config SoccerCamService start= delayed-auto")
+
+
 def test_the_privacy_page_is_shown_and_its_key_is_removed():
     src = _source()
     assert "Page custom PrivacyPageShow PrivacyPageLeave" in src
