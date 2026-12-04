@@ -376,3 +376,34 @@ class TestLedgerFile:
         assert json.loads((tmp_path / UPLOAD_LEDGER_FILE).read_text()) == {
             "clip:b": "yt-b"
         }
+
+
+class TestStaleReceipts:
+    """Codex review 2026-12-04: a saved upload must never outlive its clip."""
+
+    @pytest.mark.asyncio
+    async def test_a_clip_the_server_already_settled_drops_its_receipt(self, tmp_path):
+        # TTT recorded "ready", then the process died before forgetting the id.
+        UploadLedger(str(tmp_path)).record("clip:ccc-333", "yt-1")
+        processor = _processor(tmp_path, _uploader_that_accepts())
+        processor.api_client.get_clip = AsyncMock(return_value={"status": "ready"})
+        await processor.process_item(_clip_task(tmp_path))
+        processor.api_client.update_clip.assert_not_called()
+        assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
+
+    @pytest.mark.asyncio
+    async def test_an_upload_of_replaced_footage_is_not_reused(self, tmp_path):
+        # YouTube took the old cut, the process died, the trim changed: the lease is
+        # handed back and the old upload is dropped, so the new cut uploads afresh.
+        UploadLedger(str(tmp_path)).record("clip:ccc-333", "old-cut")
+        task = _clip_task(tmp_path)
+        task.render_plan = {"attempt_id": "a-1"}
+        api = MagicMock()
+        api.finish_clip = AsyncMock(return_value={})
+        api.claim_clip = AsyncMock()
+        processor = _processor(tmp_path, _uploader_that_accepts(), api=api)
+        with patch.object(type(task), "source_is_current", return_value=False):
+            await processor.process_item(task)
+        api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "pending", None)
+        api.claim_clip.assert_not_called()
+        assert UploadLedger(str(tmp_path)).get("clip:ccc-333") is None
