@@ -180,7 +180,10 @@ class TestStoreAndLookup:
     def test_recent_use_protects_from_pruning(self, tmp_path, monkeypatch):
         import video_grouper.ball_tracking.model_cache as mc
 
-        clock = iter(range(100, 200))
+        # A fake clock ahead of the files' real write times (prune spares a
+        # file written after its last recorded use).
+        start = int(mc.time.time()) + 1000
+        clock = iter(range(start, start + 100))
         monkeypatch.setattr(mc.time, "time", lambda: next(clock))
         cache = ModelCache(tmp_path, keep=2)
         cache.store_bytes(_sha(b"v1"), ".enc", "m", b"v1")
