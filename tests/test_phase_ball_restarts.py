@@ -1,10 +1,9 @@
 """Ball-restart signal for phase detection: which ball inputs it reads.
 
-A restart is the tracked point still for ~1.5 s and then moving off. Single-video games
-read the app's ``<video>.mp4.jsonl`` {t, xy} camera-framing sidecar, a proxy for the
-ball's position; per-segment games (a ``game.json`` with
-segments) fall back to the game's ``ball_track.jsonl`` {seg, f, x, y, conf} when the sidecar
-has fewer than 100 points.
+A restart is the tracked point still for ~1.5 s and then moving off. The app's
+``<video>.mp4.jsonl`` {t, xy} camera-framing sidecar (a proxy for the ball's position) is read
+first, for any game. Only when it has fewer than 100 points and a ``game.json`` with segments
+is given, the game's ``ball_track.jsonl`` {seg, f, x, y, conf} is read instead.
 """
 
 from __future__ import annotations
