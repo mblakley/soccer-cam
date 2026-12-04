@@ -185,7 +185,6 @@ class YoutubeUploadTask(BaseUploadTask):
     def _save_upload_receipts(self, state: DirectoryState) -> None:
         # A local write may fail after the provider returned an ID. Keep its
         # receipt on the queued task until the write succeeds.
-        saved = False
         for kind, (video_id, spans) in list(self._upload_receipts.items()):
             try:
                 state.record_uploaded_video(kind, video_id, spans)
@@ -193,15 +192,9 @@ class YoutubeUploadTask(BaseUploadTask):
                 raise PublicationSaveError(
                     f"Could not save YouTube upload receipt for {self.group_dir}"
                 ) from e
+            # (record_uploaded_video also marks the group "unchecked" in the same
+            # write, so a restart before the availability check rechecks it.)
             del self._upload_receipts[kind]
-            saved = True
-        if saved and not isinstance(state.get_youtube_availability(), dict):
-            # A new upload YouTube hasn't been asked about yet. Without this mark a
-            # restart between the upload and the availability check would restore
-            # the group as published (no record read as "checked, plays").
-            state.set_youtube_availability(
-                {"outcome": "unchecked", "next_check": 0, "videos": {}}
-            )
 
     async def execute(
         self,

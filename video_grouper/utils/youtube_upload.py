@@ -710,7 +710,15 @@ class YouTubeUploader:
 
     def confirm_upload_settled(self, video_id: str) -> str:
         """Public form of the post-upload check, for callers that saved an id
-        from an earlier attempt: "processed", "present" or "discarded"."""
+        from an earlier attempt: "processed", "present" or "discarded".
+
+        Signs in headlessly first (a fresh uploader after a restart has not):
+        without a sign-in every poll would fail and a dead id would be kept.
+        Raises when it can't sign in, so the caller tries again later."""
+        if not self.youtube and not self._authenticate_headless():
+            raise RuntimeError(
+                f"Could not sign in to YouTube to confirm upload {video_id}"
+            )
         return self._confirm_upload_settled(video_id)
 
     def check_availability(self, video_id: str) -> VideoAvailability:
