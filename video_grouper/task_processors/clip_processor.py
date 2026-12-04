@@ -104,6 +104,16 @@ class UploadLedger:
             if data.pop(key, None) is not None:
                 self._write(data)
 
+    def forget_prefix(self, prefix: str) -> None:
+        """Forget every saved upload whose key starts with *prefix*."""
+        with _LEDGER_LOCK:
+            data = self._read()
+            gone = [k for k in data if k.startswith(prefix)]
+            if gone:
+                for k in gone:
+                    del data[k]
+                self._write(data)
+
     def forget_clip(self, clip_id: str, *, keep: str | None = None) -> dict[str, str]:
         """Forget every saved upload of *clip_id* (any render attempt) except
         *keep*; returns what was forgotten."""
