@@ -269,6 +269,35 @@ class TestRestartAfterUpload:
         assert ready.kwargs["youtube_video_id"] == "yt-h"
         assert UploadLedger(str(tmp_path)).get("highlight:hhh-444") is None
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status, rebuilt", [("ready", False), ("generating", True)]
+    )
+    async def test_a_highlight_ttt_already_recorded_is_not_rebuilt(
+        self, tmp_path, status, rebuilt
+    ):
+        """Holistic review F8: TTT acknowledged the reel and its receipt was
+        cleared, then the process stopped before the queue let go of the task. The
+        restored task sees TTT already has it, so it isn't compiled and uploaded
+        again."""
+        (tmp_path / "Reel.mp4").write_bytes(b"reel")
+        task = HighlightCompilationTask(
+            highlight_id="hhh-444",
+            title="Reel",
+            player_name="",
+            clip_local_paths=(),
+            output_dir=str(tmp_path),
+        )
+        object.__setattr__(task, "execute", AsyncMock(return_value=True))
+        uploader = _uploader_that_accepts("yt-again")
+        processor = _processor(tmp_path, uploader)
+        processor.api_client.get_highlight = AsyncMock(
+            return_value={"id": "hhh-444", "status": status}
+        )
+        await processor.process_item(task)
+        assert uploader.upload_video.called is rebuilt
+        assert task.execute.await_count == (1 if rebuilt else 0)
+
 
 class TestUploaderReportsTheIdFirst:
     def test_the_id_is_reported_before_the_processing_check(self, tmp_path):
