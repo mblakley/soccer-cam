@@ -733,6 +733,35 @@ class TestProcessRequestDispatch:
         assert work.called("complete")[0].args[0]["url"] == "https://youtu.be/xyz999"
 
     @pytest.mark.asyncio
+    async def test_an_upload_ttt_did_not_record_is_not_uploaded_again(self, tmp_path):
+        """Codex review round 5: when fulfilment fails after the upload was accepted,
+        the next try reuses the upload instead of cutting and uploading a copy."""
+        _stage_recording(tmp_path, "game-x")
+        work = FakeWorkSource(errors={"complete": RuntimeError("503")})
+        yt = MagicMock()
+        yt.upload_video = MagicMock(return_value="xyz999")
+        proc = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+        req = _make_request(
+            delivery_method="youtube",
+            recording_group_dir="game-x",
+            segments=[{"start_time": 0, "end_time": 10, "label": "g1"}],
+        )
+        with patch(
+            "video_grouper.utils.ffmpeg_utils.extract_clip",
+            new=AsyncMock(return_value="ok"),
+        ) as cut:
+            await proc._process_request(req)
+            work.errors.clear()
+            await proc._process_request(req)
+        yt.upload_video.assert_called_once()
+        assert cut.await_count == 1
+        assert [c.args[0]["url"] for c in work.called("complete")] == [
+            "https://youtu.be/xyz999",
+            "https://youtu.be/xyz999",
+        ]
+        assert proc.delivery_ledger._read() == {}
+
+    @pytest.mark.asyncio
     async def test_youtube_without_uploader_fails_cleanly(self, tmp_path):
         """delivery_method=youtube but no uploader → no fulfill, no crash."""
         _stage_recording(tmp_path, "game-x")
