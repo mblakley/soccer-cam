@@ -4,7 +4,7 @@ import os
 from video_grouper.schedule import build_schedule_sources
 
 from ..models import DirectoryState, RecordingFile
-from ..models.directory_state import SKIPPED_GROUP_STATUS
+from ..models.directory_state import SKIPPED_GROUP_STATUS, UPLOAD_BLOCKED_STATUS
 from ..models.match_info import MatchInfo
 from ..task_processors.tasks.video import CombineTask, TrimTask
 from ..utils.config import Config
@@ -146,6 +146,7 @@ class StateAuditor(PollingProcessor):
             # Only after a full pass — a failed listdir retries cleanup
             # on the next poll instead of silently never sweeping.
             self._startup_cleanup_done = True
+            await self._check_published_videos()
 
         except Exception as e:
             logger.error(f"STATE_AUDITOR: Error during directory audit: {e}")
@@ -424,6 +425,13 @@ class StateAuditor(PollingProcessor):
             elif dir_state.status in ("ball_tracking_complete", "pipeline_complete"):
                 await self._queue_upload(group_dir)
 
+            # Uploaded, but YouTube will not play it (a Content ID block, a
+            # rejection). The upload task re-checks it with YouTube only every
+            # few hours (it returns at once until then), so a claim released
+            # later still gets the game published without anyone stepping in.
+            elif dir_state.status == UPLOAD_BLOCKED_STATUS:
+                await self._queue_upload(group_dir)
+
             # Uploaded, but still occupying the working drive. The upload task
             # hands finished groups straight to the archive queue, so this only
             # fires when that was missed — a crash between upload and enqueue,
@@ -501,11 +509,28 @@ class StateAuditor(PollingProcessor):
                 group_dir, combined_path
             )
 
+    async def _check_published_videos(self) -> None:
+        """Published videos can still be blocked by YouTube later (a Content
+        ID claim): the upload processor re-checks the ones that are due."""
+        upload = getattr(self.video_processor, "upload_processor", None)
+        if not (self.config.youtube.enabled and upload):
+            return
+        try:
+            await upload.check_published_videos()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("STATE_AUDITOR: published-video check failed: %s", e)
+
     async def _queue_upload(self, group_dir: str) -> None:
         """Queue a YouTube upload for a directory if YouTube is enabled."""
         if self.config.youtube.enabled and self.video_processor.upload_processor:
             from video_grouper.task_processors.tasks.upload import YoutubeUploadTask
+            from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
+                youtube_recheck_not_due,
+            )
 
+            if youtube_recheck_not_due(group_dir):
+                # Uploaded and waiting on YouTube; not time to ask again.
+                return
             relative_group_dir = os.path.relpath(group_dir, self.storage_path)
             youtube_task = YoutubeUploadTask(group_dir=relative_group_dir)
             await self.video_processor.upload_processor.add_work(youtube_task)

@@ -75,6 +75,32 @@ class IRecordingSink(Provider, ABC):
         match = MatchInfo.from_file(str(path)) if path.is_file() else None
         return not (match and (match.full_capture or match.ttt_team_id))
 
+    def recording_ref(self, group_dir: str) -> str | None:
+        """The sink's own id for this recording, if it has one: kept so a
+        later report (video_unavailable) still reaches it after the group's
+        folder is archived. None by default."""
+        return None
+
+    async def video_unavailable(
+        self,
+        group_dir: str,
+        video_url: str,
+        reason: str,
+        *,
+        recording_ref: str | None = None,
+    ) -> bool:
+        """A video already published for the recording no longer plays
+        (YouTube blocked it). Publishing it again (``published``) undoes it.
+        True iff the sink recorded it. Not supported by default."""
+        return False
+
+    async def video_available(
+        self, group_dir: str, video_url: str, *, recording_ref: str | None = None
+    ) -> bool:
+        """A video reported unavailable plays again (the claim was released):
+        undo ``video_unavailable``. True iff the sink recorded it."""
+        return False
+
     @abstractmethod
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         """The game's phase boundaries (``{times:{kickoff,...}, ok, source}``).

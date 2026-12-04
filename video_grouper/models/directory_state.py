@@ -62,6 +62,10 @@ SETTLED_FILE_STATUSES = DOWNLOADED_FILE_STATUSES | GAVE_UP_FILE_STATUSES
 # in that state on disk. It is derived ("every file is skipped"), so the
 # auditor reopens the group if a file that is not skipped joins it later.
 SKIPPED_GROUP_STATUS = "skipped"
+# The group's videos are on YouTube but YouTube will not play them; the reason
+# is in error_message. Its availability is re-checked now and then, so a claim
+# that is released later still gets the game published.
+UPLOAD_BLOCKED_STATUS = "upload_blocked"
 # Group-level statuses that settle every file inside them regardless of the
 # individual file status — the group as a whole is finished with the camera.
 #
@@ -85,6 +89,9 @@ SETTLED_GROUP_STATUSES = frozenset(
         # missing locally; re-fetching them would undo the archive.
         "archived",
         SKIPPED_GROUP_STATUS,
+        # Uploaded, but YouTube will not play it (Content ID block, rejection,
+        # failed processing). Nothing left to download either way.
+        UPLOAD_BLOCKED_STATUS,
     }
 )
 # File statuses a person may skip. Anything with bytes is refused (nothing to
@@ -748,6 +755,25 @@ class DirectoryState:
             if strict:
                 raise
         return {}
+
+    def get_youtube_availability(self) -> dict | None:
+        """What the last YouTube availability check found for this group's
+        uploaded videos, or None when nothing is pending (see
+        YoutubeUploadTask)."""
+        try:
+            with FileLock(self.state_file_path):
+                if os.path.exists(self.state_file_path):
+                    with open(self.state_file_path) as f:
+                        value = json.load(f).get("youtube_availability")
+                    if isinstance(value, dict):
+                        return value
+        except (json.JSONDecodeError, FileNotFoundError, TimeoutError):
+            pass
+        return None
+
+    def set_youtube_availability(self, value: dict | None) -> None:
+        """Store (or with None, clear) the YouTube availability record."""
+        self._update_state_field("youtube_availability", value)
 
     def get_autocam_run(self) -> dict | None:
         """Read the autocam_run marker, or None if no run is recorded."""
