@@ -920,3 +920,30 @@ async def test_turning_on_shared_routing_does_not_strand_a_group_already_routed(
         shared_routing=True,
     )
     assert await sink.prepare_publication(str(group)) is publishes
+
+
+@pytest.mark.asyncio
+async def test_an_unregistered_recordings_publication_waits_in_the_retry_queue(
+    tmp_path,
+):
+    """Holistic review F4: a group TTT never registered (it was unreachable) used
+    to send its publication directly and drop it on failure, then complete and be
+    archived without it. It is queued and sent once TTT answers."""
+    client = _client()
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    group = _group(tmp_path)  # no ttt_recording_id / scope
+    client.ensure_signed_in.return_value = False
+    await sink.published(
+        str(group), "https://youtu.be/abcdefghijk", datetime(2026, 6, 1, 10)
+    )
+    client.auto_match_video.assert_not_called()
+    queue = tmp_path / "ttt" / "recording-publications.json"
+    assert len(json.loads(queue.read_text())) == 1
+
+    client.ensure_signed_in.return_value = True
+    await sink.retry_publications()
+    assert client.auto_match_video.call_args.args[:2] == (
+        "team-1",
+        "https://youtu.be/abcdefghijk",
+    )
+    assert json.loads(queue.read_text()) == {}
