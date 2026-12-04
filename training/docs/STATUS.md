@@ -1,6 +1,15 @@
 # Current Status
 
-*Last updated: 2026-12-04 — ball-detector inference cost measured per device (EXP-DEV-1).*
+*Last updated: 2026-12-04 — release-gate games chosen; field detection finds no field on one (EXP-FIELD-1).*
+
+## 2026-12-04 — Release-gate games; field detection misses one
+
+- The release gate scores three held-out games that no compared model trained on: 2026.05.31 vs Spencerport
+  gold 2, 2026.07.12 vs Niagara Falls, 2026.07.06 vs Chili Vortex (three venues, normal light). The two
+  July games are registered (`trainable: false`) and have a `game.json`; their halves come from a person.
+- **Product finding (EXP-FIELD-1):** `field_detect` finds only 3/10 keypoints on Chili Vortex, so the
+  shipped chain would get no field polygon and ball detection would not run. Niagara Falls is fine (6/10,
+  polygon checked). Follow-up after the gate: fix the field model on this venue.
 
 ## 2026-12-04 — Ball-detector inference cost per device; windowed detection evaluated
 

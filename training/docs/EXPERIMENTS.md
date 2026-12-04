@@ -4,6 +4,35 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-FIELD-1: field detection on the release-gate games — one of two finds no field (2026-12-04)
+
+**Why:** the release gate (DECISIONS 2026-12-04) scores the ball model through the product chain on
+held-out recent games. Two of its three games (2026.07.12 vs Niagara Falls, 2026.07.06 vs Chili Vortex)
+had never been processed, so their field polygon came from the product's own `field_detect` step, the
+one a camera manager's install runs.
+
+**Method:** `video_grouper.pipeline.steps.field_detect._detect_field_polygon` with the default
+`FieldDetectStepConfig` (12 frames across the middle 80%, keypoint floor 0.5, at least 6 confident
+keypoints) on each game's `combined.mp4`, CPU, with the published `field_outline_v2.onnx`. The
+polygon was drawn on a mid-game frame and checked by eye.
+
+**Result:**
+
+| game | confident keypoints | mean score | polygon |
+|---|---|---|---|
+| heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away | 6/10 | 0.557 | 10 points; follows both touchlines and the end corners |
+| heat__2026.07.06_vs_Chili_Vortex_away | 3/10 | — | none (below the 6-keypoint floor) |
+
+Chili Vortex is an ordinary daylight game at Parma Town Hall Park with clear white lines; nothing
+about the footage explains the miss.
+
+**Conclusion:** on a game like this the shipped chain gets no polygon, and ball detection, which
+needs a complete ten-point outline, does not run. The gate uses a hand-drawn polygon for this game.
+Follow-up after the gate: find why the field model misses this venue and fix it (more training
+venues, or a softer floor with a check), then re-run this table.
+
+---
+
 ## EXP-MASK-1: how many labelled balls the detection mask hides, and a pre-declared margin A/B (2026-12-04)
 
 **Question.** The detector only sees pixels inside the field mask (the field polygon, with the far
