@@ -1386,7 +1386,9 @@ def cmd_link_score(a) -> None:
         Path(a.out).write_text(json.dumps(res, indent=1))
 
 
-def _write_strips(game_dir: Path, gj: dict, out: Path, recs: list[dict]) -> None:
+def _write_strips(
+    game_dir: Path, gj: dict, out: Path, recs: list[dict], *, hwaccel: bool = True
+) -> None:
     """Decode each record's frame (segments + ``video_rotation``, as the hints were made) and
     write its crop ``[crop_y0:+crop_h, crop_x0:+crop_w]`` to ``strips/<file>``. Each JPEG is
     written beside its target and swapped in, so a page being served never reads half a file."""
@@ -1400,7 +1402,12 @@ def _write_strips(game_dir: Path, gj: dict, out: Path, recs: list[dict]) -> None
     (out / "strips").mkdir(parents=True, exist_ok=True)
     n = 0
     for g, bgr in iter_frames_from_segments(
-        game_dir, gj["segments"], sorted(want), gj.get("video_rotation", 0), strict=True
+        game_dir,
+        gj["segments"],
+        sorted(want),
+        gj.get("video_rotation", 0),
+        hwaccel=hwaccel,
+        strict=True,
     ):
         r = want[g]
         x0, y0 = r["crop_x0"], r["crop_y0"]
