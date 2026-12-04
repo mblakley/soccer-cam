@@ -328,8 +328,8 @@ Ordered by what must ship together vs what is independently safe.
    `MAX_REPROJ_ERROR_PX` from its catastrophe-only 1000.0 to something that can actually detect
    non-projectivity. Without step 5, step 4 fails silently — this is the single highest-risk
    dependency in the plan.
-6. Detector: rebuild the 76,875-crop store from archived video (labels unchanged), retrain, re-gate
-   on product viewport capture vs the reference model per DECISIONS CURRENT STATE line 41.
+6. Detector: retrain on the new warp, re-gate
+   on product viewport capture vs the app's framing per DECISIONS CURRENT STATE line 41.
 
 **Never independent:** 4, 5, 6. A mesh write with a stale homography passes every existing guard.
 

@@ -531,7 +531,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   optics are near-deterministic (size↔polygon r≈0.9, near≈3.5× far, Dahua vs Reolink ≈1.5×
   cross-camera spread) but the selector can't use geometry (64/65 zero-sum); the detector trains
   on ONE geometry today (SET_POLYGONS→0527) so the channel needs multi-geometry data.
-  **Promotion gate = product VIEWPORT vs the reference model** (frozen GT v1 viewport sets, match-or-beat +
+  **Promotion gate = product VIEWPORT vs the app's framing** (frozen GT v1 viewport sets, match-or-beat +
   no swing regression; same comparison on the held-out Dahua game) — detector recall numbers are
   diagnostics only (Mark 07-22).
 - **Phase 0b audit (07-22): human Dahua labels ≈ ZERO** (reolink 4,227 clicks/74 sets + ~1,613 in
@@ -562,7 +562,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   stabilization is a no-op at ≤17 px excursion. Decisive tail test awaits Mark's gust-set labels
   (seg7/seg11 sets built from a 1 Hz excursion scan, vision-verified active play; first seg15/16
   attempt hit the post-whistle bench period — Mark caught it).
-- **Whole-game windy Fairport vs the reference model** (hn2 dump replay, 82 reachable GT): OUR 0.683 R15m /
+- **Whole-game windy Fairport vs the app's framing** (hn2 dump replay, 82 reachable GT): OUR 0.683 R15m /
   1.3 m median vs the app viewport 0.050 / 47 m. Wind breaks the app's framing far harder than our viewport.
 - **sig50 (σ=5): rejected** on three reads (EXP-BALL-58); σ=4 confirmed. Laptop DirectML eval
   path certified against server anchors to the digit.
@@ -726,7 +726,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   loss windows); Iron .609/.572 (n=573; 9-12 windows). Planner smoothing + coasted upsampling absorb
   grid jitter; failure geography unchanged. Architecture validated end-to-end as pure data.
 - Next: dumb render driver (cylindrical primitives from the render branch worktree, clamps only) ->
-  first clips on the calibrated windows -> vertical-stack vs the reference model's existing Spencerport render.
+  first clips on the calibrated windows -> vertical-stack vs the app's existing Spencerport render.
 
 ## 2026-07-09 — held-out failure surface FULLY adjudicated: 29 real losses, 4 excused
 
@@ -759,7 +759,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
   aerial bridge/ballistic cone (EXP-BALL-30/31) all landed 07-06/07.
 - **Next:** v5 all-games scorecard (running); LOGO variance; adjudication gallery from union of
   our-loss windows; then plan Phase 6/7 — ball-state machine + viewport adapter + comparison video
-  (needs a reference-model render on a held-out game for T4). B (Dahua joint retrain) + C (field_outline v3)
+  (needs an app render on a held-out game for T4). B (Dahua joint retrain) + C (field_outline v3)
   now unblocked on the free GPU.
 
 ## 2026-07-06 afternoon — track-audit loop LIVE; aerial state promoted (EXP-BALL-30)
@@ -847,7 +847,7 @@ speed items dropped per Mark (offline batch product; capacity cuts rejected — 
 Plan approved by Mark: **selection-level supervision** (dense selector supervision = labels from a
 reference model, with human labels overriding them) + listwise learned emission + person/play-
 density head + ball-state machine + uncertainty-aware viewport; success bar unchanged (SELECTED far
->0.809 / near+medium ≥0.978 on held-out Spencerport, EXP-BALL-16, then track continuity + viewport-divergence vs the reference model). Branch
+>0.809 / near+medium ≥0.978 on held-out Spencerport, EXP-BALL-16, then track continuity + viewport-divergence vs the app's framing). Branch
 `feat/ball-selector` off `origin/feat/homegrown-ball-detector`, dedicated worktree
 `../soccer-cam-ball-selector`, isolated server checkout `G:\ballresearch\selector\repo` (leave
 `repo_hg` alone — other sessions may use it).
@@ -974,7 +974,7 @@ fit the 1060) → `extract_peaks` → inverse-warp to source → `track_ball` �
 far/near by apparent size. Held-out = `heat__2026.05.31_vs_Spencerport_gold_2_away` (545 GT balls,
 frames 6714–21760).
 
-**Build DONE, training RUN on DESKTOP-5L867J8 (2026-07-01).** Reolink build: **76,875 crops** (71,332
+**Build DONE, training RUN on the GPU training server (2026-07-01).** Reolink build: **76,875 crops** (71,332
 train / 5,543 Cleveland-val / 45,164 positive) from **15 Reolink games** (holdout Spencerport, val
 Cleveland). HeatmapNet base24 40ep → `runs/hm_reolink/best.pt`, GPU-bound ~23 min/epoch. **Held-in
 Cleveland val recall peaked 0.387 @ epoch 5** then flat. Orchestrated by **two scheduled tasks** (survive
@@ -1458,9 +1458,9 @@ data-scaling study.
   with the fixed video. The recall run does NOT use 06.08, so it sidesteps the crash entirely.
 
 ### 2026-06-24 — SYNTHESIS: the gap is FAR-ONLY and DETECTOR-bound; selection thread closed (EXP-BALL-08..12)
-- **The "5× worse than the reference model" headline was measured on far-third-only GT.** The gap holds on clean human
+- **The "5× worse than the app's framing" headline was measured on far-third-only GT.** The gap holds on clean human
   GT (`spc_normal1`: our tracker 0.153 vs app viewport 0.748, EXP-BALL-09) but that sample covers only far-third play. Re-scoring
-  with the circular reference-model baseline removed (EXP-BALL-08): honest baseline = **0.748** app viewport (not 0.958).
+  with the circular 0.958 app-viewport baseline removed (EXP-BALL-08): honest baseline = **0.748** app viewport (not 0.958).
   The reference model's raw detector's per-band selection success on 06.15 climbs **0.27 far → 0.57 mid → 0.71
   near** (EXP-BALL-10); our detector's mid/near selection there was not measured. The measured gap is the **far third**.
 - **Far is NOT a tracker problem.** Our shipped meters-Viterbi/Kalman `track_ball` adds nothing on far

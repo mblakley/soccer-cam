@@ -23,7 +23,7 @@ Reolink far-ball **labeling loop** → train+eval survivors on the GPU fleet →
 
 | Box | GPU | Role |
 |-----|-----|------|
-| DESKTOP-5L867J8 (server) | GTX 1060 6 GB (sm61) | data-prep, warping, eval, CPU work. **Slow for yolo26l fwd+bwd** at these frame sizes (smoke ran >18 min) — not the primary trainer. torch 2.6/cu124 env at `G:\v4bench\wt\.venv`. |
+| GPU training server | GTX 1060 6 GB (sm61) | data-prep, warping, eval, CPU work. **Slow for yolo26l fwd+bwd** at these frame sizes (smoke ran >18 min) — not the primary trainer. torch 2.6/cu124 env at `G:\v4bench\wt\.venv`. |
 | jared-laptop | RTX 4070 (12 GB) | primary trainer |
 | FORTNITE-OP | RTX 3060 Ti | trainer (yields for games) |
 
