@@ -244,7 +244,7 @@ def test_band_stabilizer_first_frame_is_anchor():
 
 def test_band_stabilizer_estimates_and_undoes_known_shift():
     """A wind gust = translated content: estimate ~= the true shift, and align
-    warps the content back onto the anchor (EXP-DIST-57)."""
+    warps the content back onto the anchor (EXP-BALL-57)."""
     from video_grouper.inference.iso_warp import BandStabilizer
 
     img = _textured_band()

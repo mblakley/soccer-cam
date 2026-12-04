@@ -106,7 +106,7 @@ class EncodingPrelude(nn.Module):
         Appearance stays frame t: labels and runtime candidates are keyed to t.
       - ``diff5``: ``(g_{t-2}, g_{t-1}, g_t, g_{t-1}-g_{t-2}, g_t-g_{t-1})`` —
         keep ALL gray frames, ADD the signed diffs (Mark's ablation of the
-        EXP-DIST-51 result: diff3's "the raw frames are redundant" was an
+        EXP-BALL-51 result: diff3's "the raw frames are redundant" was an
         assumption — 3 frames at 0.07 bpp plausibly give implicit temporal
         denoising that replacement deleted, and diff channels are ~zero for
         slow balls, exactly the frames far-argmax is dominated by. diff5 ≥
@@ -116,7 +116,7 @@ class EncodingPrelude(nn.Module):
       - ``gray3geo``: ``(g_{t-2}, g_{t-1}, g_t, geo)`` — the 3 raw gray frames
         plus a GEOMETRY channel: the expected apparent ball diameter (band px)
         at every pixel, derived from the game's field polygon homography
-        (EXP-DIST-66: apparent size IS the camera↔field relationship, r≈0.9).
+        (EXP-BALL-66: apparent size IS the camera↔field relationship, r≈0.9).
         Unlike the diff encodings this channel CANNOT be derived in-graph from
         the gray frames — it is external per-game data, so the input contract
         widens to 4 channels (crop stores built with ``geo_channel=True``;

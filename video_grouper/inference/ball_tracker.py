@@ -79,7 +79,7 @@ class RerankConfig:
     free teleports near the camera. ``phys_sigma_px=0`` drops the noise term, leaving
     a pure ball-speed gate."""
 
-    alpha: float = 1.0  # detector-score weight (raised 0.3->1.0 for the heatmap detector, EXP-DIST-20)
+    alpha: float = 1.0  # detector-score weight (raised 0.3->1.0 for the heatmap detector, EXP-BALL-20)
     static_w: float = 2.0  # static-persistence penalty weight (the dominant lever)
     size_cont_w: float = (
         0.0  # size-CONTINUITY penalty (Mark 2026-07-13). A ball's apparent
@@ -92,7 +92,7 @@ class RerankConfig:
     miss_cost: float = 0.9  # cost of the occlusion/miss state
     cell_m: float = 2.0  # world-cell size for the persistence map
     motion_radius_m: float = 3.0  # how near a motion blob counts as support
-    # AERIAL BRIDGE (EXP-DIST-30/31, v0-v1 of the ball-state machine): the miss state
+    # AERIAL BRIDGE (EXP-BALL-30/31, v0-v1 of the ball-state machine): the miss state
     # remembers where the track left the ground AND its exit velocity (from the last
     # detections before it left frame — the early-flight ones on a launch). Re-entry
     # near the BALLISTIC PREDICTION ``exit + v * airtime`` (uncertainty growing with
@@ -101,7 +101,7 @@ class RerankConfig:
     # are penalised quadratically. bridge_w=0 = legacy flat re-entry (0.6, distance-blind).
     bridge_w: float = 0.0  # aerial-bridge shaping weight (0 = off)
     air_vmax_mpf: float = 2.0  # max plausible flight speed, world m per SOURCE frame
-    # PHYSICAL TRANSITIONS (EXP-DIST-31b): the sole candidate->candidate model. A
+    # PHYSICAL TRANSITIONS (EXP-BALL-31b): the sole candidate->candidate model. A
     # loose global speed budget at stride 8 makes candidate hops nearly free (budget
     # 96-200 m), so the path NEVER misses and the aerial machinery never engages
     # (Chili full game: 0 miss entries, 1328 teleports). Instead this prices
@@ -115,7 +115,7 @@ class RerankConfig:
     )
     ball_vmax_mpf: float = 2.5  # real ball speed ceiling, world m per SOURCE frame
     oob_w: float = 0.0  # out-of-bounds pin weight (0 = off; see _OOB_* constants)
-    # OFF-FIELD STATE GATE (Mark 2026-07-10, EXP-DIST-38): a blanket detection margin
+    # OFF-FIELD STATE GATE (Mark 2026-07-10, EXP-BALL-38): a blanket detection margin
     # catches the crowd/sideline distractors outside the field outline and they win
     # selection during in-field play (.915 -> .600 ball-in-view). Edge-directional gate:
     # entering an off-field candidate is FREE as a continuation — the ball crossing out
@@ -173,7 +173,7 @@ class RerankConfig:
     # viewport straight from the launch point to that landing, overwriting any
     # in-flight distractor grab. No stable landing within aerial_max_air_frames ->
     # HOLD at the launch point (a still camera beats a wrong-direction swing).
-    # DEFAULT OFF (EXP-DIST-40, negative result): interpolation needs a trustworthy
+    # DEFAULT OFF (EXP-BALL-40, negative result): interpolation needs a trustworthy
     # LANDING, but for a long punt the detector offers none — the only "stable"
     # post-gap track is a distractor (the Spencerport 0:48 punt lands on a coach's cap),
     # and the pre-launch velocity points the wrong way. Ungated the pass fires on every
@@ -190,7 +190,7 @@ class RerankConfig:
     aerial_stable_k: int = 3  # consecutive continuous in-field frames = a real landing
 
 
-# aerial-bridge launch model (EXP-DIST-31): horizontal momentum is roughly conserved
+# aerial-bridge launch model (EXP-BALL-31): horizontal momentum is roughly conserved
 # in flight, so the landing zone is exit + v_exit * airtime. The exit velocity comes
 # from the last two on-path detections; slower motion than _LAUNCH_MIN_MPF is rolling
 # noise, not a launch, so no direction is inferred. The landing cone widens with
@@ -201,7 +201,7 @@ _CONE_SPREAD_MPF = 0.4  # landing-zone growth per source frame in the air
 _CONE_BONUS = 0.75  # re-entry bonus (x bridge_w) inside the predicted landing zone
 _BAND_BONUS = 0.5  # re-entry bonus (x bridge_w) for rate-consistent, direction-blind
 
-# OUT-OF-BOUNDS state (EXP-DIST-35, Mark's physics): a ball crossing the mask boundary
+# OUT-OF-BOUNDS state (EXP-BALL-35, Mark's physics): a ball crossing the mask boundary
 # does not disappear — the rules bring it back NEAR WHERE IT LEFT (throw-in at the
 # crossing point; measured on held-out GT: re-entry within 7-15 m of the extrapolated
 # crossing, after 7-20 s). When the track leaves toward/over the boundary, the miss
@@ -243,7 +243,7 @@ def _nearest_on_polygon(pw: np.ndarray, wpoly: np.ndarray) -> tuple[np.ndarray, 
 
 
 def _restart_spots(cross_w: np.ndarray, edge_idx: int, wpoly: np.ndarray) -> np.ndarray:
-    """Rule-based re-entry spots for a boundary crossing (EXP-DIST-35b).
+    """Rule-based re-entry spots for a boundary crossing (EXP-BALL-35b).
 
     Touchline exit -> throw-in AT the crossing (the crossing alone). END-LINE exit
     (edges 4->5 and 9->0 of the 10-point field outline, the same convention as

@@ -282,7 +282,7 @@ def main() -> None:
         *_score(argmax, frames, ef, balls, geom, far_px, stride),
     )
 
-    # Depth-calibrated confidence (EXP-DIST-22: the raw sigmoid is saturated and carries
+    # Depth-calibrated confidence (EXP-BALL-22: the raw sigmoid is saturated and carries
     # ~no cross-frame ranking signal): re-score every candidate as its score PERCENTILE
     # within the game's depth band, so a far ball competes against far peers instead of
     # being buried under confident near distractors.
@@ -341,7 +341,7 @@ def main() -> None:
                 f"a{a} sig{sig} vmax{vmax}",
                 replace(base, alpha=a, phys_sigma_px=sig, ball_vmax_mpf=vmax),
             )
-    # size-continuity (EXP-DIST-47 Phase 4): candidates/2 dumps carry per-candidate
+    # size-continuity (EXP-BALL-47 Phase 4): candidates/2 dumps carry per-candidate
     # blob sizes, making the tracker's size_cont_w term live — sweep it on the
     # strongest physics family (a small ball must not hand off to a 200px person).
     for szc in (2.0, 4.0, 8.0):
@@ -360,7 +360,7 @@ def main() -> None:
     strong = replace(base, alpha=1.0, phys_sigma_px=5.0, ball_vmax_mpf=2.5)
     run("strong +kalman", strong, use_kalman=True)
     run("strong  NO-kalman", strong, use_kalman=False)
-    # soft in-field prior (EXP-DIST-17 found a HARD gate useless — distractors were
+    # soft in-field prior (EXP-BALL-17 found a HARD gate useless — distractors were
     # in-field — but current-model statics leak in the far-margin/edge zones)
     run("strong +support", strong, prior="support")
     run("strong +support+dome", strong, prior="support_dome")

@@ -17,7 +17,7 @@ heatmap):
    on crops and running on the whole masked band at inference is consistent.
 
 Frames come from the raw per-segment clips via ``segment_decode`` (GOP=20 + VFR —
-keyframe-seek + presentation-order-PTS matching is exact; EXP-DIST-21), so each
+keyframe-seek + presentation-order-PTS matching is exact; EXP-BALL-21), so each
 label costs ~one GOP of decode, corruption-isolated per segment.
 """
 
@@ -132,14 +132,14 @@ def build_heatmap_crops(
     every band before masking — anchor = the game's first decoded frame — and
     corrects each label's band coordinates by that frame's measured shift, so
     the 3-frame stack is jitter-free and the ball/mask geometry is registered
-    to one reference (EXP-DIST-57: wind excursions put ~21% of windy-game ball
+    to one reference (EXP-BALL-57: wind excursions put ~21% of windy-game ball
     positions outside the static mask). Recorded in the summary → a stabilized
     store gets its own index sha and can never masquerade as a legacy store.
 
     ``geo_channel`` (default ``False`` → byte-identical legacy path) widens each
     crop to ``[4, crop, crop]``: channel 3 = the GEOMETRY channel, the expected
     apparent ball diameter (band px) at every pixel from the game polygon's
-    homography (``gray3geo`` encoding; EXP-DIST-66 — apparent size IS the
+    homography (``gray3geo`` encoding; EXP-BALL-66 — apparent size IS the
     camera↔field relationship). Encoded ``clip(round(band_px * 8), 0, 255)``
     uint8, so the standard ``/255`` load yields ``band_px / 31.875``. A game
     whose polygon fails the geometry gate (ordering/homography) is a HARD
@@ -199,7 +199,7 @@ def build_heatmap_crops(
                     "poison the channel."
                 ) from e
 
-        # Raw-segment streaming decode (EXP-DIST-21): pull ONLY each label's 3-frame
+        # Raw-segment streaming decode (EXP-BALL-21): pull ONLY each label's 3-frame
         # window from the raw per-segment clips — keyframe-seek + presentation-order
         # PTS matching (frame-exact, incl. on re-encoded clips), corruption-isolated
         # per segment. A non-combined basis (corrected/trimmed single clip) becomes
@@ -348,7 +348,7 @@ class HeatmapCropDataset:
         from training.data_prep.store_versions import resolve_index
 
         self.root = Path(root)
-        # Provenance is pinned on EVERY construction (EXP-DIST-55: the store was
+        # Provenance is pinned on EVERY construction (EXP-BALL-55: the store was
         # silently mutated between runs). None = freeze + use the current index;
         # an explicit version trains on that exact immutable snapshot.
         data, self.index_version, self.index_sha = resolve_index(

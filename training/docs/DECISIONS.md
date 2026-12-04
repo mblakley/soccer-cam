@@ -2,11 +2,15 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+*2026-12-04: ball-detection experiment ids throughout this log use the `EXP-BALL-` prefix, and
+third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
+content or decision changed.*
+
 ## CURRENT STATE (maintained in place — the ONE exception to append-only; history below is immutable)
 
-*Last maintained: 2026-07-24, post-verdict (EXP-DIST-72). Tomorrow starts HERE, not from (h)–(s).*
+*Last maintained: 2026-07-24, post-verdict (EXP-BALL-72). Tomorrow starts HERE, not from (h)–(s).*
 
-- **PHASE 2 VERDICT (EXP-DIST-72): champions UNCHANGED (hn4 + v7); DETECTOR ARC CLOSED.**
+- **PHASE 2 VERDICT (EXP-BALL-72): champions UNCHANGED (hn4 + v7); DETECTOR ARC CLOSED.**
   mg_geo/mg_norm vetoed at the detector tier (FAIR decisive regressions, (j)) and not
   adopted at the viewport tier (arm parity, no win). The (r).2 SURPRISING branch fired:
   the tracker absorbs size-conditioning damage that destroys argmax — (k).2 divergence
@@ -65,7 +69,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
   longer to read than to run is a protocol bug.**
 - **Labeling:** Mark's clicks are the SCARCEST resource — budgeted asks only (consumer + est.
   clicks + per-click justification), exchange-rate logged. **Measured rate: ~1,800 clicks
-  decided EVERY verdict since EXP-DIST-46 while GPU runs mostly returned noise — labels
+  decided EVERY verdict since EXP-BALL-46 while GPU runs mostly returned noise — labels
   outrank GPU as the marginal spend until LABELING_LOG says otherwise.** Seeding rules:
   confirm-not-draw for TRAINING labels; **union-seed + provenance-blind + unseeded cold
   audit for EVAL GT** (champion-only seeding would bake the champion's failure modes into
@@ -74,7 +78,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 - **Person channel (next attempt):** FROZEN-BACKBONE head on hn4 (sidecar labels; head ±
   last decoder stage unfrozen) — ball channel byte-identical by construction, no re-gate,
   one model, no iGPU cost. Joint co-training (λ-sweep) is the FALLBACK only if frozen-head
-  person quality is insufficient (EXP-DIST-70: ph1v2's far-ordering damage is the only
+  person quality is insufficient (EXP-BALL-70: ph1v2's far-ordering damage is the only
   CI-separated harm on record).
 
 ---
@@ -640,7 +644,7 @@ span, zero new clicks.
 **Why this is NOT outcome shopping, stated plainly:** the demotion lands hours after
 IRON-18k read geo-negative, which is exactly the situation pre-registration exists to
 prevent — so the grounds must be independent of the result, and they are: GAMES.md
-(2026-07-12) and EXP-DIST-43/45 had already established Iron 06.15 as "the only pure
+(2026-07-12) and EXP-BALL-43/45 had already established Iron 06.15 as "the only pure
 lighting case" — ~18:28 mid-June kickoff, low sun backlighting the far half, the ball
 frequently NOT EVEN A CANDIDATE, detector ceiling ~0.35. An instrument whose far
 misses are dominated by glare-impossible balls measures lighting robustness, not the
@@ -656,14 +660,14 @@ lighting-robustness track (tone-normalization / golden-hour data work).
 **Same-day addendum — SPC-FULL WITHDRAWN, primary = SPC-18k:** the three spcfull
 dumps scored EXACTLY the SPC-134 window: eval_detector's `--max-frames` (default
 6000) silently re-truncated the explicit 0..1e9 span back to the first window —
-the EXP-DIST-71 trap has a second jaw, one layer down. The coverage guard printed
+the EXP-BALL-71 trap has a second jaw, one layer down. The coverage guard printed
 its 10%-coverage WARNING and no chain read it: a guard that warns instead of
 failing is not a guard (eval_detector now HARD-ERRORS when an explicit span would
 be truncated; raise --max-frames to cover the span). A true SPC-FULL costs ~5x an
 18k eval (~3.5 h/arm on the 1060) and is NOT funded for this verdict: the geo
 pair already has a DECISIVE row (FAIR-6k argmax, geo 0.040 vs ctrl 0.253,
 p=0.01/pm=0.004 — cross-venue ranking collapse with ceiling intact, exactly
-EXP-DIST-67's pre-registered single-rig-prior failure mode, now shown
+EXP-BALL-67's pre-registered single-rig-prior failure mode, now shown
 multi-rig-trained on an unseen rig), so primary-instrument power for a null is
 moot for that pair. If the norm pair lands all-zero, re-measure power @SPC-18k
 via power_sim on the Phase 2 dumps (analysis-only, no GPU) before composing any
@@ -730,7 +734,7 @@ the new near-scramble labels (target metric); both reported.
 **TIE-BREAK HIERARCHY (appended before any number landed — mixed/partial outcomes are the
 MODAL real result, and the table must be total or ambiguity reopens post-hoc argument
 exactly where it is most tempting) [AMENDED same-day, still pre-verdict: the original
-ordering predated the EXP-DIST-71 instrument audit — Iron-18k (264-event pool, uniform
+ordering predated the EXP-BALL-71 instrument audit — Iron-18k (264-event pool, uniform
 protocol, non-SPC game) is promoted to the primary detector-metric instrument]:**
 1. Pittsford HUMAN rows (viewport capture)
 2. primary-family VIEWPORT capture (SPC + Fairport, frozen v1)
@@ -754,7 +758,7 @@ momentum. If the re-dumps slip, **diff5 runs first** (the only verdict that ever
 frame-level significance is the one most worth re-checking).
 
 **Standing instrument guard (in code, eval_detector):** any eval whose span keeps <50% of
-the game's label pool prints an instrument WARNING naming EXP-DIST-71 — the class of bug
+the game's label pool prints an instrument WARNING naming EXP-BALL-71 — the class of bug
 that let Iron run a month at 88/576 GT undetected.
 
 **Verdict COMPOSITION (pre-declared — the last free degree of freedom):** the headline is
@@ -762,7 +766,7 @@ the tie-break hierarchy WALKED top-down with every row stated decisive-or-zero (
 EVENT sign test on shared frames, p<0.05); the FULL arm × instrument × strata table ships
 with every verdict, no cell omitted as noise. The action table binds the decision; this
 binds the telling. Composition is emitted by tooling (`compose_verdict.py` — VALIDATED
-2026-07-23 against the settled factorial: reproduces EXP-DIST-63/68 exactly; the validation
+2026-07-23 against the settled factorial: reproduces EXP-BALL-63/68 exactly; the validation
 caught v1's unpaired CI-exclusion rule wrongly calling diff5 DECISIVE, fixed to the paired
 event test before any live verdict).
 
@@ -810,11 +814,11 @@ routes to arc-close as written.
 
 **DEPTH-CAL promoted from curiosity to work item:** depth calibration is per-game and fails
 SILENTLY cross-game (hn4 NEAR 0.0 on Fairport). Audit result: no settled verdict decided on
-a DEPTH-CAL column (they were supplementary rows; EXP-DIST-24 called depth-cal rescoring "a
+a DEPTH-CAL column (they were supplementary rows; EXP-BALL-24 called depth-cal rescoring "a
 wash"; 59/63 decided on raw score-argmax) — the hazard is FORWARD-facing: any cross-game
 DEPTH-CAL comparison is invalid. **Parked as the first post-verdict roadmap candidate under
 EITHER pattern:** a geometry-derived depth prior from the descriptor/optics model
-(EXP-DIST-66, r≈0.9) that transfers by construction — data-side, validated mechanism, sits
+(EXP-BALL-66, r≈0.9) that transfers by construction — data-side, validated mechanism, sits
 on this week's infrastructure.
 
 **Stab re-dump action (pre-stated before it lands; outside the Phase 2 table):** if
@@ -854,7 +858,7 @@ d≈+0.08 on far-arg). These directions all match the settled leans — but smal
 percentile bootstraps can be anti-conservative, so: **REWRITE EMBARGO — no settled verdict
 (63/68) changes until the wide-instrument re-dumps confirm (diff5 first, per GPU priority);
 the Phase 2 verdict uses the dual rule from birth** (its instruments were chosen for
-exactly this power). If stab-better confirms wide, EXP-DIST-63's opt-in posture is
+exactly this power). If stab-better confirms wide, EXP-BALL-63's opt-in posture is
 re-decided on its own entry.
 
 **Tracker-track protocol port (pre-registered BEFORE the Viterbi sweep emits numbers):**
@@ -907,7 +911,7 @@ divergence now; arm-union extension before labeling if timing allows; 60-frame c
 **Person channel:** next attempt = FROZEN-BACKBONE person head on hn4 (sidecar labels, only
 the head ± last decoder stage unfrozen). Ball channel byte-identical by construction → no
 re-gate, one shipped model, no iGPU cost increase. Joint co-training (λ-sweep) demoted to
-fallback — EXP-DIST-70 showed ph1v2's far-ordering damage is the only CI-separated harm in
+fallback — EXP-BALL-70 showed ph1v2's far-ordering damage is the only CI-separated harm in
 the audit, so co-training carries measured risk.
 
 **Exchange rate promoted to CURRENT STATE:** ~1,800 clicks decided every verdict since 46;
@@ -935,7 +939,7 @@ GPU cycles mostly returned noise over the same span; labels outrank GPU as margi
 
 **Also (G1 redefinition, pre-verdict):** G1 primary = CEILING (per-frame basis, ~10× the
 event count of argmax flips) + VIEWPORT capture; argmax demoted to directional color.
-Rationale in EXP-DIST-70 (the retroactive audit): never gate on a metric whose CI floor
+Rationale in EXP-BALL-70 (the retroactive audit): never gate on a metric whose CI floor
 exceeds the effect sizes under study.
 
 **Also (operator axis):** fleet LOO-NN covers THIS operator's rigging habits; the uncovered
@@ -959,7 +963,7 @@ GENERALIZATION — and no number in this log has ever measured it.
 3. **Fairport gets NATIVE anchors** — hn4 + ctrl_cur dumped/swept on Fairport 06.06
    (`G:\ballresearch\geodet\anchors_sweep.log`) BEFORE anything gates on it. SPC's G1
    thresholds are never transplanted to another game.
-4. Empirical status (EXP-DIST-69): within the interpolation zone the plain detector is
+4. Empirical status (EXP-BALL-69): within the interpolation zone the plain detector is
    geometry-insensitive, and the cache contains ZERO generalization-zone points — Phase 2's
    Dahua/holdout evals are the first. Phase 2's novel-geometry rows therefore read as a
    geo-channel-specific test.
@@ -1001,7 +1005,7 @@ GENERALIZATION — and no number in this log has ever measured it.
     rescued d>2.4 games (eval point vs Phase 3 training diversity) is decided AFTER the
     Phase 2 verdict — not defaulted to eval-only.**
 11. **The pre-registered magnitudes in #6 are PRIORS, not derived** — no measurement exists
-    at d>2 (EXP-DIST-69's null is silent there); they encode object-scale/resolution
+    at d>2 (EXP-BALL-69's null is silent there); they encode object-scale/resolution
     intuition only. Semantics: results OUTSIDE the prior band are surprises requiring
     mechanism analysis; results inside it must NOT be reported as "within expectations"
     as if the priors were evidence. **Comparison denominator pinned: every drop is computed
@@ -1036,7 +1040,7 @@ GENERALIZATION — and no number in this log has ever measured it.
     carries a 95% CI from resampling flip EVENTS (gap=64, B=2000) on the cached dump —
     eval-sampling noise, per-metric-per-game, zero GPU (`loo_nn_and_bootstrap.py`). Tables
     carry BOTH the seed band and the bootstrap CI (different noise sources). First
-    application: SPC is a 7-far/5-near-EVENT instrument and the EXP-DIST-67 seesaw CIs
+    application: SPC is a 7-far/5-near-EVENT instrument and the EXP-BALL-67 seesaw CIs
     overlap (see the 67 addendum).
 
 **Descriptor scope note:** the descriptor covers GEOMETRY (mount/setback/field size via the
@@ -1052,7 +1056,7 @@ familiarity — report it separately in the verdict.
 **Context (Mark):** venue is a bad proxy for geometry BOTH ways — the Fairport-away dates were
 re-rigged tournament setups (same venue ≠ same geometry), and a different venue can match eval
 geometry closely. Every non-excluded game has a confirmed 10-pt polygon and the optics are
-near-deterministic from it (EXP-DIST-66), so judge the polygons, not the names.
+near-deterministic from it (EXP-BALL-66), so judge the polygons, not the names.
 
 **Descriptor + threshold (recorded; `G:\ballresearch\geodet\geom_descriptors.json`):**
 per-game `[predicted near-ball px, predicted far-ball px, polygon area fraction, far-line
@@ -1071,7 +1075,7 @@ p10=0.96, p25=1.73, median=2.55. **CLOSE = d<p10 (leak-grade), close = d<p25 (fl
   verdict reads from the novel-geometry rows.
 - Future holdout choices use geometry distance; venue names are narrative only.
 
-**Also (EXP-DIST-68 correction):** small-delta comparisons REQUIRE the EVENT-level paired
+**Also (EXP-BALL-68 correction):** small-delta comparisons REQUIRE the EVENT-level paired
 read (same-direction flips clustered within 64 frames; sign test on events). The frame-level
 test inflates n — diff5's p=0.004 collapsed to p=0.55 at event level. Encodings remain closed
 on direction (nothing ever leaned positive), not on a significance claim.
@@ -1080,11 +1084,11 @@ on direction (nothing ever leaned positive), not on a significance claim.
 
 ## 2026-07-23: Input ENCODINGS are CLOSED (diff3/diff5/df3 family) — stop funding them
 
-**Context:** the encoding factorial ran across EXP-DIST-51→59→63 with single-seed argmax
+**Context:** the encoding factorial ran across EXP-BALL-51→59→63 with single-seed argmax
 deltas inside the documented ±0.078 seed band — unconcludable by construction. Mark's read
 protocol: paired per-frame flips on cached dumps first, second seed only if ambiguous.
 
-**Decision (from EXP-DIST-68's paired read):** diff5 is SIGNIFICANTLY worse than control
+**Decision (from EXP-BALL-68's paired read):** diff5 is SIGNIFICANTLY worse than control
 (p=0.004, 22-vs-6 flips, far-dominated); df3 unresolved leaning worse; the stabilized twin
 round is noise. **No encoding variant has ever leaned positive → the diff-encoding family is
 closed.** *[MECHANISM ADDENDUM 07-23 PM, from the strata read: diff5's flips concentrate in
@@ -1094,8 +1098,8 @@ occlusion, which stabilization cannot fix. Arc closed at MECHANISM level, not ju
 direction. Corollary: no encoding variant needs to survive the future RKNN port;
 EncodingPrelude remains infrastructure only.]* No further encoding experiments without a NEW mechanism argument that explains why
 the diffs would help where these failed. `--stabilize` is unaffected (a robustness feature,
-opt-in per EXP-DIST-63, not an encoding). Small-delta SPC conclusions REQUIRE the paired
-per-frame read (EXP-DIST-68 protocol) from now on; the 134-GT SPC clip alone cannot resolve
+opt-in per EXP-BALL-63, not an encoding). Small-delta SPC conclusions REQUIRE the paired
+per-frame read (EXP-BALL-68 protocol) from now on; the 134-GT SPC clip alone cannot resolve
 1-3 ball effects — Fairport 06.06 (216 GT, frozen in benchmark v1) is promoted to a CO-EQUAL
 held-out eval game, and the three 2026 Fairport-away games are BANNED from training sets
 (same venue = eval leak; enforced in the Phase 2 store holdouts). *[Venue ban SUPERSEDED
@@ -1106,7 +1110,7 @@ REINSTATED (d=2.14).]*
 
 ## 2026-07-22: Field-polygon store hygiene — model-seeded proposals + human confirm in the field editor; ONE repair method; geometry-validated
 
-**Context:** the EXP-DIST-66 optics sweep exposed rot in the polygon store: 4 geometrically
+**Context:** the EXP-BALL-66 optics sweep exposed rot in the polygon store: 4 geometrically
 INVERTED 2024 polygons (near/far swapped or stored in raw-vs-rotation-corrected space), 8
 non-10-point traces (54-pt dense `gamedata` boundaries, 12/14-pt `sonnet`), house/indoor
 recordings registered as games, and NOTHING validating point ordering (`build_field_geometry`
@@ -1174,9 +1178,9 @@ family gaming PC and games preempt everything, incl. one crash under combined lo
 
 ## 2026-07-17: Crop-store indexes are IMMUTABLE and VERSIONED — no in-place mutation, every run records its data (Mark: blocking, before all further experiments)
 
-**Trigger:** EXP-DIST-55 — the hn5 chain mutated `crops_reolink/index.json` in place (−480
+**Trigger:** EXP-BALL-55 — the hn5 chain mutated `crops_reolink/index.json` in place (−480
 GT-guarded negatives, +782 hn5 negatives), so an entire three-lever experiment batch
-(EXP-DIST-51/52/53) silently trained on hn5's data while comparing itself against hn4's baseline.
+(EXP-BALL-51/52/53) silently trained on hn5's data while comparing itself against hn4's baseline.
 ~3 GPU-days of results voided; recovery was only possible because the miner happened to leave an
 ad-hoc backup (`index.prehn5.json`).
 
@@ -1194,7 +1198,7 @@ ad-hoc backup (`index.prehn5.json`).
   made the hn4-era restore possible).
 - Live stores retro-versioned on the server: `crops_reolink` v1=pre-hn4-mining, v2=hn4-era
   (=`index.prehn5.json`, the control's data), v3=current/hn5-era; `crops_reolink_hn4era` and
-  `crops_reolink_dyn` pinned v1. (Shas recorded in the retro-freeze output attached to EXP-DIST-55.)
+  `crops_reolink_dyn` pinned v1. (Shas recorded in the retro-freeze output attached to EXP-BALL-55.)
 
 **Rule going forward:** an experiment that cannot state its store + index version + sha did not
 happen. Comparisons across runs must compare index shas first.
@@ -1204,7 +1208,7 @@ happen. Comparisons across runs must compare index shas first.
 Mark confirmed indoor games are in scope, so the grass-trained detector cannot simply exclude
 blue-turf/dome surfaces — it must learn them. Cuyahoga 03.21 (indoor dome, deep-blue turf, flat
 artificial light, extreme fisheye) is the out-of-distribution surface case behind the lowest reference-model
-confidence of any game (median 0.298); see EXP-DIST-45. Implication: indoor/turf games need ball
+confidence of any game (median 0.298); see EXP-BALL-45. Implication: indoor/turf games need ball
 labels + inclusion in DETECTOR training (not just the green-grass corpus) — a domain-diversity gap
 tracked on the detector B-track, orthogonal to the selector.
 
@@ -1256,7 +1260,7 @@ the full *decode*, not the full read — still ~an order of magnitude less decod
 **The decision.** We train OUR ball **detector** (HeatmapNet) and run it through OUR **existing** tracker
 (`world_model.reranker.track_ball`) to produce the viewport. We do **not** train a viewport/end-to-end model.
 The detector's training labels were labels from a reference model, with human ball labels overriding them.
-Measured basis: EXP-DIST-16.
+Measured basis: EXP-BALL-16.
 
 ---
 
@@ -1412,12 +1416,12 @@ sweep of all manifest.db readers/writers (field_boundary, game_phases) is a sepa
 them instead of one shared resize. Detector training runs on our own
 perspective-normalized / dewarped crops with **isotropic** per-camera ball-scale normalization. Evaluation
 is scored **in meters on the field plane** (`geom.image_to_world`), which gives both sides a common scoring
-unit (it does not undo preprocessing effects on what each detector finds; see EXP-DIST-15).
+unit (it does not undo preprocessing effects on what each detector finds; see EXP-BALL-15).
 
 **Guardrails:**
 - **Isotropic everywhere is a hard rule** — any aspect-distorting resize is banned in all of this repository's
   preprocessing stages. An aspect-distorting resize that squished Dahua frames vertically put ~16% of
-  confident top-1 detections on the WRONG object (EXP-DIST-15). Per-camera normalization must scale, never squish.
+  confident top-1 detections on the WRONG object (EXP-BALL-15). Per-camera normalization must scale, never squish.
 - Shipped-model export stays **fixed-shape fp32** (ORT graph-fusion / DML-iGPU efficiency; Pascal fp16 is crippled).
 
 ## 2026-06-25: Halt the data-scaling curve at 4 rows; pivot to the recall experiment; defer N=16
@@ -1432,7 +1436,7 @@ bug. G: had 20 GB free, so not disk.
 
 **Decision (Mark, 2026-06-25):**
 - **Accept the 4-row curve as the scaling answer and halt the orchestrator** (done; `curve.jsonl` preserved).
-- **Pivot the GPU to the staged recall experiment (EXP-DIST-13) immediately.** A 5th point on an already-flat line,
+- **Pivot the GPU to the staged recall experiment (EXP-BALL-13) immediately.** A 5th point on an already-flat line,
   gated behind debugging one game's native decode crash, is near-zero value; the recall recipe-change is the lever.
 - **Debug the 06.08 video in a parallel CPU sub-agent** (decode triage / re-encode), and **run N=16 AFTER the
   recall experiment finishes**, with the fixed video — not before. The recall run does not include 06.08, so it is
@@ -1449,13 +1453,13 @@ deferred N=16 reuses it rather than rebuilding 2h of crops.
 
 ## 2026-06-24: Stop selection engineering — the far-ball gap is detector-recall-bound, not tracker-bound
 
-**Context:** A focused 5-experiment chain (EXP-DIST-08..12, all CPU-only, curve undisturbed) re-scored the
+**Context:** A focused 5-experiment chain (EXP-BALL-08..12, all CPU-only, curve undisturbed) re-scored the
 detector + `track_ball` against the app's framing on clean human GT and decomposed the loss. Findings: the
 "~5× worse than the app's framing" headline was measured on a far-third-only GT sample with a circular
-baseline; on clean human GT (`spc_normal1`, EXP-DIST-09) the gap is still large (our tracker 0.153 vs the app
+baseline; on clean human GT (`spc_normal1`, EXP-BALL-09) the gap is still large (our tracker 0.153 vs the app
 viewport 0.748), but the GT was entirely the far sliver, so it says nothing about mid/near play. On clean GT the honest app-viewport score is 0.748, and
 the reference model's raw detector's per-band selection success on Irondequoit 06.15 is 0.27 far / 0.57 mid / 0.71 near
-(EXP-DIST-10) — selection gets harder with distance; our detector's mid/near selection on that game was not measured.
+(EXP-BALL-10) — selection gets harder with distance; our detector's mid/near selection on that game was not measured.
 The far third is where the gap was measured. Far is *not* a tracker problem: our shipped meters-Viterbi/
 Kalman adds nothing on far (0.153→0.153) and its teleport gate hard-forbids the correct far candidate 82.5%
 of the time (far m/px is 0.09–0.19, so a correct far move looks like a 67 m teleport). A simple
@@ -1558,7 +1562,7 @@ in the report.
 ## 2026-06-24: NORMAL GT is HUMAN labels, not a filtered reference-model proxy (supersedes the filter-only fix)
 
 **Context:** The prior entry (same day) proposed making NORMAL honest by *filtering* the reference-derived
-GT to on-field + in-band. Investigating further (EXP-DIST-03): filtering still inherits the reference model's
+GT to on-field + in-band. Investigating further (EXP-BALL-03): filtering still inherits the reference model's
 **circularity** — the proxy only contains balls the reference model already detected confidently, so it can't include
 the balls the reference model misses, which is precisely where the detector is supposed to win. A filtered
 proxy raises the ceiling but still can't measure the detector's real edge. Separately, I confirmed (vision
@@ -1568,7 +1572,7 @@ correctly feed HARD and are NOT usable as normal-play GT. So no existing human n
 **Decision:** The honest NORMAL split uses **human normal-play labels**, collected with the same far-label
 tool that produced `spc_clip*`. Concretely:
 - New set **`spc_normal1`** = Spencerport frames 9460–10020 (141 frames, every-4th) — a continuous
-  active-play stretch, expected to be near/mid-field (EXP-DIST-08 found its labels far-third only), inside the eval window [7900,11500], in the gap between spc_clip3 and
+  active-play stretch, expected to be near/mid-field (EXP-BALL-08 found its labels far-third only), inside the eval window [7900,11500], in the gap between spc_clip3 and
   spc_clip4. Built by the canonical `G:\ballresearch\farlabel_clip.py`; served by the running annotation
   server from `D:\training_data\far_label\spc_normal1\`.
 - **Naming convention:** `spc_normal*` = human NORMAL-play GT; `spc_clip*` / `spc_diverge` /

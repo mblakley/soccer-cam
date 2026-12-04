@@ -856,7 +856,7 @@ protocol, including the rate-limited-scene precondition, is in
 `reolink-duo3-tweaks/docs/FAR_FIELD_BITS.md`. Two games, one segment each: enough to rank
 the levers, not a distribution.
 
-## EXP-DIST-72: PHASE 2 COMPOSED VERDICT — three-arm multi-geometry decisive experiment (2026-07-24)
+## EXP-BALL-72: PHASE 2 COMPOSED VERDICT — three-arm multi-geometry decisive experiment (2026-07-24)
 
 **CLOCK PROVENANCE ((r).1):** the fleet ran ~2.2 h slow through 07-24; the laptop was
 NTP-corrected ~16:20 true; the server stayed on the slow clock until after banking
@@ -960,7 +960,7 @@ eval-game clips ~35 GB) — ops line in CURRENT STATE.
 
 ---
 
-## EXP-DIST-71: eval_detector's FIRST-WINDOW span trap — the hn4 "Fairport anchor" scored 4/208 GT (stale early labels, 20 m off); and SPC evals have been using 134 of 1,785 labeled rows all along (2026-07-23)
+## EXP-BALL-71: eval_detector's FIRST-WINDOW span trap — the hn4 "Fairport anchor" scored 4/208 GT (stale early labels, 20 m off); and SPC evals have been using 134 of 1,785 labeled rows all along (2026-07-23)
 
 **What happened:** the first Fairport anchor run returned ceiling 0.0 on 4 GT. Root cause:
 `eval_detector` spans `[min(GT), min(GT)+max_frames]` (eval_detector.py:220-223). Fairport's
@@ -977,7 +977,7 @@ new game states its span explicitly**, chosen as the densest GT window (`fair_sp
 **Latent discovery — SPC has 1,785 labeled rows; the benchmark uses 134.** The frozen
 first-window instrument is kept for continuity, but a SECOND instrument (densest/multi-window
 SPC spans) can multiply eval event counts several-fold for ZERO new clicks — directly
-attacking the 7-far/5-near-event starvation (EXP-DIST-70) before any new labeling. Queued
+attacking the 7-far/5-near-event starvation (EXP-BALL-70) before any new labeling. Queued
 under eval enrichment.
 
 **[ADDENDUM, same-day — the full anatomy]**
@@ -989,7 +989,7 @@ under eval enrichment.
   with strata reportable by set name.
 - **IRON is the best event instrument in the fleet: 576 ball GT, 264 full-pool events**;
   its historical evals were ALSO first-window truncated (88 GT / 20 events).
-- **Span audit of the 13 fullgame-dump games: CLEAN** (99.5–100% GT coverage) — EXP-DIST-69's
+- **Span audit of the 13 fullgame-dump games: CLEAN** (99.5–100% GT coverage) — EXP-BALL-69's
   geometry-insensitivity numbers stand as measured.
 - **Declared instrument registry (suffix mandatory, pre-declared per result, never chosen
   after seeing both):** SPC-134 (continuity) · SPC-18k@5473 (905 GT/37 ev) · IRON-18k@1501
@@ -1012,7 +1012,7 @@ pinned denominator rule. (Curiosity flagged: hn4's DEPTH-CAL argmax collapses on
 
 ---
 
-## EXP-DIST-70: RETROACTIVE verdict audit — every closed call since EXP-DIST-46 against its metric's event-bootstrap CI (18 cached SPC dumps, zero GPU) (2026-07-23)
+## EXP-BALL-70: RETROACTIVE verdict audit — every closed call since EXP-BALL-46 against its metric's event-bootstrap CI (18 cached SPC dumps, zero GPU) (2026-07-23)
 
 **Why (Mark):** prevents superseded argmax gaps being cited as measurements later. Full CI
 table: `audit_ci_table.py` output (far-ceil/far-arg/near-ceil/near-arg, 95% event-bootstrap,
@@ -1039,7 +1039,7 @@ under study.
 
 ---
 
-## EXP-DIST-69: empirical test of the geometry descriptor (13 cached dump games, zero GPU) — plain detector is geometry-INSENSITIVE within the interpolation zone; the cache has NO generalization-zone points at all (2026-07-23)
+## EXP-BALL-69: empirical test of the geometry descriptor (13 cached dump games, zero GPU) — plain detector is geometry-INSENSITIVE within the interpolation zone; the cache has NO generalization-zone points at all (2026-07-23)
 
 **Question (Mark):** does the champion detector's per-game far-ceiling/argmax correlate with
 descriptor distance-to-nearest-training-game? Real r → stratified verdict validated + the
@@ -1056,12 +1056,12 @@ every customer deployment lives) has zero measured points in the entire cache.
 Phase 2's novel-geometry rows are a geo-channel-specific read, not a general geometry effect;
 (ii) the stratified protocol could not be validated OR refuted from cache — Phase 2's Dahua/
 holdout evals are the first-ever generalization-zone datapoints; (iii) the descriptor's
-planning value rests on the EXP-DIST-66 physics, pending those points.
+planning value rests on the EXP-BALL-66 physics, pending those points.
 Script: `G:\ballresearch\geodet\descriptor_validation.py`.
 
 ---
 
-## EXP-DIST-68 [CORRECTED same-day]: PAIRED read of the encoding factorial — at EVENT level everything is noise (diff5 "p=0.004" was frame-inflation); nothing leans positive → ENCODINGS CLOSED on direction (2026-07-23)
+## EXP-BALL-68 [CORRECTED same-day]: PAIRED read of the encoding factorial — at EVENT level everything is noise (diff5 "p=0.004" was frame-inflation); nothing leans positive → ENCODINGS CLOSED on direction (2026-07-23)
 
 **CORRECTION (Mark): flips are NOT independent trials.** Misses arrive in passages (the near
 autopsy: 11 misses = one 3.6 s sequence), so the frame-level sign test inflates n. Clustering
@@ -1081,7 +1081,7 @@ now on: EVENT-level sign test (gap=64 primary) is the mandatory read for small-d
 comparisons**; frame-level p is recorded only as the inflated diagnostic. Original
 frame-level text below retained for the record.
 
-## EXP-DIST-68 [original, superseded]: PAIRED per-frame read of the encoding factorial (cached SPC dumps) — diff5 is SIGNIFICANTLY worse (p=0.004), nothing leans positive → ENCODINGS CLOSED (2026-07-23)
+## EXP-BALL-68 [original, superseded]: PAIRED per-frame read of the encoding factorial (cached SPC dumps) — diff5 is SIGNIFICANTLY worse (p=0.004), nothing leans positive → ENCODINGS CLOSED (2026-07-23)
 
 **Method (Mark's protocol):** single-seed argmax deltas inside the ±0.078 seed band prove
 nothing; instead, per-GT-frame paired argmax on the CACHED SPC dumps (134 GT, same frames,
@@ -1096,16 +1096,16 @@ seed noise scatters them. Two-sided sign test on the flip counts.
 | diff5_stab vs ctrl_stab | 0.343 / 0.321 | 8 (7) / 5 (5) | 0.581 |
 
 **Verdict:** diff5's far-ordering damage is REAL (22 far frames the control gets that diff5
-loses, p=0.004) — stronger than EXP-DIST-59's "worse within noise" phrasing. df3 leans the
+loses, p=0.004) — stronger than EXP-BALL-59's "worse within noise" phrasing. df3 leans the
 same direction unresolved; the stabilized twin round is pure noise; stab-vs-cur still leans
-stab on far without clearing noise (EXP-DIST-63's opt-in stance unchanged). **No second seed
+stab on far without clearing noise (EXP-BALL-63's opt-in stance unchanged). **No second seed
 needed: nothing is ambiguous in a direction worth funding.** → DECISIONS: encodings CLOSED.
 Reader: `G:\ballresearch\geodet\paired_read2.py` (reusable for any dump pair — this is the
 required read protocol before concluding from small SPC deltas).
 
 ---
 
-## EXP-DIST-67 [CI ADDENDUM 2026-07-23 PM]: the "seesaw" is SUGGESTIVE, not established — event-bootstrap 95% CIs OVERLAP (SPC = 7 far / 5 near events as an instrument)
+## EXP-BALL-67 [CI ADDENDUM 2026-07-23 PM]: the "seesaw" is SUGGESTIVE, not established — event-bootstrap 95% CIs OVERLAP (SPC = 7 far / 5 near events as an instrument)
 
 Event-bootstrap CIs (gap=64, B=2000; eval-sampling noise, `loo_nn_and_bootstrap.py`):
 near-argmax ctrl 0.368 CI[0.00,0.60] vs geo 0.684 CI[0.20,0.80]; far-argmax ctrl 0.391
@@ -1117,7 +1117,7 @@ is consumed and plausibly acts as a position prior single-rig* — the seed-2 re
 guard stays (cheap, and the direction is one-sided). Protocol: every reported argmax/ceiling
 now carries its event-bootstrap CI alongside the seed band (different noise sources).
 
-## EXP-DIST-67 [original]: gray3geo SAFETY pair (single-rig) — the geometry channel is NOT inert: identical val recall, but on held-out SPC it acts as a NEAR-position prior (near-argmax 0.368→0.684, far 0.391→0.252). Single-rig training must never ship it (2026-07-23)
+## EXP-BALL-67 [original]: gray3geo SAFETY pair (single-rig) — the geometry channel is NOT inert: identical val recall, but on held-out SPC it acts as a NEAR-position prior (near-argmax 0.368→0.684, far 0.391→0.252). Single-rig training must never ship it (2026-07-23)
 
 **Question (Phase 1 gate of the geometry-conditioned detector plan):** does adding the
 expected-ball-size channel (`gray3geo`) change anything when trained on SINGLE-RIG data?
@@ -1144,7 +1144,7 @@ only the pairing is meaningful.
 
 **Conclusion — the channel is CONSUMED, and single-rig it learns the WRONG thing.** The
 detection SET is preserved (ceilings ~equal) but the score ORDERING shifts hard toward near:
-the same near↔far seesaw signature as the selector's field_depth (EXP-DIST-64/65). Mechanism:
+the same near↔far seesaw signature as the selector's field_depth (EXP-BALL-64/65). Mechanism:
 with one camera geometry, the channel is ~identical in every game — it degenerates into an
 absolute POSITION feature (a y-coordinate proxy), so the net learns the label-density position
 bias instead of a size-consistency invariant. This is exactly the failure mode predicted for
@@ -1159,15 +1159,15 @@ single-rig training, now measured. Two load-bearing consequences:
 
 Artifacts: `G:\ballresearch\geodet\{gate_sweep.log, dump_{ctrl,geo}.log, runs/safe_{ctrl,geo}}`;
 chain scripts alongside. Val-recall identity (0.388=0.388) vs SPC divergence is also a fresh
-data point for EXP-DIST-54's "val-crop recall is a health signal only" rule.
+data point for EXP-BALL-54's "val-crop recall is a health signal only" rule.
 
 ---
 
-## EXP-DIST-66: camera↔field geometry — the OPTICS are near-deterministic (r≈0.9) but per-game hyperparameters don't correlate with them; fd+db is NOT a net win pooled over 13 games (2026-07-21/22)
+## EXP-BALL-66: camera↔field geometry — the OPTICS are near-deterministic (r≈0.9) but per-game hyperparameters don't correlate with them; fd+db is NOT a net win pooled over 13 games (2026-07-21/22)
 
 Three linked results that close the selector geometry arc (64/65) and open the detector one.
 
-**(a) fd+db multi-game addendum to EXP-DIST-64/65 — the 2-game story didn't survive 13 games.**
+**(a) fd+db multi-game addendum to EXP-BALL-64/65 — the 2-game story didn't survive 13 games.**
 fd+db0.4 vs v7 on ALL 13 games with fullgame dumps + ball_labels GT (training-leaked for BOTH
 models equally, so the head-to-head is fair), product chain:
 
@@ -1217,13 +1217,13 @@ multi-geometry crop store (Dahua = labels from a reference model).
 **Promotion gate = the PRODUCT VIEWPORT vs the app's framing on frozen benchmark GT v1 (match-or-beat, no
 swing regression) + the same viewport comparison on a held-out Dahua game** — detector metrics
 (Spencerport ceiling-far, near no-regress) are intermediate diagnostics only (Mark, 2026-07-22;
-the EXP-DIST-62 lesson).
+the EXP-BALL-62 lesson).
 Aerial thesis: apparent size is aerial-robust while ground-plane position is aerial-fooled — a
 size-reference channel lets the net learn "bigger than ground-expected here = airborne ball".
 
 ---
 
-## EXP-DIST-65: field_depth as a selector feature (Mark's "geometry as input") — REVERTED; it suppresses near; near is a TRACKER problem, not a selector one (2026-07-21)
+## EXP-BALL-65: field_depth as a selector feature (Mark's "geometry as input") — REVERTED; it suppresses near; near is a TRACKER problem, not a selector one (2026-07-21)
 
 **Hypothesis (Mark):** condition the selector on true field position instead of correcting for
 camera geometry after the fact — add `field_depth` = `world_y/field_width` (homography, 0=near..
@@ -1245,7 +1245,7 @@ median 0.66, no NaN, ~23% at the far-touchline clip).
 labels from a reference model are position-biased (near gold is rare, the reference labels are noisier
 near), so an explicit field-position input lets the small net LEARN that bias and suppress near
 candidates. (The far "recovery" 0.174→0.713 is confounded — the OFF baseline's 0.174 was itself
-the broken-baseline pnone collapse, EXP-DIST-64.) **REVERTED** from FEATURE_NAMES (the append-only
+the broken-baseline pnone collapse, EXP-BALL-64.) **REVERTED** from FEATURE_NAMES (the append-only
 + keep-padding backward-compat machinery in `load_selector` stays for future features).
 
 **The load-bearing conclusion:** this is the THIRD selector-side near attempt to fail (σ was the
@@ -1259,7 +1259,7 @@ the selector isn't where near breaks.
 *OFF baseline far 0.174 is the broken-baseline pnone collapse (14 of v7's 15 games); the faithful
 15-game baseline (v8base) is training to establish a clean reference.
 
-## EXP-DIST-64: selector depth-balance (v8) — near recovers but TRADES far; camera-invariance matters; v8 doesn't reproduce v7 → NOT promoted (2026-07-21)
+## EXP-BALL-64: selector depth-balance (v8) — near recovers but TRADES far; camera-invariance matters; v8 doesn't reproduce v7 → NOT promoted (2026-07-21)
 
 **Hypothesis (from the near-autopsy, EXP near 2026-07-20):** the selector is UNDER-confident on
 near-camera balls (near gold is scarce), so up-weighting near training samples by inverse
@@ -1299,14 +1299,14 @@ reweighting helps but can't fully fix it. Next direction (Mark 2026-07-21): make
 FEATURE, not just a balancing weight, so near/far is a learned, camera-adaptive concept.
 The `--depth-balance` knob + camera-invariant field-depth code stay as validated infrastructure.
 
-*v7 learned-argmax near from EXP-DIST-44 protocol; product numbers this entry.
+*v7 learned-argmax near from EXP-BALL-44 protocol; product numbers this entry.
 
 ---
 
-## EXP-DIST-63: STABILIZATION PAIR VERDICT — ceiling-neutral, ordering leans stab (within noise); refreshed data sets a NEW best ceiling (2026-07-20)
+## EXP-BALL-63: STABILIZATION PAIR VERDICT — ceiling-neutral, ordering leans stab (within noise); refreshed data sets a NEW best ceiling (2026-07-20)
 
 The decisive pair: hm_ctrl_cur vs hm_ctrl_stab — same seed (123), same recipe (gray3, full-40,
-no patience), same-day stores with IDENTICAL positives (EXP-DIST-60), differing ONLY in
+no patience), same-day stores with IDENTICAL positives (EXP-BALL-60), differing ONLY in
 `--stabilize` decode. Held-out Spencerport (134 GT):
 
 | SPC | ctrl_cur (raw) | ctrl_stab (stabilized) |
@@ -1328,11 +1328,11 @@ gust tail (A/B #2, awaiting the seg7/seg11 gust GT), (b) the diff5 x stabilizati
 alone (the reference labels changed since v2, plus the repaired 05.10 segments) buys ~1 ball.
 The champion recipe on current data beats the frozen champion artifact. Also: ctrl_stab's
 full-40 gates-off tracker row collapsed like the patience runs — the "patience causes flat
-scores" theory (EXP-DIST-61) is WRONG; eval_tag's gates-off protocol + the research tracker
+scores" theory (EXP-BALL-61) is WRONG; eval_tag's gates-off protocol + the research tracker
 simply can't hold a track, for any checkpoint. Selection quality is measured by the product
-chain / viewport benchmark (EXP-DIST-62), not that row.
+chain / viewport benchmark (EXP-BALL-62), not that row.
 
-## EXP-DIST-62: the PRODUCT chain was the untapped measurement, not temporal coherence — viewport benchmark + swing metric + viewport labeling (2026-07-19)
+## EXP-BALL-62: the PRODUCT chain was the untapped measurement, not temporal coherence — viewport benchmark + swing metric + viewport labeling (2026-07-19)
 
 Mark: temporal coherence is THE feature of a game ball — why untapped? Investigation: it wasn't.
 The product stack (learned listwise selector v7 -> Viterbi ``rerank`` with physics transitions,
@@ -1354,7 +1354,7 @@ divergence mode is sustained aim difference vs the app's framing (42-54% of runt
 focal point + view width, scrubbable padded segments, interpolation for airborne spans) — Mark's
 viewport labels become the product benchmark for all selector/planner changes.
 
-## EXP-DIST-61: ph1v2 — person co-training costs the ball channel nothing; tracker-collapse PATTERN across the early-stopped re-runs (2026-07-19)
+## EXP-BALL-61: ph1v2 — person co-training costs the ball channel nothing; tracker-collapse PATTERN across the early-stopped re-runs (2026-07-19)
 
 ph1v2 (out_ch=2, person sidecar, v2 store, early-stop ep23 best@13): ceiling-far **0.957**
 (hn4/ctrl 0.965, -1 ball = noise) — the person head is free. Near-band best-in-family (rank-1
@@ -1365,7 +1365,7 @@ forward: full-40, no patience (as the ctrl_stab/ctrl_cur pair runs).** ph1v2's r
 person CHANNEL as a selector feature (candidate-on-person penalty) — next selector experiment,
 scored on the viewport benchmark.
 
-## EXP-DIST-60: the v2 twin is UNREPRODUCIBLE — label drift, hidden 4x human upweighting, archive corruption; pivot to the stab/cur PAIR design (2026-07-19)
+## EXP-BALL-60: the v2 twin is UNREPRODUCIBLE — label drift, hidden 4x human upweighting, archive corruption; pivot to the stab/cur PAIR design (2026-07-19)
 
 Building `crops_reolink_stab` as a "v2 twin" (same 15 games via the new `--games` pin, same
 recipe, `--stabilize`) surfaced four buried facts:
@@ -1398,7 +1398,7 @@ GT-neg frames 480/480 = 100%; background negatives 74% shared (the stabilized la
 the rng acceptance stream — sampling policy identical, specific patches differ; inherent to the
 treatment and the least identity-sensitive row class). The pair premise holds where it matters.
 
-## EXP-DIST-59: diff5 verdict — ceiling matches hn4 EXACTLY, far score-ordering WORSE; encodings don't pay on clean data (2026-07-19)
+## EXP-BALL-59: diff5 verdict — ceiling matches hn4 EXACTLY, far score-ordering WORSE; encodings don't pay on clean data (2026-07-19)
 
 **hm_diff5** (5-ch signed-diff prelude, warm-started from the rescued ep8 ckpt, early-stop ep18
 best@8, v2 store) — official eval + sweep on the Spencerport G1 clip (134 GT):
@@ -1416,9 +1416,9 @@ the encoding thesis fails**; its surviving motivation is jitter-sensitivity — 
 stab/cur twin round isolates. Caveats: warm-start + patience-10 (best.pt chosen by the discredited
 val-crop proxy) vs ctrl's full-40; single seed.
 
-## EXP-DIST-58: sig50 (σ=5) REJECTED on three readings — σ=4 confirmed; laptop DirectML eval path certified (2026-07-19)
+## EXP-BALL-58: sig50 (σ=5) REJECTED on three readings — σ=4 confirmed; laptop DirectML eval path certified (2026-07-19)
 
-**σ probe UP** (Mark's sign correction of the brief; σ-down sweep was void per EXP-DIST-50).
+**σ probe UP** (Mark's sign correction of the brief; σ-down sweep was void per EXP-BALL-50).
 `hm_sig50` = hn4 recipe at σ=5.0, v2 store, early-stop ep18 (best@8). Three independent reads:
 (1) LOCAL laptop stride-4 eval: ceiling-far **0.948** (hn4 0.965), argmax far 0.235;
 (2) OFFICIAL server eval: ceiling-far **0.913**; (3) the built-in tracker COLLAPSES (far R15m
@@ -1432,7 +1432,7 @@ also re-confirming the iGPU product-floor problem). Mark's phase-union trick (st
 phase-4 ≡ stride-4, valid because per-frame inference depends only on its own 3-frame history)
 halved the second model's cost.
 
-## EXP-DIST-57: wind sway MEASURED — episodic 10-13px roll gusts, 5-60px cumulative excursions, and ~6x mask-clipping on windy games; band-alignment experiment APPROVED (2026-07-18)
+## EXP-BALL-57: wind sway MEASURED — episodic 10-13px roll gusts, 5-60px cumulative excursions, and ~6x mask-clipping on windy games; band-alignment experiment APPROVED (2026-07-18)
 
 **Trigger:** Mark — would feat/camera-stabilization help the detection experiments? First pass
 (300 consecutive mid-segment frames, center patch) said no: sub-pixel sway on calm AND windy games.
@@ -1483,9 +1483,9 @@ both arms over 89200-96418 → ceiling-vs-excursion curve decides whether deploy
 ships. Training-data effect (jitter-free stacks for diff encodings) is tested separately by the
 `crops_reolink_stab` twin round regardless.
 
-## EXP-DIST-56: size_cont_w with REAL measured sizes — catastrophic collapse; term unusable as implemented (2026-07-18)
+## EXP-BALL-56: size_cont_w with REAL measured sizes — catastrophic collapse; term unusable as implemented (2026-07-18)
 
-**Setup:** EXP-DIST-47 Phase-4 wiring landed (candidates/2: `blob_diameter` in product code;
+**Setup:** EXP-BALL-47 Phase-4 wiring landed (candidates/2: `blob_diameter` in product code;
 runtime + dumps emit per-candidate size in source px; ball_select reads both schemas). First live
 test: sweep `size_cont_w ∈ {2,4,8}` on the strong physics family against `cands_spc_ctrl.pkl`
 (which carries real measured sizes).
@@ -1494,7 +1494,7 @@ test: sweep `size_cont_w ∈ {2,4,8}` on the strong physics family against `cand
 szc>0 (ALL 0.754 → 0.02–0.07). **Mechanism:** the term charges `w·(act−exp)²` on RAW pixel sizes,
 and auto-measured blob diameters are extremely noisy (a far ball flickers ~3→15 px under 0.07 bpp
 compression), so every legitimate transition pays a huge penalty and the track freezes onto
-statics. EXP-DIST-47's szc=8 coach-rejection was a clean hand-measured case — it does not transfer
+statics. EXP-BALL-47's szc=8 coach-rejection was a clean hand-measured case — it does not transfer
 to measured sizes.
 
 **Conclusion:** do NOT enable `size_cont_w` in the shipped config. The size PLUMBING stays (sizes
@@ -1503,12 +1503,12 @@ noise-robust redesign before retry (ratio/log-scale penalty + Huber/cap, or a sm
 estimate). The person-CHANNEL route (ph1v2, training now) is the more promising anti-head lever.
 Data: szc rows appended under "##### SPC ctrl szc sweep #####" in sweep_encoding.log.
 
-## EXP-DIST-55 VERDICT (2026-07-18 01:26): CONFOUND CONFIRMED — the control reproduces hn4's ceiling TO THE DIGIT; the lever batch is VOID; plus a new finding: far-argmax has large seed variance
+## EXP-BALL-55 VERDICT (2026-07-18 01:26): CONFOUND CONFIRMED — the control reproduces hn4's ceiling TO THE DIGIT; the lever batch is VOID; plus a new finding: far-argmax has large seed variance
 
 **`hm_ctrl`** (exact hn4 protocol — from-scratch, 40 ep, no patience, same box/venv — on the restored
 hn4-era store view, index sha `abb28320dd23cc08`):
 
-| metric (R15m) | ctrl | hn4 (EXP-DIST-46) | batch (51/52/53) |
+| metric (R15m) | ctrl | hn4 (EXP-BALL-46) | batch (51/52/53) |
 |---|---|---|---|
 | ceiling ALL / FAR / NEAR | **0.970 / 0.965 / 1.0** | 0.970 / 0.965 / 1.0 | 0.93–0.948 far |
 | score-argmax NEAR | **0.895** | 0.895 | 0.684–0.895 |
@@ -1516,7 +1516,7 @@ hn4-era store view, index sha `abb28320dd23cc08`):
 
 1. **Ceiling and near-argmax reproduce hn4 EXACTLY** → the code path is clean and the in-place store
    mutation (−480 GT negs, +782 corrnegs) fully explains the batch's ceiling cluster.
-   **EXP-DIST-51/52/53's lever conclusions are VOID as comparisons vs hn4** — the levers were never
+   **EXP-BALL-51/52/53's lever conclusions are VOID as comparisons vs hn4** — the levers were never
    tested on hn4's data. Re-runs (diff5 / sig50 / ph1v2, all `--index-version 2`) queued on FORTNITE-OP.
 2. **NEW FINDING — far-argmax seed variance is large:** identical protocol + identical data produced
    far-argmax 0.261 (ctrl) vs 0.339 (hn4) — a ±0.04–0.08 band from the unseeded draw alone, while
@@ -1526,12 +1526,12 @@ hn4-era store view, index sha `abb28320dd23cc08`):
    (0.261–0.339) overlaps — the levers' far-argmax "regressions" were likely mostly store + noise.
 3. **Log hygiene:** the "##### SPC hn4 (baseline)" section in `sweep_encoding.log` is UNRELIABLE —
    its source pkl (`cands_spc_hn4.pkl`) does not exist and its rows duplicate df3's (stale artifact of
-   the 07-17 aborted-chain window). hn4's anchor numbers remain EXP-DIST-46's, from `hn4_spc_clip`.
+   the 07-17 aborted-chain window). hn4's anchor numbers remain EXP-BALL-46's, from `hn4_spc_clip`.
 4. **1060 characterization (task follow-up):** batch-1 = 2,465 ms per 1552×2560 tile on the shipped
    hn2 ONNX; **batch>1 is impossible with the current export** (batch dim is static — "Expected: 1").
    If dump turnaround ever matters, re-export with a dynamic batch axis first, then re-measure.
 
-## EXP-DIST-55: the batch's confound FOUND — crops_reolink was MUTATED IN PLACE by the hn5 chain; df3/sig30b/ph1 all trained on hn5's data, not hn4's; CONTROL running (2026-07-17)
+## EXP-BALL-55: the batch's confound FOUND — crops_reolink was MUTATED IN PLACE by the hn5 chain; df3/sig30b/ph1 all trained on hn5's data, not hn4's; CONTROL running (2026-07-17)
 
 **Trigger (Mark):** three unrelated levers landing within 0.009 of each other and below BOTH
 baselines is systematic, not scatter — design the control to DISCRIMINATE. Candidate 1 (hn4 was
@@ -1544,7 +1544,7 @@ cannot explain df3, which ran the full 40. Digging further found candidate 3:
   480 GT-guarded negs present, **0 hn5 negs**.
 - `index.json` (current — what df3/sig30b/ph1/ph1b ALL trained on): the hn5 chain **removed the 480
   GT-guarded negatives and added the 782 hn5 negatives in place** → train 78,218. That is
-  hn5's data configuration — the negative set EXP-DIST-46 proved over-suppresses far balls (hn5
+  hn5's data configuration — the negative set EXP-BALL-46 proved over-suppresses far balls (hn5
   far-argmax 0.148, family worst). Every batch run inherited it silently.
 
 **CONTROL (running, `hm_ctrl`):** exact hn4 protocol — from-scratch, FULL 40 epochs, NO patience,
@@ -1559,7 +1559,7 @@ elsewhere (seed/code) — investigate before any re-run.
 NEW index version (`index_vN.json`) + the trainer takes an explicit index/version argument, so every
 run records which data it saw. The silent-mutation hazard cost this batch ~3 GPU-days.
 
-## EXP-DIST-54: the val-crop proxy INVERTS on this batch — worse than no metric (2026-07-17)
+## EXP-BALL-54: the val-crop proxy INVERTS on this batch — worse than no metric (2026-07-17)
 
 **Finding (Mark: worth its own entry):** across the five-run batch, val-crop recall ordering has NO
 positive relationship to held-out quality — it inverts at the extremes:
@@ -1572,10 +1572,10 @@ positive relationship to held-out quality — it inverts at the extremes:
 | sig30b | 0.379 | 0.235 |
 | hn4 | 0.368 (worst) | **0.339** (best) |
 
-This is the third and decisive confirmation of the EXP-DIST-46 lesson ("val-crop recall ≠ held-out
+This is the third and decisive confirmation of the EXP-BALL-46 lesson ("val-crop recall ≠ held-out
 quality") — now with a full anti-correlated table. **Implication: the proxy has been steering
 `best.pt` checkpoint selection, the new `--patience` early-stop, and possibly earlier decisions —
-an inverted metric is worse than no metric.** (The EXP-DIST-55 store confound may explain part of
+an inverted metric is worse than no metric.** (The EXP-BALL-55 store confound may explain part of
 this batch's inversion — the proxy val split lives in the same mutated store — but hn4-vs-hn2 era
 data already showed the same sign.) Mitigations until a better selector exists: (a) treat val-crop
 recall as a TRAINING-HEALTH signal only; (b) patience stays acceptable for wall-clock but
@@ -1583,9 +1583,9 @@ checkpoint SELECTION should prefer late/multiple candidates dumped against held-
 `--save-every` + a cheap held-out mini-dump per candidate — queued); (c) never promote on proxy
 numbers — G1/G2 only.
 
-## EXP-DIST-53: ph1 person head (out_ch=2, yolo26n sidecar) — G1 FAIL on far; near preserved; val proxy now fully discredited (2026-07-17)
+## EXP-BALL-53: ph1 person head (out_ch=2, yolo26n sidecar) — G1 FAIL on far; near preserved; val proxy now fully discredited (2026-07-17)
 
-**Hypothesis (EXP-DIST-47 Phase-4 / external brief):** a 22 cm ball ≡ a 22 cm head, so a person-center
+**Hypothesis (EXP-BALL-47 Phase-4 / external brief):** a 22 cm ball ≡ a 22 cm head, so a person-center
 channel on the shared backbone is the only context that can separate them; ball channel should stop
 firing on heads.
 
@@ -1612,7 +1612,7 @@ argmax 0.270 is the batch best but its near collapsed (0.684) — the extra prox
 near ranking away. **The val-crop proxy is now fully discredited for model selection:** its ordering
 across this batch (0.410 > 0.403 > 0.397 > 0.379 > hn4's 0.368) has NO relationship to held-out
 quality (hn4 best, df3 worst). Person-channel value likely lives at the SELECTOR (centroids/size
-gate — the original EXP-DIST-47 Phase-4 plan), not in the ball channel itself.
+gate — the original EXP-BALL-47 Phase-4 plan), not in the ball channel itself.
 
 **Open question the whole batch raises — RUN VARIANCE:** every new run (three different single
 levers) landed ceiling-far 0.93–0.939, below even hn2's 0.948. Either all three levers coincidentally
@@ -1620,11 +1620,11 @@ cost ceiling, or hn4's 0.965 is partly a favorable unseeded draw. **Next: a seed
 CONTROL re-run under patience (~6 h) to size run-to-run variance before interpreting any of these
 gaps as real** — and before spending on the next lever.
 
-## EXP-DIST-52: sig30b (fixed σ=3, CORRECTED sweep) — G1 FAIL; σ=4 stays champion (2026-07-17)
+## EXP-BALL-52: sig30b (fixed σ=3, CORRECTED sweep) — G1 FAIL; σ=4 stays champion (2026-07-17)
 
-**Hypothesis (EXP-DIST-49 follow-up):** the ball is ~4–17 px but σ=4 paints a ~16 px target blob;
+**Hypothesis (EXP-BALL-49 follow-up):** the ball is ~4–17 px but σ=4 paints a ~16 px target blob;
 a sharper fixed σ=3 should stop training the net to fire on head-sized blobs (a "half-measure"
-toward dynamic-σ). This redoes the run the σ-precedence footgun voided (EXP-DIST-50) — the first
+toward dynamic-σ). This redoes the run the σ-precedence footgun voided (EXP-BALL-50) — the first
 training where `--sigma` actually took effect.
 
 **Method:** `hm_sig30b` = from-scratch hn4 recipe + `--sigma 3.0` + `--patience 10` (new flag; run
@@ -1650,7 +1650,7 @@ for letting the ph1 person-head result (and its held-out eval, running now) pick
 before more σ spend. Data: `cands_spc_sig30b.pkl`, `G:\ballresearch\encoding\{train_sig30b.log,
 sweep_encoding.log}` (incl. same-protocol hn4 baseline rows appended by the chain).
 
-## EXP-DIST-51: df3 signed-diff encoding — G1 FAIL; far discrimination REGRESSES vs hn4 (2026-07-16)
+## EXP-BALL-51: df3 signed-diff encoding — G1 FAIL; far discrimination REGRESSES vs hn4 (2026-07-16)
 
 **Hypothesis (external brief + Jmot re-analysis):** replacing the two redundant gray history frames
 with signed differences `(g_t, g_{t-1}-g_{t-2}, g_t-g_{t-1})` hands layer 1 a pixel-level,
@@ -1664,7 +1664,7 @@ branch). Val-crop peak 0.403 @ep17 (best in family on the weak proxy; new bests 
 — gaps 1,1,1,4,9 — then 23 dry epochs; loss still falling = crop memorization). Dump + sweep on the
 held-out Spencerport clip (134 GT: 115 far / 19 near), frame-aligned with the hn4 protocol.
 
-**Result (R15m) vs hn4 (EXP-DIST-46):**
+**Result (R15m) vs hn4 (EXP-BALL-46):**
 
 | metric | df3 | hn4 | verdict |
 |---|---|---|---|
@@ -1675,7 +1675,7 @@ held-out Spencerport clip (134 GT: 115 far / 19 near), frame-aligned with the hn
 **Conclusion: NEGATIVE, both gates failed.** The encoding didn't just fail to move far-argmax — it
 regressed it ~40% relative (0.339→0.209), with near-argmax also down (0.895→0.789) and ceiling-far
 slightly down. The val-crop proxy (0.403, family-best) was again anti-correlated with held-out
-quality — third confirmation of the EXP-DIST-46 lesson. Plausible mechanism for the regression:
+quality — third confirmation of the EXP-BALL-46 lesson. Plausible mechanism for the regression:
 collapsing appearance to ONE gray frame costs more far-band discrimination than the diff channels
 return (far balls are slow in most GT frames → weak diff signature; compression flicker lives at
 ball scale → noisy diffs; and the GT-guarded hard negatives were mined against gray3 models'
@@ -1686,9 +1686,9 @@ The diff3 machinery stays (default-off, byte-identical, tested) — the negative
 Data: `G:\ballresearch\<run>\cands_spc_df3.pkl`, `G:\ballresearch\encoding\{train_df3.log,
 sweep_encoding.log}`; checkpoint `runs/hm_df3/best.pt` (ep17).
 
-## EXP-DIST-50: the σ sweep is VOID — a CLI-σ precedence footgun trained hm_sig30 at σ=4; fixed (2026-07-15)
+## EXP-BALL-50: the σ sweep is VOID — a CLI-σ precedence footgun trained hm_sig30 at σ=4; fixed (2026-07-15)
 
-**Trigger:** pre-flight verification of the "in-flight σ sweep" (EXP-DIST-49's `sigma_exp` task) before
+**Trigger:** pre-flight verification of the "in-flight σ sweep" (EXP-BALL-49's `sigma_exp` task) before
 reading its results.
 
 **Finding — the footgun:** `HeatmapCropDataset.__init__` did
@@ -1718,7 +1718,7 @@ and the datasets read `r["depth"]` strictly. Unit tests cover both.
 **Next:** re-run the sweep corrected (σ=3, σ=2.5 + dynamic-σ after completing `crops_reolink_dyn` depth
 coverage) — scheduled after the current multi-game hn2/4/5 dump batch drains the GPU.
 
-## EXP-DIST-49 [CORRECTED 2026-07-14]: dynamic-σ WAS wrongly dismissed — ball size DOES vary ~4→17px with depth; my "constant size" was a flawed measurement (2026-07-13/14)
+## EXP-BALL-49 [CORRECTED 2026-07-14]: dynamic-σ WAS wrongly dismissed — ball size DOES vary ~4→17px with depth; my "constant size" was a flawed measurement (2026-07-13/14)
 
 **CORRECTION (2026-07-14, after Mark challenged the constant-size claim — he was right):** the
 conclusion in the original entry below (dynamic-σ dead, ball size constant) is **WRONG**. Two errors:
@@ -1781,7 +1781,7 @@ virtually every ball regardless.
 literal — the isometric field-plane warp NORMALIZES apparent ball size before the detector sees it. So a
 FIXED σ is correct and **dynamic-σ is not just unhelpful, it is counterproductive** (it would paint
 oversized targets on near balls that aren't actually bigger). Flavor A is DEAD. The `--dynamic-sigma`
-code (ae0d1dc) is kept default-off with a "dominated — see EXP-DIST-49" note (not reverted: preserves
+code (ae0d1dc) is kept default-off with a "dominated — see EXP-BALL-49" note (not reverted: preserves
 the machinery + the documented negative result).
 
 **Evidence-motivated replacement (running — `sigma_exp` task):** the ball is ~6px but fixed σ=4 paints a
@@ -1793,7 +1793,7 @@ held-out Spencerport. Chained after the Iron dump. [results pending]
 - **Eval-integrity re-verified (hn4/hn5 CLEAN):** direct scan of `crops_reolink` for held-out
   contamination → **0** crops from Spencerport 05.31 and **0** from Iron 06.15 (the 5207 "05.31" and
   5149 "irond" hits are same-date West-Seneca and trainable 06.04-Irondequoit — date/name collisions,
-  not the held-out games). The EXP-DIST-48 results — the Spencerport head-to-head
+  not the held-out games). The EXP-BALL-48 results — the Spencerport head-to-head
   (ours 0.71 vs the reference model 0.44) and the standalone Irondequoit result (ours 0.71, no reference
   comparison) — are NOT detector-contaminated.
 - **Latent leak FIXED in `train_v4_heatmap`:** its far_label `--rebuild` path guarded only Spencerport;
@@ -1805,7 +1805,7 @@ held-out Spencerport. Chained after the Iron dump. [results pending]
 - **The reference aim batch is CPU/RAM-bound, NOT GPU-bound** (Mark's correction — verified), so a GPU
   training coexists with it — which is the parallelism the overnight plan uses.
 
-## EXP-DIST-48: oob_w — oob0 tried then REVERTED (wrong metric); + we already BEAT the reference model on Spencerport 0.71 vs 0.44 (2026-07-13)
+## EXP-BALL-48: oob_w — oob0 tried then REVERTED (wrong metric); + we already BEAT the reference model on Spencerport 0.71 vs 0.44 (2026-07-13)
 
 **Trigger:** the new multi-game viewport-vs-reference sweep (`sweep_viewport.py`, scores our planned
 viewport vs the reference model's corrected aim across games/configs) flagged `oob0` (oob_w=0) as the best config
@@ -1822,7 +1822,7 @@ pick vs `ball_labels` at R15m, far/near bands, oob_w in {0,1,2,4}, on both held-
 | Irondequoit 06.15 | far / near | 0.301 / 0.433 | **0.318 / 0.523** |
 
 Monotonic on Spencerport (oob_w 0 best → 4 worst) with fewer miss frames (7552 vs 9281). The off-field
-pin (added EXP-DIST-38 for genuine ball-exits / restart spots) was pulling the track toward field
+pin (added EXP-BALL-38 for genuine ball-exits / restart spots) was pulling the track toward field
 boundaries during NORMAL play → wrong picks + misses + off-frame viewport centers (the symptom that blew
 up on the BU14/Chili out-of-distribution game: plan centers ran to x=-433/7960, off-frame).
 
@@ -1836,7 +1836,7 @@ FLIPS the result — oob_w=2 wins on BOTH held-out games:
 | Spencerport all / far | **0.707 / 0.682** | 0.654 / 0.615 |
 | Irondequoit all / far | **0.714 / 0.562** | 0.689 / 0.523 |
 
-So `oob_w` reverted to **2.0** (the EXP-DIST-38 default stands). The oob pin's boundary "misses" are
+So `oob_w` reverted to **2.0** (the EXP-BALL-38 default stands). The oob pin's boundary "misses" are
 GOOD — the bridge/kalman coast through them onto the ball; oob0's fewer-but-wronger raw picks smooth into
 worse viewport centers. **METHODOLOGY LESSON (load-bearing): evaluate configs on the PLANNED VIEWPORT vs
 human GT (`adjudicate.py`), NOT raw-selected recall (`oob_eval.py`) and NOT reference-agreement
@@ -1854,7 +1854,7 @@ same-frames comparison, and we're clearly ahead where it's hard.
 **Data:** `adjudicate.py`, `adj_iron.py` (planned viewport vs GT); `oob_eval.py` (raw-selected, the
 misleading proxy); `sweep_viewport.py` (reference-agreement).
 
-## EXP-DIST-47: "detector misses near-aerial ball at 3:08-3:10" = near-range PERSON distractors outrank the in-candidate ball (2026-07-13)
+## EXP-BALL-47: "detector misses near-aerial ball at 3:08-3:10" = near-range PERSON distractors outrank the in-candidate ball (2026-07-13)
 
 **Trigger:** Mark's review of `spc_hn4_clip` (hn4+v7, Spencerport 05.31): "misses near-range balls in the
 air directly in front of the camera — e.g. ~3:08-3:10 the ball crosses L->R and the detector doesn't
@@ -1910,7 +1910,7 @@ whole game). What the occupancy map actually shows:
 
 **Caveat:** can't rule out true recall misses on the fastest airborne frames without GT labels there; but
 on all inspected frames the ball was in candidates. **Data:** `frames_308.py`, `probe_308.py`,
-`band_g7192.png` (sent to Mark). Cross-ref EXP-DIST-45 (distractor bucket), EXP-DIST-46 (hn4/hn5 mining).
+`band_g7192.png` (sent to Mark). Cross-ref EXP-BALL-45 (distractor bucket), EXP-BALL-46 (hn4/hn5 mining).
 **Next:** re-check this window with hn5 candidates on CHAIN DONE; wire `size_px` and re-eval selection.
 
 ### Size-lever prototype — the arc (2026-07-13, Mark-driven)
@@ -1952,7 +1952,7 @@ default-OFF (dormant until `Candidate.size_px` is populated). The size-free alte
 remains the ANCHOR approach. **Data:** `redetect_size.py`, `replay_size.py`, `replay_coach.py`,
 `resize_windows.pkl`/`resize_coach.pkl`.
 
-## EXP-DIST-46: detector hard-neg retrain — hn4 (GT-guard) BEATS hn2 on held-out; the poison-bug arc + a second negative set; hn5 in progress (2026-07-13)
+## EXP-BALL-46: detector hard-neg retrain — hn4 (GT-guard) BEATS hn2 on held-out; the poison-bug arc + a second negative set; hn5 in progress (2026-07-13)
 
 **The poison bug (caught by Mark).** The original hard-negative miner (removed from the repository; details
 in the private archive) mis-handled exactly the hard frames the far-label
@@ -1968,7 +1968,7 @@ on that store teaches the detector to SUPPRESS the ball.
   the repository), over the 15 training games. Held-out Spencerport/Irondequoit excluded.
 
 **hn4 = from-scratch on `crops_reolink` (old `hardmine` negs REMOVED) + 480 GT-guarded
-negs.** (Fine-tune rejected — hn3/hn3b regressed, EXP-DIST-27: hard negs belong in a FULL retrain, not
+negs.** (Fine-tune rejected — hn3/hn3b regressed, EXP-BALL-27: hard negs belong in a FULL retrain, not
 a warm-start.) 40 epochs, early-stopped ep9, best=ep5. Val-CROP recall 0.386(ep5)→0.368(ep9),
 fp_on_bg 333→127 — this LOOKED like over-suppression.
 
@@ -2019,13 +2019,13 @@ teach the net to suppress them.
 **Verdict:** hn4 (GT-guarded) remains the best detector; the hn5 negative set failed.
 Adopt hn4 over hn2 pending an Iron-clip confirmation; drop hn5.
 
-**Takeaway:** the SELECTOR (v7, EXP-DIST-44) is still the biggest win, but the detector B-track is NOT
+**Takeaway:** the SELECTOR (v7, EXP-BALL-44) is still the biggest win, but the detector B-track is NOT
 dead — GT-guarded hard-neg mining gives a real (small) held-out gain (hn4 > hn2). hn5 tests whether
 scaling clean, venue-diverse negatives helps further. **Data:** `ceiling_hn4hn2.py`,
-the hard-negative miner (`--use-gt`; removed from the repository). Cross-ref EXP-DIST-27
-(fine-tune regression), EXP-DIST-44 (v7 selector), EXP-DIST-45 (3-cause detector diagnosis).
+the hard-negative miner (`--use-gt`; removed from the repository). Cross-ref EXP-BALL-27
+(fine-tune regression), EXP-BALL-44 (v7 selector), EXP-BALL-45 (3-cause detector diagnosis).
 
-## EXP-DIST-45: cross-game detector difficulty — the hard games are 3 DISTINCT causes, not "lighting" (2026-07-12)
+## EXP-BALL-45: cross-game detector difficulty — the hard games are 3 DISTINCT causes, not "lighting" (2026-07-12)
 
 **Method:** `crossgame_diag.py` — per game with a candidate dump, our-detector-finds-reference-ball rate
 (any of our top-24 within 100px of the reference model's top detection = our ceiling proxy) + the reference model median
@@ -2057,9 +2057,9 @@ and confirmed by Mark against his venue memory. **Data:** `crossgame_diag.py`; f
 2026-07-12. **NEXT (detector roadmap, ranked by leverage):** (a) hard-neg mining on adjacent-field
 balls + clutter; (b) indoor/turf labels + training; (c) backlight tone-normalization / golden-hour data.
 
-## EXP-DIST-44: v7 selector retrain (+226 mid, +63 near gold) — beats v5 on EVERY band, PROMOTE (2026-07-12)
+## EXP-BALL-44: v7 selector retrain (+226 mid, +63 near gold) — beats v5 on EVERY band, PROMOTE (2026-07-12)
 
-**Trigger:** EXP-DIST-43 showed v6 lifted near/mid but traded ~5pts Spencerport far, and mid was the
+**Trigger:** EXP-BALL-43 showed v6 lifted near/mid but traded ~5pts Spencerport far, and mid was the
 weakest + only un-labeled band. Mark labeled 5 mid venues (240 frames) + more near. v7 retrains with
 two label sources: labels from a reference model, supplemented by the consolidated human annotations
 (+226 mid / +63 near; held-out excluded; far human labels at default weight).
@@ -2091,17 +2091,17 @@ now ABOVE v5's 0.844). vs v6: v7 keeps mid, fixes far, best ALL; the only give-b
 better through the golden-hour gaps but cannot exceed the 0.35 ceiling (DETECTOR-domain, GAMES.md).
 
 **DECISION: PROMOTE v7** (strictly dominates v5 across all bands/games; mid gold transfers cleanly).
-**NEXT:** (a) deploy v7 into the ball_select step (copy to models/, register, re-run EXP-DIST-42
+**NEXT:** (a) deploy v7 into the ball_select step (copy to models/, register, re-run EXP-BALL-42
 aim-matching on v7); (b) human render-watch on a held-out clip through v7; (c) optional v8 to recover
 near vs v6 by up-weighting near gold; (d) Irondequoit-type venues need the DETECTOR/lighting track,
 not more selection gold. **Data:** `band_diag.py` (since removed), `selector_v7.npz` (parity 3.87e-07).
 
-## EXP-DIST-43: v6 selector retrain — band-decomposed; near/mid WIN, far trade masked by far-heavy GT (2026-07-12)
+## EXP-BALL-43: v6 selector retrain — band-decomposed; near/mid WIN, far trade masked by far-heavy GT (2026-07-12)
 
 **Context (+ a process failure to record):** `selector_v6` (the selector trainer on two label sources: labels from a
-reference model, supplemented by the 15-game human adjudication labels, incl. EXP-DIST-41's ~500 near/close-ball labels; built 07-10 22:50 from
+reference model, supplemented by the 15-game human adjudication labels, incl. EXP-BALL-41's ~500 near/close-ball labels; built 07-10 22:50 from
 `ball_labels` consolidated 07-10 22:37, so it DID ingest the recent labels) was trained but never
-written up. As a result an overnight aim-matching pass (EXP-DIST-42) ran on v5, and v6 was first
+written up. As a result an overnight aim-matching pass (EXP-BALL-42) ran on v5, and v6 was first
 mis-read as a REGRESSION from the Spencerport aggregate alone (0.830→0.799). Decomposing by depth band
 on BOTH held-out games flips that read. Lesson: a trained model with no EXPERIMENTS entry is invisible
 and will be re-litigated — write up every retrain.
@@ -2133,10 +2133,10 @@ detector-limited venues need detector work (hard-neg / ROI detection), not selec
 but WEIGHT THE FAR GOLD so Spencerport far doesn't regress. (2) **MID is the highest-value next label
 set** — weakest band (v5 0.73–0.75), the ONLY band with no dedicated GT, already +.12 from adjacent
 near labels; Mark to label mid-range. (3) The bottleneck is per-venue: Spencerport=selection,
-Irondequoit=detector. (4) EXP-DIST-42's aim-matching numbers were on v5; re-run on the promoted
+Irondequoit=detector. (4) EXP-BALL-42's aim-matching numbers were on v5; re-run on the promoted
 selector once chosen. **Data:** `band_diag.py`, `v5v6.py` (server; both since removed); `selector_v6.npz`.
 
-## EXP-DIST-42: homegrown viewport vs the reference-model ball-target — aim-matching validation (2026-07-11)
+## EXP-BALL-42: homegrown viewport vs the reference-model ball-target — aim-matching validation (2026-07-11)
 
 **Trigger (Mark):** stop leaning on sparse human GT — the real question is whether OUR viewport
 looks the same DIRECTION as the reference model's per-frame ball target (captures the action). Validate against
@@ -2193,7 +2193,7 @@ aim's own truth-agreement. The current selector/rerank config is validated as th
 optimum (both directions of the miss-cost lever are worse). The only clean containment lever is FOV
 width, a product/framing choice with a zoom-out cost — NOT a tracking improvement. Real headroom is
 in selection coverage (the 58% coast) and the both-missed 13%, which need better detections/selector
-(EXP-DIST-42-retrain), not planner tuning.
+(EXP-BALL-42-retrain), not planner tuning.
 
 **Second game — 05-27 Chili Vortex (held-out, FULL game 16/16 dump chunks, active-play frames
 11196-113968, n=102773; GT n=637):** the 05-27 reference ball-target track (118,227 `{xy}`) was
@@ -2211,14 +2211,14 @@ it is SPLIT: on May-31 our viewport is closer to the true ball than the referenc
 ball than us (0.843 vs our 0.694; divergence 34 vs 67 against us). We win where the reference model struggles
 (far/hard frames, May-31) and trail where its detector is solid (05-27; both-out 128/637 ~20%, and its
 aim is genuinely good at 0.84). The gap is detector COVERAGE on hard far balls, not planner/selection
-tuning — consistent with EXP-DIST-43's finding that 05-27-type venues are detector-limited (low ceiling).
+tuning — consistent with EXP-BALL-43's finding that 05-27-type venues are detector-limited (low ceiling).
 
 **Data:** F: reference aim sidecars (05.31, 05.27); harness
 `G:\ballresearch\selector\may31_compare.py` (env: GAME_DIR/AIM_PATH/DUMP_DIR/OFF_RANGE, CFG=json).
 **NEXT:** retrain selector/detector to attack the both-missed + coast (the real headroom, not planner
 tuning).
 
-## EXP-DIST-41: position-based CLOSE-ball GT — 500 human labels across 14 venues (2026-07-10)
+## EXP-BALL-41: position-based CLOSE-ball GT — 500 human labels across 14 venues (2026-07-10)
 
 **Trigger (Mark):** the aerial ball-loss at Spencerport 0:48 is a NEAR-detection failure — the
 detector drops big close balls (out of its far-trained scale). Fix = more near GT, "based on
@@ -2235,10 +2235,10 @@ was wired but needs the full selector track.
 **Result:** Mark labeled **500 close balls + 15 not_visible + 6 obscured + 2 out_of_play across 14
 training venues** (12 sets 100%), ~207 of them `near_misrank` (the detector demoted the ball below a
 distractor — the exact failure). "I love those, they are so easy." Held-out Spencerport/Iron-06.15
-excluded (validation). NEXT (EXP-DIST-42): retrain selector/detector with this gold and measure the
-held-out NEAR-band metric — does it move? Baseline near SELECTED is the open problem (EXP-DIST-19/20/29).
+excluded (validation). NEXT (EXP-BALL-42): retrain selector/detector with this gold and measure the
+held-out NEAR-band metric — does it move? Baseline near SELECTED is the open problem (EXP-BALL-19/20/29).
 
-## EXP-DIST-40: aerial look-ahead interpolation bridge — NEGATIVE (no trustworthy landing) (2026-07-10)
+## EXP-BALL-40: aerial look-ahead interpolation bridge — NEGATIVE (no trustworthy landing) (2026-07-10)
 
 **Case (Spencerport ~0:48, verified on the YouTube source + decoded frames):** a keeper
 punts the ball high and long (airborne 0:48 -> >0:51, players looking up, ball leaves the
@@ -2271,7 +2271,7 @@ is a detection-level change, not a tracker post-process. `bridge_aerial_gaps` ke
 default-off `aerial_bridge_lookahead` flag for when a trustworthy landing signal exists
 (player-convergence / shadow track).
 
-## EXP-DIST-39: re-acquisition distance bias — hold near the loss point; SET-A far-swings-we-lose 52->36 (2026-07-10)
+## EXP-BALL-39: re-acquisition distance bias — hold near the loss point; SET-A far-swings-we-lose 52->36 (2026-07-10)
 
 **Trigger (Mark):** the goal is the VIEWPORT in basically the right direction, not perfect detection
 — a near distractor is fine (ball comes back to where the camera points); a FAR swing to the wrong
@@ -2299,7 +2299,7 @@ Irondequoit neutral (no regression). **Adopted as the default** (reacq_dist_w=0.
 The champion config in plan_camera_path / ball_select inherits it. NOTE: this shifts the champion
 baseline for future comparisons.
 
-## EXP-DIST-38: blanket boundary margin HURTS (catches distractors); needs a state gate (2026-07-10)
+## EXP-BALL-38: blanket boundary margin HURTS (catches distractors); needs a state gate (2026-07-10)
 
 **Trigger (Mark, reviewing clip 1):** the end-line/dome detection margin (EXP-nearby, boundary
 +250 px) made the render WORSE — it catches off-field distractors (the crowd/sideline).
@@ -2346,11 +2346,11 @@ tested) but is NOT the behind-goal fix.** The real fix would be a SECOND, target
 beyond the exit edge at the TRAINED scale, triggered by the OOB state — not band expansion. Parked:
 behind-goal is a small fraction of losses, field-only is strong; revisit after more GT / if priority.
 
-## EXP-DIST-37: Dahua VIEWPORT-to-viewport — the app's viewport is good, OURS drifts (the real gap is ours) (2026-07-10)
+## EXP-BALL-37: Dahua VIEWPORT-to-viewport — the app's viewport is good, OURS drifts (the real gap is ours) (2026-07-10)
 
 **Trigger (Mark, the more important question):** forget the contaminated detector GT — does our
 FINAL viewport match the app's viewport on Dahua? Both are per-frame source-pixel camera centers,
-verified 1:1 aligned (EXP-DIST-36); compare directly over active play. No ball GT needed.
+verified 1:1 aligned (EXP-BALL-36); compare directly over active play. No ball GT needed.
 
 **Result — NO, and the gap is ours.** Chili-Dahua, active play, n=77,513 overlapping frames:
 our-native-vs-app-viewport center distance **median 41 m (765 px)**, only 8.3% within 15 m
@@ -2360,7 +2360,7 @@ but on the rest DRIFTS onto the far-side crowd / tents (g=65093, 76720 — our b
 grass/spectators while the play is elsewhere).
 
 **Reconciliation of the Dahua picture (all three findings together):**
-1. The reference model's raw per-frame DETECTOR is noisy on Dahua (confident grass FPs, EXP-DIST-36) — BUT
+1. The reference model's raw per-frame DETECTOR is noisy on Dahua (confident grass FPs, EXP-BALL-36) — BUT
 2. The app's final VIEWPORT is GOOD (it stays on
    the play) — so the app viewport is a VALID product-level reference even though its raw
    detections are not a valid GT.
@@ -2372,13 +2372,13 @@ grass/spectators while the play is elsewhere).
 improve the Dahua detector/tracker, which needs trustworthy Dahua ball GT. **Queued
 `chili_dahua_spans` far-label set** (200 active-play frames, 10 windows across both halves,
 stride-8, hints from our dump not the reference model; served at the far-label landing) — the first real Dahua
-ball GT. Angular-norm stays parked (EXP-DIST-36). Dahua remains Reolink-minority
+ball GT. Angular-norm stays parked (EXP-BALL-36). Dahua remains Reolink-minority
 ([[reolink_primary_dahua_artifacts]]); this quantifies the gap so the label investment is a
 deliberate choice.
 
 ---
 
-## EXP-DIST-36: Dahua investigation — angular-norm is a wash + the Dahua benchmark is MISALIGNED (2026-07-10)
+## EXP-BALL-36: Dahua investigation — angular-norm is a wash + the Dahua benchmark is MISALIGNED (2026-07-10)
 
 **Trigger (Mark):** Dahua campath scores are poor (Chili planned-view .297, Spencerport-Dahua .416
 vs Reolink ~.82). Two hypotheses on the table: (a) far-side balls are sub-training-scale on the
@@ -2420,7 +2420,7 @@ answer is a small HUMAN far-label set on Dahua active-play frames (same tool as 
 Dahua stays Reolink-minority ([[reolink_primary_dahua_artifacts]]); invest in Dahua labels only if
 Dahua support becomes a priority. (Head-to-head artifacts are in the private archive.)
 
-## EXP-DIST-35b: restart-spot priors — end-line exits re-enter at the goal kick / corners (2026-07-09)
+## EXP-BALL-35b: restart-spot priors — end-line exits re-enter at the goal kick / corners (2026-07-09)
 
 **Trigger:** Iron's OOB stretches are long retrievals past the END line (-300..-500 px) where the
 crossing pin is too naive — the rules place the restart at the goal area or corner arc, not the
@@ -2442,7 +2442,7 @@ Adopted (principled over per-game tuning — refine later with crossing-to-corne
 the render shows it). Iron's near-band regression under OOB remains the open thread — its 9
 remaining windows are near-band losses where the pin competes with genuine near play.
 
-## EXP-DIST-35: out-of-bounds state — exit-crossing pin + free boundary wait; Spc benchmark .782 -> .839 (2026-07-09)
+## EXP-BALL-35: out-of-bounds state — exit-crossing pin + free boundary wait; Spc benchmark .782 -> .839 (2026-07-09)
 
 **Trigger (Mark):** 23/31 adjudicated loss windows had the ball OUT OF BOUNDS — and the detector mask
 has zero margin on near/side lines, so the ball is architecturally invisible there. His physics: the
@@ -2470,7 +2470,7 @@ the end line (measured -300..-500 px), where a crossing pin is too naive: needs 
 priors (goal-kick box / corner arc) from the plan's ball-state design, plus its 4 lost-before-exit
 windows are aerial/fast-exit territory. oob_w=2 adopted into the champion config.
 
-## EXP-DIST-34: LOGO variance — v5 is corpus-wide, no game carries it, no game harms it (2026-07-08)
+## EXP-BALL-34: LOGO variance — v5 is corpus-wide, no game carries it, no game harms it (2026-07-08)
 
 **Method:** 15 leave-one-game-out retrains (full v5 recipe: 14 supervision sets each, size_ratio
 knocked out), each evaluated on both held-out eval dumps (learned argmax + champion tracker replay,
@@ -2499,12 +2499,12 @@ pnone x1.0 / bridge 2.0).
 
 **Data:** `G:\ballresearch\selector\logo.log`.
 
-## EXP-DIST-33: viewport instrument CALIBRATED — 9 human-adjudicated windows, bimodal and decisive (2026-07-06)
+## EXP-BALL-33: viewport instrument CALIBRATED — 9 human-adjudicated windows, bimodal and decisive (2026-07-06)
 
 **Method:** contiguous stride-8 span sets on held-out Spencerport (`spans` criterion; eval-only, never
 trains), windows mined from the reference model's own telemetry, Mark labeling same-day (360 span labels total).
 Metric = ball-in-viewport ELLIPSE (source px, half 1200x500 around the sidecar center) — raw far-band
-meters are projection-noise-dominated and were retired after a vision check (EXP-DIST-32 note).
+meters are projection-noise-dominated and were retired after a vision check (EXP-BALL-32 note).
 
 | window (how mined) | ball-in-viewport | reading |
 |---|---|---|
@@ -2530,7 +2530,7 @@ meters are projection-noise-dominated and were retired after a vision check (EXP
 Spencerport ball_labels.jsonl (eval-only). Integration run auto-fires on the Spencerport fullgame dump
 (`selector_integration_run` task) with `replay_fullgame` + selector_v4.pt.
 
-## EXP-DIST-32: physics-based transitions — full-game teleports 1328 → 18 at no accuracy cost (2026-07-06)
+## EXP-BALL-32: physics-based transitions — full-game teleports 1328 → 18 at no accuracy cost (2026-07-06)
 
 **Trigger (Mark):** "base it on physics — velocity + gravity predict where the ball comes down."
 Built two layers (code tags: bridge v1 + 31b):
@@ -2565,14 +2565,14 @@ Built two layers (code tags: bridge v1 + 31b):
    harness — scheduled with the 15-game retrain (marathon completes tonight).
 3. The stride-scaled legacy budget is a bug-shaped design: keep physical mode for all full-game work;
    eval-dump sweeps must re-tune (their spans never contain a flight, so bridge/cone effects are
-   invisible there — EXP-DIST-31's gains came from rate-band shaping alone).
+   invisible there — EXP-BALL-31's gains came from rate-band shaping alone).
 
 **Code:** `7add9a0` (cone), `5bdb89c` (physical transitions). Data: this table from the server inline
 A/B (Chili fullgame dump + consolidated labels).
 
-## EXP-DIST-31: aerial bridge v0 — flight-consistent miss re-entry lifts held-out FAR +0.07..+0.20 (2026-07-06)
+## EXP-BALL-31: aerial bridge v0 — flight-consistent miss re-entry lifts held-out FAR +0.07..+0.20 (2026-07-06)
 
-**Hypothesis (from EXP-DIST-30):** making the miss state position/time-aware — re-entry at a
+**Hypothesis (from EXP-BALL-30):** making the miss state position/time-aware — re-entry at a
 flight-consistent rate gets a bonus, faster-than-flight re-entry a quadratic penalty — lets the track
 bridge launches instead of parking near the launch point, without the globally-loosened teleport gate.
 
@@ -2602,7 +2602,7 @@ full candidate × ball-state Viterbi (§3b) with out-of-frame ballistic coast.
 
 **Code:** `894c28e` (reranker bridge + kill_test `--bridge-w`/`--pnone-scales`).
 
-## EXP-DIST-30: track-audit adjudication — labels vindicated; "teleports" are AERIAL balls the tracker fumbles (2026-07-06)
+## EXP-BALL-30: track-audit adjudication — labels vindicated; "teleports" are AERIAL balls the tracker fumbles (2026-07-06)
 
 **Method:** label-queue builder `--criteria diverge` (builder since removed; track-audit sets, Mark's design): per game, flag
 (a) human-label-vs-track disagreements >10 m, (b) raw-selection world jumps >2.5 m/frame (`teleport`),
@@ -2625,7 +2625,7 @@ his fresh click and the track position, per signal type.
 2. **Mark's read from labeling: most flagged "teleports" are AERIAL balls** — the ball leaves the
    camera's vertical FOV and re-enters far upfield. The jump is real motion, not a distractor switch.
    AND the track handles those windows badly (~82% of teleport-window frames have the track >10 m off):
-   it parks on the launch point / a distractor during flight and re-acquires late. This is EXP-DIST-11's
+   it parks on the launch point / a distractor during flight and re-acquires late. This is EXP-BALL-11's
    "impossible 67 m jumps" adjudicated by a human: state-blindness, not detection failure.
 3. **The aerial ball-state (plan §3b) is promoted to the top tracker lever.** Concrete v0 to test on
    cached dumps via the replay harness + continuity metric: a "relaunch" transition — long jumps whose
@@ -2637,9 +2637,9 @@ his fresh click and the track position, per signal type.
 **Data:** `D:/training_data/far_label/*__diverge/labels.json`; supervision rebuilt (Chili gold 386,
 Lakefront 302, Pittsford 417+). **Code:** `72180b2`, `96239d4`.
 
-## EXP-DIST-29: selector v2 at 8-game scale — far GO bar cleared once two train/eval feature mismatches were fixed (2026-07-06)
+## EXP-BALL-29: selector v2 at 8-game scale — far GO bar cleared once two train/eval feature mismatches were fixed (2026-07-06)
 
-**Hypothesis:** The kill test's NO-GO was a supervision-volume problem (EXP-DIST-24 re-open conditions):
+**Hypothesis:** The kill test's NO-GO was a supervision-volume problem (EXP-BALL-24 re-open conditions):
 at ~26k frames / 942 gold / 333 none, the listwise selector should transfer.
 
 **Method:** 8 marathon fullgame dumps (stride 8) + selector-label supervision → the selector trainer
@@ -2685,29 +2685,29 @@ marathon lands.
 **Data:** `G:\ballresearch\selector\v2_train.log` (+ `v2_train_run1_stridebug.log`); supervision
 `sel_labels_*_full.json` (8 games). **Code:** commits `116c645`, `297c363`.
 
-## EXP-DIST-28: soft in-field prior (± airborne dome) — NO effect on the tracker (2026-07-04)
+## EXP-BALL-28: soft in-field prior (± airborne dome) — NO effect on the tracker (2026-07-04)
 
 Mark asked whether the field polygon eliminates off-field near distractors, and whether
 out-of-polygon far detections might be AIRBORNE balls. Facts + test:
 - The detector input is already hard-masked to polygon + 400 px far margin (kept open on purpose:
   cropping at the far line dropped ~1/3 of very-far GT — airborne/far-corner balls sit above it).
-- EXP-DIST-17 showed a HARD in-field gate does nothing (0.24→0.24, distractors are in-field). Static
+- EXP-BALL-17 showed a HARD in-field gate does nothing (0.24→0.24, distractors are in-field). Static
   mining (EXP session 07-04) showed hn2's leaked statics cluster in the far-margin/edge zones — so
   re-tested with a SOFT support cost (w=2.0, margin 120), with and without a 400 px airborne dome
   carve-out (`sweep_tracker` rows `strong +support`, `+support+dome`), on both hn2 held-out dumps:
   **identical to baseline on every metric, both games.** `static_persistence` already keeps the
   Viterbi PATH off those objects; their damage is to per-frame RANKING (argmax/selector), not the
   smoothed track. Rows kept in the sweep for future candidate regimes.
-- The airborne thread stays live as designed (§3b aerial ball-state): EXP-DIST-11's "impossible
+- The airborne thread stays live as designed (§3b aerial ball-state): EXP-BALL-11's "impossible
   67 m jumps" are ground-plane projections of flying balls; the concrete follow-up is an ARC-FIT
   feature (quadratic y(t), linear x(t) over the symmetric dump window — gravity-consistency) as
   selector evidence + dome-zone flying-ball rescue. Slotted for the ball-state phase.
 
-## EXP-DIST-27: hn3b (mined, 2 epochs) — ALSO below hn2; the fine-tune lever is closed (2026-07-04)
+## EXP-BALL-27: hn3b (mined, 2 epochs) — ALSO below hn2; the fine-tune lever is closed (2026-07-04)
 
 `hm_reolink_hn3b` = resume hn2 + mined store + **2 epochs**: held-out Spc best SELECTED far
 **0.624** (a1.0/mj40) vs hn2 0.703, near ceiling recovered to 1.0 but far ceiling 0.939 (−0.019);
-Iron far 0.636 vs 0.727. Combined with EXP-DIST-25/26: EVERY warm-restart fine-tune variant
+Iron far 0.636 vs 0.727. Combined with EXP-BALL-25/26: EVERY warm-restart fine-tune variant
 (8ep plain, 8ep mined, 2ep mined) lands BELOW the hn2 checkpoint on held-out, while mining only
 ever helps relative to its epoch-matched control.
 
@@ -2720,7 +2720,7 @@ ever helps relative to its epoch-matched control.
    warp-normalized — the original v4 cross-camera design; ~50 games / many venues never yet used).
    Remaining eval lever: more held-out labels (sets queued for Mark, candidate overlays injected).
 
-## EXP-DIST-26: first TRUE mined-negatives round — mining is real but the 8-epoch recipe cancels it (2026-07-04)
+## EXP-BALL-26: first TRUE mined-negatives round — mining is real but the 8-epoch recipe cancels it (2026-07-04)
 
 **Run:** `hm_reolink_hn3` = resume hn2 + 8 epochs on the store WITH +2,391 mined hard negatives
 (fixed miner; 14 games, 51–228/game; crops vision-gated: linesman-with-flag, spectator clusters,
@@ -2737,7 +2737,7 @@ oversampling, which hn2 itself predates).
 | best SELECTED ALL / far | 0.60 / **0.703** | 0.545 / 0.624 | **0.614** / 0.691 |
 
 Irondequoit: hn3 strong-config far 0.727 (= hn2). Val recall flat ~0.40 throughout (still blind to
-all of this — EXP-DIST-25's val≠held-out caution again).
+all of this — EXP-BALL-25's val≠held-out caution again).
 
 **Read:** (1) **Mining works** — vs the clean control it recovers far ceiling (+0.025), far SELECTED
 (+0.067), near argmax (+0.067). (2) **The 8-epoch fine-tune destroys roughly what mining earns** —
@@ -2749,13 +2749,13 @@ mining iterates with short fine-tunes (and possibly mined-crop upweighting); hn3
 detector is venue-limited at the current corpus and VENUE DIVERSITY becomes the primary lever (the
 long-standing data-scaling diagnosis).
 
-## EXP-DIST-25: hn1/hn2 mining NEVER RAN — gains were epochs; epochs-alone has now PEAKED (2026-07-03)
+## EXP-BALL-25: hn1/hn2 mining NEVER RAN — gains were epochs; epochs-alone has now PEAKED (2026-07-03)
 
 **Discovery (from the logs, while relaunching round 3).** `hn_mine.log` and `hn2_mine.log` both end in
 the same crash: `AttributeError: 'dict' object has no attribute 'append'` — the miner assumed the
 old bare-list `index.json` while the store has the `{"summary","items"}` form. **Zero mined hard
 negatives ever entered `crops_reolink`** (exactly 1 orphan `*hardmine*` .npy exists, from today's
-crash). CORRECTION to EXP-DIST-18/19/22: the "hard-neg" gains (near argmax 0.244→0.378→0.467, Spc
+crash). CORRECTION to EXP-BALL-18/19/22: the "hard-neg" gains (near argmax 0.244→0.378→0.467, Spc
 far ceiling →0.958) were produced by **+8 training epochs per round** (hn2 additionally trained with
 the +1,526 human crops appended by the dict-aware `build_human_crops`, store 76,875→78,401). Miner
 fixed (`load_index`/`save_index`, both forms, round-trip-tested; commit 71b76dc).
@@ -2779,7 +2779,7 @@ UNCHANGED store (tonight's first chain ran with the still-broken miner). Held-ou
 store). Clean A/B against BOTH hn2 (the peak) and the epochs control: hn3 > hn2 ⇒ mining is a real
 lever; hn3 ≈ control ⇒ the detector lane is data-limited ⇒ venue diversity becomes primary.
 
-## EXP-DIST-24: selector KILL TEST — NO-GO at 2-game supervision; depth-cal rescoring a wash (2026-07-03)
+## EXP-BALL-24: selector KILL TEST — NO-GO at 2-game supervision; depth-cal rescoring a wash (2026-07-03)
 
 **Setup (the pre-registered Phase-1 gate for the learned-selector bet).** Selection-level
 labels on 2 training games (Cleveland 505 + Chili 778 frames). Training
@@ -2824,9 +2824,9 @@ TRAINING (which hard-neg rounds demonstrably do: hn2 near argmax 0.30→0.467).
 3. Keep: the harness (features/net/labels/kill CLI), per-frame `miss_costs`, kickoff `anchors` —
    all integration-ready when (2) is revisited.
 
-## EXP-DIST-23: viewport-loader alignment audit — PASS, viewport math unblocked (2026-07-03)
+## EXP-BALL-23: viewport-loader alignment audit — PASS, viewport math unblocked (2026-07-03)
 
-**Why.** EXP-DIST-16 flagged all app-viewport comparisons as untrustworthy (loader misalignment
+**Why.** EXP-BALL-16 flagged all app-viewport comparisons as untrustworthy (loader misalignment
 suspected). The selector iteration's acceptance protocol (T3) is a mathematical our-viewport-vs-
 app-viewport comparison, so alignment had to be established first.
 
@@ -2848,7 +2848,7 @@ offsets). Vision-verified panel-by-panel.
 (cv2 frame seek verified pose-exact at sampled frames). Composites: `G:\ballresearch\selector\
 vp_audit_{rnyfc,spc}\*.jpg`.
 
-## EXP-DIST-22: RANK diagnostic + hn2 read-off — the ball is present but DEEPLY buried (2026-07-03)
+## EXP-BALL-22: RANK diagnostic + hn2 read-off — the ball is present but DEEPLY buried (2026-07-03)
 
 **Question.** (a) When selection misses, is the GT ball ranked 2–5 by score (a context re-ranker can
 fix it) or 11+/absent (the detector buries it)? (b) Did the 2nd hard-negative round (`hm_reolink_hn2`,
@@ -2873,9 +2873,9 @@ resolved by using `image_to_world`/`expected_ball_diameter_px` exactly as `_ceil
   med rank 9→6, r11+ 0.42→0.32. **Far barely moved:** argmax 0.239→0.264, r11+ 0.46→0.44, med 10.
 - **Best SELECTED:** Spc far **0.703** (a3.0/mj15/v8), near ≤0.34; Iron far **0.727** (a1.0/mj25/v12),
   near 0.75 @ a0.3/mj15/v8 (n=16, directional). The per-game optimum DISAGREES across games again
-  (Spc wants α3.0, Iron α0.3) — the hand-tuned emission is fragile, same as EXP-DIST-20.
+  (Spc wants α3.0, Iron α0.3) — the hand-tuned emission is fragile, same as EXP-BALL-20.
 - **Confidence-hybrid identical at T=0.2..0.7 on both dumps** — raw sigmoid saturated ≥0.7 essentially
-  everywhere (confirms EXP-DIST-19); raw score carries almost no usable confidence signal.
+  everywhere (confirms EXP-BALL-19); raw score carries almost no usable confidence signal.
 
 **Conclusions.**
 1. On hard frames the ball is in the candidate set (absent ≤0.09) but **rank 11+ of 24 roughly 40% of
@@ -2889,7 +2889,7 @@ resolved by using `image_to_world`/`expected_ball_diameter_px` exactly as `_ceil
 
 **Code:** `training/cli/sweep_tracker.py` (`rank_table`, `--rank-only`), `tests/test_rank_diagnostic.py`.
 
-## EXP-DIST-21: raw per-segment decode replaces combined-video decode (2026-07-02)
+## EXP-BALL-21: raw per-segment decode replaces combined-video decode (2026-07-02)
 
 **Problem.** Extracting crops/strips by sequentially decoding the per-game `combined.mp4` is slow (a
 full-game `__hard` set decodes ~88k 7680×2160 HEVC frames — the human-label crop build took ~2h and a
@@ -2915,11 +2915,11 @@ misalignment — a wrong frame is 30–80). Wired into both CLIs (the label-queu
 
 **Code:** `data_prep/segment_decode.py`, the label-queue builder (removed from the repository), `cli/build_human_crops.py`.
 
-## EXP-DIST-20: cross-game validation (Irondequoit) — generalizes, but the mj40 default was overfit (2026-07-02)
+## EXP-BALL-20: cross-game validation (Irondequoit) — generalizes, but the mj40 default was overfit (2026-07-02)
 
 Every labeled Reolink game except Spencerport and Irondequoit 06.15 was in the dataset (Cleveland as validation, the rest training),
 so the only clean 2nd held-out game is **Irondequoit 06.15** (held out from this detector; its human-label sets had been training data in the
-earlier EXP-DIST-14 recall run, 2026-06-26; n=27 GT in span, so noisy but directional). Dumped with the hard-neg model,
+earlier EXP-BALL-14 recall run, 2026-06-26; n=27 GT in span, so noisy but directional). Dumped with the hard-neg model,
 swept:
 
 | config | ALL | NEAR | FAR |
@@ -2937,9 +2937,9 @@ more). **Corrected:** the single-game optimum (a0.3, mj40, v20) was **Spencerpor
 gives far 0.455 vs 0.727 at the tighter a1.0/mj25, and **α=1.0 beats α=0.3 decisively** (the hard-neg
 detector's scores are now worth trusting). → robust default set to **α=1.0, mj=25, v=12** (Spc far
 0.648/near 0.189; Iron far 0.545–0.727/near 0.312). Far cross-validated ~0.55–0.73 (target 0.809 — closer,
-not there); NEAR still ~0.19–0.31 (target 0.978) — the open frontier (EXP-DIST-19).
+not there); NEAR still ~0.19–0.31 (target 0.978) — the open frontier (EXP-BALL-19).
 
-## EXP-DIST-19: hard-neg fine-tune (modest far gain) + near is a TWO-part problem (2026-07-02)
+## EXP-BALL-19: hard-neg fine-tune (modest far gain) + near is a TWO-part problem (2026-07-02)
 
 **Hard-neg fine-tune** (the hard-negative miner [removed from the repository] → augment store → `train_v4_heatmap --resume best.pt`,
 8 ep; re-dump + re-sweep). Fine-tuned candidates vs original, held-out Spencerport R15m:
@@ -2965,7 +2965,7 @@ track smooth. Neither yields to a config tweak. → the near fix needs a **near-
 per-frame-competitive — the world-model). Far (0.648, target 0.809) is candidate-quality-limited.
 Cross-game validation (Irondequoit, held-out) running.
 
-## EXP-DIST-18: the app's "viewport/sidecar" is camera FRAMING, not ball detection — real bar reset (2026-07-01)
+## EXP-BALL-18: the app's "viewport/sidecar" is camera FRAMING, not ball detection — real bar reset (2026-07-01)
 
 Chasing "beat the reference model" needs a valid bar. The converted camera-framing file starts at x=3840,y=1080 = exact
 frame-center of 7680×2160 (constant for the first frames) — it's the app's camera **pan center** (frames a wide
@@ -2973,7 +2973,7 @@ region), not the ball. The `<processed>.mp4.jsonl` sidecar `xy` is the same came
 **0.022**, median **53 m** vs GT — a working camera is not 53 m from the ball; it frames a region with
 the ball off-center). So BOTH are camera framing, **NOT the reference model's ball detection**, and `load_viewport`'s
 "selected ball" docstring is mislabeled. This also finally kills the "0.15 far" premise
-(EXP-DIST-08/16) — that number was the viewport too.
+(EXP-BALL-08/16) — that number was the viewport too.
 
 **Valid bars (meters vs human GT, held-out Spencerport):**
 - The reference model DETECTIONS → OUR tracker: **far 0.809, near+medium 0.978** (overall 0.845) — the real "beat the reference model on detection"
@@ -2984,9 +2984,9 @@ the ball off-center). So BOTH are camera framing, **NOT the reference model's ba
 
 **Targets:** far **> 0.809**, near+medium **≥ 0.978**. The near gap (0.222 vs 1.0 ceiling; even argmax 0.244) is
 a detector-SCORE problem — near distractors (players) outscore the near ball. → hard-negative fine-tune
-(EXP-DIST-19, running overnight) is the lever for BOTH far and near.
+(EXP-BALL-19, running overnight) is the lever for BOTH far and near.
 
-## EXP-DIST-17: the teleport gate was the far-ball selection bug (2026-07-01)
+## EXP-BALL-17: the teleport gate was the far-ball selection bug (2026-07-01)
 
 **Setup.** Held-out Spencerport, reference-label `best.pt` (val 0.397), meters-to-human-GT. Built an offline
 tracker sweep (`cli/eval_detector --dump-cands` → `cli/sweep_tracker`): cache the 1,501-frame candidate
@@ -3009,7 +3009,7 @@ time; even NEAR balls fail (0.067, ceiling 1.0), so it's the tracker, not the ca
 | **mj40 v20 (new default)** | **0.533** | 0.222 | **0.618** | **12.6 m** |
 
 The old tight **meters-space** gate hard-excluded the true far candidate (meters are ill-conditioned near
-the far touchline — EXP-DIST-11's 82.5%). Loosening it (max_jump 6→40, vmax 2.5→20 per frame) lifts far
+the far touchline — EXP-BALL-11's 82.5%). Loosening it (max_jump 6→40, vmax 2.5→20 per frame) lifts far
 R15m **0.288→0.618**, median **51.5→12.6 m**, and the tracker finally beats argmax (0.293). `alpha=0.3`
 and `static_w=2.0` stayed best (raising alpha / cutting static both hurt); Kalman marginal-positive;
 size & support priors hurt/null. Shipped as the `RerankConfig` default.
@@ -3020,7 +3020,7 @@ far lever. (2) NEAR 0.222 ≪ 1.0 ceiling and ≈ argmax — a single global-smo
 far↔near excursions; needs per-frame trust / mode-aware selection (the world-model). (3) Validate
 mj40/v20 across the held-out span before fully trusting the new default (sweep-optimum on one game).
 
-## EXP-DIST-16: detector trained on labels from a reference model + OUR existing tracker (not the viewport) (2026-06-30)
+## EXP-BALL-16: detector trained on labels from a reference model + OUR existing tracker (not the viewport) (2026-06-30)
 
 **Hypothesis (Mark).** Our detector is better on far balls (human GT); the reference model is better on near/normal.
 Train our detector on labels from a reference model, with human GT overriding them (preserving our far
@@ -3040,7 +3040,7 @@ loses), scored in meters (diagnostic CLIs, removed from the repository; private 
 So the reference model's detector **finds** the far ball 97% of the time, and the existing tracker over the
 same detections reaches 0.77. The app's viewport is a different measurement — camera framing, not a ball
 track — and scored 0.15 on these frames (that viewport score was later found invalid — see "The viewport
-baseline is BROKEN" below and EXP-DIST-18). **Conclusion:
+baseline is BROKEN" below and EXP-BALL-18). **Conclusion:
 detection is fine, picking the ball among the detections is what matters, and the existing tracker already
 does it.** Dense tracker-vs-viewport agreement across whole games is low (median
 13–50 m) because the viewport is a loose camera-centre, not a tight ball track — reinforces the above.
@@ -3067,7 +3067,7 @@ span 6714–12714), R15 m:
 2. **The viewport baseline is BROKEN** (R15m 0.026, median 57 m; within 5 m only 0.2% — not a
    credible number for a shipping product). Our viewport loader is misaligned
    (frame-index or coordinate/scale). So "0.24 > 0.026" beats a broken baseline — **meaningless**. This
-   also discredits the earlier **"0.15 viewport far bar"** (EXP-DIST-16 above): same viewport-extraction
+   also discredits the earlier **"0.15 viewport far bar"** (EXP-BALL-16 above): same viewport-extraction
    artifact + cherry-picked frames. **Do not trust any viewport comparison until the loader is audited.**
 3. **Trustworthy (viewport-independent) diagnosis:** our detector SEES the ball (ceiling 0.95, near 1.0),
    our tracker WORKS (the reference-model dets → our tracker 0.85), but **our detector → our tracker = 0.24**. The
@@ -3081,7 +3081,7 @@ tighten top-k so the tracker can pick the ball from our peaks (it already can fr
 **audit the viewport loader** before believing any viewport number. Detector + tracker are both
 sound in isolation — the join is the whole problem.
 
-Supersedes the far-weight dead end (EXP-DIST-13/14) and the world-model-reranker plan; the lever was
+Supersedes the far-weight dead end (EXP-BALL-13/14) and the world-model-reranker plan; the lever was
 never loss-weighting or a bespoke re-ranker — it was giving the existing tracker good detections.
 
 ## EXP-PHASE-18: parent event-tap phase anchors — GT simulation validates + hardens (2026-07-02)
@@ -3729,7 +3729,7 @@ precision. Untested refinement: isolate the period-end whistle by **duration/lou
 
 ---
 
-## EXP-DIST-15: does an anisotropic input squish corrupt Dahua labels from a reference model? — YES, ~16% (2026-06-26)
+## EXP-BALL-15: does an anisotropic input squish corrupt Dahua labels from a reference model? — YES, ~16% (2026-06-26)
 
 **Question:** does an aspect-distorting input resize, which squishes Dahua frames (50 of 73 trainable games)
 vertically, materially move the top-1 ball detection behind labels from a reference model?
@@ -3747,10 +3747,10 @@ is the evidence behind the isotropic-resize rule for this repository's own prepr
 
 ---
 
-## EXP-DIST-14: far-band loss up-weighting (K4) vs control (K0) — NEGATIVE, far-weight HURTS (2026-06-26)
+## EXP-BALL-14: far-band loss up-weighting (K4) vs control (K0) — NEGATIVE, far-weight HURTS (2026-06-26)
 
 **Hypothesis:** Up-weighting the far ball's heatmap loss (`--far-weight 4`) makes the detector rank the far
-ball as its argmax more often → higher far-recall. (The EXP-DIST-13 recipe, run to completion.)
+ball as its argmax more often → higher far-recall. (The EXP-BALL-13 recipe, run to completion.)
 
 **Method:** `G:\ballresearch\<run>\recall_train.py` on the GPU box. base=24 HeatmapNet, 58 training games
 (N=8 curve games + the 6/15 human-label game, 232 ball labels), 30k steps, **3 seeds × {K4 far-weight=4, K0
@@ -3769,7 +3769,7 @@ the hard split, meters R10/R15, vs the app viewport 0.748. Results in `recall.js
 **Conclusion: NEGATIVE — far-weight HURTS.** The K0 control (same data, no far-weight) **beats** K4 on BOTH
 splits AND has far lower variance (hard std 0.018 vs 0.093; the K4 seeds swing 0.114–0.339). So far-band loss
 up-weighting is harmful, not helpful — it destabilizes training without improving far-recall. The candidate
-ceiling is unchanged (~0.72–0.75), confirming (again, per EXP-DIST-08..12) the bottleneck is **selection /
+ceiling is unchanged (~0.72–0.75), confirming (again, per EXP-BALL-08..12) the bottleneck is **selection /
 detector-recall**, not the loss shaping. K0's hard 0.348 ≈ the prior curve baseline (~0.39); normal 0.069
 remains ~10× below the app viewport's 0.748 → the far/normal gap is NOT closable by a loss tweak.
 
@@ -3781,7 +3781,7 @@ Do NOT re-try loss-weighting variants
 
 ---
 
-## EXP-DIST-13: targeted far-ball RECALL recipe — human labels + far-band loss + multi-seed (2026-06-24)
+## EXP-BALL-13: targeted far-ball RECALL recipe — human labels + far-band loss + multi-seed (2026-06-24)
 
 **Status: STAGED, NOT RUN.** Design + code complete and committed; the GPU launch is deferred until the
 N=16 data-scaling curve finishes (Mark's decision: finish N=16 first, THEN run recall — one GPU on this box).
@@ -3789,10 +3789,10 @@ This entry is the design of record; it will be updated with RESULTS after the ru
 been executed on the GPU. The curve was confirmed byte-undisturbed at staging (orchestrator PID 3620 +
 iter_run PID 21412 alive; `curve.jsonl` 4 rows N=1/2/4/8, N=16 mid-run).
 
-**Why (what the curve proved, and what it did NOT):** the corrected data-scaling curve (EXP-DIST-02) shows
+**Why (what the curve proved, and what it did NOT):** the corrected data-scaling curve (EXP-BALL-02) shows
 that adding games on the CURRENT recipe does NOT lift recall — held-out HARD R15 bounces
 0.386 / 0.22 / 0.356 / 0.331 across N=1/2/4/8 and NORMAL R15 is flat-to-crashed 0.155 / 0.081 / 0.153 / 0.009
-(N=8 collapsed on seed variance). The decomposition (EXP-DIST-08..12) localizes the wall precisely: on far
+(N=8 collapsed on seed variance). The decomposition (EXP-BALL-08..12) localizes the wall precisely: on far
 play the ball is in the detector's top-12 candidate set ~0.66–0.81 of the time, but is the per-frame ARGMAX
 only ~13.5 % of the time (median 25.6 m off). DECISIONS 2026-06-24 ("stop selection engineering") concluded
 the only path to reference-class far is **detector far-RECALL** — make the far ball the strongest peak. The
@@ -3809,7 +3809,7 @@ runner, not the live `iter_run.py`):**
    discrimination, the normal-field FP-on-player/shadow/goalmouth cases; every frame was pre-seeded with a hint
    from a reference model that Mark accepted or corrected — the record does not split the 84 by which),
    `heat_0615_gaps1` = **153 ball** (far, game-wide; a mix of hint-seeded frames Mark accepted or corrected and
-   frames with no hint where Mark set the position). For this recall run (and its EXP-DIST-14 result) 6/15 is
+   frames with no hint where Mark set the position). For this recall run (and its EXP-BALL-14 result) 6/15 is
    wired as a TRAINING game from its raw clip + the human-tightened polygon
    `det0615/field_polygon_0615.json` (`source: human_field_edit`) gated to Mark's active-play windows. NOTE:
    6/15 is not in the per-game label archive, so it is wired as a **human-label game** (labels = the
@@ -3871,25 +3871,25 @@ checkout `G:\ballresearch\recall_wt`, never the curve's `G:\v4bench\wt`).
 
 ---
 
-## EXP-DIST-12: a simple smoothing baseline far-follow on OUR detector — selection-algo vs detector-is-the-wall (2026-06-24)
+## EXP-BALL-12: a simple smoothing baseline far-follow on OUR detector — selection-algo vs detector-is-the-wall (2026-06-24)
 
 **Status:** DONE. CPU-only, read-only w.r.t. the curve. Did NOT disturb the running curve (orchestrator PID
 3620/17348 + iter_run PID 19452/20432 alive before AND after; curve.jsonl byte-unchanged at 14:59:02 / 1384 B
-/ 3 rows N=1/2/4 throughout). Scratch on the server (`G:\ballresearch\<run>\exp_dist_12.py` implementation +
-`exp_dist_12_diag.py` decomposition + `exp_dist_12_mpp.py` geometry, `exp_dist_12.json`); only this doc is
+/ 3 rows N=1/2/4 throughout). Scratch on the server (`G:\ballresearch\<run>\exp_ball_12.py` implementation +
+`exp_ball_12_diag.py` decomposition + `exp_ball_12_mpp.py` geometry, `exp_ball_12.json`); only this doc is
 repo-resident. `CUDA_VISIBLE_DEVICES=-1` — zero GPU compute, cached continuous candidate stream only, NO video
 decode.
 
-**Question (the decisive test EXP-DIST-08→11 set up):** every selector we tried is Viterbi-family (track_ball
+**Question (the decisive test EXP-BALL-08→11 set up):** every selector we tried is Viterbi-family (track_ball
 0.153, perspective-scaled Viterbi 0.216) — all far below the app viewport (0.748) and the candidate
 ceiling (~0.81). We had NOT tried a far-follow outside the Viterbi family: a simple smoothing baseline. Run it on OUR
 detector's far output and find its ceiling: is selection the wall (→ jumps toward 0.748) or is our detector's
 far output the wall (→ stays ~0.15–0.22)?
 
-**Method (simple smoothing baseline + EXP-DIST-09 harness verbatim):** continuous champion-J far stream
+**Method (simple smoothing baseline + EXP-BALL-09 harness verbatim):** continuous champion-J far stream
 `spc_stretch_s1.json` (3600 consecutive source frames [7900,11499], gap=1, 3600/3601 with a detection),
 clean human `spc_normal1` GT (n=111, deduped vs HARD far), meters via `spc_poly.json` →
-`build_field_geometry` → `evaluate_recall_metric` (identical to EXP-DIST-08/09/11). The baseline's
+`build_field_geometry` → `evaluate_recall_metric` (identical to EXP-BALL-08/09/11). The baseline's
 parameters were swept on a **DEV half** of the GT only (frames <9712, n=55); the single best config is frozen
 and re-scored on the held-out TEST half (n=56) and on FULL (n=111).
 
@@ -3905,12 +3905,12 @@ more (FULL R15 0.342 → 0.369).
 |---|---|---|---|---|
 | our detector's top-1, unsmoothed | 0.099 | 0.135 | 25.6 | 15/111 |
 | track_ball (shipped) | 0.135 | 0.153 | 47.3 | 17/111 |
-| perspective-scaled Viterbi (EXP-DIST-11) | 0.189 | 0.216 | 46.5 | 24/111 |
+| perspective-scaled Viterbi (EXP-BALL-11) | 0.189 | 0.216 | 46.5 | 24/111 |
 | **simple smoothing baseline (frozen config)** | **0.117** | **0.342** | **19.1** | **38/111** |
 | simple smoothing baseline, optional variant | 0.189 | 0.369 | 19.6 | 41/111 |
 | App viewport (camera framing) | 0.694 | 0.748 | 6.9 | 83/111 |
 
-**DECOMPOSITION (`exp_dist_12_diag.py`) — feed the SAME baseline three inputs (isolates baseline vs detector):**
+**DECOMPOSITION (`exp_ball_12_diag.py`) — feed the SAME baseline three inputs (isolates baseline vs detector):**
 
 | input → baseline (frozen) | R10 | R15 | median_m |
 |---|---|---|---|
@@ -3923,9 +3923,9 @@ Our detector's top-1 meters-err to GT: median **25.6 m**, p25 17, p75 33; only *
 
 **KEY READ — BOTH knobs move, but neither reaches the reference model; the decomposition explains why.**
 1. **The selection ALGORITHM was genuinely hurting us on far.** Replacing the meters-Viterbi + teleport gate
-   with the simple smoothing baseline **more than doubles R15: 0.153 → 0.342** (and beats the EXP-DIST-11
+   with the simple smoothing baseline **more than doubles R15: 0.153 → 0.342** (and beats the EXP-BALL-11
    perspective-scaled fix 0.216). The Viterbi/teleport machinery was actively *suppressing* recoverable far
-   recall (it traps on a distractor and forbids re-acquiring the ball — EXP-DIST-11). So a chunk of the far
+   recall (it traps on a distractor and forbids re-acquiring the ball — EXP-BALL-11). So a chunk of the far
    collapse was a selection-algorithm artifact, recoverable by simplifying. Median err also drops 47→19 m.
 2. **But the baseline is itself a ~16–19 m-error floor — it CANNOT reach 0.748.** The oracle decomposition
    is decisive: a **perfect** per-frame selector scores R15 **0.811** with NO smoothing (the candidate
@@ -3950,7 +3950,7 @@ quality), which is exactly what the venue-diversity curve + the new far-label se
 selection engineering. Selection simplification is a real, cheap, modest win to bank; detector far-recall is
 the lever that actually closes the gap.
 
-**Near/mid regression check (does the EXP-DIST-11 perspective-scaled fix regress near/mid?) — geometric, cheap;
+**Near/mid regression check (does the EXP-BALL-11 perspective-scaled fix regress near/mid?) — geometric, cheap;
 empirical A/B deferred (no GPU/decode).** A direct near/mid A/B of perspective-scaled-Viterbi vs shipped
 `track_ball` is **NOT cheaply available**: the only near/mid GT venue (6/15 `heat_0615_normlowconf1`, 84 balls,
 y median 686 — genuinely mid/near) has only the `det0615` stream, which is **stride-20 (not the gap=1 continuity
@@ -3959,7 +3959,7 @@ candidate+motion dump over a near/mid range would need a GPU/decode pass (forbid
 **marked a FOLLOW-UP.** The cheap available evidence is geometric and is reassuring: the fix scales the
 smoothness budget + teleport ceiling by **local meters-per-pixel**, and m/px falls steeply with field depth —
 measured on both venue geometries: FAR ≈ 0.15 m/px, MID ≈ 0.04–0.07, NEAR ≈ 0.01–0.02 (4–15× smaller than far).
-So near/mid the per-candidate scale factor is small (and with EXP-DIST-11's `max(scale,1)` guard, effectively
+So near/mid the per-candidate scale factor is small (and with EXP-BALL-11's `max(scale,1)` guard, effectively
 unchanged) — the fix does NOT loosen association near/mid, where the far-only "correct candidate looks like an
 impossible teleport" pathology cannot arise (a few px of motion = tenths of a metre, far under any gate). By
 construction the fix is far-band-only and cannot manufacture far-style distractor jumps near/mid; an empirical
@@ -3971,7 +3971,7 @@ binding wall; whether a different input resolution would raise OUR detector's fa
 **detector-side experiment for a future session** (it would need GPU inference, so it is only a hypothesis
 here, not a result).
 
-**Caveats (unchanged from EXP-DIST-08/09/11):** candidate stream is champion-J (the only CONTINUOUS far dump;
+**Caveats (unchanged from EXP-BALL-08/09/11):** candidate stream is champion-J (the only CONTINUOUS far dump;
 no continuous reference-label far stream exists without GPU/decode), so this measures the baseline on champion-J's
 far output; `spc_normal1` is geometrically far-third GT (this is a far-play head-to-head); meters is the fair
 metric (px-radius flatters/penalises by far-corner geometry). The verdict is robust to the stream choice: the
@@ -3983,22 +3983,22 @@ candidate stream + container metadata only (no decode, no GPU).
 
 ---
 
-## EXP-DIST-11: WHY the tracker does nothing on far play — the meters-smoothness/teleport prior traps it (2026-06-24)
+## EXP-BALL-11: WHY the tracker does nothing on far play — the meters-smoothness/teleport prior traps it (2026-06-24)
 
 **Status:** DONE. CPU-only, read-only w.r.t. the curve. Did NOT disturb the running curve (orchestrator PID
 3620/17348 + iter_run PID 19452/20432 alive before AND after; curve.jsonl byte-unchanged at 14:59:02 / 1384 B
 / 3 rows N=1/2/4 throughout; `curve_gpu.flag=8`, GPU 70–76% on the curve's N=8 training, untouched). Scratch on
-the server (`G:\ballresearch\<run>\exp_dist_11.py` diagnosis + `exp_dist_11_ab.py` prototype,
-`exp_dist_11*.json`); only this doc is repo-resident. `CUDA_VISIBLE_DEVICES=-1` — zero GPU compute, cached
+the server (`G:\ballresearch\<run>\exp_ball_11.py` diagnosis + `exp_ball_11_ab.py` prototype,
+`exp_ball_11*.json`); only this doc is repo-resident. `CUDA_VISIBLE_DEVICES=-1` — zero GPU compute, cached
 candidate stream only, no video decode.
 
-**Question (the open thread from EXP-DIST-08/09):** EXP-DIST-09 showed the `track_ball` temporal tracker adds
+**Question (the open thread from EXP-BALL-08/09):** EXP-BALL-09 showed the `track_ball` temporal tracker adds
 almost nothing on continuous far play (argmax R15 0.135 → tracked 0.153 vs candidate ceiling 0.81) and the
 Kalman step HURTS recall (bare rerank 0.180 → +Kalman 0.153). WHY? **Hypothesis:** the reranker's
 smoothness/Viterbi cost is computed in METERS; in the far field a tiny pixel error = a huge meters error, so the
 meters-smoothness prior treats the CORRECT far candidate as an implausible "jump" and suppresses it.
 
-**Method (instrument the real run, exactly the EXP-DIST-09 harness):** replayed the production
+**Method (instrument the real run, exactly the EXP-BALL-09 harness):** replayed the production
 `reranker.track_ball` on the cached continuous far stream `spc_stretch_s1.json` (3600 consecutive frames, top-12
 candidate peaks + MOG2 motion/frame) scored on the clean human `spc_normal1` GT (111 far balls, meters, via
 `spc_poly.json` geometry). Re-ran the reranker's Viterbi verbatim while keeping the cost/back tables (SANITY:
@@ -4050,7 +4050,7 @@ distractor-trap cascade, which is the meters-displacement problem at root.
 The fix that wins: scale the smoothness budget AND teleport ceiling **per-candidate by the local meters-per-
 pixel** (a far candidate gets a proportionally larger meters budget), so a correct far association is no longer
 an "impossible teleport." **R15 0.153 → 0.216 (+0.063, +41% relative; 24 vs 17 hits)**; Kalman then helps here
-(cuts median 67→46 m without losing recall — unlike on the meters baseline where it hurt, EXP-DIST-09).
+(cuts median 67→46 m without losing recall — unlike on the meters baseline where it hurt, EXP-BALL-09).
 Pixel-space association (Vb) did NOT beat it (0.153) → the fix is "scale the meters budget by perspective," not
 "abandon meters." Loosen-only (Vc) underperforms full scaling.
 
@@ -4064,7 +4064,7 @@ the new far-label sets target exactly this; (2) ship the perspective-scaled asso
 re-A/B once a reference-label (not champion-J) continuous far stream exists; (3) revisit the static-persistence /
 distractor-trap directly (the meters-smooth Viterbi *prefers* the static distractor before the teleport gate
 ever fires — a stronger distractor repellent may matter more than the gate). **Caveats (unchanged from
-EXP-DIST-09):** champion-J continuous stream (not the N-curve reference-label checkpoint — no continuous reference-label far
+EXP-BALL-09):** champion-J continuous stream (not the N-curve reference-label checkpoint — no continuous reference-label far
 stream exists without GPU/decode); `spc_normal1` is geometrically far-third GT (this is a far-play head-to-head).
 
 **Curve-alive confirmation:** orchestrator 3620/17348 + iter_run 19452/20432 alive before AND after;
@@ -4073,19 +4073,19 @@ throughout (70–76% util) and was not touched; all analysis ran on CPU from the
 
 ---
 
-## EXP-DIST-10: is the selection collapse FAR-ONLY or WHOLE-GAME? — mid/near GT `heat_0615_normlowconf1` (2026-06-24)
+## EXP-BALL-10: is the selection collapse FAR-ONLY or WHOLE-GAME? — mid/near GT `heat_0615_normlowconf1` (2026-06-24)
 
 **Status:** DONE. CPU-only, read-only w.r.t. the curve. Did NOT disturb the running curve (orchestrator PID
 3620/17348 + iter_run PID 19452/20432 alive before AND after; curve.jsonl byte-unchanged at 14:59:02 / 1384 B
 / 3 rows N=1/2/4 throughout; `curve_gpu.flag=8` — N=8 trained on the GPU the whole time and was not touched).
-Scratch on the server (`G:\ballresearch\<run>\exp_dist_10.py` + `exp_dist_10_seldecomp.py`,
-`exp_dist_10*.json`, vis crops `_exp10_vis_*.png`); only this doc is repo-resident.
+Scratch on the server (`G:\ballresearch\<run>\exp_ball_10.py` + `exp_ball_10_seldecomp.py`,
+`exp_ball_10*.json`, vis crops `_exp10_vis_*.png`); only this doc is repo-resident.
 `CUDA_VISIBLE_DEVICES=-1` — **zero GPU compute, NO video decode** (candidate stream + GT only).
 
-**Question (Mark's standing one, the gap EXP-DIST-08/09 left open):** EXP-DIST-08/09 measured the detector on
+**Question (Mark's standing one, the gap EXP-BALL-08/09 left open):** EXP-BALL-08/09 measured the detector on
 `spc_normal1` (top-1 R15 0.153, ceiling 0.66) — but that GT turned out to be geometrically **far-third only**
 (all 113 balls y 7–392 of 2160). So the named "selection collapse" was only ever proven on FAR play. Mark
-labeled a clean **mid/near** GT on the 6/15 Heat game — `heat_0615_normlowconf1` (84 ball labels, EXP-DIST-05's
+labeled a clean **mid/near** GT on the 6/15 Heat game — `heat_0615_normlowconf1` (84 ball labels, EXP-BALL-05's
 hard-NORMAL set; every frame was pre-seeded with a hint from a reference model, which he accepted or
 corrected). Is the collapse FAR-ONLY (→ system is close to the reference model in bulk mid/near play) or
 WHOLE-GAME (→ selector overhaul mandatory)?
@@ -4105,14 +4105,14 @@ in a goalmouth scene; far f5900 (y313) = small ball among players upper-third �
   conf-descending → a candidate **ceiling IS computable**. Re-running the *reference-label* detector on 6/15 needs
   GPU/decode (forbidden — curve owns the GPU; no reference-label 6/15 stream exists; no F: archive entry). So this
   measures **the reference model raw per-frame detector's** top-1 recovery + ceiling on mid/near balls — a DIFFERENT
-  detector than EXP-DIST-08's reference-label detector, but the SAME *selection* failure mode (argmax-of-candidates).
-- **The app's camera framing (viewport; the 0.748 baseline in EXP-DIST-08) is UNAVAILABLE for 6/15.** The 6/15
+  detector than EXP-BALL-08's reference-label detector, but the SAME *selection* failure mode (argmax-of-candidates).
+- **The app's camera framing (viewport; the 0.748 baseline in EXP-BALL-08) is UNAVAILABLE for 6/15.** The 6/15
   broadcast render crashed: the `.mp4.jsonl` viewport sidecar covers only **f1..1078 (t 0–54.5s)** — ZERO
   overlap with the GT frames (3140..102120). So the reference-model baseline here is **RAW DETECTION (argmax)**, which
-  is the same stream as "det top-1". (On `spc_normal1` EXP-DIST-08 scored this same reference-raw detection at
+  is the same stream as "det top-1". (On `spc_normal1` EXP-BALL-08 scored this same reference-raw detection at
   R15 **0.000** on far balls — the anchor.)
 
-**Method:** reused the EXP-DIST-08 harness verbatim — `world_model/geometry.build_field_geometry` on the
+**Method:** reused the EXP-BALL-08 harness verbatim — `world_model/geometry.build_field_geometry` on the
 human-tightened 6/15 polygon (`det0615\field_polygon_0615.json`, 10 pts, `human_field_edit`) →
 `world_model/eval.evaluate_recall_metric` in **meters** (homography `valid=True`, R10/R15). All 84 GT ball
 frames are stride-20 aligned and have an exact entry in `ball_dets_0615.json` (0 absent). Top-1 = max-conf
@@ -4134,13 +4134,13 @@ transparency check.
 | nearest-candidate median (detection floor) | 2.4 m | 3.1 m | 3.5 m | 0.5 m |
 
 **Compare to `spc_normal1` (far): det top-1 0.153, ceiling 0.66, selection-recovery 0.22.** reference-raw on
-`spc_normal1` far = 0.000 (EXP-DIST-08).
+`spc_normal1` far = 0.000 (EXP-BALL-08).
 
 **KEY READ — selection recovers strongly with field depth.** The candidate **ceiling is uniformly high (0.81–0.91)
 across ALL bands** and the nearest-candidate median is tiny (0.5–3.5 m) everywhere → **detection is NOT the wall
 in any band; the ball is almost always among the top-12 candidates.** What changes with depth is **selection**:
 P(argmax = the ball | ball is in top-12) climbs **0.267 (far) → 0.571 (mid) → 0.714 (near)**. Far-third selection
-(0.27) is the same collapse `spc_normal1`/EXP-DIST-09 named for the reference-label detector (its selection-recovery was
+(0.27) is the same collapse `spc_normal1`/EXP-BALL-09 named for the reference-label detector (its selection-recovery was
 0.22 on far); near-field selection (0.71) is nearly 3× better. So the far selection collapse is real and venue/
 detector-independent (the raw reference detector collapses far exactly as the reference-label detector did), and it **does not extend to mid/near
 play** — there the same per-frame detector's argmax lands on the ball the majority of the time (top-1 R15 0.61 in
@@ -4150,7 +4150,7 @@ the NORMAL band, 0.65 near, median 7.4 m near).
 (near 0.652 vs far 0.222 R15; mid 0.465), driven by selection success rising 0.27→0.71 while the candidate ceiling
 stays flat-high — i.e. the selector breaks specifically in the far third (small ball + many same-pixel-size
 distractors), not across the whole game. In bulk mid/near play a per-frame argmax detector is already much closer
-to "right", and the EXP-DIST-08/09 "0.15 collapse + selection is the wall" headline is a **far-third phenomenon**,
+to "right", and the EXP-BALL-08/09 "0.15 collapse + selection is the wall" headline is a **far-third phenomenon**,
 not a uniform whole-game failure. **A selector overhaul is high-value FOR THE FAR THIRD specifically; it is NOT
 mandatory for mid/near play.** Hits/N for every cell are in the table above.
 
@@ -4166,7 +4166,7 @@ active-learning set of hard cases, so it over-samples hard/ambiguous mid/near ca
 random mid/near sample — if anything that BIASES the recovery numbers DOWN, strengthening the FAR-ONLY verdict.
 (4) **Meters** via the valid 6/15 homography (reproj OK); px-R40 numbers (much lower, e.g. top-1 7/84) are a
 sanity check — far-corner px-radius badly flatters/penalizes per geometry.py's docstring, so meters is the fair
-metric, as in EXP-DIST-08/09.
+metric, as in EXP-BALL-08/09.
 
 **Curve-alive confirmation:** orchestrator 3620/17348 + iter_run 19452/20432 alive before AND after;
 curve.jsonl byte-unchanged (14:59:02, 1384 B, 3 rows N=1/2/4); `curve_gpu.flag=8` — N=8 trained on the GPU
@@ -4174,15 +4174,15 @@ throughout and was not touched; this analysis ran entirely on CPU from the cache
 
 ---
 
-## EXP-DIST-09: full system = detector + `track_ball` temporal tracker on the CLEAN `spc_normal1` GT, head-to-head vs the app's framing (2026-06-24)
+## EXP-BALL-09: full system = detector + `track_ball` temporal tracker on the CLEAN `spc_normal1` GT, head-to-head vs the app's framing (2026-06-24)
 
 **Status:** DONE. CPU-only, read-only w.r.t. the curve. Did NOT disturb the running curve (orchestrator PID
 3620/17348 + iter_run PID 19452/20432 alive before AND after; curve.jsonl byte-unchanged at 14:59:02 / 1384 B
 / 3 rows N=1/2/4 throughout; `curve_gpu.flag=8`, GPU on the curve's N=8 training, untouched). Scratch on the
-server (`G:\ballresearch\<run>\exp_dist_09.py` + `exp_dist_09.json`, diagnostic `diag_09.py`); only this doc
+server (`G:\ballresearch\<run>\exp_ball_09.py` + `exp_ball_09.json`, diagnostic `diag_09.py`); only this doc
 is repo-resident. `CUDA_VISIBLE_DEVICES="-1"` — zero GPU compute, candidate stream only, no video decode.
 
-**Question (Mark's standing one, carried from EXP-DIST-08):** EXP-DIST-08 pinned the detector's clean-GT loss
+**Question (Mark's standing one, carried from EXP-BALL-08):** EXP-BALL-08 pinned the detector's clean-GT loss
 on **selection** (per-frame top-1 R15 0.153 vs candidate ceiling 0.658, vs the app viewport 0.748). What does
 the FULL system — detector + the `track_ball` temporal selector (`world_model/reranker.py`:
 action_density_prior → rerank[static-persistence + motion-support + meters-smooth Viterbi] → kalman RTS +
@@ -4195,15 +4195,15 @@ it had never been scored on this continuous clean GT.
 `G:\ballresearch\spc_stretch_s1.json` is **fully CONTINUOUS** — 3600 consecutive source frames [7900,11499],
 gap=1 everywhere, **12 detector J-peaks (x,y,score) + 20 MOG2 motion blobs per frame**, all 113 GT frames
 present. So track_ball ran over the full continuous stream (it needs the temporal continuity) and was scored
-ONLY on the 111 clean `spc_normal1` GT frames (deduped vs HARD far human labels — same n=111 as EXP-DIST-08).
+ONLY on the 111 clean `spc_normal1` GT frames (deduped vs HARD far human labels — same n=111 as EXP-BALL-08).
 Reused the EXISTING `tracked_eval.py` harness logic verbatim (suppress_static_candidates →
 `reranker.track_ball(suppressed, geom, motion=action)` → `evaluate_recall_metric` in meters) and the SAME
-field polygon/geometry EXP-DIST-08 used (`spc_poly.json` → `build_field_geometry`). No detector re-run.
+field polygon/geometry EXP-BALL-08 used (`spc_poly.json` → `build_field_geometry`). No detector re-run.
 
 **CANDIDATE-SET CAVEAT (stated plainly, it bounds the read):** the only CONTINUOUS candidate dump that exists
 is `spc_stretch_s1.json`, dated 2026-06-18 — its J-peaks are the **v4 champion-J heatmap detector**, NOT the
 curve's N=4 reference-label checkpoint. (`iter_run.py` only consumes this file's `video`+`polygon`+`lo/hi` and
-re-infers the curve model at labeled frames; EXP-DIST-08 re-inferred N=4 on the sparse memmap cache, which is
+re-infers the curve model at labeled frames; EXP-BALL-08 re-inferred N=4 on the sparse memmap cache, which is
 NOT continuous, so it cannot feed a tracker.) On this champion-J stream the detector's own argmax top-1 R15 =
 0.135 and candidate ceiling R15 = 0.811 — close to but not identical to N=4's 0.153 / 0.658. So the
 tracking-gain question is answered **internally consistently on one stream** (argmax → tracked → ceiling all
@@ -4214,10 +4214,10 @@ this: the gap is enormous on either detector.
 
 | system | R10 | R15 | median_m |
 |---|---|---|---|
-| detector top-1 (EXP-DIST-08, **N=4** reference-label checkpoint) | 0.072 | 0.153 | 26.9 |
+| detector top-1 (EXP-BALL-08, **N=4** reference-label checkpoint) | 0.072 | 0.153 | 26.9 |
 | detector argmax (THIS stream, champion-J) | 0.099 | 0.135 | 25.6 |
 | **detector + track_ball (THIS, champion-J stream)** | **0.135** | **0.153** | **47.3** |
-| detector candidate ceiling (N=4, EXP-DIST-08) | 0.604 | 0.658 | — |
+| detector candidate ceiling (N=4, EXP-BALL-08) | 0.604 | 0.658 | — |
 | detector candidate ceiling (THIS stream, top-12) | 0.595 | 0.811 | — |
 | App viewport (camera framing) | 0.694 | 0.748 | 6.9 |
 
@@ -4239,7 +4239,7 @@ this: the gap is enormous on either detector.
 three.** On the clean continuous `spc_normal1` far GT, detector + `track_ball` delivers **R15 = 0.153**
 (R10 0.135, median 47 m). It does **not** close the selection gap — it improves on per-frame argmax by only
 ~0.02 R15 (argmax 0.135 → tracked 0.153) and stays far below the candidate ceiling (0.811 this stream / 0.658
-N=4): the tracker is leaving ≥0.5 of recoverable recall on the table, the SAME selection failure EXP-DIST-08
+N=4): the tracker is leaving ≥0.5 of recoverable recall on the table, the SAME selection failure EXP-BALL-08
 named. It does **not** approach the app viewport's 0.748 (it is ~5× worse; the app viewport median 6.9 m vs tracked
 47 m). It does **not** exceed the per-frame ceiling (tracking across no-candidate frames does not net-recover
 here — bare rerank 0.18 is the high-water mark and Kalman coast slightly hurts recall). And it is **consistent
@@ -4249,7 +4249,7 @@ scores 0.153. So the "0.58 ceiling" does not generalize to continuous normal/far
 exactly the "track_ball's 0.58 was cherry-picked" caveat from the tracker/selection finding. **Bottom line:
 the full system (detector + track_ball) does NOT beat the app's framing (0.748) on this clean GT — selection remains the
 unsolved bottleneck, and the temporal tracker as configured recovers only ~22% of the candidates the ball is
-actually in.** Caveat unchanged from EXP-DIST-08: `spc_normal1` is geometrically far-third GT, so this is a
+actually in.** Caveat unchanged from EXP-BALL-08: `spc_normal1` is geometrically far-third GT, so this is a
 far-play head-to-head; true near/mid discrimination still needs the labeled `heat_0615_normlowconf1` set.
 
 **Curve-alive confirmation:** orchestrator 3620/17348 + iter_run 19452/20432 alive before AND after;
@@ -4258,7 +4258,7 @@ throughout and was not touched; this re-score ran entirely on CPU from the cache
 
 ---
 
-## EXP-DIST-08: HONEST normal-play number — re-score the reference-label detector on Mark's CLEAN human `spc_normal1` GT (2026-06-24)
+## EXP-BALL-08: HONEST normal-play number — re-score the reference-label detector on Mark's CLEAN human `spc_normal1` GT (2026-06-24)
 
 **Status:** DONE. CPU-only, read-only w.r.t. the curve. Did NOT disturb the running curve (orchestrator PID
 3620/17348 + iter_run PID 19452/20432 alive before AND after; curve.jsonl byte-unchanged at 14:59:02 / 1384 B
@@ -4266,7 +4266,7 @@ throughout and was not touched; this re-score ran entirely on CPU from the cache
 (`G:\ballresearch\<run>\reeval_clean_full.py` + `inline_full.py`, `reeval_clean_N04.{json,log}`); only this
 doc is repo-resident.
 
-**Question (carried from EXP-DIST-03 / the two 2026-06-24 DECISIONS entries):** the curve's NORMAL split was a
+**Question (carried from EXP-BALL-03 / the two 2026-06-24 DECISIONS entries):** the curve's NORMAL split was a
 confounded reference-derived proxy (confident reference-model detections near the app viewport, no on-field test → ~45%
 off-field, ceiling-capped, circular vs the reference model). Mark has now FULLY labeled the clean human set `spc_normal1`
 (`D:\training_data\far_label\spc_normal1\labels.json`: **113 `ball` + 26 `not_visible`, all `source:human`,
@@ -4283,7 +4283,7 @@ detector, the reference model's own raw max-conf **detection** (`spc_normal_dets
 
 **KEY TIMELINE FINDING — the curve already self-corrected at N=4.** N=1 (eval 10:03) and N=2 (11:52) ran
 *before* the labels existed → confounded proxy. **N=4 finished at 14:59, AFTER labeling (14:15)**, so the
-EXP-DIST-03 wiring made N=4's NORMAL split ALREADY use the human `spc_normal*` GT (`n_normal=111`,
+EXP-BALL-03 wiring made N=4's NORMAL split ALREADY use the human `spc_normal*` GT (`n_normal=111`,
 `ac_R15=0.748` — the viewport value, not the circular 0.958). My independent CPU re-score reproduces N=4's
 NORMAL row **exactly** (top1 R15 0.153, ceil R15 0.658), confirming the curve row is honest.
 
@@ -4291,7 +4291,7 @@ NORMAL row **exactly** (top1 R15 0.153, ceil R15 0.658), confirming the curve ro
 sit at source-y 7–392 (median 271) of 2160 → top ~13–18% of frame, near the far touchline (x 1991–4934). So
 despite the "normal" name, when Mark labeled this Spencerport stretch (9464–10016) the ball was in the FAR
 third the whole time. This clean GT therefore tests far-ball localization and overlaps the HARD regime — it is
-NOT a near/mid-field discrimination test. (EXP-DIST-03 assumed this stretch was near/mid-field; it isn't.)
+NOT a near/mid-field discrimination test. (EXP-BALL-03 assumed this stretch was near/mid-field; it isn't.)
 
 **Results (N=4 checkpoint, meters):**
 
@@ -4327,7 +4327,7 @@ ceiling moved 0.629 (N=1, proxy) → 0.658 (N=4, human); with both checkpoint an
 the app's framing scores far higher" survives clean GT — and the decomposition pins the cause on **selection, not detection or a GT
 artifact** (ceiling 0.658 ≫ top-1 0.153). Caveat to weigh next: `spc_normal1` turned out to be far-third GT,
 so this confirms the collapse on FAR-ish play but still leaves true near/mid-field discrimination only
-partially tested — the hard-NORMAL human set `heat_0615_normlowconf1` (EXP-DIST-05, mid/near band) is the GT
+partially tested — the hard-NORMAL human set `heat_0615_normlowconf1` (EXP-BALL-05, mid/near band) is the GT
 that would close that gap once labeled.
 
 **Curve-alive confirmation:** orchestrator 3620/17348 + iter_run 19452/20432 alive before+after; curve.jsonl
@@ -4336,26 +4336,26 @@ touched; the re-score ran entirely on CPU from the memmap cache.
 
 ---
 
-## EXP-DIST-07: SAME-VENUE far-ball visibility — 6/10 vs 6/15, both at Parma Town Hall Park (2026-06-24)
+## EXP-BALL-07: SAME-VENUE far-ball visibility — 6/10 vs 6/15, both at Parma Town Hall Park (2026-06-24)
 
 **Status:** DONE. CPU-only, read-only w.r.t. the curve/labels. Did NOT disturb the running curve (orchestrator
 PID 3620, iter_run PID 19452 both alive before+after; curve advanced N=2→N=4 written, training N=8; GPU 13% /
 520 MiB — untouched). Scratch on the server (`G:\ballresearch\<run>\contrast_cmp_parma\`); only this doc is
 repo-resident. Snapshotted `det0610\ball_dets_0610.json` → `ball_dets_0610_contrast_snap.json` before reading.
 
-**Why:** EXP-DIST-06 answered "did the 6/15 contrast calibration help far-ball visibility?" by comparing PRE-cal
+**Why:** EXP-BALL-06 answered "did the 6/15 contrast calibration help far-ball visibility?" by comparing PRE-cal
 6/04 (Irondequoit, **Camp Eastman Way**) vs POST-cal 6/15 (Irondequoit, **Parma**) — but the venues, sun, and
 grass all differed, so the gain was NOT attributable to the calibration. This experiment removes the venue
 confound: **PRE-cal 6/10 vs Lakefront** and **POST-cal 6/15 vs Irondequoit are BOTH at Parma Town Hall Park,
 same Reolink camera, both evening kickoffs** (dir-name capture starts 18:31:10 vs 18:27:13 — ~4 min apart in
 clock time and only 5 days apart in the season, so sun elevation is ~identical → sun-angle is a weak confound
-here, unlike 6/04). The 6/10 detections that EXP-DIST-06 said didn't exist now do
+here, unlike 6/04). The 6/10 detections that EXP-BALL-06 said didn't exist now do
 (`det0610\ball_dets_0610.json`, 5733 frames, completed 6/24 15:50).
 
 **Method:** CPU venv `G:\v4bench\wt\.venv`, PyAV decode. PRE far balls from confident 6/10 reference-model dets
 (`ball_dets_0610_contrast_snap.json`, `{frame:[[cx,cy,conf]]}`, source 7680x2160); POST far balls from Mark's
 reviewed far labels (hints he accepted or corrected, plus positions he set; `D:\training_data\far_label\heat_0615_gaps1\labels.json`, action=="ball"). 360x360
-ball-centred crops + 1200x600 context crops. Quantitative proxies = EXP-DIST-06's: Rec.601 luma on a tight ball
+ball-centred crops + 1200x600 context crops. Quantitative proxies = EXP-BALL-06's: Rec.601 luma on a tight ball
 patch (r≤9) vs a close grass annulus (r 16-42) → `lum_delta` (ball−grass mean), `grass_std`, `cnr`
 (lum_delta/grass_std), `peak_delta` (brightest ball px − grass mean). **Every crop vision-checked with a magenta
 ball-centre marker overlay before its metric was trusted.**
@@ -4401,7 +4401,7 @@ the data do NOT cleanly show the far ball is more visible against grass post-cal
 real calibration effect.** Directionally POST balls look a bit crisper and peak brighter (peakD 111 vs 81), but
 patch-mean contrast/CNR is flat, the one clean same-cy pair is a wash, and the gain is fully confoundable by
 auto-exposure / evening-light / brighter-grass differences plus the asymmetric (human-vs-FP-laden-detector) label
-sources. This is a more honest NULL-ish result than EXP-DIST-06's "directionally helps": controlling venue
+sources. This is a more honest NULL-ish result than EXP-BALL-06's "directionally helps": controlling venue
 *shrank* the apparent effect. To actually isolate the calibration we'd need PRE+POST frames with matched
 auto-exposure / identical lighting (e.g. two halves of the SAME game, or locked-exposure test footage) — visibility
 alone, eyeballed off two different evenings, can't carry the claim.
@@ -4410,7 +4410,7 @@ alone, eyeballed off two different evenings, can't carry the claim.
 6 context crops (`*_CONTEXT_*.png`), `COMPARISON_pre_vs_post_parma.png` (labelled side-by-side w/ metrics),
 `crop_index.json` (per-crop verified centres + metrics), `picks.json`.
 
-## EXP-DIST-06: Did the 6/15 camera contrast calibration make the far ball more visible? (2026-06-24)
+## EXP-BALL-06: Did the 6/15 camera contrast calibration make the far ball more visible? (2026-06-24)
 
 **Hypothesis:** Mark's 2026-06-15 Reolink contrast calibration improves far-ball-vs-grass separability vs a
 pre-calibration game (same opponent Irondequoit, same camera).
@@ -4445,20 +4445,20 @@ calibration effect.
 **Artifacts:** `G:/ballresearch/<run>/contrast_cmp/` — 12 ball crops (`{PRE,POST}cal_*_cy*.png`), 2 context
 crops (`*_CONTEXT_*.png`), `picks.json`, `crop_index.json` (per-crop metrics).
 
-## EXP-DIST-05: 6/15 hard-NORMAL active-learning label set `heat_0615_normlowconf1` (2026-06-24)
+## EXP-BALL-05: 6/15 hard-NORMAL active-learning label set `heat_0615_normlowconf1` (2026-06-24)
 
 **Status:** DONE — set built + served + vision-verified. Additive, CPU-only; did NOT disturb the running
 curve (orchestrator + iter_run), the `detect_0615.py` pass (which finished naturally during this work,
 5408/5408), or Mark's `heat_0615_gaps1`/far labeling. Scratch on the server (`G:\ballresearch\`); only docs
 are repo-resident.
 
-**Why (the bottleneck this targets):** as read at the time, our detector beat the app's framing on FAR/hard balls (the reference model's raw detections, 0.411, stay ahead) but scored low on the NORMAL split (later found to be far-third only, EXP-DIST-08) —
-the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-DIST-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the app viewport 0.11. The unsolved gap is normal-field *discrimination*
+**Why (the bottleneck this targets):** as read at the time, our detector beat the app's framing on FAR/hard balls (the reference model's raw detections, 0.411, stay ahead) but scored low on the NORMAL split (later found to be far-third only, EXP-BALL-08) —
+the corrected curve's rows show it: NORMAL R15 = 0.155 (N=1) / 0.081 (N=2) on the pre-label proxy set, where the app viewport's 0.958 is circular (EXP-BALL-08); on the later human-labelled `spc_normal1` set, our N=4 detector scores 0.153 vs the app viewport's 0.748; HARD R15 = 0.386 / 0.22 vs the app viewport 0.11. The unsolved gap is normal-field *discrimination*
 (true ball vs players/shadows/corner flags/goalmouth clusters), not far-ball recall. So the most valuable
-active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-DIST-03 normal-eval fix:
+active-learning GT right now is human labels on **hard-NORMAL** frames — ball in the mid/near field. This is the producer side of the EXP-BALL-03 normal-eval fix:
 not just honest eval GT (`spc_normal1`), but hard *training/AL* GT on a real production game (6/15 Reolink,
-first post-contrast-calibration game). (6/15's labels were training data in the EXP-DIST-13/14 recall run of
-2026-06-26; from EXP-DIST-20, 2026-07-02, 6/15 is a held-out evaluation game.)
+first post-contrast-calibration game). (6/15's labels were training data in the EXP-BALL-13/14 recall run of
+2026-06-26; from EXP-BALL-20, 2026-07-02, 6/15 is a held-out evaluation game.)
 
 **Method:** **116** mid/near-field frames (NORMAL band, below the far third the existing FAR sets cover)
 from 6/15's active play, excluding the 53 `heat_0615_gaps1` frames (frame span 1980-102120). Every
@@ -4493,7 +4493,7 @@ correct, N not-visible, O out-of-play).
 
 ---
 
-## EXP-DIST-04: 6/15 Irondequoit active-play windows persisted + wired into the active-play filter (2026-06-24)
+## EXP-BALL-04: 6/15 Irondequoit active-play windows persisted + wired into the active-play filter (2026-06-24)
 
 **Status:** DONE. Additive; did NOT disturb the running curve, `detect_0615.py`, or Mark's `heat_0615_gaps1`
 labeling. Scratch lives on the server (`G:\ballresearch\`); only docs are repo-resident.
@@ -4538,19 +4538,19 @@ truth. The full `heat_0615_gaps1` rebuild will exclude non-active frames with no
 
 ---
 
-## EXP-DIST-03: Make the curve's NORMAL eval honest — human normal-play GT (2026-06-24)
+## EXP-BALL-03: Make the curve's NORMAL eval honest — human normal-play GT (2026-06-24)
 
 **Status:** investigation DONE + fix wired + new human-label set built and served (awaiting Mark's clicks).
 Scratch lives in `G:\ballresearch\<run>\` (NOT in repo). Does NOT disturb the running corrected curve.
 
-**Problem (carried from EXP-DIST-02):** the curve's NORMAL split is confounded. NORMAL GT =
+**Problem (carried from EXP-BALL-02):** the curve's NORMAL split is confounded. NORMAL GT =
 confident reference-model detections near the app viewport (**no on-field test**); of 283 such "normal" balls
-**128 (45%) are off-field and/or outside the eroded eval band-mask** (EXP-DIST-02; an earlier version of
+**128 (45%) are off-field and/or outside the eroded eval band-mask** (EXP-BALL-02; an earlier version of
 this entry said "120 (42%) inside the field polygon", which conflicts with that count) → the detector is
 structurally unable to fire on ~45% of
 "normal" targets and the NORMAL ceiling is capped ~0.55 regardless of model quality. So the NORMAL number
 is partly an artifact, not a real weakness. (HARD/far split is clean — 236 human far-label frames, ≈92%
-in-mask — and trustworthy: detector R15 ≈ 0.39 vs the app viewport 0.11; the reference model's raw detections score 0.411 there, EXP-DIST-08.)
+in-mask — and trustworthy: detector R15 ≈ 0.39 vs the app viewport 0.11; the reference model's raw detections score 0.411 there, EXP-BALL-08.)
 
 **Question for this session:** can Mark's EXISTING hand-labels stand in as honest continuous NORMAL-play GT,
 or is a NEW label set needed?
@@ -4573,7 +4573,7 @@ or is a NEW label set needed?
   from `D:\training_data\far_label\`). Stretch = **Spencerport frames 9460–10020** (sample=4 → 141 frames)
   — a continuous active-play segment INSIDE the curve's eval window [7900,11500], in the clean gap between
   spc_clip3 (ends 9447) and spc_clip4 (starts 10909), full app viewport coverage (camera pans the
-  whole field, vp_x 2134–7024), so the stretch was expected to be near/mid-field normal play (EXP-DIST-08: the labelled balls turned out
+  whole field, vp_x 2134–7024), so the stretch was expected to be near/mid-field normal play (EXP-BALL-08: the labelled balls turned out
   to be far-third only). URL for Mark:
   `https://<annotation-server>/static/far-label.html?set=spc_normal1`. Verified
   `GET /api/far-label/spc_normal1` → 200 with 141 frames on the live server (PID 7520, jared clone).
@@ -4595,7 +4595,7 @@ near/mid-field stretch, not re-using existing labels. NORMAL numbers stay non-in
 
 ---
 
-## EXP-DIST-02: Corrected data-scaling / venue-diversity curve (2026-06-24)
+## EXP-BALL-02: Corrected data-scaling / venue-diversity curve (2026-06-24)
 
 **Status:** corrected curve RE-LAUNCHED and running (server GTX 1060). Prior `curve.jsonl` (N=1..16,
 6/19–6/23) is **INVALID** — see method. Scratch: `G:\ballresearch\<run>\` (NOT in repo).
@@ -4631,7 +4631,7 @@ archived reference-labelled games and evals in **meters** on the held-out Spence
 **Result:** Prior curve quarantined to `curve.jsonl.buggy4games_20260624_081941`. Corrected curve
 relaunched 2026-06-24 08:19 via the detached orchestrator; N=1 confirmed training (GPU 27–72% util,
 loss 0.012 @ step 2k). HARD numbers from the buggy curve already show the **real, trustworthy** signal:
-detector R15 ≈ 0.39 vs **the app viewport 0.11** on hard/far balls — our detector beats the app's framing there (the reference model's raw detections score 0.411, EXP-DIST-08). NORMAL
+detector R15 ≈ 0.39 vs **the app viewport 0.11** on hard/far balls — our detector beats the app's framing there (the reference model's raw detections score 0.411, EXP-BALL-08). NORMAL
 numbers from the buggy curve are NOT interpretable (4-game training + confounded GT).
 
 **Conclusion:** The venue-diversity question is **still open** — it was never honestly tested (curve

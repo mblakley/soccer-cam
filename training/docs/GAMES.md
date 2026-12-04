@@ -27,7 +27,7 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   auto-hidden from the field-edit picker.
 - **App sidecar coverage:** 39/47 confirmed-polygon Dahua
   games have a `*.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball detections
-  (EXP-DIST-18); thin outliers at the time of this audit:
+  (EXP-BALL-18); thin outliers at the time of this audit:
   `heat__2024.05.31_vs_Fairport_home` (167 lines), `flash__2025.06.14_vs_Vestal_home` (1,761) (STATUS records
   a different count for these files; the records do not say why).
 
@@ -218,12 +218,12 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
   Reolink game (e.g. 06-04 Irondequoit, same opponent/camera) once labels exist.
 - **Why no viewport:** the app's run on this game **failed on 2026-06-15** (GPU contention on the
   server); its per-segment `.mp4.jsonl` sidecar — the app's camera-framing (viewport) output, not ball
-  detections (EXP-DIST-18) — stops when the run crashed: it covers only frames 1–1078 (the first 54.5 s;
-  56,648 bytes, checked 2026-12-03; EXP-DIST-10), so there is no usable viewport for this game, and with no
+  detections (EXP-BALL-18) — stops when the run crashed: it covers only frames 1–1078 (the first 54.5 s;
+  56,648 bytes, checked 2026-12-03; EXP-BALL-10), so there is no usable viewport for this game, and with no
   ball positions either it was **not yet trainable**. A separate detection run on this game is recorded in
-  EXP-DIST-10.
+  EXP-BALL-10.
 - **Next step to make it trainable (as of 2026-06-24):** human far-labels with the canonical far-label tool.
-- **Update 2026-07-12 — GOLDEN HOUR is a DETECTOR wall (EXP-DIST-43; supersedes the "no detections /
+- **Update 2026-07-12 — GOLDEN HOUR is a DETECTOR wall (EXP-BALL-43; supersedes the "no detections /
   not labeled" status above):** this is now a HELD-OUT eval game. Our HeatmapNet candidate dump exists
   (`G:\ballresearch\selector\fullgame_heldout\heat__2026.06.15_vs_Irondequoit_away`, stride-4, 8 parts)
   and it has **702 human ball labels** (576 positioned), used in the v5/v6 band analysis. Firsthand

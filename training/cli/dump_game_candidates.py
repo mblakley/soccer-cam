@@ -3,7 +3,7 @@
 Runs the (frozen) detector over a game's ACTIVE-PLAY span at ``--stride`` and writes
 per-frame candidates in resumable CHUNKS. Consumers: full-game tracker replay
 (``replay_fullgame``), camera-path planning (``plan_camera_path``) and selection-level
-work at the volume the learned selector requires (EXP-DIST-24 re-open conditions).
+work at the volume the learned selector requires (EXP-BALL-24 re-open conditions).
 
 The sampled grid is aligned to ``global % stride == 0`` so dumps taken at different
 strides (multiples of each other) share frames exactly.
@@ -124,7 +124,7 @@ def main() -> None:
         action="store_true",
         help="wind-align bands before inference (anchor = each chunk's first "
         "decoded frame); candidate coords are mapped BACK through the per-frame "
-        "shift, so the dump contract stays raw-frame source px (EXP-DIST-57)",
+        "shift, so the dump contract stays raw-frame source px (EXP-BALL-57)",
     )
     args = ap.parse_args()
 
@@ -231,7 +231,7 @@ def main() -> None:
                 sdx, sdy = stab.last if stab is not None else (0.0, 0.0)
                 # 4th element = observed blob diameter, SOURCE px (the
                 # eval_detector convention) — fullgame dumps previously carried
-                # no sizes, keeping size_cont_w dormant (EXP-DIST-32/47).
+                # no sizes, keeping size_cont_w dormant (EXP-BALL-32/47).
                 cands[idx] = [
                     (
                         round((float(hx) + sdx) / warp.scale, 1),
