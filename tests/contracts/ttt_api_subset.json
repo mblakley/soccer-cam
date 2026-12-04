@@ -84,6 +84,9 @@
       "status"
     ],
     "PATCH /api/internal/device-link/clip-requests/recorded/{}/claim": null,
+    "PATCH /api/internal/device-link/clip-requests/recorded/{}/delivery-error": [
+      "reason"
+    ],
     "PATCH /api/internal/device-link/clip-requests/recorded/{}/fulfill": [
       "fulfilled_notes",
       "fulfilled_url"

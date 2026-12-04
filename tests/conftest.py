@@ -49,13 +49,28 @@ def pytest_configure(config):
     were collected" (reproduced 2026-11-27: 1 in 3 fresh venvs). Workers carry
     ``workerinput``; the controller runs this before spawning them, so the
     cache already exists when they import.
+
+    The import runs in a child process, and only when xdist will start workers:
+    pywinauto (comtypes UI Automation COM objects, win32ui) loaded into the
+    pytest process itself made it exit with an access violation (0xC0000005)
+    after the tests passed -- 6 of 40 runs of the clip-delivery rehearsal on
+    windows-latest, 0 of 40 with pywinauto kept out (diagnostic, 2026-12-04).
     """
     if sys.platform != "win32" or hasattr(config, "workerinput"):
         return
+    if not config.getoption("numprocesses", default=None):
+        return  # no workers to race: tests that need pywinauto import it themselves
+    import subprocess
+
     try:
-        import pywinauto  # noqa: F401
-    except Exception:  # optional / not importable here: nothing to warm
-        pass
+        subprocess.run(
+            [sys.executable, "-c", "import pywinauto"],
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass  # optional / not importable here: nothing to warm
 
 
 @pytest.fixture
