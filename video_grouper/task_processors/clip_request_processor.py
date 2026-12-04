@@ -118,11 +118,11 @@ class ClipRequestProcessor(QueueProcessor):
         try:
             source = req.get("recording_source")
             pending = self._release_pending.get(req_id)
-            if pending is not None and pending[0].payload.get(
-                "recording_source"
-            ) != req.get("recording_source"):
-                # TTT now points the request at another recording: that decision
-                # was about the old one. Start over with the new payload.
+            if pending is not None and self._delivery_key(
+                pending[0].payload
+            ) != self._delivery_key(req):
+                # TTT now asks for something else (another recording, corrected
+                # segments): that decision was about the old delivery. Start over.
                 del self._release_pending[req_id]
                 self._report_retry_at.pop(req_id, None)
                 pending = None
