@@ -7,7 +7,6 @@ import hashlib
 import importlib
 import json
 import logging
-from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -45,16 +44,6 @@ except ImportError:
 
 class SecureLoaderError(Exception):
     """Raised when a model cannot be loaded for any reason."""
-
-
-class NoEntitledModelError(SecureLoaderError):
-    """The account has no licensed model to offer here: the request was refused
-    (not entitled), no compatible version exists, the version was withdrawn, or
-    the licence offered a tier the caller did not ask for.
-
-    Distinct from every other failure (network, signature, download, decrypt) so
-    a caller can fall back to another model source on this one only.
-    """
 
 
 @dataclass
@@ -361,13 +350,8 @@ class SecureLoader:
         model_key: str,
         channel: str | None = None,
         pipeline_version: str | None = None,
-        allowed_tiers: Collection[str] | None = None,
     ) -> LoadedModel:
-        """Licence, fetch, verify, decrypt and load ``model_key``.
-
-        ``allowed_tiers`` (e.g. ``{"premium"}``) stops before any download when
-        the licence offers another tier, raising :class:`NoEntitledModelError`.
-        """
+        """Licence, fetch, verify, decrypt and load ``model_key``."""
         if not self._entitlements.available:
             raise SecureLoaderError(
                 "No entitlements provider is signed in (sign in to Team Tech "
@@ -380,9 +364,6 @@ class SecureLoader:
             )
         except Exception as exc:
             status = getattr(exc, "status_code", None)
-            error_type = SecureLoaderError
-            if status in (403, 404, 410):
-                error_type = NoEntitledModelError
             if status == 403:
                 reason = "provider denied the license request"
                 body = (
@@ -398,7 +379,7 @@ class SecureLoader:
                 reason = "the offered version has been withdrawn"
             else:
                 reason = str(exc)
-            raise error_type(
+            raise SecureLoaderError(
                 f"Could not acquire license for {model_key}: {reason}. "
                 "A local model can be supplied with model_path."
             ) from exc
@@ -408,12 +389,6 @@ class SecureLoader:
             raise SecureLoaderError("Entitlements provider returned no licensee")
 
         manifest = _verify_license(license_response, self._public_keys, user_id)
-
-        if allowed_tiers is not None and manifest.get("tier") not in allowed_tiers:
-            raise NoEntitledModelError(
-                f"The licence for {model_key} is tier {manifest.get('tier')!r}, "
-                f"not one of {sorted(allowed_tiers)}"
-            )
 
         artifact_bytes, from_cache = self._fetch_artifact(manifest)
 

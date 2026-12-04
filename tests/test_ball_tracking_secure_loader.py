@@ -596,40 +596,16 @@ class TestArtifactCache:
             loader.acquire(MODEL_KEY)
 
 
-class TestAllowedTiers:
-    def test_other_tier_stops_before_download(self, monkeypatch, tmp_path):
-        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
+@pytest.mark.parametrize("status", [403, 404, 410])
+def test_licence_refusals_name_the_reason(status):
+    from video_grouper.api_integrations.ttt_api import TTTApiError
 
-        loader, http, *_ = _cache_setup(monkeypatch, tmp_path, tier="free")
-        with pytest.raises(NoEntitledModelError, match="tier"):
-            loader.acquire(MODEL_KEY, allowed_tiers={"premium"})
-        http.get.assert_not_called()
-
-    def test_allowed_tier_loads(self, monkeypatch, tmp_path):
-        loader, *_ = _cache_setup(monkeypatch, tmp_path, tier="premium")
-        assert loader.acquire(MODEL_KEY, allowed_tiers={"premium"}).tier == "premium"
-
-    @pytest.mark.parametrize("status", [403, 404, 410])
-    def test_refusals_are_no_entitled_model(self, status):
-        from video_grouper.api_integrations.ttt_api import TTTApiError
-        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
-
-        ent = FakeEntitlements(licensee=USER_ID)
-        ent.license_model = MagicMock(
-            side_effect=TTTApiError("refused", status_code=status)
-        )
-        with pytest.raises(NoEntitledModelError):
-            SecureLoader(ent, ["abcd"], http_client=MagicMock()).acquire(MODEL_KEY)
-
-    def test_server_error_is_not_no_entitled_model(self):
-        from video_grouper.api_integrations.ttt_api import TTTApiError
-        from video_grouper.ball_tracking.secure_loader import NoEntitledModelError
-
-        ent = FakeEntitlements(licensee=USER_ID)
-        ent.license_model = MagicMock(side_effect=TTTApiError("boom", status_code=500))
-        with pytest.raises(SecureLoaderError) as exc:
-            SecureLoader(ent, ["abcd"], http_client=MagicMock()).acquire(MODEL_KEY)
-        assert not isinstance(exc.value, NoEntitledModelError)
+    ent = FakeEntitlements(licensee=USER_ID)
+    ent.license_model = MagicMock(
+        side_effect=TTTApiError("refused", status_code=status)
+    )
+    with pytest.raises(SecureLoaderError, match="Could not acquire license"):
+        SecureLoader(ent, ["abcd"], http_client=MagicMock()).acquire(MODEL_KEY)
 
 
 def test_artifact_that_fails_to_decrypt_is_not_cached(monkeypatch, tmp_path):
