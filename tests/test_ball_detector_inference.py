@@ -433,6 +433,7 @@ def test_execution_status_directml_dropped_has_no_nvidia_name(monkeypatch):
     st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
     assert st["gpu_fallback"] is True
     assert "DmlExecutionProvider" in st["warning"] and "GTX 1060" not in st["warning"]
+    assert "DirectX 12" in st["warning"] and "cuDNN" not in st["warning"]
 
 
 def test_execution_status_tolerates_non_ort_session(monkeypatch):

@@ -84,6 +84,8 @@ def _gpu_name() -> str | None:
             [exe, "--query-gpu=name", "--format=csv,noheader"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         ).stdout
@@ -103,7 +105,8 @@ def execution_status(session, use_gpu: bool = True) -> dict:
     creation quietly drops the provider. A failure during the first run makes the
     Python ``InferenceSession.run`` reset the session to CPU and retry. Either way
     ``get_providers()`` reflects the result, so call this after creation and again
-    after inference has run.
+    after inference has run. Not detected: a provider that stays registered while
+    every node is assigned to CPU (it lists, but runs nothing).
 
     Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"warning"``
     (a human-readable reason) when ``gpu_fallback`` is true.
@@ -124,14 +127,21 @@ def execution_status(session, use_gpu: bool = True) -> dict:
         "gpu_fallback": fallback,
     }
     if fallback:
-        gpu = _gpu_name() if "CUDAExecutionProvider" in requested else None
+        cuda = "CUDAExecutionProvider" in requested
+        gpu = _gpu_name() if cuda else None
+        cause = (
+            "usually missing CUDA/cuDNN libraries, or a CUDA/cuDNN build without "
+            "support for this GPU (CUDA 13 and recent cuDNN releases fail on "
+            "GTX 10-series / Pascal cards)"
+            if cuda
+            else "usually a graphics driver without DirectX 12 support, or a "
+            "DirectML runtime error on this GPU"
+        )
         status["warning"] = (
             f"Ball detection asked for {', '.join(requested)}"
             f"{f' on {gpu}' if gpu else ''} but is running on {', '.join(active)}. "
-            "The GPU provider could not run: usually missing CUDA/cuDNN libraries, or "
-            "a CUDA/cuDNN build without support for this GPU (CUDA 13 and recent "
-            "cuDNN releases fail on GTX 10-series / Pascal cards). Detection still "
-            "works but is many times slower on the CPU."
+            f"The GPU provider could not run: {cause}. Detection still works but is "
+            "many times slower on the CPU."
         )
     return status
 
