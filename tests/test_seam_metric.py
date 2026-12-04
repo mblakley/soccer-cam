@@ -11,17 +11,12 @@ between the two sensors, and must refuse to bless a result it cannot support.
 from __future__ import annotations
 
 import functools
-import sys
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-VPE_DIR = Path(__file__).resolve().parents[1] / "reolink-firmware-patching" / "vpe"
-sys.path.insert(0, str(VPE_DIR))
-
-from seam_metric import (  # noqa: E402
+from video_grouper.stitch.seam_metric import (
     SeamGateFailed,
     check_acceptance,
     measure,

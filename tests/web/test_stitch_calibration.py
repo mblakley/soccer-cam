@@ -28,15 +28,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from video_grouper.stitch import seam_layers, seam_metric, seam_vertical
 from video_grouper.utils.stitch_remap import StitchProfile
 from video_grouper.web import stitch_calibration as sc
-
-VPE_DIR = Path(__file__).resolve().parents[2] / "reolink-firmware-patching" / "vpe"
-sys.path.insert(0, str(VPE_DIR))
-
-import seam_layers  # noqa: E402
-import seam_metric  # noqa: E402
-import seam_vertical  # noqa: E402
 
 # Small enough that detection is ~1 s instead of the 37-50 s a real
 # 7680x2160 game frame costs, and still a genuine
@@ -230,12 +224,15 @@ def client(tmp_path, calls, monkeypatch):
     config_path = tmp_path / "config.ini"
     config_path.write_text(CONFIG.format(storage=str(tmp_path).replace("\\", "/")))
     # Real metric, fake transport.
+    fake = _fake_camera(calls)
     sc._toolkit_cache.clear()
     sc._toolkit_cache.update(
         {
             "metric": _metric,
             "vertical": seam_vertical,
-            "camera": _fake_camera(calls),
+            "camera": fake,
+            "calibration": fake,
+            "addon_note": None,
             "layers": seam_layers,
             "errors": [],
         }
@@ -869,7 +866,7 @@ def test_apply_surfaces_a_refusal_instead_of_reporting_success(client, tmp_path,
     def boom(anchors, **kw):
         raise RuntimeError("the live mesh changed between the dump and the write")
 
-    sc._toolkit_cache["camera"].apply_calibration = boom
+    sc._toolkit_cache["calibration"].apply_calibration = boom
     r = client.post(
         "/stitch/apply",
         json={"dx_anchors": _flat(3), "correction_owner": "camera_mesh"},
@@ -892,52 +889,78 @@ def test_without_the_toolkit_the_page_still_loads_and_says_why(client):
     assert client.post("/stitch/snap").status_code == 503
 
 
-def test_the_toolkit_resolves_in_a_frozen_bundle_layout(tmp_path, monkeypatch):
-    """An installed build has no ``reolink-firmware-patching`` beside the package;
-    the files sit at ``<bundle root>/vpe`` and ``<bundle root>/runtime``
-    (SoccerCam.spec), and the whole toolkit must import from there."""
-    firmware = VPE_DIR.parent
-    bundle = tmp_path / "_internal"
-    (bundle / "vpe").mkdir(parents=True)
-    (bundle / "runtime").mkdir()
-    for name in (
-        "lut2d",
-        "seam_echo",
-        "seam_layers",
-        "seam_metric",
-        "seam_vertical",
-        "stitch_apply",
-    ):
-        (bundle / "vpe" / f"{name}.py").write_bytes(
-            (firmware / "vpe" / f"{name}.py").read_bytes()
-        )
-    (bundle / "runtime" / "camsh.py").write_bytes(
-        (firmware / "runtime" / "camsh.py").read_bytes()
-    )
-    # No source-checkout candidate: the module "lives" where a frozen one does.
-    monkeypatch.setattr(
-        sc, "__file__", str(bundle / "video_grouper" / "web" / "stitch_calibration.py")
-    )
-    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setattr(sc, "_toolkit_cache", {})
-    for name in (
-        "lut2d",
-        "seam_echo",
-        "seam_layers",
-        "seam_metric",
-        "seam_vertical",
-        "stitch_apply",
-        "camsh",
-    ):
-        monkeypatch.delitem(sys.modules, name, raising=False)
+def test_without_the_camera_addon_apply_is_off_and_the_page_says_how(client):
+    """The default install: snapshot and measurement work, applying does not,
+    and the page says how to enable the add-on instead of failing."""
+    from video_grouper.stitch import addon
 
-    assert sc._vpe_dir() == (bundle / "vpe").resolve()
+    sc._toolkit_cache["calibration"] = None
+    sc._toolkit_cache["addon_note"] = addon.HOW_TO_ENABLE
+    body = client.get("/stitch").text
+    assert addon.ENV_VAR in body
+    assert addon.FIRMWARE_REPO_URL in body
+    assert client.get("/stitch/state").json()["camera_addon"] is False
+    assert client.post("/stitch/snap").status_code == 200
+    r = client.post(
+        "/stitch/apply",
+        json={"dx_anchors": _flat(3), "correction_owner": "camera_mesh"},
+    )
+    assert r.status_code == 503
+    assert addon.ENV_VAR in r.json()["detail"]
+    assert client.post("/stitch/camera").status_code == 503
+
+
+def test_the_real_toolkit_loads_from_the_package_with_the_addon_off(monkeypatch):
+    from video_grouper.stitch import addon
+
+    monkeypatch.delenv(addon.ENV_VAR, raising=False)
+    monkeypatch.setattr(sc, "_toolkit_cache", {})
     toolkit = sc.load_toolkit()
     assert toolkit["errors"] == []
     for key in ("metric", "vertical", "echo", "camera", "layers"):
-        assert Path(toolkit[key].__file__).is_relative_to(bundle), key
-    assert Path(sys.modules["camsh"].__file__).is_relative_to(bundle)
+        assert toolkit[key].__name__.startswith("video_grouper.stitch."), key
+    assert toolkit["calibration"] is None
+    assert toolkit["addon_note"] == addon.HOW_TO_ENABLE
+
+
+def test_the_addon_loads_from_a_firmware_checkout(tmp_path, monkeypatch):
+    from video_grouper.stitch import addon
+
+    (tmp_path / "vpe").mkdir()
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "vpe" / "stitch_apply.py").write_text("WHERE = 'addon'")
+    (tmp_path / "vpe" / "seam_capture.py").write_text("")
+    (tmp_path / "runtime" / "camsh.py").write_text("")
+    monkeypatch.setenv(addon.ENV_VAR, str(tmp_path))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.delitem(sys.modules, "stitch_apply", raising=False)
+    monkeypatch.setattr(sc, "_toolkit_cache", {})
+    toolkit = sc.load_toolkit()
+    assert toolkit["addon_note"] is None
+    assert toolkit["calibration"].WHERE == "addon"
+    monkeypatch.delitem(sys.modules, "stitch_apply", raising=False)
+
+
+def test_an_addon_path_that_is_not_a_firmware_checkout_is_explained(
+    tmp_path, monkeypatch
+):
+    from video_grouper.stitch import addon
+
+    monkeypatch.setenv(addon.ENV_VAR, str(tmp_path))
+    note = addon.check()
+    assert note is not None and "not a firmware checkout" in note
+    with pytest.raises(addon.AddonUnavailable):
+        addon.load("stitch_apply")
+
+
+def test_live_layer_capture_without_the_addon_is_a_capture_error(monkeypatch):
+    from video_grouper.stitch import addon
+
+    monkeypatch.delenv(addon.ENV_VAR, raising=False)
+    with pytest.raises(seam_layers.LayerCaptureError, match=addon.ENV_VAR):
+        seam_layers.capture("10.0.0.9")
+    with pytest.raises(seam_layers.LayerCaptureError, match=addon.ENV_VAR):
+        seam_layers.capture_sensor_views("10.0.0.9")
 
 
 def test_a_non_reolink_camera_is_refused_with_a_reason(tmp_path, calls):
@@ -947,12 +970,15 @@ def test_a_non_reolink_camera_is_refused_with_a_reason(tmp_path, calls):
             "type = reolink", "type = dahua"
         )
     )
+    fake = _fake_camera(calls)
     sc._toolkit_cache.clear()
     sc._toolkit_cache.update(
         {
             "metric": _metric,
             "vertical": seam_vertical,
-            "camera": _fake_camera(calls),
+            "camera": fake,
+            "calibration": fake,
+            "addon_note": None,
             "layers": seam_layers,
             "errors": [],
         }

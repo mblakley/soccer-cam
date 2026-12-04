@@ -260,6 +260,24 @@ Section "Install" SecInstall
     ; skipped payload still reached "complete". `try` sets the error
     ; flag instead, and we hard-fail on it: a partial copy must never
     ; be reported as a successful install.
+
+    ; Builds before the seam math moved into the package bundled the camera
+    ; add-on (vpe\stitch_apply.py, runtime\camsh.py ...) under _internal.
+    ; The payload no longer has them, and copying over an old install would
+    ; leave them behind, so remove them first.
+    RMDir /r "$INSTDIR\_internal\vpe"
+    Delete "$INSTDIR\_internal\runtime\camsh.py"
+    Delete "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"
+    RMDir "$INSTDIR\_internal\runtime\__pycache__"
+    RMDir "$INSTDIR\_internal\runtime"
+    ${If} ${FileExists} "$INSTDIR\_internal\vpe\*.*"
+    ${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\camsh.py"
+    ${OrIf} ${FileExists} "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"
+        !insertmacro WritePhase "legacy-addon-remove-failed"
+        SetErrorLevel 2
+        Abort
+    ${EndIf}
+
     ClearErrors
     SetOverwrite try
     File "..\icon.ico"

@@ -10,18 +10,10 @@ that its null cannot be skipped.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-VPE = Path(__file__).resolve().parents[1] / "reolink-firmware-patching" / "vpe"
-if str(VPE) not in sys.path:
-    sys.path.insert(0, str(VPE))
-
-seam_echo = pytest.importorskip("seam_echo")
-
+from video_grouper.stitch import seam_echo
 
 SEAM = 400
 BLEND = 128
