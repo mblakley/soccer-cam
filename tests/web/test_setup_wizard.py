@@ -165,6 +165,31 @@ def test_wizard_sign_in_replaces_expired_session_in_the_chosen_storage(
     assert "Authorized Team" in client.get("/setup/ttt").text
 
 
+def test_wizard_claims_camera_manager_when_sign_in_claim_failed(
+    client, tmp_path, monkeypatch
+):
+    """Review (2026-12-04): the claim at sign-in failed (TTT briefly down), so the
+    account has no managed teams yet. The team page claims and lists again."""
+    _write_test_sign_in(tmp_path)
+    claimed = []
+
+    def assignments(_):
+        return (
+            [{"team_id": "team-1", "team_name": "Authorized Team"}] if claimed else []
+        )
+
+    monkeypatch.setattr(TTTApiClient, "get_team_assignments", assignments)
+    monkeypatch.setattr(
+        TTTApiClient, "register_as_camera_manager", lambda _: claimed.append(1) or []
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    client.post("/setup/camera/skip")
+    page = client.get("/setup/ttt").text
+    assert claimed
+    assert "Authorized Team" in page
+
+
 @pytest.mark.parametrize(
     "changed_folder, service_signed_in, chosen_refresh, enabled",
     [

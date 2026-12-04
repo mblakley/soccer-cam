@@ -1010,33 +1010,12 @@ def test_auto_claim_calls_register_when_assignments_empty(storage):
             return [{"id": "cm-1", "team_id": "team-1"}]
 
     auto_claim_camera_manager(Fake())
-    assert calls == {"get": 1, "register": 1}
+    assert calls["register"] == 1
 
 
-def test_auto_claim_skips_register_when_assignments_present(storage):
-    from video_grouper.web.auth_server import auto_claim_camera_manager
-
-    calls: dict[str, int] = {"get": 0, "register": 0}
-
-    class Fake:
-        def has_session(self):
-            return True
-
-        def get_team_assignments(self):
-            calls["get"] += 1
-            return [{"camera_manager_id": "cm-1", "team_id": "team-1"}]
-
-        def register_as_camera_manager(self):
-            calls["register"] += 1
-            return []
-
-    auto_claim_camera_manager(Fake())
-    assert calls == {"get": 1, "register": 0}
-
-
-def test_auto_claim_swallows_get_failure(storage):
-    """Network error on get_team_assignments must not raise — sign-in
-    completes regardless. Register is not attempted in this case."""
+def test_auto_claim_registers_even_with_assignments(storage):
+    """Review (2026-12-04): an account already managing team A and since approved
+    for team B gets B's row too -- the claim is idempotent, so it always runs."""
     from video_grouper.web.auth_server import auto_claim_camera_manager
 
     calls = {"register": 0}
@@ -1046,15 +1025,14 @@ def test_auto_claim_swallows_get_failure(storage):
             return True
 
         def get_team_assignments(self):
-            raise TTTApiError("network down", status_code=None)
+            return [{"camera_manager_id": "cm-1", "team_id": "team-1"}]
 
         def register_as_camera_manager(self):
             calls["register"] += 1
             return []
 
-    # Must not raise.
     auto_claim_camera_manager(Fake())
-    assert calls["register"] == 0
+    assert calls["register"] == 1
 
 
 def test_auto_claim_swallows_register_failure(storage):
