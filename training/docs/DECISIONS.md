@@ -2129,7 +2129,7 @@ shorts. This pass abandoned object detection for class-agnostic echo estimation:
 inside the blend `s(x) = a·b(x) + (1−a)·b(x−d)` for *whatever* `b` is, so only
 horizontal gradient and position in the corridor matter, never identity.
 
-**What was established** (evidence in `reolink-firmware-patching/docs/STITCH_CALIBRATION.md`
+**What was established** (evidence in `reolink-duo3-tweaks/docs/STITCH_CALIBRATION.md`
 §15). Grey-level echo estimation fails its null: it recovers a synthetic `a`=0.5,
 `d`=18 ghost injected into the same real grass at 0.23–0.57, but the real
 corridor reads 0.03–0.06, and across 40 archived frames **seam median ÷ control
@@ -2995,7 +2995,7 @@ UTC−8 with daylight saving off, and read 14:57 when local (US Eastern) time wa
 it reads local time to within seconds. This matters because soccer-cam matches recording times to
 games.
 - **Not caused by flashing:** a flash keeps the camera's settings, including the time zone and the
-  encoder (`reolink-firmware-patching`).
+  encoder (`reolink-duo3-tweaks`).
 - **Since at least 2026-08-22:** the offset between each recording's local-time file name and its
   UTC file timestamp shows the camera on UTC−8 from then on. The likely cause is the recovery after
   the camera was unresponsive in mid-August; this is not confirmed. Setup does not need re-running
@@ -3117,8 +3117,8 @@ setting was written.
   write.
 - **Apply:** every group read back as already set or left as is. The network group was read but
   not written.
-- **Summary and save:** the saved `config.ini` held the camera with `serial = 00326417514496` and
-  `mac = ec:71:db:44:56:12`.
+- **Summary and save:** the saved `config.ini` held the camera with `serial = <the camera's serial>` and
+  `mac = ec:71:db:00:00:01`.
 - **Re-run:** "Add a camera" (suggested name `camera2`), then the same camera. The settings step
   said "This is your camera default; setup updates it rather than adding another."
 - **Afterwards:** the camera was still on DHCP at the same address, and no wizard session was
@@ -3250,7 +3250,7 @@ affected).
 
 ## Decision: the seam math ships in the package; camera shell access is an opt-in add-on (2026-12-03)
 
-The `/stitch` page used to load its toolkit by path from `reolink-firmware-patching/vpe/`,
+The `/stitch` page used to load its toolkit by path from `reolink-duo3-tweaks/vpe/`,
 and the installer and Docker image carried those files, including `stitch_apply.py` and
 `camsh.py`, which drive the custom firmware's root shell.
 

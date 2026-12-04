@@ -259,17 +259,19 @@ def test_service_bundle_has_the_stdlib_the_camera_addon_imports(build):
     assert needed <= hidden, sorted(needed - hidden)
 
 
-def test_no_bundle_carries_firmware_files(build):
+def test_no_bundle_carries_the_camera_addon(build):
     """The camera add-on (root-shell access to custom firmware) is never
-    installed: nothing from the firmware tree goes into either bundle."""
-    firmware = _ROOT / "reolink-firmware-patching"
+    installed: none of its modules goes into either bundle."""
+    addon = {"stitch_apply", "seam_capture", "camsh"}
     for analysis in (build.service, build.tray):
-        carried = [
-            src for src, _ in analysis.datas if Path(src).is_relative_to(firmware)
-        ]
-        assert carried == []
+        names = {Path(src).stem for src, _ in analysis.datas}
+        hidden = {
+            m.rsplit(".", 1)[-1] for m in analysis.kwargs.get("hiddenimports", [])
+        }
+        assert not (names | hidden) & addon
 
 
-def test_dockerfile_copies_no_firmware_files():
+def test_dockerfile_copies_no_camera_addon():
     text = (_PACKAGE / "Dockerfile").read_text(encoding="utf-8")
-    assert "reolink-firmware-patching" not in text
+    for name in ("stitch_apply", "seam_capture", "camsh"):
+        assert name not in text

@@ -677,14 +677,14 @@ def _results(statuses):
         "mask": "255.255.255.0",
         "gateway": "192.168.1.1",
         "dns1": "192.168.1.1",
-        "mac": "ec:71:db:44:56:12",
+        "mac": "ec:71:db:00:00:01",
     }
     return [
         GroupResult(
             g,
             statuses.get(g, "would apply"),
             f"{g} summary",
-            before={"mac": "ec:71:db:44:56:12"} if g == "network" else {},
+            before={"mac": "ec:71:db:00:00:01"} if g == "network" else {},
             after=net_values if g == "network" else {},
             detail="camera refused: code 1, rspCode -4"
             if statuses.get(g) == "refused"
@@ -795,7 +795,7 @@ def test_applying_reports_each_group_and_feeds_the_summary(
     client.post("/setup/youtube/skip")
     client.post("/setup/finish")
     cam = load_config(config_path).cameras[0]
-    assert (cam.serial, cam.mac) == ("SN-777", "ec:71:db:44:56:12")
+    assert (cam.serial, cam.mac) == ("SN-777", "ec:71:db:00:00:01")
 
 
 def test_leaving_the_picture_profile_unticked_skips_that_group(client, fake_reolink):

@@ -16,7 +16,7 @@ camera: the far field is not undersampled.** Three measured facts, in descending
 
 1. **The factory mesh already upsamples the far field.** Decoding the archived VPE 0 mesh
    (`F:\archive\duo3_stitch\dumps\lut\lut_vpe0.bin`, 267,288 B, parse validated against the ranges
-   published in `reolink-firmware-patching/vpe/README.md`) gives a horizontal source-sampling rate
+   published in `reolink-duo3-tweaks/vpe/README.md`) gives a horizontal source-sampling rate
    over the field band of **0.63–1.04 source px per destination px**, mean 0.864 **[M]**. A rate
    below 1.0 means the sensor is being *stretched*, not decimated. The maximum rate anywhere in the
    field band is **1.044**, so the total real sensor detail recoverable by any mesh change is
@@ -55,7 +55,7 @@ read; do not ship a write for image quality.
 
 **One genuine, separable hypothesis survives:** the mesh reallocates pixels *before* the encoder, so
 even at zero sensor-information gain it could act as a geometric ROI, giving the 20 Mbps encoder
-(`reolink-firmware-patching/docs/FIRMWARE_PATCH_NOTES.md:396`, ceiling in (20,21) Mbps for
+(`reolink-duo3-tweaks/docs/FIRMWARE_PATCH_NOTES.md:396`, ceiling in (20,21) Mbps for
 16MP/h265 **[R]**) a physically larger far ball to preserve. That is an encoder question, not an
 optics question, and there is already a **cheaper, targeted lever for it in flight** — branch
 `firmware/encoder-roi-qp-per-game`, commit `e35cf8d` "reach the encoder ROI through the kernel"
@@ -122,7 +122,7 @@ the proposed 2× edge magnification onto it pushes the outer edge to roughly **3
 the EXP-BALL-15 failure mode and the W1 rejection, arriving from the camera instead of from a resize.
 
 A note on how the mesh is built matters here. `Lut2D.from_mapping` synthesises a mesh from scratch
-(`reolink-firmware-patching/vpe/README.md`) **[R]**, and the factory mesh **is** the stitch
+(`reolink-duo3-tweaks/vpe/README.md`) **[R]**, and the factory mesh **is** the stitch
 calibration (`APP_REPLACEMENT_DESIGN.md:215`, "Factory 257×257 mesh from `CamStitchPara`") **[R]**.
 So a from-scratch mesh does not merely change sampling density — it **discards the per-unit lens and
 stitch calibration**, which is not recoverable from a redistribution function. Any production mesh
@@ -206,7 +206,7 @@ principle and fails in practice, on two independent grounds:
    midpoint (panorama x ≈ 3730 **[M]**), which is the *interior* of VPE 0's half. A projective mesh
    is structurally the wrong function family for this field geometry **[D]**.
 2. *The homography would not absorb it anyway.* The composition is only clean if the pre-existing
-   mapping is projective, and it demonstrably is not: `reolink-firmware-patching/vpe/README.md`
+   mapping is projective, and it demonstrably is not: `reolink-duo3-tweaks/vpe/README.md`
    records that a free 16-parameter cylindrical+Brown-Conrady fit to the real mesh **stalls at
    26.8 px RMS / 133 px max**, and that the mesh "bulges outward horizontally but inward
    vertically, which no radially symmetric map can do" **[R]**. My decode independently reproduces
@@ -415,7 +415,7 @@ targets the same encoder benefit directly and breaks nothing.
 F:\archive\duo3_stitch\dumps\lut\lut_vpe0.bin   267,288 B = 8 B header + 257 x 260 x u32
 entry = (y << 16) | x, each half unsigned Q14.2 (value/4 = source px)
 decoded: source x 4.50..3398.00  y 17.50..2154.75, rows/cols 100% monotonic
-         (matches reolink-firmware-patching/vpe/README.md off-camera figures exactly)
+         (matches reolink-duo3-tweaks/vpe/README.md off-camera figures exactly)
 ```
 
 Destination taken as 3840x2160 (the panorama half). Self-consistency check: the mesh's per-row

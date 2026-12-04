@@ -1,7 +1,9 @@
 """Gates on the camera-side seam correction: compose, never generate.
 
 The unit under test is `video_grouper.stitch.lut2d`. The custom firmware
-carries its own copy for the camera's build inputs.
+(reolink-duo3-tweaks) carries its own copy and the on-camera composer
+(`lut2d_ioctl.c`); the last test checks the two agree when a checkout of it
+is named by SOCCERCAM_CAMERA_ADDON.
 
 No real factory mesh is committed: a dump is calibration data for one physical
 camera, not source. These tests
@@ -15,6 +17,7 @@ the scaling omitted.
 from __future__ import annotations
 
 import math
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -359,14 +362,14 @@ def test_c_composer_is_byte_identical_to_the_python_one(tmp_path):
     """`lut2d_ioctl compose` is what actually runs at boot; this module is what
     the calibration tool runs off-camera. If they ever disagree, the mesh a
     calibration was validated with is not the mesh the camera restores."""
-    c_source = (
-        Path(__file__).resolve().parents[1]
-        / "reolink-firmware-patching"
-        / "vpe"
-        / "lut2d_ioctl.c"
-    )
+    # The C composer lives in the firmware repository (reolink-duo3-tweaks);
+    # point SOCCERCAM_CAMERA_ADDON at a checkout of it to run this check.
+    addon = os.environ.get("SOCCERCAM_CAMERA_ADDON", "").strip()
+    if not addon:
+        pytest.skip("set SOCCERCAM_CAMERA_ADDON to a firmware checkout")
+    c_source = Path(addon) / "vpe" / "lut2d_ioctl.c"
     if not c_source.is_file():
-        pytest.skip("the firmware's lut2d_ioctl.c is not in this checkout")
+        pytest.skip(f"no vpe/lut2d_ioctl.c in {addon}")
     cc = shutil.which("gcc") or shutil.which("cc")
     if cc is None:
         pytest.skip("no C compiler on PATH")
