@@ -159,6 +159,9 @@ class MockTTTApiClient:
     def get_pending_clip_requests(self) -> list[dict[str, Any]]:
         return [r for r in self._clip_requests if r["status"] == "pending"]
 
+    def get_recorded_clip_requests(self, machine_id: str) -> list[dict[str, Any]]:
+        return []
+
     def start_clip_request(self, request_id: str) -> dict[str, Any]:
         for r in self._clip_requests:
             if r["id"] == request_id:

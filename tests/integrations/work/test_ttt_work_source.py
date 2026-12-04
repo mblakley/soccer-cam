@@ -36,6 +36,7 @@ def _client(signed_in=True):
     c.ensure_signed_in.return_value = signed_in
     for method in _LISTS.values():
         getattr(c, method).return_value = []
+    c.get_recorded_clip_requests.return_value = []
     return c
 
 
@@ -178,6 +179,101 @@ async def test_claim_clip_starts_the_request():
     client.start_clip_request.return_value = None
     assert await source.claim(_item(CLIP)) == {}
     client.start_clip_request.assert_called_once_with("w-1")
+
+
+@pytest.mark.asyncio
+async def test_recorded_clips_poll_claim_and_complete_with_exact_scope():
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    row = {"id": "clip", "recording_source": {"recording_id": "capture"}}
+    client.get_recorded_clip_requests.return_value = [row]
+    client.claim_recorded_clip_request.return_value = row
+    (item,) = await source.pending([CLIP])
+    client.get_recorded_clip_requests.assert_called_once_with("install")
+    assert await source.claim(item) == row
+    client.claim_recorded_clip_request.assert_called_with("clip", "install", "capture")
+    await source.complete(item, {"url": "https://example.test/clip"})
+    client.fulfill_recorded_clip_request.assert_called_once_with(
+        "clip", "install", "capture", "https://example.test/clip", None
+    )
+    client.claim_recorded_clip_request.side_effect = TTTApiError(
+        "lost", status_code=409
+    )
+    assert await source.claim(item) is None
+    client.start_clip_request.assert_not_called()
+    client.fulfill_clip_request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_legacy_queue_still_works_when_the_recorded_route_is_missing():
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.return_value = [{"id": "old"}]
+    client.get_recorded_clip_requests.side_effect = TTTApiError(
+        "not found", status_code=404
+    )
+    (item,) = await source.pending([CLIP])
+    assert item.id == "old"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError("timed out"), json.JSONDecodeError("not JSON", "<html>", 0)],
+)
+async def test_legacy_work_survives_any_recorded_queue_failure(failure):
+    # A timeout, or an older deployment answering the new path with an HTML page.
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.return_value = [{"id": "old"}]
+    client.get_recorded_clip_requests.side_effect = failure
+    (item,) = await source.pending([CLIP])
+    assert item.id == "old"
+
+
+@pytest.mark.asyncio
+async def test_recorded_work_survives_a_legacy_queue_failure():
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.side_effect = TTTApiError("down", status_code=502)
+    client.get_recorded_clip_requests.return_value = [
+        {"id": "exact", "recording_source": {"recording_id": "capture"}}
+    ]
+    (item,) = await source.pending([CLIP])
+    assert item.id == "exact"
+
+
+@pytest.mark.asyncio
+async def test_clip_poll_fails_only_when_every_queue_fails(caplog):
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.side_effect = TTTApiError("down", status_code=502)
+    client.get_recorded_clip_requests.side_effect = TimeoutError("timed out")
+    with caplog.at_level(logging.ERROR):
+        assert await source.pending([CLIP]) == []
+    assert "clip poll raised" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_blocked_recorded_clip_hands_the_claim_back():
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    item = _item(CLIP, {"recording_source": {"recording_id": "capture"}})
+    await source.blocked(item, "footage no longer verifiable")
+    client.release_recorded_clip_request.assert_called_once_with(
+        "w-1", "install", "capture"
+    )
+    # Already cancelled, fulfilled or reassigned: nothing left to hand back.
+    for status in (404, 409):
+        client.release_recorded_clip_request.side_effect = TTTApiError(
+            "gone", status_code=status
+        )
+        await source.blocked(item, "again")
+    client.release_recorded_clip_request.side_effect = TTTApiError(
+        "down", status_code=502
+    )
+    with pytest.raises(TTTApiError):
+        await source.blocked(item, "again")
 
 
 @pytest.mark.asyncio

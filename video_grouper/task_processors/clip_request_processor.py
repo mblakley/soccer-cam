@@ -8,6 +8,7 @@ import logging
 import os
 import tempfile
 
+from ..api_integrations.ttt_api import resolve_api_base_url
 from ..integrations.work import CLIP, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
@@ -16,6 +17,7 @@ from .queue_type import QueueType
 from .recording_locator import (
     ready_broadcast_for,
     resolve_recording_dir,
+    resolve_registered_source,
     trimmed_raw_for,
 )
 from .tasks.clip.clip_request_task import ClipRequestTask
@@ -86,16 +88,24 @@ class ClipRequestProcessor(QueueProcessor):
         clip_paths: list[str] = []
         upload_paths: list[str] = []
         try:
-            recording_dir = self._resolve_recording_dir(req)
-            if not recording_dir:
-                return
-
-            # Find the source video. Without one the request is not claimed:
-            # it stays pending and the next poll tries again.
-            source_path = self._find_source_video(recording_dir)
-            if not source_path:
-                self._notify_missing_footage(req, recording_dir)
-                return
+            source = req.get("recording_source")
+            if source is not None:
+                if not isinstance(source, dict):
+                    return
+                source_path = await self._verified_source(source)
+                if not source_path:
+                    self._notify_missing_footage(
+                        req, str(source.get("recording_group_dir") or "")
+                    )
+                    return
+            else:
+                recording_dir = self._resolve_recording_dir(req)
+                if not recording_dir:
+                    return
+                source_path = self._find_source_video(recording_dir)
+                if not source_path:
+                    self._notify_missing_footage(req, recording_dir)
+                    return
             self._waiting_for_video.discard(req_id)
 
             # Mark as in_progress (a request already in_progress -- ours, being
@@ -108,6 +118,18 @@ class ClipRequestProcessor(QueueProcessor):
             if claimed is None:
                 logger.info(f"Clip request {req_id} is no longer available")
                 return
+            if source is not None:
+                if claimed.get("recording_source") != source:
+                    logger.warning("TTT changed the source for clip request %s", req_id)
+                    await self._release(work_item, "TTT returned another source")
+                    return
+                source_path = await self._verified_source(source)
+                if not source_path:
+                    # The footage went away while the claim was in flight (an archive
+                    # reclaim, say): give the claim back rather than hold it.
+                    await self._release(work_item, "footage no longer verifiable")
+                    return
+                req = claimed
 
             # Extract clips
             segments = req.get("segments", [])
@@ -120,6 +142,10 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.error(
                     f"Request {req_id} is missing clips: extracted {len(clip_paths)} of {len(segments)}"
                 )
+                if source is not None:
+                    # The same footage and segments fail the same way on every poll
+                    # (a segment past the end of the video): hand it back once.
+                    await self._release(work_item, "segments could not be cut")
                 return
 
             # Dispatch on delivery method
@@ -164,6 +190,13 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(f"Error processing clip request {req_id}: {e}", exc_info=True)
         finally:
             self._cleanup_temp_files(clip_paths, upload_paths)
+
+    async def _release(self, work_item: WorkItem, reason: str) -> None:
+        """Give a claimed exact-recording request back for manual fulfilment."""
+        try:
+            await self.work.blocked(work_item, reason)
+        except Exception as e:
+            logger.error(f"Failed to release clip request {work_item.id}: {e}")
 
     async def _upload_via_drive(
         self, req: dict, clip_paths: list[str]
@@ -350,6 +383,18 @@ class ClipRequestProcessor(QueueProcessor):
                     os.remove(path)
                 except OSError:
                     pass
+
+    async def _verified_source(self, source: dict) -> str | None:
+        return await asyncio.to_thread(
+            resolve_registered_source,
+            self.storage_path,
+            [
+                self.config.archive.path,
+                *(team.archive_path for team in self.config.teams.values()),
+            ],
+            resolve_api_base_url(self.config.ttt.api_base_url),
+            source,
+        )
 
     def _resolve_recording_dir(self, req: dict) -> str | None:
         """Resolve the recording group directory to an absolute path."""

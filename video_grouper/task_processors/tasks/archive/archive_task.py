@@ -24,7 +24,11 @@ Each archive folder belongs to exactly one source group, recorded in a marker
 file written before the first byte is copied. Folder names come from match
 info and are not unique -- two games on one day against one opponent share
 one -- so a folder another group (or nobody) claims is never written into;
-the next free " (2)", " (3)" ... is used instead.
+the next free " (2)", " (3)" ... is used instead. A group's name is only its
+start time, so two installs archiving into one shared root can each have a
+group with the same name: the marker also records the group's TTT recording id
+(when it has one), and a folder whose marker names another recording is
+another capture's, even under the same group name.
 """
 
 import hashlib
@@ -170,14 +174,30 @@ class ArchiveTask(BaseTask):
     def _group_name(self) -> str:
         return os.path.basename(self.group_dir.rstrip("\\/"))
 
-    def _read_marker_owner(self, folder: str) -> str | None:
-        """The source group a folder's marker names, or None if unclaimed."""
+    def _recording_id(self) -> str | None:
+        """The TTT recording id the group's state.json names, if any."""
         try:
-            with open(os.path.join(folder, ARCHIVE_MARKER), encoding="utf-8") as fh:
-                owner = json.load(fh).get("source_group")
+            with open(
+                os.path.join(self.group_dir, "state.json"), encoding="utf-8"
+            ) as fh:
+                value = json.load(fh).get("ttt_recording_id")
         except (OSError, ValueError, AttributeError):
             return None
-        return str(owner) if owner else None
+        return str(value) if value else None
+
+    def _read_marker_owner(self, folder: str) -> tuple[str, str | None] | None:
+        """The (source group, TTT recording id) a folder's marker names, or None if
+        unclaimed."""
+        try:
+            with open(os.path.join(folder, ARCHIVE_MARKER), encoding="utf-8") as fh:
+                data = json.load(fh)
+            owner = data.get("source_group")
+            recording = data.get("ttt_recording_id")
+        except (OSError, ValueError, AttributeError):
+            return None
+        if not owner:
+            return None
+        return str(owner), str(recording) if recording else None
 
     def _write_marker(self, folder: str) -> None:
         marker = os.path.join(folder, ARCHIVE_MARKER)
@@ -186,6 +206,7 @@ class ArchiveTask(BaseTask):
             json.dump(
                 {
                     "source_group": self._group_name(),
+                    "ttt_recording_id": self._recording_id(),
                     "source_path": self.group_dir,
                     "claimed_at": datetime.now().isoformat(timespec="seconds"),
                 },
@@ -207,6 +228,7 @@ class ArchiveTask(BaseTask):
         """
         base = self.destination(team_root)
         mine = self._group_name()
+        my_recording = self._recording_id()
         for n in range(1, _MAX_DESTINATION_SUFFIX + 1):
             candidate = base if n == 1 else f"{base} ({n})"
             if not os.path.exists(candidate):
@@ -216,7 +238,9 @@ class ArchiveTask(BaseTask):
             if not os.path.isdir(candidate):
                 continue
             owner = self._read_marker_owner(candidate)
-            if owner == mine:
+            # Same group name and the same capture: both name this recording, or
+            # neither names one (a group never registered with TTT).
+            if owner == (mine, my_recording):
                 return candidate
             if owner is None and not os.listdir(candidate):
                 self._write_marker(candidate)
