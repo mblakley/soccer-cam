@@ -315,6 +315,9 @@ jobs:
       uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ github.ref_name }}
+        # Only app releases (vX.Y.Z) are marked Latest; installed apps check
+        # releases/latest. Model releases are published with --latest=false.
+        make_latest: true
         body: |
           # Soccer-Cam ${{ needs.build.outputs.version }}
 
