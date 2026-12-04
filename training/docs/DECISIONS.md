@@ -2,6 +2,10 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+*2026-12-04: ball-detection experiment ids throughout this log use the `EXP-BALL-` prefix, and
+third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
+content or decision changed.*
+
 ## CURRENT STATE (maintained in place — the ONE exception to append-only; history below is immutable)
 
 *Last maintained: 2026-07-24, post-verdict (EXP-BALL-72). Tomorrow starts HERE, not from (h)–(s).*
