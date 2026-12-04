@@ -212,11 +212,26 @@ async def test_field_detect_public_model_hash_mismatch_is_fatal(tmp_path, monkey
 
 
 @pytest.mark.asyncio
-async def test_field_detect_public_model_needs_a_pinned_sha(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sha", ["not-a-hash", "", None])
+async def test_field_detect_public_model_needs_a_pinned_sha(tmp_path, monkeypatch, sha):
     _no_licence(monkeypatch)
-    step = create_step("field_detect", {"public_model_sha256": "not-a-hash"})
+
+    def no_download(*a, **k):
+        raise AssertionError("an unpinned public model must not be downloaded")
+
+    monkeypatch.setattr(
+        "video_grouper.ball_tracking.model_cache.fetch_public_model", no_download
+    )
+    step = create_step("field_detect", {"public_model_sha256": sha})
     with pytest.raises(RuntimeError, match="public_model_sha256"):
         await step.run(_manifest(tmp_path), _ctx(tmp_path))
+
+
+def test_field_detect_none_url_is_stored_as_disabled():
+    from video_grouper.pipeline.steps.field_detect import FieldDetectStepConfig
+
+    assert FieldDetectStepConfig(public_model_url=None).public_model_url == ""
+    assert FieldDetectStepConfig().public_model_url.startswith("https://")
 
 
 @pytest.mark.asyncio
