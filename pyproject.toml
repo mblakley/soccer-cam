@@ -28,7 +28,9 @@ dependencies = [
     "pillow>=11.3.0",
     "numpy>=2.2.0",
     "opencv-python-headless>=4.13.0",
-    "onnxruntime-gpu>=1.24.4",
+    # <1.25: 1.24.4 is verified on a GTX 1060 (Pascal). 1.32's CUDA extras bring CUDA 13,
+    # which does not run there; 1.25-1.31 are untested (training/docs/DECISIONS.md, 2026-12-04).
+    "onnxruntime-gpu>=1.24.4,<1.25",
     "uvicorn>=0.42.0",
     "fastapi>=0.135.2",
     "python-multipart>=0.0.9",

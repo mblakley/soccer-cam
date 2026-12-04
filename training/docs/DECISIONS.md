@@ -79,6 +79,31 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-04: onnxruntime-gpu stays below 1.25, and ball detection reports a GPU-to-CPU fallback
+
+**Context.** On a GTX 1060 (Pascal, driver 566.14) two runtime combinations failed in the same way:
+- onnxruntime-gpu 1.32 with its `[cuda,cudnn]` extras brings CUDA 13 libraries, which have no
+  Pascal support.
+- onnxruntime-gpu 1.24.4 with cuDNN 9.29 fails to initialise cuDNN at the first convolution.
+
+In both cases onnxruntime keeps going on the CPU. Session creation drops a provider that cannot
+load, and the Python `InferenceSession.run` resets the session to CPU after an execution-provider
+failure and retries. Neither raises, so detection silently ran 6–9x slower per tile. onnxruntime-gpu
+1.24.4 with CUDA 12.9 runtime libraries and cuDNN 9.5.1 ran on CUDA. Measurements: EXP-DEV-1 on
+the clean-ball-labels experiment branch.
+
+**Decision.**
+- **Pin `onnxruntime-gpu>=1.24.4,<1.25`.** 1.24.4 is the verified version. 1.25–1.31 have not
+  been tested on Pascal, so raising the ceiling needs a run on a GTX 10-series card first.
+- **cuDNN is not pinned here.** It is not a dependency of the product. The Windows installer
+  does not ship it (STATUS 2026-11-30), and the training extra gets it through torch.
+- **Report the fallback.** `create_session` checks the session's providers after creation and
+  logs a warning that names the GPU and the likely cause. `ball_detect` checks again after
+  inference, because a run-time failure only switches the session to CPU during the run. It also
+  records `model.execution` (`providers`, `requested_gpu`, `gpu_fallback`, `warning`) in
+  `detections.json`. A fallback is reported, not fatal: detection on the CPU is slow but
+  correct.
+
 ## 2026-12-03: Field outline v3 is trained from human-set polygons only, and replaces v2
 
 **Context.** field_outline v2 was trained on labels from a reference model and is not released

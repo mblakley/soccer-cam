@@ -55,14 +55,95 @@ def create_session(model_path: Path, use_gpu: bool = True) -> ort.InferenceSessi
     available = set(ort.get_available_providers())
     providers: list[str] = []
     if use_gpu:
-        for p in ("CUDAExecutionProvider", "DmlExecutionProvider"):
+        for p in GPU_PROVIDERS:
             if p in available:
                 providers.append(p)
     providers.append("CPUExecutionProvider")
 
     sess = ort.InferenceSession(str(model_path), providers=providers)
     logger.info("ONNX session using: %s", sess.get_providers())
+    status = execution_status(sess, use_gpu)
+    if status["gpu_fallback"]:
+        logger.warning("%s", status["warning"])
     return sess
+
+
+GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
+
+
+def _gpu_name() -> str | None:
+    """Best-effort NVIDIA GPU name for the fallback warning (``None`` if unknown)."""
+    import shutil  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    exe = shutil.which("nvidia-smi")
+    if exe is None:
+        return None
+    try:
+        out = subprocess.run(
+            [exe, "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    names = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    return ", ".join(names) or None
+
+
+def execution_status(session, use_gpu: bool = True) -> dict:
+    """Which execution providers the session is ACTUALLY using, and whether a GPU it
+    asked for was dropped.
+
+    onnxruntime does not fail when its GPU provider can't run. When CUDA or cuDNN
+    can't initialise (missing libraries, or a build without kernels for the
+    installed GPU, e.g. CUDA 13 or cuDNN 9.29 on a GTX 10-series card), session
+    creation quietly drops the provider. A failure during the first run makes the
+    Python ``InferenceSession.run`` reset the session to CPU and retry. Either way
+    ``get_providers()`` reflects the result, so call this after creation and again
+    after inference has run. Not detected: a provider that stays registered while
+    every node is assigned to CPU (it lists, but runs nothing).
+
+    Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"warning"``
+    (a human-readable reason) when ``gpu_fallback`` is true.
+    """
+    requested = (
+        [p for p in GPU_PROVIDERS if p in set(ort.get_available_providers())]
+        if use_gpu
+        else []
+    )
+    get_providers = getattr(session, "get_providers", None)
+    if get_providers is None:  # not an onnxruntime session (a test double)
+        return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
+    active = list(get_providers())
+    fallback = bool(requested) and not any(p in active for p in requested)
+    status: dict = {
+        "providers": active,
+        "requested_gpu": requested,
+        "gpu_fallback": fallback,
+    }
+    if fallback:
+        cuda = "CUDAExecutionProvider" in requested
+        gpu = _gpu_name() if cuda else None
+        cause = (
+            "usually missing CUDA/cuDNN libraries, or a CUDA/cuDNN build without "
+            "support for this GPU (CUDA 13 and recent cuDNN releases fail on "
+            "GTX 10-series / Pascal cards)"
+            if cuda
+            else "usually a graphics driver without DirectX 12 support, or a "
+            "DirectML runtime error on this GPU"
+        )
+        status["warning"] = (
+            f"Ball detection asked for {', '.join(requested)}"
+            f"{f' on {gpu}' if gpu else ''} but is running on {', '.join(active)}. "
+            f"The GPU provider could not run: {cause}. Detection still works but is "
+            "many times slower on the CPU."
+        )
+    return status
 
 
 def extract_peaks(
