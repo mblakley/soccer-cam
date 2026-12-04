@@ -3,8 +3,8 @@
 Official ONNX Runtime builds on Windows emit trace events through Windows'
 own tracing (ETW), which can reach Microsoft depending on the computer's
 diagnostic-data settings; ONNX Runtime documents this as on by default.
-Soccer-Cam turns it off at startup and wherever it imports the runtime, before
-any session is created. ``disable_telemetry_events`` is a no-op on builds
+Soccer-Cam turns it off at startup and in each of the app's model-session
+factories, before any session is created. ``disable_telemetry_events`` is a no-op on builds
 without telemetry.
 """
 

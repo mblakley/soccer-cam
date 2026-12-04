@@ -36,7 +36,7 @@ Function PrivacyPageShow
     Pop $UpdateYes
     ${NSD_OnClick} $UpdateYes PrivacyChoiceMade
 
-    ${NSD_CreateRadioButton} 8u 102u 95% 12u "Don't check for updates (no automatic connection to GitHub)"
+    ${NSD_CreateRadioButton} 8u 102u 95% 12u "Don't check for updates"
     Pop $UpdateNo
     ${NSD_OnClick} $UpdateNo PrivacyChoiceMade
 

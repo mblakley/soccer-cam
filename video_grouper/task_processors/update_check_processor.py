@@ -108,6 +108,10 @@ class UpdateCheckProcessor(PollingProcessor):
         # avoids a forced termination mid-coroutine.
         self.shutdown_callback = shutdown_callback
         self._immediate_check = asyncio.Event()
+        # The loop _run() waits on, so request_immediate_check() can wake it
+        # from a web handler's worker thread (asyncio.Event is not
+        # thread-safe).
+        self._loop: asyncio.AbstractEventLoop | None = None
         # Set by request_immediate_check(): a check the user asked for runs
         # even when scheduled checks are off (auto_update=false).
         self._manual_check_requested = False
@@ -414,12 +418,26 @@ class UpdateCheckProcessor(PollingProcessor):
         check. A requested check runs even when ``auto_update`` is off.
         """
         self._manual_check_requested = True
-        self._immediate_check.set()
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            self._immediate_check.set()
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            self._immediate_check.set()
+        else:
+            # Called from another thread (FastAPI runs sync handlers in a
+            # thread pool): hand the set() to the loop so its waiter wakes.
+            loop.call_soon_threadsafe(self._immediate_check.set)
 
     async def _run(self) -> None:
         # Override PollingProcessor._run so we can be poked by
         # request_immediate_check() instead of waiting the full
         # poll_interval between cycles.
+        self._loop = asyncio.get_running_loop()
         while not self._shutdown_event.is_set():
             try:
                 await self.discover_work()

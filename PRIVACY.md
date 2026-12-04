@@ -16,12 +16,13 @@ page.
 
 | Setting | What happens | Where it goes | What is sent |
 |---|---|---|---|
-| `auto_update = true` | At startup and then hourly, the service asks for the latest release. When a newer one exists it downloads the installer and installs it once no work is running. | `api.github.com` and GitHub's release download servers ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | Your IP address and ordinary request headers. No account, identifier or file. |
+| `auto_update = true` | At startup and then hourly, the service asks for the latest release. When a newer one exists it downloads the Windows installer and, on Windows, installs it once no work is running. | `api.github.com` and GitHub's release download servers ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | Your IP address and ordinary request headers. No account, identifier or file. |
 | `auto_update = false` | No check is made. A check runs only when you press **Check for updates now** on the dashboard; a newer release is then downloaded and waits for you to install it. | The same, only when you ask. | The same. |
 
 Installs that skip that question, such as Docker, a source checkout or a
 silent (`/S`) Windows install, start with `auto_update = true` until you change
-it.
+it. Docker and source installs check and download the same way but do not
+install; update those by pulling a new image or checkout.
 
 ## What runs on its own
 
@@ -57,6 +58,7 @@ that service under its own privacy policy.
 | **TeamSnap** ([privacy policy](https://www.teamsnap.com/privacy-policy)) | Your TeamSnap authorization, and requests for team schedules. |
 | **PlayMetrics** ([privacy policy](https://app.playmetrics.com/privacy-policy)) | Your PlayMetrics user name and password, through Google's sign-in service, and requests for team calendars. |
 | **Calendar feeds** | Requests to the feed address you enter. |
+| **Processing pipeline**, field detection ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | The first time it runs with no other field model set, the public field model is downloaded once from this project's GitHub releases: your IP address and ordinary request headers. |
 | **Hosted account service** (optional sign-in) | Your sign-in; information about this computer, its cameras, recordings and processing progress, including links to published videos; and requests for work, models and plugins. Plugins it provides are downloaded and run on your computer. That service's own privacy policy applies to what you send it. |
 | **Moment tagging and multi-computer processing** | Data exchanged with the server or computer whose address you enter. |
 

@@ -552,11 +552,23 @@ def _render_updates_section(snapshot: Any | None) -> str:
             f'<p class="warn">Last check failed: '
             f"{html.escape(str(snapshot.last_check_error))}</p>"
         )
-    if snapshot.pending_version:
+    if snapshot.pending_version and snapshot.pending_download_path:
         rows.append(
             f"<p>Version <code>{html.escape(str(snapshot.pending_version))}</code> "
             "is downloaded and ready. Install it from the tray icon's "
             "<em>Install Update</em>.</p>"
+        )
+    elif snapshot.pending_version:
+        # Found while work was running, so not downloaded yet.
+        rows.append(
+            f"<p>Version <code>{html.escape(str(snapshot.pending_version))}</code> "
+            "is available. It downloads once no work is running"
+            + (
+                "."
+                if snapshot.auto_update
+                else "; press <em>Check for updates now</em> again then."
+            )
+            + "</p>"
         )
     disabled = " disabled" if snapshot.currently_checking else ""
     rows.append(
