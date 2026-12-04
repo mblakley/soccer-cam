@@ -1090,3 +1090,27 @@ def test_the_ttt_sink_counts_nothing_marked_as_not_reported():
         )
         is False
     )
+
+
+@pytest.mark.asyncio
+async def test_a_block_is_saved_before_the_sink_is_told(tmp_path, monkeypatch):
+    """Codex review round 20: the service stops after the sink took the report
+    but before the check saved it; a later check still undoes it."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    t0 = time.time()
+    youtube.items["TRACKED"] = CLAIMED
+    crashing = FakeRecordingSink()
+
+    async def taken_then_stop(*args, **kwargs):
+        raise KeyboardInterrupt  # the sink took it; the process dies here
+
+    monkeypatch.setattr(crashing, "video_unavailable", taken_then_stop)
+    with pytest.raises(KeyboardInterrupt):
+        await _check_watch(storage, youtube, t0 + 6 * HOUR + 1, sink=crashing)
+
+    youtube.items["TRACKED"] = PLAYS
+    sink = await _check_watch(storage, youtube, t0 + 6 * HOUR + 2)
+    assert [u for _, u, _ in sink.available] == ["https://youtu.be/TRACKED"]
