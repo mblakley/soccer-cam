@@ -290,7 +290,7 @@ class TTTWorkSource(IWorkSource):
             return await asyncio.to_thread(
                 self._client.claim_highlight,
                 item.id,
-                self._camera_for(item) or "",
+                self._camera_for(item),
                 self._machine(),
             )
         if item.kind == PROCESS_RECORDING:
@@ -373,10 +373,25 @@ class TTTWorkSource(IWorkSource):
                     item.id,
                     machine_id,
                     recording_id,
+                    reason,
                 )
             except TTTApiError as exc:
                 # 404/409: no longer ours to release (cancelled, fulfilled, reassigned).
                 if exc.status_code not in (404, 409):
+                    raise
+            return
+        if item.kind == CLIP:
+            # This attempt failed; the request keeps its status and is tried again on
+            # the next poll. TTT shows the reason to the requester until it's delivered.
+            logger.info("TTT: clip request %s not delivered: %s", item.id, reason)
+            try:
+                await asyncio.to_thread(
+                    self._client.report_clip_delivery_error, item.id, reason
+                )
+            except TTTApiError as exc:
+                # 404: an older TTT without the route, or the request is gone.
+                # 409: fulfilled or cancelled meanwhile.
+                if exc.status_code not in (404, 405, 409):
                     raise
             return
         if item.kind == HIGHLIGHT_REEL:

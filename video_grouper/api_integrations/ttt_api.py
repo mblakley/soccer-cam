@@ -90,7 +90,9 @@ def _shared_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=certifi.where())
 
 
-_DEFAULT_API_BASE_URL = "https://team-tech-tools.vercel.app"
+# TTT's Production API host. The web app lives on its own host, which answers 404
+# for every API route.
+_DEFAULT_API_BASE_URL = "https://api.teamtechtools.com"
 
 
 def resolve_api_base_url(configured: str | None = "") -> str:
@@ -321,6 +323,17 @@ class TTTApiClient:
             json={"refresh_token": self._refresh_token_value},
         )
         if resp.status_code != 200:
+            if resp.status_code == 403 and "invalid_grant" in resp.text:
+                # TTT refused the refresh token itself (revoked, expired, or the account
+                # can no longer sign in): no retry can revive it. Sign out so the install
+                # asks for a fresh sign-in instead of retrying every minute while still
+                # looking signed in. (Run under the token-file lock after re-reading the
+                # file, so this is the newest refresh token, not one another client
+                # already rotated.)
+                logger.warning(
+                    "TTT refused this install's session; sign in to Team Tech Tools again"
+                )
+                self.clear_session()
             raise TTTApiError(
                 f"Token refresh failed (HTTP {resp.status_code}): {resp.text}",
                 status_code=resp.status_code,
@@ -445,9 +458,24 @@ class TTTApiClient:
         }
 
     def _request(self, method: str, url: str, **kwargs: Any) -> Any:
-        """Make an authenticated API request, returning parsed JSON."""
+        """Make an authenticated API request, returning parsed JSON.
+
+        A 401 means TTT no longer accepts the access token although its expiry
+        hasn't passed (e.g. the session was revoked or rotated elsewhere): refresh
+        once and retry once.
+        """
         self._ensure_auth()
-        resp = self._http.request(method, url, headers=self._auth_headers(), **kwargs)
+
+        def send() -> httpx.Response:
+            return self._http.request(
+                method, url, headers=self._auth_headers(), **kwargs
+            )
+
+        resp = send()
+        if resp.status_code == 401 and self._refresh_token_value:
+            with self._auth_lock:
+                self.refresh_token()
+            resp = send()
         if resp.status_code >= 400:
             raise TTTApiError(
                 f"TTT API error {method} {url} (HTTP {resp.status_code}): {resp.text}",
@@ -585,16 +613,33 @@ class TTTApiClient:
         )
 
     def release_recorded_clip_request(
-        self, request_id: str, machine_id: str, recording_id: str
+        self,
+        request_id: str,
+        machine_id: str,
+        recording_id: str,
+        reason: str | None = None,
     ) -> Any:
         """Hand a claimed request back: this install can't cut it after all, so the
-        camera manager fulfils it by hand."""
+        camera manager fulfils it by hand. ``reason`` is shown to the requester."""
         url = f"{self.api_base_url}/api/internal/device-link/clip-requests/recorded/{request_id}/release"
+        extra: dict[str, Any] = {"json": {"reason": reason[:500]}} if reason else {}
         return self._request(
             "PATCH",
             url,
             params={"machine_id": machine_id, "recording_id": recording_id},
+            **extra,
         )
+
+    def report_clip_delivery_error(self, request_id: str, reason: str) -> Any:
+        """Tell the requester why this install hasn't delivered a request yet.
+
+        PATCH {api_base_url}/api/internal/device-link/clip-requests/{request_id}/delivery-error
+
+        The request keeps its status (it is tried again on the next poll); TTT
+        clears the reason when the request is fulfilled.
+        """
+        url = f"{self.api_base_url}/api/internal/device-link/clip-requests/{request_id}/delivery-error"
+        return self._request("PATCH", url, json={"reason": reason[:500]})
 
     def fulfill_recorded_clip_request(
         self,
@@ -711,7 +756,7 @@ class TTTApiClient:
         return self._request("GET", url)
 
     def claim_highlight(
-        self, reel_id: str, camera_id: str, machine_id: str | None = None
+        self, reel_id: str, camera_id: str | None, machine_id: str | None = None
     ) -> dict[str, Any] | None:
         """Atomically transition a highlight reel from pending → generating.
 
@@ -726,7 +771,11 @@ class TTTApiClient:
         no longer pending) — callers should check for None and skip rendering.
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}/claim"
-        body = {"camera_id": camera_id, "machine_id": machine_id}
+        # No camera when this install can't tell which of its cameras recorded the
+        # reel (a moment-tagger reel's clips name none): TTT decides by machine_id.
+        body: dict[str, Any] = {"machine_id": machine_id}
+        if camera_id:
+            body["camera_id"] = camera_id
         logger.debug("Claiming highlight reel %s", reel_id)
         try:
             return self._request("POST", url, json=body)
@@ -739,7 +788,7 @@ class TTTApiClient:
             raise
 
     def report_blocker(
-        self, reel_id: str, camera_id: str, reason: str
+        self, reel_id: str, camera_id: str | None, reason: str
     ) -> dict[str, Any] | None:
         """Report that this install cannot render the reel (e.g. missing source video).
 
@@ -750,7 +799,9 @@ class TTTApiClient:
         returns None — a failed blocker report must not kill the render loop.
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}/report-blocker"
-        body = {"camera_id": camera_id, "reason": reason[:500]}
+        body: dict[str, Any] = {"reason": reason[:500]}
+        if camera_id:
+            body["camera_id"] = camera_id
         logger.debug("Reporting blocker for reel %s: %s", reel_id, reason)
         try:
             return self._request("POST", url, json=body)

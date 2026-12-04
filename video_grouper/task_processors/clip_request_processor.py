@@ -63,6 +63,11 @@ class ClipRequestProcessor(QueueProcessor):
         # Requests already reported as waiting for their game video. A pending
         # request comes back on every poll; say it once, not once per poll.
         self._waiting_for_video: set[str] = set()
+        # The last delivery problem told to TTT, by request: a request that fails
+        # the same way on every poll is reported once, not once per poll.
+        self._reported_problem: dict[str, str] = {}
+        # Why the last upload helper returned None (shown to the requester).
+        self._upload_error = ""
 
     @property
     def queue_type(self) -> QueueType:
@@ -101,10 +106,20 @@ class ClipRequestProcessor(QueueProcessor):
             else:
                 recording_dir = self._resolve_recording_dir(req)
                 if not recording_dir:
+                    await self._report_problem(
+                        work_item,
+                        "Waiting for the game's recording: the camera manager's "
+                        "Soccer-Cam computer doesn't have it.",
+                    )
                     return
                 source_path = self._find_source_video(recording_dir)
                 if not source_path:
                     self._notify_missing_footage(req, recording_dir)
+                    await self._report_problem(
+                        work_item,
+                        "Waiting for the game video: the camera manager's "
+                        "Soccer-Cam cuts clips once the game has been trimmed.",
+                    )
                     return
             self._waiting_for_video.discard(req_id)
 
@@ -135,6 +150,7 @@ class ClipRequestProcessor(QueueProcessor):
             segments = req.get("segments", [])
             if not segments:
                 logger.warning(f"Clip request {req_id} has no segments, skipping")
+                await self._report_problem(work_item, "The request has no clips in it.")
                 return
 
             clip_paths = await self._extract_segments(source_path, segments, req_id)
@@ -145,7 +161,17 @@ class ClipRequestProcessor(QueueProcessor):
                 if source is not None:
                     # The same footage and segments fail the same way on every poll
                     # (a segment past the end of the video): hand it back once.
-                    await self._release(work_item, "segments could not be cut")
+                    await self._release(
+                        work_item,
+                        "Soccer-Cam could not cut every clip from the recording; "
+                        "the camera manager can deliver it by hand.",
+                    )
+                else:
+                    await self._report_problem(
+                        work_item,
+                        f"Soccer-Cam could cut only {len(clip_paths)} of "
+                        f"{len(segments)} clips from the game video.",
+                    )
                 return
 
             # Dispatch on delivery method
@@ -158,10 +184,18 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"
                 )
+                await self._report_problem(
+                    work_item,
+                    f"This Soccer-Cam version can't deliver by {delivery_method!r}.",
+                )
                 return
 
             if result is None:
-                # Upload failure already logged; leave request in_progress for retry
+                # Upload failure already logged; the request stays in progress and is
+                # tried again on the next poll. Tell the requester why it's late.
+                await self._report_problem(
+                    work_item, self._upload_error or "The upload failed."
+                )
                 return
             fulfilled_url, upload_paths = result
 
@@ -171,6 +205,7 @@ class ClipRequestProcessor(QueueProcessor):
                 await self.work.complete(
                     work_item, {"url": fulfilled_url, "notes": notes}
                 )
+                self._reported_problem.pop(req_id, None)
                 logger.info(f"Fulfilled clip request {req_id}: {fulfilled_url}")
             except Exception as e:
                 logger.error(f"Failed to fulfill clip request {req_id}: {e}")
@@ -190,6 +225,24 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(f"Error processing clip request {req_id}: {e}", exc_info=True)
         finally:
             self._cleanup_temp_files(clip_paths, upload_paths)
+
+    async def _report_problem(self, work_item: WorkItem, reason: str) -> None:
+        """Tell the requester why this attempt didn't deliver a request (once per
+        reason). Only for requests on the game-session queue: the request keeps
+        its status and is tried again on the next poll. An exact-recording
+        request reports its reason when its claim is released instead."""
+        if work_item.payload.get("recording_source") is not None:
+            return
+        if self._reported_problem.get(work_item.id) == reason:
+            return
+        try:
+            await self.work.blocked(work_item, reason)
+        except Exception as e:
+            logger.warning(
+                f"Could not report the problem with clip request {work_item.id}: {e}"
+            )
+            return
+        self._reported_problem[work_item.id] = reason
 
     async def _release(self, work_item: WorkItem, reason: str) -> None:
         """Give a claimed exact-recording request back for manual fulfilment."""
@@ -211,6 +264,7 @@ class ClipRequestProcessor(QueueProcessor):
         google_drive_folder_id via the drive_uploader SDK client.
         """
         req_id = req["id"]
+        self._upload_error = ""
         upload_block = req.get("upload")
         credential_error = req.get("credential_error")
 
@@ -226,6 +280,9 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(
                 f"TTT could not mint a per-requester upload block for {req_id}: "
                 f"{credential_error}"
+            )
+            self._upload_error = (
+                f"Google Drive delivery isn't possible yet: {credential_error}"
             )
             return None
 
@@ -246,6 +303,9 @@ class ClipRequestProcessor(QueueProcessor):
         folder_id = self.config.ttt.google_drive_folder_id
         if not folder_id:
             logger.error("Google Drive folder ID not configured for TTT")
+            self._upload_error = (
+                "The camera manager's Soccer-Cam has no Google Drive folder set up."
+            )
             return None
 
         share_urls = []
@@ -258,6 +318,9 @@ class ClipRequestProcessor(QueueProcessor):
                 share_urls.append(url)
             except Exception as e:
                 logger.error(f"Failed to upload {filename} to Drive: {e}")
+                self._upload_error = (
+                    "The Google Drive upload failed; it will be retried."
+                )
                 return None
 
         fulfilled_url = share_urls[0] if len(share_urls) == 1 else ", ".join(share_urls)
@@ -271,6 +334,7 @@ class ClipRequestProcessor(QueueProcessor):
         The URL is single-shot so multi-segment requests always compile first.
         """
         req_id = req["id"]
+        self._upload_error = "The Google Drive upload failed; it will be retried."
         from ..utils.resumable_upload import (
             ResumableUploadError,
             upload_to_resumable_url,
@@ -315,9 +379,13 @@ class ClipRequestProcessor(QueueProcessor):
         Returns (fulfilled_url, upload_paths) or None on failure.
         """
         req_id = req["id"]
+        self._upload_error = "The YouTube upload failed; it will be retried."
         if not self.youtube_uploader:
             logger.error(
                 f"YouTube delivery requested for {req_id} but no YouTube uploader configured"
+            )
+            self._upload_error = (
+                "The camera manager's Soccer-Cam isn't connected to YouTube."
             )
             return None
 

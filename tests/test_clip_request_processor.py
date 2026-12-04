@@ -550,7 +550,15 @@ class TestProcessRequestDispatch:
         ):
             await proc._process_request(req)
 
-        assert work.calls == [WorkCall("claim", CLIP, req["id"])]
+        assert work.calls == [
+            WorkCall("claim", CLIP, req["id"]),
+            WorkCall(
+                "blocked",
+                CLIP,
+                req["id"],
+                ("Soccer-Cam could cut only 1 of 2 clips from the game video.", None),
+            ),
+        ]
         drive.upload_and_share.assert_not_called()
 
     @pytest.mark.asyncio
@@ -805,7 +813,14 @@ class TestProcessRequestDispatch:
             await asyncio.sleep(0)  # let the background notification run
 
         extract.assert_not_awaited()
-        assert work.calls == []
+        # Nothing claimed; the requester is told why, once however often it's polled.
+        assert [(c.verb, c.args[0]) for c in work.calls] == [
+            (
+                "blocked",
+                "Waiting for the game video: the camera manager's Soccer-Cam cuts "
+                "clips once the game has been trimmed.",
+            )
+        ]
         ntfy.send_notification.assert_called_once()
         title, body = ntfy.send_notification.call_args.args
         assert "waiting" in title.lower()
@@ -824,12 +839,12 @@ class TestProcessRequestDispatch:
         extract = AsyncMock(return_value="ok")
         with patch("video_grouper.utils.ffmpeg_utils.extract_clip", new=extract):
             await proc._process_request(req)
-            assert work.calls == []
+            assert [c.verb for c in work.calls] == ["blocked"]
             raw.write_bytes(b"\x00" * 16)  # the trim finishes
             await proc._process_request(req)
 
         assert extract.await_args.args[0] == str(raw)
-        assert [c.verb for c in work.calls] == ["claim", "complete"]
+        assert [c.verb for c in work.calls] == ["blocked", "claim", "complete"]
 
     @pytest.mark.asyncio
     async def test_claim_error_stops_the_request(self, tmp_path):
