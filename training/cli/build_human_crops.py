@@ -1,19 +1,21 @@
 r"""Emit detector-training crops from HUMAN far-label labels and append them to a crop store.
 
-The far-label tool (``cli/build_far_label_queue`` + ``far-label.html``) produces human GT on exactly
-the frames AutoCam struggles with. This turns those labels into training crops so a fine-tune injects
+The far-label tool (``far-label.html``) records a person's judgment on exactly the hard far-ball frames. This turns those labels into training crops so a fine-tune injects
 the human signal on the hard cases:
 
-  * ``ball``        -> POSITIVE crop (Gaussian at the human-placed ball).
+  * ``ball``        -> POSITIVE crop (Gaussian at the ball position a person set or confirmed).
   * ``obscured``    -> NEGATIVE crop at the human best-guess position (the ball is behind a player —
                        the detector must NOT fire there; teaches "that player is not the ball").
-  * ``not_visible`` / ``out_of_play`` -> NEGATIVE crop at AutoCam's hint (its false-fire that frame).
+  * ``not_visible`` / ``out_of_play`` -> NEGATIVE crop centred on the frame's
+                                        pre-seeded hint from a reference model; the person judged
+                                        the ball not visible or out of play on that frame.
 
 Held-out games MUST be excluded (``--exclude`` regex) so the eval isn't leaked. Decodes each set's
 clip from its manifest (self-contained coord system) and writes crops in the ``HeatmapCropDataset``
 format ({file, x, y|null, split}) so the existing trainer consumes them unchanged.
 
-    python -m training.cli.build_human_crops --out G:/ballresearch/distill/crops_reolink
+    # RESEARCH_DIR = your research scratch directory
+    python -m training.cli.build_human_crops --out $RESEARCH_DIR/crops_reolink
 """
 
 from __future__ import annotations

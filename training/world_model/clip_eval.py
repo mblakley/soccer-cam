@@ -1,10 +1,10 @@
-"""Score the world-model on an AutoCam-loses-ball clip vs human GT and AutoCam.
+"""Score the world-model on a hard-ball clip vs human GT and the app viewport.
 
-The gold-standard validation (``autocam_loses_ball.md``): for a clip Mark flagged
-where AutoCam visibly loses the ball, we dump per-frame J peaks + MOG2 motion blobs
-(``<set>.json``), Mark labels the true ball position via the far-label app
-(``labels.json``), and we compare the world-model track to AutoCam's logged viewport
-(``autocam_<set>.json``) on the viewport-area metric (recall at a radius sweep up to
+The gold-standard validation (``reference_loses_ball.md``): for a clip Mark flagged
+where the app's framing visibly loses the ball, we dump per-frame J peaks + MOG2 motion
+blobs (``<set>.json``), Mark labels the true ball position via the far-label app
+(``labels.json``), and we compare the world-model track to the app's logged
+viewport (the clip's viewport file) on the viewport-area metric (recall at a radius sweep up to
 R=400, the rendered-crop scale, per *viewport/area recall is the real metric*).
 
 This generalises :mod:`iron_eval` (Irondequoit) to the far-label clip format, so the
@@ -13,10 +13,15 @@ same harness scores every clip in the registry. Inputs (all SOURCE-pixel coords)
 - ``--peaks <set>.json``   ``{lo, hi, polygon, frames:{idx:{j:[[x,y,s]..], m:[[x,y,area]..]}}}``
 - ``--labels labels.json`` far-label GT: ``[{frame_idx, action, x, y}]`` (action
   ``ball`` = positioned GT; ``not_visible`` = occluded, no position, excluded from recall)
-- ``--autocam autocam_<set>.json`` (optional)  ``{frame: [x, y]}`` AutoCam viewport
+- ``--reference VIEWPORT`` (optional)  ``{frame: [x, y]}`` app viewport — the
+  clip's viewport file
 
-    python -m training.world_model.clip_eval --peaks spc_clip1.json \
-        --labels labels.json --autocam autocam_clip1.json
+    # Bash, run from the repository root; set the three paths to your clip's files (templates).
+    PEAKS=path/to/spc_clip1.json
+    LABELS=path/to/spc_clip1/labels.json
+    VIEWPORT=path/to/the/clip/viewport.json
+    python -m training.world_model.clip_eval --peaks "$PEAKS" \
+        --labels "$LABELS" --reference "$VIEWPORT"
 
 Pure numpy. No GPU — candidates are precomputed by the dump harness.
 """
@@ -100,7 +105,7 @@ def load_gt(labels_path: str) -> list[tuple[int, float, float]]:
     return sorted(gt)
 
 
-def load_autocam(path: str) -> dict[int, tuple[float, float]]:
+def load_reference(path: str) -> dict[int, tuple[float, float]]:
     with open(path) as f:
         ac = json.load(f)
     return {int(k): (float(v[0]), float(v[1])) for k, v in ac.items()}
@@ -146,17 +151,27 @@ def candidate_recall(cands: list[list[Candidate]], gt, lo: int) -> None:
         print(f"    candidate-recall @R{rad}: {hit / tot:.3f} ({hit}/{tot})")
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     ap.add_argument("--peaks", required=True)
     ap.add_argument("--labels", required=True)
-    ap.add_argument("--autocam", default="")
+    ap.add_argument(
+        "--reference",
+        default="",
+        help="the clip's viewport file: {frame: [x, y]} app viewport",
+    )
+    # Hidden alias so previously saved commands keep working.
+    ap.add_argument("--autocam", dest="reference", help=argparse.SUPPRESS)
     ap.add_argument(
         "--polygon",
         default="",
         help="override polygon json (else use the one in --peaks)",
     )
-    A = ap.parse_args()
+    return ap
+
+
+def main() -> None:
+    A = build_parser().parse_args()
 
     lo, hi, appearance, action, poly = load_clip(A.peaks)
     gt = load_gt(A.labels)
@@ -187,10 +202,10 @@ def main() -> None:
     print(f"\nviewport area-recall (veryfar) at R = {RADII} px:")
 
     fw, fh = 7680.0, 2160.0
-    if A.autocam:
-        ac = load_autocam(A.autocam)
+    if A.reference:
+        ac = load_reference(A.reference)
         report(
-            "AutoCam (logged viewport)",
+            "app viewport (logged)",
             {f: ac[f] for f in ac if f in {g[0] for g in gt}},
             gt,
         )

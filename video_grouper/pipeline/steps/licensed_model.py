@@ -2,7 +2,10 @@
 
 Any step whose config carries a ``model_key`` acquires its model the same
 way: run the :class:`SecureLoader` against the step context's entitlements
-port and use the decrypted in-memory session. This module holds that one path
+port and use the decrypted in-memory session. The encrypted artifact is cached
+on disk by its sha256 (``<storage_path>/model_cache``), so a model version is
+not downloaded again while it stays cached; it is still decrypted in memory on every run, and a licence is
+still requested every run. This module holds that one path
 so each step doesn't re-implement it (``detect`` and ``field_detect`` today).
 
 A model file may also carry a small companion payload in its ONNX metadata
@@ -51,6 +54,7 @@ def acquire_licensed_model(
     ``version``, ``tier``, ``provider``). ``pipeline_version`` defaults to this
     install's version. ``step_name`` only scopes the log/error messages.
     """
+    from video_grouper.ball_tracking.model_cache import ModelCache, cache_dir
     from video_grouper.ball_tracking.secure_loader import SecureLoader
 
     entitlements = ctx.entitlements
@@ -66,6 +70,7 @@ def acquire_licensed_model(
         entitlements,
         ctx.signing_public_keys,
         state_storage_path=str(ctx.storage_path),
+        cache=ModelCache(cache_dir(ctx.storage_path)),
     )
     loaded = loader.acquire(
         model_key,

@@ -5,7 +5,7 @@ model comparison, or a detector + a render sharing one decode).
 This is the in-memory complement to the file-based step handoff. The step's *boundary* stays
 file-in / files-out — so the runner's resumability + output validation are unchanged — while
 *inside* the step the costly decode is shared across consumers. Rendering one game three ways
-(AutoCam dets / model A / model B) is then a single ``frame_fanout`` with three ``render``
+(model A / model B / model C) is then a single ``frame_fanout`` with three ``render``
 consumers: one HEVC decode instead of three.
 """
 
