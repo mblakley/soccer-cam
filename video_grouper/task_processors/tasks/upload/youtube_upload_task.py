@@ -180,7 +180,10 @@ class YoutubeUploadTask(BaseUploadTask):
         saved = {v for v in (uploaded.get("raw"), uploaded.get("processed")) if v}
         if not saved <= state.get_youtube_playable_ids():
             # Never confirmed playable (an upload saved by a version before
-            # 2026-12-04 has no availability record either): execute() checks.
+            # 2026-12-04 has no availability record either). Mark it unchecked,
+            # like a fresh upload, so execute() only asks YouTube about the saved
+            # ids instead of needing the local files to upload again.
+            state.mark_youtube_unchecked()
             return False
         self.youtube_video_id = uploaded.get("processed")
         self.raw_youtube_video_id = uploaded["raw"]
