@@ -112,18 +112,6 @@ COPY --from=builder /app/.venv /app/.venv
 COPY video_grouper/ /app/video_grouper/
 COPY --from=native /app/video_grouper/ball_tracking/_secure_loader_native*.so /app/video_grouper/ball_tracking/
 
-# The seam-calibration page (/stitch) loads its toolkit by path from
-# /app/reolink-firmware-patching (web/stitch_calibration.py). Only the modules it
-# imports go in, matching video_grouper/installer/SoccerCam.spec.
-COPY reolink-firmware-patching/vpe/lut2d.py \
-     reolink-firmware-patching/vpe/seam_echo.py \
-     reolink-firmware-patching/vpe/seam_layers.py \
-     reolink-firmware-patching/vpe/seam_metric.py \
-     reolink-firmware-patching/vpe/seam_vertical.py \
-     reolink-firmware-patching/vpe/stitch_apply.py \
-     /app/reolink-firmware-patching/vpe/
-COPY reolink-firmware-patching/runtime/camsh.py /app/reolink-firmware-patching/runtime/
-
 ENV PATH="/app/.venv/bin:${PATH}"
 
 # Fail the image build if the service would fall back to the Python loader.

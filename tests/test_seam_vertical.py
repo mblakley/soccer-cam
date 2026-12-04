@@ -18,18 +18,13 @@ there.
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-VPE_DIR = Path(__file__).resolve().parents[1] / "reolink-firmware-patching" / "vpe"
-sys.path.insert(0, str(VPE_DIR))
-
-from seam_vertical import (  # noqa: E402
+from video_grouper.stitch.seam_vertical import (
     MIN_VERTICAL_RATIO,
     dx_sensitivity,
     split_by_dx_sensitivity,
