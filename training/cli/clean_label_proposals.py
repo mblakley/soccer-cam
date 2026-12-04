@@ -35,6 +35,7 @@ import itertools
 import json
 import math
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -419,11 +420,7 @@ def cmd_propose(a) -> None:
             else list(range(lo - 2 if lo >= 2 else 0, hi + 1, a.stride))
         )
     else:
-        ranges = dd.active_play_ranges(segs, gj.get("game_state"))
-        if not ranges:
-            raise SystemExit(
-                "no game_state halves for this game: refusing (active play only)"
-            )
+        ranges = in_play_ranges(gj, a.ko_guard_s)
         if a.burst > 1:
             # short dense bursts (burst frames, burst_step apart) spread evenly over active play,
             # so the tracker can confirm a proposal over time; --target-frames sets the spacing
@@ -1088,6 +1085,38 @@ def _verified_rows(path: Path, offsets: dict[str, int], min_k: int):
     return rows, sorted(set(seen))
 
 
+def in_play_ranges(gj: dict, ko_guard_s: float) -> list[tuple[int, int]]:
+    """Global-frame in-play windows: the human-set ``first_half``/``second_half`` from
+    ``game.json`` ``game_state``, each starting ``ko_guard_s`` after its kickoff boundary (the
+    ball waits on the centre spot before the kick: a dead ball, not play). Refuses a game whose
+    halves are missing or not human-set -- warm-up/halftime/post-game must be excluded, and only
+    a person's phase marks are trusted for that."""
+    halves = [
+        p
+        for p in gj.get("game_state") or []
+        if p.get("phase") in ("first_half", "second_half")
+    ]
+    if len(halves) != 2 or any(p.get("source") != "human" for p in halves):
+        raise SystemExit(
+            f"{gj['game_id']}: halves not human-set "
+            f"({[(p.get('phase'), p.get('source')) for p in halves]}); refusing"
+        )
+    fps = float(gj.get("fps") or 20.0)
+    guard = int(round(ko_guard_s * fps))
+    return [
+        (lo + guard, hi) for lo, hi in dd.active_play_ranges(gj["segments"], halves)
+    ]
+
+
+def filter_in_play(
+    rows: dict, frames: list[int], ranges
+) -> tuple[dict, list[int], int]:
+    """Keep only frames (and their rows) inside ``ranges``; returns the dropped-frame count."""
+    keep = [g for g in frames if any(lo <= g <= hi for lo, hi in ranges)]
+    ks = set(keep)
+    return {g: v for g, v in rows.items() if g in ks}, keep, len(frames) - len(keep)
+
+
 def _bursts(frames: list[int], max_gap: int) -> list[list[int]]:
     out: list[list[int]] = []
     for g in frames:
@@ -1183,14 +1212,20 @@ def cmd_link(a) -> None:
     if not geom.valid:
         raise SystemExit(f"{gj['game_id']}: invalid field geometry")
     rows, frames = _verified_rows(Path(a.props), offs, a.min_k)
-    labels, st = link_bursts(
-        rows,
-        frames,
-        geom,
-        min_backed=a.min_backed,
-        static_px=a.static_px,
-        min_moving_frac=a.min_moving_frac,
+    kw = {
+        "min_backed": a.min_backed,
+        "static_px": a.static_px,
+        "min_moving_frac": a.min_moving_frac,
+    }
+    all_labels, _ = link_bursts(rows, frames, geom, **kw)
+    rows, frames, dropped = filter_in_play(
+        rows, frames, in_play_ranges(gj, a.ko_guard_s)
     )
+    labels, st = link_bursts(rows, frames, geom, **kw)
+    st = st | {
+        "ko_guard_frames": dropped,
+        "ko_guard_labels": len(all_labels) - len(labels),
+    }
     dst = Path(a.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
     with dst.open("w") as fh:
@@ -1231,8 +1266,10 @@ def cmd_link_score(a) -> None:
         geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
         balls, novis = human_gt(game_dir, offs)
         edges = dd.field_edges(gj["field_polygon"])
+        ranges = in_play_ranges(gj, a.ko_guard_s)
         for mk in a.min_k:
             rows, frames = _verified_rows(Path(props), offs, mk)
+            rows, frames, _ = filter_in_play(rows, frames, ranges)
             gt_frames = [g for g in frames if g in balls or g in novis]
             for mb in a.min_backed:
                 for sp, mm in itertools.product(a.static_px, a.min_moving_frac):
@@ -1321,8 +1358,24 @@ def cmd_review_set(a) -> None:
         "static_px": a.static_px,
         "min_moving_frac": a.min_moving_frac,
     }
+
+    # what each filter removes (per band): kickoff guard, then the moving (dead-ball) test
+    def _bands(lab):
+        return Counter(depth_band(v[:2], edges) for v in lab.values())
+
+    loose = {**kw, "min_moving_frac": 0.0}
+    pre_guard, _ = link_bursts(rows, frames, geom, **kw)
+    rows, frames, guard_frames = filter_in_play(
+        rows, frames, in_play_ranges(gj, a.ko_guard_s)
+    )
+    no_moving, _ = link_bursts(rows, frames, geom, **loose)
     labels, st = link_bursts(rows, frames, geom, **kw)
     open_labels, _ = link_bursts(rows, frames, geom, infield_margin=1e9, **kw)
+    removed = {
+        "ko_guard_frames": guard_frames,
+        "ko_guard_removed": dict(_bands(pre_guard) - _bands(labels)),
+        "dead_ball_removed": dict(_bands(no_moving) - _bands(labels)),
+    }
 
     def band(xy):
         return depth_band(xy, edges)
@@ -1415,7 +1468,8 @@ def cmd_review_set(a) -> None:
         "full_frame": False,
         "review_all": True,
         "criteria": f"linked open-model labels, min_k {a.min_k} min_backed {a.min_backed} "
-        f"static_px {a.static_px} min_moving_frac {a.min_moving_frac}; far band all, "
+        f"static_px {a.static_px} min_moving_frac {a.min_moving_frac}; in play only "
+        f"(human halves, {a.ko_guard_s:g}s kickoff guard); far band all, "
         f"near/mid audit {len(audit)}",
         "hint_source": "open-model cascade + burst linker (machine hint; person confirms)",
         "polygon": poly,
@@ -1425,6 +1479,14 @@ def cmd_review_set(a) -> None:
         "frames": recs,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    # a person's earlier verdicts on frames that are still queued carry over (never re-asked)
+    carried = 0
+    if a.carry_from and (Path(a.carry_from) / "labels.json").exists():
+        old = json.loads((Path(a.carry_from) / "labels.json").read_text())
+        keep = [r for r in old if int(r["frame_idx"]) in want]
+        if keep:
+            (out / "labels.json").write_text(json.dumps(keep, indent=2))
+        carried = len(keep)
     print(
         json.dumps(
             {
@@ -1438,6 +1500,8 @@ def cmd_review_set(a) -> None:
                 "far_gate_off": far_off,
                 "far_gate_off_outside_polygon": far_off_outside,
                 "offfield_rows": st["offfield_rows"],
+                "carried_over": carried,
+                **removed,
             }
         )
     )
@@ -1485,6 +1549,12 @@ def main() -> None:
     )
     p.add_argument("--burst", type=int, default=1, help="active: frames per burst")
     p.add_argument("--burst-step", type=int, default=4)
+    p.add_argument(
+        "--ko-guard-s",
+        type=float,
+        default=15.0,
+        help="active: skip this long after each half's kickoff boundary (ball waiting = dead)",
+    )
     p.add_argument(
         "--target-frames", type=int, default=0, help="active+burst: total frames wanted"
     )
@@ -1561,6 +1631,7 @@ def main() -> None:
     lk.add_argument("--min-backed", type=int, required=True)
     lk.add_argument("--static-px", type=float, required=True)
     lk.add_argument("--min-moving-frac", type=float, default=0.0)
+    lk.add_argument("--ko-guard-s", type=float, default=15.0)
     ls = sub.add_parser("link-score")
     ls.add_argument("--props", nargs="+", required=True, help="gtburst cascade files")
     ls.add_argument("--game-dirs", nargs="+", required=True)
@@ -1568,6 +1639,7 @@ def main() -> None:
     ls.add_argument("--min-backed", nargs="+", type=int, default=[4, 5, 6])
     ls.add_argument("--static-px", nargs="+", type=float, default=[6.0, 15.0])
     ls.add_argument("--min-moving-frac", nargs="+", type=float, default=[0.0])
+    ls.add_argument("--ko-guard-s", type=float, default=15.0)
     ls.add_argument("--radius", type=float, default=30.0)
     ls.add_argument("--out", default=None)
     rs = sub.add_parser("review-set")
@@ -1579,6 +1651,10 @@ def main() -> None:
     rs.add_argument("--min-backed", type=int, required=True)
     rs.add_argument("--static-px", type=float, required=True)
     rs.add_argument("--min-moving-frac", type=float, default=0.0)
+    rs.add_argument("--ko-guard-s", type=float, default=15.0)
+    rs.add_argument(
+        "--carry-from", default=None, help="earlier set dir: reuse its verdicts"
+    )
     rs.add_argument("--audit-n", type=int, default=2)
     rs.add_argument("--seed", type=int, default=0)
     rs.add_argument("--crop-w", type=int, default=2048)
