@@ -607,3 +607,16 @@ def test_a_silent_uninstall_shows_no_window(tmp_path, flags):
 
 if sys.platform != "win32":  # pragma: no cover - the installer is Windows-only
     pytestmark = pytest.mark.skip(reason="NSIS installer is Windows-only")
+
+
+def test_an_upgrade_removes_the_formerly_bundled_camera_addon():
+    """Older builds bundled the camera add-on under _internal; an upgrade
+    copies over the old install, so it must delete those files first."""
+    body = _install()
+    payload = body.index(r'File /r "..\dist\SoccerCam\*"')
+    for line in (
+        r'RMDir /r "$INSTDIR\_internal\vpe"',
+        r'Delete "$INSTDIR\_internal\runtime\camsh.py"',
+    ):
+        assert line in body, line
+        assert body.index(line) < payload, f"{line} must run before the copy"
