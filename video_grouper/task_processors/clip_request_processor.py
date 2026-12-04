@@ -4,18 +4,23 @@ Requests arrive from the work source (``IWorkSource``, kind ``clip``) via the
 work poller; claim / complete go back through the same port."""
 
 import asyncio
+import hashlib
+import json
 import logging
 import os
 import tempfile
 
+from ..api_integrations.ttt_api import resolve_api_base_url
 from ..integrations.work import CLIP, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
 from .base_queue_processor import QueueProcessor
+from .clip_processor import UploadLedger
 from .queue_type import QueueType
 from .recording_locator import (
     ready_broadcast_for,
     resolve_recording_dir,
+    resolve_registered_source,
     trimmed_raw_for,
 )
 from .tasks.clip.clip_request_task import ClipRequestTask
@@ -42,6 +47,10 @@ class ClipRequestProcessor(QueueProcessor):
     5. Complete it with the delivered URL
     """
 
+    # Failures in a row to cut (or prepare) a delivery before an exact-recording
+    # request is taken to be uncuttable and handed back.
+    CUT_ATTEMPTS = 3
+
     def __init__(
         self,
         storage_path: str,
@@ -58,6 +67,10 @@ class ClipRequestProcessor(QueueProcessor):
         self.youtube_uploader = youtube_uploader
         self.ntfy_service = ntfy_service
         self.resource_manager = resource_manager
+        # Deliveries uploaded but not yet recorded by TTT (see _delivery_key).
+        self.delivery_ledger = UploadLedger(storage_path)
+        # Failures in a row to cut or prepare one delivery, by _delivery_key.
+        self._cut_failures: dict[str, int] = {}
         # Requests already reported as waiting for their game video. A pending
         # request comes back on every poll; say it once, not once per poll.
         self._waiting_for_video: set[str] = set()
@@ -86,16 +99,38 @@ class ClipRequestProcessor(QueueProcessor):
         clip_paths: list[str] = []
         upload_paths: list[str] = []
         try:
-            recording_dir = self._resolve_recording_dir(req)
-            if not recording_dir:
-                return
-
-            # Find the source video. Without one the request is not claimed:
-            # it stays pending and the next poll tries again.
-            source_path = self._find_source_video(recording_dir)
-            if not source_path:
-                self._notify_missing_footage(req, recording_dir)
-                return
+            source = req.get("recording_source")
+            # Already uploaded, only TTT's record of it failed: the footage isn't
+            # needed again (it may since have been archived away).
+            delivered = self.delivery_ledger.get(self._delivery_key(req))
+            source_path: str | None = None
+            if delivered is not None:
+                if source is not None and not isinstance(source, dict):
+                    return
+            elif source is not None:
+                if not isinstance(source, dict):
+                    return
+                source_path = await self._verified_source(source)
+                if not source_path:
+                    if req.get("status") == "in_progress":
+                        # TTT lists an in-progress exact-recording request only to
+                        # the machine that claimed it: ours, from an earlier attempt
+                        # (or before a restart). The footage is gone since, so hand
+                        # it back rather than hold it with nothing to cut.
+                        await self._release(work_item, "footage no longer verifiable")
+                        return
+                    self._notify_missing_footage(
+                        req, str(source.get("recording_group_dir") or "")
+                    )
+                    return
+            else:
+                recording_dir = self._resolve_recording_dir(req)
+                if not recording_dir:
+                    return
+                source_path = self._find_source_video(recording_dir)
+                if not source_path:
+                    self._notify_missing_footage(req, recording_dir)
+                    return
             self._waiting_for_video.discard(req_id)
 
             # Mark as in_progress (a request already in_progress -- ours, being
@@ -106,8 +141,14 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.error(f"Failed to start clip request {req_id}: {e}")
                 return
             if claimed is None:
-                logger.info(f"Clip request {req_id} taken by another worker")
+                logger.info(f"Clip request {req_id} is no longer available")
                 return
+            if source is not None:
+                if claimed.get("recording_source") != source:
+                    logger.warning("TTT changed the source for clip request %s", req_id)
+                    await self._release(work_item, "TTT returned another source")
+                    return
+                req = claimed
 
             # Extract clips
             segments = req.get("segments", [])
@@ -115,17 +156,74 @@ class ClipRequestProcessor(QueueProcessor):
                 logger.warning(f"Clip request {req_id} has no segments, skipping")
                 return
 
+            delivery_key = self._delivery_key(req)
+            delivered = self.delivery_ledger.get(delivery_key)
+            if delivered is None and source is not None:
+                source_path = await self._verified_source(source)
+                if not source_path:
+                    # The footage went away while the claim was in flight (an archive
+                    # reclaim, say): give the claim back rather than hold it.
+                    await self._release(work_item, "footage no longer verifiable")
+                    return
+            elif delivered is None and source_path is None:
+                # A saved delivery that no longer matches: cut anew, if we can.
+                recording_dir = self._resolve_recording_dir(req)
+                source_path = (
+                    self._find_source_video(recording_dir) if recording_dir else None
+                )
+                if not source_path:
+                    return
+            if delivered is not None:
+                # Already uploaded; only TTT's record of it failed. Don't cut and
+                # upload a second copy.
+                logger.info(f"Clip request {req_id} already uploaded: {delivered}")
+                await self._complete(work_item, delivered, len(segments), delivery_key)
+                return
+
             clip_paths = await self._extract_segments(source_path, segments, req_id)
-            if not clip_paths:
-                logger.error(f"No clips extracted for request {req_id}")
+            if len(clip_paths) != len(segments):
+                logger.error(
+                    f"Request {req_id} is missing clips: extracted {len(clip_paths)} of {len(segments)}"
+                )
+                if source is not None:
+                    # A segment past the end of the video fails the same way on every
+                    # poll; a timeout or a busy disk may not. Hand it back only after
+                    # CUT_ATTEMPTS failures in a row of this same delivery.
+                    if self._count_cut_failure(delivery_key) >= self.CUT_ATTEMPTS:
+                        await self._release(work_item, "segments could not be cut")
                 return
 
             # Dispatch on delivery method
             delivery_method = req.get("delivery_method", "external_storage")
-            if delivery_method == "youtube":
-                result = await self._upload_via_youtube(req, clip_paths)
-            elif delivery_method == "external_storage":
-                result = await self._upload_via_drive(req, clip_paths)
+            if delivery_method in ("youtube", "external_storage"):
+                try:
+                    if delivery_method == "youtube":
+                        result = await self._upload_via_youtube(
+                            req, clip_paths, delivery_key
+                        )
+                    else:
+                        result = await self._upload_via_drive(
+                            req, clip_paths, delivery_key
+                        )
+                except Exception as e:
+                    # Joining the clips (FFmpeg) failed. It may pass next time (a
+                    # timeout, a full disk); CUT_ATTEMPTS failures in a row of this
+                    # delivery hand an exact-recording request back.
+                    failures = self._count_cut_failure(delivery_key)
+                    logger.error(
+                        f"Could not prepare clip request {req_id} for delivery "
+                        f"(failure {failures} of {self.CUT_ATTEMPTS}): {e}",
+                        exc_info=True,
+                    )
+                    if source is not None and failures >= self.CUT_ATTEMPTS:
+                        await self._release(
+                            work_item, "clips could not be prepared for delivery"
+                        )
+                    return
+                else:
+                    # Cut and prepared: the run of cut/prepare failures is over,
+                    # whatever the upload's outcome.
+                    self._cut_failures.pop(delivery_key, None)
             else:
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"
@@ -136,16 +234,10 @@ class ClipRequestProcessor(QueueProcessor):
                 # Upload failure already logged; leave request in_progress for retry
                 return
             fulfilled_url, upload_paths = result
-
-            # Fulfill the request
-            notes = f"{len(segments)} clip(s) extracted and uploaded"
-            try:
-                await self.work.complete(
-                    work_item, {"url": fulfilled_url, "notes": notes}
-                )
-                logger.info(f"Fulfilled clip request {req_id}: {fulfilled_url}")
-            except Exception as e:
-                logger.error(f"Failed to fulfill clip request {req_id}: {e}")
+            self.delivery_ledger.record(delivery_key, fulfilled_url)
+            if not await self._complete(
+                work_item, fulfilled_url, len(segments), delivery_key
+            ):
                 return
 
             # Notify success
@@ -163,8 +255,61 @@ class ClipRequestProcessor(QueueProcessor):
         finally:
             self._cleanup_temp_files(clip_paths, upload_paths)
 
+    def _count_cut_failure(self, delivery_key: str) -> int:
+        """Count one more failure in a row to cut or prepare this delivery; at
+        CUT_ATTEMPTS the count starts over (the caller gives up on it)."""
+        failures = self._cut_failures.get(delivery_key, 0) + 1
+        if failures >= self.CUT_ATTEMPTS:
+            self._cut_failures.pop(delivery_key, None)
+        else:
+            self._cut_failures[delivery_key] = failures
+        return failures
+
+    @staticmethod
+    def _delivery_key(req: dict) -> str:
+        """Ledger key of one delivery: the request with exactly this footage, these
+        segments and this method. An edited request is a new delivery."""
+        what = json.dumps(
+            [
+                req.get("recording_source"),
+                # The directory _resolve_recording_dir cuts a game-session request from.
+                (req.get("game_session") or {}).get("recording_group_dir"),
+                req.get("segments"),
+                req.get("delivery_method"),
+                bool(req.get("is_compilation", False)),  # one video or one per clip
+            ],
+            sort_keys=True,
+            default=str,
+        )
+        return f"request:{req['id']}:{hashlib.sha256(what.encode()).hexdigest()[:16]}"
+
+    async def _complete(
+        self, work_item: WorkItem, url: str, clip_count: int, delivery_key: str
+    ) -> bool:
+        """Tell TTT the request is delivered; forget the saved upload once it has."""
+        notes = f"{clip_count} clip(s) extracted and uploaded"
+        try:
+            await self.work.complete(work_item, {"url": url, "notes": notes})
+        except Exception as e:
+            logger.error(
+                f"Failed to fulfill clip request {work_item.id} (the upload is kept "
+                f"and reused on the next try): {e}"
+            )
+            return False
+        logger.info(f"Fulfilled clip request {work_item.id}: {url}")
+        self.delivery_ledger.forget(delivery_key)
+        self.delivery_ledger.forget_prefix(f"{delivery_key}:part:")
+        return True
+
+    async def _release(self, work_item: WorkItem, reason: str) -> None:
+        """Give a claimed exact-recording request back for manual fulfilment."""
+        try:
+            await self.work.blocked(work_item, reason)
+        except Exception as e:
+            logger.error(f"Failed to release clip request {work_item.id}: {e}")
+
     async def _upload_via_drive(
-        self, req: dict, clip_paths: list[str]
+        self, req: dict, clip_paths: list[str], delivery_key: str | None = None
     ) -> tuple[str, list[str]] | None:
         """Upload clips to Google Drive. Returns (fulfilled_url, upload_paths) or None on failure.
 
@@ -214,13 +359,22 @@ class ClipRequestProcessor(QueueProcessor):
             return None
 
         share_urls = []
-        for path in upload_paths:
+        for index, path in enumerate(upload_paths):
             filename = os.path.basename(path)
+            # Each file's link is saved as it is shared, so a stop part way
+            # through doesn't upload the ones already in Drive again.
+            part_key = f"{delivery_key}:part:{index}" if delivery_key else None
+            saved = self.delivery_ledger.get(part_key) if part_key else None
+            if saved:
+                share_urls.append(saved)
+                continue
             try:
                 url = await asyncio.to_thread(
                     self.drive_uploader.upload_and_share, path, folder_id, filename
                 )
                 share_urls.append(url)
+                if part_key and url:
+                    self.delivery_ledger.record(part_key, url)
             except Exception as e:
                 logger.error(f"Failed to upload {filename} to Drive: {e}")
                 return None
@@ -273,7 +427,7 @@ class ClipRequestProcessor(QueueProcessor):
         return fulfilled_url, upload_paths
 
     async def _upload_via_youtube(
-        self, req: dict, clip_paths: list[str]
+        self, req: dict, clip_paths: list[str], delivery_key: str | None = None
     ) -> tuple[str, list[str]] | None:
         """Upload a single video to YouTube. Always produces one video (compiles if multi-segment).
 
@@ -306,12 +460,30 @@ class ClipRequestProcessor(QueueProcessor):
                 description,
                 None,  # tags
                 "unlisted",  # privacy_status
+                # Saved the moment YouTube returns the id, before its processing
+                # check: a stop in between reuses the upload instead of sending
+                # it again (the saved delivery is checked before any upload).
+                on_video_id=(
+                    (
+                        lambda vid: self.delivery_ledger.record(
+                            delivery_key, f"https://youtu.be/{vid}"
+                        )
+                    )
+                    if delivery_key
+                    else None
+                ),
             )
         except Exception as e:
+            if delivery_key:
+                self.delivery_ledger.forget(delivery_key)
             logger.error(f"YouTube upload failed for request {req_id}: {e}")
             return None
 
         if not video_id:
+            # YouTube discarded it after returning an id (or the upload failed):
+            # drop the id saved as it came back, so the next try uploads again.
+            if delivery_key:
+                self.delivery_ledger.forget(delivery_key)
             logger.error(f"YouTube upload returned no video id for request {req_id}")
             return None
 
@@ -321,19 +493,15 @@ class ClipRequestProcessor(QueueProcessor):
         """Build YouTube title + description from request context."""
         game = req.get("game_session") or {}
         opponent = game.get("opponent_name") or "Opponent"
-        game_date = game.get("start_time") or ""
-        # start_time is ISO; take date portion if present
-        date_part = game_date.split("T")[0] if "T" in game_date else game_date
+        game_date = game.get("game_date") or game.get("start_time") or ""
+        date_part = game_date.split("T", 1)[0]
         seg_count = len(req.get("segments", []))
         if seg_count > 1:
             title = f"vs {opponent} — highlights ({date_part})".strip(" ()—")
         else:
             label = (req.get("segments") or [{}])[0].get("label") or "clip"
             title = f"vs {opponent} — {label} ({date_part})".strip(" ()—")
-        description_parts = [f"{seg_count} clip(s) from the game."]
-        if notes := req.get("notes"):
-            description_parts.append(f"Notes: {notes}")
-        return title, "\n".join(description_parts)
+        return title, f"{seg_count} clip(s) from the game."
 
     def _cleanup_temp_files(
         self, clip_paths: list[str], upload_paths: list[str]
@@ -352,6 +520,18 @@ class ClipRequestProcessor(QueueProcessor):
                     os.remove(path)
                 except OSError:
                     pass
+
+    async def _verified_source(self, source: dict) -> str | None:
+        return await asyncio.to_thread(
+            resolve_registered_source,
+            self.storage_path,
+            [
+                self.config.archive.path,
+                *(team.archive_path for team in self.config.teams.values()),
+            ],
+            resolve_api_base_url(self.config.ttt.api_base_url),
+            source,
+        )
 
     def _resolve_recording_dir(self, req: dict) -> str | None:
         """Resolve the recording group directory to an absolute path."""
@@ -436,13 +616,13 @@ class ClipRequestProcessor(QueueProcessor):
                 )
                 continue
 
-            label = seg.get("label", f"clip_{i + 1}")
+            label = seg.get("label") or "clip"
             safe_label = "".join(
                 c if c.isalnum() or c in "-_" else "_" for c in str(label)
             )
             output_path = os.path.join(
                 tempfile.gettempdir(),
-                f"ttt_{req_id[:8]}_{safe_label}.mp4",
+                f"ttt_{req_id[:8]}_{i + 1}_{safe_label}.mp4",
             )
 
             try:

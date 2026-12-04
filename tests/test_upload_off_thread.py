@@ -77,7 +77,10 @@ class TestClipProcessorUploadOffThread:
 
     @pytest.mark.asyncio
     async def test_upload_releases_event_loop(self, tmp_path):
-        from video_grouper.task_processors.clip_processor import ClipProcessor
+        from video_grouper.task_processors.clip_processor import (
+            ClipProcessor,
+            UploadLedger,
+        )
 
         def blocking_upload(*args, **kwargs):
             time.sleep(_BLOCK_SECONDS)
@@ -94,12 +97,13 @@ class TestClipProcessorUploadOffThread:
         processor = ClipProcessor.__new__(ClipProcessor)
         processor.youtube_uploader = uploader
         processor.config = config
+        processor.upload_ledger = UploadLedger(str(tmp_path))
 
         video = tmp_path / "clip.mp4"
         video.write_bytes(b"x" * 1024)
 
         result, ticks = await _run_heartbeat_while(
-            processor._upload_to_youtube(str(video), "title", "desc")
+            processor._upload_to_youtube("clip:c1", str(video), "title", "desc")
         )
         assert result == "fake_video_id"
         assert ticks >= _HEARTBEAT_MIN_TICKS, (
@@ -151,13 +155,18 @@ class TestYoutubeUploadTaskOffThread:
         )
 
         # Reference passed to to_thread: `asyncio.to_thread(...,\n  uploader.upload_video,`.
-        # Soccer-cam uploads processed + raw, so we expect exactly 2.
+        # Both uploads (processed + raw) go through the task's one _upload
+        # helper (it records a video YouTube rejects right after the upload),
+        # so one off-thread call site serves both.
         to_thread_uploads = re.findall(
             r"asyncio\.to_thread\s*\(\s*uploader\.upload_video\s*,", src
         )
-        assert len(to_thread_uploads) == 2, (
-            f"Expected exactly 2 `asyncio.to_thread(uploader.upload_video, ...)` "
-            f"call sites (processed + raw uploads), found {len(to_thread_uploads)}."
+        assert len(to_thread_uploads) == 1, (
+            f"Expected the one `asyncio.to_thread(uploader.upload_video, ...)` "
+            f"call site (the _upload helper), found {len(to_thread_uploads)}."
+        )
+        assert len(re.findall(r"self\._upload\s*\(", src)) == 2, (
+            "processed and raw uploads must both go through _upload"
         )
 
         # Reference passed to to_thread for playlist creation.

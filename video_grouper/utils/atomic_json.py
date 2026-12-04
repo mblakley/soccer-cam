@@ -64,6 +64,8 @@ def update_json(
     path: str,
     mutate: Callable[[dict], None],
     default: dict | None = None,
+    *,
+    strict: bool = False,
 ) -> dict:
     """Read-modify-write a JSON dict at *path* under a single ``FileLock``.
 
@@ -71,6 +73,8 @@ def update_json(
     file is missing/corrupt) and edits it in place. The result is written
     atomically and returned. Holding the lock across the whole read-modify-write
     is what makes concurrent updates safe.
+
+    With *strict*, a corrupt file or lock timeout raises to the caller.
     """
     base = dict(default or {})
     try:
@@ -81,10 +85,16 @@ def update_json(
                     with open(path, encoding="utf-8") as f:
                         data = json.load(f)
                 except (json.JSONDecodeError, FileNotFoundError):
+                    if strict:
+                        raise
                     data = dict(default or {})
+            if strict and not isinstance(data, dict):
+                raise ValueError(f"Expected a JSON object at {path}")
             mutate(data)
             _write_atomic(path, data)
             return data
     except TimeoutError as e:
+        if strict:
+            raise
         logger.error("Timeout updating %s: %s", path, e)
         return base

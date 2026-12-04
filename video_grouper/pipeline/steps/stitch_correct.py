@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.utils.recording_timeline import read_media_spans, save_media_spans
 
 if TYPE_CHECKING:
     # Type-only: av is imported lazily inside the helpers below so this module
@@ -334,6 +335,8 @@ class StitchCorrectStep(PipelineStep[StitchCorrectStepConfig]):
             )
             return True
 
+        # The stitch rewrite keeps the presentation timestamps while changing pixels.
+        save_media_spans(str(out_path), read_media_spans(str(in_path)))
         manifest.put("stitched_path", str(out_path))
         manifest.put("input_path", str(out_path))
         return True

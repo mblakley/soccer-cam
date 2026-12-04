@@ -867,6 +867,121 @@ class TestDestinationIsUniquePerGroup:
         assert not os.path.exists(second)
 
     @pytest.mark.asyncio
+    async def test_two_installs_same_named_captures_get_their_own_folders(
+        self, temp_storage, archive_root, tmp_path
+    ):
+        """Two installs sharing one archive root can each have a group named for the
+        same start time. Their markers name different TTT recordings, so the second
+        is another capture, not a retry of the first: it never overwrites the first's
+        archive, and each folder names its own recording."""
+        name = "2026.07.12-10.00.00"
+        other_storage = tmp_path / "second-install"
+        other_storage.mkdir()
+        first = await _make_group(temp_storage, name, payload=b"A" * 4096)
+        second = await _make_group(str(other_storage), name, payload=b"B" * 8192)
+        for group, recording in ((first, "rec-install-1"), (second, "rec-install-2")):
+            state_path = Path(group, "state.json")
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state["ttt_recording_id"] = recording
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        for group in (first, second):
+            assert await ArchiveTask(group_dir=group).execute(
+                archive_root=archive_root, watermark=WATERMARK_PAST
+            )
+
+        folders = {
+            "2026.07.12 - vs Kenmore (away)": ("rec-install-1", b"A" * 4096),
+            "2026.07.12 - vs Kenmore (away) (2)": ("rec-install-2", b"B" * 8192),
+        }
+        for folder, (recording, payload) in folders.items():
+            marker = json.loads(
+                Path(archive_root, folder, ".soccer-cam-archive.json").read_text()
+            )
+            assert (marker["source_group"], marker["ttt_recording_id"]) == (
+                name,
+                recording,
+            )
+            assert Path(_archived_copy(archive_root, folder)).read_bytes() == payload
+
+    @pytest.mark.asyncio
+    async def test_a_legacy_marker_from_the_same_folder_resumes_its_archive(
+        self, temp_storage, archive_root
+    ):
+        """Codex review round 21: a marker written before markers named the TTT
+        recording, by this same source folder, is this group's interrupted run
+        after an upgrade -- resumed in place, not copied again into " (2)"."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        state_path = Path(group_dir, "state.json")
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["ttt_recording_id"] = "rec-1"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        folder = Path(archive_root, "2026.07.12 - vs Kenmore (away)")
+        folder.mkdir(parents=True)
+        (folder / ".soccer-cam-archive.json").write_text(
+            json.dumps(
+                {"source_group": "2026.07.12-10.00.00", "source_path": group_dir}
+            ),
+            encoding="utf-8",
+        )
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+
+        assert os.path.getsize(_archived_copy(archive_root, folder.name)) == 4096
+        assert not Path(archive_root, folder.name + " (2)").exists()
+        # Holistic review F10: the adopted marker now names the recording.
+        marker = json.loads((folder / ".soccer-cam-archive.json").read_text())
+        assert marker["ttt_recording_id"] == "rec-1"
+
+    @pytest.mark.asyncio
+    async def test_a_half_written_marker_does_not_push_the_game_to_a_suffix(
+        self, temp_storage, archive_root
+    ):
+        """Holistic review F9: a stop between writing the marker's .tmp and
+        replacing it leaves a folder holding only that .tmp; it's still ours."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        folder = Path(archive_root, "2026.07.12 - vs Kenmore (away)")
+        folder.mkdir(parents=True)
+        (folder / ".soccer-cam-archive.json.tmp").write_text("{", encoding="utf-8")
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+
+        assert os.path.getsize(_archived_copy(archive_root, folder.name)) == 4096
+        assert not Path(archive_root, folder.name + " (2)").exists()
+
+    @pytest.mark.asyncio
+    async def test_a_legacy_marker_from_another_folder_is_left_alone(
+        self, temp_storage, archive_root, tmp_path
+    ):
+        """...but one naming a different source folder is another install's."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        state_path = Path(group_dir, "state.json")
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["ttt_recording_id"] = "rec-1"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        folder = Path(archive_root, "2026.07.12 - vs Kenmore (away)")
+        folder.mkdir(parents=True)
+        (folder / ".soccer-cam-archive.json").write_text(
+            json.dumps(
+                {
+                    "source_group": "2026.07.12-10.00.00",
+                    "source_path": str(tmp_path / "elsewhere"),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+
+        assert Path(archive_root, folder.name + " (2)").exists()
+
+    @pytest.mark.asyncio
     async def test_an_unmarked_existing_folder_is_left_alone(
         self, temp_storage, archive_root
     ):
@@ -969,6 +1084,39 @@ class TestFinishInterruptedReclaim:
         assert Path(_archived_copy(archive_root)).read_bytes() == b"x" * 4096
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("stop_after", ["match_info.ini", "state.json"])
+    async def test_a_reclaim_stopped_near_its_end_is_finished(
+        self, temp_storage, archive_root, monkeypatch, stop_after
+    ):
+        """Holistic review F9: a stop after match_info.ini (deleted last but one)
+        or after state.json (deleted last) is finished on the retry instead of
+        failing to resolve the archive folder or the status guard forever."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        real_remove = os.remove
+        stopped = False
+
+        def stop(path, *a, **kw):
+            nonlocal stopped
+            real_remove(path, *a, **kw)
+            if os.path.basename(path) == stop_after and not stopped:
+                stopped = True
+                raise _Stop()
+
+        monkeypatch.setattr(os, "remove", stop)
+        with pytest.raises(_Stop):
+            await ArchiveTask(group_dir=group_dir).execute(
+                archive_root=archive_root, watermark=WATERMARK_PAST
+            )
+        monkeypatch.setattr(os, "remove", real_remove)
+        assert os.path.isdir(group_dir)
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+        assert not os.path.exists(group_dir)
+        assert Path(_archived_copy(archive_root)).read_bytes() == b"x" * 4096
+
+    @pytest.mark.asyncio
     async def test_reclaim_of_an_archived_group_reverifies_first(
         self, temp_storage, archive_root
     ):
@@ -1044,3 +1192,7 @@ class TestSkippedDownloadUnblocksArchive:
         )
         assert ok is True
         assert os.path.exists(_archived_copy(archive_root))
+
+
+class _Stop(BaseException):
+    """The process stops (not an error the task would handle)."""

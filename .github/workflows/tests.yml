@@ -2,8 +2,8 @@ name: Tests
 
 # Runs the unit suite on every PR targeting main and on every push to main.
 # Lint (ruff + mypy) lives in lint.yml; this is the gate that fails when a
-# test fails. Integration and e2e tests need real hardware or a live server
-# and are not run here.
+# test fails. The clip delivery rehearsal uses generated footage and local
+# transports. Hardware and live-server tests stay outside this workflow.
 
 on:
   push:
@@ -51,3 +51,14 @@ jobs:
 
       - name: pytest (not integration, not e2e)
         run: uv run pytest -m "not integration and not e2e" -n auto
+
+      - name: Rehearse clip delivery with local media
+        # Intermittently exited 1 on Windows after "7 passed" (2026-12-04). Report
+        # pytest's own result apart from the process exit code, so a failure
+        # shows whether it came from the tests or from interpreter shutdown.
+        # pwsh on both runners, so $LASTEXITCODE means the same thing on each.
+        shell: pwsh
+        run: |
+          uv run python -X faulthandler -c "import sys, pytest; rc = int(pytest.main(['tests/e2e/test_clip_request_e2e.py', '-m', 'e2e', '-q'])); print(f'pytest.main returned {rc}', flush=True); sys.exit(rc)"
+          echo "process exit code: $LASTEXITCODE"
+          exit $LASTEXITCODE

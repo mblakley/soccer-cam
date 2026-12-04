@@ -614,16 +614,19 @@ service_role_key = {jwt}
 
     # Pre-seed the TTT token cache so the subprocess is authenticated as our
     # dev user without needing email/password in the config.
-    token_dir = STORAGE_DIR / "ttt"
-    token_dir.mkdir(parents=True, exist_ok=True)
+    from video_grouper.api_integrations.ttt_api import saved_session_path
+
+    token_file = saved_session_path(STORAGE_DIR, TTT_BASE)
+    token_file.parent.mkdir(parents=True, exist_ok=True)
     tokens = {
+        "api_base_url": TTT_BASE,
         "access_token": jwt,
         "refresh_token": None,
         # Make it look like it expires in 6 hours so the client won't try to refresh.
         "expires_at": time.time() + 6 * 3600,
     }
-    (token_dir / "tokens.json").write_text(json.dumps(tokens), encoding="utf-8")
-    print(f"  [ok] wrote {CONFIG_PATH} + ttt/tokens.json")
+    token_file.write_text(json.dumps(tokens), encoding="utf-8")
+    print(f"  [ok] wrote {CONFIG_PATH} and the TTT session file")
 
 
 def start_soccer_cam() -> subprocess.Popen:

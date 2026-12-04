@@ -18,6 +18,14 @@ from fastapi.responses import (
     StreamingResponse,
 )
 
+from video_grouper.api_integrations.ttt_api import (
+    TTTApiClient,
+    managed_team_choices,
+    read_saved_session,
+    resolve_api_base_url,
+    saved_session_path,
+    select_recording_team,
+)
 from video_grouper.pipeline.presets import apply_preset
 from video_grouper.utils.config import (
     CameraConfig,
@@ -671,38 +679,98 @@ def _render_youtube_body(
     return body
 
 
-def _render_ttt_body(status: dict) -> str:
-    """Wizard body for the Team Tech Tools sign-in step (optional).
-
-    Reuses the dashboard's sign-in endpoints; ``return_to`` brings the user
-    back here, and the YouTube step that follows carries Connect YouTube.
-    """
+def _render_ttt_body(
+    status: dict,
+    choices: dict[str, str] | None,
+    configured_id: str,
+    *,
+    manage: bool = False,
+    message: str = "",
+    shared_team_ids: list[str] | None = None,
+) -> str:
+    path = "/setup/ttt/team" if manage else "/setup/ttt"
     nav = (
-        '<div class="row">'
-        '<a class="btn-ghost btn" href="/setup/camera">Back</a>'
-        '<a class="btn" href="/setup/youtube">Continue</a>'
-        "</div>"
+        '<a class="btn-ghost btn" href="/">Back to status</a>'
+        if manage
+        else '<a class="btn-ghost btn" href="/setup/camera">Back</a>'
+        '<form method="post" action="/setup/ttt/skip" class="inline">'
+        '<button type="submit" class="btn-ghost btn">Choose a team later</button></form>'
     )
+    alert = f'<p class="warn">{html.escape(message)}</p>' if message else ""
     if status.get("authenticated"):
         ident = html.escape(status.get("identity") or "?")
-        return (
-            f"<p class='ok'>Signed in as <code>{ident}</code>.</p>"
-            "<p class='muted'>Next you can connect the YouTube account your "
-            "games should go to.</p>" + nav
-        )
+        content = f"<p class='ok'>Signed in as <code>{ident}</code>.</p>"
+        if choices:
+            chosen = select_recording_team(choices, configured_id)
+            if chosen is None:
+                content += '<p class="warn">Choose an available team to report new recordings.</p>'
+            options = ['<option value="">Choose a team</option>']
+            for team_id, name in sorted(
+                choices.items(), key=lambda item: item[1].casefold()
+            ):
+                selected = " selected" if team_id == chosen else ""
+                options.append(
+                    f'<option value="{html.escape(team_id)}"{selected}>'
+                    f"{html.escape(name or team_id)}</option>"
+                )
+            label = "Use one team" if shared_team_ids else "Save recording team"
+            if not manage:
+                label = "Use this team and continue"
+            content += (
+                "<p>Choose which team receives recordings from this installation "
+                "and provides the schedule for game matching.</p>"
+                f'<form method="post" action="{path}">'
+                '<label for="ttt-team">Recording team</label> '
+                f'<select id="ttt-team" name="team_id" required>{"".join(options)}</select> '
+                f'<button type="submit" class="btn">{label}</button></form>'
+            )
+            if manage and (len(choices) > 1 or shared_team_ids):
+                sharing = set(shared_team_ids or [])
+                boxes = []
+                for team_id, name in sorted(
+                    choices.items(), key=lambda item: item[1].casefold()
+                ):
+                    checked = " checked" if team_id in sharing else ""
+                    boxes.append(
+                        '<label><input type="checkbox" name="team_ids" '
+                        f'value="{html.escape(team_id)}"{checked}> '
+                        f"{html.escape(name or team_id)}</label>"
+                    )
+                if not sharing.issubset(choices):
+                    content += '<p class="warn">Some saved teams are unavailable. Select the teams this camera should use.</p>'
+                content += (
+                    '<form method="post" action="/setup/ttt/shared-teams" class="col">'
+                    "<fieldset><legend>Share this camera across teams</legend>"
+                    '<p class="muted">Select at least two teams. Soccer Cam checks their '
+                    "schedules and asks you to choose a game when they overlap.</p>"
+                    f'<div class="col">{"".join(boxes)}</div></fieldset>'
+                    '<button type="submit" class="btn">Save shared teams</button></form>'
+                )
+        elif choices is None:
+            content += (
+                '<p class="warn">Team choices are unavailable. Try again when Team Tech Tools is reachable.</p>'
+                f'<p><a class="btn btn-ghost" href="/login?return_to={path}">Sign in again</a></p>'
+            )
+        else:
+            content += '<p class="warn">This account has no managed teams. Ask a team admin to give you camera access.</p>'
+        return f"{content}{alert}<div class='row'>{nav}</div>"
     return (
         "<p>Sign in to <strong>Team Tech Tools</strong> to link this camera to "
         "your team. That also lets soccer-cam upload to YouTube without you "
         "setting up anything in Google Cloud yourself.</p>"
-        '<p><a class="btn" href="/login?return_to=/setup/ttt">'
+        f'<p><a class="btn" href="/login?return_to={path}">'
         "Sign in to Team Tech Tools</a></p>"
         "<p class='muted'>Opens Team Tech Tools in your browser. Sign in there "
         "however you normally do, approve this camera, and you'll come back "
         "here.</p>"
-        '<div class="row">'
-        '<a class="btn-ghost btn" href="/setup/camera">Back</a>'
-        '<a class="btn-ghost btn" href="/setup/youtube">Skip &mdash; sign in later</a>'
-        "</div>"
+        f"{alert}<div class='row'>"
+        + (
+            nav
+            if manage
+            else '<a class="btn-ghost btn" href="/setup/camera">Back</a>'
+            '<a class="btn-ghost btn" href="/setup/youtube">Skip &mdash; sign in later</a>'
+        )
+        + "</div>"
     )
 
 
@@ -752,25 +820,42 @@ def _render_publisher_youtube_body(conn: dict, byo_body: str) -> str:
     )
 
 
-def _carry_ttt_tokens(service_storage: str | None, wizard_storage: str) -> None:
-    """Copy the TTT sign-in to the storage folder the wizard just configured.
+def _carry_ttt_tokens(
+    service_storage: str | None, wizard_storage: str, api_base_url: str
+) -> None:
+    """Move the TTT sign-in to the storage folder the wizard just configured.
 
     The TTT step signs in through the running service, which writes
     ``ttt/tokens.json`` under *its* storage folder. When the wizard picked a
     different folder, the restarted service would otherwise come up signed
-    out. Never overwrites a sign-in already there.
+    out. An existing file for the selected endpoint takes precedence.
+
+    A move, not a copy, under the session's refresh lock: TTT rotates refresh
+    tokens, so two copies would let one install spend the token the other
+    still holds and be signed out on its next refresh. Called once the config
+    is saved, so the service switches to the new folder right after.
     """
     if not service_storage or not wizard_storage:
         return
-    src = Path(service_storage) / "ttt" / "tokens.json"
-    dst = Path(wizard_storage) / "ttt" / "tokens.json"
-    if not src.exists() or dst.exists() or src.resolve() == dst.resolve():
+    from video_grouper.utils.locking import FileLock
+
+    src = saved_session_path(service_storage, api_base_url)
+    dst = saved_session_path(wizard_storage, api_base_url)
+    if dst.exists() or src.resolve() == dst.resolve():
         return
     try:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(src.read_bytes())
-    except OSError as exc:
-        logger.warning("SETUP: could not carry TTT sign-in to %s: %s", dst, exc)
+        with FileLock(str(src), timeout=30):
+            session = read_saved_session(src, api_base_url)
+            if session is None:
+                return
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with dst.open("x", encoding="utf-8") as output:
+                json.dump(session, output)
+            src.unlink(missing_ok=True)
+    except FileExistsError:
+        return
+    except (OSError, TimeoutError) as exc:
+        logger.warning("SETUP: could not move TTT sign-in to %s: %s", dst, exc)
 
 
 def _render_steps(active: str) -> str:
@@ -1032,13 +1117,19 @@ def _camera_body(state) -> str:
     )
 
 
-def build_router(config_path: Path, service_storage: str | None = None) -> APIRouter:
+def build_router(
+    config_path: Path,
+    service_storage: str | None = None,
+    ttt_api_base_url: str = "",
+    ttt_client: TTTApiClient | None = None,
+) -> APIRouter:
     """Build the wizard router. Persists to ``config_path`` on submit.
 
     ``service_storage`` is the running service's storage folder, where the
     TTT sign-in writes ``ttt/tokens.json``. ``None`` hides TTT status.
     """
     router = APIRouter(prefix="/setup")
+    api_base_url = resolve_api_base_url(ttt_api_base_url)
 
     def _get_or_create(request: Request):
         """The wizard state for this browser, seeded from a finished setup.
@@ -1718,19 +1809,74 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             return {"authenticated": False}
         from video_grouper.web.auth_server import _read_status
 
-        return _read_status(Path(storage) / "ttt" / "tokens.json")
+        return _read_status(saved_session_path(storage, api_base_url), api_base_url)
 
-    @router.get("/ttt", response_class=HTMLResponse)
-    def ttt_get(request: Request) -> HTMLResponse:
-        token, _ = _get_or_create(request)
-        resp = HTMLResponse(
-            _page(
+    def _ttt_storage_for_wizard(storage_path: str) -> str | None:
+        if storage_path and saved_session_path(storage_path, api_base_url).is_file():
+            return storage_path
+        return service_storage
+
+    def _ttt_teams(storage: str | None, status: dict) -> dict[str, str] | None:
+        if not storage or not status.get("authenticated"):
+            return None
+        use_shared = ttt_client is not None and storage == service_storage
+        api = ttt_client if use_shared else TTTApiClient(api_base_url, storage)
+        assert api is not None
+        try:
+            choices = managed_team_choices(api.get_team_assignments())
+            if not choices:
+                # The claim at sign-in may have failed (TTT briefly down): claim
+                # now, then list again, so an approved manager can link a team.
+                from video_grouper.web.auth_server import auto_claim_camera_manager
+
+                auto_claim_camera_manager(api)
+                choices = managed_team_choices(api.get_team_assignments())
+            return choices
+        except Exception as exc:
+            logger.warning("SETUP: could not list managed teams: %s", exc)
+            return None
+        finally:
+            if not use_shared:
+                api.close()
+
+    def _ttt_page(
+        status: dict,
+        choices: dict[str, str] | None,
+        configured_id: str,
+        *,
+        manage: bool = False,
+        status_code: int = 200,
+        message: str = "",
+        shared_team_ids: list[str] | None = None,
+    ) -> HTMLResponse:
+        body = _render_ttt_body(
+            status,
+            choices,
+            configured_id,
+            manage=manage,
+            message=message,
+            shared_team_ids=shared_team_ids,
+        )
+        page = (
+            chrome.notice_page("Soccer Cam", "Recording team", body)
+            if manage
+            else _page(
                 "ttt",
                 "Team Tech Tools",
                 "Link this camera to your team. Optional.",
-                _render_ttt_body(_ttt_status(service_storage)),
+                body,
             )
         )
+        return HTMLResponse(page, status_code=status_code)
+
+    @router.get("/ttt", response_class=HTMLResponse)
+    def ttt_get(request: Request) -> HTMLResponse:
+        token, state = _get_or_create(request)
+        storage = _ttt_storage_for_wizard(state.storage_path)
+        status = _ttt_status(storage)
+        existing = _existing_config()
+        configured_id = state.ttt_team_id or (existing.ttt.team_id if existing else "")
+        resp = _ttt_page(status, _ttt_teams(storage, status), configured_id)
         resp.set_cookie(
             key=cookie_name(),
             value=token,
@@ -1739,6 +1885,131 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
             samesite="lax",
         )
         return resp
+
+    @router.post("/ttt", response_class=HTMLResponse)
+    def ttt_pick(request: Request, team_id: str = Form(...)) -> Response:
+        token, state = _get_or_create(request)
+        storage = _ttt_storage_for_wizard(state.storage_path)
+        status = _ttt_status(storage)
+        choices = _ttt_teams(storage, status)
+        if choices is None or team_id not in choices:
+            return _ttt_page(
+                status,
+                choices,
+                state.ttt_team_id,
+                status_code=422,
+                message="Choose a team you manage to continue.",
+            )
+        state.ttt_team_id = team_id
+        state.ttt_team_name = choices[team_id]
+        return _redirect_with_cookie("/setup/youtube", token)
+
+    @router.post("/ttt/skip")
+    def ttt_skip(request: Request) -> RedirectResponse:
+        token, state = _get_or_create(request)
+        state.ttt_team_id = ""
+        state.ttt_team_name = ""
+        return _redirect_with_cookie("/setup/youtube", token)
+
+    @router.get("/ttt/team", response_class=HTMLResponse)
+    def ttt_team_get() -> HTMLResponse:
+        config = _existing_config()
+        if config is None:
+            raise HTTPException(status_code=404, detail="Finish initial setup first.")
+        if not _team_settings_ready(config):
+            return _team_settings_reloading()
+        status = _ttt_status(service_storage)
+        return _ttt_page(
+            status,
+            _ttt_teams(service_storage, status),
+            config.ttt.team_id,
+            manage=True,
+            shared_team_ids=config.ttt.shared_team_ids,
+        )
+
+    @router.post("/ttt/team", response_class=HTMLResponse)
+    def ttt_team_save(team_id: str = Form(...)) -> Response:
+        config = _existing_config()
+        if config is None:
+            raise HTTPException(status_code=404, detail="Finish initial setup first.")
+        if not _team_settings_ready(config):
+            return _team_settings_reloading()
+        status = _ttt_status(service_storage)
+        choices = _ttt_teams(service_storage, status)
+        if choices is None or team_id not in choices:
+            return _ttt_page(
+                status,
+                choices,
+                config.ttt.team_id,
+                manage=True,
+                status_code=422,
+                message="Choose a team you manage.",
+                shared_team_ids=config.ttt.shared_team_ids,
+            )
+        config.ttt.team_id = team_id
+        config.ttt.shared_team_ids = []
+        return _save_team_settings(config, status, choices)
+
+    @router.post("/ttt/shared-teams", response_class=HTMLResponse)
+    def ttt_shared_teams_save(team_ids: list[str] | None = Form(None)) -> Response:
+        config = _existing_config()
+        if config is None:
+            raise HTTPException(status_code=404, detail="Finish initial setup first.")
+        if not _team_settings_ready(config):
+            return _team_settings_reloading()
+        status = _ttt_status(service_storage)
+        choices = _ttt_teams(service_storage, status)
+        selected = list(dict.fromkeys(team_ids or []))
+        if choices is None or len(selected) < 2 or not set(selected).issubset(choices):
+            return _ttt_page(
+                status,
+                choices,
+                config.ttt.team_id,
+                manage=True,
+                status_code=422,
+                message="Choose at least two teams you manage.",
+                shared_team_ids=config.ttt.shared_team_ids,
+            )
+        config.ttt.shared_team_ids = selected
+        return _save_team_settings(config, status, choices)
+
+    def _save_team_settings(
+        config: Config, status: dict, choices: dict[str, str]
+    ) -> Response:
+        config.ttt.enabled = True
+        try:
+            save_config(config, config_path)
+        except OSError as exc:
+            logger.error("SETUP: could not save the recording team: %s", exc)
+            return _ttt_page(
+                status,
+                choices,
+                config.ttt.team_id,
+                manage=True,
+                status_code=500,
+                message="Could not save recording teams. Check storage access and try again.",
+                shared_team_ids=config.ttt.shared_team_ids,
+            )
+        return RedirectResponse(url="/config?saved=1", status_code=303)
+
+    def _team_settings_ready(config: Config) -> bool:
+        return (
+            bool(service_storage)
+            and Path(service_storage or "").resolve()
+            == Path(config.storage.path).resolve()
+            and api_base_url == resolve_api_base_url(config.ttt.api_base_url)
+        )
+
+    def _team_settings_reloading() -> HTMLResponse:
+        return HTMLResponse(
+            chrome.notice_page(
+                "Soccer Cam",
+                "Configuration is reloading",
+                "<p>Try choosing a recording team after the service has picked up the storage or Team Tech Tools change.</p>"
+                '<p><a class="btn" href="/setup/ttt/team">Try again</a></p>',
+            ),
+            status_code=409,
+        )
 
     @router.get("/youtube", response_class=HTMLResponse)
     def youtube_get(request: Request) -> HTMLResponse:
@@ -1843,10 +2114,9 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         if not _should_seed_pipeline(existing):
             tracking = "Setup will keep your current video processing settings."
         else:
-            # Finish carries the service sign-in only if the chosen folder
-            # has none. Preview that choice without copying anything on GET.
+            # Preview the same endpoint-specific session that Finish will use.
             storage: str | None = state.storage_path
-            if not (Path(state.storage_path) / "ttt" / "tokens.json").exists():
+            if not saved_session_path(state.storage_path, api_base_url).exists():
                 storage = service_storage
             if _ttt_status(storage).get("authenticated"):
                 tracking = (
@@ -1873,11 +2143,17 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
                 for s in state.camera_settings
             )
             settings_line = f"<dt>Camera settings</dt><dd>{html.escape(items)}</dd>"
+        team_line = (
+            f"<dt>Recording team</dt><dd>{html.escape(state.ttt_team_name or state.ttt_team_id)}</dd>"
+            if state.ttt_team_id
+            else ""
+        )
         body = (
             '<div class="summary"><dl>'
             f"<dt>Storage path</dt><dd><code>{html.escape(state.storage_path)}</code></dd>"
             f"{camera_line}"
             f"{settings_line}"
+            f"{team_line}"
             f"<dt>Ball tracking</dt><dd>{tracking}</dd>"
             f"{yt_line}"
             "</dl></div>"
@@ -1907,8 +2183,16 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
         # about; a config that cannot be read is treated as absent rather than
         # blocking the user out of setup.
         existing = _existing_config()
-        _carry_ttt_tokens(service_storage, state.storage_path)
-        signed_in = bool(_ttt_status(state.storage_path).get("authenticated"))
+        # Validate against the sign-in where it is now (the chosen folder's own,
+        # else the service's); it moves to the chosen folder only once the
+        # config is saved.
+        ttt_storage = _ttt_storage_for_wizard(state.storage_path)
+        status = _ttt_status(ttt_storage)
+        signed_in = bool(status.get("authenticated"))
+        if state.ttt_team_id:
+            choices = _ttt_teams(ttt_storage, status)
+            if choices is None or state.ttt_team_id not in choices:
+                return RedirectResponse(url="/setup/ttt", status_code=303)
         config = _build_config(state, existing, signed_in=signed_in)
         try:
             save_config(config, config_path)
@@ -1918,6 +2202,7 @@ def build_router(config_path: Path, service_storage: str | None = None) -> APIRo
                 status_code=500,
                 detail=f"Could not write {config_path}: {exc}",
             ) from exc
+        _carry_ttt_tokens(service_storage, state.storage_path, api_base_url)
 
         discard(token)
         target = (
@@ -2011,6 +2296,11 @@ def _build_config(
         if signed_in:
             # The service selects the licence and recording providers from this flag.
             data["TTT"]["enabled"] = True
+    team_id = getattr(state, "ttt_team_id", "")
+    if team_id:
+        data["TTT"]["team_id"] = team_id
+        data["TTT"]["shared_team_ids"] = []
+        data["TTT"]["enabled"] = True
 
     # Storage: the path only. Replacing the section would reset min_free_gb.
     storage = dict(data.get("STORAGE") or {})

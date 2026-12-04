@@ -112,7 +112,12 @@ def get_match_info_path(group_dir: str, storage_path: str) -> str:
 
 
 def get_trimmed_video_path(
-    group_dir: str, match_info, storage_path: str, create_dir: bool = True
+    group_dir: str,
+    match_info,
+    storage_path: str,
+    create_dir: bool = True,
+    *,
+    group_name: str | None = None,
 ) -> str:
     """
     Create the subdirectory structure and return the path for the trimmed file.
@@ -121,12 +126,13 @@ def get_trimmed_video_path(
         group_dir: The group directory path
         match_info: MatchInfo object with team and location information
         storage_path: The storage path
+        group_name: Original camera group name when opening an archived copy.
 
     Returns:
         Path where the trimmed file should be created
     """
     # Extract date from directory name (format: YYYY.MM.DD-HH.MM.SS)
-    dir_name = os.path.basename(group_dir)
+    dir_name = group_name or os.path.basename(group_dir)
     try:
         date_part = dir_name.split("-")[0]  # YYYY.MM.DD
         date_obj = datetime.strptime(date_part, "%Y.%m.%d")

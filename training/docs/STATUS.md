@@ -57,6 +57,104 @@ steps for a short test recording at home, with a fallback for a recording that i
 waiting for game details. The Setup welcome page links back to it. Later setup saves
 still land on Settings. The illustrations are local WebP files, not screenshots.
 
+## 2026-12-02 — Share a camera across selected Team Tech Tools teams
+
+In **Settings → TTT → Recording team**, select the teams that share this
+installation. A recording with a single game overlapping its captured spans
+uses that team and game. Soccer Cam checks the selected schedules before
+assigning footage. When games overlap, the Status page offers a game picker.
+The choice survives restart. Soccer Cam verifies the registered camera and
+team before upload, and Team Tech Tools rechecks the game at publication.
+
+In a signed-in local rehearsal, two successive recordings from one camera
+attached automatically to different teams. A third stayed local until the
+manager chose one of the overlapping games on the mobile Status page. The
+worker kept all 150 generated frames for each recording. The YouTube result
+was simulated, and local TTT verified the camera, team and game for every
+publication. The worker requires the paired exact-game TTT API.
+
+## 2026-12-02 — Keep a scheduled upload available for review
+
+Soccer Cam saves the selected game before starting YouTube and keeps that
+game through restart and publication retry. The paired Team Tech Tools API
+leaves videos and playback timing in Camera Manager if a game is canceled,
+postponed, or removed. The recording can be assigned from Recording History.
+
+A local rehearsal removed the selected game during upload and added another
+at the same kickoff. The generated full-field video stayed unassigned until
+the camera manager picked the replacement. The retry test also checks that an
+older API response leaves the report queued after the recording is archived.
+Roll out the paired Team Tech Tools API before releasing this worker.
+
+## 2026-12-02 — Scheduled recordings can proceed with NTFY disabled
+
+The post-combine step and the recovery scan can use the selected Team Tech
+Tools schedule. Exactly one game must overlap the verified footage spans.
+Soccer Cam keeps all captured frames and checks the team's exact recording
+in Team Tech Tools before beginning the upload. A YouTube playlist is optional.
+
+In a disposable local Team Tech Tools stack, a generated recording retained
+all 150 frames through the combined and full-field outputs. A simulated
+YouTube upload led to a real game video and playback timeline on the selected
+game. Regression cases keep ambiguous matches, skipped footage, and groups
+without a verified destination on the computer.
+
+## 2026-12-02 — An installation can select its recording team
+
+Setup and Settings list the teams the signed-in camera manager can use.
+The selected team provides the game schedule and receives new recordings.
+With one assignment the installation can use it automatically. With several
+assignments it needs a choice. A group already registered with Team Tech Tools
+keeps its original team, including when a late file is discovered.
+
+A signed-in local manager with two teams chose the second team and loaded that
+team's schedule. A subsequent Settings change routed a new recording to the new
+team and kept a late file with its original recording in the database. Desktop
+and mobile browser checks verified the picker layouts.
+
+## 2026-12-02 — Recording publication survives a Team Tech Tools outage
+
+Soccer Cam checkpoints the Team Tech Tools report for a registered recording
+before marking the group ready for archiving. The checkpoint records both
+uploaded video links, the original team and recording, and each view's
+playback timing. The upload recovery poller resends it after restart or
+sign-in. Team Tech Tools can keep the report for manual assignment if the
+game could not be matched automatically.
+
+Local regression tests cover a failed request after both uploads, a
+signed-out upload, a restart after archiving, and a local save failure.
+The retry sends the same recording and playback timing and reuses the saved
+YouTube IDs. In a disposable local TTT stack, the API committed both views
+and their distinct timelines, the response was dropped, and Soccer Cam
+sent the same report after restart. The database retained one publication.
+The live camera rehearsal remains pending.
+
+## 2026-12-02 — Moment clip ownership and current footage
+
+The worker saves the selected footage version with each moment clip job. A
+changed source causes discovery to recheck the tag and calculate its bounds
+against the replacement. Checkpoints with stale footage are released for
+another render. A worker renews its render lease while cutting, uploading and
+saving the result. The API accepts publication only from the current owner.
+
+Local verification used generated footage and two API processes. Both workers
+contended for one clip, the older attempt could not publish after a handoff,
+and the new attempt used the replacement window. A provider file accepted
+before a source change stays unattached in the app.
+
+## 2026-12-02 — Moment clip retries preserve the registered clip
+
+With the retry-aware API, the worker acknowledges a tag after it has saved the
+clip task to disk. A restart reuses the clip ID and restores the existing job.
+The worker checkpoints the result before sending the final status and resumes
+that update with the same video ID after a connection failure.
+
+Generated footage verified a lost registration response, a restored queue,
+a lost final status response, and a single ready clip with 168 decoded frames.
+Signed-in installs use the shared account session and wait for an API that
+supports clip retries. Manual moment-tagging configurations can still use the
+original pending-offset endpoint.
+
 ## 2026-11-30 — Ball detection accepts heatmap and post-NMS box models
 
 The runtime selects the heatmap or box adapter from the ONNX tensors. Six-column

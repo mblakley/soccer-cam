@@ -1,7 +1,9 @@
 """Serialize camera clock times for TTT recording reports."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan
 
 
 def recording_time_iso(
@@ -32,3 +34,28 @@ def recording_time_iso(
 
     # timestamp() interprets a naive wall time in the system local zone.
     return datetime.fromtimestamp(value.timestamp(), UTC).isoformat()
+
+
+def playback_spans(spans: list[CameraSpan], timezone: str | None) -> list[PlaybackSpan]:
+    """Convert saved camera times to the UTC timeline used by TTT."""
+    if not spans or len(spans) > 4096:
+        return []
+    result = []
+    try:
+        for span in spans:
+            stamp = recording_time_iso(span["file_start"], timezone)
+            if stamp is None:
+                return []
+            wall_start = datetime.fromisoformat(stamp).astimezone(UTC) + timedelta(
+                seconds=span["source_offset"]
+            )
+            result.append(
+                PlaybackSpan(
+                    wall_start=wall_start.isoformat(),
+                    video_start=span["video_start"],
+                    duration=span["duration"],
+                )
+            )
+    except (OverflowError, ValueError, KeyError, TypeError):
+        return []
+    return result

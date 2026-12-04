@@ -64,6 +64,7 @@ _SENSITIVE_FIELDS = frozenset(
 # config_migrations.pending), and setting it back re-runs migrations. Neither
 # is something to offer behind a text box.
 _MACHINE_OWNED_SECTIONS = frozenset({"SCHEMA"})
+_SEPARATE_EDITOR_FIELDS = frozenset({("TTT", "team_id")})
 
 
 def _is_scalar_field(annotation: Any) -> bool:
@@ -376,7 +377,10 @@ def _render_section(section_alias: str, model: BaseModel) -> str:
     gate = ""
     rows: list[str] = []
     for field_name, field_info in type(model).model_fields.items():
-        if not _is_scalar_field(field_info.annotation):
+        if (
+            section_alias,
+            field_name,
+        ) in _SEPARATE_EDITOR_FIELDS or not _is_scalar_field(field_info.annotation):
             continue  # Lists / dicts / nested models out of scope for v1
         value = getattr(model, field_name)
         rendered = _render_field(section_alias, field_name, field_info, value)
@@ -401,6 +405,10 @@ def _render_section(section_alias: str, model: BaseModel) -> str:
         # lists or dicts, which this editor does not render. Nothing to gate,
         # so do not promise settings that are not there.
         body = gate
+    if section_alias == "TTT":
+        body += (
+            '<p><a class="btn btn-ghost" href="/setup/ttt/team">Recording team</a></p>'
+        )
     return (
         f'<section class="cfg" id="{anchor}">'
         f'<header class="sec-head">'
@@ -504,7 +512,9 @@ def _apply_form(current: Config, form_data: dict[str, str]) -> tuple[Config, lis
         merged = section_value.model_dump()
         section_overrides = overrides.get(alias, {})
         for fn, finfo in type(section_value).model_fields.items():
-            if not _is_scalar_field(finfo.annotation):
+            if (alias, fn) in _SEPARATE_EDITOR_FIELDS or not _is_scalar_field(
+                finfo.annotation
+            ):
                 continue
             if fn in section_overrides:
                 raw = section_overrides[fn]

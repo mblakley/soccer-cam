@@ -26,11 +26,15 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+from collections.abc import Iterable
+from pathlib import Path
 
 from video_grouper.models import MatchInfo
 from video_grouper.utils.paths import get_trimmed_video_path
 
 logger = logging.getLogger(__name__)
+_GROUP_NAME = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{2}\.[0-9]{2}\.[0-9]{2}")
 
 
 def resolve_recording_dir(
@@ -134,7 +138,7 @@ def find_trimmed_raw_video(recording_dir: str) -> str | None:
     return None
 
 
-def trimmed_raw_for(recording_dir: str) -> str | None:
+def trimmed_raw_for(recording_dir: str, *, group_name: str | None = None) -> str | None:
     """The game's trimmed ``<slug>-raw.mp4`` at the exact path its match info
     names -- the same path the trim step writes and clip discovery reads -- or
     None when there is no match info or no file there yet.
@@ -152,8 +156,83 @@ def trimmed_raw_for(recording_dir: str) -> str | None:
         info,
         os.path.dirname(os.path.abspath(recording_dir)),
         create_dir=False,
+        group_name=group_name,
     )
     return raw if os.path.isfile(raw) else None
+
+
+def resolve_registered_source(
+    storage_path: str,
+    archive_roots: Iterable[str],
+    endpoint: str,
+    source: dict,
+) -> str | None:
+    """Find retained video only where the saved binding proves this capture."""
+    from .tasks.archive.archive_task import ARCHIVE_MARKER
+
+    group = source.get("recording_group_dir")
+    recording_id = source.get("recording_id")
+    team_id = source.get("team_id")
+    camera_id = source.get("camera_id")
+    if (
+        not isinstance(group, str)
+        or not _GROUP_NAME.fullmatch(group)
+        or not all(
+            isinstance(value, str) and value
+            for value in (recording_id, team_id, camera_id)
+        )
+    ):
+        return None
+    scope = {"endpoint": endpoint, "team_id": team_id, "camera_id": camera_id}
+
+    def matches(root: Path, candidate: Path, *, archived: bool) -> str | None:
+        try:
+            folder = candidate.resolve(strict=True)
+            if folder.parent != root or not folder.is_dir():
+                return None
+            state_path = (folder / "state.json").resolve(strict=True)
+            match_path = (folder / "match_info.ini").resolve(strict=True)
+            if state_path.parent != folder or match_path.parent != folder:
+                return None
+            if archived:
+                # The marker binds the folder to one capture: the same group name
+                # can come from another install archiving into this root.
+                marker = (folder / ARCHIVE_MARKER).resolve(strict=True)
+                claimed = json.loads(marker.read_text())
+                if (
+                    marker.parent != folder
+                    or claimed["source_group"] != group
+                    or claimed.get("ttt_recording_id") != recording_id
+                ):
+                    return None
+            data = json.loads(state_path.read_text())
+            if (
+                data.get("ttt_recording_id") != recording_id
+                or data.get("ttt_recording_scope") != scope
+            ):
+                return None
+            raw = trimmed_raw_for(str(folder), group_name=group)
+            if raw is None or not Path(raw).resolve(strict=True).is_relative_to(folder):
+                return None
+            video = Path(ready_broadcast_for(raw, str(folder))).resolve(strict=True)
+            return str(video) if video.is_relative_to(folder) else None
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+            return None
+
+    storage = Path(storage_path).resolve()
+    active = matches(storage, storage / group, archived=False)
+    if active:
+        return active
+    for entry in dict.fromkeys(path.strip() for path in archive_roots if path.strip()):
+        try:
+            root = Path(entry).resolve(strict=True)
+            for candidate in root.glob(f"{group[:10]}*"):
+                retained = matches(root, candidate, archived=True)
+                if retained:
+                    return retained
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return None
 
 
 # Group statuses at which the broadcast render has finished. ``archived`` is
@@ -165,6 +244,8 @@ _RENDER_DONE_STATUSES = (
     "ball_tracking_complete",
     "complete",
     "archived",
+    # Reached only after the render step, when YouTube refuses the upload.
+    "upload_blocked",
 )
 
 
