@@ -1199,51 +1199,46 @@ def link_bursts(
 
 
 def apply_verdicts(
-    labels: dict, set_dir: Path, gj: dict, edges, human_frames: set[int]
+    labels: dict, set_dirs: list[Path], gj: dict, human_frames: set[int]
 ):
-    """Fold a person's review of a ``review-set`` into linked labels. Every queued frame needs
-    a verdict; a far label exists only where the person accepted the hint or clicked the ball
-    (``ball``, their x/y, conf 1.0, src ``human``). "No game ball", out of play, obscured and
-    decoy-only rows remove the label. Near/mid labels without a verdict stay auto. Hard-fails
-    if the review set and this linker run disagree (a far label nobody reviewed, or a reviewed
-    frame this run did not produce): that would train on unreviewed far labels."""
-    m = json.loads((set_dir / "manifest.json").read_text())
-    if m["game_id"] != gj["game_id"]:
-        raise SystemExit(f"{set_dir.name}: verdicts are for {m['game_id']}")
-    queued = {int(f["frame_idx"]) for f in m["frames"]}
-    lp = set_dir / "labels.json"
-    rows = json.loads(lp.read_text()) if lp.exists() else []
-    verdict = {int(r["frame_idx"]): r for r in rows}
-    if missing := sorted(queued - set(verdict)):
-        raise SystemExit(
-            f"{set_dir.name}: {len(missing)} queued frames have no verdict"
-        )
+    """Fold a person's review (one or more ``review-set`` dirs) into linked labels. Every
+    label must have been reviewed: each queued frame needs a verdict, and a label survives only
+    where the person accepted the hint or clicked the ball (``ball``: their x/y, conf 1.0, src
+    ``human``). "No game ball", out of play, obscured and decoy-only verdicts remove it. Frames
+    covered by the game's own human GT get no label here (the dataset builder reads that GT).
+    Hard-fails if any label was never reviewed, a queued frame has no verdict, or a reviewed
+    frame is not produced by this run: no machine label reaches training unseen."""
+    queued: set[int] = set()
+    verdict: dict[int, dict] = {}
+    for sd in set_dirs:
+        m = json.loads((sd / "manifest.json").read_text())
+        if m["game_id"] != gj["game_id"]:
+            raise SystemExit(f"{sd.name}: verdicts are for {m['game_id']}")
+        q = {int(f["frame_idx"]) for f in m["frames"]}
+        lp = sd / "labels.json"
+        rows = json.loads(lp.read_text()) if lp.exists() else []
+        v = {int(r["frame_idx"]): r for r in rows}
+        if missing := sorted(q - set(v)):
+            raise SystemExit(f"{sd.name}: {len(missing)} queued frames have no verdict")
+        if dup := sorted(q & queued):
+            raise SystemExit(f"{sd.name}: {len(dup)} frames reviewed in two sets")
+        queued |= q
+        verdict |= {g: v[g] for g in q}
     if extra := sorted(queued - set(labels)):
         raise SystemExit(
-            f"{set_dir.name}: {len(extra)} reviewed frames not produced by this link run "
-            f"(parameters differ from the review set?) e.g. {extra[:3]}"
+            f"{len(extra)} reviewed frames not produced by this link run "
+            f"(parameters differ from the review sets?) e.g. {extra[:3]}"
         )
-    unreviewed_far = [
-        g
-        for g, v in labels.items()
-        if g not in queued
-        and g not in human_frames
-        and depth_band(v[:2], edges) == "far"
-    ]
-    if unreviewed_far:
+    unreviewed = sorted(g for g in labels if g not in queued and g not in human_frames)
+    if unreviewed:
         raise SystemExit(
-            f"{set_dir.name}: {len(unreviewed_far)} far labels were never reviewed "
-            f"e.g. {unreviewed_far[:3]}"
+            f"{gj['game_id']}: {len(unreviewed)} labels were never reviewed "
+            f"e.g. {unreviewed[:3]}; refusing to train on unreviewed machine labels"
         )
     out, src, st = {}, {}, Counter()
-    for g, v in labels.items():
-        if g in human_frames and g not in queued:
-            # the game's own human GT covers this frame (review-set skipped it); the dataset
-            # builder takes that verdict directly, so no auto label is written here
+    for g in labels:
+        if g not in queued:  # human GT frame
             st["human_gt_frame"] += 1
-            continue
-        if g not in queued:
-            out[g], src[g] = v, "auto"
             continue
         r = verdict[g]
         if r["action"] == "ball" and r.get("x") is not None:
@@ -1286,11 +1281,7 @@ def cmd_link(a) -> None:
     if a.verdicts:
         balls, novis = human_gt(game_dir, offs)
         labels, src, vst = apply_verdicts(
-            labels,
-            Path(a.verdicts),
-            gj,
-            dd.field_edges(gj["field_polygon"]),
-            set(balls) | novis,
+            labels, [Path(d) for d in a.verdicts], gj, set(balls) | novis
         )
         st = st | vst
     dst = Path(a.out)
@@ -1519,6 +1510,16 @@ def cmd_review_set(a) -> None:
         int(g) for g in rng.choice(nm, size=min(a.audit_n, len(nm)), replace=False)
     )
     items = sorted(by_band["far"]) + audit
+    reviewed: set[int] = set()
+    if a.queue == "nearmid":
+        # every near/mid label a person has not judged yet (the far + audit set already has)
+        for rd in a.reviewed or []:
+            rm = json.loads((Path(rd) / "manifest.json").read_text())
+            if rm["game_id"] != gj["game_id"]:
+                raise SystemExit(f"{rd}: reviewed set is for {rm['game_id']}")
+            reviewed |= {int(f["frame_idx"]) for f in rm["frames"]}
+        audit = []
+        items = [g for g in nm if g not in reviewed]
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
     cw, ch = min(a.crop_w or w, w), min(a.crop_h or h, h)
     set_id = f"{gj['game_id']}__{a.set_tag}"
@@ -1554,7 +1555,11 @@ def cmd_review_set(a) -> None:
                 "seeded": True,
                 "hint_conf": round(s, 4),
                 "band": band((x, y)),
-                "reason": "far" if g in by_band["far"] else "audit",
+                "reason": "far"
+                if g in by_band["far"]
+                else "nearmid"
+                if a.queue == "nearmid"
+                else "audit",
                 "crop_x0": x0,
                 "crop_y0": y0,
                 "crop_w": cw,
@@ -1579,8 +1584,12 @@ def cmd_review_set(a) -> None:
         "review_all": True,
         "criteria": f"linked open-model labels, min_k {a.min_k} min_backed {a.min_backed} "
         f"static_px {a.static_px} min_moving_frac {a.min_moving_frac}; in play only "
-        f"(human halves, {a.ko_guard_s:g}s kickoff guard); far band all, "
-        f"near/mid audit {len(audit)}",
+        f"(human halves, {a.ko_guard_s:g}s kickoff guard); "
+        + (
+            f"near/mid band all not yet reviewed ({len(reviewed)} reviewed frames excluded)"
+            if a.queue == "nearmid"
+            else f"far band all, near/mid audit {len(audit)}"
+        ),
         "hint_source": "open-model cascade + burst linker (machine hint; person confirms)",
         "polygon": poly,
         "polygon_source": gj.get("field_polygon_source"),
@@ -1743,7 +1752,10 @@ def main() -> None:
     lk.add_argument("--min-moving-frac", type=float, default=0.0)
     lk.add_argument("--ko-guard-s", type=float, default=15.0)
     lk.add_argument(
-        "--verdicts", default=None, help="reviewed review-set dir: fold in its verdicts"
+        "--verdicts",
+        nargs="+",
+        default=None,
+        help="reviewed review-set dirs: fold in their verdicts (every label must be reviewed)",
     )
     ls = sub.add_parser("link-score")
     ls.add_argument("--props", nargs="+", required=True, help="gtburst cascade files")
@@ -1774,6 +1786,16 @@ def main() -> None:
     rs.add_argument("--crop-h", type=int, default=0, help="0 = whole frame")
     rs.add_argument(
         "--view-w", type=int, default=2048, help="source px the labeler opens showing"
+    )
+    rs.add_argument(
+        "--queue",
+        choices=["far", "nearmid"],
+        default="far",
+        help="far = every far label + --audit-n near/mid; nearmid = every near/mid label "
+        "not in a --reviewed set",
+    )
+    rs.add_argument(
+        "--reviewed", nargs="*", default=None, help="already-reviewed set dirs"
     )
     rr = sub.add_parser("restrip")
     rr.add_argument("--set-dir", required=True)
