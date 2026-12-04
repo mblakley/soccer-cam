@@ -1,6 +1,6 @@
 # Overnight summary — ball world-model (2026-06-16 → morning)
 
-**Headline:** the world-model **beats AutoCam decisively** on the hardest clip, and there is a **measured
+**Headline:** the world-model **beats the app's framing decisively** on the hardest clip, and there is a **measured
 speed path that meets your overnight budget on the real base hardware (this laptop's iGPU)**. Accuracy is
 now **candidate-limited** (needs a better/ball-vs-person-aware detector), not tracker-limited — that's the
 one lever left, and it's the thing the new labels unlock. Everything below is committed on
@@ -14,14 +14,14 @@ one lever left, and it's the thing the new labels unlock. Everything below is co
 Pipeline: `suppress_static_candidates → mask_person_candidates → causal_track_fused` (static-aware,
 action-prior). Config: static_thresh 0.3, action_pull 0.6, vel_decay 0.8.
 
-| game | argmax raw J | **world-model** | AutoCam |
+| game | argmax raw J | **world-model** | app framing |
 |---|---|---|---|
-| **Spencerport clip-1** (4:45, human GT, AutoCam totally lost it) | 0.23 | **0.66 @R400 / 0.45 @R200** | **0.014** |
-| Irondequoit (human GT) | 0.39 | **0.87 @R400** | 0.74* |
-| Fairport (AutoCam GT) | 0.42 | **0.77 @R400** | — |
+| **Spencerport clip-1** (4:45, human GT, the app's framing totally lost it) | 0.23 | **0.66 @R400 / 0.45 @R200** | **0.014** |
+| Irondequoit (human GT) | 0.39 | **0.87 @R400** | —* |
+| Fairport (reference-model evaluation proxy) | 0.42 | **0.77 @R400** | — |
 
-*Irondequoit AutoCam 0.74 is at exact R=20; the world-model 0.87 is viewport-scale R=400. On clip-1 the
-world-model points the viewport at the ball's area **66%** of the time where **AutoCam sat at frame-center,
+*Irondequoit has no app-framing score; the reference model's raw detections score 0.74 at exact R=20 (not comparable with the world-model's viewport-scale R=400). On clip-1 the
+world-model points the viewport at the ball's area **66%** of the time where **the app's framing sat at frame-center,
 ~2850px off (0.014)**.
 
 ## 2. Accuracy experiments tonight (EXP-13/14) — the tracker is tapped out
@@ -69,11 +69,11 @@ champion-J exports cleanly to ONNX (4.2 MB, dynamic H/W). **No accuracy was trad
 2. **Broadcast render of clip-1 — DONE (`clip1_render.mp4`, sent to you).** The world-model track →
    `render_adapter` → broadcast renderer (default config) produced a 1920×1080 follow-view. Keyframes are
    faithful to the 0.66 number: **f0** empty grass (the cold-start acquisition off-ball), **f180** locked
-   on the far corner — goal, spectators, players (the viewport is *on the action*, where AutoCam sat
+   on the far corner — goal, spectators, players (the viewport is *on the action*, where the app's framing sat
    2850px away at frame-center), **f300** end-phase drift as the ball runs the goal-line (the phase-3
    misses). End-to-end proof the world-model can drive a real broadcast viewport. The side-by-side
    **`clip1_compare.mp4` (sent) is the headline visual** — top: our viewport on the corner action; bottom:
-   AutoCam staring at empty mid-field grass, same instant. Re-render after the detector improves.
+   the app's framing staring at empty mid-field grass, same instant. Re-render after the detector improves.
 3. **Label clips 2–5** (dumped, waiting) + I still owe a **cross-game person-mask validation** (person-mask
    is committed but only validated on clip-1; needs Iron/Fairport person boxes).
 
@@ -83,5 +83,5 @@ champion-J exports cleanly to ONNX (4.2 MB, dynamic H/W). **No accuracy was trad
   `HeatmapNet(out_ch=2)` multi-task foundation · `EXP-13/14` tracker tapped out · `EXP-16/17/18` speed.
 - Test suite green (49 world-model tests); lint/format clean.
 
-**One-line takeaway:** *We beat AutoCam now, and we can run it fast enough on your laptop's iGPU. The next
+**One-line takeaway:** *We beat the app's framing on clip-1 now, and we can run it fast enough on your laptop's iGPU. The next
 win is the detector — bring the labels.*
