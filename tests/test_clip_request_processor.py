@@ -506,6 +506,33 @@ class TestProcessRequestDispatch:
         ]
 
     @pytest.mark.asyncio
+    async def test_registered_request_is_released_after_repeated_compile_failures(
+        self, tmp_path
+    ):
+        """Codex review round 9: joining the clips (compile) failing counts too."""
+        storage, _, scope, req = self._registered(tmp_path)
+        work = FakeWorkSource()
+        proc = self._processor(storage, scope, work)
+        req["delivery_method"] = "youtube"
+        with (
+            patch.object(
+                proc,
+                "_extract_segments",
+                new=AsyncMock(return_value=["a.mp4"] * len(req["segments"])),
+            ),
+            patch.object(
+                proc,
+                "_upload_via_youtube",
+                new=AsyncMock(side_effect=RuntimeError("compile timed out")),
+            ),
+        ):
+            for _ in range(proc.CUT_ATTEMPTS):
+                await proc._process_request(req)
+        assert [call.verb for call in work.calls] == ["claim"] * proc.CUT_ATTEMPTS + [
+            "blocked"
+        ]
+
+    @pytest.mark.asyncio
     async def test_archive_of_another_capture_with_the_same_group_name_is_not_used(
         self, tmp_path
     ):

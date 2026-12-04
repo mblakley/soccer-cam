@@ -182,20 +182,33 @@ class ClipRequestProcessor(QueueProcessor):
                     # A segment past the end of the video fails the same way on every
                     # poll; a timeout or a busy disk may not. Hand it back only after
                     # CUT_ATTEMPTS failures in a row of this same delivery.
-                    failures = self._cut_failures.get(delivery_key, 0) + 1
-                    self._cut_failures[delivery_key] = failures
-                    if failures >= self.CUT_ATTEMPTS:
-                        self._cut_failures.pop(delivery_key, None)
+                    if self._count_cut_failure(delivery_key) >= self.CUT_ATTEMPTS:
                         await self._release(work_item, "segments could not be cut")
                 return
-            self._cut_failures.pop(delivery_key, None)
 
             # Dispatch on delivery method
             delivery_method = req.get("delivery_method", "external_storage")
-            if delivery_method == "youtube":
-                result = await self._upload_via_youtube(req, clip_paths)
-            elif delivery_method == "external_storage":
-                result = await self._upload_via_drive(req, clip_paths)
+            if delivery_method in ("youtube", "external_storage"):
+                try:
+                    if delivery_method == "youtube":
+                        result = await self._upload_via_youtube(req, clip_paths)
+                    else:
+                        result = await self._upload_via_drive(req, clip_paths)
+                except Exception as e:
+                    # Joining the clips (FFmpeg) failed. It may pass next time (a
+                    # timeout, a full disk); CUT_ATTEMPTS failures in a row of this
+                    # delivery hand an exact-recording request back.
+                    failures = self._count_cut_failure(delivery_key)
+                    logger.error(
+                        f"Could not prepare clip request {req_id} for delivery "
+                        f"(failure {failures} of {self.CUT_ATTEMPTS}): {e}",
+                        exc_info=True,
+                    )
+                    if source is not None and failures >= self.CUT_ATTEMPTS:
+                        await self._release(
+                            work_item, "clips could not be prepared for delivery"
+                        )
+                    return
             else:
                 logger.error(
                     f"Unknown delivery_method {delivery_method!r} for request {req_id}"
@@ -206,6 +219,7 @@ class ClipRequestProcessor(QueueProcessor):
                 # Upload failure already logged; leave request in_progress for retry
                 return
             fulfilled_url, upload_paths = result
+            self._cut_failures.pop(delivery_key, None)
             self.delivery_ledger.record(delivery_key, fulfilled_url)
             if not await self._complete(
                 work_item, fulfilled_url, len(segments), delivery_key
@@ -226,6 +240,16 @@ class ClipRequestProcessor(QueueProcessor):
             logger.error(f"Error processing clip request {req_id}: {e}", exc_info=True)
         finally:
             self._cleanup_temp_files(clip_paths, upload_paths)
+
+    def _count_cut_failure(self, delivery_key: str) -> int:
+        """Count one more failure in a row to cut or prepare this delivery; at
+        CUT_ATTEMPTS the count starts over (the caller gives up on it)."""
+        failures = self._cut_failures.get(delivery_key, 0) + 1
+        if failures >= self.CUT_ATTEMPTS:
+            self._cut_failures.pop(delivery_key, None)
+        else:
+            self._cut_failures[delivery_key] = failures
+        return failures
 
     @staticmethod
     def _delivery_key(req: dict) -> str:
