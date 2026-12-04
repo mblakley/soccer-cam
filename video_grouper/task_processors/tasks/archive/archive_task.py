@@ -76,6 +76,12 @@ def _safe_component(value: str) -> str:
     return cleaned or "unknown"
 
 
+def _same_path(a: object, b: str) -> bool:
+    if not isinstance(a, str) or not a:
+        return False
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
 @dataclass(unsafe_hash=True)
 class ArchiveTask(BaseTask):
     """Copy one completed group to the archive root, then reclaim its space."""
@@ -197,6 +203,12 @@ class ArchiveTask(BaseTask):
             return None
         if not owner:
             return None
+        if "ttt_recording_id" not in data and _same_path(
+            data.get("source_path"), self.group_dir
+        ):
+            # Written before markers named the recording (before 2026-12-04):
+            # the same source folder is this group's own interrupted run.
+            recording = self._recording_id()
         return str(owner), str(recording) if recording else None
 
     def _write_marker(self, folder: str) -> None:

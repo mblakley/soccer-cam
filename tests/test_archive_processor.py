@@ -905,6 +905,62 @@ class TestDestinationIsUniquePerGroup:
             assert Path(_archived_copy(archive_root, folder)).read_bytes() == payload
 
     @pytest.mark.asyncio
+    async def test_a_legacy_marker_from_the_same_folder_resumes_its_archive(
+        self, temp_storage, archive_root
+    ):
+        """Codex review round 21: a marker written before markers named the TTT
+        recording, by this same source folder, is this group's interrupted run
+        after an upgrade -- resumed in place, not copied again into " (2)"."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        state_path = Path(group_dir, "state.json")
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["ttt_recording_id"] = "rec-1"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        folder = Path(archive_root, "2026.07.12 - vs Kenmore (away)")
+        folder.mkdir(parents=True)
+        (folder / ".soccer-cam-archive.json").write_text(
+            json.dumps(
+                {"source_group": "2026.07.12-10.00.00", "source_path": group_dir}
+            ),
+            encoding="utf-8",
+        )
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+
+        assert os.path.getsize(_archived_copy(archive_root, folder.name)) == 4096
+        assert not Path(archive_root, folder.name + " (2)").exists()
+
+    @pytest.mark.asyncio
+    async def test_a_legacy_marker_from_another_folder_is_left_alone(
+        self, temp_storage, archive_root, tmp_path
+    ):
+        """...but one naming a different source folder is another install's."""
+        group_dir = await _make_group(temp_storage, "2026.07.12-10.00.00")
+        state_path = Path(group_dir, "state.json")
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["ttt_recording_id"] = "rec-1"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        folder = Path(archive_root, "2026.07.12 - vs Kenmore (away)")
+        folder.mkdir(parents=True)
+        (folder / ".soccer-cam-archive.json").write_text(
+            json.dumps(
+                {
+                    "source_group": "2026.07.12-10.00.00",
+                    "source_path": str(tmp_path / "elsewhere"),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        assert await ArchiveTask(group_dir=group_dir).execute(
+            archive_root=archive_root, watermark=WATERMARK_PAST
+        )
+
+        assert Path(archive_root, folder.name + " (2)").exists()
+
+    @pytest.mark.asyncio
     async def test_an_unmarked_existing_folder_is_left_alone(
         self, temp_storage, archive_root
     ):
