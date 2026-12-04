@@ -1198,7 +1198,9 @@ def link_bursts(
     return out, st
 
 
-def apply_verdicts(labels: dict, set_dir: Path, gj: dict, edges):
+def apply_verdicts(
+    labels: dict, set_dir: Path, gj: dict, edges, human_frames: set[int]
+):
     """Fold a person's review of a ``review-set`` into linked labels. Every queued frame needs
     a verdict; a far label exists only where the person accepted the hint or clicked the ball
     (``ball``, their x/y, conf 1.0, src ``human``). "No game ball", out of play, obscured and
@@ -1224,7 +1226,9 @@ def apply_verdicts(labels: dict, set_dir: Path, gj: dict, edges):
     unreviewed_far = [
         g
         for g, v in labels.items()
-        if g not in queued and depth_band(v[:2], edges) == "far"
+        if g not in queued
+        and g not in human_frames
+        and depth_band(v[:2], edges) == "far"
     ]
     if unreviewed_far:
         raise SystemExit(
@@ -1233,6 +1237,11 @@ def apply_verdicts(labels: dict, set_dir: Path, gj: dict, edges):
         )
     out, src, st = {}, {}, Counter()
     for g, v in labels.items():
+        if g in human_frames and g not in queued:
+            # the game's own human GT covers this frame (review-set skipped it); the dataset
+            # builder takes that verdict directly, so no auto label is written here
+            st["human_gt_frame"] += 1
+            continue
         if g not in queued:
             out[g], src[g] = v, "auto"
             continue
@@ -1275,8 +1284,13 @@ def cmd_link(a) -> None:
     }
     src = dict.fromkeys(labels, "auto")
     if a.verdicts:
+        balls, novis = human_gt(game_dir, offs)
         labels, src, vst = apply_verdicts(
-            labels, Path(a.verdicts), gj, dd.field_edges(gj["field_polygon"])
+            labels,
+            Path(a.verdicts),
+            gj,
+            dd.field_edges(gj["field_polygon"]),
+            set(balls) | novis,
         )
         st = st | vst
     dst = Path(a.out)
