@@ -524,6 +524,24 @@ class TestProcessRequestDispatch:
         assert work.calls == []
 
     @pytest.mark.asyncio
+    async def test_cut_failures_separated_by_a_good_cut_do_not_add_up(self, tmp_path):
+        """Codex review round 12: a cut that works (even if its upload then fails)
+        ends the run of failures."""
+        storage, _, scope, req = self._registered(tmp_path)
+        work = FakeWorkSource()
+        proc = self._processor(storage, scope, work)
+        req["delivery_method"] = "youtube"
+        good = ["a.mp4"] * len(req["segments"])
+        cuts = [[], [], good, [], []]
+        with (
+            patch.object(proc, "_extract_segments", new=AsyncMock(side_effect=cuts)),
+            patch.object(proc, "_upload_via_youtube", new=AsyncMock(return_value=None)),
+        ):
+            for _ in cuts:
+                await proc._process_request(req)
+        assert "blocked" not in [call.verb for call in work.calls]
+
+    @pytest.mark.asyncio
     async def test_registered_request_is_released_after_repeated_compile_failures(
         self, tmp_path
     ):
