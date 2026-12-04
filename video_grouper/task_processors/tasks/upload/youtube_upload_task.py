@@ -177,6 +177,11 @@ class YoutubeUploadTask(BaseUploadTask):
             raw_path, processed_path = self._video_paths(group_dir)
             if not raw_path or (processed_path and os.path.isfile(processed_path)):
                 return False
+        saved = {v for v in (uploaded.get("raw"), uploaded.get("processed")) if v}
+        if not saved <= state.get_youtube_playable_ids():
+            # Never confirmed playable (an upload saved by a version before
+            # 2026-12-04 has no availability record either): execute() checks.
+            return False
         self.youtube_video_id = uploaded.get("processed")
         self.raw_youtube_video_id = uploaded["raw"]
         self._restore_playback_spans(state)
@@ -538,7 +543,7 @@ class YoutubeUploadTask(BaseUploadTask):
             kind: uploaded[kind] for kind, r in results.items() if r.playable
         }
         if all(r.playable for r in results.values()):
-            state.set_youtube_availability(None)
+            state.mark_youtube_playable(list(uploaded.values()))
             self.youtube_outcome = "ready"
             return True
 

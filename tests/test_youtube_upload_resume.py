@@ -198,7 +198,7 @@ def test_saved_full_field_video_only_finishes_an_upload_without_a_tracked_output
     state = DirectoryState(str(group), str(storage))
     state.record_uploaded_video("raw", "fullfield1")
     assert state.get_youtube_availability()["outcome"] == "unchecked"
-    state.set_youtube_availability(None)  # YouTube said it plays
+    state.mark_youtube_playable(["fullfield1"])  # YouTube said it plays
 
     assert not YoutubeUploadTask(group_dir=group.name).restore_completed_upload(
         str(storage)
@@ -327,3 +327,29 @@ async def test_retry_saves_a_provider_receipt_that_failed_to_write(tmp_path):
         "raw": "fullfield1",
     }
     assert state.get_youtube_availability()["outcome"] == "unchecked"
+
+
+def test_an_upload_saved_before_the_upgrade_is_checked_before_publishing(tmp_path):
+    """Codex review round 13: an older version saved upload ids with no availability
+    record. They were never confirmed playable, so they aren't restored as
+    published: execute() asks YouTube first."""
+    import json as _json
+
+    storage, group = _make_group(tmp_path)
+    state_file = group / "state.json"
+    data = (
+        _json.loads(state_file.read_text(encoding="utf-8"))
+        if state_file.exists()
+        else {}
+    )
+    data["uploaded_videos"] = {"raw": "old-raw", "processed": "old-processed"}
+    state_file.write_text(_json.dumps(data), encoding="utf-8")
+    task = YoutubeUploadTask(group_dir=group.name)
+    assert not task.restore_completed_upload(str(storage))
+
+    DirectoryState(str(group), str(storage)).mark_youtube_playable(
+        ["old-raw", "old-processed"]
+    )
+    assert YoutubeUploadTask(group_dir=group.name).restore_completed_upload(
+        str(storage)
+    )
