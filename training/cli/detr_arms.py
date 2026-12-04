@@ -54,7 +54,9 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
-    games = dd.build_reference_label_games(cfgs, base_stride=a.base_stride, report=True)
+    games = dd.build_reference_label_games(
+        cfgs, base_stride=a.base_stride, report=True, direct=a.direct_labels
+    )
     out = Path(a.out)
     rng = np.random.default_rng(0)
     coco = {
@@ -82,6 +84,7 @@ def cmd_tiles(a) -> None:
             cfg["segments"],
             frames,
             resolve_video_rotation(gm["video"], cfg.get("video_rotation")),
+            strict=True,
         ):
             h, w = bgr.shape[:2]
             bx, by = labels[g]
@@ -325,6 +328,7 @@ def cmd_bench(a) -> None:
             segs,
             frames,
             resolve_video_rotation(_video(gd), gj.get("video_rotation")),
+            strict=True,
         )
     ]
     res: dict = {"arm": a.arm, "frames": len(imgs)}
@@ -433,6 +437,7 @@ def main() -> None:
     t.add_argument("--val", nargs="+", required=True)
     t.add_argument("--holdout", nargs="+", required=True)
     t.add_argument("--base-stride", type=int, default=4)
+    t.add_argument("--direct-labels", action="store_true")
     t.add_argument("--max-per-game", type=int, default=2500)
     t.add_argument("--neg-per-frame", type=int, default=1)
     t.add_argument("--min-box", type=float, default=8.0)

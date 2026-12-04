@@ -157,9 +157,34 @@ def build_heatmap_crops(
     rng = np.random.default_rng(1234)
     index: list[dict] = []
     half = crop // 2
+    # incremental index: each finished game is checkpointed, and a rerun resumes after the last
+    # finished game (its crops are already on disk) instead of rebuilding a long store from zero
+    partial = out_dir / "index.partial.json"
+    done_games: list[str] = []
+    if partial.exists():
+        _p = json.loads(partial.read_text())
+        index, done_games = _p["items"], _p["games"]
+        print(
+            f"resuming store: {len(done_games)} games / {len(index)} samples done",
+            flush=True,
+        )
 
+    def _checkpoint(finished: str | None) -> None:
+        if finished is not None:
+            done_games.append(finished)
+        tmp = partial.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"games": done_games, "items": index}))
+        tmp.replace(partial)
+
+    prev_gid = None
     for g in games:
+        if prev_gid is not None:
+            _checkpoint(prev_gid)
+            prev_gid = None
         gid = g["game_id"]
+        if gid in done_games:
+            continue
+        prev_gid = gid
         split = (
             "val" if (val_game_ids and gid in val_game_ids) else g.get("split", "train")
         )
@@ -259,7 +284,7 @@ def build_heatmap_crops(
         stab = BandStabilizer() if stabilize else None
         shifts: dict[int, tuple[float, float]] = {}
         for idx, img in iter_frames_from_segments(
-            video_p.parent, segments, sorted(need), vrot, hwaccel=hwaccel
+            video_p.parent, segments, sorted(need), vrot, hwaccel=hwaccel, strict=True
         ):
             warped[idx] = _dewarp_mask_gray(img, warp, mask, stab)
             if stab is not None:
@@ -307,6 +332,8 @@ def build_heatmap_crops(
                     ):
                         _emit(float(hx), float(hy), False, f"hard{hi_}")
 
+    if prev_gid is not None:
+        _checkpoint(prev_gid)
     n_train = sum(1 for r in index if r["split"] == "train")
     n_val = sum(1 for r in index if r["split"] == "val")
     summary = {

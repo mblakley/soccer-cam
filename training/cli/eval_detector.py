@@ -136,6 +136,12 @@ def main() -> None:
     ap.add_argument(
         "--json-out", default=None, help="also write the band summaries as JSON"
     )
+    ap.add_argument(
+        "--gt-frames-only",
+        action="store_true",
+        help="run the detector on the GT frames only (detector-tier dumps for the event "
+        "referee over wide windows); tracker metrics are then not meaningful",
+    )
     ap.add_argument("--game-dir", required=True)
     ap.add_argument(
         "--base",
@@ -317,6 +323,10 @@ def main() -> None:
             flush=True,
         )
     eval_frames = list(range(lo - 2 if lo >= 2 else 0, hi + 1, args.stride))
+    if args.gt_frames_only:
+        # detector-tier instrument (the referee's ceiling/argmax): exactly the GT frames, so a
+        # costly detector covers a wide window; tracker rows below are NOT meaningful here
+        eval_frames = sorted(balls)
     print(
         f"{gj['game_id']}: {len(balls)} GT balls in span {lo}..{hi}, "
         f"{len(eval_frames)} eval frames (stride {args.stride})",
@@ -357,7 +367,12 @@ def main() -> None:
         stab = BandStabilizer() if args.stabilize else None
         shifts: dict[int, tuple[float, float]] = {}
         for f, img in iter_frames_from_segments(
-            game_dir, segments, band_globals, vrot, hwaccel=not args.no_hwaccel
+            game_dir,
+            segments,
+            band_globals,
+            vrot,
+            hwaccel=not args.no_hwaccel,
+            strict=True,
         ):
             if warp is None:
                 sh, sw = img.shape[:2]
@@ -565,6 +580,7 @@ def main() -> None:
             "stride": args.stride,
             "gt_in_span": len(balls),
             "gt_tracked": len(rows),
+            "gt_frames_only": bool(args.gt_frames_only),
             "det_seconds": round(det_s, 1),
             "det_frames": n_frames,
         }

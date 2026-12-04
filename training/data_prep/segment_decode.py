@@ -37,14 +37,33 @@ def iter_frames_from_segments(
     *,
     hwaccel: bool = True,
     cluster_gap: int = 30,
+    strict: bool = False,
 ) -> Iterator[tuple[int, np.ndarray]]:
     """Yield ``(global_frame, bgr_ndarray)`` for ``wanted_globals`` in ascending global order, read
     from the raw per-segment clips (``<segment.seg>.mp4`` beside the combined video). A segment whose
-    clip is missing or fails to decode is skipped with a message (its frames simply don't appear)."""
+    clip is missing or fails to decode is skipped with a message (its frames simply don't appear).
+
+    ``strict``: after the last frame, raise if any wanted frame was NOT yielded (missing clip,
+    decode error, frame past the clip end) — for automated chains, where a silently shorter
+    dataset or eval is a wrong result, not a warning."""
     import av  # noqa: PLC0415
 
     game_dir = Path(game_dir)
     wanted = {int(g) for g in wanted_globals}
+    if strict:
+        got: set[int] = set()
+        for g, img in iter_frames_from_segments(
+            game_dir, segments, wanted, vrot, hwaccel=hwaccel, cluster_gap=cluster_gap
+        ):
+            got.add(g)
+            yield g, img
+        missing = wanted - got
+        if missing:
+            raise RuntimeError(
+                f"{game_dir.name}: {len(missing)}/{len(wanted)} requested frames were not "
+                f"decoded (e.g. {sorted(missing)[:5]}) — refusing a silently short result"
+            )
+        return
     for s in sorted(segments, key=lambda z: int(z["global_offset"])):
         lo = int(s["global_offset"])
         hi = lo + int(s["frames"])

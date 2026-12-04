@@ -381,6 +381,29 @@ def cmd_propose(a) -> None:
         rng = np.random.default_rng(0)
         if a.max_frames and len(frames) > a.max_frames:
             frames = sorted(rng.choice(frames, a.max_frames, replace=False).tolist())
+    elif a.frames == "gtburst":
+        # bursts CENTRED on human-GT ball frames (the label-precision probe: the linker never
+        # sees the GT, which is then checked on every GT frame the burst covers)
+        balls, _novis = human_gt(game_dir, offs)
+        ranges = dd.active_play_ranges(segs, gj.get("game_state"))
+        cs = sorted(g for g in balls if any(lo <= g <= hi for lo, hi in ranges))
+        rng = np.random.default_rng(0)
+        picked: list[int] = []
+        for c in rng.permutation(cs).tolist():
+            if all(abs(c - p) > a.burst * a.burst_step for p in picked):
+                picked.append(c)
+            if len(picked) >= a.max_frames:
+                break
+        half = (a.burst // 2) * a.burst_step
+        frames = sorted(
+            {
+                c - half + j * a.burst_step
+                for c in picked
+                for j in range(a.burst)
+                if c - half + j * a.burst_step >= 0
+            }
+        )
+        print(f"gtburst: {len(picked)} bursts, {len(frames)} frames", flush=True)
     elif a.frames == "grid":
         # exactly eval_detector's grid: GT (all ball rows, as it loads them) inside the span ->
         # range(lo - 2, hi + 1, stride), so --cands-jsonl scores the same frames
@@ -389,7 +412,11 @@ def cmd_propose(a) -> None:
         if not span:
             raise SystemExit("no GT in the requested span")
         lo, hi = min(span), max(span)
-        frames = list(range(lo - 2 if lo >= 2 else 0, hi + 1, a.stride))
+        frames = (
+            sorted(span)  # = eval_detector --gt-frames-only
+            if a.gt_frames_only
+            else list(range(lo - 2 if lo >= 2 else 0, hi + 1, a.stride))
+        )
     else:
         ranges = dd.active_play_ranges(segs, gj.get("game_state"))
         if not ranges:
@@ -437,7 +464,12 @@ def cmd_propose(a) -> None:
     n = 0
     with out.open("a") as fh:
         for g, bgr in iter_frames_from_segments(
-            game_dir, segs, todo, gj.get("video_rotation", 0), hwaccel=not a.no_hwaccel
+            game_dir,
+            segs,
+            todo,
+            gj.get("video_rotation", 0),
+            hwaccel=not a.no_hwaccel,
+            strict=True,
         ):
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             crops = []
@@ -831,7 +863,12 @@ def cmd_propagate(a) -> None:
                 p.unlink()
             got = 0
             for g, bgr in iter_frames_from_segments(
-                game_dir, segs, want, gj.get("video_rotation", 0), hwaccel=True
+                game_dir,
+                segs,
+                want,
+                gj.get("video_rotation", 0),
+                hwaccel=True,
+                strict=True,
             ):
                 crop = bgr[y0 : y0 + a.crop, x0 : x0 + a.crop]
                 cv2.imwrite(
@@ -1022,6 +1059,217 @@ def cmd_aim(a) -> None:
         Path(a.out).write_text(json.dumps(out, indent=1))
 
 
+# ---------------------------------------------------------------------------
+# link: cascade burst proposals -> per-frame clean ball labels (one burst at a time)
+# ---------------------------------------------------------------------------
+
+
+def _verified_rows(path: Path, offsets: dict[str, int], min_k: int):
+    """``({g: [(x, y, score, k)]}, sorted processed frames)`` from a cascade file. Only rows the
+    verifiers scored are used (score = mean over proposer + both verifiers, a silent one = 0, so
+    every row is on the same scale); rows below ``min_k`` agreement are dropped."""
+    rows: dict[int, list] = {}
+    seen: list[int] = []
+    for ln in path.read_text().splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        if "_frame" in r:
+            seen.append(int(r["_frame"]))
+            continue
+        v = r.get("v")
+        if not v or r["seg"] not in offsets or int(r.get("k", 1)) < min_k:
+            continue
+        s = (float(r["conf"]) + sum(float(c) for c in v.values())) / (1 + len(v))
+        rows.setdefault(offsets[r["seg"]] + int(r["f"]), []).append(
+            (float(r["x"]), float(r["y"]), s, int(r["k"]))
+        )
+    return rows, sorted(set(seen))
+
+
+def _bursts(frames: list[int], max_gap: int) -> list[list[int]]:
+    out: list[list[int]] = []
+    for g in frames:
+        if out and g - out[-1][-1] <= max_gap:
+            out[-1].append(g)
+        else:
+            out.append([g])
+    return out
+
+
+def link_bursts(
+    rows: dict[int, list],
+    frames: list[int],
+    geom,
+    *,
+    max_gap: int = 8,
+    min_backed: int = 5,
+    static_px: float = 6.0,
+    infield_margin: float = 50.0,
+) -> tuple[dict[int, tuple[float, float, float]], dict]:
+    """Per burst: in-field gate -> the tracker's context selection (``rerank``: static-persistence
+    + meters-smooth Viterbi, real frame gaps, NO smoothing across bursts) -> accept the chain only
+    if ``min_backed`` frames carry a selected detection and it MOVES (max spread > ``static_px``;
+    a still chain is a painted spot / cone / parked ball, not play). Labels are the selected
+    detections themselves (never a smoothed position). Returns ``({g: (x, y, score)}, stats)``."""
+    from training.world_model.tbd import Candidate  # noqa: PLC0415
+    from video_grouper.inference.ball_tracker import rerank  # noqa: PLC0415
+
+    out: dict[int, tuple[float, float, float]] = {}
+    st = {"bursts": 0, "accepted": 0, "short": 0, "static": 0, "offfield_rows": 0}
+    for b in _bursts(frames, max_gap):
+        st["bursts"] += 1
+        cand_frames = []
+        for g in b:
+            keep = []
+            for x, y, s, _k in rows.get(g, []):
+                if bool(
+                    geom.is_in_support(
+                        np.asarray([(x, y)], float), margin_px=infield_margin
+                    )[0]
+                ):
+                    keep.append(Candidate(x=x, y=y, score=max(s, 1e-3)))
+                else:
+                    st["offfield_rows"] += 1
+            cand_frames.append(keep)
+        gaps = [4] + [b[i] - b[i - 1] for i in range(1, len(b))]
+        sel = rerank(cand_frames, geom, frame_gaps=gaps) if any(cand_frames) else {}
+        picks = {}
+        for i, g in enumerate(b):
+            if i not in sel:
+                continue
+            sx, sy = sel[i]
+            near = [
+                c
+                for c in cand_frames[i]
+                if (c.x - sx) ** 2 + (c.y - sy) ** 2
+                <= 4.0  # selected = a real detection
+            ]
+            if near:
+                c = max(near, key=lambda c: c.score)
+                picks[g] = (c.x, c.y, c.score)
+        if len(picks) < min_backed:
+            st["short"] += 1
+            continue
+        xy = np.asarray([p[:2] for p in picks.values()], float)
+        if float(np.max(np.ptp(xy, axis=0))) <= static_px:
+            st["static"] += 1
+            continue
+        st["accepted"] += 1
+        out.update(picks)
+    return out, st
+
+
+def cmd_link(a) -> None:
+    """Cascade burst proposals -> clean per-frame labels (``{seg,f,x,y,conf}``, the
+    ``build_reference_label_dataset --detections-dir --direct-labels`` schema)."""
+    from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
+
+    game_dir = Path(a.game_dir)
+    gj = load_game(game_dir)
+    segs = gj["segments"]
+    offs = dd.seg_offsets(segs)
+    inv = sorted((int(s["global_offset"]), s["seg"]) for s in segs)
+    geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
+    if not geom.valid:
+        raise SystemExit(f"{gj['game_id']}: invalid field geometry")
+    rows, frames = _verified_rows(Path(a.props), offs, a.min_k)
+    labels, st = link_bursts(
+        rows, frames, geom, min_backed=a.min_backed, static_px=a.static_px
+    )
+    dst = Path(a.out)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with dst.open("w") as fh:
+        for g, (x, y, s) in sorted(labels.items()):
+            i = max(k for k in range(len(inv)) if inv[k][0] <= g)
+            fh.write(
+                json.dumps(
+                    {
+                        "seg": inv[i][1],
+                        "f": g - inv[i][0],
+                        "x": round(x, 1),
+                        "y": round(y, 1),
+                        "conf": round(s, 4),
+                    }
+                )
+                + "\n"
+            )
+    print(
+        json.dumps(
+            {"game_id": gj["game_id"], "labels": len(labels), "frames": len(frames)}
+            | st
+        )
+    )
+
+
+def cmd_link_score(a) -> None:
+    """Post-linker label precision on bursts centred on WITHHELD human GT (``--frames gtburst``
+    proposals): the linker never sees GT; every label on a frame with a human verdict is checked
+    (ball within ``radius`` px = correct; a label on a not-visible frame or far from the ball =
+    wrong). Sweeps min_k x min_backed x static_px."""
+    from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
+
+    res = []
+    for gdir, props in zip(a.game_dirs, a.props, strict=True):
+        game_dir = Path(gdir)
+        gj = load_game(game_dir)
+        offs = dd.seg_offsets(gj["segments"])
+        geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
+        balls, novis = human_gt(game_dir, offs)
+        edges = dd.field_edges(gj["field_polygon"])
+        for mk in a.min_k:
+            rows, frames = _verified_rows(Path(props), offs, mk)
+            gt_frames = [g for g in frames if g in balls or g in novis]
+            for mb in a.min_backed:
+                for sp in a.static_px:
+                    labels, st = link_bursts(
+                        rows, frames, geom, min_backed=mb, static_px=sp
+                    )
+                    ok = bad = 0
+                    band_ok: dict[str, list] = {}
+                    for g in gt_frames:
+                        if g not in labels:
+                            continue
+                        if g in balls:
+                            e = math.hypot(
+                                labels[g][0] - balls[g][0], labels[g][1] - balls[g][1]
+                            )
+                            hit = e <= a.radius
+                            band_ok.setdefault(depth_band(balls[g], edges), []).append(
+                                hit
+                            )
+                        else:
+                            hit = False
+                        ok += hit
+                        bad += not hit
+                    nball = sum(g in balls for g in gt_frames)
+                    res.append(
+                        {
+                            "game_id": gj["game_id"],
+                            "min_k": mk,
+                            "min_backed": mb,
+                            "static_px": sp,
+                            "gt_frames": len(gt_frames),
+                            "labeled_gt_frames": ok + bad,
+                            "precision": round(ok / (ok + bad), 3)
+                            if ok + bad
+                            else None,
+                            "recall_ball": round(ok / nball, 3) if nball else None,
+                            "precision_by_band": {
+                                k: [round(float(np.mean(v)), 3), len(v)]
+                                for k, v in band_ok.items()
+                            },
+                            "labels_per_burst": round(len(labels) / st["bursts"], 2)
+                            if st["bursts"]
+                            else 0,
+                        }
+                        | st
+                    )
+                    print(json.dumps(res[-1]), flush=True)
+    if a.out:
+        Path(a.out).write_text(json.dumps(res, indent=1))
+
+
 def cmd_export(a) -> None:
     """Cascade proposals -> a trainer detections file (``{seg,f,x,y,conf}``, the schema
     ``build_reference_label_dataset --detections-dir`` reads): conf = mean confidence over all labelers
@@ -1057,7 +1305,7 @@ def main() -> None:
     p.add_argument("--out", required=True)
     p.add_argument(
         "--frames",
-        choices=("gt", "active", "grid"),
+        choices=("gt", "active", "grid", "gtburst"),
         default="gt",
         help="gt = human-GT frames; active = every --stride-th active-play frame; "
         "grid = eval_detector's eval grid for --span-lo/--span-hi at --stride",
@@ -1066,6 +1314,9 @@ def main() -> None:
     p.add_argument("--burst-step", type=int, default=4)
     p.add_argument(
         "--target-frames", type=int, default=0, help="active+burst: total frames wanted"
+    )
+    p.add_argument(
+        "--gt-frames-only", action="store_true", help="grid: GT frames of the span only"
     )
     p.add_argument("--span-lo", type=int, default=0)
     p.add_argument("--span-hi", type=int, default=10**9)
@@ -1129,6 +1380,21 @@ def main() -> None:
     x.add_argument("--props", required=True)
     x.add_argument("--out", required=True, help="<detections-dir>/<game_id>.jsonl")
     x.add_argument("--min-k", type=int, default=1)
+    lk = sub.add_parser("link")
+    lk.add_argument("--props", required=True)
+    lk.add_argument("--game-dir", required=True)
+    lk.add_argument("--out", required=True, help="<detections-dir>/<game_id>.jsonl")
+    lk.add_argument("--min-k", type=int, required=True)
+    lk.add_argument("--min-backed", type=int, required=True)
+    lk.add_argument("--static-px", type=float, required=True)
+    ls = sub.add_parser("link-score")
+    ls.add_argument("--props", nargs="+", required=True, help="gtburst cascade files")
+    ls.add_argument("--game-dirs", nargs="+", required=True)
+    ls.add_argument("--min-k", nargs="+", type=int, default=[1, 2, 3])
+    ls.add_argument("--min-backed", nargs="+", type=int, default=[4, 5, 6])
+    ls.add_argument("--static-px", nargs="+", type=float, default=[6.0, 15.0])
+    ls.add_argument("--radius", type=float, default=30.0)
+    ls.add_argument("--out", default=None)
     m = sub.add_parser("aim")
     m.add_argument("--game-dir", required=True)
     m.add_argument("--dumps", nargs="+", required=True)
@@ -1159,6 +1425,8 @@ def main() -> None:
         "propagate": cmd_propagate,
         "aim": cmd_aim,
         "export": cmd_export,
+        "link": cmd_link,
+        "link-score": cmd_link_score,
         "clicks": cmd_clicks,
     }[a.cmd](a)
 

@@ -468,6 +468,7 @@ def build_reference_label_games(
     backing_px: float = 45.0,
     max_per_game: int | None = None,
     report: bool = True,
+    direct: bool = False,
 ) -> list[dict]:
     """Turn per-game configs into the ``games`` list consumed by ``build_heatmap_crops``.
 
@@ -495,14 +496,25 @@ def build_reference_label_games(
                 gc["human_labels"], offsets, src=gc.get("human_src")
             )
 
-        track = reference_model_track(
-            detections,
-            polygon,
-            human_balls=human_balls,
-            human_novis=human_novis,
-            conf_floor=conf_floor,
-            backing_px=backing_px,
-        )
+        if direct:
+            # ``detections`` are ALREADY-LINKED labels (one per frame, e.g. clean_label_proposals
+            # link): take them as-is — no second whole-game tracker pass (its smoother would move
+            # a burst's picks across bursts thousands of frames apart) — human GT overrides.
+            track = {
+                g: (c[0][0], c[0][1])
+                for g, c in detections.items()
+                if c and g not in human_novis
+            }
+            track.update(human_balls)
+        else:
+            track = reference_model_track(
+                detections,
+                polygon,
+                human_balls=human_balls,
+                human_novis=human_novis,
+                conf_floor=conf_floor,
+                backing_px=backing_px,
+            )
         if not track:
             if report:
                 print(f"{gid}: 0 reference_model labels (neutral geometry?) — skipped")
@@ -529,7 +541,11 @@ def build_reference_label_games(
                 print(
                     f"  {gid}: active-play filter {n_before} -> {len(auto)} auto labels"
                 )
-        kept = subsample(auto, base_stride=base_stride, dense_stride=dense_stride)
+        kept = (
+            dict(auto)  # direct labels are already sparse: never thin them
+            if direct
+            else subsample(auto, base_stride=base_stride, dense_stride=dense_stride)
+        )
         # hard per-game cap (uniform over the game) — bounds crop count / build time for a fast
         # first run; the turn-densification means base_stride alone doesn't reliably thin.
         if max_per_game and len(kept) > max_per_game:

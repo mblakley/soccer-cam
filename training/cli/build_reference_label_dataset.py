@@ -173,6 +173,12 @@ def main() -> None:
         default=None,
         help="keep only ball_labels rows with this src (e.g. human: drop model-sourced rows)",
     )
+    ap.add_argument(
+        "--direct-labels",
+        action="store_true",
+        help="--detections-dir files are already-linked labels (clean_label_proposals link): "
+        "use them as-is, no whole-game reference_model track, no thinning",
+    )
     args = ap.parse_args()
 
     holdout, val = set(args.holdout), set(args.val)
@@ -208,6 +214,7 @@ def main() -> None:
         base_stride=args.base_stride,
         max_per_game=args.max_per_game,
         report=True,
+        direct=args.direct_labels,
     )
     if not games:
         raise SystemExit("no games produced labels")
