@@ -255,6 +255,24 @@ class TTTApiClient:
         self._sync_from_disk()
         return bool(self._refresh_token_value or self.is_authenticated())
 
+    def _mark_rejected_on_disk(self, access_token: str) -> None:
+        """Save that TTT rejected *access_token*, so every client sharing the
+        token file refreshes it -- not only this one (the setup wizard uses a
+        short-lived client per request, which would otherwise send the same
+        rejected token again until its recorded expiry)."""
+        from video_grouper.utils.locking import FileLock
+
+        try:
+            with FileLock(str(self._token_file), timeout=5):
+                saved = read_saved_session(self._token_file, self.api_base_url)
+                if not saved or saved.get("access_token") != access_token:
+                    return  # already refreshed (or signed out) meanwhile
+                saved["expires_at"] = 1.0
+                self._token_file.write_text(json.dumps(saved), encoding="utf-8")
+                self._token_mtime = self._token_file.stat().st_mtime
+        except (OSError, TimeoutError, ValueError) as exc:
+            logger.debug("TTT: could not save the rejected token state: %s", exc)
+
     def clear_session(self) -> None:
         """Forget the stored session (sign out).
 
@@ -521,10 +539,12 @@ class TTTApiClient:
         headers = self._auth_headers()
         resp = self._http.request(method, url, headers=headers, **kwargs)
         if resp.status_code == 401:
+            rejected = headers["Authorization"].removeprefix("Bearer ")
             with self._auth_lock:
-                if headers["Authorization"] == f"Bearer {self._access_token}":
+                if rejected == self._access_token:
                     # Long expired (0 would read as "no expiry known").
                     self._expires_at = 1.0
+            self._mark_rejected_on_disk(rejected)
         if resp.status_code >= 400:
             raise TTTApiError(
                 f"TTT API error {method} {url} (HTTP {resp.status_code}): {resp.text}",
