@@ -509,11 +509,30 @@ class TestLeasedReceiptsAreKeyedByAttempt:
 
 
 def test_confirming_a_saved_upload_signs_in_first():
-    """A fresh uploader after a restart has no client; without signing in every poll
-    failed and a dead id was kept."""
+    """A fresh uploader after a restart has no client: it signs in before polling.
+    If it can't, there's no answer, and the id is kept (as when every check fails)
+    rather than raising, which dropped the task and stranded the reel."""
     up = YouTubeUploader.__new__(YouTubeUploader)
     up.youtube = None
     up.skip_upload = False
-    with patch.object(YouTubeUploader, "_authenticate_headless", return_value=False):
-        with pytest.raises(RuntimeError, match="sign in"):
-            up.confirm_upload_settled("vid")
+
+    def signs_in():
+        up.youtube = MagicMock()
+        return True
+
+    with (
+        patch.object(YouTubeUploader, "_authenticate_headless", side_effect=signs_in),
+        patch.object(
+            YouTubeUploader, "_confirm_upload_settled", return_value="processed"
+        ) as poll,
+    ):
+        assert up.confirm_upload_settled("vid") == "processed"
+    poll.assert_called_once_with("vid")
+
+    up.youtube = None
+    with (
+        patch.object(YouTubeUploader, "_authenticate_headless", return_value=False),
+        patch.object(YouTubeUploader, "_confirm_upload_settled") as poll,
+    ):
+        assert up.confirm_upload_settled("vid") == "present"
+    poll.assert_not_called()

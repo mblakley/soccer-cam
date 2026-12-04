@@ -249,7 +249,11 @@ class ClipProcessor(QueueProcessor):
             # saved for it can never be attached.
             self.upload_ledger.forget(current_key)
             return
-        # Uploads saved under an earlier attempt are of another render.
+        # Uploads saved under an earlier attempt are of another render. So is one
+        # saved by a version before 2026-12-04 under the bare clip id: it can't be
+        # told apart from an older cut's, so it is dropped too. In the rare
+        # upgrade-during-a-crash case that costs one duplicate upload, never a
+        # wrong video.
         self._forget_stale_upload(task, keep=current_key)
 
         lost = asyncio.Event()
