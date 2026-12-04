@@ -362,6 +362,10 @@ def _selector_from_model_file(path: str) -> bytes | None:
     """Read the selector embedded in a local (plaintext) detector model."""
     import onnxruntime as ort
 
+    from video_grouper.inference.ort_privacy import disable_ort_telemetry
+
+    disable_ort_telemetry(ort)
+
     session: Any = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
     return embedded_selector(session)
 

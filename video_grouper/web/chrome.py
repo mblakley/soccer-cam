@@ -19,17 +19,10 @@ from pathlib import Path
 
 STATIC_DIR = Path(__file__).parent / "static"
 
-#: Google Fonts stack. Barlow Condensed is the display face shared with TTT;
+#: The font stack, served from ``static/fonts`` so a page makes no request to
+#: a font service. Barlow Condensed is the display face shared with TTT;
 #: Inter and JetBrains Mono match TTT's body and mono roles.
-_FONTS = (
-    '<link rel="preconnect" href="https://fonts.googleapis.com">'
-    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
-    '<link href="https://fonts.googleapis.com/css2?'
-    "family=Barlow+Condensed:wght@600;700&"
-    "family=Inter:wght@400;500;600&"
-    "family=JetBrains+Mono:wght@400;500;600&"
-    'display=swap" rel="stylesheet">'
-)
+_FONTS = '<link rel="stylesheet" href="/static/fonts/fonts.css">'
 
 #: Top-level destinations, in the order they appear in the topbar.
 #:

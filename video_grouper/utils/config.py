@@ -326,9 +326,12 @@ class AppConfig(BaseModel):
     # *supposed* to be missing locally once it has been archived.
     # 14 days covers a typical multi-week gap between plugging the camera in.
     reconcile_lookback_days: int = 14
-    # Auto-upgrade settings. auto_update=true (Chrome-style) silently installs
-    # detected updates once the pipeline is quiescent; =false stops after
-    # download+verify and waits for the tray's POST /api/update/apply.
+    # Auto-upgrade settings. auto_update=true (Chrome-style) checks GitHub at
+    # startup and hourly and silently installs a newer release once the
+    # pipeline is quiescent; =false makes no check at all unless the user
+    # asks for one (POST /api/update/check-now), which then stops after
+    # download+verify and waits for POST /api/update/apply. The Windows
+    # installer asks for this on its privacy page.
     # update_api_url overrides the GitHub Releases endpoint for E2E testing;
     # the SOCCER_CAM_UPDATE_API_URL env var wins over both.
     auto_update: bool = True

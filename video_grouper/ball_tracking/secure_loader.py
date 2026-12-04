@@ -25,7 +25,11 @@ ARTIFACT_FORMAT_VERSION = 1
 def _onnxruntime():
     """Lazy import of onnxruntime so the module is importable even if the
     runtime fails to load (e.g. missing DirectX runtime in CI / unit tests)."""
-    return importlib.import_module("onnxruntime")
+    ort = importlib.import_module("onnxruntime")
+    from video_grouper.inference.ort_privacy import disable_ort_telemetry
+
+    disable_ort_telemetry(ort)
+    return ort
 
 
 # Native (Cython-compiled) implementations are loaded when available.

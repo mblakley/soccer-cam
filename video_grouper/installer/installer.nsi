@@ -57,11 +57,13 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${COMPANYNAME}"
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "Welcome to ${DISPLAYNAME} ${FULL_VERSION} Setup"
-!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${FULL_VERSION} on your computer.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${FULL_VERSION} on your computer: a Windows service that starts with Windows, and a task that starts the tray icon when you sign in.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
 
 ; Pages (simplified - configuration is handled by the onboarding wizard)
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
+!include "privacy_page.nsh"
+Page custom PrivacyPageShow PrivacyPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -291,6 +293,13 @@ Section "Install" SecInstall
 
     !insertmacro WritePhase "files-copied"
 
+    ; The update-check choice from the privacy page (privacy_page.nsh).
+    ; Written BEFORE the service is registered or started: the service
+    ; applies it to config.ini as it starts, ahead of its first update
+    ; check, so a "no" is honoured from the very first start -- and if the
+    ; write fails, the install stops before an auto-start service exists.
+    !insertmacro WriteUpdateChoice
+
     ; Register the Windows service with delayed-auto-start so it
     ; survives reboots without slowing boot. pywin32's
     ; HandleCommandLine "install" verb FAILS when the service already
@@ -419,7 +428,6 @@ Section "Install" SecInstall
     ; and leaves the old directory behind -- and the auto-updater runs the
     ; installer with no /D, so it is the upgrade path that hits this.
     WriteRegStr HKLM "Software\${APPNAME}" "Install_Dir" "$INSTDIR"
-
     !insertmacro WritePhase "complete"
 SectionEnd
 

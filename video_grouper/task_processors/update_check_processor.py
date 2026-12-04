@@ -16,7 +16,9 @@ The terminal step is gated by ``config.app.auto_update``:
     processor spawns ``SoccerCamSetup.exe /S`` detached and
     triggers a clean service shutdown. NSIS takes over and brings
     the new service + tray back up.
-  - ``false``: stop after verify. The artifact stays on disk under
+  - ``false``: no scheduled check at all (no request to GitHub) until
+    the user asks for one (``POST /api/update/check-now``). A requested
+    check stops after verify. The artifact stays on disk under
     ``pending_download_path``; the tray polls
     ``/api/update/status``, surfaces "Install v...", and the user's
     click drives ``POST /api/update/apply`` which calls
@@ -106,6 +108,14 @@ class UpdateCheckProcessor(PollingProcessor):
         # avoids a forced termination mid-coroutine.
         self.shutdown_callback = shutdown_callback
         self._immediate_check = asyncio.Event()
+        # The loop _run() waits on, so request_immediate_check() can wake it
+        # from a web handler's worker thread (asyncio.Event is not
+        # thread-safe).
+        self._loop: asyncio.AbstractEventLoop | None = None
+        # Set by request_immediate_check(): a check the user asked for runs
+        # even when scheduled checks are off (auto_update=false).
+        self._manual_check_requested = False
+        self._check_off_logged = False
         self._status_lock = asyncio.Lock()
         self._last_check_at: float | None = None
         self._last_check_outcome: str | None = None
@@ -161,7 +171,29 @@ class UpdateCheckProcessor(PollingProcessor):
         append_entry(self.storage_path, entry)
 
     async def discover_work(self) -> None:
-        """One check cycle. Called by the polling loop."""
+        """One check cycle. Called by the polling loop.
+
+        With ``auto_update = false`` there is no scheduled check at all: no
+        request leaves this computer until the user asks for one with
+        ``POST /api/update/check-now`` (the dashboard's Check for updates
+        now button). A user-requested check stages the
+        update and waits for ``/api/update/apply`` as before.
+        """
+        manual = self._manual_check_requested
+        self._manual_check_requested = False
+        if not self.config.app.auto_update and not manual:
+            if not self._check_off_logged:
+                logger.info(
+                    "update check is off (auto_update=false); "
+                    "checking only when asked from the dashboard"
+                )
+                self._check_off_logged = True
+            # Keep a requested check's outcome (and staged update) on show;
+            # "disabled" only stands in when nothing has been checked yet.
+            if self._last_check_at is None:
+                self._last_check_outcome = "disabled"
+            return
+        self._check_off_logged = False
         await self._run_one_check()
 
     async def _run_one_check(self) -> None:
@@ -234,8 +266,11 @@ class UpdateCheckProcessor(PollingProcessor):
             adapter.info("deferred -- pipeline busy: %s", busy_reason)
             entry.finalize("deferred", deferred_reason=busy_reason)
             # Surface the pending version so the dashboard shows
-            # "0.3.7 detected, deferred until idle" between ticks.
-            self._pending_version = remote_version
+            # "0.3.7 detected, deferred until idle" between ticks -- unless
+            # an installer is already staged: _pending_version names that
+            # artifact, and /apply launches it.
+            if self._pending_installer_path is None:
+                self._pending_version = remote_version
             manager.cleanup()
             return
 
@@ -383,14 +418,29 @@ class UpdateCheckProcessor(PollingProcessor):
 
         Wired to ``POST /api/update/check-now``. Idempotent — multiple
         calls during a single sleep window collapse to one extra
-        check.
+        check. A requested check runs even when ``auto_update`` is off.
         """
-        self._immediate_check.set()
+        self._manual_check_requested = True
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            self._immediate_check.set()
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            self._immediate_check.set()
+        else:
+            # Called from another thread (FastAPI runs sync handlers in a
+            # thread pool): hand the set() to the loop so its waiter wakes.
+            loop.call_soon_threadsafe(self._immediate_check.set)
 
     async def _run(self) -> None:
         # Override PollingProcessor._run so we can be poked by
         # request_immediate_check() instead of waiting the full
         # poll_interval between cycles.
+        self._loop = asyncio.get_running_loop()
         while not self._shutdown_event.is_set():
             try:
                 await self.discover_work()
