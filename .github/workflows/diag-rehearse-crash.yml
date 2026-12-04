@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [as-ci, no-pywinauto, import-pywinauto-only]
+        variant: [as-ci]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -36,7 +36,7 @@ jobs:
         shell: pwsh
         run: |
           $crashes = 0
-          for ($i = 1; $i -le 40; $i++) {
+          for ($i = 1; $i -le 80; $i++) {
             switch ('${{ matrix.variant }}') {
               'as-ci' { uv run python -X faulthandler -c "import sys, pytest; rc = int(pytest.main(['tests/e2e/test_clip_request_e2e.py', '-m', 'e2e', '-q'])); sys.exit(rc)" *> $null }
               'no-pywinauto' { uv run python -X faulthandler -c "import sys, pytest; sys.modules['pywinauto'] = None; rc = int(pytest.main(['tests/e2e/test_clip_request_e2e.py', '-m', 'e2e', '-q'])); sys.exit(rc)" *> $null }
@@ -44,7 +44,7 @@ jobs:
             }
             if ($LASTEXITCODE -ne 0) { $crashes++; Write-Output "run $i exit $LASTEXITCODE" }
           }
-          Write-Output "CRASHES ${{ matrix.variant }}: $crashes/40"
+          Write-Output "CRASHES ${{ matrix.variant }}: $crashes/80"
       - name: Analyze dumps
         if: always()
         shell: pwsh
