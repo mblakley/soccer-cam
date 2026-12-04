@@ -285,6 +285,37 @@ async def test_videos_that_play_are_published_and_the_group_completes(tmp_path):
     assert _state(group, storage).get_youtube_availability() is None
 
 
+class _Crash(BaseException):
+    """The process dies (not an error the processor would handle)."""
+
+
+@pytest.mark.asyncio
+async def test_a_restart_between_upload_and_check_still_checks_before_publishing(
+    tmp_path,
+):
+    """Every upload is saved, then the process dies before YouTube is asked. The next
+    run must ask YouTube before anything is published (codex review, 2026-12-04)."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+
+    class _DiesAtTheCheck(_YouTube):
+        def check_availability(self, video_id):
+            raise _Crash()
+
+    with pytest.raises(_Crash):
+        await _process(storage, group, _DiesAtTheCheck({}))
+    assert _state(group, storage).get_youtube_availability()["outcome"] == "unchecked"
+    assert _state(group, storage).status != "complete"
+
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+    sink, _ = await _process(storage, group, youtube)
+
+    assert youtube.uploads == []  # nothing is uploaded again
+    assert sorted(youtube.checks) == ["FULLFIELD", "TRACKED"]
+    assert sink.published_videos == []
+    assert _state(group, storage).status != "complete"
+
+
 @pytest.mark.asyncio
 async def test_a_video_still_transcoding_is_not_published_and_is_rechecked(tmp_path):
     storage, group = _make_group(tmp_path)

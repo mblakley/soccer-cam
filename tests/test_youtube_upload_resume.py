@@ -317,8 +317,11 @@ async def test_retry_saves_a_provider_receipt_that_failed_to_write(tmp_path):
     state = DirectoryState(str(group), str(storage))
     assert state.get_uploaded_videos() == {"processed": "trackedvid1"}
     assert state.status != "complete"
-    assert task.restore_completed_upload(str(storage))
+    # The retry saves the receipt it kept, but nothing is restored as published:
+    # YouTube hasn't been asked whether these uploads play yet.
+    assert not task.restore_completed_upload(str(storage))
     assert state.get_uploaded_videos() == {
         "processed": "trackedvid1",
         "raw": "fullfield1",
     }
+    assert state.get_youtube_availability()["outcome"] == "unchecked"

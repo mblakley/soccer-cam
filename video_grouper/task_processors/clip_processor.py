@@ -151,6 +151,9 @@ class ClipProcessor(QueueProcessor):
             lambda: self.api_client.get_clip(task.clip_id)
         )
         if clip is None or clip["status"] in {"ready", "failed"}:
+            # Settled on the server (perhaps acknowledged just before a restart):
+            # there is no upload left to reuse.
+            self.upload_ledger.forget(f"clip:{task.clip_id}")
             return
 
         if task.status_to_report is None:
@@ -203,6 +206,8 @@ class ClipProcessor(QueueProcessor):
         attempt_id = plan["attempt_id"]
         if task.status_to_report == "pending" or not task.source_is_current():
             # If we stopped after claiming earlier, let discovery submit the new cut.
+            # An upload of the old cut must never be attached to the new one.
+            self._forget_stale_upload(task)
             await self._retry_clip_api(
                 lambda: self.api_client.finish_clip(
                     task.clip_id, attempt_id, "pending", None
@@ -257,6 +262,8 @@ class ClipProcessor(QueueProcessor):
                     await self._checkpoint_clip()
                 status = task.status_to_report
                 assert status is not None
+                if status == "pending":
+                    self._forget_stale_upload(task)
                 return await self.api_client.finish_clip(
                     task.clip_id, attempt_id, status, task.youtube_video_id
                 )
@@ -283,6 +290,19 @@ class ClipProcessor(QueueProcessor):
     async def _checkpoint_clip(self) -> None:
         while not await self.save_state():
             await asyncio.sleep(self.ttt_retry_seconds)
+
+    def _forget_stale_upload(self, task: ClipExtractionTask) -> None:
+        """Drop a saved upload of a cut whose footage has since changed."""
+        key = f"clip:{task.clip_id}"
+        stale = self.upload_ledger.get(key)
+        if stale is not None:
+            logger.warning(
+                "CLIP_PROC: Clip %s: discarding upload %s of footage that has "
+                "since changed; the new cut is uploaded on its own",
+                task.clip_id[:8],
+                stale,
+            )
+            self.upload_ledger.forget(key)
 
     async def _upload_clip(self, task: ClipExtractionTask) -> str | None:
         ledger_key = f"clip:{task.clip_id}"
