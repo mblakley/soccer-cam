@@ -161,6 +161,17 @@ class TestSnap:
         assert labels[0] == (0, 20.0) and stats["gold"] == 1
         assert 1 not in labels and stats["skip_outofplay"] >= 1
 
+    def test_human_only_labels_gold_and_none_only(self):
+        """With no reference-model track (--human-only) only human frames are supervised:
+        gold balls snap to their candidate, not_visible frames become none, the rest skip."""
+        geom, ef, cands = self._setup()
+        labels, stats = snap_reference_model_to_candidates(
+            ef, cands, {}, {104: (1012.0, 903.0)}, {108}, geom, [], stability_k=0
+        )
+        assert labels == {1: (0, 20.0), 2: (-1, 20.0)}
+        assert stats["gold"] == 1 and stats["none"] == 1
+        assert stats["skip_nocover"] == 2
+
     def test_phase_offset_grid_interpolates(self):
         """The marathon's detections sit on the 0-mod-4 grid; a dump's ef grid can be
         phase-shifted (Cleveland: ef ≡ 2 mod 4 -> ZERO exact hits). The reference_model must

@@ -4,6 +4,38 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-BALL-73: a selector trained only on human labels, on arm A's candidates (pre-declared, 2026-12-04)
+
+**Why:** in chain 2, arm A (heatmap detector on clean labels) puts the ball among its candidates more
+often than arm E (SPC-18k candidate ceiling R5m .800 vs .693, median 0.6 m vs 1.7 m) but ranks it worse
+(top-1 R5m .255 vs .312; FAIR-6k .143 vs .714). The product picks with the selector, and the current
+selector (v7, EXP-BALL-44) was trained on labels snapped from the reference model's track
+(`build_selector_labels` without `--human-only`). So v7 is not a clean-label component, and it was fitted
+to another detector's candidates. This arm retrains it on arm A's candidates from human labels alone.
+
+**Data:** the 12 non-held-out games with human labels in `ball_labels.jsonl` (2,529 human ball labels,
+plus their human not-visible frames). Held out, never trained on: Spencerport 05.31, Irondequoit 06.15,
+the chain-2 eval games (West Seneca 05.31 14.40, Fairport 06.06, Lakefront Sullivan 06.06) and the
+release-gate games (07.06, 07.12).
+
+**Method:** for each game, `eval_detector --gt-frames-only --also-novis --dump-cands` with arm A's
+checkpoint over the whole labelled span (A's candidates on every human-labelled frame), then
+`build_selector_labels --human-only` (gold balls snap to a candidate within 2 m, not-visible frames
+become "none", nothing else is supervised), then `kill_test_selector` (same recipe as v7), then
+`export_ball_selector`. GPU for the dumps (~1.5 h, after chain 2); the selector trains on CPU in minutes.
+`eval_detector` now reads only `src=human` rows as ground truth; `ball_labels.jsonl` also holds
+model-sourced rows (82 on Spencerport), which earlier runs counted.
+
+**Pre-declared comparison (A + v7 vs A + this selector):**
+1. Primary: the release-gate in-frame % (DECISIONS 2026-12-04) on the three gate games.
+2. Secondary: detector→tracker R10m on the SPC stride-8 window (arm A's dump).
+Adopt this selector for the clean chain if (1) is at least A + v7's and (2) is no more than 0.02 worse.
+If it loses, the clean chain still cannot ship v7 as "clean"; the next step is more human selection labels.
+
+**Result:** pending.
+
+---
+
 ## EXP-FIELD-1: field detection on the release-gate games — one of two finds no field (2026-12-04)
 
 **Why:** the release gate (DECISIONS 2026-12-04) scores the ball model through the product chain on

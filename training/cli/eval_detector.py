@@ -142,6 +142,13 @@ def main() -> None:
         help="run the detector on the GT frames only (detector-tier dumps for the event "
         "referee over wide windows); tracker metrics are then not meaningful",
     )
+    ap.add_argument(
+        "--also-novis",
+        action="store_true",
+        help="with --gt-frames-only, also run the detector on the human not_visible / "
+        "out_of_play frames in the span (dumped, not scored): selector training needs "
+        "'no ball' frames as well as ball frames",
+    )
     ap.add_argument("--game-dir", required=True)
     ap.add_argument(
         "--base",
@@ -274,7 +281,9 @@ def main() -> None:
             "held-out game geometry is neutral — need a valid homography for meters"
         )
     offs = dd.seg_offsets(gj["segments"])
-    balls, _ = dd.load_human_labels(vdir / "ball_labels.jsonl", offs)
+    # src=human: ball_labels.jsonl also holds model-sourced rows (e.g. 82 on Spencerport
+    # 05.31), which are not ground truth
+    balls, novis = dd.load_human_labels(vdir / "ball_labels.jsonl", offs, src="human")
     vps = (
         dd.load_viewport(vdir / "autocam_viewport.jsonl", offs)
         if (vdir / "autocam_viewport.jsonl").exists()
@@ -327,6 +336,8 @@ def main() -> None:
         # detector-tier instrument (the referee's ceiling/argmax): exactly the GT frames, so a
         # costly detector covers a wide window; tracker rows below are NOT meaningful here
         eval_frames = sorted(balls)
+        if args.also_novis:
+            eval_frames = sorted(set(eval_frames) | {g for g in novis if lo <= g <= hi})
     print(
         f"{gj['game_id']}: {len(balls)} GT balls in span {lo}..{hi}, "
         f"{len(eval_frames)} eval frames (stride {args.stride})",

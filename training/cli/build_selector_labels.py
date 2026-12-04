@@ -213,6 +213,12 @@ def main() -> None:
     ap.add_argument("--gap-frames", type=int, default=12)
     ap.add_argument("--gold-weight", type=float, default=20.0)
     ap.add_argument("--conf-floor", type=float, default=0.06)
+    ap.add_argument(
+        "--human-only",
+        action="store_true",
+        help="supervise from human labels alone (src=human ball / not_visible rows): no "
+        "reference-model track, so every label is a person's",
+    )
     args = ap.parse_args()
 
     from training.data_prep import reference_label_dataset as dd
@@ -235,20 +241,25 @@ def main() -> None:
     if not geom.valid:
         raise SystemExit("dump polygon does not fit a valid homography")
 
-    detections = dd.load_detections(gd / "autocam_detections.jsonl", offs)
     hb, hn = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs)
+        dd.load_human_labels(
+            gd / "ball_labels.jsonl", offs, src="human" if args.human_only else None
+        )
         if (gd / "ball_labels.jsonl").exists()
         else ({}, set())
     )
-    reference_model = dd.reference_model_track(
-        detections,
-        d["polygon"],
-        geom=geom,
-        human_balls=hb,
-        human_novis=hn,
-        conf_floor=args.conf_floor,
-    )
+    if args.human_only:
+        reference_model: dict[int, tuple[float, float]] = {}
+    else:
+        detections = dd.load_detections(gd / "autocam_detections.jsonl", offs)
+        reference_model = dd.reference_model_track(
+            detections,
+            d["polygon"],
+            geom=geom,
+            human_balls=hb,
+            human_novis=hn,
+            conf_floor=args.conf_floor,
+        )
     labels, stats = snap_reference_model_to_candidates(
         d["ef"],
         d["cands"],
@@ -274,6 +285,7 @@ def main() -> None:
             "gap_frames": args.gap_frames,
             "gold_weight": args.gold_weight,
             "conf_floor": args.conf_floor,
+            "human_only": bool(args.human_only),
         },
         "stats": stats,
         "labels": {str(i): [c, w] for i, (c, w) in sorted(labels.items())},
