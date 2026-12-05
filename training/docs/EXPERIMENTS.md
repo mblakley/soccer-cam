@@ -682,6 +682,16 @@ Grid: `K` {4, 8, 12} frames x {sequential, bisection} plus no backfill. Because 
 makes long gaps safe, `gap_slow` gains {16, 24} (the full set is {8, 12, 16, 24}), x `v_slow` {3,
 8}. All of this is crossed with the same 10-setting tracked shortlist and picked by the same rule.
 
+Plumbing check on the stride-8 window (decides nothing):
+- The restructured replay reproduces every earlier row exactly.
+- Backfill detects 2-7% extra frames.
+- Sequential and bisection are identical, because only 1-2 frames are skipped per miss.
+- Accuracy is erratic: each variant moves R15 by -30 to +20 points depending on `gap_slow` and
+  `v_slow`. One example: tracked + B at 1120 on near tiles, `gap_slow` 24, `v_slow` 8, backfill 16
+  frames, detects 43% of the frames at R15 .835 (unchanged), 1.9 h per game at stride 8 against
+  3.0 h at fixed stride 8.
+- The tracker on 133 labels swings with a few frame choices, so only the whole game can rank these.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied

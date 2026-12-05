@@ -135,7 +135,13 @@ def px_per_m(geom, p) -> float:
 
 
 def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
-    """Replay one causal policy. Returns visible candidates per frame and cost per frame."""
+    """Replay one causal policy over the dump's frames ``ef``.
+
+    Returns per frame: visible candidates, cost in tiles, sweep flag, (selected, routed) tile
+    masks, and whether the frame was detected at all (adaptive stride skips frames; backfill
+    detects some of them afterwards)."""
+    import copy  # noqa: PLC0415
+
     graded = route is not None and "tile_src" in route
     if graded:
         # graded scales: tile i takes its candidates from source tile_src[i] (0 = frames,
@@ -146,53 +152,56 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
     else:
         near = tiles.ball_px >= route["near_px"] if route else np.zeros(tiles.n, bool)
     full = pol is None
-    hyps: list[dict] = []
-    since_sweep = math.inf
-    prev = None
-    vis_all, cost, sweeps, masks, det = [], [], [], [], []
-    adaptive = not full and pol.get("gap_slow")
-    next_due = -math.inf
+    n = len(ef)
     none = np.zeros(tiles.n, bool)
-    for f in ef:
-        if adaptive and f < next_due:
-            # adaptive stride: this frame is not detected
-            vis_all.append([])
-            cost.append(0.0)
-            sweeps.append(False)
-            masks.append((none, none))
-            det.append(False)
-            continue
-        det.append(True)
+    vis_all: list[list] = [[] for _ in range(n)]
+    cost = np.zeros(n)
+    sweeps = np.zeros(n, bool)
+    det = np.zeros(n, bool)
+    bfill = np.zeros(n, bool)  # detected by backfill (pays a re-decode on top)
+    masks: list[tuple] = [(none, none)] * n
+    st = {"hyps": [], "since_sweep": math.inf, "prev": None}
+
+    def advance(f):
+        prev = st["prev"]
         dt = 0.0 if prev is None else (f - prev) / fps
         if (
             prev is not None and f - prev > 64
         ):  # gap in the dump (half-time): start over
-            hyps, since_sweep = [], math.inf
-        prev = f
-        since_sweep += dt
-        for h in hyps:
+            st["hyps"], st["since_sweep"] = [], math.inf
+        st["prev"] = f
+        st["since_sweep"] += dt
+        for h in st["hyps"]:
             h["dt"] += dt
+
+    def predict(h):
+        h["pred"] = h["pos"] + h["vel"] * min(h["dt"], 1.0)
+        h["r"] = (pol["r0"] + pol["v"] * h["dt"]) * px_per_m(geom, h["pred"])
+
+    def select(i, windows_only=False):
+        """Pick frame i's tiles, record its candidates and cost; returns (vis, sweep)."""
+        f = ef[i]
+        hyps = st["hyps"]
         if full:
             sel = np.ones(tiles.n, bool)
-        elif not hyps:
-            sel = (
-                np.ones(tiles.n, bool)
-                if since_sweep >= pol["backoff"]
-                else np.zeros(tiles.n, bool)
-            )
-        elif (
-            min(h["dt"] for h in hyps) > pol["t_sweep"] or since_sweep >= pol["p_sweep"]
+        elif windows_only or (
+            hyps
+            and min(h["dt"] for h in hyps) <= pol["t_sweep"]
+            and st["since_sweep"] < pol["p_sweep"]
         ):
-            sel = np.ones(tiles.n, bool)
-        else:
             sel = np.zeros(tiles.n, bool)
             for h in hyps:
-                h["pred"] = h["pos"] + h["vel"] * min(h["dt"], 1.0)
-                h["r"] = (pol["r0"] + pol["v"] * h["dt"]) * px_per_m(geom, h["pred"])
+                predict(h)
                 sel |= tiles.near_disk(h["pred"], h["r"])
+        elif not hyps:
+            sel = (
+                np.ones(tiles.n, bool) if st["since_sweep"] >= pol["backoff"] else none
+            )
+        else:
+            sel = np.ones(tiles.n, bool)
         sweep = bool(sel.all())
         if sweep:
-            since_sweep = 0.0
+            st["since_sweep"] = 0.0
         # sweep_cheap: every sweep runs on the cheap source (e.g. B at half resolution),
         # windows on the full-detail one
         routed = (
@@ -200,37 +209,30 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
             if sweep and route and route.get("sweep_cheap")
             else near
         )
-        vis = []
         pairs = (
-            [(sv.get(f, []), sel & (tsrc == i)) for i, sv in enumerate(srcs)]
+            [(sv.get(f, []), sel & (tsrc == k)) for k, sv in enumerate(srcs)]
             if graded
-            else [
-                (frames.get(f, []), sel & ~routed),
-                (cheap.get(f, []), sel & routed),
-            ]
+            else [(frames.get(f, []), sel & ~routed), (cheap.get(f, []), sel & routed)]
         )
+        vis = []
         for src, mask in pairs:
-            if not mask.any():
-                continue
-            for c in src:
-                if (tiles.member(c.x, c.y) & mask).any():
-                    vis.append(c)
-        vis_all.append(vis)
+            if mask.any():
+                vis += [c for c in src if (tiles.member(c.x, c.y) & mask).any()]
+        vis_all[i], sweeps[i], det[i], masks[i] = vis, sweep, True, (sel, routed)
         if graded:
-            cost.append(float(tcost[sel].sum()))
+            cost[i] = float(tcost[sel].sum())
         elif route:
-            cost.append(float(np.where(routed, route["cheap_cost"], 1.0)[sel].sum()))
+            cost[i] = float(np.where(routed, route["cheap_cost"], 1.0)[sel].sum())
         else:
-            cost.append(float(sel.sum()))
-        sweeps.append(sweep)
-        masks.append((sel, routed))
-        if full:
-            continue
+            cost[i] = float(sel.sum())
+        return vis, sweep
+
+    def update(vis, sweep):
+        """Confirm hypotheses from this frame's candidates; returns whether any confirmed."""
         used: set[int] = set()
-        for h in hyps:
+        for h in st["hyps"]:
             if "pred" not in h or sweep:
-                h["pred"] = h["pos"] + h["vel"] * min(h["dt"], 1.0)
-                h["r"] = (pol["r0"] + pol["v"] * h["dt"]) * px_per_m(geom, h["pred"])
+                predict(h)
             loc = [
                 c
                 for c in vis
@@ -242,14 +244,14 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
                 used.add(id(best))
                 p = np.asarray([best.x, best.y], float)
                 if h["dt"] > 0:
-                    v_new = (p - h["pos"]) / h["dt"]
-                    h["vel"] = 0.5 * h["vel"] + 0.5 * v_new
+                    h["vel"] = 0.5 * h["vel"] + 0.5 * (p - h["pos"]) / h["dt"]
                 h["pos"], h["dt"], h["score"] = p, 0.0, best.score
             h.pop("pred", None)
         if sweep:
             # a hypothesis unconfirmed past t_sweep is dropped at a sweep; the strongest
             # free candidates seed new ones, or replace the weakest by switch_margin
-            hyps = [h for h in hyps if h["dt"] <= pol["t_sweep"]]
+            st["hyps"] = [h for h in st["hyps"] if h["dt"] <= pol["t_sweep"]]
+            hyps = st["hyps"]
             for c in sorted(vis, key=lambda c: -c.score):
                 if c.score < pol["conf"] or id(c) in used:
                     continue
@@ -263,24 +265,79 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
                     hyps.append(new)
                     used.add(id(c))
                     continue
-                wi = min(range(len(hyps)), key=lambda i: hyps[i]["score"])
+                wi = min(range(len(hyps)), key=lambda j: hyps[j]["score"])
                 if c.score > hyps[wi]["score"] + pol["switch_margin"]:
                     hyps[wi] = new
                     used.add(id(c))
                 else:
                     break
+        return any(h["dt"] == 0.0 for h in st["hyps"])
+
+    def backfill(skipped, snap):
+        """Detect skipped frames after a miss, from the last confirmed state ``snap``."""
+        order = pol.get("backfill")
+        if order == "seq":
+            for i in skipped:
+                advance(ef[i])
+                bfill[i] = True
+                if not update(*select(i, windows_only=True)):
+                    break
+                snap = copy.deepcopy(st)
+            return snap
+        lo, hi = 0, len(skipped) - 1  # bisection
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            st.clear()
+            st.update(copy.deepcopy(snap))
+            advance(ef[skipped[mid]])
+            bfill[skipped[mid]] = True
+            if update(*select(skipped[mid], windows_only=True)):
+                snap, lo = copy.deepcopy(st), mid + 1
+            else:
+                hi = mid - 1
+        return snap
+
+    adaptive = not full and pol.get("gap_slow")
+    next_due = -math.inf
+    last_det, last_ok, snap = None, False, None
+    for i, f in enumerate(ef):
+        if adaptive and f < next_due:
+            continue  # adaptive stride: not detected (yet)
+        advance(f)
+        vis, sweep = select(i)
+        if full:
+            continue
+        ok = update(vis, sweep)
+        k_back = pol.get("backfill_k", 0)
+        if not ok and last_ok and pol.get("backfill") and last_det is not None:
+            skipped = [
+                j for j in range(last_det + 1, i) if not det[j] and ef[j] >= f - k_back
+            ]
+            if skipped:
+                # rewind to the last confirmed frame, backfill, then re-apply this
+                # frame's candidates (already detected: no new tiles)
+                st.clear()
+                st.update(copy.deepcopy(snap))
+                snap = backfill(skipped, snap)
+                st.clear()
+                st.update(copy.deepcopy(snap))
+                advance(f)
+                ok = update(vis, sweep)
+        last_det, last_ok = i, ok
+        if ok:
+            snap = copy.deepcopy(st)
         if adaptive:
             # the next detection is gap_slow frames on when a hypothesis was confirmed on
             # this frame and the ball is slow; otherwise the next frame of the dump
             slow = [
                 float(np.linalg.norm(h["vel"])) / px_per_m(geom, h["pos"])
-                for h in hyps
+                for h in st["hyps"]
                 if h["dt"] == 0.0
             ]
             next_due = (
                 f + pol["gap_slow"] if slow and min(slow) < pol["v_slow"] else f + 1
             )
-    return vis_all, np.asarray(cost), np.asarray(sweeps), masks, np.asarray(det)
+    return vis_all, cost, sweeps, masks, det, bfill
 
 
 def inframe(
@@ -352,7 +409,7 @@ def inframe(
         )
         pol = None if params["policy"] == "full" else params
         cheap = cheap_by_scale.get(route and route["cheap_scale"], {})
-        _, cost, _, masks, det = run_policy(
+        _, cost, _, masks, det, _ = run_policy(
             ef, frames, cheap, tiles, geom, a.fps, pol=pol, route=route
         )
         out_frames: dict[int, list] = {}
@@ -462,6 +519,14 @@ def main() -> None:
         "and slow (0 = off)",
     )
     ap.add_argument("--v-slows", type=float, nargs="+", default=[3.0, 8.0])
+    ap.add_argument(
+        "--backfills",
+        nargs="+",
+        default=["none"],
+        choices=("none", "seq", "bis"),
+        help="after a miss, detect skipped frames: sequential or bisection",
+    )
+    ap.add_argument("--backfill-ks", type=int, nargs="+", default=[4, 8, 12])
     ap.add_argument("--switch-margin", type=float, default=0.15)
     ap.add_argument("--near-pxs", type=float, nargs="*", default=[])
     ap.add_argument("--cheap-cost", type=float, default=0.25)
@@ -568,7 +633,7 @@ def main() -> None:
         flush=True,
     )
 
-    def evaluate(params, vis, cost, sweeps, det):
+    def evaluate(params, vis, cost, sweeps, det, bf):
         # undetected frames (adaptive stride) are dropped; a GT frame is scored at the
         # nearest detected frame within the largest gap
         idx = [i for i in keep if det[i]]
@@ -577,10 +642,12 @@ def main() -> None:
         tol = max(stride, int(params.get("gap_slow") or 0))
         res = score(sub_ef, [vis[i] for i in idx], tol, gaps, geom, balls)
         dcost, dfrac = cost[det], float(det.mean())
+        per_game = GAME_FRAMES / stride / 3600
         hours = max(
-            iris_xe_seconds(dcost) * dfrac * GAME_FRAMES / stride / 3600,
+            iris_xe_seconds(dcost) * dfrac * per_game,
             0.13 * GAME_FRAMES / 4 / 3600,  # decoding every frame is the floor
         )
+        bf_frac = float(bf.mean())
         row = {
             "game": gj["game_id"],
             "stride": stride,
@@ -591,6 +658,9 @@ def main() -> None:
             "sweep_frac": round(float(sweeps[det].mean()), 4),
             "iris_s": round(iris_xe_seconds(dcost), 3),
             "iris_h": round(hours, 2),
+            "bf_frac": round(bf_frac, 4),
+            # backfilled frames also pay a re-decode/buffer cost, not measured yet
+            "iris_h_bf02": round(hours + 0.2 * bf_frac * per_game, 2),
             **{
                 f"{b}_{k}_R{r}": res[b][k][f"R{r}"]
                 for b in ("all", "near", "far")
@@ -676,7 +746,7 @@ def main() -> None:
         )
         return
     for route in routes:
-        vis, cost, sw, _, det = run_policy(
+        vis, cost, sw, _, det, bf = run_policy(
             ef,
             frames,
             src_for(route),
@@ -686,15 +756,21 @@ def main() -> None:
             pol=None,
             route=route,
         )
-        evaluate({"policy": "full", **shown(route)}, vis, cost, sw, det)
+        evaluate({"policy": "full", **shown(route)}, vis, cost, sw, det, bf)
     if a.no_tracking:
         return
     adapt = (
-        [(0, 0.0)]
+        [(0, 0.0, "none", 0)]
         if a.gap_slows == [0]
-        else [(g, vs) for g in a.gap_slows for vs in a.v_slows]
+        else [
+            (g, vs, bf_mode, bk)
+            for g in a.gap_slows
+            for vs in a.v_slows
+            for bf_mode in a.backfills
+            for bk in ([0] if bf_mode == "none" else a.backfill_ks)
+        ]
     )
-    for route, cf, r0, v, ts, ps, bo, k, (gs, vs) in itertools.product(
+    for route, cf, r0, v, ts, ps, bo, k, (gs, vs, bfm, bk) in itertools.product(
         routes, a.confs, a.r0s, a.vs, a.t_sweeps, a.p_sweeps, a.backoffs, a.ks, adapt
     ):
         if ps <= ts:
@@ -711,7 +787,9 @@ def main() -> None:
         }
         if gs:
             pol |= {"gap_slow": gs, "v_slow": vs}
-        vis, cost, sw, _, det = run_policy(
+        if bfm != "none":
+            pol |= {"backfill": bfm, "backfill_k": bk}
+        vis, cost, sw, _, det, bf = run_policy(
             ef,
             frames,
             src_for(route),
@@ -721,7 +799,7 @@ def main() -> None:
             pol=pol,
             route=route,
         )
-        evaluate({"policy": "tracked", **pol, **shown(route)}, vis, cost, sw, det)
+        evaluate({"policy": "tracked", **pol, **shown(route)}, vis, cost, sw, det, bf)
 
 
 if __name__ == "__main__":
