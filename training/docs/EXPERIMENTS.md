@@ -240,8 +240,22 @@ The same runs also report hn4 + v7 and B raw + v7 on the same frames. hn4 + v7 i
 check on this dense path, computed before any GPU was spent: Fairport 05.30, 109 of 141 = .773,
 and BU15 06.07, 73 of 143 = .511 (pooled 182 of 284 = .641). BU15 is well below hn4's .918 on
 the SPC window and below Fairport. It is a game noted before as truncated with a no-play plateau.
-It has not been investigated, so it is flagged, not explained. Both arms are scored on the same
-frames and path, so the comparison stays like for like. After the choice, the gate's calibration is fitted on both fit games and the gate's B_selB is
+It was then diagnosed on CPU, before 008c (2026-12-05 ~13:30). **It is genuine hn4 + v7 behaviour,
+not a path or label artifact, so BU15 stays unchanged.**
+- **Labels.** Labels and frames line up: 6 of 12 rendered missed frames were checked by eye, and
+  the ball sits under the label at the labelled frame (e.g. g 373, at a player's foot; g 54473,
+  at #5's feet on the near touchline). The field outline matches the touchlines, and the active
+  play is the human-set halves.
+- **Misses.** By band, near 1 of 19 in frame, mid 32 of 53, far 37 of 67, above the far line 3
+  of 4 (Fairport: near 25 of 35). By half, 32 of 61 and 41 of 82. All 70 misses are 100 px or
+  more from the chosen trajectory point. In 25 of them hn4 had a candidate within 30 px of the
+  ball, so the selector picked another candidate. In 45 it had none near the ball, so the
+  detector missed it. hn4 has a candidate near 85 of 143 BU15 labels, against 111 of 141 on
+  Fairport.
+- **Rendered frames.** The selector holds a spurious far-touchline or midfield candidate while
+  the ball is near the camera or by a goal, and the view stays high. Near balls fall below it.
+
+Both arms are scored on the same frames and path, so the comparison stays like for like. After the choice, the gate's calibration is fitted on both fit games and the gate's B_selB is
 trained on all 12 training games. The choice is written to `gate/b_arm/choice.json` with its
 timestamp, before the B_cal and B_selB gate chains run. Both arms' gate rows are scored. The
 frozen primary arm is B's gate verdict, and the other is reported alongside. Runner:
