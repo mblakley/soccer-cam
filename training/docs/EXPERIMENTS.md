@@ -17,22 +17,44 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 | D | RF-DETR Base, zero-shot |
 | E | the current model, the baseline |
 
-**Detector tier, SPC-18k (g 5473-23473, 905 human labels), R5m / R10m / R15m:**
+**Correction (2026-12-05 ~11:00).** The SPC-18k, SPC-134 and FAIR-6k runs scored only the labelled
+frames (`eval_detector --gt-frames-only`, about 20 frames apart on SPC-18k). `eval_detector` itself
+warns that tracker rows are not meaningful in that mode: the tracker sees no frames between labels.
+Their candidate ceiling and top-1 rows are valid. Their "tracker" rows are not, so they appear in
+italics below and are not used. This write-up first led with those rows, and an earlier version read
+the jump from them to the dense stride-8 window as a "stride-8 effect". That jump is the same
+artifact: every arm rises once the tracker sees consecutive frames. The meaningful tracker
+comparison is the dense stride-8 window below.
+
+**Tracker on a dense window: SPC g 3397-9382, every 8th frame (749 frames, 134 human labels),
+R5m / R10m / R15m:**
 
 | arm | tracker | candidate ceiling | top-1 |
 |---|---|---|---|
-| A0 | .157 / .266 / .351 | | |
-| A | .254 / .330 / .420 | | |
-| E | .293 / .385 / .476 | | |
-| D | .232 / .330 / .414 | | |
-| **B** | **.536 / .655 / .723** | .807 / .913 / .952 | .442 / .492 / .538 |
-| C | .388 / .499 / .582 | .683 / .856 / .917 | .172 / .235 / .281 |
+| A0 | .201 / .321 / .500 | .754 / .896 / .948 | .172 / .194 / .239 |
+| A | .164 / .328 / .582 | .836 / .903 / .948 | .269 / .306 / .358 |
+| E (current model) | .269 / .373 / .433 | .701 / .940 / .963 | .381 / .418 / .440 |
+| D | .455 / .672 / .843 | .694 / .896 / .948 | .291 / .425 / .485 |
+| **B** | **.597 / .701 / .784** | .851 / .955 / .963 | .448 / .507 / .619 |
+| C | .493 / .701 / .858 | .836 / .940 / .955 | .388 / .425 / .530 |
 
-Stride-8 SPC window (134 labels), tracker: B .597 / .701 / .784, C .493 / .701 / .858. D also
-jumped at stride 8, so the stride-8 effect is read only after a second window.
+On 134 labels one label is 0.7 points. B and C lead the tracker. B leads at 5 m, and C and D lead at
+15 m. All three box models are far ahead of the heatmap models, the current model included
+(R10m .70 against .37).
 
-Tracker R15m by stratum on SPC-18k: B normal .556 / hard .511 / agree .623; C .287 / .265 / .351;
-D .326 / .290 / .299.
+**Detector tier, SPC-18k (g 5473-23473, 905 human labels, labelled frames only), R5m / R10m / R15m:**
+
+| arm | *tracker (not meaningful)* | candidate ceiling | top-1 |
+|---|---|---|---|
+| A0 | *.157 / .266 / .351* | | |
+| A | *.254 / .330 / .420* | | |
+| E | *.293 / .385 / .476* | | |
+| D | *.232 / .330 / .414* | | |
+| B | *.536 / .655 / .723* | .807 / .913 / .952 | .442 / .492 / .538 |
+| C | *.388 / .499 / .582* | .683 / .856 / .917 | .172 / .235 / .281 |
+
+The referee's per-stratum tracker rows on SPC-18k come from the same labelled-frames runs, so they are
+not used either.
 
 **Referee (`compose_verdict`) hierarchy walk.** It prints a **DISQUALIFIER** for B against A:
 "decisive primary-family regression (SPC-18k ceil d=-0.018)", with events 8 against 17 and
@@ -167,8 +189,10 @@ venues, or a softer floor with a check), then re-run this table.
 
 **Why.** In chain 2, arm B beat every other arm on every Spencerport instrument after only about
 3 epochs. Its training stopped at the chain's equal 90-minute cap (val EMA mAP50 .200, .257, .303,
-.291 at epochs 0-3). Detector + tracker R5m/R10m/R15m: SPC-18k .536/.655/.723 against the
-current model's .293/.385/.476; SPC stride-8 window .597/.701/.784. Gating an undertrained B
+.291 at epochs 0-3). Detector + tracker R5m/R10m/R15m on the dense SPC stride-8 window:
+.597/.701/.784 against the current model's .269/.373/.433. (The SPC-18k tracker figures first quoted
+here, .536/.655/.723 against .293/.385/.476, came from labelled-frames-only runs, where tracker rows
+are not meaningful. See the chain 2 correction.) Gating an undertrained B
 would spend about 50 GPU-hours on a model that is not finished.
 
 **Run (pre-declared).** Same tiles (`tiles_link`), variant (Small, 512), batch 4 x accum 4, lr
