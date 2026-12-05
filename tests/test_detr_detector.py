@@ -106,6 +106,45 @@ def test_dispatch_and_detect_find_the_ball_at_native_resolution():
     assert abs(cx - ball[0]) < 1 and abs(cy - ball[1]) < 1 and s > 0.9
 
 
+class LogitsFirstSession(FakeSession):
+    """D-FINE's export: logits first, one class, unit normalisation in the metadata."""
+
+    def get_outputs(self):
+        return [
+            SimpleNamespace(name="logits", shape=[1, self.q, 1]),
+            SimpleNamespace(name="boxes", shape=[1, self.q, 4]),
+        ]
+
+    def get_modelmeta(self):
+        norm = {"means": [0.0, 0.0, 0.0], "stds": [1.0, 1.0, 1.0]}
+        return SimpleNamespace(
+            custom_metadata_map={
+                "bench_norm": '"unit"',
+                "bench_normalisation": json.dumps(norm),
+            }
+        )
+
+    def run(self, names, feeds):
+        self.blobs = getattr(self, "blobs", []) + [feeds["input"]]
+        boxes, logits = super().run(names, feeds)
+        out = {"boxes": boxes, "logits": logits[:, :, 1:]}
+        return [out[n] for n in names]
+
+
+def test_logits_first_model_is_dispatched_and_unit_normalised():
+    ball = (4100.0, 1200.0)
+    sess = LogitsFirstSession(ball, classes=2)
+    det = create_detector(sess, DetectorConfig(POLY, 7680, 2160, stride=1))
+    assert isinstance(det, dd.DetrBoxDetector)
+    assert (det.box_out, det.logit_out) == ("boxes", "logits")
+    assert np.allclose(det.mean, 0.0) and np.allclose(det.std, 1.0)
+    sess.origins = det.origins
+    frame = np.full((2160, 7680, 3), 255, np.uint8)
+    rows = det.detect(DetectorFrame(frame, 0, 0.0))
+    assert np.allclose(sess.blobs[0], 1.0)  # x / 255 only, no ImageNet shift
+    assert len(rows) == 1 and abs(rows[0][0] - ball[0]) < 1 and rows[0][2] > 0.9
+
+
 def test_unsampled_frames_run_nothing():
     sess = FakeSession()
     det = create_detector(sess, DetectorConfig(POLY, 7680, 2160, stride=4))

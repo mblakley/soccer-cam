@@ -166,7 +166,8 @@ def cmd_export(a) -> None:
             if a.weights
             else [int(k) for k, v in id2.items() if v == "sports ball"]
         )
-        norm = "imagenet" if getattr(proc, "do_normalize", False) else "unit"
+        do_norm = bool(getattr(proc, "do_normalize", False))
+        norm = "imagenet" if do_norm else "unit"
         _stamp(
             dst,
             arm="dfine-small",
@@ -174,6 +175,12 @@ def cmd_export(a) -> None:
             norm=norm,
             boxes="cxcywh_norm",
             ball_classes=ball,
+            # the product's box-query detector reads means/stds from the metadata; D-FINE only
+            # rescales to [0, 1], so without this it would apply ImageNet normalisation
+            normalisation={
+                "means": list(map(float, proc.image_mean)) if do_norm else [0.0] * 3,
+                "stds": list(map(float, proc.image_std)) if do_norm else [1.0] * 3,
+            },
         )
         return
     raise SystemExit(f"unknown arm {a.arm}")

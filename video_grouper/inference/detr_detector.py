@@ -108,8 +108,19 @@ def _normalisation(session: ort.InferenceSession) -> tuple[np.ndarray, np.ndarra
     return np.asarray(IMAGENET_MEAN, np.float32), np.asarray(IMAGENET_STD, np.float32)
 
 
+def _box_output_first(outs) -> bool:
+    """True when output 0 holds the boxes. RF-DETR exports boxes first, D-FINE logits first;
+    a 4-class model is ambiguous by shape, so the output name decides there."""
+    a, b = (o.shape or [] for o in outs)
+    if a[-1] == 4 and b[-1] != 4:
+        return True
+    if b[-1] == 4 and a[-1] != 4:
+        return False
+    return "logit" not in outs[0].name.lower()
+
+
 def is_box_query_model(session: ort.InferenceSession) -> bool:
-    """One NCHW RGB input; outputs ``[1, Q, 4]`` boxes and ``[1, Q, C]`` logits."""
+    """One NCHW RGB input; outputs ``[1, Q, 4]`` boxes and ``[1, Q, C]`` logits, in either order."""
     ins, outs = session.get_inputs(), session.get_outputs()
     if len(ins) != 1 or len(outs) != 2:
         return False
@@ -117,7 +128,7 @@ def is_box_query_model(session: ort.InferenceSession) -> bool:
     if len(shape) != 4 or shape[1] != 3:
         return False
     a, b = (o.shape or [] for o in outs)
-    return len(a) == 3 and len(b) == 3 and a[-1] == 4 and a[1] == b[1]
+    return len(a) == 3 and len(b) == 3 and 4 in (a[-1], b[-1]) and a[1] == b[1]
 
 
 class DetrBoxDetector:
@@ -130,11 +141,9 @@ class DetrBoxDetector:
         if not (isinstance(h, int) and isinstance(w, int)):
             raise ValueError("Box-query detector needs a fixed input size")
         self.input_hw = (h, w)
-        out = [o.name for o in session.get_outputs()]
-        # boxes are the output whose last dimension is 4
-        self.box_out, self.logit_out = (
-            out if session.get_outputs()[0].shape[-1] == 4 else out[::-1]
-        )
+        outs = session.get_outputs()
+        out = [o.name for o in outs]
+        self.box_out, self.logit_out = out if _box_output_first(outs) else out[::-1]
         self.mean, self.std = _normalisation(session)
         self.origins = tile_origins(
             field_band_rect(config.polygon, config.src_w, config.src_h)
