@@ -169,9 +169,13 @@ def cmd_train_rfdetr(a) -> None:
     # the variant's NATIVE resolution unless overridden (Small = 512, patch 16 x 2 windows: the
     # exporter needs a multiple of 32, so 560 trains but cannot ship); inference constructs the
     # same class without a resolution, so training and inference agree
-    kw = {"resolution": a.resolution} if a.resolution else {}
+    kw: dict = {"resolution": a.resolution} if a.resolution else {}
+    if a.init_weights:
+        kw["pretrain_weights"] = a.init_weights
     model = getattr(rfdetr, f"RFDETR{a.variant}")(device=a.device, **kw)
+    extra = {"lr_encoder": a.lr_encoder} if a.lr_encoder is not None else {}
     model.train(
+        **extra,
         dataset_dir=a.tiles,
         epochs=a.epochs,
         batch_size=a.batch,
@@ -465,6 +469,17 @@ def main() -> None:
         help="early stop after this many epochs without val mAP50-95 improving by --min-delta",
     )
     r.add_argument("--min-delta", type=float, default=0.001)
+    r.add_argument(
+        "--lr-encoder",
+        type=float,
+        default=None,
+        help="backbone LR (rfdetr's default is 1.5x --lr)",
+    )
+    r.add_argument(
+        "--init-weights",
+        default=None,
+        help="start from this checkpoint (e.g. a lower-LR second stage from a plateau)",
+    )
     f = sub.add_parser("train-dfine")
     f.add_argument("--device", default="cuda")
     f.add_argument("--tiles", required=True)

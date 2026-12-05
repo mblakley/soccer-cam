@@ -212,6 +212,11 @@ Fix (the Orchestrator's second option: move the drop to the plateau):
 - **Gate checkpoint:** stage 1's best, stage 2's best and chain 2's B are ranked by best val
   `val/mAP_50_95` on the same val set. The highest goes to the gate, and that extends the checkpoint
   rule above. The write-up names the chosen checkpoint and all three values.
+- **Ranking metric (amended about 04:00, still before epoch 6's metric).** Each run saves
+  `checkpoint_best_ema.pth`, chosen by the EMA model's val mAP, and that file is what would ship.
+  So the three runs are ranked by their best `val/ema_mAP_50_95`, the number that belongs to the
+  saved file. `val/mAP_50_95` is reported next to it. This also replaces `val/mAP_50_95` in the
+  checkpoint rule above (chain 2's 0.116 is the non-EMA number).
 ---
 
 ## EXP-BALL-75: tracked tiles and near-tile routing for B (pre-declared 2026-12-05)
