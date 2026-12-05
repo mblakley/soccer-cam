@@ -10,24 +10,33 @@
   4, ball_select, plan_camera, defaults) runs on each human half. Each half clip is whole segments,
   so its frame 0 is a segment's global offset. The truth frames map through that offset; a chain
   that decoded a different frame count is refused.
-- **GPU plan (one GPU, back to back; it never waits on labels; times are estimates):**
-  1. Chain 2 (clean-label arms) finishes about 2026-12-05 01:30.
-  2. The human-only selector's candidate dumps on arm A (EXP-BALL-73), about 1.5 h: to about 03:00.
-  3. Champion (hn4 + v7) chains on the three games, about 20 GPU-h: to about 23:00 on 12-05.
-  4. Arm A chains, about 20 GPU-h: to about 19:00 on 12-06. Its detections are then rescored with
-     the human-only selector (ball_select and plan_camera only, minutes).
-  5. Then the detection-mask A/B (EXP-MASK-1): control vs M1, two short trainings and their evals,
-     about 2.5 h, from about 19:00 on 12-06. M1w was ruled out on CPU (EXPERIMENTS). After the
-     gate, a standing GPU queue runs pre-declared items back to back, so the GPU never idles.
-  6. The gate winner's write-up also records whether its ONNX export runs under the DirectML
-     provider, and its seconds per frame there: the GTX 1060 via DirectML, and the Iris Xe if
-     available. Shipping detection will probably use onnxruntime-directml on any DX12 GPU
-     (Mark; the choice waits on the new detector). EXP-DEV-1 has hn4's numbers for comparison.
+- **GPU plan (revised 22:10 after chain 2's arm B result; one GPU, back to back, never waiting on
+  labels; times are estimates):**
+  1. Chain 2 finishes about 01:30 on 12-05; the human-only selector's candidate dumps (EXP-BALL-73)
+     run to about 03:00.
+  2. Arm B trained to convergence (EXP-BALL-74): about 03:00 to 08:00 on 12-05, at most 15:00 if
+     it uses the whole 40-epoch budget.
+  3. B exported to ONNX at 512, torch-vs-ONNX parity checked, DirectML seconds per frame on the
+     GTX 1060 for B and the current model: minutes.
+  4. B's gate chains, Spencerport first (about 23:30 on 12-05), all three games about 09:30 on
+     12-07: about 68k detected frames at about 2.6 s each.
+  5. B on chain 2's instruments, so the gain from training to convergence is measured: about 2 h.
+  6. EXP-MASK-1, control vs M1: about 2.5 h, to about 14:00 on 12-07.
+  7. The current model's gate chains (the baseline), about 20 GPU-h: to about 10:00 on 12-08.
+  8. Arm A's gate chains, skipped if any model has passed: to about 06:00 on 12-09.
+  9. The gate winner's write-up also records whether its ONNX runs under onnxruntime's DirectML
+     provider and how fast: the GTX 1060, and the Iris Xe if available. Shipping detection will
+     probably use onnxruntime-directml on any DX12 GPU (Mark; the choice waits on the new
+     detector). It also says whether EXP-DEV-1's windowed scan-and-track policy applies to a box
+     model.
+- **The product can now run a box-query (DETR-family) detector.** `ball_detect` cuts the field
+  band into 560 px native-resolution tiles, resizes each to the model input and merges across
+  tiles. Before this, its only box path took one YOLO output and halved the frame first. On
+  Spencerport frames it matches B's own predict within 3 px on every top-5 candidate.
 - **Scoring is a separate CPU task.** Every 10 minutes it scores each model and game whose chain
   output and 200 labels both exist, and logs per-game and pooled results. Every chain's outputs
   stay on disk, so a score never needs a GPU re-run. If the champion's pooled Wilson lower bound
-  over the three games reaches 0.90, the scorer flags the GPU queue. The queue then starts no
-  further gate chain, and the GPU moves on to step 5.
+  over the three games reaches 0.90, the scorer marks it passed; arm A's gate run is then skipped.
 - **Setup finding:** in the chain venv, onnxruntime's CUDA provider needs CUDA 12 and cuDNN 9 DLLs on
   PATH. Without them `ball_detect` silently ran on the CPU (8.7 s per detected frame on a test clip).
   The runs put torch's bundled DLLs (cuDNN 9.10) on PATH: 0.95 s per tile on CUDA against 1.75 s on
