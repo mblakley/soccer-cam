@@ -28,6 +28,8 @@ class FakeRecordingSink(IRecordingSink):
         # (group_dir, video_url, recording_ref) per video_available().
         self.available: list[tuple[str, str, str | None]] = []
         self._accept_phases = accept_phases
+        # Groups team_game() answers True for.
+        self.team_games: set[str] = set()
 
     @classmethod
     def from_context(cls, context) -> None:
@@ -52,6 +54,9 @@ class FakeRecordingSink(IRecordingSink):
     ) -> None:
         self.published_videos.append((group_dir, video_url, recorded_at))
         self.full_field_videos.append(full_field_video_url)
+
+    async def team_game(self, group_dir: str) -> bool:
+        return group_dir in self.team_games
 
     def recording_ref(self, group_dir: str) -> str | None:
         return self.refs.get(group_dir)

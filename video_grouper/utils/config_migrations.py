@@ -224,6 +224,37 @@ def _v4_recording_team_choice(
     return raw
 
 
+def _v5_team_game_privacy(
+    raw: dict[str, dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    """``[YOUTUBE] team_game_privacy``: team games upload as Unlisted.
+
+    Full-game videos of a recording linked to a team game used the install's
+    single ``privacy_status`` (private by default), so teammates could not
+    play them. Linked recordings now use ``team_game_privacy``, Unlisted.
+    An install that already uploads team games (TTT and YouTube both on) gets
+    a one-time dashboard notice saying so. Recordings not shared with a team
+    keep ``privacy_status``, and videos already on YouTube are not changed.
+    Runs once: a value the user sets later is kept.
+    """
+    youtube = raw.setdefault("YOUTUBE", {})
+    youtube.setdefault("team_game_privacy", "unlisted")
+
+    def on(section: str) -> bool:
+        return (raw.get(section) or {}).get("enabled", "").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
+
+    # Linked to Team Tech Tools: the notice shows once YouTube uploads are on
+    # (now or later), so the change is never silent.
+    if on("TTT"):
+        youtube["team_game_notice"] = "pending"
+    return raw
+
+
 # Ordered, contiguous from 1. Append only — never renumber or edit a shipped
 # migration, or configs part-way through the sequence will skip it.
 MIGRATIONS: list[Migration] = [
@@ -246,6 +277,11 @@ MIGRATIONS: list[Migration] = [
         version=4,
         description="[TTT] make the recording team configurable",
         apply=_v4_recording_team_choice,
+    ),
+    Migration(
+        version=5,
+        description="[YOUTUBE] team games upload as Unlisted (team_game_privacy)",
+        apply=_v5_team_game_privacy,
     ),
 ]
 

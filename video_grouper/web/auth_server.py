@@ -113,6 +113,7 @@ _DASHBOARD_BODY = """\
 
 __AUTH_FLAGS_BANNER__
 __DETECTION_CPU_BANNER__
+__TEAM_GAME_NOTICE__
 __FLASH_BANNER__
 
 <section class="panel" id="auth">
@@ -663,6 +664,37 @@ def _render_tray_section(storage: Path) -> str:
         f'<pre style="background:var(--color-bg-tertiary);padding:12px;'
         f"overflow-x:auto;font-size:0.78rem;line-height:1.35;max-height:280px;"
         f'overflow-y:auto;">{body}</pre>'
+    )
+
+
+def _render_team_game_notice(config_path: Path | None) -> str:
+    """Explain, once, that team games now upload with their own visibility
+    (set by the config upgrade on installs already sharing with a team)."""
+    if config_path is None:
+        return ""
+    try:
+        from video_grouper.utils.config import load_config
+
+        youtube = load_config(config_path).youtube
+    except Exception as exc:  # noqa: BLE001 -- the dashboard must still render
+        logger.debug("could not read the team game notice: %s", exc)
+        return ""
+    if youtube.team_game_notice != "pending" or not youtube.enabled:
+        # Shown once YouTube uploads are on, whenever that is.
+        return ""
+    from video_grouper.web.setup.router import team_sharing_note
+
+    return (
+        '<div class="banner">'
+        "<strong>Team games now upload to YouTube as "
+        f"{html.escape(youtube.team_game_privacy.capitalize())}.</strong> "
+        + team_sharing_note(youtube.team_game_privacy, youtube.privacy_status)
+        .removeprefix('<p class="muted">')
+        .removesuffix("</p>")
+        + " Videos already on YouTube keep their visibility."
+        '<form method="post" action="/notices/team-game-privacy" class="inline">'
+        '<button type="submit" class="btn btn-sm btn-ghost">Got it</button>'
+        "</form></div>"
     )
 
 
@@ -1593,6 +1625,19 @@ def create_app(
             logger.warning("update status unavailable: %s", exc)
             return None
 
+    @app.post("/notices/team-game-privacy")
+    def dismiss_team_game_notice() -> Response:
+        """The camera manager read the team game visibility notice."""
+        if config_path is None:
+            raise HTTPException(status_code=404, detail="no config")
+        from video_grouper.utils.config import load_config, save_config
+
+        config = load_config(config_path)
+        if config.youtube.team_game_notice:
+            config.youtube.team_game_notice = ""
+            save_config(config, config_path)
+        return RedirectResponse(url="/#youtube", status_code=303)
+
     @app.post("/updates/check")
     def check_for_updates_now() -> Response:
         """Run one update check now, from the dashboard's Updates panel. Works
@@ -1626,6 +1671,7 @@ def create_app(
                 "__AUTH_FLAGS_BANNER__", _render_auth_flags_banner(storage)
             )
             .replace("__DETECTION_CPU_BANNER__", _render_detection_cpu_banner(storage))
+            .replace("__TEAM_GAME_NOTICE__", _render_team_game_notice(config_path))
             .replace("__FLASH_BANNER__", _render_flash(flash))
             .replace(
                 "__STUCK_BLOCK__",

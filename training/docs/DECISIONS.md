@@ -102,6 +102,34 @@ In that state Google ends the sign-in after 7 days and uploads stop.
 
 ---
 
+## 2026-12-05: Team games upload as Unlisted; everything else keeps its visibility
+
+**Context.** Every full-game upload used the install's single `[YOUTUBE] privacy_status`, which
+is Private by default. A recording linked to a scheduled game of the camera's team was therefore
+published to the game page, but teammates who don't own the channel could not play either view. A
+fresh install offered no way to change this short of editing the setting by hand. `save_config`
+writes every default to disk, so an existing `private` can't be told apart from a deliberate one.
+
+**Decided** (Mark, 2026-12-05):
+- New `[YOUTUBE] team_game_privacy`, Unlisted by default. Both views of a recording use it only
+  when the recording sink confirms the recording is registered and bound to a scheduled game for
+  the team it was registered to, at the current endpoint (`IRecordingSink.team_game`, which runs
+  after `prepare_publication` pins the game). Every other upload keeps `privacy_status`:
+  standalone installs, recordings matched to a game only by time, and anything not shared. Goal
+  clips keep their own team opt-in. Visibility follows the game the recording is published to: a
+  recording pinned to a game of a team the install has since left still goes to that team's game
+  page, so it stays shared with that team.
+- Signing in handles the setup. The wizard's Team Tech Tools step explains that team games
+  upload as Unlisted and that anyone with the link can watch.
+- Upgrade: installs already signed in switch to Unlisted for team games. Config migration v5
+  writes `team_game_privacy = unlisted` once. Where TTT is enabled it also sets
+  `team_game_notice = pending`, which shows a one-time dashboard notice once YouTube uploads are on
+  (then or later). The wizard copy and the notice describe the visibility actually set.
+  The schema version records that it ran, so a later choice in Settings sticks. Videos already on
+  YouTube keep their visibility; nothing changes them.
+
+---
+
 ## 2026-12-05: A failed processing run still publishes the full-field video
 
 **Context.** When a processing step failed (for example, a recording with too few visible field
