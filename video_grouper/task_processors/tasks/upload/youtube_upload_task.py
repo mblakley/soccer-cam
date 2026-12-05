@@ -7,6 +7,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from video_grouper.integrations.recordings.base import PublicationSaveError
@@ -112,6 +113,22 @@ def _video_unreadable(path: str) -> str | None:
     except Exception as e:  # noqa: BLE001 -- any read failure means unusable
         return str(e)
     return None
+
+
+#: How long an unanswered playlist question holds an upload back.
+PLAYLIST_QUESTION_WAIT = timedelta(hours=24)
+
+
+def playlist_question_open(ntfy_service, group_dir: str) -> bool:
+    """Is a playlist question for *group_dir* waiting for an answer, and was it
+    sent recently enough to keep waiting?"""
+    waiting_since = getattr(ntfy_service, "waiting_since", None)
+    if waiting_since is None:
+        return False
+    sent = waiting_since(group_dir, "playlist_name")
+    if not isinstance(sent, datetime):
+        return False
+    return datetime.now() - sent < PLAYLIST_QUESTION_WAIT
 
 
 def upload_privacy(youtube_config, team_game: bool) -> str:
@@ -427,20 +444,18 @@ class YoutubeUploadTask(BaseUploadTask):
                 match_info, youtube_config, ntfy_service, storage_path, teams
             )
 
-            # If we don't have playlist names and a request was sent, skip for now
-            if (
-                not processed_playlist_name
-                and not raw_playlist_name
-                and not (
-                    match_info.full_capture is True
-                    and match_info.ttt_game_id
-                    and ntfy_service is None
-                )
-            ):
+            # A playlist is optional. Wait only while a question about it is
+            # open on the phone (and not for ever); otherwise upload without.
+            if not processed_playlist_name and not raw_playlist_name:
+                if playlist_question_open(ntfy_service, self.group_dir):
+                    logger.info(
+                        f"Waiting for playlist name response for {resolved_group_dir}"
+                    )
+                    return False  # Will be retried later
                 logger.info(
-                    f"Waiting for playlist name response for {resolved_group_dir}"
+                    "YOUTUBE_UPLOAD: no playlist set for %s; uploading without one",
+                    resolved_group_dir,
                 )
-                return False  # Will be retried later
 
             privacy_status = upload_privacy(youtube_config, self.team_game)
             logger.info(

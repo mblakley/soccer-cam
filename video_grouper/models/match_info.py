@@ -459,3 +459,33 @@ class MatchInfo:
         logger.info(
             f"Saved match_info.ini with start_time_offset: {self.start_time_offset}"
         )
+
+
+#: Game details for a camera test with no scheduled game: processed from the
+#: recording's first frame.
+TEST_MATCH_DETAILS = {
+    "my_team_name": "Camera Test",
+    "opponent_team_name": "Practice",
+    "location": "Home",
+    "start_time_offset": "00:00",
+}
+
+
+def fill_test_match_info(group_dir: str, storage_path: str) -> None:
+    """Fill the blank (or Unknown) game details of *group_dir* with
+    :data:`TEST_MATCH_DETAILS`, keeping everything already set."""
+    path = get_match_info_path(group_dir, storage_path)
+    config = configparser.ConfigParser()
+    if os.path.exists(path):
+        config.read(path, encoding="utf-8")
+    if "MATCH" not in config:
+        config["MATCH"] = {}
+    match = config["MATCH"]
+    for key, value in TEST_MATCH_DETAILS.items():
+        current = (match.get(key) or "").strip()
+        if not current or current.lower() == "unknown":
+            match[key] = value
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        config.write(f)
+    os.replace(tmp, path)

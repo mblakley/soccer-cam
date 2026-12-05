@@ -6,7 +6,18 @@ from video_grouper.utils.config import Config
 from video_grouper.web import chrome
 from video_grouper.web.youtube_connect import youtube_connection
 
-_LOCAL_VIDEO = "Find your test video in the dated folder under your storage path. "
+_LOCAL_VIDEO = (
+    "Find your test video in the dated folder under your storage path: the "
+    "file ending in <code>-raw.mp4</code> is the Full field view of the whole "
+    "pitch, and the other <code>.mp4</code> is the Tracked view that follows "
+    "the ball. "
+)
+_ON_YOUTUBE = (
+    "Once the upload finishes, open YouTube Studio and choose Content to "
+    "find your test video. The upload whose title ends in &ldquo;Full "
+    "Field&rdquo; is the view of the whole pitch; the other follows the ball. "
+    "If processing fails, the Full field video still uploads."
+)
 
 
 def _where_to_watch(config: Config) -> str:
@@ -29,9 +40,9 @@ def _where_to_watch(config: Config) -> str:
         return (
             "YouTube uploads are paused until you "
             '<a href="/auth/youtube/quota">set up your YouTube quota</a>. '
-            "Once the upload finishes, open YouTube Studio to play your test video."
+            + _ON_YOUTUBE
         )
-    return "Open YouTube Studio once the upload finishes to play your test video."
+    return _ON_YOUTUBE
 
 
 def render_getting_started(config: Config) -> str:
@@ -103,13 +114,10 @@ def render_getting_started(config: Config) -> str:
         f'<ol class="first-recording-steps" role="list">{cards}</ol>'
         '<p><a class="btn" href="/#games">Open Status</a></p>'
         '<details class="panel"><summary>Recording waiting for game details?</summary>'
-        "<p>If Status shows the recording as <code>combined</code> and no game was "
-        "scheduled, open <code>match_info.ini</code> in the recording's dated folder, "
-        "or create it there if it is missing. Set these values under "
-        "<code>[MATCH]</code> so Soccer Cam can process the test from its first "
-        "frame.</p>"
-        "<pre>[MATCH]\nmy_team_name = Camera Test\nopponent_team_name = Practice\n"
-        "location = Home\nstart_time_offset = 00:00</pre></details></main>",
+        "<p>A test has no scheduled game, so Status shows it as <strong>Waiting "
+        "for game start and end</strong>. Select <strong>Process as a test</strong> "
+        "beside it: Soccer Cam names it Camera Test vs Practice and processes it "
+        "from its first frame.</p></details></main>",
         active="/setup",
         crumb="Getting started",
     )

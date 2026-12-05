@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import html
-import re
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -79,16 +77,19 @@ def test_uploads_paused_until_the_quota_is_set_up(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_documented_match_info_queues_the_trim(tmp_path, monkeypatch):
+async def test_process_as_a_test_queues_the_trim(tmp_path, monkeypatch):
+    """The details the guide's "Process as a test" button writes are enough
+    for the state audit to trim the recording."""
+    from video_grouper.models.match_info import fill_test_match_info
+
     config = _config(tmp_path)
-    page = render_getting_started(config)
-    ini = html.unescape(re.search(r"<pre>(.*?)</pre>", page, re.DOTALL).group(1))
+    assert "Process as a test" in render_getting_started(config)
 
     group = tmp_path / "2026.01.01-10.00.00"
     group.mkdir()
     await DirectoryState(str(group)).update_group_status("combined")
     (group / "combined.mp4").write_bytes(b"video")
-    (group / "match_info.ini").write_text(ini)
+    fill_test_match_info(str(group), str(tmp_path))
     monkeypatch.setattr(
         state_auditor, "get_video_duration", AsyncMock(return_value=180.0)
     )

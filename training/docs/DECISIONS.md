@@ -102,6 +102,30 @@ In that state Google ends the sign-in after 7 days and uploads stop.
 
 ---
 
+## 2026-12-05: A standalone first recording gets through without hand edits
+
+**Context.** On a standalone install (no Team Tech Tools and no scheduled game), a first test
+recording stopped twice. With no playlist configured, the upload waited for a playlist name for
+ever, and setup never asks for one. With no game, the recording waited at `combined` until
+someone wrote `match_info.ini` by hand. Status showed raw statuses (`ball_tracking_complete`), and
+visibility was a free-text field.
+
+**Decided:**
+- A playlist is optional. The upload waits only while a playlist question sent to the phone (NTFY)
+  is open, and for at most 24 hours (`PLAYLIST_QUESTION_WAIT`). Otherwise it uploads without a
+  playlist.
+- Status gives a recording waiting for game details a **Process as a test** button. It fills the
+  blank (or Unknown) details with Camera Test vs Practice at Home from 00:00, keeps anything
+  already set, and resumes the recording. It is not offered where a Team Tech Tools schedule
+  choice is required.
+- Status shows each group status in words (`GROUP_STATUS_LABELS`), with the raw status as a
+  tooltip. Settings offers `privacy_status` and `team_game_privacy` as a choice of Private,
+  Unlisted or Public.
+- The getting-started guide names both files (`-raw.mp4` is the Full field view) and points to the
+  test button instead of `match_info.ini`.
+
+---
+
 ## 2026-12-05: Team games upload as Unlisted; everything else keeps its visibility
 
 **Context.** Every full-game upload used the install's single `[YOUTUBE] privacy_status`, which

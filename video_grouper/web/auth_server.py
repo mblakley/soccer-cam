@@ -423,10 +423,21 @@ def _scan_games(storage_path: Path) -> list[dict]:
                 "pipeline_steps": pipeline_step_statuses(child),
                 "has_schedule_choice": bool(data.get("ttt_shared_game")),
                 "game_review_required": bool(data.get("ttt_game_review_required")),
+                "match_info_populated": data.get("status") == "combined"
+                and _match_info_populated(child, storage_path),
             }
         )
     games.sort(key=lambda g: g["name"], reverse=True)
     return games
+
+
+def _match_info_populated(group: Path, storage_path: Path) -> bool:
+    from video_grouper.models import MatchInfo
+    from video_grouper.utils.paths import get_match_info_path
+
+    path = get_match_info_path(str(group), str(storage_path))
+    info = MatchInfo.from_file(path) if Path(path).exists() else None
+    return bool(info and info.is_populated())
 
 
 def _fmt_ts(ts: int | None) -> str:
@@ -1243,6 +1254,19 @@ def _render_games_section(
             )
             link = f"/recordings/{html.escape(g['name'])}/game"
             actions = f'<a class="btn btn-sm" href="{link}">{state_label}</a>' + actions
+        elif (
+            not shared_routing
+            and status == "combined"
+            and not g.get("match_info_populated")
+        ):
+            # No game was found for it: let a test recording go ahead.
+            actions = (
+                f'<form method="post" action="/recordings/{html.escape(g["name"])}'
+                '/test-recording" class="inline">'
+                '<button type="submit" class="btn btn-sm" title="No game was '
+                "scheduled for this recording. Process it from its first frame "
+                'as a camera test.">Process as a test</button></form>' + actions
+            )
         if not running:
             actions += _render_restart_controls(
                 g["name"], str(g["status"]), manifest_steps, configured
@@ -1250,7 +1274,7 @@ def _render_games_section(
         rows.append(
             "<tr>"
             f"<td><code>{html.escape(g['name'])}</code></td>"
-            f"<td>{html.escape(str(g['status']))}"
+            f"<td>{_render_group_status(status)}"
             f"{_render_pipeline_steps(manifest_steps)}</td>"
             f"<td>{g['files_count']} files{err_html}</td>"
             f'<td><div class="col">{actions}</div></td>'
@@ -1260,6 +1284,33 @@ def _render_games_section(
         "<table><tr><th>Group</th><th>Status</th><th>Files</th>"
         "<th>Reprocess</th></tr>" + "".join(rows) + "</table>"
     )
+
+
+#: What each group status means, in words. The raw status stays available
+#: as a tooltip (and in state.json) for troubleshooting.
+GROUP_STATUS_LABELS = {
+    "pending": "Waiting to download",
+    "downloading": "Downloading",
+    "downloaded": "Downloaded",
+    "download_failed": "Download failed",
+    "combined": "Waiting for game start and end",
+    "trimmed": "Trimmed, waiting to process",
+    "pipeline_queued_reprocess": "Queued to process again",
+    "pipeline_failed": "Processing failed",
+    "pipeline_cancelled": "Processing cancelled",
+    "ball_tracking_complete": "Ready to upload",
+    "pipeline_complete": "Ready to upload",
+    "upload_blocked": "Uploaded, but YouTube won't play it",
+    "complete": "Uploaded",
+    "archived": "Uploaded and archived",
+    "skipped": "Skipped",
+    "not_a_game": "Not a game",
+}
+
+
+def _render_group_status(status: str) -> str:
+    label = GROUP_STATUS_LABELS.get(status, status)
+    return f'<span title="{html.escape(status)}">{html.escape(label)}</span>'
 
 
 def _fmt_recorded(start: str | None, end: str | None) -> str:
@@ -2054,6 +2105,37 @@ def create_app(
         if resume_recording:
             await resume_recording(str(group))
         return RedirectResponse("/", status_code=303)
+
+    @app.post("/recordings/{name}/test-recording")
+    async def process_as_test(name: str) -> Response:
+        """Fill in game details for a recording no game was found for, so a
+        test recording processes from its first frame. Keeps any details
+        already set; only blank or Unknown ones are filled."""
+        if not _GAME_DIR_RE.match(name):
+            raise HTTPException(status_code=400, detail="bad recording name")
+        group_dir = (storage / name).resolve()
+        if not group_dir.is_dir() or storage.resolve() not in group_dir.parents:
+            raise HTTPException(status_code=404, detail="recording not found")
+        try:
+            status = json.loads((group_dir / "state.json").read_text("utf-8")).get(
+                "status"
+            )
+        except (OSError, json.JSONDecodeError, AttributeError):
+            status = None
+        if status != "combined":
+            raise HTTPException(
+                status_code=409,
+                detail="Only a recording waiting for game details can be "
+                "processed as a test.",
+            )
+        import asyncio
+
+        from video_grouper.models.match_info import fill_test_match_info
+
+        await asyncio.to_thread(fill_test_match_info, str(group_dir), str(storage))
+        if resume_recording:
+            await resume_recording(str(group_dir))
+        return RedirectResponse("/#games", status_code=303)
 
     @app.post("/recordings/{name}/reprocess")
     async def reprocess_recording(name: str, request: Request) -> Response:

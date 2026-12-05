@@ -307,6 +307,20 @@ class NtfyService:
             and self._pending_tasks[group_dir].get("status") == "waiting_for_input"
         )
 
+    def waiting_since(self, group_dir: str, task_type: str) -> datetime | None:
+        """When the open *task_type* question for *group_dir* was sent, or
+        None if no such question is waiting for an answer."""
+        task = self._pending_tasks.get(group_dir) or {}
+        if (
+            task.get("status") != "waiting_for_input"
+            or task.get("task_type") != task_type
+        ):
+            return None
+        try:
+            return datetime.fromisoformat(task.get("sent_at") or "")
+        except ValueError:
+            return None
+
     def is_failed_to_send(self, group_dir: str) -> bool:
         """Check if a task failed to send for a specific directory."""
         return (

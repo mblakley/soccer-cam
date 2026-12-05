@@ -65,6 +65,17 @@ _SENSITIVE_FIELDS = frozenset(
 # is something to offer behind a text box.
 _MACHINE_OWNED_SECTIONS = frozenset({"SCHEMA"})
 # Shown elsewhere: the team picker, and the dashboard's one-time notice.
+#: Fields with a fixed set of values, shown as a choice instead of free text.
+_VISIBILITY = (
+    ("private", "Private (only your YouTube account)"),
+    ("unlisted", "Unlisted (anyone with the link)"),
+    ("public", "Public (anyone)"),
+)
+_CHOICE_FIELDS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("YOUTUBE", "privacy_status"): _VISIBILITY,
+    ("YOUTUBE", "team_game_privacy"): _VISIBILITY,
+}
+
 _SEPARATE_EDITOR_FIELDS = frozenset(
     {("TTT", "team_id"), ("YOUTUBE", "team_game_notice")}
 )
@@ -349,6 +360,24 @@ def _render_field(section_alias: str, field_name: str, field_info, value: Any) -
             f'<div class="cfg-field-control">'
             f'<input id="{name}" type="password" name="{name}" value="" '
             f'placeholder="(unchanged)" autocomplete="new-password">'
+            f"</div></div>"
+        )
+
+    choices = _CHOICE_FIELDS.get((section_alias, field_name))
+    if choices:
+        current = str(value or "").lower()
+        if current not in {v for v, _ in choices}:
+            choices = ((current, current), *choices)  # keep an unusual value
+        options = "".join(
+            f'<option value="{html.escape(v)}"'
+            f"{' selected' if v == current else ''}>{html.escape(text)}</option>"
+            for v, text in choices
+        )
+        return (
+            f'<div class="cfg-field">'
+            f'<label class="cfg-field-label" for="{name}">{label}</label>'
+            f'<div class="cfg-field-control">'
+            f'<select id="{name}" name="{name}">{options}</select>'
             f"</div></div>"
         )
 
