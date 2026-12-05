@@ -585,6 +585,14 @@ stride 4 on Spencerport (or the 10 best-R15 ones, if fewer than 10 qualify). Sco
 The same adopt rule picks the setting. It is reported with tracked and routing as the best
 combined setting in hours per game.
 
+Plumbing check on the stride-8 window (gaps 16 and 24 frames, so 0.8-1.2 s; decides nothing):
+the results are erratic. Tracked + B at 1120 on near tiles, `gap_slow` 16, `v_slow` 3: R15 .835
+(unchanged), 65% of frames detected, 2.3 h against 3.0 h at stride 8. The other three adaptive
+variants of the same setting score R15 .65-.67. Tracked alone swings from .33 to .71. Each
+detection also costs more, because the windows grow with the longer `dt`. On 133 labels and gaps
+this long, nothing can be read from it. Spencerport at stride 4 (gaps 8 and 12) and the in-frame
+share decide.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
