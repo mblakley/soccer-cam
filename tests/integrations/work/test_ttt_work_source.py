@@ -105,7 +105,7 @@ async def test_pending_asks_only_for_the_requested_kinds():
     source, client = _source()
     await source.pending([CLIP, REPROCESS])
     client.get_pending_clip_requests.assert_called_once_with()
-    client.get_reprocess_queue.assert_called_once_with()
+    client.get_reprocess_queue.assert_called_once_with(None)
     client.get_pending_highlights.assert_not_called()
     client.get_pending_jobs.assert_not_called()
 
@@ -494,7 +494,7 @@ async def test_claim_job_and_reprocess():
     assert await source.claim(_item(PROCESS_RECORDING)) == {}
     assert await source.claim(_item(REPROCESS)) == {"id": "w-1", "kind": "restart"}
     client.claim_job.assert_called_once_with("w-1")
-    client.claim_reprocess_request.assert_called_once_with("w-1")
+    client.claim_reprocess_request.assert_called_once_with("w-1", None)
 
 
 # ---------------------------------------------------------------------------
@@ -573,7 +573,7 @@ async def test_progress_per_kind():
 
     await source.progress(_item(REPROCESS, status="claimed"), "stabilize")
     client.update_reprocess_status.assert_called_once_with(
-        "w-1", "running", "stabilize", None
+        "w-1", "running", "stabilize", None, outcome=None, machine_id=None
     )
 
 
@@ -608,9 +608,9 @@ async def test_complete_per_kind():
     await source.complete(_item(PROCESS_RECORDING), {"youtube_url": "https://y"})
     client.complete_job.assert_called_once_with("w-1", {"youtube_url": "https://y"})
 
-    await source.complete(_item(REPROCESS), {})
+    await source.complete(_item(REPROCESS, status="running"), {})
     client.update_reprocess_status.assert_called_once_with(
-        "w-1", "completed", None, None
+        "w-1", "completed", None, None, outcome=None, machine_id=None
     )
 
 
@@ -624,17 +624,19 @@ async def test_fail_per_kind():
     await source.fail(_item(PROCESS_RECORDING), "Combined video not found")
     client.fail_job.assert_called_once_with("w-1", "Combined video not found")
 
-    await source.fail(_item(REPROCESS), "no local dir")
+    await source.fail(_item(REPROCESS, status="running"), "no local dir")
     client.update_reprocess_status.assert_called_once_with(
-        "w-1", "failed", None, "no local dir"
+        "w-1", "failed", None, "no local dir", outcome=None, machine_id=None
     )
 
 
 @pytest.mark.asyncio
 async def test_reprocess_failed_without_a_message_sends_none():
     source, client = _source()
-    await source.fail(_item(REPROCESS), None)
-    client.update_reprocess_status.assert_called_once_with("w-1", "failed", None, None)
+    await source.fail(_item(REPROCESS, status="running"), None)
+    client.update_reprocess_status.assert_called_once_with(
+        "w-1", "failed", None, None, outcome=None, machine_id=None
+    )
 
 
 @pytest.mark.asyncio
@@ -642,8 +644,57 @@ async def test_cancelled_reprocess():
     source, client = _source()
     await source.cancelled(_item(REPROCESS, status="running"))
     client.update_reprocess_status.assert_called_once_with(
-        "w-1", "cancelled", None, None
+        "w-1", "cancelled", None, None, outcome=None, machine_id=None
     )
+
+
+# Free launch audit finding 5 (2026-12-05): TTT moves a request claimed ->
+# running -> final, and only the install holding the footage may claim it.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final", ["completed", "failed", "cancelled"])
+async def test_final_reprocess_status_from_claimed_goes_through_running(final):
+    """claimed -> completed was refused with HTTP 400 and the request stayed
+    claimed for good; a final status from claimed is sent after running."""
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install-a")
+    item = _item(REPROCESS, status="claimed")
+    if final == "completed":
+        await source.complete(item, {"outcome": "upload_blocked"})
+    elif final == "failed":
+        await source.fail(item, "boom")
+    else:
+        await source.cancelled(item)
+    calls = client.update_reprocess_status.call_args_list
+    assert [c.args[1] for c in calls] == ["running", final]
+    assert all(c.kwargs["machine_id"] == "install-a" for c in calls)
+    if final == "completed":
+        assert calls[1].kwargs["outcome"] == "upload_blocked"
+
+
+@pytest.mark.asyncio
+async def test_reprocess_queue_and_claim_send_this_installs_id():
+    client = _client()
+    client.get_reprocess_queue.return_value = []
+    client.claim_reprocess_request.return_value = {"id": "w-1"}
+    source = TTTWorkSource(client, machine_id="install-a")
+    await source.pending([REPROCESS])
+    await source.claim(_item(REPROCESS))
+    client.get_reprocess_queue.assert_called_once_with("install-a")
+    client.claim_reprocess_request.assert_called_once_with("w-1", "install-a")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [404, 409])
+async def test_reprocess_claim_refused_is_not_ours(code):
+    """409: the request is for the install that holds the footage (or another
+    install won it); 404: gone. Neither is a failure to report."""
+    client = _client()
+    client.claim_reprocess_request.side_effect = TTTApiError("no", status_code=code)
+    source = TTTWorkSource(client, machine_id="install-b")
+    assert await source.claim(_item(REPROCESS)) is None
+    client.update_reprocess_status.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

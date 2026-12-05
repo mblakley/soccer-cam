@@ -3440,3 +3440,23 @@ confirm the footage overlaps a game and exclude gaps and skipped material.
 Require one eligible game when NTFY is disabled. Keep the full capture because
 the schedule provides no operator-confirmed trim points. Before the first
 upload, resolve the stored Team Tech Tools team and camera recording.
+
+## Decision: a TTT restart request completes at the new upload, on the install that holds the footage (2026-12-05)
+
+**What.** A restart request (TTT "Restart from here") is the job of the install that downloaded the
+recording; another install never claims or fails it. It is `running` from when it is applied
+until the re-run reaches a new upload, then `completed` with outcome `uploaded` or
+`upload_blocked` (counted as completed; the request line says YouTube blocked it). A recording with
+no install on record is adopted by the first install that has its footage. A Download restart
+fetches only the missing camera files and waits, without failing, while the camera is
+unreachable; it fails only when the camera answers and no longer has the files, or a download
+fails after it answered. Decisions by Mark, 2026-12-05 (free launch audit finding 5).
+
+**Why.** Completing at "applied" said Done before anything was re-run, and was refused by TTT's
+lifecycle anyway (the request stuck at claimed). A team-wide queue let an install without the
+footage take and fail the owner's request. Cameras are usually offline (at the field, or off), so
+an unreachable camera is the normal state, not an error.
+
+**Rejected.** Treating `upload_blocked` as failed (the upload exists; its playability is the
+recording's Upload step); failing a Download restart on an unreachable camera; re-applying a
+restart each time it is listed (a receipt in the folder applies it once per request).

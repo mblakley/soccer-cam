@@ -24,6 +24,10 @@ This module provides:
   chosen step (download / combine / trim / a pipeline step / upload),
   optionally under another provider preset. Used by both the local
   dashboard and the work-source request processor.
+* The restart receipt (``restart_request.json``) and :func:`restart_progress`
+  — what a remote restart request has done locally, and how far the re-run it
+  started has got, in the request's own lifecycle terms (``running`` /
+  ``completed`` / ``failed`` / ``cancelled``).
 
 The override file persists across runs by design — so a coach's
 "reprocess at extreme" stays active for that recording until they
@@ -47,6 +51,7 @@ logger = logging.getLogger(__name__)
 
 REPROCESS_REQUEST_FILENAME = "reprocess_request.json"
 CANCEL_REQUEST_FILENAME = "cancel_request.json"
+RESTART_RECEIPT_FILENAME = "restart_request.json"
 
 
 def pipeline_state_path(group_dir: Path) -> Path:
@@ -393,13 +398,17 @@ def apply_restart(
     *,
     storage_path: str | Path,
     requested_by: str,
-) -> None:
+) -> dict:
     """Reset *group_dir* so processing re-runs from *from_step*.
 
     ``from_step`` is ``download``, ``combine``, ``trim``, ``upload``, or a
     pipeline step id. ``config_preset`` applies to a pipeline step only.
     Raises ``ValueError`` when the restart cannot be applied (unknown preset,
     or a re-trim before the game's team and start time are recorded).
+
+    Returns what was done: for ``download``, ``{"missing": [...], "files":
+    N}``: the camera files that were not on disk and are fetched again, and
+    how many files the recording has. ``{}`` otherwise.
     """
     group_dir = Path(group_dir)
     if from_step == TRIM_STEP:
@@ -432,22 +441,224 @@ def apply_restart(
         write_group_status(group_dir, "pipeline_complete")
 
     elif from_step == DOWNLOAD_STEP:
-        # TODO: implement a clean re-download once the download processor has
-        # an explicit "fetch from the camera again" trigger. Until then this
-        # falls back to "downloaded" so combine and later stages re-run from
-        # the files already on disk. Raw camera files are NOT deleted here.
-        logger.warning(
-            "restart: from_step='download' full re-download is not yet "
-            "implemented. Falling back to 'downloaded' state so combine "
-            "re-runs. Raw .dav files are preserved; to re-download, "
-            "manually clear the group directory and reset to 'pending'."
-        )
-        write_group_status(group_dir, "downloaded")
+        return _restart_download(group_dir)
 
     else:
         invalidate_pipeline_from(
             group_dir, from_step, config_preset, requested_by=requested_by
         )
+    return {}
+
+
+# Settled file statuses a Download restart leaves alone.
+_KEEP_FILE_STATUSES = frozenset({"skipped"})
+# Statuses whose local file (if any) is not a finished download.
+_NOT_ON_DISK_STATUSES = frozenset(
+    {"pending", "downloading", "download_failed", "abandoned"}
+)
+
+
+def _restart_download(group_dir: Path) -> dict:
+    """Fetch again the camera files that are not on disk, then combine again.
+
+    A file whose local copy is gone (deleted after combining, never finished,
+    or given up on) goes back to ``pending`` with its failure count cleared,
+    and the group goes back to ``pending``: the state auditor then queues the
+    downloads. The download processor already waits, without counting a
+    strike, while the camera is unreachable (it is usually at the field or
+    off), and marks a file ``abandoned`` only when the camera answers and no
+    longer lists it. The old ``combined.mp4`` is removed so the combine takes
+    every file. With nothing missing this re-combines what is on disk.
+    Files a person skipped stay skipped.
+    """
+    from video_grouper.models import DirectoryState
+
+    state = DirectoryState(str(group_dir))
+    missing: list[str] = []
+    total = 0
+    for path, file_obj in state.files.items():
+        if file_obj.skip or file_obj.status in _KEEP_FILE_STATUSES:
+            continue
+        total += 1
+        local = Path(file_obj.file_path or path)
+        if not local.is_absolute():
+            local = group_dir / local.name
+        if local.exists() and file_obj.status not in _NOT_ON_DISK_STATUSES:
+            continue
+        missing.append(local.name)
+        file_obj.status = "pending"
+        file_obj.failed_attempts = 0
+
+    combined = group_dir / "combined.mp4"
+    if combined.exists():
+        try:
+            combined.unlink()
+        except OSError as exc:
+            logger.warning("restart: could not remove combined.mp4 (%s)", exc)
+
+    if missing:
+        state.status = "pending"
+        state.error_message = None
+        state._save_state_nolock()
+        logger.info(
+            "restart: %s: fetching %d of %d camera file(s) again",
+            group_dir.name,
+            len(missing),
+            total,
+        )
+    else:
+        write_group_status(group_dir, "downloaded")
+    return {"missing": missing, "files": total}
+
+
+# ---------------------------------------------------------------------------
+# Remote restart requests: the local receipt and the request's progress
+# ---------------------------------------------------------------------------
+
+
+def read_restart_receipt(group_dir: Path) -> dict:
+    """Every remote restart request this folder has seen, by request id."""
+    path = Path(group_dir) / RESTART_RECEIPT_FILENAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def restart_receipt(group_dir: Path, request_id: str) -> dict | None:
+    entry = read_restart_receipt(group_dir).get(str(request_id))
+    return entry if isinstance(entry, dict) else None
+
+
+def write_restart_receipt(group_dir: Path, request_id: str, **fields) -> dict:
+    """Merge *fields* into the request's receipt and save it atomically.
+
+    Written before a restart is applied (``applied: False``) and again after
+    (``applied: True``), so a restart is applied at most once per request,
+    whatever happens to the service or the network in between; and with each
+    status TTT acknowledged (``reported``).
+    """
+    group_dir = Path(group_dir)
+    receipts = read_restart_receipt(group_dir)
+    entry = dict(receipts.get(str(request_id)) or {})
+    entry.update(fields)
+    receipts[str(request_id)] = entry
+    path = group_dir / RESTART_RECEIPT_FILENAME
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(receipts, indent=2), encoding="utf-8")
+    tmp.replace(path)
+    return entry
+
+
+# Group statuses that end a restart's re-run.
+_UPLOADED_STATUSES = frozenset({"complete", "archived"})
+_FAILED_STATUSES = {
+    "pipeline_failed": None,
+    "combine_failed": "Combining the camera files failed",
+    "trim_failed": "Trimming the game failed",
+    "not_a_game": "The recording is marked as not a game",
+}
+# Where a re-run is, by group status, before the pipeline runner reports a step.
+_STEP_BY_STATUS = {
+    "downloaded": "combine",
+    "combined": "trim",
+    "trimmed": "processing",
+    "pipeline_queued_reprocess": "processing",
+    "ball_tracking_complete": "upload",
+    "pipeline_complete": "upload",
+}
+
+
+def restart_progress(group_dir: Path, receipt: dict) -> dict:
+    """Where the re-run a restart request started has got to, in the request's
+    terms: ``{"status", "step", "error", "outcome"}``.
+
+    ``status`` is ``running`` until the re-run settles: ``completed`` once a new
+    upload is recorded (``outcome`` ``uploaded``, or ``upload_blocked`` when
+    YouTube rejected it or is still processing it: its playability is the
+    recording's Upload step), ``failed`` with ``error``, or ``cancelled``.
+
+    A Download restart waits, ``running`` with step ``waiting for camera``,
+    while the camera is out of reach; it fails only when the camera answered
+    and no longer has files ("Camera no longer has N of M files"), or a file's
+    download failed after the camera answered. Only meaningful once the
+    restart was applied (``receipt["applied"]``): before that the folder still
+    shows the previous run.
+    """
+    group_dir = Path(group_dir)
+    state_path = group_dir / "state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        state = {}
+    status = str(state.get("status") or "")
+
+    def out(st, step=None, error=None, outcome=None):
+        return {"status": st, "step": step, "error": error, "outcome": outcome}
+
+    if status in _UPLOADED_STATUSES:
+        return out("completed", outcome="uploaded")
+    if status == "upload_blocked":
+        return out("completed", outcome="upload_blocked")
+    if status == "pipeline_cancelled":
+        return out("cancelled")
+    if status in _FAILED_STATUSES:
+        error = _FAILED_STATUSES[status] or _failed_step_error(group_dir)
+        return out("failed", error=error or state.get("error_message") or status)
+
+    missing = receipt.get("missing") or []
+    if missing and receipt.get("from_step") == DOWNLOAD_STEP:
+        files = state.get("files") or {}
+        by_name = {
+            Path(str((f or {}).get("file_path") or p)).name: (f or {})
+            for p, f in files.items()
+        }
+        wanted = [by_name.get(name, {}) for name in missing]
+        gone = [f for f in wanted if f.get("status") == "abandoned"]
+        if gone:
+            total = receipt.get("files") or len(files)
+            return out(
+                "failed",
+                error=f"Camera no longer has {len(gone)} of {total} files",
+            )
+        broken = [
+            f
+            for f in wanted
+            if f.get("status") == "download_failed"
+            and int(f.get("failed_attempts") or 0) > 0
+        ]
+        if broken:
+            name = Path(str(broken[0].get("file_path") or "")).name
+            return out(
+                "failed",
+                error=f"Downloading {name or 'a camera file'} from the camera failed",
+            )
+        if any(f.get("status") == "downloading" for f in wanted):
+            return out("running", step="download")
+        if any(f.get("status") in ("pending", "download_failed") for f in wanted):
+            return out("running", step="waiting for camera")
+
+    running = next(
+        (
+            s["step_id"]
+            for s in pipeline_step_statuses(group_dir)
+            if s["status"] == "running"
+        ),
+        None,
+    )
+    if running:
+        return out("running", step=running)
+    return out("running", step=_STEP_BY_STATUS.get(status, receipt.get("from_step")))
+
+
+def _failed_step_error(group_dir: Path) -> str | None:
+    for rec in pipeline_step_statuses(group_dir):
+        if rec["status"] == "failed":
+            return (
+                f"{rec['step_id']}: {rec['error']}" if rec["error"] else rec["step_id"]
+            )
+    return None
 
 
 def pipeline_step_statuses(group_dir: Path) -> list[dict]:

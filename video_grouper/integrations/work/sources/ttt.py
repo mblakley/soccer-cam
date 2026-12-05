@@ -201,7 +201,7 @@ class TTTWorkSource(IWorkSource):
             return self._pending_reels(), True
         if kind == PROCESS_RECORDING:
             return self._client.get_pending_jobs(), True
-        return self._client.get_reprocess_queue(), True
+        return self._client.get_reprocess_queue(self._machine()), True
 
     def _reprocess_status(
         self,
@@ -209,10 +209,34 @@ class TTTWorkSource(IWorkSource):
         status: str,
         step: str | None = None,
         error: str | None = None,
+        outcome: str | None = None,
     ) -> Awaitable[Any]:
         return asyncio.to_thread(
-            self._client.update_reprocess_status, item.id, status, step, error
+            self._client.update_reprocess_status,
+            item.id,
+            status,
+            step,
+            error,
+            outcome=outcome,
+            machine_id=self._machine(),
         )
+
+    async def _reprocess_settle(
+        self,
+        item: WorkItem,
+        status: str,
+        error: str | None = None,
+        outcome: str | None = None,
+    ) -> None:
+        """Report a final status. TTT moves a request claimed -> running ->
+        completed | failed | cancelled, so a request still ``claimed`` (or
+        listed as pending before this install claimed it) is moved to
+        ``running`` first; a final status straight from ``claimed`` is refused.
+        Re-sending a status TTT already holds is accepted, so a lost response
+        is retried safely."""
+        if item.status in ("pending", "claimed"):
+            await self._reprocess_status(item, "running")
+        await self._reprocess_status(item, status, None, error, outcome)
 
     # -- port ----------------------------------------------------------------
 
@@ -307,9 +331,17 @@ class TTTWorkSource(IWorkSource):
             result = await asyncio.to_thread(self._client.claim_job, item.id)
             return result if isinstance(result, dict) else {}
         if item.kind == REPROCESS:
-            result = await asyncio.to_thread(
-                self._client.claim_reprocess_request, item.id
-            )
+            # Sent with this install's id: TTT lets only the install that
+            # holds the recording's footage (or, for a recording that never
+            # named its install, any install) claim it. 409: it isn't ours.
+            try:
+                result = await asyncio.to_thread(
+                    self._client.claim_reprocess_request, item.id, self._machine()
+                )
+            except TTTApiError as exc:
+                if exc.status_code in (404, 409):
+                    return None
+                raise
             return result if isinstance(result, dict) else {}
         raise self._unsupported("claim", item)
 
@@ -499,7 +531,10 @@ class TTTWorkSource(IWorkSource):
             await asyncio.to_thread(self._client.complete_job, item.id, result)
             return
         if item.kind == REPROCESS:
-            await self._reprocess_status(item, "completed")
+            outcome = (
+                (result or {}).get("outcome") if isinstance(result, dict) else None
+            )
+            await self._reprocess_settle(item, "completed", outcome=outcome)
             return
         raise self._unsupported("complete", item)
 
@@ -515,12 +550,12 @@ class TTTWorkSource(IWorkSource):
             await asyncio.to_thread(self._client.fail_job, item.id, error or "")
             return
         if item.kind == REPROCESS:
-            await self._reprocess_status(item, "failed", None, error)
+            await self._reprocess_settle(item, "failed", error)
             return
         raise self._unsupported("fail", item)
 
     async def cancelled(self, item: WorkItem) -> None:
         if item.kind == REPROCESS:
-            await self._reprocess_status(item, "cancelled")
+            await self._reprocess_settle(item, "cancelled")
             return
         raise self._unsupported("cancelled", item)
