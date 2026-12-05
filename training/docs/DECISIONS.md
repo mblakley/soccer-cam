@@ -6,6 +6,25 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+
+## 2026-12-05: Setup checks a connected channel can keep a full game, whichever client connected it
+
+**Context.** The setup wizard already held a channel that was capped at 15 minutes until it was
+verified, but only on the own-client path. A channel connected with the bundled client went
+straight to Continue. YouTube accepts a longer upload to such a channel and deletes it afterwards,
+so every game would be lost. The own-client steps also left the consent screen in *Testing*.
+In that state Google ends the sign-in after 7 days and uploads stop.
+
+**Decided:**
+- Once the bundled-client path is connected and has its quota project, it reads the channel's
+  long-upload status. It shows the same verification hold (`_unverified_channel_body`) until
+  the status is `allowed`. An unknown status does not block, the same as the own-client path.
+- The own-client steps tell people to publish the consent screen to *In production*. They say
+  what Google asks for first and how to get past the unverified-app warning, matching the
+  2026-11-27 run recorded in the YouTube own-quota plan.
+
+---
+
 ## CURRENT STATE (maintained in place — the ONE exception to append-only; history below is immutable)
 
 *Last maintained: 2026-07-24, post-verdict (EXP-BALL-72). Tomorrow starts HERE, not from (h)–(s).*

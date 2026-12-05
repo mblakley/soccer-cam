@@ -492,3 +492,46 @@ def test_reconnecting_forgets_a_finished_provisioning_run(
     )
     assert youtube_connect._job["provisioner"] is None
     assert client.get("/auth/youtube/quota/status").json()["phase"] == "idle"
+
+
+@pytest.mark.parametrize("status", ["eligible", "disallowed"])
+def test_wizard_holds_a_publisher_channel_that_cannot_keep_full_games(
+    client, publisher, tmp_path, monkeypatch, status
+):
+    """A connected channel capped at 15 minutes would accept every game and
+    then lose it: setup asks for verification before it continues."""
+    from video_grouper.web.setup import router
+
+    _write_publisher_token(tmp_path)
+    write_quota_project(tmp_path / "youtube", "soccer-cam-abc12345", "a@x.com", True)
+    monkeypatch.setattr(router, "_youtube_long_uploads_status", lambda s: status)
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    page = client.get("/setup/youtube").text
+    assert "youtube.com/verify" in page
+    assert 'href="/setup/summary"' not in page
+    assert "/auth/youtube/connect?return_to=/setup/youtube" in page
+
+
+@pytest.mark.parametrize("status", ["allowed", None])
+def test_wizard_continues_with_a_verified_or_unknown_publisher_channel(
+    client, publisher, tmp_path, monkeypatch, status
+):
+    from video_grouper.web.setup import router
+
+    _write_publisher_token(tmp_path)
+    write_quota_project(tmp_path / "youtube", "soccer-cam-abc12345", "a@x.com", True)
+    monkeypatch.setattr(router, "_youtube_long_uploads_status", lambda s: status)
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    page = client.get("/setup/youtube").text
+    assert 'href="/setup/summary"' in page
+    assert "youtube.com/verify" not in page
+
+
+def test_own_client_steps_explain_the_testing_sign_in_limit():
+    from video_grouper.web.setup.router import _render_youtube_body
+
+    body = _render_youtube_body(False, False)
+    assert "Publish app" in body
+    assert "7 days" in body

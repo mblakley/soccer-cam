@@ -521,6 +521,37 @@ def _youtube_long_uploads_status(storage_path: str | None) -> str | None:
         return None
 
 
+def long_uploads_blocked(status: str | None) -> bool:
+    """True when the channel is known to be unable to keep a full game."""
+    return status is not None and status != "allowed"
+
+
+def _unverified_channel_body(other_account_href: str, footer: str) -> str:
+    """Hold setup on a channel capped at 15 minutes until it is verified."""
+    return (
+        "<p><span style='color:var(--signal-on);'>&#10003;</span> "
+        "Authorized &mdash; but this channel is not ready yet.</p>"
+        '<p class="warn"><strong>YouTube will not accept videos longer '
+        "than 15 minutes on an unverified channel.</strong> Verify this "
+        "channel to lift the limit. It takes a minute and needs a phone "
+        "that can receive a text or call.</p>"
+        '<ol class="muted" style="line-height:1.7;">'
+        '<li>Open <a href="https://www.youtube.com/verify" target="_blank" '
+        'rel="noopener">youtube.com/verify</a>, signed in as the same '
+        "Google account you just authorized.</li>"
+        "<li>Choose text message or voice call and enter the code.</li>"
+        "<li>Come back here and re-check.</li>"
+        "</ol>"
+        '<div class="row">'
+        '<a class="btn" href="/setup/youtube">I&rsquo;ve verified &mdash; '
+        "re-check</a>"
+        f'<a class="btn-ghost btn" href="{other_account_href}">'
+        "Use a different account</a>"
+        "</div>"
+        f"{footer}"
+    )
+
+
 def _render_youtube_body(
     has_secret: bool,
     has_token: bool,
@@ -558,6 +589,15 @@ def _render_youtube_body(
         "https://www.googleapis.com/auth/youtube"
         "</pre>"
         "Add your own Google account as a Test user.</li>"
+        "<li>Under <strong>Audience</strong>, click <strong>Publish app</strong> "
+        "to move it from <em>Testing</em> to <em>In production</em>. While it is "
+        "in Testing, Google ends the sign-in after 7 days and uploads stop until "
+        "you authorize again. Google may first ask for a home page, a privacy "
+        "policy link and an authorized domain under <strong>Branding</strong>; "
+        "a page you own (such as your GitHub profile) will do. When you "
+        "authorize, Google says it hasn&rsquo;t verified the app: that is "
+        "expected for your own project, so choose <strong>Advanced</strong>, "
+        "then <strong>Go to</strong> your app, then <strong>Allow</strong>.</li>"
         "<li>Open <strong>APIs &amp; Services &rsaquo; Credentials</strong>, "
         "click <strong>Create credentials &rsaquo; OAuth client ID</strong>, "
         "pick <em>Desktop app</em>, and authorize "
@@ -633,32 +673,12 @@ def _render_youtube_body(
             f"{nav_row}"
         )
         return body
-    if long_uploads_status is not None and long_uploads_status != "allowed":
+    if long_uploads_blocked(long_uploads_status):
         # Do not let them finish. Every game would be accepted and then
         # silently deleted by YouTube.
-        return (
-            "<p><span style='color:var(--signal-on);'>&#10003;</span> "
-            "Authorized &mdash; but this channel is not ready yet.</p>"
-            '<p class="warn"><strong>YouTube will not accept videos longer '
-            "than 15 minutes on an unverified channel.</strong> Verify this "
-            "channel to lift the limit. It takes a minute and needs a phone "
-            "that can receive a text or call.</p>"
-            '<ol class="muted" style="line-height:1.7;">'
-            '<li>Open <a href="https://www.youtube.com/verify" target="_blank" '
-            'rel="noopener">youtube.com/verify</a>, signed in as the same '
-            "Google account you just authorized.</li>"
-            "<li>Choose text message or voice call and enter the code.</li>"
-            "<li>Come back here and re-check.</li>"
-            "</ol>"
-            '<div class="row">'
-            '<a class="btn" href="/setup/youtube">I&rsquo;ve verified &mdash; '
-            "re-check</a>"
-            '<a class="btn-ghost btn" href="/auth/youtube/start?return_to=/setup/youtube">'
-            "Use a different account</a>"
-            "</div>"
-            '<div class="row" style="margin-top:18px;">'
-            f"{skip_form}"
-            "</div>"
+        return _unverified_channel_body(
+            "/auth/youtube/start?return_to=/setup/youtube",
+            f'<div class="row" style="margin-top:18px;">{skip_form}</div>',
         )
     verified_note = (
         '<p class="muted"><span style="color:var(--signal-on);">&#10003;</span> '
@@ -774,7 +794,9 @@ def _render_ttt_body(
     )
 
 
-def _render_publisher_youtube_body(conn: dict, byo_body: str) -> str:
+def _render_publisher_youtube_body(
+    conn: dict, byo_body: str, long_uploads_status: str | None = None
+) -> str:
     """YouTube step when the build carries the publisher (TTT) client."""
     from video_grouper.web.youtube_connect import NO_CHANNEL_HTML
 
@@ -786,6 +808,11 @@ def _render_publisher_youtube_body(conn: dict, byo_body: str) -> str:
         "</button></form>"
     )
     if conn["connected"] and conn["quota_project"]:
+        if long_uploads_blocked(long_uploads_status):
+            return _unverified_channel_body(
+                f"/auth/youtube/connect?return_to={back}",
+                f'<div class="row" style="margin-top:18px;">{nav_back}{skip}</div>',
+            )
         return (
             "<p class='ok'>YouTube connected. Uploads are billed to your own "
             "Google Cloud project "
@@ -2026,7 +2053,12 @@ def build_router(
         conn = youtube_connection(Path(state.storage_path or ""))
         if conn["available"] and not (has_token and not conn["connected"]):
             byo = _render_youtube_body(has_secret, False, nav=False)
-            body = _render_publisher_youtube_body(conn, byo)
+            long_uploads = (
+                _youtube_long_uploads_status(state.storage_path)
+                if conn["connected"] and conn["quota_project"]
+                else None
+            )
+            body = _render_publisher_youtube_body(conn, byo, long_uploads)
         else:
             long_uploads = (
                 _youtube_long_uploads_status(state.storage_path) if has_token else None
