@@ -563,6 +563,11 @@ scales and a near-band model.**
   detector at reduced resolution, run only on the near tiles. It is trained on B's outputs plus
   human labels and owned by EXP-BALL-76. It replaces B at 1120 on those tiles if it costs less
   and loses no more than 1 point of near R15 and none of all R15 in the replay.
+- **Bound result (window, stride 8):** making the near tiles free takes the tracked pick from 0.824
+  to 0.729 s per frame (3.0 to 2.7 h at stride 8), a 0.095 s saving. That is under the 0.1 s bar, so
+  **a near-band model is not pursued for speed on the tracked path.** Most tracked frames run a
+  window of a few tiles, which batch padding rounds up anyway. Without tracking it would matter:
+  full frame with B at 1120 on near tiles takes 2.38 s, and with the near tiles free 1.87 s.
 
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
