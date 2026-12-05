@@ -258,6 +258,15 @@ qualifying setting is tried. The Pareto front (tiles against R15) is reported fo
 alone, routing alone and both. The adopted setting's hours per game are reported per device; a
 device meets the requirement only if they are at most 8 h.
 
+**Added 2026-12-05 02:40, before any whole-game run.**
+- The setting chosen on Spencerport is frozen. Niagara Falls and Chili Vortex confirm it with no
+  re-tuning.
+- Stride is half the speed budget, so the chosen setting and full frame are also scored at stride
+  8, on every second frame of the stride-4 gate dump: the tracker R10/R15 and the product chain's
+  in-frame share. Until Mark has labelled the 200-frame truth sets, in-frame uses Spencerport's
+  existing human ball labels in active play. Those labels are not a time-uniform sample, so the
+  figure is used only for the paired comparison against full frame.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
