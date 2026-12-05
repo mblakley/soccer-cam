@@ -242,7 +242,25 @@ native-resolution tiles over the field band, resized to 512, floor 0.05, 12 px m
 On CPU it matches all 40 of B's top-5 PyTorch candidates on 8 Spencerport frames within 3 px
 (median 0.09 px; confidence within 0.031).
 
-**Result:** pending.
+**Result (2026-12-05 11:40): converged; the gate uses stage 1's epoch 18.**
+
+| run | best val EMA mAP50-95 | at epoch | last epoch |
+|---|---|---|---|
+| **stage 1** (`gate/B_conv`) | **0.1292** | 18 | 23 (early stop) |
+| stage 2, LR / 10 (`gate/B_conv2`) | 0.1240 | 1 | 6 (early stop) |
+| chain 2's B (`cleanlab/arms/B_rfdetr_small`) | 0.1159 | 2 | 3 (time cap) |
+
+- Stage 1 climbed 0.1085, 0.1104, 0.1184, 0.1213 to 0.1292 at epoch 18, then stopped after 5 flat
+  epochs. Stage 2 stopped inside its budget, so B is converged by the pre-declared definition.
+- The 10x LR drop did not help. Every stage-2 epoch (0.120 to 0.124) sat below stage 1's best.
+- Stage 1's epoch 18 beats chain 2's 3-epoch B by +0.013 val mAP50-95. Whether that helps on the
+  pitch is measured by item 012, B on chain 2's instruments.
+- Export: `gate/models/B.onnx` was exported from that checkpoint at 512. Torch against ONNX: 10 of
+  10 top-5 candidates within 3 px and 0.05 confidence.
+- Speed on the GTX 1060 with DirectML: 2,860 ms per 4K frame (60 tiles, 42 ms per tile, peak
+  539 MB). On CUDA it was 1,755 ms. The ship requirement is about 1.1 s per detected frame on a
+  laptop without a dedicated GPU, so B at this size is about 2.6x too slow even on the 1060. Speed
+  is a separate track (EXP-DEV-3, EXP-BALL-75/76); the gate measures accuracy first.
 
 
 **Checkpoint rule (pre-declared 2026-12-05, before epoch 6's metric; Orchestrator).** Chain 2's B

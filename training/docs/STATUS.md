@@ -14,16 +14,14 @@
   labels; times are estimates):**
   1. Chain 2 finishes about 01:30 on 12-05; the human-only selector's candidate dumps (EXP-BALL-73)
      run to about 03:00.
-  2. Arm B trained to convergence (EXP-BALL-74), started 02:16 on 12-05. Stage 1 runs at a
-     constant LR (the step schedule never drops inside the budget) until its early stop. It was still
-     climbing at epoch 18 (best val mAP50-95 0.129), so it may use the whole 40 epochs, to about
-     15:45. Stage 2 then runs at a tenth of the LR from the plateau, up to 15 epochs. The gate takes the
-     best of stage 1, stage 2 and chain 2's B by val mAP (pre-declared 2026-12-05). Mark (12-05): "I
-     don't mind waiting as long as we are still improving", so neither stage is cut short.
-  3. B exported to ONNX at 512, torch-vs-ONNX parity checked, DirectML seconds per frame on the
-     GTX 1060 for B and the current model: minutes.
-  4. B's gate chains, Spencerport first (about 05:00 to 12:00 on 12-06, depending on when
-     training stops), all three games about 17 h after that: about 68k detected frames at about 2.6 s each.
+  2. Done 11:40 on 12-05 (EXP-BALL-74): B converged. The gate uses stage 1's epoch 18 (val EMA
+     mAP50-95 0.1292). Stage 2 at LR / 10 peaked at 0.1240, and chain 2's B scored 0.1159.
+  3. Done 11:42: `B.onnx` exported, torch-vs-ONNX parity 10 of 10, DirectML on the 1060 2,860 ms
+     per frame. The current model's DirectML bench failed on a `device_bench` bug (fixed in
+     2c04d4f3) and re-runs as item 007 after B's gate chains.
+  4. B's gate chains started 11:42 on 12-05. At about 68k detected frames and about 2.6 s each,
+     that is about 49 h, so all three games are done around 13:00 on 12-07. Spencerport goes
+     first.
   5. B on chain 2's instruments, so the gain from training to convergence is measured: about 2 h.
   5b. EXP-BALL-78: a selector trained only on human labels, on B's candidates (about 1.5 GPU-h),
      then B's gate detections re-selected with it (B_selB, no detector run).
