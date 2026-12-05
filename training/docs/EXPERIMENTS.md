@@ -184,6 +184,107 @@ and trained with arm A's recipe; it runs on the GPU queue after the gate chains.
 
 ---
 
+## EXP-DEV-3: does arm B run on a laptop or phone NPU, and which devices meet the overnight requirement (2026-12-04)
+
+**Question:** arm B (RF-DETR Small, 512) takes 2.6 s per 8K frame on the GTX 1060. Does it run on
+a modern NPU (Intel Core Ultra, AMD Ryzen AI, Qualcomm Snapdragon X and phones, Apple Neural
+Engine), and which device classes meet DECISIONS 2026-12-04 (a 90-minute game in about 8 h)?
+
+**Budget.** 90 min at 19.47 fps is 105,138 frames, or 26,285 detected frames at stride 4. 8 h is
+28,800 s, so the budget is **1.10 s per detected frame, all in**. Every frame is decoded (a keyframe
+every 40). Software HEVC decode of the 8K smoke clip (`tiny__h1.mp4`, PyAV 19, threads auto) ran at
+26.5 fps on the i7-1270P, with another CPU job running. That is about 1.1 h per game, or 0.15 s per
+detected frame, and it can run beside GPU or NPU inference. Pre/post is 10–17% of frame time
+(EXP-DEV-1). That leaves **about 0.9 s per frame of inference, or about 15 ms per tile at 60 tiles**.
+
+**Model.** B's best EMA checkpoint from the EXP-BALL-74 run (the 20:07 checkpoint, training still running at about epoch 4, copied from the server,
+whose GPU was not used), exported at 512 with `rfdetr` 1.12.1 the way `device_bench export` does:
+`RFDETRSmall(resolution=512, pretrain_weights=..., num_classes=1).export(shape=(512, 512))`.
+The model has opset 17, 1,537 nodes and 28.5M parameters: 121 MB in fp32, 31 MB in int8. It is a
+ViT-S backbone plus 3 decoder layers. The deformable attention exports as 3 standard `GridSample`
+nodes (4-D, bilinear, zeros padding, `align_corners=0`, one 32x32 level), not as a custom
+multi-scale op. Other ops to watch: `TopK` (300 of 1024), `GatherElements`, `Erf`,
+`LayerNormalization`, `Sin`/`Cos`. Shapes after the TopK are left symbolic by ONNX shape
+inference.
+
+**Result 1: op support per NPU stack.**
+
+| stack | B runs? | evidence |
+|---|---|---|
+| Intel NPU (OpenVINO, Core Ultra) | **yes, whole graph** | Measured: OpenVINO 2026.5 compiled the whole graph offline into one NPU blob with its built-in compiler, `compile_model(m, "NPU", {"NPU_PLATFORM": "NPU3720" or "NPU4000", "NPU_COMPILER_TYPE": "PLUGIN"})`. Meteor Lake and Lunar Lake: fp16, 25 s, 90 / 102 MB, 450 MB RSS, the runtime model is one NPU subgraph. Speed is not measured (no Core Ultra machine) |
+| Qualcomm Hexagon (QNN, Snapdragon X and phones) | **yes, published for this model** | https://huggingface.co/qualcomm/RF-DETR: RF-DETR-small, 512x512, 28.5M params, compute unit NPU (Result 3). The ONNX Runtime QNN EP table (https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html) lists `GridSample` and `TopK` but not `GatherElements` or `Erf`, which would run on the CPU through ORT |
+| AMD XDNA (Ryzen AI, Vitis AI EP) | **partly, from the docs; not measured** | https://ryzenai.docs.amd.com/en/latest/ops_support.html: `GridSample` is BF16 only, `LayerNormalization` is XINT8 only, so no one precision covers the graph. https://ryzenai.docs.amd.com/en/latest/modelrun.html: "The remaining subgraph(s) are executed on the CPU." |
+| Apple Neural Engine (Core ML) | **unknown** | https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html: `GridSample` supported (MLProgram, 4-D, linear/zeros); `TopK` and `GatherElements` not listed. Apple documents nothing on `resample` on the ANE; https://developer.apple.com/forums/thread/741232 reports it on the CPU. Settling it needs Xcode's performance report on a Mac |
+| DirectML on an NPU | **no path** | https://learn.microsoft.com/en-us/windows/ai/directml/dml: "DirectML is in sustained engineering". Its NPU support stayed an Intel-only developer preview. Windows ML reaches NPUs through the OpenVINO, VitisAI and QNN providers (https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers), so the rows above apply |
+
+Qualcomm also publishes Deformable DETR (multi-scale deformable attention, 480 px) at 2,795 ms on the
+X Elite (https://huggingface.co/qualcomm/DeformableDETR). B's single-level `GridSample` form is the
+cheap one: 32–39 ms per tile.
+
+**Result 2: int8.** NNCF 3.5 post-training quantization (`nncf.quantize(..., model_type=TRANSFORMER)`)
+on 300 of B's own validation tiles (`tiles_link/valid`, odd image ids), scored on 400 other
+validation tiles (even ids, all with a ball). Each 560 px tile is resized to 512, run on OpenVINO
+CPU, and counted a hit when a candidate is within 10 px of the label centre:
+
+| threshold | fp32 top-1 / top-5 | int8 top-1 / top-5 |
+|---|---|---|
+| 0.05 (product floor) | **0.532 / 0.682** | **0.525 / 0.677** |
+| 0.3 | 0.453 top-1 | 0.427 top-1 |
+| 0.5 | 0.287 top-1 | 0.195 top-1 |
+
+int8 costs 0.7 points at the product floor. Scores shrink (median top-1 difference 0.034, p90
+0.072), so any threshold above the floor would need re-tuning. int8 is **2.3x faster on the CPU**
+(4 threads: 127 against 296 ms per tile). The OpenVINO **GPU plugin fails to compile the int8
+model** (`ConvertWeightCompressedConv1x1ToMatmul`), so int8 does not help on the Iris Xe today.
+This is B mid-training, so the absolute recall is not B's final level; the fp32 against int8 gap is the
+quantity.
+
+**Result 3: hours per 90-minute game** for B, full frame (60 tiles) and windowed (EXP-DEV-1 K=6,
+0.42x tiles, about −8 points R15 measured on hn4's scores). Computed as tiles x ms per tile x 1.15
+x 26,285 frames. The Iris Xe and CPU per-tile times are measured; the Snapdragon times are Qualcomm's
+published per-inference figures (huggingface.co/qualcomm/RF-DETR).
+
+| device | B ms per tile | full | windowed | meets 8 h? |
+|---|---|---|---|---|
+| Iris Xe (i7-1270P), OpenVINO GPU | 91 (today, random input) – 131 (EXP-DEV-1) | 51–78 h | 22–33 h | no. Stride 8 on top: about 11–16 h |
+| i7-1270P CPU, int8, 4 threads | 127–138 | about 60 h | about 26 h | no |
+| Snapdragon X Elite NPU | 32 (w8a16) – 39 (fp) | 17–20 h | 8–9 h | borderline, windowed only |
+| Snapdragon X2 Elite NPU | 15 (w8a16) – 19 (fp) | 9–10 h | 4–5 h | yes |
+| Snapdragon 8 Elite / 8 Elite Gen 5 phones (2025) | 15–21 | 8–11 h | 4–5 h | yes |
+| Snapdragon 8 Gen 3 phones (2024) | 29 (fp) | about 15 h | about 7 h | windowed only |
+| Core Ultra NPU | compiles, not measured | | | |
+| Snapdragon 8 Gen 2 (S23), Pixel 8 (Tensor, no QNN), iPhone 15, iPad | not measured | | | |
+
+Also not measured: phone hardware decode of 8K HEVC at 19.47 fps, and thermal throttling over 8 h.
+
+**Result 4: the other levers, measured on the Iris Xe (OpenVINO GPU, median of 10 after 3 warm-up
+runs, random input).**
+- **RF-DETR Nano is not a lever.** It has the same ViT-S backbone and a 114 MB ONNX, and runs at
+  48 ms per tile at its 384 input. Covering the field band at native resolution takes about 128
+  tiles of 384, which is no cheaper than Small's 60 tiles (CPU: 161 ms per tile).
+- **On an integrated-GPU laptop, pixels per frame matter more than architecture.** hn4 at product
+  settings is already 31 h per game on the Iris Xe (EXP-DEV-1: 20.6 h per video hour). Its cost
+  scales with pixels: a 1552x2560 strip takes 627 ms, a 776x2560 strip 333 ms. A heatmap model at
+  hn4 size meets the budget on the Iris Xe only on about a quarter of the pixels (a half-resolution
+  band): about 8 h full frame, about 4 h windowed. At half resolution the ball is about 5–8 px; how
+  well a model finds it there is not tested.
+
+**Conclusions:**
+1. **B fits a modern NPU.** It compiles whole for the Intel NPU and runs on the Qualcomm NPU at
+   about GTX 1060 speed (X Elite) or 2x it (X2 Elite, 2025 phone chips). AMD runs part of it on the
+   CPU; Apple's Neural Engine is unknown.
+2. **B meets the overnight requirement only on 2025+ Snapdragon chips, or on an X Elite with
+   windowing.** It does not meet it on an integrated-GPU laptop (Iris Xe) in any setting measured.
+3. **For EXP-BALL-76:** a fast model trained on B's outputs meets the budget on the Iris Xe only
+   with reduced-resolution input (about a quarter of the pixels, a half-resolution band), not only
+   at hn4 size. Its accuracy has to be checked on 5–8 px balls.
+4. **For EXP-BALL-75:** windowing is what brings the X Elite inside the budget. Re-run the sweep on
+   B's own full-frame candidates, since B's top-1 may be more reliable than hn4's.
+5. **int8 is nearly free** (−0.7 points at the floor, 2.3x on the CPU, about 20% on the Qualcomm
+   NPU). On the Iris Xe it is blocked by the OpenVINO GPU compile error.
+
+---
+
 ## EXP-DEV-1: what the ball-detector candidates cost on real user hardware, and what windowed (scan + track) detection buys (2026-12-04)
 
 **Question:** inference runs on the camera manager's own machine. How long does each
