@@ -710,7 +710,11 @@ class TTTRecordingSink(IRecordingSink):
             return False
         scope = state.ttt_recording_scope or {}
         # Pinned by prepare_publication: a registered recording, bound to the
-        # game it will be published to, for a team at this endpoint.
+        # game it will be published to, for a team at this endpoint. A game
+        # filmed by several cameras is several groups (one per camera), each
+        # pinned and published on its own. A single group mixing two cameras'
+        # footage is never attached to the game (published() refuses it), so
+        # it isn't shared either.
         return bool(
             state.ttt_publication_game_id
             and state.ttt_recording_id
