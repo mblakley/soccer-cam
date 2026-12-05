@@ -188,6 +188,13 @@ On CPU it matches all 40 of B's top-5 PyTorch candidates on 8 Spencerport frames
 
 **Result:** pending.
 
+
+**Checkpoint rule (pre-declared 2026-12-05, before epoch 6's metric; Orchestrator).** Chain 2's B
+peaked at val mAP50-95 0.116 (epoch 2), on the same val set. If this run ends with its best val
+mAP50-95 below that, the gate uses whichever of the two checkpoints has the higher val mAP50-95
+(chain 2's `arms\B_rfdetr_small\checkpoint_best_ema.pth`, or this run's). The ONNX export and
+parity step follow the chosen checkpoint, and the write-up says which one it was. Status at the
+time of writing: epochs 0-5 gave 0.075, 0.088, 0.1085, 0.1084, 0.105, and epoch 6 was running.
 ---
 
 ## EXP-BALL-75: tracked tiles and near-tile routing for B (pre-declared 2026-12-05)
