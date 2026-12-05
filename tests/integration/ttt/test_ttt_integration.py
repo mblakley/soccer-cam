@@ -586,6 +586,9 @@ class TestCommandWorkflow:
             cmd_id, {"success": True, "message": "Download skipped"}
         )
         assert result is None or isinstance(result, dict)
+        # The install's next report no longer lists the skipped file: TTT drops its row.
+        cleared = ttt_client.report_stuck_downloads(TestCommandWorkflow._machine_id, [])
+        assert cleared["count"] == 0
 
 
 class TestErrorDisplayWorkflows:
