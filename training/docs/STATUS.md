@@ -32,9 +32,9 @@
   3. Done 11:42: `B.onnx` exported, torch-vs-ONNX parity 10 of 10, DirectML on the 1060 2,860 ms
      per frame. The current model's DirectML bench failed on a `device_bench` bug (fixed in
      2c04d4f3) and re-runs as item 007 after B's gate chains.
-  4. B's gate chains started 11:42 on 12-05. At about 68k detected frames and about 2.6 s each,
-     that is about 49 h, so all three games are done around 13:00 on 12-07. Spencerport goes
-     first.
+  4. B's gate chains started 11:42 on 12-05. Measured 2.87 s per detected frame (100 frames per
+     4.8 min, steady). About 68k frames is about 54 h, so all three games are done around 18:00
+     on 12-07. Spencerport goes first.
   5. B on chain 2's instruments, so the gain from training to convergence is measured: about 2 h.
   5b. EXP-BALL-78: a selector trained only on human labels, on B's candidates (about 1.5 GPU-h),
      then B's gate detections re-selected with it (B_selB, no detector run).
