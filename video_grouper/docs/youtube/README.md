@@ -36,6 +36,12 @@ This document explains how to set up YouTube API credentials for automatic video
      - `https://www.googleapis.com/auth/youtube.upload`
      - `https://www.googleapis.com/auth/youtube` (required for playlist operations)
    - Add your email as a test user
+   - Under **Audience**, click **Publish app** to move it from *Testing* to *In production*.
+     While it is in Testing, Google ends the sign-in after 7 days and uploads stop until you
+     authorize again. Google may first ask for a home page, a privacy policy link and an
+     authorized domain under **Branding**. When you authorize, Google says it hasn't verified the
+     app; that is expected for your own project: choose **Advanced**, then **Go to** your app,
+     then **Allow**.
 4. Create the OAuth client ID:
    - Application type: Desktop app
    - Name: "Soccer Camera YouTube Uploader" (or your preferred name)
