@@ -10,19 +10,22 @@
   4, ball_select, plan_camera, defaults) runs on each human half. Each half clip is whole segments,
   so its frame 0 is a segment's global offset. The truth frames map through that offset; a chain
   that decoded a different frame count is refused.
-- **GPU plan (one GPU, sequential; times are estimates):**
+- **GPU plan (one GPU, back to back; it never waits on labels; times are estimates):**
   1. Chain 2 (clean-label arms) finishes about 2026-12-05 01:30.
   2. The human-only selector's candidate dumps on arm A (EXP-BALL-73), about 1.5 h: to about 03:00.
-  3. Champion (hn4 + v7), about 20 GPU-h over the three games. Spencerport first, about 09:30 on
-     12-05; all three about 23:00 on 12-05. Each game is scored as soon as its chain and its 200 labels
-     exist. If the champion's pooled Wilson lower bound is at least 0.90, the runs stop there.
-  4. Otherwise arm A, scored with v7 and with the human-only selector on the same detections:
-     about 20 GPU-h, to about 2026-12-06 19:00.
-  5. Then the detection-mask A/B (EXP-MASK-1), three short trainings: about 2026-12-07.
+  3. Champion (hn4 + v7) chains on the three games, about 20 GPU-h: to about 23:00 on 12-05.
+  4. Arm A chains, about 20 GPU-h: to about 19:00 on 12-06. Its detections are then rescored with
+     the human-only selector (ball_select and plan_camera only, minutes).
+  5. Then the detection-mask A/B (EXP-MASK-1), three short trainings: from about 19:00 on 12-06.
   6. The gate winner's write-up also records whether its ONNX export runs under the DirectML
      provider, and its seconds per frame there: the GTX 1060 via DirectML, and the Iris Xe if
      available. Shipping detection will probably use onnxruntime-directml on any DX12 GPU
      (Mark; the choice waits on the new detector). EXP-DEV-1 has hn4's numbers for comparison.
+- **Scoring is a separate CPU task.** Every 10 minutes it scores each model and game whose chain
+  output and 200 labels both exist, and logs per-game and pooled results. Every chain's outputs
+  stay on disk, so a score never needs a GPU re-run. If the champion's pooled Wilson lower bound
+  over the three games reaches 0.90, the scorer flags the GPU queue. The queue then starts no
+  further gate chain, and the GPU moves on to step 5.
 - **Setup finding:** in the chain venv, onnxruntime's CUDA provider needs CUDA 12 and cuDNN 9 DLLs on
   PATH. Without them `ball_detect` silently ran on the CPU (8.7 s per detected frame on a test clip).
   The runs put torch's bundled DLLs (cuDNN 9.10) on PATH: 0.95 s per tile on CUDA against 1.75 s on
