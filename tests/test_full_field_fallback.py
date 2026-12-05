@@ -543,6 +543,7 @@ def test_restart_from_upload_keeps_a_failed_run_failed(tmp_path):
         "pipeline_failed"
     )
     _manifest(tmp_path, "complete", "complete")
+    _write_status(tmp_path, "complete")
     apply_restart(tmp_path, "upload", None, storage_path=tmp_path, requested_by="test")
     assert json.loads((tmp_path / "state.json").read_text())["status"] == (
         "pipeline_complete"
@@ -611,3 +612,59 @@ async def test_a_blocked_full_field_video_does_not_delay_the_tracked_upload(
     assert yt_mod.youtube_recheck_not_due(str(group)) is False
     await h.drain_uploads()
     assert [name for name, _ in h.youtube.uploads] == ["g-raw.mp4", "g.mp4"]
+
+
+def test_restart_from_upload_keeps_a_failed_run_without_a_manifest_failed(tmp_path):
+    from video_grouper.pipeline.reprocess import apply_restart
+
+    _write_status(tmp_path, "pipeline_failed")
+    apply_restart(tmp_path, "upload", None, storage_path=tmp_path, requested_by="t")
+    assert json.loads((tmp_path / "state.json").read_text())["status"] == (
+        "pipeline_failed"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_retry_started_during_a_youtube_wait_is_not_overwritten(tmp_path):
+    """A normal (two-view) upload whose YouTube answer comes back while a
+    retry was just queued leaves the retry's status alone."""
+    storage, group, raw = await _trimmed_group(tmp_path)
+    raw.with_name("g.mp4").write_bytes(b"tracked")
+    await DirectoryState(str(group), str(storage)).update_group_status(
+        "pipeline_complete"
+    )
+    h = _Harness(storage, group, raw)
+
+    def retry_then_processing(vid):
+        invalidate_pipeline_from(group, "render", None, requested_by="test")
+        return VideoAvailability("processing", "processing")
+
+    h.youtube.check_availability = retry_then_processing  # type: ignore[method-assign]
+    h.queued.append(YoutubeUploadTask(group_dir=group.name))
+    await h.drain_uploads()
+    state = h.state()
+    assert state.status == "pipeline_queued_reprocess"
+    assert "processing" in (state.error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_the_youtube_message_clears_once_the_full_field_video_plays(tmp_path):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    RENDER["fail"] = True
+    await h.pipeline.process_item(h.task())
+    h.youtube.answers["yt-g-raw"] = VideoAvailability("processing", "processing")
+    await h.drain_uploads()
+    assert "processing" in (h.state().error_message or "")
+
+    h.youtube.answers.pop("yt-g-raw")
+    state = h.state()
+    state.set_youtube_availability(
+        {**state.get_youtube_availability(), "next_check": 0}
+    )
+    h.queued.append(YoutubeUploadTask(group_dir=group.name))
+    await h.drain_uploads()
+    after = h.state()
+    assert after.error_message is None
+    assert after.status == "pipeline_failed"
+    assert after.get_full_field_published() == "yt-g-raw"

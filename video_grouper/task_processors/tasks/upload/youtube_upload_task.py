@@ -707,6 +707,9 @@ class YoutubeUploadTask(BaseUploadTask):
         }
         if all(r.playable for r in results.values()):
             state.mark_youtube_playable(list(uploaded.values()))
+            if self.full_field_only and state.error_message:
+                # The earlier "still processing" or block message is stale.
+                state.set_error_message(None)
             self.youtube_outcome = "ready"
             return True
 
@@ -730,8 +733,8 @@ class YoutubeUploadTask(BaseUploadTask):
                 "YouTube: no longer has the uploaded video; uploading it again"
             )
             if state.status == UPLOAD_BLOCKED_STATUS:
-                await state.update_group_status(
-                    "pipeline_complete", self.youtube_reason
+                state.replace_status(
+                    UPLOAD_BLOCKED_STATUS, "pipeline_complete", self.youtube_reason
                 )
             elif self.full_field_only:
                 state.set_error_message(self.youtube_reason)
@@ -816,7 +819,9 @@ class YoutubeUploadTask(BaseUploadTask):
             status = "pipeline_complete"
         else:
             status = state.status
-        await state.update_group_status(status, reason)
+        if not state.replace_status(state.status, status, reason):
+            # A retry changed the status during this upload: leave it.
+            state.set_error_message(reason)
         log = logger.error if outcome == "blocked" else logger.info
         log("YOUTUBE_UPLOAD: %s not published yet. %s", self.group_dir, reason)
         return False

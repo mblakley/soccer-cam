@@ -184,21 +184,20 @@ class UploadProcessor(QueueProcessor):
                         )
                     await self._after_full_field_only(item, group_dir)
                     return
-                if await asyncio.to_thread(_retry_started, group_dir):
-                    # A retry started while this upload ran: leave the group
-                    # to it (the retry's own upload completes it).
-                    logger.info(
-                        "UPLOAD: a retry of %s started during the upload; "
-                        "not completing it",
-                        item.get_item_path(),
-                    )
-                    return
-
                 # Keep the group eligible for recovery until publication has
                 # been sent or saved for retry outside the recording folder.
                 if isinstance(item, YoutubeUploadTask) and (yt_url or raw_url):
-                    state = DirectoryState(group_dir, self.storage_path)
-                    await state.update_group_status("complete")
+                    if not await asyncio.to_thread(
+                        _complete_unless_retried, group_dir, self.storage_path
+                    ):
+                        # A retry started while this upload ran: leave the
+                        # group to it (the retry's own upload completes it).
+                        logger.info(
+                            "UPLOAD: a retry of %s started during the upload; "
+                            "not completing it",
+                            item.get_item_path(),
+                        )
+                        return
 
                 # Hand the finished group straight to the archive queue.
                 # Pushed inline here rather than left for a periodic sweep to
@@ -544,14 +543,16 @@ def _youtube_recheck_not_due(item: BaseUploadTask, group_dir: str) -> bool:
         return False
 
 
-def _retry_started(group_dir: str) -> bool:
+def _complete_unless_retried(group_dir: str, storage_path: str) -> bool:
+    """Mark the group complete, in one locked write that first checks no
+    retry was started meanwhile. False (nothing written) if one was."""
     from .tasks.upload.youtube_upload_task import tracked_view_pending
 
-    try:
-        status = DirectoryState(group_dir).status
-    except Exception:  # noqa: BLE001 -- unreadable: carry on as before
+    state = DirectoryState(group_dir, storage_path)
+    status = state.status
+    if tracked_view_pending(status, group_dir):
         return False
-    return tracked_view_pending(status, group_dir)
+    return state.replace_status(status, "complete")
 
 
 def _first_recording_start(group_dir: str):

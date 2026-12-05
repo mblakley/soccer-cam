@@ -869,6 +869,25 @@ class DirectoryState:
 
         self._update_state("youtube_playable_ids", assign, strict=True)
 
+    def replace_status(
+        self, expected: str | None, status: str, message: str | None = None
+    ) -> bool:
+        """Set the status (and error_message) only if the status on disk is
+        still *expected*, in one locked write. False when another writer (a
+        retry started from the dashboard) changed it meanwhile."""
+
+        def assign(state_data: dict) -> bool:
+            if state_data.get("status") != expected:
+                return False
+            state_data["status"] = status
+            state_data["error_message"] = message
+            return True
+
+        changed = bool(self._update_state("status", assign))
+        if changed:
+            self.status, self.error_message = status, message
+        return changed
+
     def set_error_message(self, message: str | None) -> None:
         """Set (or with None, clear) error_message without touching the
         status: a writer that read the status earlier must not put it back

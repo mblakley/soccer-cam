@@ -294,6 +294,15 @@ def validate_preset(config_preset: str) -> None:
         raise ValueError(str(exc)) from exc
 
 
+def _read_status(group_dir: Path) -> str | None:
+    try:
+        return json.loads((Path(group_dir) / "state.json").read_text("utf-8")).get(
+            "status"
+        )
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+
+
 def write_group_status(group_dir: Path, status: str) -> None:
     """Write *status* to ``state.json``, clearing any ``error_message``.
 
@@ -301,19 +310,23 @@ def write_group_status(group_dir: Path, status: str) -> None:
     status, so a restart can move the group back to an earlier lifecycle stage
     (``combined`` for a re-trim, ``downloaded`` for a re-combine).
     """
+    from video_grouper.utils.locking import FileLock
+
     state_path = Path(group_dir) / "state.json"
     try:
-        state = (
-            json.loads(state_path.read_text(encoding="utf-8"))
-            if state_path.exists()
-            else {}
-        )
-    except (OSError, json.JSONDecodeError):
-        state = {}
-    state["status"] = status
-    state.pop("error_message", None)
-    try:
-        state_path.write_text(json.dumps(state), encoding="utf-8")
+        # Under the state.json lock: an upload may be saving a receipt now.
+        with FileLock(str(state_path)):
+            try:
+                state = (
+                    json.loads(state_path.read_text(encoding="utf-8"))
+                    if state_path.exists()
+                    else {}
+                )
+            except (OSError, json.JSONDecodeError):
+                state = {}
+            state["status"] = status
+            state.pop("error_message", None)
+            state_path.write_text(json.dumps(state), encoding="utf-8")
     except OSError as exc:
         logger.warning(
             "restart: could not write state.json at %s (%s)", state_path, exc
@@ -327,16 +340,20 @@ def nudge_to_reprocess(group_dir: Path) -> bool:
     still moving through the lifecycle is left alone. Returns True when the
     status was changed.
     """
+    from video_grouper.utils.locking import FileLock
+
     state_path = Path(group_dir) / "state.json"
     if not state_path.exists():
         return False
     try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-        if state.get("status") in REQUEUE_TERMINAL_STATUSES:
-            state["status"] = QUEUED_REPROCESS_STATUS
-            state.pop("error_message", None)
-            state_path.write_text(json.dumps(state), encoding="utf-8")
-            return True
+        # Under the state.json lock: an upload may be saving a receipt now.
+        with FileLock(str(state_path)):
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            if state.get("status") in REQUEUE_TERMINAL_STATUSES:
+                state["status"] = QUEUED_REPROCESS_STATUS
+                state.pop("error_message", None)
+                state_path.write_text(json.dumps(state), encoding="utf-8")
+                return True
     except (OSError, json.JSONDecodeError) as exc:
         logger.warning(
             "reprocess: could not nudge state.json at %s (%s)", state_path, exc
@@ -449,6 +466,7 @@ def apply_restart(
             group_dir,
             "pipeline_failed"
             if pipeline_has_failed_step(group_dir)
+            or _read_status(group_dir) in ("pipeline_failed", "pipeline_cancelled")
             else "pipeline_complete",
         )
 

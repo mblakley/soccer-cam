@@ -106,9 +106,10 @@ someone had to disable tracking and restart the recording by hand.
   Upload** on a failed run uploads only the full-field video. That restart now leaves the group at
   `pipeline_failed`.
 - Writers that may now overlap (a retry finishing during an hour-long full-field upload) do not
-  overwrite each other. The pipeline's status writes hold the `state.json` lock. The upload
-  records a YouTube answer as a message only and never writes back a status it read earlier. A
-  group whose retry started during an upload is not completed or archived.
+  overwrite each other. The pipeline's and the restart's status writes hold the `state.json` lock.
+  The upload changes a status only if it is still the one the upload read
+  (`DirectoryState.replace_status`). In full-field-only mode it records a YouTube answer as a
+  message only. A group whose retry started during an upload is not completed or archived.
 - Recovery queues a failed group until its full-field video is published (`full_field_published`),
   not just uploaded. A stop between YouTube's "it plays" and the publication still publishes it.
 - A missing, empty or unreadable full-field file fails the upload with what to do (restart from
