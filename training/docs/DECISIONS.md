@@ -102,6 +102,43 @@ In that state Google ends the sign-in after 7 days and uploads stop.
 
 ---
 
+## 2026-12-05: A failed processing run still publishes the full-field video
+
+**Context.** When a processing step failed (for example, a recording with too few visible field
+keypoints), the group stopped at `pipeline_failed`. Only a complete run queued the upload, so the
+full-field video, which needs no processing, never reached YouTube or the game page. To get it out,
+someone had to disable tracking and restart the recording by hand.
+
+**Decided.**
+- A failed run queues the ordinary upload. While the group is `pipeline_failed`,
+  `pipeline_cancelled` or `pipeline_queued_reprocess`, or a run is in progress, the upload sends
+  only the full-field video. It never sends a file at the processed path, which may be a partial
+  render. The full-field video is published on its own.
+- The group keeps its status. The failure stays visible with its step and error, **Restart from**
+  stays available, and the archive step (which takes only `complete` groups) keeps the source. A
+  YouTube block or a still-processing answer for that video is shown beside the status and does not
+  replace it.
+- A successful retry uploads only the processed video, publishes both views (the receiving side
+  keeps the existing full-field view), and completes the group. A retry that finishes during the
+  full-field upload is picked up when that upload ends.
+- "Tracked is ready" also needs a pipeline state file with no failed step, so **Restart from
+  Upload** on a failed run uploads only the full-field video. That restart now leaves the group at
+  `pipeline_failed`.
+- Writers that may now overlap (a retry finishing during an hour-long full-field upload) do not
+  overwrite each other. The pipeline's and the restart's status writes hold the `state.json` lock.
+  The upload changes a status only if it is still the one the upload read
+  (`DirectoryState.replace_status`). In full-field-only mode it records a YouTube answer as a
+  message only. A group whose retry started during an upload is not completed or archived.
+- Recovery queues a failed group until its full-field video is published (`full_field_published`),
+  not just uploaded. A stop between YouTube's "it plays" and the publication still publishes it.
+- A missing, empty or unreadable full-field file fails the upload with what to do (restart from
+  Trim), on the step report and on Status. The check opens the file and does not decode it, so
+  damaged packets inside a readable file still upload.
+- We did not use the alternative of producing a centred "tracked" video from a no-field
+  recording. That alternative would hide the failure and present a view that tracks nothing.
+
+---
+
 ## 2026-12-04: One check-in replaces the heartbeat; Team Tech Tools is asked only when something changed
 
 **Context.** An idle install polled Team Tech Tools' API about 1,100 times an hour (heartbeat,

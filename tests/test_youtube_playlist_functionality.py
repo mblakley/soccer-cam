@@ -70,6 +70,7 @@ async def test_youtube_upload_task_coordination_with_state_playlist(
     mock_dir_state_instance.get_uploaded_videos.return_value = {}
     mock_dir_state_instance.get_uploaded_video_timelines.return_value = {}
     mock_dir_state_instance.files = {}
+    mock_dir_state_instance.status = "pipeline_complete"
 
     # Create a valid config object
     from video_grouper.utils.config import (
@@ -169,6 +170,7 @@ async def test_youtube_upload_task_coordination_with_config_mapping(
     mock_dir_state_instance.get_uploaded_videos.return_value = {}
     mock_dir_state_instance.get_uploaded_video_timelines.return_value = {}
     mock_dir_state_instance.files = {}
+    mock_dir_state_instance.status = "pipeline_complete"
 
     # Configure the team whose playlist should be used.
     from video_grouper.utils.config import (

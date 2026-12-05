@@ -869,6 +869,46 @@ class DirectoryState:
 
         self._update_state("youtube_playable_ids", assign, strict=True)
 
+    def replace_status(
+        self, expected: str | None, status: str, message: str | None = None
+    ) -> bool:
+        """Set the status (and error_message) only if the status on disk is
+        still *expected*, in one locked write. False when another writer (a
+        retry started from the dashboard) changed it meanwhile."""
+
+        def assign(state_data: dict) -> bool:
+            if state_data.get("status") != expected:
+                return False
+            state_data["status"] = status
+            state_data["error_message"] = message
+            return True
+
+        changed = bool(self._update_state("status", assign))
+        if changed:
+            self.status, self.error_message = status, message
+        return changed
+
+    def set_error_message(self, message: str | None) -> None:
+        """Set (or with None, clear) error_message without touching the
+        status: a writer that read the status earlier must not put it back
+        over one changed since (a retry finishing during an upload)."""
+
+        def assign(state_data: dict) -> None:
+            state_data["error_message"] = message
+
+        self._update_state("error_message", assign)
+        self.error_message = message
+
+    def mark_full_field_published(self, video_id: str) -> None:
+        """Record that the full-field video *video_id* was published on its
+        own (processing had not finished), so recovery stops queuing it."""
+        self._update_state_field("full_field_published", video_id, strict=True)
+
+    def get_full_field_published(self) -> str | None:
+        """The full-field video id published on its own, or None."""
+        value = self._load_state().get("full_field_published")
+        return value if isinstance(value, str) else None
+
     def get_youtube_playable_ids(self) -> set[str]:
         """Video ids YouTube has said play (see mark_youtube_playable)."""
         try:
