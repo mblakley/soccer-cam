@@ -293,6 +293,77 @@ Fix (the Orchestrator's second option: move the drop to the plateau):
   checkpoint rule above (chain 2's 0.116 is the non-EMA number).
 ---
 
+## EXP-DEV-5: where a game's time goes end to end on an integrated-GPU laptop, and what overlapping work on the decoded frame buys (pre-declared 2026-12-05)
+
+**Question (Mark):** "Can we stream/use libraries/do multiple operations on the decoded frame? How
+do we speed this up?" The target is DECISIONS 2026-12-04 (a 90-minute game in about 8 h on a laptop
+with no dedicated GPU). EXP-DEV-4 owns what one frame of tiles costs and EXP-BALL-75 owns which
+tiles run. This experiment owns everything around them: decode, colour conversion, tiling, upload,
+post-processing, selection, camera planning and the render, and whether those can share or overlap
+work.
+
+**Machine:** the same i7-1270P / Iris Xe laptop as EXP-DEV-4 (on mains, same venv: OpenVINO 2026.5,
+PyAV 19.0.2, whose FFmpeg has the d3d11va and qsv hwaccels). **Model:** B's 3-epoch checkpoint as
+EXP-DEV-4's static batch-4 export (`b4.onnx`, the weights behind `gate/models/b_dev`). **Clip:** a
+real 5-minute 8K HEVC segment of Spencerport gold 2 (2026-05-31, 7680x2160, 19.5 fps, 20 Mbps,
+`RecM09_..._101244`, first half), not the 10 s bench clip.
+
+**What the code does today (read before measuring):** the homegrown preset decodes the whole game in
+`ball_detect` (every frame converted to BGR, though 3 of 4 are skipped at stride 4) and again in
+`render` (every frame to RGB, CPU remap, libx264 1080p). Both run as a single serial loop with
+PyAV's default decoder threading. `stitch_correct`, when the install has a stitch profile, adds a
+third full decode and an 8K re-encode. `field_detect` (7 frames) and `phase_detect` (one seek every
+12 s) each decode a small part.
+
+**Measurements.** Each is wall-clock plus CPU utilisation: process CPU seconds over wall seconds,
+out of 16 logical cores. GPU utilisation comes from the Windows GPU-engine counters. A game hour is
+70,200 frames; a 90-min game is 105,300 frames, 26,325 detected at stride 4 and 13,163 at stride 8.
+1. **Stage profile,** per frame and per game hour:
+   - decode, with the decoder threading the product sets and with frame threads;
+   - colour conversion, on every frame and on sampled frames only;
+   - tiling, upload, inference (EXP-DEV-4's stack) and post-processing;
+   - `ball_select` and `plan_camera` on a whole-game candidates file;
+   - the render: decode, conversion, warp (cv2 and OpenCL), encode (libx264 and the hardware H.264
+     encoders);
+   - `stitch_correct`'s 8K re-encode, when enabled.
+2. **Hardware HEVC decode** on the Iris Xe through PyAV (d3d11va, qsv), with frames to system memory
+   as NV12, against software decode. Reported: decode fps for 8K and the CPU it frees. Then end to
+   end, seconds per detected frame at 12 and 60 tiles (stride 4), for three inputs:
+   - (a) EXP-DEV-4's stack: software decode, RGB conversion, CPU tiling;
+   - (b) the same without the full-frame RGB conversion: tiles cut from the decoder's own YUV planes
+     and converted in the GPU graph;
+   - (c) hardware decode feeding (b).
+
+   Zero-copy GPU frames (OpenVINO remote tensors) are checked for reachability from Python on
+   Windows. On an iGPU the "upload" is a copy within the same DRAM, so its cost is measured, not
+   assumed.
+3. **Overlap:** decode, tile preparation and inference on separate threads (as in EXP-DEV-4's
+   bench); decoder and OpenVINO thread and stream counts; whether the render can share the detection
+   decode.
+
+**Shared decode, assessed on numbers.** A render needs the camera path, which `ball_select` (a
+whole-game Viterbi + RTS smoother) and `plan_camera` produce only after detection. A lookahead
+buffer is costed in RAM (decoded 8K frames held for the lookahead) against the 6 GB budget. A
+two-pass design is costed as the second decode's measured cost.
+
+**Adopt rule (fixed before any run).** A change is adopted if it lowers the measured end-to-end time
+per detected frame (or the render's per frame) by at least 5% and either:
+- leaves detection output identical (candidates within 1 px and 0.01 score of the reference on the
+  same frames; colour conversion in the graph is checked this way), or
+- leaves the render visually the same (for encoder changes: same bitrate, checked by eye on saved
+  frames).
+
+Reported: each stage's time per game hour, each change's measured gain, and the projected hours per
+90-minute game with tracked tiles (10-14) at stride 4 and 8 (detection plus render plus selection
+and planning).
+
+**Tool:** `training/cli/tile_runtime_bench.py`: new subcommands `decode` and `render`, and `e2e`
+options for the YUV and hardware-decode inputs.
+
+**Result:** pending.
+
+---
+
 ## EXP-DEV-4: running B's tiles more efficiently on an integrated-GPU laptop (pre-declared and run 2026-12-05): batching and on-GPU pre-processing give 1.5x; 8 h needs tracked tiles too
 
 **Question (Mark):** "I'm more worried about inference time per frame - can you run other
