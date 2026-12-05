@@ -1,6 +1,24 @@
 # Current Status
 
-*Last updated: 2026-12-05 — EXP-DEV-4 (B laptop runtime); release-gate runs queued with dates; truth sets ready for labelling.*
+*Last updated: 2026-12-05 — EXP-DEV-5 (laptop end to end: render 5.1 h to 0.85 h); EXP-DEV-4 (B laptop runtime); release-gate runs queued with dates; truth sets ready for labelling.*
+
+## 2026-12-05 — A game end to end on the Iris Xe laptop: detection is GPU-bound, the render was 5.1 h (EXP-DEV-5)
+
+- Detection is GPU inference (64 ms per tile). Decode, tiling, upload and post-processing hide
+  behind it on their own threads. Hardware decode (PyAV d3d11va) and YUV tiles only free CPU.
+- The render was the hidden cost: 175 ms per frame, 5.1 h per game. With d3d11va decode, the warp
+  on the YUV planes, h264_qsv encode and threads it takes 28-30 ms (0.85 h), at equal or better
+  PSNR. Selection + planning take 0.03 h.
+- Totals with 10-12 tracked tiles: 6.4-7.2 h at stride 4, 3.7-4.1 h at stride 8. With 14 tiles:
+  9.0-9.9 h at stride 4 (over 8 h), 5.0-5.4 h at stride 8.
+- Product follow-ups:
+  - the render pipeline above;
+  - `ball_detect` decoding on its own thread with frame threads, converting only sampled frames
+    (about 2 h per game today);
+  - `stitch_correct` folding its shift into the warp and tiles instead of an 8K libx265 re-encode
+    (13.4 h per game as built).
+- Backfill after a miss: a ring of the last 12 decoded frames costs +0.26 GB; re-decoding from
+  the keyframe costs 0.5-0.9 s per miss.
 
 ## 2026-12-05 — B on the Iris Xe laptop: 1.5x from batching and on-GPU pre-processing (EXP-DEV-4)
 

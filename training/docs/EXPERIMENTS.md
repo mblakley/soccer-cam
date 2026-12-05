@@ -377,7 +377,7 @@ Fix (the Orchestrator's second option: move the drop to the plateau):
   checkpoint rule above (chain 2's 0.116 is the non-EMA number).
 ---
 
-## EXP-DEV-5: where a game's time goes end to end on an integrated-GPU laptop, and what overlapping work on the decoded frame buys (pre-declared 2026-12-05)
+## EXP-DEV-5: where a game's time goes end to end on an integrated-GPU laptop, and what overlapping work on the decoded frame buys (pre-declared and run 2026-12-05): detection is GPU-bound; the render was 5.1 h and drops to 0.85 h
 
 **Question (Mark):** "Can we stream/use libraries/do multiple operations on the decoded frame? How
 do we speed this up?" The target is DECISIONS 2026-12-04 (a 90-minute game in about 8 h on a laptop
@@ -444,7 +444,142 @@ and planning).
 **Tool:** `training/cli/tile_runtime_bench.py`: new subcommands `decode` and `render`, and `e2e`
 options for the YUV and hardware-decode inputs.
 
-**Result:** pending.
+**Result (2026-12-05, all measured on this laptop, the Spencerport segment unless stated).**
+
+**1. Stage profile.** Per frame, and per game hour (70,200 frames; 17,550 detected at stride 4):
+
+| stage | how it runs | per frame | per game hour | CPU |
+|---|---|---|---|---|
+| decode, 8K HEVC | product default (PyAV slice threads) | 61.7 ms | 1.20 h | 0.7 cores |
+| | frame threads (`thread_type AUTO`) | 25.0 ms | 0.49 h | 1.2 |
+| | d3d11va, every frame to system memory | 22.5 ms | 0.44 h | 0.08 |
+| | d3d11va, frames left on the GPU, every 4th downloaded | 11.6 ms | 0.23 h | 0.2 |
+| | d3d11va, nothing downloaded (decode alone) | 4.1 ms | 0.08 h | 0.07 |
+| colour conversion | BGR on every frame (product `ball_detect`) | +7.7 ms (slice) | +0.15 h | |
+| | on sampled frames only | ~0 (hidden) | | |
+| tiling + upload (uint8 tiles) | prep thread, 12 / 60 tiles | 11 / 50 ms per detected frame | 0.05 / 0.24 h | overlapped |
+| inference (EXP-DEV-4 stack) | 12 / 60 tiles | 0.74-0.80 / 3.6-3.9 s per detected frame | 3.6 / 18 h | GPU-bound |
+| post-processing (decode + merge) | callback, 12 / 60 tiles | 2 / 11 ms per detected frame | 0.01 / 0.05 h | |
+| `ball_select` + `plan_camera` | synthetic whole game, 26,325 frames x 20 candidates, learned selector | 104 s + 3 s per 90-min game | 0.02 h | 0.7 |
+| `phase_detect` sampling decode | seek every 12 s, decode to target (person model not counted) | 1.07 s per sample | 0.09 h | |
+| render, product (`_render_video`, cv2) | serial: decode 82 + encode (libx264) 44 + warp 12 + RGB in/out 11 ms | 175 ms | 3.41 h | 1.4 |
+| `stitch_correct` (only with a stitch profile) | 8K re-encode, libx265 at the source bitrate | 459 ms (encode alone) | 8.9 h | 7.0 |
+| | the same, hevc_qsv | 52 ms | 1.0 h | 0.1 |
+
+- **The game is decoded twice in full** (`ball_detect`, then `render`), three times with a stitch
+  profile, plus `phase_detect`'s 450 seeks.
+- **Measured product baseline:** `detect_video_candidates` with B batch 1 on DirectML runs 10.19 s
+  per detected frame at 60 tiles (74 h per game). The render is 175 ms per frame (5.1 h per game).
+  Both run decode serially with inference or warp; `ball_detect` converts all 4 frames to BGR for
+  the 1 it runs.
+
+**2. Hardware decode.** PyAV's own d3d11va hwaccel decodes this stream; nothing beyond PyAV is
+needed. (qsv as an hwaccel finds no compatible stream; `hevc_qsv` as an encoder works.)
+- Frames to system memory: 44.5 fps at 0.08 cores, against 40 fps on 1.2 cores for frame-threaded
+  software. Most of that is the download: left on the GPU, the decode alone runs at 245 fps.
+- Candidates are identical with hardware and software decode.
+- **End to end, seconds per detected frame (stride 4, the EXP-DEV-4 stack):**
+
+| input | 12 tiles | 60 tiles | CPU (12 tiles) |
+|---|---|---|---|
+| (a) software frame-threaded decode, RGB, CPU tiling | 0.744 / 0.762 | 3.67 / 3.91 | 0.8 cores |
+| (b) software decode, YUV planes tiled, RGB in the GPU graph | 0.805 / 0.750 | | 0.6-0.9 |
+| (c) d3d11va + (b) (NV12) | 0.755 / 0.743 | 3.66 | 0.37 |
+| d3d11va, RGB | 0.750 / 0.759 | 3.62 | 0.44-0.55 |
+
+- **Not adopted for detection:** every input runs within noise of (a). Detection is GPU-bound at
+  64 ms per tile; decode (0.12-0.22 s busy per detected frame) is hidden behind inference on its
+  own thread. Hardware decode frees about 0.5 core and nothing else.
+- YUV in the graph also fails the identity check against RGB: median score -0.009, max 0.06,
+  2.6 px (a colour-matrix difference).
+- **Zero-copy GPU frames are not reachable from Python on Windows.** PyAV's GPU-resident d3d11
+  frames have no DLPack or handle. OpenVINO's Python API offers only `VAContext` (Linux VA-API) for
+  shared surfaces. On this iGPU, system memory and "GPU memory" are the same DRAM anyway.
+
+**3. Overlap on the decoded frame.**
+- **Detection:** decode, tile prep and inference on separate threads (EXP-DEV-4's bench) is what
+  hides decode. The product's serial loop pays 4 x 69 ms = 0.28 s of decode + BGR per detected frame
+  on top of inference (about 2 h per game at stride 4).
+- **Render (adopted; this is the big gain).** Same geometry and warp (`_frame_view`,
+  `_project_maps`), 400 frames:
+
+| render | ms per frame | h per 90-min game | CPU |
+|---|---|---|---|
+| product (serial, slice decode, RGB, cv2 remap, libx264) | 175 | 5.1 | 1.4 |
+| threads: decode / warp / encode, frame-threaded decode, libx264 | 71 | 2.1 | 5.9 |
+| + h264_qsv encode | 44-51 | 1.3-1.5 | 2.6-3.9 |
+| + warp the YUV planes directly (no RGB round trip) | 35-37 | 1.0-1.1 | 2.8-3.8 |
+| **+ d3d11va decode** (d3d11va + YUV warp + h264_qsv, 1-2 warp threads) | **28-30** | **0.82-0.87** | **1.5-2.5** |
+
+  - **Quality:** PSNR against a lossless render of the product warp is 33.6 dB for libx264
+    (product), 35.5 dB for h264_qsv and 34.9 dB for h264_qsv with the YUV warp. The YUV warp alone
+    is 42.9 dB from the RGB warp. All are at 8 Mbps.
+  - By eye: same framing; libx264 keeps slightly more grass grain.
+  - Vertical-stack comparison (top product, bottom adopted):
+    `G:\pipeline_work\test\dev5\dev5_render_compare.mp4` on the server.
+  - Moving the RGB conversion into the warp threads made it slower (60 ms): it contends for the
+    GIL. The conversion stays on the decode thread, or (better) disappears with the YUV warp.
+- **Running the render alongside detection** (a chunked selection would allow it): detection slows
+  0.75 to 1.12 s per frame (0.67x), the render to about 0.54x. They share the package power, memory
+  bandwidth and media engine. That saves about 0.3 h per game (under 5%), so it is not adopted.
+- **One shared decode for detection and render is not worth it.**
+  - A lookahead buffer costs 22 MB per held 8K frame (measured), so 1 GB holds 2.3 s of video and
+    6 GB holds 14 s. `ball_select` is a whole-game Viterbi + RTS smoother, so no bounded lookahead
+    reproduces it.
+  - The second decode costs 0.08-0.44 h per game hour with d3d11va; the shared design would save
+    at most that.
+  - A two-pass design (detect, select, plan, then render with a hardware decode) is the cheap one.
+- **`stitch_correct`, when enabled, should not re-encode the game.** Its per-row dx shift can be
+  folded into the render's warp map and into the tile cut; that is no extra decode and no 8K encode.
+  With the re-encode kept, hevc_qsv takes it from about 13.4 h to 1.5 h per game. Whether customer
+  installs have a profile is not measured here.
+
+**Backfill (Mark: "go back a few frames if we miss a ball"; asked via the orchestrator).** Making
+the last K (4-12) skipped frames available again after a miss. GOP is 20 frames (1 s), no B-frames.
+- **(a) Ring buffer of decoded frames:** holding references, with no copy.
+  - RAM: +0.26 GB for 12 full 8K frames (22 MB each, measured). The field band alone would need a
+    copy per frame, about 17 MB each.
+  - Cost per backfilled frame: no decode, only the tile cut or conversion (6-20 ms) plus inference.
+  - **Recommended.**
+- **(b) Packets kept (5 MB for 2 GOPs), re-decoded from the previous keyframe by a second decoder.**
+  - Each miss decodes 14-21 frames.
+  - Per miss: d3d11va 0.50 / 0.59 / 0.67 s; frame-threaded software 0.67 / 0.79 / 0.88 s; slice
+    0.76 / 1.11 / 1.24 s (K = 4 / 8 / 12).
+  - That is 0.055-0.19 s per backfilled frame.
+- **(c) Frames held on the GPU (d3d11va, `is_hw_owned`):**
+  - 12 frames hold fine; the decoder's surface pool runs out at about 20.
+  - Same DRAM as (a).
+  - OpenVINO can't take them from Python, so each backfilled frame needs a 36-40 ms download.
+  - No gain over (a).
+
+**Projected hours per 90-minute game.** Adopted stack: EXP-DEV-4's detection (threaded decode)
+plus the adopted render, sequential, plus selection and planning (0.03 h) and `phase_detect`'s
+decode (0.13 h; its person model is not measured). Tracked tiles at 10-12 run as 12 (0.74-0.85 s per
+detected frame, this experiment and EXP-DEV-4). At 14 they run as 16 (1.09-1.21 s, EXP-DEV-4).
+
+| | detection | render | total, stride 4 | total, stride 8 |
+|---|---|---|---|---|
+| product today, full frame (measured parts) | 74 h | 5.1 h | ~80 h | ~43 h |
+| adopted, 10-12 tracked tiles | 5.4-6.2 h (s4), 2.7-3.1 h (s8) | 0.85 h | **6.4-7.2 h** | **3.7-4.1 h** |
+| adopted, 14 tracked tiles (runs as 16) | 8.0-8.9 h (s4), 4.0-4.4 h (s8) | 0.85 h | **9.0-9.9 h** | **5.0-5.4 h** |
+
+**Conclusions:**
+1. **Detection time is GPU inference (64 ms per tile).** Decode, conversion, tiling, upload and
+   post-processing are hidden behind it once decode runs on its own thread. Hardware decode and YUV
+   tiles only free CPU. The levers stay with EXP-DEV-4 (batching) and EXP-BALL-75 (fewer tiles).
+2. **The render was the hidden cost:** 5.1 h per game, more than half the 8 h budget.
+   - Adopted for the product: d3d11va decode, the warp done on the YUV planes, h264_qsv encode, and
+     decode / warp / encode on separate threads. That takes 175 ms to 28-30 ms per frame (0.85 h per
+     game) at equal or better PSNR.
+   - Each step needs a hard failure, not a silent fallback, when the GPU path is missing (a
+     no-Intel-GPU laptop falls back to frame threads + libx264, measured at 71 ms).
+3. **`ball_detect`'s loop** should decode on its own thread with frame threads (or d3d11va) and
+   convert only sampled frames: 0.28 s per detected frame, about 2 h per game at stride 4.
+4. **8 h is met at stride 4 with 10-12 tracked tiles (6.4-7.2 h), and at stride 8 with up to 14
+   (5.0-5.4 h).** 14 tiles at stride 4 (9.0-9.9 h) misses it.
+5. **Backfill:** a ring of the last 12 decoded frames, +0.26 GB.
+6. `stitch_correct` with a profile would cost 13.4 h per game as built. Fold the shift into the
+   render map and the tiles instead.
 
 ---
 
