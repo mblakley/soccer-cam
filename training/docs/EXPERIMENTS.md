@@ -114,6 +114,10 @@ barely matters for in-play coverage. SPC-134 loses 1 of 134 and FAIR-6k none.
 **Human-only selector (EXP-BALL-73).** Trained on arm A's candidates. Its result is in EXP-BALL-73.
 
 **Decision.** B goes to the release gate first, after training to convergence (EXP-BALL-74).
+**Fallback order if B fails (pre-declared 2026-12-05):** B, then the better of C and D by dense-window
+tracker R10m (C, .701 against .672), then the current model, then A. The second dense-window
+follow-up first planned for the "stride-8 jump" is dropped, because that jump was the
+labelled-frames artifact.
 
 ---
 

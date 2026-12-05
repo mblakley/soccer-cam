@@ -25,9 +25,21 @@
   4. B's gate chains, Spencerport first (about 05:00 to 12:00 on 12-06, depending on when
      training stops), all three games about 17 h after that: about 68k detected frames at about 2.6 s each.
   5. B on chain 2's instruments, so the gain from training to convergence is measured: about 2 h.
+  5b. EXP-BALL-78: a selector trained only on human labels, on B's candidates (about 1.5 GPU-h),
+     then B's gate detections re-selected with it (B_selB, no detector run).
   6. EXP-MASK-1, control vs M1: about 2.5 h, to about 14:00 on 12-07.
   7. The current model's gate chains (the baseline), about 20 GPU-h: to about 10:00 on 12-08.
   8. Arm A's gate chains, skipped if any model has passed: to about 06:00 on 12-09.
+- **Fallback order if B fails the gate (pre-declared 2026-12-05, Orchestrator):** B (with v7 or its
+  own human-only selector) -> the better of C and D by dense-window tracker R10m (C .701, D .672, so
+  **C**) -> the current model -> A. C and D were close to B on the dense SPC window (C's R15m .858
+  is above B's .784), so they come before A.
+  - C's gate run is queued only if B and B_selB both fail. It runs ahead of A, and the current
+    model's run stays as the baseline either way.
+  - The product cannot yet run C: a D-FINE ONNX export and parity check through the box-query
+    detector are needed, and they are prepared while B's gate runs, so the GPU does not wait.
+  - D would also need a class filter, because it is COCO zero-shot, and the product's box-query
+    decoder counts every class as ball.
   9. The gate winner's write-up also records whether its ONNX runs under onnxruntime's DirectML
      provider and how fast: the GTX 1060, and the Iris Xe if available. Shipping detection will
      probably use onnxruntime-directml on any DX12 GPU (Mark; the choice waits on the new
