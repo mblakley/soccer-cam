@@ -389,7 +389,7 @@ class SoccerCamApp:
                     self.plugin_manager = PluginManager(
                         entitlements=self.integrations.entitlements,
                         storage_path=Path(self.storage_path),
-                        public_keys=self.config.ttt.plugin_signing_public_keys,
+                        public_keys=self.config.ttt.trusted_signing_keys(),
                         refresh_headroom_days=self.config.ttt.plugin_refresh_headroom_days,
                     )
                     self.plugin_manager.sync_plugins()

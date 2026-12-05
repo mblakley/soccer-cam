@@ -81,8 +81,10 @@ def test_node_config_defaults():
     nc = NodeConfig()
     assert nc.role == "standalone"
     assert nc.master_url == ""
-    assert "combine" in nc.capabilities
-    assert "pipeline" in nc.capabilities
+    # Empty in config: the worker advertises everything this release has.
+    assert nc.capabilities == []
+    assert "combine" in nc.advertised_capabilities()
+    assert "pipeline" in nc.advertised_capabilities()
 
 
 def test_node_capabilities_round_trip_from_string():

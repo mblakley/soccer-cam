@@ -247,7 +247,7 @@ async def main() -> int:
     node_id = state.get("node_id") or socket.gethostname() or "worker"
     state["node_id"] = node_id
 
-    capabilities = list(config.node.capabilities or ["combine", "trim"])
+    capabilities = config.node.advertised_capabilities()
 
     async with _master_client(master_url, timeout=10.0) as client:
         try:

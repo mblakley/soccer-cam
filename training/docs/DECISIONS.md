@@ -7,6 +7,33 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-05: Signing keys and worker capabilities come from the release
+
+**Context.** `save_config` writes every default to `config.ini`. That froze `[TTT]
+plugin_signing_public_keys`, the trust anchors for signed plugins and licensed models, and `[NODE]
+capabilities` on every install. A key rotation never reached existing installs, so their
+licences and plugins failed verification after the old key was retired. Worse, removing a
+compromised key left it trusted everywhere. A new worker capability was never advertised.
+
+**Decided:**
+- The release owns these: `RELEASE_SIGNING_PUBLIC_KEYS` and `RELEASE_NODE_CAPABILITIES` in
+  `utils/config.py`, read from the code and never written to `config.ini`.
+- `[TTT] plugin_signing_public_keys` now holds only extra keys an operator adds (normally empty).
+  Consumers use `TTTConfig.trusted_signing_keys()` (release keys plus extras). There is no way to
+  replace the release keys from config: nothing needs it, and a config that can drop a release
+  key could also keep a revoked one.
+  Loading drops any extra that is a release key, a retired key (`RETIRED_SIGNING_PUBLIC_KEYS`) or
+  not a 64-character hex key, so no saved copy can outlive a revocation. That holds even for a file
+  saved before it was migrated.
+- `[NODE] capabilities` empty means everything the release supports
+  (`NodeConfig.advertised_capabilities()`). A list narrows it, and is always intersected with what
+  the release has. A list naming everything collapses to empty.
+- Config migration v6 drops the frozen default key and keeps any other well-formed string keys.
+  It empties a capabilities list equal to the old default, and turns an explicitly empty one into
+  `combine, trim`, which is what empty meant before.
+
+---
+
 ## 2026-12-05: Setup checks a connected channel can keep a full game, whichever client connected it
 
 **Context.** The setup wizard already held a channel that was capped at 15 minutes until it was

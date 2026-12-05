@@ -158,14 +158,7 @@ class PipelineProcessor(QueueProcessor):
                 ttt_config=ttt_dump,
                 entitlements=self.integrations.entitlements,
                 recordings=self.integrations.recordings,
-                signing_public_keys=list(
-                    getattr(
-                        getattr(self.config, "ttt", None),
-                        "plugin_signing_public_keys",
-                        [],
-                    )
-                    or []
-                ),
+                signing_public_keys=_trusted_signing_keys(self.config),
                 notify=self._notify_problem,
             )
             # A team may override which steps run on its games
@@ -490,3 +483,14 @@ def _edit_state(state_file: Path, mutate) -> None:
         with open(tmp, "w") as f:
             json.dump(state_data, f, indent=4)
         os.replace(tmp, state_file)
+
+
+def _trusted_signing_keys(config) -> list[str]:
+    """The release's signing keys plus any the config adds."""
+    from video_grouper.utils.config import RELEASE_SIGNING_PUBLIC_KEYS
+
+    ttt = getattr(config, "ttt", None)
+    trusted = getattr(ttt, "trusted_signing_keys", None)
+    if callable(trusted):
+        return list(trusted())
+    return list(RELEASE_SIGNING_PUBLIC_KEYS)
