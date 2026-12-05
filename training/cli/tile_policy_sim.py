@@ -398,6 +398,18 @@ def inframe(
     )
 
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
+    if a.score_map:
+        bp = np.asarray(
+            json.loads(Path(a.score_map).read_text(encoding="utf-8")), float
+        )
+
+        def smap(v):
+            return float(np.interp(v, bp[:, 0], bp[:, 1]))
+    else:
+
+        def smap(v):
+            return v
+
     work = Path(a.inframe_work)
     work.mkdir(parents=True, exist_ok=True)
     poly_path = work / "field_polygon.json"
@@ -456,19 +468,21 @@ def inframe(
             keep = []
             if route and "tile_src" in route:
                 srcs = [
-                    (sv.get(f, []), sel & (route["tile_src"] == j), 1.0)
+                    (sv.get(f, []), sel & (route["tile_src"] == j), None)
                     for j, sv in enumerate([raw, *scale_raw])
                 ]
             else:
                 sc = route["cheap_scale"] if route else 1.0
                 srcs = [
-                    (raw.get(f, []), sel & ~routed, 1.0),
+                    (raw.get(f, []), sel & ~routed, None),
                     (cheap_rows.get(f, []), sel & routed, sc),
                 ]
             for src, mask, k in srcs:
                 if mask.any():
+                    # the full-detail model's scores go through --score-map (None);
+                    # the cheap model's are scaled by its cheap_scale
                     keep += [
-                        [r[0], r[1], r[2] * k, *r[3:]]
+                        [r[0], r[1], smap(r[2]) if k is None else r[2] * k, *r[3:]]
                         for r in src
                         if (tiles.member(r[0], r[1]) & mask).any()
                     ]
@@ -625,6 +639,12 @@ def main() -> None:
         "--truth-labels", default=None, help="render_gate truth labels.json"
     )
     ap.add_argument("--inframe-work", default=None)
+    ap.add_argument(
+        "--score-map",
+        default=None,
+        help="json [[raw, mapped], ...] (monotone): the full-detail model's scores before "
+        "ball_select in --inframe-policies",
+    )
     a = ap.parse_args()
 
     from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
