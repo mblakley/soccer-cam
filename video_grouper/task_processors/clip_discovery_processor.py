@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
+from video_grouper.integrations.device_link import WORK, RemoteChanges, Version
+from video_grouper.integrations.device_link.changes import backoff_seconds
 from video_grouper.integrations.ttt_recording_time import playback_spans
 from video_grouper.models import DirectoryState, MatchInfo, RecordingFile
 from video_grouper.task_processors.recording_locator import (
@@ -152,12 +154,20 @@ def requested_privacy(tag: dict) -> str | None:
 
 
 class ClipDiscoveryProcessor(PollingProcessor):
-    """Discovers pending moment tags and queues clip extraction tasks."""
+    """Discovers pending moment tags and queues clip extraction tasks.
 
-    # A finished game is asked about again (for tags that arrived late) at most
-    # this often, and at once when its state changes. Every finished game stays
-    # on disk by default, and each check is one or two API calls per game.
+    A recording's tags are asked for when it becomes ready, when it changes
+    (re-trimmed, rendered), and -- for tags that arrive later -- when the
+    device link's work counter moved since its last check (a new or changed
+    tag moves it; ``changes``). Without a device link to say so (``changes``
+    None: a moment-tagging service of its own), a finished game is asked about
+    again every ``settled_recheck_seconds``. A check that failed is retried
+    after ``retry_seconds``, doubling up to ``retry_max_seconds``.
+    """
+
     settled_recheck_seconds: float = 15 * 60
+    retry_seconds: float = 60.0
+    retry_max_seconds: float = 600.0
 
     def __init__(
         self,
@@ -168,9 +178,11 @@ class ClipDiscoveryProcessor(PollingProcessor):
         poll_interval: int = 60,
         *,
         discover_legacy_highlights: bool = True,
+        changes: RemoteChanges | None = None,
     ):
         super().__init__(storage_path, config, poll_interval)
         self.api_client = api_client
+        self.changes = changes
         self.clip_processor = clip_processor
         self._discover_legacy_highlights = discover_legacy_highlights
         # In-memory set of tag ids currently being processed. Discovery polls
@@ -186,8 +198,11 @@ class ClipDiscoveryProcessor(PollingProcessor):
         # were judged at. They stay pending upstream; they are looked at again
         # only when the group state or footage changes (a re-trim).
         self._unplaceable: dict[str, _RecordingVersion] = {}
-        # group_dir -> (recording version, monotonic time) of its last tag check.
-        self._checked: dict[str, tuple[_RecordingVersion, float]] = {}
+        # group_dir -> (recording version, work counter, monotonic time) of its
+        # last successful tag check.
+        self._checked: dict[str, tuple[_RecordingVersion, Version, float]] = {}
+        # group_dir -> (failed checks in a row, monotonic time of the next try).
+        self._retry: dict[str, tuple[int, float]] = {}
         # Conditions already logged, so a poll does not repeat them every minute.
         self._said: set[tuple[str, str]] = set()
         self._clock = time.monotonic
@@ -266,13 +281,30 @@ class ClipDiscoveryProcessor(PollingProcessor):
         except OSError:
             return 0.0
 
+    def _work_version(self) -> Version:
+        return self.changes.version(WORK) if self.changes is not None else None
+
     def _check_due(self, group_dir: str, recording_version: _RecordingVersion) -> bool:
         """This group's tags should be asked for now: never checked, changed
-        since the last check, or not checked for ``settled_recheck_seconds``."""
+        since the last check, the work counter moved since (or, with no
+        counter, ``settled_recheck_seconds`` passed), and not waiting out a
+        failed check's retry."""
+        now = self._clock()
+        retry = self._retry.get(group_dir)
+        if retry is not None and now < retry[1]:
+            return False
         last = self._checked.get(group_dir)
         if last is None or last[0] != recording_version:
             return True
-        return self._clock() - last[1] >= self.settled_recheck_seconds
+        if self.changes is not None:
+            return last[1] != self._work_version()
+        return now - last[2] >= self.settled_recheck_seconds
+
+    def _check_failed(self, group_dir: str) -> None:
+        failures = self._retry.get(group_dir, (0, 0.0))[0] + 1
+        wait = backoff_seconds(self.retry_seconds, failures, self.retry_max_seconds)
+        self._retry[group_dir] = (failures, self._clock() + wait)
+        self._checked.pop(group_dir, None)
 
     async def _discover_group_tags(self, group_dir: str) -> None:
         group_name = os.path.basename(group_dir)
@@ -329,6 +361,10 @@ class ClipDiscoveryProcessor(PollingProcessor):
         )
         if not self._check_due(group_dir, recording_version):
             return
+        # Taken before asking: a tag that arrives during the check moves the
+        # counter past this, and is asked for next time.
+        work_version = self._work_version()
+        errors = self.api_client.error_count
 
         # Look up the game session via API
         game_session = await self.api_client.get_game_session_by_dir(group_name)
@@ -337,8 +373,13 @@ class ClipDiscoveryProcessor(PollingProcessor):
             if game_session
             else []
         )
+        if self.api_client.error_count != errors:
+            # The answer was an error, not "no tags": ask again after a wait.
+            self._check_failed(group_dir)
+            return
         all_settled = True
         if game_session and pending_tags:
+            errors = self.api_client.error_count
             all_settled = await self._process_pending_tags(
                 game_session["id"],
                 pending_tags,
@@ -346,10 +387,21 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 state_data,
                 recording_version,
             )
-        # Retry an unfinished handoff on the next poll. Otherwise wait for
-        # the recording to change or the recheck interval to pass.
+            if self.api_client.error_count != errors:
+                # A clip record or offset could not be saved (the API is down,
+                # 503 ...): the counter won't move for that, so ask again after
+                # a wait doubling up to retry_max_seconds, not every poll.
+                self._check_failed(group_dir)
+                return
+        # Retry a handoff left unfinished here (local) on the next poll.
+        # Otherwise wait for the recording or the work counter to change.
+        self._retry.pop(group_dir, None)
         if all_settled:
-            self._checked[group_dir] = (recording_version, self._clock())
+            self._checked[group_dir] = (
+                recording_version,
+                work_version,
+                self._clock(),
+            )
         else:
             self._checked.pop(group_dir, None)
 

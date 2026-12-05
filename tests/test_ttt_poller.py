@@ -205,7 +205,7 @@ async def test_cancelled_error_propagates(tmp_path):
 
 @pytest.mark.asyncio
 async def test_job_feature_makes_no_device_link_calls(tmp_path):
-    # Announcing the install + its heartbeat moved to DeviceLinkProcessor
+    # Announcing the install + its check-in live in DeviceLinkProcessor
     # (tests/test_device_link_processor.py).
     ttt = _mk_ttt()
     work = FakeWorkSource([WorkItem(PROCESS_RECORDING, "j1", {"id": "j1"})])
@@ -215,7 +215,7 @@ async def test_job_feature_makes_no_device_link_calls(tmp_path):
     await poller.discover_work()
 
     ttt.register_service.assert_not_called()
-    ttt.send_heartbeat.assert_not_called()
+    ttt.check_in.assert_not_called()
     p_job.add_work.assert_awaited()
 
 
@@ -420,3 +420,278 @@ async def test_an_expired_ttt_token_is_refreshed_for_the_schedule(tmp_path):
     await poller.discover_work()
     schedule.refresh.assert_called_once()
     assert session.refreshes == 1
+
+
+# ---------------------------------------------------------------------------
+# Listing only when something may be new
+# ---------------------------------------------------------------------------
+
+
+def _gated(tmp_path, work, **kwargs):
+    from video_grouper.integrations.device_link import RemoteChanges
+
+    changes = RemoteChanges()
+    changes.note(work=1, schedule=1)
+    clock = [1000.0]
+    poller = _mk_poller(tmp_path, work, changes=changes, **kwargs)
+    poller._clock = lambda: clock[0]
+    poller._work_watch = changes.watch("work", clock=lambda: clock[0])
+    return poller, changes, clock
+
+
+@pytest.mark.asyncio
+async def test_work_is_listed_at_start_up_and_then_only_on_a_change(tmp_path):
+    work = FakeWorkSource()
+    poller, changes, clock = _gated(
+        tmp_path, work, clip_request_processor=_mk_processor()
+    )
+    for _ in range(100):  # however many ticks: nothing new, nothing asked
+        await poller.discover_work()
+        clock[0] += 10
+    assert len(work.pending_kinds) == 1
+
+    changes.note(work=2, schedule=None)
+    await poller.discover_work()
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_incomplete_listing_is_retried_after_a_wait(tmp_path):
+    work = FakeWorkSource()
+    work.last_pending_complete = False  # e.g. one kind failed to list
+    poller, _, clock = _gated(tmp_path, work, clip_request_processor=_mk_processor())
+    await poller.discover_work()
+    clock[0] += 59
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1  # not every tick
+    clock[0] += 1
+    work.last_pending_complete = True
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+    clock[0] += 3600
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2  # it worked: seen
+
+
+@pytest.mark.asyncio
+async def test_a_raising_listing_is_retried_after_a_wait(tmp_path):
+    work = FakeWorkSource(errors={"pending": RuntimeError("down")})
+    poller, _, clock = _gated(tmp_path, work, clip_request_processor=_mk_processor())
+    await poller.discover_work()
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+def _recording(storage, name, status):
+    group = storage / name
+    group.mkdir(exist_ok=True)
+    (group / "state.json").write_text(json.dumps({"status": status}))
+
+
+@pytest.mark.asyncio
+async def test_work_waiting_for_footage_is_listed_again_when_a_recording_changes(
+    tmp_path,
+):
+    """Footage turning up here moves nothing on the other end: a reel or clip
+    request this install could not serve is listed again when a local
+    recording changes (trimmed, rendered), at most once a minute."""
+    _recording(tmp_path, "2026.01.01-10.00.00", "combined")
+    work = FakeWorkSource([WorkItem(HIGHLIGHT_REEL, "r1", {"id": "r1"})])
+    poller, _, clock = _gated(tmp_path, work, highlight_reel_processor=_mk_processor())
+    await poller.discover_work()
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1  # nothing changed here
+
+    _recording(tmp_path, "2026.01.01-10.00.00", "trimmed")
+    clock[0] += 30
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1  # looked at no more than once a minute
+    clock[0] += 30
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_no_listed_work_means_local_changes_ask_nothing(tmp_path):
+    _recording(tmp_path, "2026.01.01-10.00.00", "combined")
+    work = FakeWorkSource()
+    poller, _, clock = _gated(tmp_path, work, highlight_reel_processor=_mk_processor())
+    await poller.discover_work()
+    _recording(tmp_path, "2026.01.01-10.00.00", "trimmed")
+    clock[0] += 120
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reprocess_in_flight_is_listed_every_minute(tmp_path):
+    from pathlib import Path
+
+    work = FakeWorkSource()
+    poller, _, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is False
+    poller._reprocess_tracked["rp1"] = Path(tmp_path)
+    assert poller.has_work_in_flight() is True
+    clock[0] += 59
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+    clock[0] += 1
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_is_refreshed_only_when_due(tmp_path):
+    ttt = _mk_ttt()
+    schedule = MagicMock()
+    schedule.refresh_due.return_value = False
+    poller = _mk_poller(tmp_path, FakeWorkSource(), ttt, schedule_service=schedule)
+    await poller.discover_work()
+    schedule.refresh.assert_not_called()
+    ttt.ensure_signed_in.assert_not_called()  # not even the session gate
+    schedule.refresh_due.return_value = True
+    await poller.discover_work()
+    schedule.refresh.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_due_check_does_not_block_the_event_loop(tmp_path):
+    """refresh_due reads the session, whose lock a renewal (a network call)
+    may hold: it runs off the event loop, so everything else keeps going."""
+    import threading
+
+    released = threading.Event()
+    waited = []
+
+    def refresh_due():
+        waited.append(released.wait(2))  # held up, as by a renewal in flight
+        return False
+
+    schedule = MagicMock()
+    schedule.refresh_due.side_effect = refresh_due
+    poller = _mk_poller(tmp_path, FakeWorkSource(), schedule_service=schedule)
+    tick = asyncio.create_task(poller.discover_work())
+    await asyncio.sleep(0.05)  # the loop is free while the check waits
+    released.set()
+    await tick
+    assert waited == [True]
+
+
+@pytest.mark.asyncio
+async def test_another_account_signing_in_lists_its_work(tmp_path):
+    """The counter is per account: a new account whose counter happens to
+    equal the last one's still gets its work listed; the same account and
+    counter stays quiet. The last account's tracked requests are dropped."""
+    from pathlib import Path
+
+    work = FakeWorkSource()
+    poller, changes, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    changes.note(work=1, schedule=1, account="a")
+    await poller.discover_work()
+    changes.note(work=1, schedule=1, account="a")
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+
+    poller._reprocess_tracked["rp-a"] = Path(tmp_path)
+    changes.note(work=1, schedule=1, account="b")  # same sum on its side
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+    assert poller.has_work_in_flight() is False
+    clock[0] += 3600
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_reprocess_request_no_longer_listed_is_untracked(tmp_path):
+    """Finished or deleted on the other end: it stops keeping this install
+    active and listing every minute."""
+    _seed_reprocess(tmp_path, "processing", running_step="stabilize")
+    work = _reprocess_work(_in_flight("claimed"))
+    poller, _, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is True
+
+    work.items = []  # gone from the queue
+    clock[0] += poller.IN_FLIGHT_SECONDS
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is False
+    listed = len(work.pending_kinds)
+    clock[0] += 3600
+    await poller.discover_work()
+    assert len(work.pending_kinds) == listed
+
+
+@pytest.mark.asyncio
+async def test_a_reprocess_request_is_kept_when_the_listing_failed(tmp_path):
+    from video_grouper.integrations.work.fake import FakeWorkSource as _Fake
+
+    class _Incomplete(_Fake):
+        async def pending(self, kinds=None):
+            items = await super().pending(kinds)
+            self.last_pending_complete = not self.fail
+            return [] if self.fail else items
+
+    _seed_reprocess(tmp_path, "processing", running_step="stabilize")
+    work = _Incomplete(
+        [_in_flight("claimed")],
+        details={"rp1": {"recording": {"id": "rec-1", "file_group": _GROUP}}},
+    )
+    work.fail = False
+    poller, _, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    await poller.discover_work()
+    work.fail = True
+    clock[0] += poller.IN_FLIGHT_SECONDS
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is True  # unknown is not "gone"
+
+
+@pytest.mark.asyncio
+async def test_a_game_video_restored_without_a_status_change_lists_work_again(
+    tmp_path,
+):
+    """The trimmed video of a ``complete`` game was missing and is put back:
+    no status changes, but the reel waiting for it is listed again."""
+    from pathlib import Path
+
+    from video_grouper.models import MatchInfo
+    from video_grouper.utils.paths import get_trimmed_video_path
+
+    name = "2026.01.01-10.00.00"
+    _recording(tmp_path, name, "complete")
+    group = tmp_path / name
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Flash\nopponent_team_name = IYSA\n"
+        "location = home\nstart_time_offset = 00:05:00\n"
+    )
+    info = MatchInfo.from_file(str(group / "match_info.ini"))
+    raw = Path(
+        get_trimmed_video_path(str(group), info, str(tmp_path), create_dir=False)
+    )
+    raw.parent.mkdir(parents=True, exist_ok=True)
+
+    work = FakeWorkSource([WorkItem(HIGHLIGHT_REEL, "r1", {"id": "r1"})])
+    poller, _, clock = _gated(tmp_path, work, highlight_reel_processor=_mk_processor())
+    await poller.discover_work()
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+
+    raw.write_bytes(b"\x00" * 16)  # restored; state.json untouched
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2

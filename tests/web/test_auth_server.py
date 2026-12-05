@@ -834,6 +834,26 @@ def test_post_logout_accepts_same_origin(client, storage):
     assert not saved_session_path(storage, resolve_api_base_url()).exists()
 
 
+def test_a_local_change_asks_for_a_check_in_now(storage):
+    """A state-changing request that went through (here a sign-out) asks the
+    device link to check in at once; a page view or a refused request doesn't."""
+    asked = []
+    app = create_app(
+        _ttt_config(), str(storage), on_local_action=lambda: asked.append(1)
+    )
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        assert c.get("/").status_code == 200
+        assert asked == []
+        refused = c.post(
+            "/logout", headers={"origin": "https://evil.com"}, follow_redirects=False
+        )
+        assert refused.status_code == 403
+        assert asked == []
+        done = c.post("/logout", headers=_SAME_ORIGIN, follow_redirects=False)
+        assert done.status_code == 303
+        assert asked == [1]
+
+
 @pytest.mark.parametrize(
     "headers",
     [

@@ -1,17 +1,19 @@
 """IDeviceLink: this install's live link to whoever manages it remotely.
 
-The app announces what this install can do (``register``), checks in on a
-fixed cadence (``heartbeat``), and runs the commands the reply carries,
-acknowledging each before it runs and reporting its result after
+The app announces what this install can do (``register``), checks in
+(``check_in``, saying when it will check in next), and runs the commands the
+reply carries, acknowledging each before it runs and reporting its result after
 (``acknowledge_command`` / ``complete_command``). The reply also says which of
-this install's cameras it should be polling: a camera can be moved to another
-computer remotely. The app also reports the downloads that keep failing here
-(``report_stuck_downloads``), so a person elsewhere can give up on one.
+this install's cameras it should be polling (a camera can be moved to another
+computer remotely) and carries two change counters, one for remote work and one
+for the schedule, so the app fetches those only when they changed. The app also
+reports the downloads that keep failing here (``report_stuck_downloads``), so a
+person elsewhere can give up on one.
 
 Best-effort throughout: no method raises, and with nobody on the other end the
-reply says nothing (every camera stays enabled, no commands). A command report
-says whether it got through (``CommandReport``), so a result the other end did
-not receive can be sent again instead of being lost.
+reply says nothing (every camera stays enabled, no commands, no counters). A
+command report says whether it got through (``CommandReport``), so a result the
+other end did not receive can be sent again instead of being lost.
 """
 
 from __future__ import annotations
@@ -55,16 +57,30 @@ class DeviceCamera:
 
 
 @dataclass(frozen=True)
-class HeartbeatReply:
-    # camera name -> enabled on this install. None: no news this beat (keep
+class CheckInReply:
+    # camera name -> enabled on this install. None: no news this time (keep
     # what you knew). A camera missing from the map is enabled.
     camera_enabled: dict[str, bool] | None = None
     commands: list[DeviceCommand] = field(default_factory=list)
+    # Change counters: each moves when something the app fetches changed on
+    # the other end (remote work / the schedule). None: no news.
+    work_version: int | None = None
+    schedule_version: int | None = None
+    # The other end asked for no check-in sooner than this many seconds (the
+    # check-in was too soon after the last; nothing was recorded).
+    retry_after: float | None = None
+    # The other end took the check-in (False: signed out, unreachable, or it
+    # failed; the reply then says nothing).
+    reached: bool = False
+    # The account the check-in was sent as (the session it carried), when the
+    # link can tell. The counters are that account's: another account's equal
+    # sum is not the same state (RemoteChanges starts a new generation).
+    account: str | None = None
 
 
 @dataclass(frozen=True)
 class DeviceHealth:
-    """How this install is doing, sent with each heartbeat. Every field is
+    """How this install is doing, sent with each check-in. Every field is
     optional; a link sends what it knows how to store."""
 
     cpu_usage_percent: float | None = None
@@ -106,8 +122,12 @@ class StuckDownload:
 
 
 class IDeviceLink(Provider, ABC):
-    # Seconds between heartbeats; the link decides how often it wants to hear.
-    heartbeat_interval: int = 30
+    @property
+    def can_check_in(self) -> bool:
+        """Whether :meth:`check_in` can reach anyone right now (cheap, no
+        network): signed in, with somewhere to check in. When False the caller
+        makes no call at all until something changes locally."""
+        return True
 
     @abstractmethod
     async def register(self, capabilities: dict[str, Any]) -> None:
@@ -127,20 +147,27 @@ class IDeviceLink(Provider, ABC):
         link's id for each camera by name ({} when it can't say right now)."""
 
     @abstractmethod
-    async def heartbeat(
+    async def check_in(
         self,
+        next_check_in_seconds: int,
         health: DeviceHealth | None = None,
         contacts: dict[str, CameraContact] | None = None,
-    ) -> HeartbeatReply:
-        """Check in; the reply carries camera state and commands. ``contacts``
-        is, by camera name, what this install knows about reaching each camera
-        it polls; a camera missing from it (not polled here, or not polled yet
-        since start-up) is reported without a claim either way."""
+    ) -> CheckInReply:
+        """Check in, saying when the next check-in will come (the other end
+        counts this install as online until then, plus a grace period). The
+        reply carries camera state, commands and the change counters.
+        ``contacts`` is, by camera name, what this install knows about reaching
+        each camera it polls; a camera missing from it (not polled here, or not
+        polled yet since start-up) is reported without a claim either way.
+        One call: an install the other end does not know yet is registered and
+        checked in again inside it."""
 
     @abstractmethod
-    async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
+    async def stitch_profiles(self) -> dict[str, dict[str, Any]] | None:
         """Stitch profiles saved for this install's cameras elsewhere (e.g. a
-        web calibration tool), by camera name; cameras without one are absent."""
+        web calibration tool), by camera name; cameras without one are absent.
+        None when it can't say right now (signed out, a camera's lookup
+        failed): the caller asks again later rather than taking "none"."""
 
     @abstractmethod
     async def acknowledge_command(self, command_id: str) -> CommandReport:

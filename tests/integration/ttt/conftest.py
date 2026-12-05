@@ -10,6 +10,8 @@ Required environment variables (or defaults for local Supabase):
   TTT_SUPABASE_SERVICE_KEY - Supabase service role key (for admin cleanup)
   TTT_TEST_EMAIL       - Test user email (default: mark.blakley@gmail.com)
   TTT_TEST_PASSWORD    - Test user password (default: password123)
+  TTT_SYNC_CHECK_IN_URL - the check-in address TTT hands out at sign-in
+                          (``sync.check_in_url``); check-in tests skip without it
 """
 
 import os
@@ -28,6 +30,7 @@ SUPABASE_ANON_KEY = os.environ.get("TTT_SUPABASE_ANON_KEY", "")
 SUPABASE_SERVICE_KEY = os.environ.get("TTT_SUPABASE_SERVICE_KEY", "")
 TEST_EMAIL = os.environ.get("TTT_TEST_EMAIL", "mark.blakley@gmail.com")
 TEST_PASSWORD = os.environ.get("TTT_TEST_PASSWORD", "password123")
+SYNC_CHECK_IN_URL = os.environ.get("TTT_SYNC_CHECK_IN_URL", "")
 
 # Seed data UUIDs (from supabase/seed/*.sql)
 TEAM_ID = "80000000-0000-0000-0000-000000000001"
@@ -98,7 +101,15 @@ def seed_session(client: TTTApiClient) -> None:
         timeout=30,
     )
     resp.raise_for_status()
-    client._store_auth_response(resp.json())
+    session = resp.json()
+    # What TTT's device sign-in hands out with the session. The renewal address
+    # is the auth server's own token endpoint, the one used just above.
+    session["sync"] = {
+        "check_in_url": SYNC_CHECK_IN_URL or f"{TTT_API_URL}/check-in-not-configured",
+        "token_url": f"{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token",
+        "api_key": SUPABASE_ANON_KEY,
+    }
+    client._store_auth_response(session)
 
 
 @pytest.fixture(scope="session")

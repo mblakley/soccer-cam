@@ -17,6 +17,7 @@ from video_grouper.api_integrations.ttt_api import (
     managed_team_choices,
     select_recording_team,
 )
+from video_grouper.integrations.device_link import SCHEDULE, RemoteChanges
 from video_grouper.models import DirectoryState
 from video_grouper.utils.game_selection import overlapping_games, select_best_game
 from video_grouper.utils.paths import get_combined_video_path
@@ -32,10 +33,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Don't hammer the TTT schedule endpoint every poll cycle — the schedule barely
-# changes. Refresh at most this often; the local cache serves reads in between.
-_REFRESH_MIN_INTERVAL = timedelta(hours=1)
+# The schedule is fetched at start-up and whenever the device link's check-in
+# says it changed (the ``schedule`` counter); the local cache serves reads in
+# between. Besides that it is fetched once a day regardless, because TTT
+# refreshes a team's external calendar feeds when the schedule is asked for,
+# and a feed's edits move no counter. Not more often: every request to TTT's
+# API from an idle install wakes a server function, and that is what an idle
+# install costs.
+SCHEDULE_MAX_AGE_SECONDS = 24 * 3600
 _DEFAULT_TZ = "America/New_York"
+# A game window opens this long before a scheduled start; a game with no end
+# time is taken to last this long.
+_GAME_LEAD = timedelta(minutes=30)
+_GAME_DEFAULT_LENGTH = timedelta(hours=2)
+
+
+_UNRESOLVED = object()
 
 
 class ScheduleService:
@@ -50,6 +63,7 @@ class ScheduleService:
         storage_path: str | Path,
         config: Config,
         ttt_client: TTTApiClient,
+        changes: RemoteChanges | None = None,
     ):
         self._storage_path = Path(storage_path)
         self._config = config
@@ -57,7 +71,14 @@ class ScheduleService:
         self._team_id: str | None = None
         self._team_name: str | None = None
         self._user_id: str | None = None
-        self._last_refresh_at: datetime | None = None
+        self._watch = (changes or RemoteChanges()).watch(
+            SCHEDULE, max_age=SCHEDULE_MAX_AGE_SECONDS
+        )
+        # (cache path, mtime) -> its games' (start, end) in UTC, for the game
+        # window check.
+        self._windows: (
+            tuple[tuple[Path, float], list[tuple[datetime, datetime]]] | None
+        ) = None
         # The last recording lookup couldn't be answered (TTT or the cache
         # was unavailable), as opposed to finding no game.
         self.lookup_failed = False
@@ -72,7 +93,7 @@ class ScheduleService:
         if self._user_id != user_id:
             self._user_id = user_id
             self._team_id = self._team_name = None
-            self._last_refresh_at = None
+            self._watch.reset()
 
     def _resolve_team_id(
         self, *, refresh: bool = False, allow_offline: bool = False
@@ -81,20 +102,22 @@ class ScheduleService:
         self._sync_user()
         if self._team_id and not refresh:
             return self._team_id
+        self._resolve_error = False
+        self._resolved_for = self._configured_team()
         try:
             choices = managed_team_choices(self._ttt_client.get_team_assignments())
             team_id = select_recording_team(choices, self._config.ttt.team_id)
             if team_id != self._team_id:
-                self._last_refresh_at = None
+                self._watch.reset()
             self._team_id = team_id
             self._team_name = choices.get(self._team_id) if self._team_id else None
             return self._team_id
         except Exception as exc:
             logger.error("ScheduleService: failed to resolve team_id: %s", exc)
             self.lookup_failed = True
+            self._resolve_error = True
             if isinstance(exc, TTTApiError) and exc.status_code in (401, 403):
                 self._team_id = self._team_name = None
-                self._last_refresh_at = None
             if allow_offline:
                 return self._team_id
             return None
@@ -313,29 +336,85 @@ class ScheduleService:
     # Public API
     # ------------------------------------------------------------------
 
-    def refresh(self, *, force: bool = False) -> bool:
-        """Fetch the schedule from TTT and write it to the local cache.
-
-        Returns True on success, False on any error (never raises).
-        Window: −30 days to +180 days from today.
-        """
+    def refresh_due(self) -> bool:
+        """Whether :meth:`refresh` would fetch now (no request): never fetched
+        this run, the schedule counter moved since, ``SCHEDULE_MAX_AGE_SECONDS``
+        passed, or a failed fetch's retry wait is over."""
         self._sync_user()
-        now = datetime.now()
-        if (
-            not force
-            and self._last_refresh_at is not None
-            and now - self._last_refresh_at < _REFRESH_MIN_INTERVAL
-        ):
-            # Cache is still fresh — the poller calls this every cycle; don't
-            # hit the API more than once per _REFRESH_MIN_INTERVAL.
+        due = self._watch.due()  # always: it snapshots the counter that done() records
+        # A changed recording-team setting resolves again at once.
+        return due or self._configured_team() != getattr(
+            self, "_resolved_for", _UNRESOLVED
+        )
+
+    def refresh(self, *, force: bool = False) -> bool:
+        """Fetch the schedule from TTT and write it to the local cache, when
+        due (:meth:`refresh_due`) or ``force``.
+
+        Returns True on success (or when nothing was due), False on any error
+        (never raises). Window: −30 days to +180 days from today.
+        """
+        if not self.refresh_due() and not force:
             return True
         team_id = self._resolve_team_id(refresh=True)
         if not team_id:
+            if getattr(self, "_resolve_error", True):
+                self._watch.failed()  # TTT unreachable or refused: retry with backoff
+            else:
+                # TTT answered, but no single team can be chosen (several managed, none
+                # configured). Retrying can't change that: wait for a counter change, the
+                # daily refresh, or a new team setting, not a retry every few minutes.
+                self._watch.done()
             return False
         if self._fetch_schedule(team_id):
-            self._last_refresh_at = now
+            self._watch.done()
             return True
+        self._watch.failed()
         return False
+
+    def _configured_team(self) -> str | None:
+        ttt = getattr(self._config, "ttt", None)
+        return getattr(ttt, "team_id", None) or None
+
+    def in_game_window(self, now: datetime | None = None) -> bool:
+        """A game on the cached schedule starts within ``_GAME_LEAD`` or is on
+        now (local only: no request). False with no team or no cache yet."""
+        team_id = self._team_id
+        if not team_id:
+            return False
+        path = self._cache_path(team_id)
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return False
+        if self._windows is None or self._windows[0] != (path, mtime):
+            self._windows = ((path, mtime), self._game_windows(path))
+        moment = now or datetime.now(UTC)
+        return any(
+            start - _GAME_LEAD <= moment <= end for start, end in self._windows[1]
+        )
+
+    def _game_windows(self, path: Path) -> list[tuple[datetime, datetime]]:
+        try:
+            games = json.loads(path.read_text(encoding="utf-8")) or []
+        except Exception:
+            return []
+        windows = []
+        for game in games if isinstance(games, list) else []:
+            try:
+                start = self._utc_camera_time(
+                    datetime.fromisoformat(game["start_time"])
+                )
+                end_raw = game.get("end_time")
+                end = (
+                    self._utc_camera_time(datetime.fromisoformat(end_raw))
+                    if end_raw
+                    else start + _GAME_DEFAULT_LENGTH
+                )
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            windows.append((start, end))
+        return windows
 
     def _fetch_schedule(self, team_id: str) -> bool:
         """Fetch *team_id*'s schedule into its cache file; False on any error."""
@@ -442,7 +521,6 @@ class ScheduleService:
                 # without asking for the assignments a second time.
                 if not self._fetch_schedule(team_id):
                     return None
-                self._last_refresh_at = datetime.now()
         cache = self._cache_path(team_id)
         if not cache.exists():
             self.lookup_failed = True  # never fetched

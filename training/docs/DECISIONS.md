@@ -83,6 +83,49 @@ content or decision changed.*
 
 ---
 
+## 2026-12-04: One check-in replaces the heartbeat; Team Tech Tools is asked only when something changed
+
+**Context.** An idle install polled Team Tech Tools' API about 1,100 times an hour (heartbeat,
+camera status, pending commands, machine cameras, every work queue, the schedule). Each call
+wakes a server function, and its start-up cost dominates. Mark: "I want to minimize cost as
+long as possible"; "I don't want any costs until I'm making money." TTT's side and the
+contract are in its `.claude/features/soccer-cam-integration/device-sync.md`.
+
+**Decided.**
+- **One check-in** (`IDeviceLink.check_in` → `CheckInReply`) carries health and camera contact
+  and returns commands, camera enablement and two change counters (`work_version`,
+  `schedule_version`). It goes to the `check_in_url` handed out at sign-in; renewal goes to the
+  `token_url`. Both are opaque addresses stored with the session: soccer-cam names no database
+  or auth provider. The old heartbeat, camera-status, pending-commands and machine-cameras calls
+  and the API refresh route are gone. A session saved before this has no addresses, so it signs
+  out when its token expires and the operator signs in again.
+- **Fetch only on a change.** `RemoteChanges` (one per app, `video_grouper_app.py`) records the
+  counters; the work poller, clip discovery, highlight reels and the schedule each hold a
+  `VersionWatch` and fetch at start-up, when their counter moves, and after a failure on a
+  doubling wait (60 s to 10 min). The schedule also refreshes every 24 h
+  (`SCHEDULE_MAX_AGE_SECONDS`), because TTT refreshes external calendar feeds only when asked;
+  6 h was rejected as it alone would cap the free hosting tier at about 60 installs. Footage
+  turning up locally moves no counter, so work this install could not serve is listed again
+  when a local recording changes, including its game video appearing without a status change
+  (at most once a minute). A fetch that worked only in part (one of two clip queues, one
+  camera's stitch-profile lookup, one camera's registration, a clip record TTT refused) never
+  marks its counter seen: it is retried on the same doubling wait. The counters are per-account
+  sums, so each check-in reply carries the account its token named, and another account (or
+  signing out) starts a new generation in `RemoteChanges`: consumers see `(generation,
+  counter)`, so an equal sum under another account still reads as a change, for every
+  consumer at once.
+- **Sync addresses must be HTTPS** (plain HTTP only to a loopback host, for local
+  development); a session handing out anything else does not check in. A request takes its
+  token, address and key from one session snapshot. Error bodies from the sync addresses are
+  quoted redacted (tokens, refresh token, key, anything JWT- or bearer-shaped) and cut to 300
+  characters.
+- **Adaptive cadence.** Every 60 s while active (local work, unsent command results, a command
+  just arrived, a counter moved, from 30 min before a scheduled game to its end); idle starts at
+  120 s and grows ×1.5 per quiet check-in to 300 s. Each check-in announces its planned wait
+  (`p_next_check_in_seconds`) so TTT can tell when the install is late. A local change in the
+  web UI asks for a check-in at once (no sooner than 15 s after the last). A throttled reply
+  waits what it asks. Signed out, or no check-in address: no network calls at all.
+
 ## 2026-12-04 (pending): A GPU runtime for the Windows installer
 
 **Status.** Not decided. The ball detector is being redone. Re-measure these options with the new

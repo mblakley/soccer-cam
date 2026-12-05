@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import av
 import pytest
 
+from video_grouper.integrations.device_link import RemoteChanges
 from video_grouper.integrations.ttt_recording_time import playback_spans
 from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_discovery_processor import (
@@ -79,6 +80,8 @@ class FakeMomentApi:
         self.fail_clip_creates = False
         self.lose_create_response = False
         self.retry_safe = False
+        self.error_count = 0  # MomentApiClient.error_count
+        self.fail_lookups = 0  # this many session lookups fail (an error)
 
     def add_tag(self, tag_id: str, tagged_at: str = TAG_AT_10_10) -> None:
         self.tags[tag_id] = {
@@ -90,6 +93,10 @@ class FakeMomentApi:
 
     async def get_game_session_by_dir(self, recording_group_dir: str):
         self.calls.append(f"session:{recording_group_dir}")
+        if self.fail_lookups > 0:
+            self.fail_lookups -= 1
+            self.error_count += 1
+            return None  # what the client returns on an HTTP error
         return self.sessions.get(recording_group_dir)
 
     async def get_pending_tags(self, game_session_id: str):
@@ -114,6 +121,7 @@ class FakeMomentApi:
         self.calls.append(f"offset:{tag_id}")
         if self.fail_offset_writes > 0:
             self.fail_offset_writes -= 1
+            self.error_count += 1
             return None  # what the client returns on an HTTP error
         if self.offset_writes_stick:
             self.tags[tag_id]["video_offset_seconds"] = video_offset
@@ -123,7 +131,8 @@ class FakeMomentApi:
     async def create_clip(self, **fields):
         self.calls.append(f"clip:{fields['moment_tag_id']}")
         if self.fail_clip_creates:
-            return None
+            self.error_count += 1
+            return None  # what the client returns on an HTTP error
         if self.retry_safe:
             for clip in self.clips:
                 if clip["moment_tag_id"] == fields["moment_tag_id"]:
@@ -221,6 +230,7 @@ def _processor(
     *,
     render_expected: bool = False,
     after_upload: str = "keep",
+    changes: RemoteChanges | None = None,
 ):
     config = MagicMock()
     config.app.timezone = "America/New_York"
@@ -232,6 +242,7 @@ def _processor(
         config=config,
         api_client=api,
         clip_processor=clips,
+        changes=changes,
     )
     clock = FakeClock()
     processor._clock = clock
@@ -670,6 +681,61 @@ async def test_a_finished_game_is_not_asked_about_on_every_poll(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_with_a_work_counter_a_finished_game_is_asked_about_only_on_a_change(
+    tmp_path,
+):
+    """With the device link's work counter, no timer: a finished game is asked
+    about again only once the counter moved (a tag arrived or changed)."""
+    _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, clips, clock = _processor(tmp_path, api, changes=changes)
+
+    await processor.discover_work()
+    first = list(api.calls)
+    assert first == [f"session:{GROUP}", f"pending:{SESSION}"]
+
+    clock.now += 7 * 24 * 3600  # however long: no change, no request
+    await processor.discover_work()
+    assert api.calls == first
+
+    api.add_tag("tag-00000001")
+    changes.note(work=5, schedule=None)
+    await processor.discover_work()
+    assert api.calls[: 2 * len(first)] == first * 2
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_is_retried_after_a_growing_wait(tmp_path):
+    """An error is not "no tags": the game is asked about again, after a wait
+    that doubles, even though the work counter did not move."""
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.fail_lookups = 2
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, clips, clock = _processor(tmp_path, api, changes=changes)
+
+    await processor.discover_work()  # fails
+    lookups = api.calls.count(f"session:{GROUP}")
+    clock.now += processor.retry_seconds - 1
+    await processor.discover_work()
+    assert api.calls.count(f"session:{GROUP}") == lookups  # still waiting
+
+    clock.now += 1
+    await processor.discover_work()  # fails again: the wait doubles
+    clock.now += processor.retry_seconds
+    await processor.discover_work()
+    assert api.calls.count(f"session:{GROUP}") == lookups + 1
+    clock.now += processor.retry_seconds
+    await processor.discover_work()  # works
+
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+@pytest.mark.asyncio
 async def test_replacing_footage_rechecks_pending_tags_without_a_state_write(tmp_path):
     raw, _ = _stage_group(tmp_path, "complete")
     api = FakeMomentApi()
@@ -741,13 +807,15 @@ async def test_no_clip_until_the_offset_is_saved_then_exactly_one(tmp_path):
     _stage_group(tmp_path, "complete")
     api = _api_with_tag()
     api.fail_offset_writes = 1
-    processor, clips, _ = _processor(tmp_path, api)
+    processor, clips, clock = _processor(tmp_path, api)
 
     await processor.discover_work()
     assert api.clips == []
     assert clips.tasks == []
 
-    await processor.discover_work()  # the very next poll, no interval to wait
+    # The very next poll (a minute later): the failed write's retry wait.
+    clock.now += processor.retry_seconds
+    await processor.discover_work()
     await processor.discover_work()
 
     assert len(api.clips) == 1
@@ -913,3 +981,62 @@ def test_an_allowed_upload_privacy_is_kept(value):
     from video_grouper.task_processors.clip_discovery_processor import requested_privacy
 
     assert requested_privacy({"upload_privacy": value}) == value
+
+
+@pytest.mark.asyncio
+async def test_a_clip_record_that_keeps_failing_is_retried_after_a_growing_wait(
+    tmp_path,
+):
+    """The tags are listed but the clip record can't be saved (TTT answers
+    503): the work counter won't move for that, so the game is asked about
+    again after a doubling wait, not on every poll."""
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.retry_safe = True
+    api.fail_clip_creates = True
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, clips, clock = _processor(tmp_path, api, changes=changes)
+
+    for _ in range(30):  # half an hour of once-a-minute polls
+        await processor.discover_work()
+        clock.now += 60
+    # 0, 1, 3, 7, 15 and 25 minutes (waits of 1, 2, 4, 8, then 10 minutes)
+    assert api.calls.count("clip:tag-00000001") == 6
+
+    api.fail_clip_creates = False
+    clock.now += processor.retry_max_seconds
+    await processor.discover_work()
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+def test_retry_waits_survive_a_week_of_failures(tmp_path):
+    """2 ** n past ~1,024 failures no longer fits a float: the exponent is
+    capped, not only the result."""
+    processor, _, _ = _processor(tmp_path, FakeMomentApi())
+    processor._retry["g"] = (5000, 0.0)
+    processor._check_failed("g")
+    assert processor._retry["g"][1] == 1000.0 + processor.retry_max_seconds
+
+
+@pytest.mark.asyncio
+async def test_another_account_with_an_equal_work_sum_is_asked_again(tmp_path):
+    """The work counter is a per-account sum: another account's equal sum is
+    still a change. The same account and sum stays quiet."""
+    _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1, account="a")
+    processor, clips, _ = _processor(tmp_path, api, changes=changes)
+
+    await processor.discover_work()
+    first = list(api.calls)
+    changes.note(work=4, schedule=1, account="a")
+    await processor.discover_work()
+    assert api.calls == first  # nothing changed: nothing asked
+
+    api.add_tag("tag-00000001")
+    changes.note(work=4, schedule=1, account="b")
+    await processor.discover_work()
+    assert api.calls[: 2 * len(first)] == first * 2
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]

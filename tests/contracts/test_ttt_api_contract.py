@@ -9,6 +9,11 @@ JSON body, its keys must be fields that operation accepts.
 A route TTT renames, removes or never built fails here instead of failing
 silently on a camera manager's machine.
 
+Two calls go elsewhere: the check-in and the session renewal are sent to the
+addresses TTT hands out with the session (``sync.check_in_url`` /
+``sync.token_url``), never to an address written here. They are extracted with
+base ``"sync"`` and checked by ``test_sync_calls_use_only_the_handed_out_addresses``.
+
 ``ttt_api_subset.json`` is cut from TTT's OpenAPI schema and holds only what this
 test needs about the paths this client already calls: which methods exist on
 them and the request-body field names. TTT's full API is not open source, so its
@@ -66,7 +71,7 @@ KNOWN_EXTRA_BODY_KEYS: dict[tuple[str, str, str], str] = {
 class Call:
     function: str
     method: str
-    base: str  # "ttt" | "supabase"
+    base: str  # "ttt" | "supabase" | "sync"
     path: str  # normalized: every path parameter is "{}"
     body_keys: frozenset[str] | None = field(default=None, compare=False)
     line: int = field(default=0, compare=False)
@@ -77,7 +82,18 @@ def _normalize(path: str) -> str:
 
 
 def _url_template(node: ast.expr) -> tuple[str, str] | None:
-    """(base, path) for an f-string URL rooted at one of the client's base URLs."""
+    """(base, path) for an f-string URL rooted at one of the client's base URLs,
+    or ("sync", name) for ``self._sync_url("<name>")``."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_sync_url"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "self"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Constant)
+    ):
+        return "sync", str(node.args[0].value)
     if not isinstance(node, ast.JoinedStr) or not node.values:
         return None
     head = node.values[0]
@@ -285,10 +301,23 @@ def test_every_http_call_in_the_client_is_extracted():
 
 
 def test_client_never_calls_supabase():
-    """Soccer-cam knows only TTT's API (decided 2026-11-27). Sign-in and refresh
-    go through TTT's /api/device-auth/*; Supabase is TTT's implementation detail."""
+    """Soccer-cam knows only TTT's API (decided 2026-11-27) and the sync
+    addresses TTT hands out with the session; what serves them is TTT's
+    implementation detail, never named here."""
     assert not [c for c in extract_calls() if c.base == "supabase"]
     assert "supabase" not in CLIENT.read_text(encoding="utf-8").lower()
+
+
+def test_sync_calls_use_only_the_handed_out_addresses():
+    """The check-in and the session renewal go to the addresses the session
+    carries, and nothing else does."""
+    sync = sorted(
+        (c.function, c.method, c.path) for c in extract_calls() if c.base == "sync"
+    )
+    assert sync == [
+        ("_refresh_locked", "POST", "token_url"),
+        ("check_in", "POST", "check_in_url"),
+    ]
 
 
 @pytest.mark.parametrize(("method", "path"), _ttt_calls())

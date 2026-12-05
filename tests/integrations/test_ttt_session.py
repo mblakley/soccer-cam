@@ -9,6 +9,7 @@ import threading
 import time
 
 import httpx
+import pytest
 
 import video_grouper.api_integrations.ttt_api as ttt_api
 from tests.integrations.expired_ttt import ExpiredTTTSession, make_jwt
@@ -32,6 +33,16 @@ def test_an_expired_token_is_refreshed(expired_ttt):
     assert expired_ttt.refreshes == 1
 
 
+def test_an_expired_token_is_renewed_at_the_sessions_token_address(expired_ttt):
+    """Renewal goes to the address the sign-in handed out, with its key; never
+    to TTT's API."""
+    assert expired_ttt.client.ensure_signed_in() is True
+    assert expired_ttt.renewals == [("public-key", "refresh-1")]
+    assert not [r for r in expired_ttt.requests if r.url.host == "ttt.example"]
+    # A renewal's reply carries no sync addresses: the sign-in's are kept.
+    assert expired_ttt.client.has_sync() is True
+
+
 def test_a_failed_refresh_backs_off_then_retries(tmp_path, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(ttt_api.time, "monotonic", lambda: clock[0])
@@ -48,6 +59,74 @@ def test_a_failed_refresh_backs_off_then_retries(tmp_path, monkeypatch):
     session.refresh_ok = True
     assert client.ensure_signed_in() is True
     assert session.refreshes == 2
+
+
+def test_the_refresh_backoff_doubles_up_to_ten_minutes(tmp_path, monkeypatch):
+    """Offline for long (at the field), the wait doubles from 60 s to 600 s
+    instead of a renewal attempt every minute for good."""
+    clock = [1000.0]
+    monkeypatch.setattr(ttt_api.time, "monotonic", lambda: clock[0])
+    session = ExpiredTTTSession(str(tmp_path), refresh_ok=False)
+    client = session.client
+
+    waits = []
+    for _ in range(6):
+        before = session.refreshes
+        assert client.ensure_signed_in() is False
+        assert session.refreshes == before + 1
+        wait = client._refresh_retry_at - clock[0]
+        waits.append(wait)
+        clock[0] += wait - 1
+        assert client.ensure_signed_in() is False
+        assert session.refreshes == before + 1  # still waiting
+        clock[0] += 1
+    assert waits == [60, 120, 240, 480, 600, 600]
+
+    session.refresh_ok = True
+    assert client.ensure_signed_in() is True
+    assert client._refresh_failures == 0  # a renewal ends the backoff
+
+
+def test_api_calls_share_the_growing_backoff(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(ttt_api.time, "monotonic", lambda: clock[0])
+    session = ExpiredTTTSession(str(tmp_path), refresh_ok=False)
+    client = session.client
+    assert client.ensure_signed_in() is False
+    clock[0] += 60
+    with pytest.raises(ttt_api.TTTApiError):
+        client.get_team_assignments()  # the second failure
+    assert client._refresh_retry_at - clock[0] == 120
+
+
+def test_a_dead_refresh_token_signs_out(tmp_path):
+    session = ExpiredTTTSession(str(tmp_path))
+
+    def refused(request):
+        session.requests.append(request)
+        return httpx.Response(
+            400,
+            json={
+                "code": 400,
+                "error_code": "refresh_token_not_found",
+                "msg": "Invalid Refresh Token: Refresh Token Not Found",
+            },
+        )
+
+    session.client._http = httpx.Client(transport=httpx.MockTransport(refused))
+    assert session.client.ensure_signed_in() is False
+    assert session.client.has_session() is False
+
+
+def test_a_session_saved_without_sync_addresses_asks_for_a_new_sign_in(tmp_path):
+    """A session saved before sign-in handed out where to renew it can't be
+    renewed: once its access token runs out it is signed out, with no
+    request, so the dashboard asks for a sign-in."""
+    session = ExpiredTTTSession(str(tmp_path))
+    session.client._sync = None
+    assert session.client.ensure_signed_in() is False
+    assert session.client.has_session() is False
+    assert session.requests == []
 
 
 def test_offline_never_raises(tmp_path):

@@ -1,7 +1,7 @@
 """An install with nothing to do runs around the clock, so what it asks TTT
 while idle is a budget: a recording with no scheduled game is looked up less and
-less often, and a reel this install can't render is not fetched again on every
-work poll."""
+less often, a reel this install can't render is not fetched again on every
+work listing, and the schedule is fetched at start-up, on a change, and daily."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from video_grouper.integrations.device_link import RemoteChanges
 from video_grouper.integrations.work.fake import FakeWorkSource
 from video_grouper.task_processors.highlight_reel_processor import (
     HighlightReelProcessor,
@@ -24,12 +25,16 @@ from video_grouper.task_processors.tasks.ttt.highlight_reel_task import (
 
 def _reel_processor(tmp_path, clips):
     work = FakeWorkSource(details={"r1": {"clips": clips}})
+    changes = RemoteChanges()
+    changes.note(work=1, schedule=1)
     processor = HighlightReelProcessor(
-        str(tmp_path), MagicMock(), work=work, youtube_uploader=MagicMock()
+        str(tmp_path),
+        MagicMock(),
+        work=work,
+        youtube_uploader=MagicMock(),
+        changes=changes,
     )
-    clock = [0.0]
-    processor._clock = lambda: clock[0]
-    return processor, work, clock
+    return processor, work, changes
 
 
 async def _run(processor, **payload):
@@ -41,7 +46,7 @@ async def _run(processor, **payload):
 @pytest.mark.asyncio
 async def test_a_reel_with_no_local_footage_is_not_fetched_every_tick(tmp_path):
     clip = {"id": "k1", "recording_group_dir": None}
-    processor, work, clock = _reel_processor(tmp_path, [clip])
+    processor, work, changes = _reel_processor(tmp_path, [clip])
     for _ in range(5):
         await _run(processor)
     assert len(work.called("details")) == 1
@@ -50,7 +55,12 @@ async def test_a_reel_with_no_local_footage_is_not_fetched_every_tick(tmp_path):
     await _run(processor, retry_count=1)  # the reel was retried
     assert len(work.called("details")) == 2
 
-    clock[0] += processor.unrenderable_recheck_seconds
+    # No timer: however often it is listed, the clips are fetched again only
+    # once the work counter moved (an edit to the reel's clips moves it).
+    for _ in range(5):
+        await _run(processor, retry_count=1)
+    assert len(work.called("details")) == 2
+    changes.note(work=2, schedule=None)
     await _run(processor, retry_count=1)
     assert len(work.called("details")) == 3
 
@@ -187,11 +197,32 @@ def test_a_unique_overlap_lookup_asks_for_the_teams_once(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_reels_no_longer_listed_are_forgotten(tmp_path):
     clip = {"id": "k1", "recording_group_dir": None}
-    processor, _, clock = _reel_processor(tmp_path, [clip])
-    processor._remember_unrenderable({"id": "gone"}, [clip])
-    clock[0] += processor.unrenderable_recheck_seconds
+    processor, _, changes = _reel_processor(tmp_path, [clip])
+    processor._remember_unrenderable({"id": "gone"}, [clip], 1)
+    changes.note(work=2, schedule=None)  # the next listing comes with a change
     await _run(processor)
     assert list(processor._unrenderable) == ["r1"]
+
+
+@pytest.mark.asyncio
+async def test_clips_fetched_before_a_change_are_not_filed_under_it(tmp_path):
+    """The work counter moves while the clips are being fetched (an edit to
+    the reel): the old answer must not be remembered as current for the new
+    counter, or the edited clips are never fetched."""
+    clip = {"id": "k1", "recording_group_dir": None}
+    processor, work, changes = _reel_processor(tmp_path, [clip])
+    details = work.details
+
+    async def details_racing_a_change(item):
+        result = await details(item)
+        changes.note(work=2, schedule=None)  # lands while the request is out
+        return result
+
+    work.details = details_racing_a_change  # type: ignore[method-assign]
+    await _run(processor)
+    work.details = details  # type: ignore[method-assign]
+    await _run(processor)
+    assert len(work.called("details")) == 2
 
 
 @pytest.mark.asyncio
@@ -222,3 +253,104 @@ def test_an_unreachable_schedule_is_not_reported_as_no_game(tmp_path, monkeypatc
     client.get_schedule = MagicMock(side_effect=OSError("timed out"))
     assert find(True) is None
     assert service.lookup_failed is True
+
+
+def _watched_schedule(tmp_path, monkeypatch, clock):
+    client, _, service = _schedule(tmp_path, monkeypatch, games=[_GAME])
+    changes = RemoteChanges()
+    service._watch = changes.watch(
+        "schedule",
+        max_age=schedule_service.SCHEDULE_MAX_AGE_SECONDS,
+        clock=lambda: clock[0],
+    )
+    return client, service, changes
+
+
+def test_the_schedule_is_fetched_at_start_up_on_a_change_and_daily(
+    tmp_path, monkeypatch
+):
+    clock = [0.0]
+    client, service, changes = _watched_schedule(tmp_path, monkeypatch, clock)
+    changes.note(work=1, schedule=5)
+
+    assert service.refresh() is True  # start-up
+    assert client.calls.count("schedule") == 1
+    for _ in range(23):  # a day of hourly ticks, no change: nothing asked
+        clock[0] += 3600
+        assert service.refresh_due() is False
+        service.refresh()
+    assert client.calls.count("schedule") == 1
+
+    changes.note(work=1, schedule=6)  # a game was added or moved
+    assert service.refresh_due() is True
+    service.refresh()
+    assert client.calls.count("schedule") == 2
+
+    # External calendar feeds are refreshed by TTT only when asked: daily.
+    clock[0] += schedule_service.SCHEDULE_MAX_AGE_SECONDS - 1
+    assert service.refresh_due() is False
+    clock[0] += 1
+    service.refresh()
+    assert client.calls.count("schedule") == 3
+
+
+def test_a_failed_schedule_fetch_is_retried_after_a_wait(tmp_path, monkeypatch):
+    clock = [0.0]
+    client, service, _ = _watched_schedule(tmp_path, monkeypatch, clock)
+    client.get_schedule = MagicMock(side_effect=OSError("offline"))
+    assert service.refresh() is False
+    assert service.refresh_due() is False  # waiting, not every tick
+    clock[0] += 60
+    assert service.refresh_due() is True
+    client.get_schedule = MagicMock(return_value=[_GAME])
+    assert service.refresh() is True
+    assert service.refresh_due() is False
+
+
+def test_another_account_fetches_its_schedule_at_once(tmp_path, monkeypatch):
+    clock = [0.0]
+    client, service, _ = _watched_schedule(tmp_path, monkeypatch, clock)
+    service.refresh()
+    client.current_user_id = lambda: "u2"
+    assert service.refresh_due() is True
+
+
+def test_the_game_window_opens_half_an_hour_before_kick_off(tmp_path, monkeypatch):
+    clock = [0.0]
+    _, service, _ = _watched_schedule(tmp_path, monkeypatch, clock)
+    assert service.in_game_window(datetime(2026, 1, 1, 14, 0, tzinfo=UTC)) is False
+    service.refresh()  # caches the game 15:00-16:00 UTC
+    for moment, inside in [
+        (datetime(2026, 1, 1, 14, 29, tzinfo=UTC), False),
+        (datetime(2026, 1, 1, 14, 30, tzinfo=UTC), True),
+        (datetime(2026, 1, 1, 15, 30, tzinfo=UTC), True),
+        (datetime(2026, 1, 1, 16, 0, tzinfo=UTC), True),
+        (datetime(2026, 1, 1, 16, 1, tzinfo=UTC), False),
+    ]:
+        assert service.in_game_window(moment) is inside, moment
+
+
+def test_a_game_with_no_end_lasts_two_hours(tmp_path, monkeypatch):
+    clock = [0.0]
+    client, service, _ = _watched_schedule(tmp_path, monkeypatch, clock)
+    client.games = [{"game_id": "g2", "start_time": "2026-01-01T15:00:00+00:00"}]
+    service.refresh()
+    assert service.in_game_window(datetime(2026, 1, 1, 16, 59, tzinfo=UTC))
+    assert not service.in_game_window(datetime(2026, 1, 1, 17, 1, tzinfo=UTC))
+
+
+@pytest.mark.asyncio
+async def test_another_account_with_an_equal_work_sum_fetches_the_reel_again(
+    tmp_path,
+):
+    clip = {"id": "k1", "recording_group_dir": None}
+    processor, work, changes = _reel_processor(tmp_path, [clip])
+    changes.note(work=1, schedule=1, account="a")
+    await _run(processor)
+    changes.note(work=1, schedule=1, account="a")
+    await _run(processor)
+    assert len(work.called("details")) == 1  # same account, same sum: cached
+
+    changes.note(work=1, schedule=1, account="b")
+    await _run(processor)
+    assert len(work.called("details")) == 2

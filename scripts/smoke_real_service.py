@@ -597,7 +597,6 @@ enabled = false
 [TTT]
 enabled = true
 api_base_url = {TTT_BASE}
-clip_request_poll_interval = 5
 camera_id = {SEED_CAMERA_ID}
 auth_server_enabled = false
 

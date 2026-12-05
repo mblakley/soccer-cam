@@ -7,42 +7,47 @@ from typing import Any
 
 from .base import (
     CameraContact,
+    CheckInReply,
     CommandReport,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
-    HeartbeatReply,
     IDeviceLink,
     StuckDownload,
 )
 
 
 class FakeDeviceLink(IDeviceLink):
-    """Each heartbeat pops the next of ``replies`` (the last one repeats; none
-    -> an empty reply). ``errors`` maps a verb to the exception it raises --
-    for proving consumers survive a link that breaks its no-raise promise."""
+    """Each check-in pops the next of ``replies`` (the last one repeats; none
+    -> an empty reply that reached the other end). ``errors`` maps a verb to
+    the exception it raises -- for proving consumers survive a link that
+    breaks its no-raise promise. ``connected`` is what ``can_check_in``
+    says."""
 
     name = "fake"
 
     def __init__(
         self,
-        replies: list[HeartbeatReply] | None = None,
+        replies: list[CheckInReply] | None = None,
         *,
-        heartbeat_interval: int = 30,
         errors: dict[str, BaseException] | None = None,
         registers_cameras: bool = True,
+        connected: bool = True,
     ):
         self.can_register_cameras = registers_cameras
+        self.connected = connected
         self.replies = list(replies or [])
-        self.heartbeat_interval = heartbeat_interval
         self.errors = dict(errors or {})
         self.registered: list[dict[str, Any]] = []
         self.health_reports: list[DeviceHealth | None] = []
         self.contact_reports: list[dict[str, CameraContact] | None] = []
         self.registered_cameras: list[list[DeviceCamera]] = []
         self.camera_ids: dict[str, str] = {}
-        self.profiles: dict[str, dict[str, Any]] = {}
-        self.heartbeats = 0
+        # None: stitch_profiles can't say right now.
+        self.profiles: dict[str, dict[str, Any]] | None = {}
+        self.check_ins = 0
+        # next_check_in_seconds of every check-in, in order
+        self.announced: list[int] = []
         # ("ack", id) / ("complete", id, result), in call order
         self.command_calls: list[tuple[Any, ...]] = []
         # Outcomes the next acknowledge_command / complete_command calls
@@ -64,11 +69,18 @@ class FakeDeviceLink(IDeviceLink):
         commands: list[DeviceCommand] | None = None,
         **kwargs: Any,
     ) -> FakeDeviceLink:
-        return cls([HeartbeatReply(camera_enabled, list(commands or []))], **kwargs)
+        return cls(
+            [CheckInReply(camera_enabled, list(commands or []), reached=True)],
+            **kwargs,
+        )
 
     def _maybe_raise(self, verb: str) -> None:
         if verb in self.errors:
             raise self.errors[verb]
+
+    @property
+    def can_check_in(self) -> bool:
+        return self.connected
 
     async def register(self, capabilities: dict[str, Any]) -> None:
         self.registered.append(dict(capabilities))
@@ -87,22 +99,24 @@ class FakeDeviceLink(IDeviceLink):
             if c.name in self.camera_ids
         }
 
-    async def heartbeat(
+    async def check_in(
         self,
+        next_check_in_seconds: int,
         health: DeviceHealth | None = None,
         contacts: dict[str, CameraContact] | None = None,
-    ) -> HeartbeatReply:
-        self.heartbeats += 1
+    ) -> CheckInReply:
+        self.check_ins += 1
+        self.announced.append(next_check_in_seconds)
         self.health_reports.append(health)
         self.contact_reports.append(contacts)
-        self._maybe_raise("heartbeat")
+        self._maybe_raise("check_in")
         if not self.replies:
-            return HeartbeatReply()
+            return CheckInReply(reached=True)
         return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
 
-    async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
+    async def stitch_profiles(self) -> dict[str, dict[str, Any]] | None:
         self._maybe_raise("stitch_profiles")
-        return dict(self.profiles)
+        return None if self.profiles is None else dict(self.profiles)
 
     def _outcome(self, verb: str) -> CommandReport:
         queued = self.command_outcomes.get(verb)

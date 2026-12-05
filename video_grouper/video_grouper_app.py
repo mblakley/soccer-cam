@@ -101,6 +101,14 @@ class SoccerCamApp:
         # Shared error tracker — used by all processors and the TTT reporter
         self.error_tracker = ErrorTracker(max_errors=100)
 
+        # What changed on the other end of the device link: the device link
+        # processor records each check-in's change counters here and the
+        # processors that fetch from TTT read them, fetching only on a change.
+        # Local actions (sign-in, saved settings) ask it for a check-in now.
+        from video_grouper.integrations.device_link import RemoteChanges
+
+        self.remote_changes = RemoteChanges()
+
         # Validate storage path is usable
         self._validate_storage_path()
 
@@ -465,6 +473,7 @@ class SoccerCamApp:
                         work=self.integrations.work,
                         youtube_uploader=youtube_uploader,
                         resource_manager=self.resource_manager,
+                        changes=self.remote_changes,
                     )
                     logger.info("TTT HighlightReelProcessor initialized")
 
@@ -494,7 +503,10 @@ class SoccerCamApp:
                     )
 
                     schedule_service = ScheduleService(
-                        self.storage_path, self.config, ttt_client
+                        self.storage_path,
+                        self.config,
+                        ttt_client,
+                        changes=self.remote_changes,
                     )
                     self._schedule_service = schedule_service
                     # Wire into match_info_service if the NTFY block already created it
@@ -579,6 +591,9 @@ class SoccerCamApp:
                 clip_processor=self.clip_processor,
                 poll_interval=self.poll_interval,
                 discover_legacy_highlights=not use_shared_session,
+                # TTT's work counter says when tags changed; a moment-tagging
+                # service of its own has none, so it is asked on a timer.
+                changes=self.remote_changes if use_shared_session else None,
             )
 
         # TTT job handler (optional) + single TTTPoller.
@@ -643,14 +658,14 @@ class SoccerCamApp:
                             self, "reprocess_request_processor", None
                         ),
                         schedule_service=getattr(self, "_schedule_service", None),
-                        poll_interval=self.config.ttt.clip_request_poll_interval,
+                        changes=self.remote_changes,
                     )
                     logger.info("TTTPoller initialized")
             except Exception as e:
                 logger.error(f"Failed to initialize TTTPoller: {e}")
 
         # Device link: announce this install (only when it takes remote
-        # processing jobs), heartbeat, run remote commands, and tell the
+        # processing jobs), check in, run remote commands, and tell the
         # camera pollers which cameras this install should poll.
         from video_grouper.task_processors.device_link_processor import (
             DeviceLinkProcessor,
@@ -669,6 +684,9 @@ class SoccerCamApp:
                 if self.ttt_job_processor is not None
                 else None
             ),
+            changes=self.remote_changes,
+            busy=self._remote_work_in_progress,
+            in_game_window=self._in_game_window,
         )
 
         recordings = self.integrations.recordings
@@ -923,6 +941,7 @@ class SoccerCamApp:
                     node_role=self.config.node.role,
                     update_processor=self.update_check_processor,
                     resume_recording=self.video_processor._on_combine_complete,
+                    on_local_action=self.remote_changes.request_check_in,
                 )
 
                 # Pre-create the listening socket with SO_REUSEADDR so
@@ -1055,6 +1074,29 @@ class SoccerCamApp:
         version, not the same one."""
         logger.info("Upgrade spawned; shutting down service to hand off to installer.")
         self._shutdown_event.set()
+
+    def _remote_work_in_progress(self) -> bool:
+        """Remote work is queued or running here: a clip request, a highlight
+        reel, a processing job, a reprocess request, a moment clip. The device
+        link checks in every minute while it is."""
+        for proc in (
+            getattr(self, "clip_request_processor", None),
+            getattr(self, "highlight_reel_processor", None),
+            getattr(self, "reprocess_request_processor", None),
+            getattr(self, "ttt_job_processor", None),
+            getattr(self, "clip_processor", None),
+        ):
+            if proc is None:
+                continue
+            if proc.get_queue_size() > 0 or proc.get_in_progress_summary():
+                return True
+        poller = getattr(self, "ttt_poller", None)
+        return bool(poller is not None and poller.has_work_in_flight())
+
+    def _in_game_window(self) -> bool:
+        """A game on the cached TTT schedule is near or on."""
+        schedule = getattr(self, "_schedule_service", None)
+        return bool(schedule is not None and schedule.in_game_window())
 
     async def _update_quiescence_check(self) -> tuple[bool, str | None]:
         """Tell the auto-upgrade poller whether it's safe to apply.

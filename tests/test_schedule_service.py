@@ -553,3 +553,29 @@ async def test_a_combined_video_without_a_timing_sidecar_uses_the_files_times(tm
         start, end, group_dir=str(group), require_unique_overlap=True
     )
     assert matched is not None and matched["game_id"] == "the-game"
+
+
+def test_no_selectable_team_is_not_retried_until_the_setting_changes(tmp_path):
+    """Several managed teams and none configured: TTT answered, so asking again every few
+    minutes can't help (each ask is a TTT API call). Wait for the team setting to change."""
+    client = MagicMock()
+    client.get_team_assignments.return_value = [{"team_id": "a"}, {"team_id": "b"}]
+    client.get_schedule.return_value = []
+    svc = _mk_service(tmp_path, client=client)
+
+    assert svc.refresh() is False
+    assert svc.refresh_due() is False
+    assert client.get_team_assignments.call_count == 1
+
+    svc._config.ttt.team_id = "b"
+    assert svc.refresh_due() is True
+    assert svc.refresh() is True
+    client.get_schedule.assert_called_once()
+
+
+def test_unreachable_ttt_is_retried_with_backoff(tmp_path):
+    client = MagicMock()
+    client.get_team_assignments.side_effect = RuntimeError("offline")
+    svc = _mk_service(tmp_path, client=client)
+    assert svc.refresh() is False
+    assert svc.refresh_due() is False  # backing off, not hammering

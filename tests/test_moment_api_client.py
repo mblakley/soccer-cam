@@ -81,6 +81,7 @@ class TestGetGameSessionByDir:
         client._client.get.return_value = _error_response()
         result = await client.get_game_session_by_dir("test")
         assert result is None
+        assert client.error_count == 1  # an error, not "no session"
 
 
 # ---------------------------------------------------------------------------

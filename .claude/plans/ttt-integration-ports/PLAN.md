@@ -13,7 +13,7 @@ through ports" (2026-11-27). Pattern precedent: `video_grouper/schedule/`.
 | Port | Job | Replaces |
 |---|---|---|
 | `IAccount` | status, begin/complete sign-in, sign-out | auth_server login paths; owned by the device-sign-in PR (other session), wrapped here |
-| `IDeviceLink` | register device + cameras (idempotent), heartbeat (reply carries camera-enabled + commands), complete_command | register_service, send_heartbeat, update_camera_status, list_machine_cameras, pending/ack/complete command; hand-typed `camera_id` |
+| `IDeviceLink` | register device + cameras (idempotent), check in (reply carries camera-enabled, commands and change counters), complete_command | register_service, send_heartbeat, update_camera_status, list_machine_cameras, pending/ack/complete command; hand-typed `camera_id` (the heartbeat calls became one check-in on 2026-12-04, see `training/docs/DECISIONS.md`) |
 | `IRecordingSink` | recording_found, progress, published, phases | register_recordings, update_recording_step, auto_match_video, game-session phase push |
 | `IWorkSource` | pending, claim, details, progress, blocked, complete, fail — kinds: clip, highlight_reel, process_recording, reprocess | 20 methods across clip requests, reels, jobs, reprocess; `MomentApiClient` |
 | `IEntitlements` | has, license_model, list_plugins, fetch_plugin | check_entitlement, acquire_model_license, plugin list/download |

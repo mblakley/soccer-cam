@@ -9,15 +9,17 @@ import base64
 import functools
 import hashlib
 import importlib
+import ipaddress
 import json
 import logging
+import re
 import secrets
 import ssl
 import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import certifi
 import httpx
@@ -76,6 +78,18 @@ def _decode_jwt_payload(token: str) -> dict[str, Any]:
     return json.loads(payload_bytes)
 
 
+def _token_subject(token: str | None) -> str | None:
+    """The account (``sub``) a JWT names, without verifying it; None when
+    there is no token or it names none."""
+    if not token:
+        return None
+    try:
+        sub = _decode_jwt_payload(token).get("sub")
+    except Exception:
+        return None
+    return str(sub) if sub else None
+
+
 @functools.lru_cache(maxsize=1)
 def _shared_ssl_context() -> ssl.SSLContext:
     """Build the default TLS context once and share it across clients.
@@ -126,6 +140,105 @@ def read_saved_session(token_file: Path, api_base_url: str) -> dict[str, Any] | 
     return data
 
 
+_SYNC_URL_FIELDS = ("check_in_url", "token_url")
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _secure_sync_url(url: str) -> bool:
+    """The session's tokens may go to ``url``: HTTPS, or plain HTTP only to
+    this computer (local development runs the other end on loopback)."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and _is_loopback_host(host)
+
+
+def _sync_config(value: Any) -> dict[str, str] | None:
+    """The session's ``sync`` object when it has every field and its
+    addresses are safe to send the session to, else None."""
+    if not isinstance(value, dict):
+        return None
+    fields = {k: value.get(k) for k in TTTApiClient.SYNC_FIELDS}
+    if not all(isinstance(v, str) and v.strip() for v in fields.values()):
+        return None
+    sync = {k: str(v).strip() for k, v in fields.items()}
+    for name in _SYNC_URL_FIELDS:
+        if not _secure_sync_url(sync[name]):
+            logger.warning(
+                "Team Tech Tools handed out an insecure %s (not HTTPS); this "
+                "install will not check in with it",
+                name,
+            )
+            return None
+    return sync
+
+
+# Error bodies quoted in exceptions and logs are cut to this many characters.
+_MAX_ERROR_BODY = 300
+# A JWT, or a bearer credential, wherever it appears in an echoed body.
+_CREDENTIAL_PATTERNS = (
+    re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"),
+    re.compile(r"(?i)(bearer\s+)[^\s\"',;]+"),
+)
+
+
+def _redacted_body(
+    text: str | None,
+    secrets_: tuple[str | None, ...] = (),
+    limit: int | None = _MAX_ERROR_BODY,
+) -> str:
+    """An error body safe to quote: every credential this client holds
+    (``secrets_``: tokens, the sync key) and anything shaped like one is
+    replaced, and the rest is cut to ``limit`` characters (None: not cut).
+    Redacted first, so a cut can't leave part of a secret behind."""
+    body = text or ""
+    for secret in secrets_:
+        if secret:
+            body = body.replace(secret, "[redacted]")
+    body = _CREDENTIAL_PATTERNS[0].sub("[redacted]", body)
+    body = _CREDENTIAL_PATTERNS[1].sub(r"\1[redacted]", body)
+    if limit is not None and len(body) > limit:
+        body = body[:limit] + "...(truncated)"
+    return body
+
+
+# Error codes a session-renewal refusal carries when the refresh token itself
+# is dead (revoked, expired, already used, its session or user gone): no
+# retry revives it.
+_DEAD_SESSION_CODES = (
+    "invalid_grant",
+    "refresh_token_not_found",
+    "refresh_token_already_used",
+    "session_not_found",
+    "session_expired",
+    "user_not_found",
+    "user_banned",
+)
+
+
+def _session_refused(resp: httpx.Response) -> bool:
+    """The renewal answer says the refresh token is dead for good."""
+    if resp.status_code not in (400, 401, 403):
+        return False
+    return any(code in resp.text for code in _DEAD_SESSION_CODES)
+
+
 def saved_session_path(storage_path: str | Path, api_base_url: str) -> Path:
     """Keep alternate environments away from the default binary's token file."""
     api_base_url = api_base_url.strip().rstrip("/")
@@ -159,16 +272,21 @@ class TTTApiClient:
     Soccer-cam knows only TTT's API URL. Sign-in is TTT's browser flow
     (OAuth 2.0 authorization code + PKCE over a loopback redirect, run by
     ``web/auth_server.py``): :meth:`begin_sign_in` builds the URL to open,
-    :meth:`complete_sign_in` redeems the code. Tokens are stored on disk and
-    refreshed through TTT's ``/api/device-auth/refresh`` before API calls; what
-    TTT uses behind those endpoints is not soccer-cam's concern.
+    :meth:`complete_sign_in` redeems the code. The session TTT hands back
+    carries ``sync``: where this install checks in (:meth:`check_in`) and
+    renews its session, and the key those two calls send. They are opaque
+    config, kept with the tokens on disk; what serves them is TTT's concern.
     """
 
     # Refresh this many seconds before the access token expires.
     REFRESH_MARGIN_SECONDS = 60.0
-    # After a failed refresh, ensure_signed_in waits this long before trying
-    # again (the install is often offline at the field).
+    # After a failed refresh, wait this long before the next attempt, doubling
+    # with each failure in a row up to REFRESH_BACKOFF_MAX_SECONDS (the install
+    # is often offline at the field).
     REFRESH_BACKOFF_SECONDS = 60.0
+    REFRESH_BACKOFF_MAX_SECONDS = 600.0
+    # The fields of the session's ``sync`` object, all required.
+    SYNC_FIELDS = ("check_in_url", "token_url", "api_key")
 
     def __init__(self, api_base_url: str, storage_path: str) -> None:
         self.api_base_url = api_base_url.strip().rstrip("/")
@@ -185,8 +303,17 @@ class TTTApiClient:
         # Serialises refreshes: the ports call in from several threads, and a
         # refresh token may only be spent once.
         self._auth_lock = threading.Lock()
-        # time.monotonic() before which ensure_signed_in won't try a refresh.
+        # Guards the session fields themselves (never held across a network
+        # call): a sign-in another instance saved is loaded from disk by any
+        # thread, and a request must take its token, sync addresses and key
+        # from one session, not half from the next (_session_snapshot).
+        self._state_lock = threading.RLock()
+        # time.monotonic() before which no refresh is tried, and the failed
+        # refreshes in a row that set it.
         self._refresh_retry_at = 0.0
+        self._refresh_failures = 0
+        # {check_in_url, token_url, api_key} from the sign-in (None: none).
+        self._sync: dict[str, str] | None = None
 
         self._http = httpx.Client(timeout=30.0, verify=_shared_ssl_context())
 
@@ -198,14 +325,23 @@ class TTTApiClient:
 
     def _load_tokens(self) -> None:
         """Load stored tokens from disk, if available."""
-        try:
-            self._token_mtime = self._token_file.stat().st_mtime
-        except OSError:
-            self._token_mtime = None
-        data = read_saved_session(self._token_file, self.api_base_url) or {}
-        self._access_token = data.get("access_token")
-        self._refresh_token_value = data.get("refresh_token")
-        self._expires_at = data.get("expires_at")
+        with self._state_lock:
+            try:
+                self._token_mtime = self._token_file.stat().st_mtime
+            except OSError:
+                self._token_mtime = None
+            data = read_saved_session(self._token_file, self.api_base_url) or {}
+            self._access_token = data.get("access_token")
+            self._refresh_token_value = data.get("refresh_token")
+            self._expires_at = data.get("expires_at")
+            self._sync = _sync_config(data.get("sync"))
+
+    def _session_snapshot(
+        self,
+    ) -> tuple[str | None, str | None, dict[str, str] | None]:
+        """(access token, refresh token, sync) of one and the same session."""
+        with self._state_lock:
+            return self._access_token, self._refresh_token_value, self._sync
 
     def _save_tokens(self) -> None:
         """Persist current tokens to disk."""
@@ -215,6 +351,7 @@ class TTTApiClient:
             "access_token": self._access_token,
             "refresh_token": self._refresh_token_value,
             "expires_at": self._expires_at,
+            "sync": self._sync,
         }
         self._token_file.write_text(json.dumps(data), encoding="utf-8")
         self._token_mtime = self._token_file.stat().st_mtime
@@ -227,28 +364,44 @@ class TTTApiClient:
         server); each loaded tokens once at construction, so a later browser
         sign-in never reached them.
         """
-        try:
-            mtime = self._token_file.stat().st_mtime
-        except OSError:
-            if self._token_mtime is not None:  # file removed: signed out
-                self._access_token = self._refresh_token_value = None
-                self._expires_at = self._token_mtime = None
-            return
-        if mtime != self._token_mtime:
-            self._load_tokens()
+        with self._state_lock:
+            try:
+                mtime = self._token_file.stat().st_mtime
+            except OSError:
+                if self._token_mtime is not None:  # file removed: signed out
+                    self._access_token = self._refresh_token_value = None
+                    self._expires_at = self._token_mtime = None
+                    self._sync = None
+                return
+            if mtime != self._token_mtime:
+                self._load_tokens()
 
     def _store_auth_response(self, data: dict[str, Any]) -> None:
-        """Store an ``{access_token, refresh_token, expires_in}`` response."""
-        self._access_token = data["access_token"]
-        self._refresh_token_value = data["refresh_token"]
+        """Store an ``{access_token, refresh_token, expires_in, sync?}`` response.
+
+        A renewal carries no ``sync``: the sign-in's is kept."""
+        access_token = data["access_token"]
         try:
-            payload = _decode_jwt_payload(self._access_token)
-            self._expires_at = float(payload["exp"])
+            expires_at = float(_decode_jwt_payload(access_token)["exp"])
         except (ValueError, KeyError):
             # The token is opaque to us; fall back to the advertised lifetime.
-            self._expires_at = time.time() + data.get("expires_in", 3600)
-        self._refresh_retry_at = 0.0  # a new session ends any refresh backoff
-        self._save_tokens()
+            expires_at = time.time() + data.get("expires_in", 3600)
+        sync = _sync_config(data.get("sync"))
+        with self._state_lock:
+            self._access_token = access_token
+            self._refresh_token_value = data["refresh_token"]
+            self._expires_at = expires_at
+            if sync is not None:
+                self._sync = sync
+            # A new session ends any refresh backoff.
+            self._refresh_retry_at = 0.0
+            self._refresh_failures = 0
+            self._save_tokens()
+
+    def has_sync(self) -> bool:
+        """The session says where to check in (no network)."""
+        self._sync_from_disk()
+        return self._sync is not None
 
     def has_session(self) -> bool:
         """True when signed in (the access token may still need a refresh)."""
@@ -286,12 +439,14 @@ class TTTApiClient:
 
     def _clear_session_locked(self) -> None:
         """clear_session, for a caller already holding the refresh lock."""
-        self._access_token = None
-        self._refresh_token_value = None
-        self._expires_at = None
-        self._token_mtime = None
-        if read_saved_session(self._token_file, self.api_base_url) is not None:
-            self._token_file.unlink(missing_ok=True)
+        with self._state_lock:
+            self._access_token = None
+            self._refresh_token_value = None
+            self._expires_at = None
+            self._token_mtime = None
+            self._sync = None
+            if read_saved_session(self._token_file, self.api_base_url) is not None:
+                self._token_file.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # Auth (TTT device sign-in)
@@ -368,21 +523,33 @@ class TTTApiClient:
             self._refresh_locked()
 
     def _refresh_locked(self) -> None:
-        if not self._refresh_token_value:
+        _, refresh, sync = self._session_snapshot()
+        if not refresh:
             raise TTTApiError("No refresh token available; sign in to TTT first")
-        sent = self._refresh_token_value
+        if sync is None:
+            # Saved by a version from before the session carried its renewal
+            # address: it can't be renewed. Sign out so the install asks for a
+            # fresh sign-in instead of looking signed in.
+            logger.warning(
+                "This install's Team Tech Tools session can't be renewed; sign in "
+                "to Team Tech Tools again"
+            )
+            self._clear_session_locked()  # already under the refresh lock
+            raise TTTApiError("Session has no renewal address; sign in again")
+        sent = refresh
         resp = self._http.post(
-            f"{self.api_base_url}/api/device-auth/refresh",
-            json={"refresh_token": self._refresh_token_value},
+            self._sync_url("token_url", sync=sync),
+            headers={"apikey": self._sync_key(sync)},
+            json={"refresh_token": refresh},
         )
         if resp.status_code != 200:
-            if resp.status_code == 403 and "invalid_grant" in resp.text:
-                # TTT refused the refresh token itself (revoked, expired, or the account
-                # can no longer sign in): no retry can revive it. Sign out so the install
-                # asks for a fresh sign-in instead of retrying every minute while still
-                # looking signed in. (Run under the token-file lock after re-reading the
-                # file, so this is the newest refresh token, not one another client
-                # already rotated.)
+            if _session_refused(resp):
+                # The refresh token itself was refused (revoked, expired, already
+                # used, or the account can no longer sign in): no retry can revive
+                # it. Sign out so the install asks for a fresh sign-in instead of
+                # retrying while still looking signed in. (Run under the
+                # token-file lock after re-reading the file, so this is the
+                # newest refresh token, not one another client already rotated.)
                 self._sync_from_disk()
                 if self._refresh_token_value == sent:
                     logger.warning(
@@ -390,13 +557,35 @@ class TTTApiClient:
                         "Tools again"
                     )
                     self._clear_session_locked()  # already under the refresh lock
+            body = _redacted_body(resp.text, (refresh, sync["api_key"]))
             raise TTTApiError(
-                f"Token refresh failed (HTTP {resp.status_code}): {resp.text}",
+                f"Token refresh failed (HTTP {resp.status_code}): {body}",
                 status_code=resp.status_code,
-                response_body=resp.text,
+                response_body=body,
             )
         self._store_auth_response(resp.json())
         logger.debug("TTT token refreshed successfully")
+
+    @staticmethod
+    def _sync_url(name: str, *, sync: dict[str, str] | None) -> str:
+        """One of the session's sync addresses (``check_in_url`` /
+        ``token_url``) from ``sync`` (a :meth:`_session_snapshot`), exactly as
+        TTT handed it out."""
+        if sync is None:
+            raise TTTApiError("Not signed in to TTT")
+        return sync[name]
+
+    def _refresh_backoff(self) -> float:
+        """Count a failed refresh; the seconds until the next may be tried."""
+        self._refresh_failures += 1
+        # The exponent is capped too: past ~1,024 failures 2 ** n no longer
+        # fits a float, and min() would come too late.
+        wait = min(
+            self.REFRESH_BACKOFF_SECONDS * 2 ** min(self._refresh_failures - 1, 32),
+            self.REFRESH_BACKOFF_MAX_SECONDS,
+        )
+        self._refresh_retry_at = time.monotonic() + wait
+        return wait
 
     def is_authenticated(self) -> bool:
         """True when the access token is present and unexpired (no refresh).
@@ -422,9 +611,10 @@ class TTTApiClient:
         first when it has expired (or is about to) and a refresh token is held.
 
         Never raises. After a failed refresh no new attempt is made for
-        ``REFRESH_BACKOFF_SECONDS`` (offline at the field, every caller would
-        otherwise retry on every call). Thread-safe. May make one network call,
-        so async callers run it off the event loop.
+        ``REFRESH_BACKOFF_SECONDS``, doubling with each failure in a row up to
+        ``REFRESH_BACKOFF_MAX_SECONDS`` (offline at the field, every caller
+        would otherwise retry on every call). Thread-safe. May make one network
+        call, so async callers run it off the event loop.
         """
         try:
             with self._auth_lock:
@@ -438,12 +628,9 @@ class TTTApiClient:
                 try:
                     self.refresh_token()
                 except Exception as exc:
-                    self._refresh_retry_at = (
-                        time.monotonic() + self.REFRESH_BACKOFF_SECONDS
-                    )
                     logger.warning(
                         "TTT: session refresh failed (next try in %ds): %s",
-                        int(self.REFRESH_BACKOFF_SECONDS),
+                        int(self._refresh_backoff()),
                         exc,
                     )
                     return self.is_authenticated()
@@ -457,13 +644,7 @@ class TTTApiClient:
         with self._auth_lock:
             self._sync_from_disk()
             access_token = self._access_token
-        if not access_token:
-            return None
-        try:
-            payload = _decode_jwt_payload(access_token)
-        except Exception:
-            return None
-        return payload.get("sub")
+        return _token_subject(access_token)
 
     def close(self) -> None:
         """Release the connection pool when a short-lived client is finished."""
@@ -511,9 +692,7 @@ class TTTApiClient:
                 try:
                     self.refresh_token()
                 except Exception:
-                    self._refresh_retry_at = (
-                        time.monotonic() + self.REFRESH_BACKOFF_SECONDS
-                    )
+                    self._refresh_backoff()
                     raise
 
     # ------------------------------------------------------------------
@@ -546,14 +725,72 @@ class TTTApiClient:
                     self._expires_at = 1.0
             self._mark_rejected_on_disk(rejected)
         if resp.status_code >= 400:
+            # Not cut: callers read TTT's error detail from it.
+            body = _redacted_body(
+                resp.text, (headers["Authorization"][7:],), limit=None
+            )
             raise TTTApiError(
-                f"TTT API error {method} {url} (HTTP {resp.status_code}): {resp.text}",
+                f"TTT API error {method} {url} (HTTP {resp.status_code}): {body}",
                 status_code=resp.status_code,
-                response_body=resp.text,
+                response_body=body,
             )
         if resp.status_code == 204:
             return None
         return resp.json()
+
+    # The key check_in adds to its reply: the account (JWT ``sub``) of the
+    # session the check-in was sent with. Set here, never taken from the reply.
+    CHECK_IN_ACCOUNT_KEY = "_sent_as_account"
+
+    def check_in(self, body: dict[str, Any]) -> dict[str, Any]:
+        """This install's check-in, at the address the session names.
+
+        ``body``: ``{p_machine_id, p_service_id?, p_next_check_in_seconds,
+        p_health?, p_cameras: [{camera_id, reachable?}]}``. The reply is one of
+        ``{registered: false}``, ``{throttled: true, retry_after_seconds}`` or
+        ``{registered, work_version, schedule_version, next_report_due_at,
+        commands, cameras}``, plus ``CHECK_IN_ACCOUNT_KEY``: the account the
+        check-in was sent as (from the very token sent, so a sign-in landing
+        meanwhile can't mislabel it; None for a token that names none).
+        Raises :class:`TTTApiError` (no session, no sync address, an HTTP
+        error) like any other call.
+        """
+        self._ensure_auth()
+        # One session's token, address and key together: another thread may
+        # load a different sign-in from disk at any moment.
+        token, refresh, sync = self._session_snapshot()
+        if not token:
+            raise TTTApiError("Not signed in to TTT")
+        url = self._sync_url("check_in_url", sync=sync)
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "apikey": self._sync_key(sync),
+        }
+        resp = self._http.post(url, headers=headers, json=body)
+        if resp.status_code == 401:
+            with self._auth_lock, self._state_lock:
+                if token == self._access_token:
+                    self._expires_at = 1.0
+            self._mark_rejected_on_disk(token)
+        if resp.status_code >= 400:
+            text = _redacted_body(resp.text, (token, refresh, headers["apikey"]))
+            raise TTTApiError(
+                f"TTT check-in failed (HTTP {resp.status_code}): {text}",
+                status_code=resp.status_code,
+                response_body=text,
+            )
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise TTTApiError("TTT check-in reply was not an object")
+        data[self.CHECK_IN_ACCOUNT_KEY] = _token_subject(token)
+        return data
+
+    @staticmethod
+    def _sync_key(sync: dict[str, str] | None) -> str:
+        if sync is None:
+            raise TTTApiError("Not signed in to TTT")
+        return sync["api_key"]
 
     # ------------------------------------------------------------------
     # Public API methods
@@ -1254,35 +1491,8 @@ class TTTApiClient:
         return self._request("GET", url)
 
     # ------------------------------------------------------------------
-    # Camera status & config
+    # Camera config
     # ------------------------------------------------------------------
-
-    def update_camera_status(
-        self,
-        camera_id: str,
-        status: str,
-        firmware_version: str | None = None,
-        error_message: str | None = None,
-        reachable: bool | None = None,
-    ) -> dict[str, Any] | None:
-        """Report a camera to TTT: whether this install reached it on its
-        latest poll (``reachable``; None makes no claim about contact). No
-        timestamp is sent: TTT times the report by its own clock.
-
-        PATCH {api_base_url}/api/internal/device-link/camera-status
-        """
-        url = f"{self.api_base_url}/api/internal/device-link/camera-status"
-        data: dict[str, Any] = {
-            "camera_id": camera_id,
-            "status": status,
-            "reachable": reachable,
-        }
-        if firmware_version:
-            data["firmware_version"] = firmware_version
-        if error_message:
-            data["error_message"] = error_message
-        logger.debug("Updating camera status for %s: %s", camera_id, status)
-        return self._request("PATCH", url, json=data)
 
     def get_camera_config(self, camera_id: str) -> dict[str, Any] | None:
         """Fetch camera config from TTT.
@@ -1410,18 +1620,6 @@ class TTTApiClient:
         )
         return self._request("POST", url, json={"video_url": video_url})
 
-    def enhanced_heartbeat(
-        self, service_id: str, metrics: dict
-    ) -> dict[str, Any] | None:
-        """Send enhanced heartbeat with system metrics.
-
-        PATCH {api_base_url}/api/internal/device-link/heartbeat-enhanced
-        """
-        url = f"{self.api_base_url}/api/internal/device-link/heartbeat-enhanced"
-        data = {"service_id": service_id, **metrics}
-        logger.debug("Sending enhanced heartbeat for service %s", service_id)
-        return self._request("PATCH", url, json=data)
-
     def get_auto_record_rules(self, camera_id: str) -> dict[str, Any] | None:
         """Get auto-record rules for a camera.
 
@@ -1429,15 +1627,6 @@ class TTTApiClient:
         """
         url = f"{self.api_base_url}/api/internal/device-link/auto-record-rules"
         logger.debug("Fetching auto-record rules for camera %s", camera_id)
-        return self._request("GET", url, params={"camera_id": camera_id})
-
-    def get_pending_commands(self, camera_id: str) -> list[dict[str, Any]] | None:
-        """Get pending commands for a camera.
-
-        GET {api_base_url}/api/internal/device-link/pending-commands?camera_id=
-        """
-        url = f"{self.api_base_url}/api/internal/device-link/pending-commands"
-        logger.debug("Fetching pending commands for camera %s", camera_id)
         return self._request("GET", url, params={"camera_id": camera_id})
 
     def acknowledge_command(self, command_id: str) -> dict[str, Any] | None:
@@ -1497,7 +1686,7 @@ class TTTApiClient:
         dest_path.write_bytes(resp.content)
 
     # ------------------------------------------------------------------
-    # Service registration & heartbeat
+    # Device and service registration
     # ------------------------------------------------------------------
 
     def register_device(
@@ -1545,16 +1734,6 @@ class TTTApiClient:
         body = {"machine_name": machine_name, "capabilities": capabilities}
         logger.debug("Registering service '%s' at %s", machine_name, url)
         return self._request("POST", url, json=body)
-
-    def send_heartbeat(self, service_id: str, status: str = "online") -> Any:
-        """Send heartbeat to TTT.
-
-        PATCH {api_base_url}/api/internal/device-link/heartbeat?service_id={service_id}
-        """
-        url = f"{self.api_base_url}/api/internal/device-link/heartbeat"
-        params = {"service_id": service_id}
-        logger.debug("Sending heartbeat for service %s", service_id)
-        return self._request("PATCH", url, params=params)
 
     # ------------------------------------------------------------------
     # Processing jobs
@@ -1723,11 +1902,6 @@ class TTTApiClient:
         return self._request(
             "POST", url, json={"machine_id": machine_id, "machine_name": machine_name}
         )
-
-    def list_machine_cameras(self) -> list[dict[str, Any]]:
-        """Get per-camera enable state across all machines."""
-        url = f"{self.api_base_url}/api/device-link/machine-cameras"
-        return self._request("GET", url)
 
     def enable_camera_on_machine(
         self, camera_id: str, machine_id: str

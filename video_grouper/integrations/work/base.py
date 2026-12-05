@@ -52,6 +52,11 @@ class WorkItem:
 
 
 class IWorkSource(Provider, ABC):
+    # Whether the last ``pending()`` heard from every kind it asked about
+    # (False: one failed to list, or nobody is signed in). A caller that lists
+    # only when something changed lists again after a failure.
+    last_pending_complete: bool = True
+
     @abstractmethod
     async def pending(self, kinds: Collection[str] | None = None) -> list[WorkItem]:
         """Work waiting for this install, of the given ``kinds`` (all when None).

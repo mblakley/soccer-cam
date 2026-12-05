@@ -157,7 +157,31 @@ async def test_reprocess_queue_failure_is_quiet(caplog):
     with caplog.at_level(logging.DEBUG):
         assert await source.pending([REPROCESS]) == []
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert any("reprocess: queue poll failed" in r.message for r in caplog.records)
+    assert any("reprocess: queue poll refused" in r.message for r in caplog.records)
+    # An answer, not a failure: nothing to ask again about.
+    assert source.last_pending_complete is True
+
+
+@pytest.mark.asyncio
+async def test_a_kind_that_fails_to_list_marks_the_listing_incomplete():
+    source, client = _source()
+    client.get_pending_clip_requests.side_effect = TTTApiError("down", status_code=503)
+    client.get_reprocess_queue.return_value = []
+    assert await source.pending([CLIP, REPROCESS]) == []
+    assert source.last_pending_complete is False
+
+    client.get_pending_clip_requests.side_effect = None
+    client.get_pending_clip_requests.return_value = []
+    await source.pending([CLIP, REPROCESS])
+    assert source.last_pending_complete is True
+
+
+@pytest.mark.asyncio
+async def test_signed_out_listing_is_incomplete():
+    source, client = _source()
+    client.ensure_signed_in.return_value = False
+    assert await source.pending([CLIP]) == []
+    assert source.last_pending_complete is False
 
 
 @pytest.mark.asyncio
@@ -241,6 +265,37 @@ async def test_recorded_work_survives_a_legacy_queue_failure():
     ]
     (item,) = await source.pending([CLIP])
     assert item.id == "exact"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_rows", [[], [{"id": "old"}]])
+async def test_one_failed_clip_queue_makes_the_listing_incomplete(legacy_rows):
+    """The legacy queue answers (even with nothing), the recorded one times
+    out: its work is unknown, so the listing must not count as complete, or
+    the poller marks the counter seen and the recorded clip is missed."""
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_pending_clip_requests.return_value = legacy_rows
+    client.get_recorded_clip_requests.side_effect = TimeoutError("timed out")
+    items = await source.pending([CLIP])
+    assert [i.id for i in items] == [r["id"] for r in legacy_rows]
+    assert source.last_pending_complete is False
+
+    client.get_recorded_clip_requests.side_effect = None
+    client.get_recorded_clip_requests.return_value = []
+    await source.pending([CLIP])
+    assert source.last_pending_complete is True
+
+
+@pytest.mark.asyncio
+async def test_a_missing_recorded_route_is_an_answer_not_a_failure():
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.get_recorded_clip_requests.side_effect = TTTApiError(
+        "not found", status_code=404
+    )
+    await source.pending([CLIP])
+    assert source.last_pending_complete is True
 
 
 @pytest.mark.asyncio

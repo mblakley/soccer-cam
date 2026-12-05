@@ -38,6 +38,10 @@ class _SessionAuth(httpx.Auth):
 class MomentApiClient:
     """HTTP client for the team-tech-tools moment tagging API."""
 
+    # Requests that failed (and were answered as "nothing"), so a caller can
+    # tell an empty answer from an error.
+    error_count = 0
+
     def __init__(
         self,
         api_base_url: str,
@@ -88,6 +92,7 @@ class MomentApiClient:
             sessions = resp.json()
             return sessions[0] if sessions else None
         except httpx.HTTPError as exc:
+            self.error_count += 1
             logger.error(
                 "Failed to get game session by dir %s: %s", recording_group_dir, exc
             )
@@ -123,6 +128,7 @@ class MomentApiClient:
             resp.raise_for_status()
             return [{**tag, "retry_safe_clip": True} for tag in resp.json()]
         except httpx.HTTPError as exc:
+            self.error_count += 1
             logger.error(
                 "Failed to get pending tags for session %s: %s", game_session_id, exc
             )
@@ -149,6 +155,7 @@ class MomentApiClient:
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
+            self.error_count += 1
             logger.error("Failed to update tag offset %s: %s", tag_id, exc)
             return None
 
@@ -187,6 +194,7 @@ class MomentApiClient:
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
+            self.error_count += 1
             logger.error("Failed to create clip for tag %s: %s", moment_tag_id, exc)
             return None
 
@@ -214,6 +222,7 @@ class MomentApiClient:
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
+            self.error_count += 1
             if strict and (
                 not isinstance(exc, httpx.HTTPStatusError)
                 or exc.response.status_code != 404
@@ -266,6 +275,7 @@ class MomentApiClient:
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
+            self.error_count += 1
             logger.error("Failed to get pending highlights: %s", exc)
             return []
 
@@ -284,6 +294,7 @@ class MomentApiClient:
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
+            self.error_count += 1
             logger.error("Failed to get highlight clips %s: %s", highlight_id, exc)
             return []
 
