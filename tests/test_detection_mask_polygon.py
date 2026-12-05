@@ -39,14 +39,24 @@ def test_line_margin_leaves_the_far_touchline_alone():
     assert np.allclose(m1[6:9], base[6:9])
 
 
-def test_clip_far_wedge_keeps_far_corners_on_the_end_lines():
+def test_clip_far_wedge_removes_the_ground_wedge_and_keeps_the_lift():
+    base = far_margin_polygon(POLY, 400.0)
     m = detection_mask_polygon(POLY, 400.0, clip_far_wedge=True)
-    for far, near in ((5, 4), (9, 0)):
-        a, b = POLY[near], POLY[far]
-        cross = (b[0] - a[0]) * (m[far, 1] - a[1]) - (b[1] - a[1]) * (m[far, 0] - a[0])
-        assert abs(cross) < 1e-6 * np.linalg.norm(b - a) ** 2
-        assert m[far, 1] == far_margin_polygon(POLY, 400.0)[far, 1]
-    # the control's wedge behind the right end line, near the far corner, is gone
-    wedge = (6150.0, 600.0)
-    assert _inside(far_margin_polygon(POLY, 400.0), wedge)
+    assert len(m) == 12
+    # behind the right goal line, between the drawn end line and the rotated one
+    wedge = (6600.0, 1000.0)
+    assert _inside(base, wedge)
     assert not _inside(m, wedge)
+    # the lift above the far corners stays (airborne / very far balls)
+    for dome in ((6150.0, 450.0), (1530.0, 450.0), (3840.0, 400.0)):
+        assert _inside(base, dome)
+        assert _inside(m, dome)
+    # inside the field nothing changes
+    assert _inside(m, (3840.0, 1300.0))
+
+
+def test_m1w_widens_lines_on_the_clipped_outline():
+    diam = build_field_geometry(POLY).expected_ball_diameter_px(POLY[2:3])[0]
+    m1w = detection_mask_polygon(POLY, 400.0, 1.0, True)
+    assert _inside(m1w, (3840.0, 2040.0 + 0.6 * diam))
+    assert not _inside(m1w, (6600.0, 1000.0))

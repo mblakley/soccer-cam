@@ -98,39 +98,38 @@ def detection_mask_polygon(
     """The detection mask's polygon for a 10-point field outline (0-4 near touchline, 5-9 far).
 
     ``far_margin`` lifts the far touchline as :func:`far_margin_polygon` does. That lift also
-    rotates each end-line edge outward, adding a wedge behind the goal toward the far corner;
-    ``clip_far_wedge`` instead moves each lifted far corner along its own end line, so the end
-    lines are extended, not rotated. ``line_margin_balls`` pushes the near touchline and both
-    end lines outward by that many ball diameters, scaled by perspective at each vertex (the
-    far touchline keeps only ``far_margin``). The outline is drawn on the painted lines, so a
-    ball on a line is otherwise half masked (EXP-MASK-1). Defaults reproduce
-    :func:`far_margin_polygon`.
+    rotates each end-line edge outward, adding a ground wedge behind the goal line toward the
+    far corner. ``clip_far_wedge`` removes that wedge and keeps the lift: each end line runs
+    as drawn up to its far corner, then the outline goes straight up to the lifted corner
+    (12 points). ``line_margin_balls`` pushes the near touchline and both end lines outward by
+    that many ball diameters, scaled by perspective at each vertex; the far touchline keeps
+    only ``far_margin``. The outline is drawn on the painted lines, so a ball on a line is
+    otherwise half masked (EXP-MASK-1). Defaults reproduce :func:`far_margin_polygon`.
     """
     raw = np.asarray(polygon, dtype=np.float64)
     poly = far_margin_polygon(raw, far_margin)
     if len(poly) != 10 or (line_margin_balls <= 0 and not clip_far_wedge):
         return poly
+    # edge i runs vertex i -> i+1; push the near touchline and the two end lines
+    pushed = {0, 1, 2, 3, 4, 9}
     if clip_far_wedge:
-        for far, near in ((5, 4), (9, 0)):
-            d = raw[far] - raw[near]
-            if abs(d[1]) > 1e-6:
-                t = (poly[far, 1] - raw[near, 1]) / d[1]
-                poly[far, 0] = raw[near, 0] + t * d[0]
+        poly = np.vstack([poly[:5], raw[5:6], poly[5:10], raw[9:10]])
+        pushed = {0, 1, 2, 3, 4, 11}  # 4 -> raw far corner, raw far corner -> 0
     if line_margin_balls <= 0:
         return poly
     from video_grouper.inference.world_geometry import (
         build_field_geometry,  # noqa: PLC0415
     )
 
-    diam = build_field_geometry(raw).expected_ball_diameter_px(raw)
+    # ball size from the ground outline (a lifted point can sit above the horizon)
+    ground = raw if len(poly) == 10 else raw[[0, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 9]]
+    diam = build_field_geometry(raw).expected_ball_diameter_px(ground)
     n = len(poly)
     area2 = sum(
         poly[i, 0] * poly[(i + 1) % n, 1] - poly[(i + 1) % n, 0] * poly[i, 1]
         for i in range(n)
     )
     sign = 1.0 if area2 > 0 else -1.0  # outward normal side for this winding
-    # edge i runs vertex i -> i+1; far touchline edges 5-6 .. 8-9 keep no extra margin
-    pushed = set(range(0, 5)) | {9}
     normals = []
     for i in range(n):
         e = poly[(i + 1) % n] - poly[i]
