@@ -542,6 +542,28 @@ Preliminary window, re-costed this way (stride 8, so 13,143 detected frames per 
 3.0 h. Stride 4 doubles the frame count; whether the per-frame cost then falls (each window covers
 half the motion) is measured on the whole game.
 
+**Added 2026-12-05 (Mark: "Yes, keep experimenting!"), before any whole-game run: graded
+scales and a near-band model.**
+- **Graded scales.** Each 560 px tile of the product grid gets a source scale from the expected
+  ball size at its centre. It runs at the largest source tile in {560, 840, 1120, 1680} (each
+  resized to 512) that keeps the ball at least `m` px at the model input (ball px x 512 / source
+  px). Grid: `m` {4.5, 5.5, 7}, alone and with the tracked grid. Cost per 560 tile is (560 /
+  source px)^2: 1, 0.44, 0.25, 0.11. On Spencerport the 4 tile rows have median expected balls of
+  about 6 / 10 / 15 / 16 px (ranges 4.6-9.2, 8.5-14.5, 13.2-20.4, 13.5-20.7). The replay takes
+  each scale's candidates from a whole-band dump at that scale, inside the 560 tiles assigned to it.
+  **GPU dumps needed** (3-epoch B, SPC stride-8 window, same producer as 1120 with the overlap
+  scaled): 840 px / overlap 96 (20 tiles per frame, about 10 min) and 1680 px / overlap 192
+  (5 tiles, about 3 min). The whole-game versions with the final B are queued only if the window
+  shows a gain over the 560/1120 split.
+- **Near-band model, bound first (CPU, now).** The same replay with the near tiles (>= 12 px)
+  free: B at 1120's candidates at cost 0. Any cheaper near-band model is worth at most this saving
+  at B-at-1120 accuracy. If the bound saves less than 0.1 s per frame on the tracked pick, the
+  near-band model is not pursued for speed.
+- **Near-band model (EXP-BALL-76's family, if the bound is worth it).** A small heatmap model or
+  detector at reduced resolution, run only on the near tiles. It is trained on B's outputs plus
+  human labels and owned by EXP-BALL-76. It replaces B at 1120 on those tiles if it costs less
+  and loses no more than 1 point of near R15 and none of all R15 in the replay.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
