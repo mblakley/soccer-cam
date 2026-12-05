@@ -1221,3 +1221,83 @@ async def test_a_receipt_upload_that_is_the_superseded_video_is_not_reported(
     await _drain(processor, _resume_reel())
     processor.youtube_uploader.upload_video.assert_called_once()
     assert _only(work, "complete")[0]["youtube_video_id"] == "YT_REEL_123"
+
+
+@pytest.mark.asyncio
+async def test_an_upload_that_finishes_after_shutdown_is_still_noted(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The service stops (the awaiting task is cancelled) while the upload thread is still
+    talking to YouTube. The thread notes the id itself, so the next run reports it."""
+    import threading
+
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def _slow_upload(*args, **kwargs):
+        started.set()
+        release.wait(5)
+        finished.set()
+        return "YT_LATE_001"
+
+    uploader = MagicMock()
+    uploader.upload_video = MagicMock(side_effect=_slow_upload)
+    task = asyncio.ensure_future(
+        _drain(
+            _make_processor(tmp_path, work=_work(clips), youtube_uploader=uploader),
+            _resume_reel(),
+        )
+    )
+    assert await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    assert await asyncio.to_thread(finished.wait, 5)
+    for _ in range(50):  # the thread writes the receipt just after the upload returns
+        if (_receipt(tmp_path) or {}).get("youtube_video_id"):
+            break
+        await asyncio.sleep(0.02)
+    assert _receipt(tmp_path)["youtube_video_id"] == "YT_LATE_001"
+
+    work = _work(clips)
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, _resume_reel())
+    processor.youtube_uploader.upload_video.assert_not_called()
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_LATE_001"
+
+
+@pytest.mark.asyncio
+async def test_two_reels_with_one_title_get_separate_cuts(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    work = _work(
+        {"r1": [_make_clip(0, "game-A")], "r2": [_make_clip(1, "game-A", 30, 40)]}
+    )
+    await _drain(
+        _make_processor(tmp_path, work=work),
+        {"id": "r1", "title": "Same"},
+        {"id": "r2", "title": "Same"},
+    )
+    paths = [c.args[0]["file_path"] for c in work.called("complete")]
+    assert len(set(paths)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_source_rendered_again_is_cut_again(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    broadcast = _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+    failing = MagicMock()
+    failing.upload_video = MagicMock(side_effect=RuntimeError("network down"))
+    await _drain(
+        _make_processor(tmp_path, work=_work(clips), youtube_uploader=failing),
+        _resume_reel(),
+    )
+    trims = stub_trim_video.call_count
+    broadcast.write_bytes(b"\x01" * 64)  # the broadcast was rendered again meanwhile
+    await _drain(_make_processor(tmp_path, work=_work(clips)), _resume_reel())
+    assert stub_trim_video.call_count == trims + 1

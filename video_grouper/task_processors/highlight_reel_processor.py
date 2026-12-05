@@ -93,11 +93,19 @@ def reel_source_for(recording_dir: str, clip: dict) -> str | None:
 
 
 def _clips_signature(resolved_sources: list[tuple[dict, str]], extract_offsets) -> list:
-    """What a render receipt answers for: each clip, its cut and its source."""
-    return [
-        [str(clip.get("id")), *extract_offsets(clip), str(source)]
-        for clip, source in resolved_sources
-    ]
+    """What a render receipt answers for: each clip, its cut, and its source file as it is now
+    (a source rendered again at the same path is another cut)."""
+    signature = []
+    for clip, source in resolved_sources:
+        try:
+            stat = os.stat(source)
+            version = [stat.st_size, stat.st_mtime_ns]
+        except OSError:
+            version = [None, None]
+        signature.append(
+            [str(clip.get("id")), *extract_offsets(clip), str(source), *version]
+        )
+    return signature
 
 
 def _receipt_path(storage_path: str, reel_id: str) -> Path:
@@ -365,13 +373,15 @@ class HighlightReelProcessor(QueueProcessor):
 
             # Concatenate via the existing HighlightCompilationTask.
             await self._report_progress(work_item, "concatenating", 0)
-            output_dir = str(Path(self.storage_path) / "highlights")
+            # One folder per reel: the file is named by title, and two reels may share one.
+            output_dir = Path(self.storage_path) / "highlights" / reel_id
+            output_dir.mkdir(parents=True, exist_ok=True)
             task = HighlightCompilationTask(
                 highlight_id=reel_id,
                 title=title,
                 player_name=reel.get("player_name") or "",
                 clip_local_paths=tuple(trimmed_paths),
-                output_dir=output_dir,
+                output_dir=str(output_dir),
             )
             ok = await task.execute()
             if not ok:
@@ -613,16 +623,36 @@ class HighlightReelProcessor(QueueProcessor):
                 if player_name
                 else f"Highlight reel: {reel.get('title') or reel_id}"
             )
-            youtube_video_id = await asyncio.to_thread(
-                self.youtube_uploader.upload_video,
-                final_output_path,
-                title,
-                description,
-                None,  # tags
-                "unlisted",  # privacy_status
-                None,  # playlist_id
-                _on_upload_progress,
-            )
+            storage_path = self.storage_path
+            uploader = self.youtube_uploader
+            cut = final_output_path
+
+            def _upload_and_note() -> str | None:
+                # Noted in the receipt on the upload's own thread, so the id is kept even
+                # when the awaiting task is cancelled (shutdown) while YouTube finishes.
+                video_id = uploader.upload_video(
+                    cut,
+                    title,
+                    description,
+                    None,  # tags
+                    "unlisted",  # privacy_status
+                    None,  # playlist_id
+                    _on_upload_progress,
+                )
+                if video_id:
+                    write_render_receipt(
+                        storage_path,
+                        reel_id,
+                        {
+                            **read_render_receipt(storage_path, reel_id, signature),
+                            "clips": signature,
+                            "rendered": cut,
+                            "youtube_video_id": video_id,
+                        },
+                    )
+                return video_id
+
+            youtube_video_id = await asyncio.to_thread(_upload_and_note)
 
             # `upload_video` returns None on internal exceptions (HttpError /
             # auth refresh failures) instead of raising. Treat that as a
@@ -632,19 +662,6 @@ class HighlightReelProcessor(QueueProcessor):
                 raise RuntimeError(
                     "YouTube upload returned no video id (see soccer-cam logs)"
                 )
-
-            # Kept before reporting: if this run stops now, the next one reports
-            # this upload instead of making another.
-            write_render_receipt(
-                self.storage_path,
-                reel_id,
-                {
-                    **read_render_receipt(self.storage_path, reel_id, signature),
-                    "clips": signature,
-                    "rendered": final_output_path,
-                    "youtube_video_id": youtube_video_id,
-                },
-            )
 
             # Report back.
             await self.work.complete(
