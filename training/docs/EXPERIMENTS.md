@@ -569,6 +569,22 @@ scales and a near-band model.**
   window of a few tiles, which batch padding rounds up anyway. Without tracking it would matter:
   full frame with B at 1120 on near tiles takes 2.38 s, and with the near tiles free 1.87 s.
 
+**Added 2026-12-05 (Mark, via the Orchestrator), before any whole-game run: adaptive stride.**
+The tracked policy also picks the next detected frame. After a frame where a hypothesis was
+confirmed and the ball moves slower than `v_slow` m/s (its velocity through the local px per
+meter), the next detection is `gap_slow` frames later. Otherwise it is the base stride of 4.
+The replay runs on the stride-4 dump, so "fast" cannot go below 4. Grid: `gap_slow` {8, 12} x
+`v_slow` {3, 8} m/s, crossed with the 10 cheapest tracked settings that meet the adopt rule at
+stride 4 on Spencerport (or the 10 best-R15 ones, if fewer than 10 qualify). Scoring:
+- **Tracker:** each GT frame is scored at the nearest detected frame within the largest gap. This is
+  pessimistic for sparse frames, since the product interpolates between them.
+- **Product chain:** `ball_select` upsamples to every frame, so the in-frame share scores stride
+  fairly. It decides between the chosen fixed-stride and adaptive settings.
+- **Cost:** `iris_s` per detected frame times the detected frames, with decode (0.13 s per stride-4
+  frame) as the floor.
+The same adopt rule picks the setting. It is reported with tracked and routing as the best
+combined setting in hours per game.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
