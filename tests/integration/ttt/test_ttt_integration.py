@@ -27,6 +27,7 @@ from .conftest import (
     SYNC_CHECK_IN_URL,
     TEAM_ID,
     TTT_API_URL,
+    check_in_now,
     seed_session,
 )
 
@@ -128,21 +129,21 @@ class TestServiceRegistrationWorkflow:
         # A new machine id: TTT doesn't know it yet.
         assert reply.get("registered") is False
         ttt_client.register_device(machine_id, "integ-test", [])
-        reply = ttt_client.check_in(
+        # Registering counts as contact: TTT throttles a check-in within 15
+        # seconds and says when to come back. check_in_now waits that long.
+        reply = check_in_now(
+            ttt_client,
             {
                 "p_machine_id": machine_id,
                 "p_service_id": sid,
                 "p_next_check_in_seconds": 120,
                 "p_health": {"cpu_usage_percent": 25.5, "version": "2.5.0-test"},
                 "p_cameras": [{"camera_id": CAMERA_ID, "reachable": True}],
-            }
+            },
         )
-        if reply.get("throttled"):
-            assert reply.get("retry_after_seconds", 0) > 0
-        else:
-            assert reply.get("registered") is True
-            assert isinstance(reply.get("work_version"), int)
-            assert isinstance(reply.get("commands"), list)
+        assert reply.get("registered") is True
+        assert isinstance(reply.get("work_version"), int)
+        assert isinstance(reply.get("commands"), list)
 
     def test_05_get_camera_config(self, ttt_client):
         """Fetch camera configuration from TTT."""
@@ -440,13 +441,16 @@ class TestClipRequestWorkflow:
         assert len(segments) == 2  # Seed has 2 segments
 
     def test_03_create_clip_request(self, ttt_client):
-        """Create a new clip request via TTT API."""
+        """Create a new clip request via TTT API, delivered to YouTube: the
+        Free delivery Soccer Cam fulfills. (Drive delivery of raw footage is
+        Premium, needs a linked Drive and a destination folder, and is covered
+        by TTT's own clip-request-delivery E2E.)"""
         result = ttt_client._request(
             "POST",
             f"{TTT_API_URL}/api/clip-requests",
             json={
                 "game_session_id": GAME_SESSION_ID,
-                "delivery_method": "external_storage",
+                "delivery_method": "youtube",
                 "is_compilation": False,
                 "notes": "Integration test clip request",
                 "segments": [
@@ -476,7 +480,7 @@ class TestClipRequestWorkflow:
         req_id = TestClipRequestWorkflow._created_request_id
         result = ttt_client.fulfill_clip_request(
             req_id,
-            "https://drive.google.com/file/d/integ_test_clip",
+            "https://www.youtube.com/watch?v=integTestClip",
             "Integration test: 1 clip extracted",
         )
         assert isinstance(result, dict)
@@ -484,52 +488,102 @@ class TestClipRequestWorkflow:
 
 
 class TestCommandWorkflow:
-    """TTT sends remote command, soccer-cam acknowledges and completes it."""
+    """Commands TTT queues for an install, and the ones it does not.
 
+    Camera commands (restart, start/stop recording, delete old files) go from
+    the camera manager's phone straight to the camera; TTT refuses to queue
+    them (decided 2026-11-28, TTT T3.43). The one command TTT queues is
+    skip_download: an install reports downloads that keep failing, a camera
+    manager gives up on one, and TTT addresses a skip_download command to the
+    install that reported it, handed out at its check-in.
+    """
+
+    _machine_id = None
     _command_id = None
+    _file_name = None
 
-    def test_01_create_command(self, ttt_client):
-        """Create a restart command via TTT cameras API."""
-        result = ttt_client._request(
-            "POST",
-            f"{TTT_API_URL}/api/cameras/commands",
-            json={
-                "camera_id": CAMERA_ID,
-                "command_type": "restart",
-                "parameters": {"reason": "integration test"},
-            },
+    def test_01_camera_commands_are_not_queued(self, ttt_client):
+        """A camera restart is refused: it is not sent through TTT."""
+        with pytest.raises(TTTApiError) as refused:
+            ttt_client._request(
+                "POST",
+                f"{TTT_API_URL}/api/cameras/commands",
+                json={
+                    "camera_id": CAMERA_ID,
+                    "command_type": "restart",
+                    "parameters": {"reason": "integration test"},
+                },
+            )
+        assert refused.value.status_code == 400
+        assert "not sent through Team Tech Tools" in str(refused.value)
+
+    def test_02_skip_of_a_stuck_download_is_queued_for_its_install(self, ttt_client):
+        """The install reports a stuck download; skipping it queues a
+        skip_download command addressed to that install."""
+        machine_id = str(uuid.uuid4())
+        ttt_client.register_device(machine_id, "integ-test-skip", [])
+        file_name = f"integ_{uuid.uuid4().hex[:8]}.dav"
+        reported = ttt_client.report_stuck_downloads(
+            machine_id,
+            [
+                {
+                    "camera_id": CAMERA_ID,
+                    "group_dir": "2026.12.05-10.00.00",
+                    "file_name": file_name,
+                    "recorded_at": datetime.now(UTC).isoformat(),
+                    "failed_attempts": 3,
+                    "error_message": "integration test: download keeps failing",
+                    "last_failed_at": datetime.now(UTC).isoformat(),
+                }
+            ],
         )
-        assert isinstance(result, dict)
-        assert "id" in result
-        TestCommandWorkflow._command_id = result["id"]
+        assert reported["count"] == 1
+        stuck = ttt_client._request(
+            "GET", f"{TTT_API_URL}/api/cameras/{CAMERA_ID}/stuck-downloads"
+        )
+        (row,) = [d for d in stuck if d.get("file_name") == file_name]
+        cmd = ttt_client._request(
+            "POST",
+            f"{TTT_API_URL}/api/cameras/{CAMERA_ID}/stuck-downloads/{row['id']}/skip",
+            json={"reason": "integration test"},
+        )
+        assert cmd["command_type"] == "skip_download"
+        assert cmd["parameters"]["machine_id"] == machine_id
+        assert cmd["parameters"]["file_name"] == file_name
+        TestCommandWorkflow._machine_id = machine_id
+        TestCommandWorkflow._command_id = cmd["id"]
+        TestCommandWorkflow._file_name = file_name
 
-    def test_02_check_in_hands_out_the_command(self, ttt_client):
-        """The next check-in carries the created command."""
+    def test_03_check_in_hands_out_the_command(self, ttt_client):
+        """The install's next check-in carries the skip."""
         if not SYNC_CHECK_IN_URL:
             pytest.skip("TTT_SYNC_CHECK_IN_URL not set")
-        machine_id = str(uuid.uuid4())
-        ttt_client.register_device(machine_id, "integ-test", [])
-        reply = ttt_client.check_in(
+        machine_id = TestCommandWorkflow._machine_id
+        assert machine_id is not None, "No skip queued in the previous test"
+        reply = check_in_now(
+            ttt_client,
             {
                 "p_machine_id": machine_id,
                 "p_next_check_in_seconds": 120,
                 "p_cameras": [{"camera_id": CAMERA_ID}],
-            }
+            },
         )
         cmd_ids = [c.get("id") for c in reply.get("commands", [])]
         assert TestCommandWorkflow._command_id in cmd_ids
 
-    def test_03_acknowledge_command(self, ttt_client):
+    def test_04_acknowledge_command(self, ttt_client):
         """Acknowledge receipt of the command."""
         cmd_id = TestCommandWorkflow._command_id
+        assert cmd_id is not None, "No skip queued"
         result = ttt_client.acknowledge_command(cmd_id)
         assert result is None or isinstance(result, dict)
 
-    def test_04_complete_command(self, ttt_client):
+    def test_05_complete_command(self, ttt_client):
         """Complete the command with a success result."""
         cmd_id = TestCommandWorkflow._command_id
+        assert cmd_id is not None, "No skip queued"
         result = ttt_client.complete_command(
-            cmd_id, {"success": True, "message": "Camera restarting"}
+            cmd_id, {"success": True, "message": "Download skipped"}
         )
         assert result is None or isinstance(result, dict)
 
@@ -588,7 +642,8 @@ class TestErrorDisplayWorkflows:
         TestErrorDisplayWorkflows._error_service_id = svc["id"]
         machine_id = str(uuid.uuid4())
         ttt_client.register_device(machine_id, machine, [])
-        ttt_client.check_in(
+        check_in_now(
+            ttt_client,
             {
                 "p_machine_id": machine_id,
                 "p_service_id": svc["id"],
@@ -600,7 +655,7 @@ class TestErrorDisplayWorkflows:
                     "error_count_24h": 3,
                     "version": "test",
                 },
-            }
+            },
         )
 
         alerts = ttt_client._request(
@@ -800,8 +855,9 @@ class TestMomentTagsAndClips:
         )
         assert isinstance(result, dict)
 
-    def test_03_create_moment_clip(self, ttt_client):
-        """Create a clip record for a moment tag."""
+    def test_03_create_moment_clip(self, ttt_client, premium_team):
+        """Create a clip record for a moment tag (moment clips are Premium on
+        the team)."""
         result = ttt_client.create_moment_clip(
             MOMENT_TAG_1_ID, GAME_SESSION_ID, 110.0, 140.0, 30.0
         )
@@ -809,7 +865,7 @@ class TestMomentTagsAndClips:
         assert "id" in result
         TestMomentTagsAndClips._clip_id = result["id"]
 
-    def test_04_update_moment_clip(self, ttt_client):
+    def test_04_update_moment_clip(self, ttt_client, premium_team):
         """Update clip status to ready."""
         clip_id = TestMomentTagsAndClips._clip_id
         assert clip_id is not None, "Clip not created in previous test"
