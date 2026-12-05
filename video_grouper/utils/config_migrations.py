@@ -248,7 +248,9 @@ def _v5_team_game_privacy(
             "on",
         )
 
-    if on("TTT") and on("YOUTUBE"):
+    # Linked to Team Tech Tools: the notice shows once YouTube uploads are on
+    # (now or later), so the change is never silent.
+    if on("TTT"):
         youtube["team_game_notice"] = "pending"
     return raw
 

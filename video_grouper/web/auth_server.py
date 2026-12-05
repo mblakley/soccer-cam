@@ -679,20 +679,19 @@ def _render_team_game_notice(config_path: Path | None) -> str:
     except Exception as exc:  # noqa: BLE001 -- the dashboard must still render
         logger.debug("could not read the team game notice: %s", exc)
         return ""
-    if youtube.team_game_notice != "pending":
+    if youtube.team_game_notice != "pending" or not youtube.enabled:
+        # Shown once YouTube uploads are on, whenever that is.
         return ""
+    from video_grouper.web.setup.router import team_sharing_note
+
     return (
         '<div class="banner">'
         "<strong>Team games now upload to YouTube as "
         f"{html.escape(youtube.team_game_privacy.capitalize())}.</strong> "
-        "Full-game videos of recordings linked to your team's scheduled games "
-        "use this setting, so teammates can play both views from the game "
-        "page. Anyone who has the link can watch an Unlisted video. Videos "
-        "already on YouTube keep their visibility, and recordings not linked "
-        "to a team game keep your usual setting "
-        f"({html.escape(youtube.privacy_status)}). Change either in "
-        '<a href="/config#YOUTUBE">Settings</a> under YouTube '
-        "(<code>team_game_privacy</code>, <code>privacy_status</code>)."
+        + team_sharing_note(youtube.team_game_privacy, youtube.privacy_status)
+        .removeprefix('<p class="muted">')
+        .removesuffix("</p>")
+        + " Videos already on YouTube keep their visibility."
         '<form method="post" action="/notices/team-game-privacy" class="inline">'
         '<button type="submit" class="btn btn-sm btn-ghost">Got it</button>'
         "</form></div>"

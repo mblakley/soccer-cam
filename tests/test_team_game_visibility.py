@@ -38,7 +38,7 @@ from video_grouper.utils.config import (
 from video_grouper.utils.config_migrations import migrate, migrate_config_file
 from video_grouper.utils.youtube_upload import VideoAvailability
 from video_grouper.web.auth_server import create_app
-from video_grouper.web.setup.router import _render_ttt_body
+from video_grouper.web.setup.router import _render_ttt_body, team_sharing_note
 
 
 @pytest.fixture(autouse=True)
@@ -94,11 +94,15 @@ def test_an_install_sharing_with_a_team_switches_to_unlisted_with_a_notice():
     assert raw["YOUTUBE"]["privacy_status"] == "private", "standalone unchanged"
 
 
-@pytest.mark.parametrize(("ttt", "youtube"), [(False, True), (True, False)])
-def test_other_installs_get_no_notice_and_keep_privacy_status(ttt, youtube):
-    raw, _ = migrate(_raw(ttt=ttt, youtube=youtube))
+def test_a_standalone_install_gets_no_notice_and_keeps_privacy_status():
+    raw, _ = migrate(_raw(ttt=False, youtube=True))
     assert raw["YOUTUBE"].get("team_game_notice", "") == ""
     assert raw["YOUTUBE"]["privacy_status"] == "private"
+
+
+def test_a_linked_install_without_youtube_yet_still_gets_the_notice():
+    raw, _ = migrate(_raw(ttt=True, youtube=False))
+    assert raw["YOUTUBE"]["team_game_notice"] == "pending"
 
 
 def test_the_upgrade_runs_once_so_a_later_choice_sticks(tmp_path):
@@ -278,11 +282,15 @@ async def test_a_recording_not_linked_to_a_team_game_keeps_privacy_status(tmp_pa
 # ---------------------------------------------------------------------------
 
 
-def _dashboard(tmp_path: Path, notice: str) -> tuple[TestClient, Path]:
+def _dashboard(
+    tmp_path: Path, notice: str, *, youtube: bool = True, team_privacy="unlisted"
+) -> tuple[TestClient, Path]:
     path = tmp_path / "config.ini"
     config = Config(storage=StorageConfig(path=str(tmp_path)))
     config.setup.onboarding_completed = True
     config.youtube.team_game_notice = notice
+    config.youtube.enabled = youtube
+    config.youtube.team_game_privacy = team_privacy
     save_config(config, path)
     app = create_app(TTTConfig(), str(tmp_path), config_path=path)
     return TestClient(app, base_url="http://localhost:8765"), path
@@ -313,6 +321,21 @@ def test_no_notice_without_the_upgrade(tmp_path):
         assert "Team games now upload" not in client.get("/").text
 
 
+def test_the_notice_waits_until_youtube_uploads_are_on(tmp_path):
+    client, _ = _dashboard(tmp_path, "pending", youtube=False)
+    with client:
+        assert "Team games now upload" not in client.get("/").text
+
+
+def test_the_notice_matches_a_private_choice(tmp_path):
+    client, _ = _dashboard(tmp_path, "pending", team_privacy="private")
+    with client:
+        page = client.get("/").text
+    assert "Team games now upload to YouTube as Private" in page
+    assert "teammates can play" not in page
+    assert "can&#x27;t play the videos" in page or "can't play the videos" in page
+
+
 def test_signing_in_explains_how_team_games_are_shared():
     body = _render_ttt_body({"authenticated": False}, None, "")
     assert "Unlisted" in body and "Anyone who has the link" in body
@@ -322,6 +345,14 @@ def test_signing_in_explains_how_team_games_are_shared():
         "team-1",
     )
     assert "Unlisted" in picked and "goal clips" in picked
+    private = _render_ttt_body(
+        {"authenticated": False},
+        None,
+        "",
+        sharing_note=team_sharing_note("private", "private"),
+    )
+    assert "<strong>Private</strong>" in private
+    assert "teammates can play" not in private
 
 
 def test_settings_offer_team_game_privacy_but_not_the_notice_flag(tmp_path):

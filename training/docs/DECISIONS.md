@@ -116,12 +116,15 @@ writes every default to disk, so an existing `private` can't be told apart from 
   the team it was registered to, at the current endpoint (`IRecordingSink.team_game`, which runs
   after `prepare_publication` pins the game). Every other upload keeps `privacy_status`:
   standalone installs, recordings matched to a game only by time, and anything not shared. Goal
-  clips keep their own team opt-in.
+  clips keep their own team opt-in. Visibility follows the game the recording is published to: a
+  recording pinned to a game of a team the install has since left still goes to that team's game
+  page, so it stays shared with that team.
 - Signing in handles the setup. The wizard's Team Tech Tools step explains that team games
   upload as Unlisted and that anyone with the link can watch.
 - Upgrade: installs already signed in switch to Unlisted for team games. Config migration v5
-  writes `team_game_privacy = unlisted` once. Where TTT and YouTube are both enabled, it also sets
-  `team_game_notice = pending`, which shows a one-time dashboard notice with the same explanation.
+  writes `team_game_privacy = unlisted` once. Where TTT is enabled it also sets
+  `team_game_notice = pending`, which shows a one-time dashboard notice once YouTube uploads are on
+  (then or later). The wizard copy and the notice describe the visibility actually set.
   The schema version records that it ran, so a later choice in Settings sticks. Videos already on
   YouTube keep their visibility; nothing changes them.
 
