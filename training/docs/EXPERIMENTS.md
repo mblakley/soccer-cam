@@ -158,19 +158,86 @@ On CPU it matches all 40 of B's top-5 PyTorch candidates on 8 Spencerport frames
 
 ---
 
+## EXP-BALL-75: tracked tiles and near-tile routing for B (pre-declared 2026-12-05)
+
+**Question.** Can B run on far fewer tiles per frame at nearly full-frame accuracy, enough to
+bring a 90-minute game inside 8 h (DECISIONS 2026-12-04) on an integrated-GPU laptop, a
+Snapdragon X Elite or a 2024+ phone? Two ideas from Mark, tested alone and together:
+1. **Tracked tiles:** "see how well it works with tiles close to the previous ball location,
+   using time since previous detection to determine when to do a full frame sweep."
+2. **Near-tile routing:** "maybe use a faster model for the closer tiles, and a slower+more
+   detailed one for far tiles when we need to."
+
+**Method (CPU replay, no GPU).** `training/cli/tile_policy_sim.py`. B is a tiled box model
+(`detr_detector`: the field band in 560 px tiles, overlap 64, each resized to 512, 60 tiles on
+Spencerport). Detection in one tile does not depend on the others, so a run on a subset of tiles
+yields the full-frame candidates inside those tiles. The replay keeps only those candidates per
+frame. Caveat: the dumps are merged across tiles and cut to the top 20 per frame, so a small
+window can miss a weak duplicate it would have kept; the replay is very slightly pessimistic.
+It then scores the production tracker (`track_ball`) against human GT in meters (R5/R10/R15,
+the same gates as `roi_tracking_sim`/`eval_detector`, near/far split at an expected 8 px ball).
+Cost is tiles run per detected frame, with a routed tile counted at its cheap model's cost.
+
+- **Tracked-tile policy (causal).** Up to `k` ball hypotheses. Each one is the last confident
+  detection (score >= `conf`), its velocity and the time since that detection, `dt`. Between
+  sweeps, only the tiles that intersect a disk of `r0 + v*dt` meters run, centred on the
+  constant-velocity prediction (meters to px through the expected ball size there). A full sweep
+  runs when the freshest hypothesis is older than `t_sweep`, and at least every `p_sweep`.
+  With no hypothesis, a sweep runs every `backoff` seconds and nothing runs in between (dead
+  ball, ball out of view). A hypothesis unconfirmed past `t_sweep` is dropped at the sweep; the
+  strongest free candidates seed new ones (a replacement needs +0.15 score).
+- **Grid (tracking):** `conf` {0.25, 0.4} x `r0` {3, 6} m x `v` {10, 25} m/s x `t_sweep`
+  {0.5, 1, 2} s x `p_sweep` {2, 5 s, none} (only above `t_sweep`) x `backoff` {0, 1 s} x `k`
+  {1, 2}: 256 settings.
+- **Routing:** a tile whose expected ball diameter at its centre is at least `near_px` {10, 12,
+  14} takes its candidates from a cheaper model. Cheap models: (i) hn4 (the current heatmap
+  model; whole-game Spencerport stride-4 dump exists), cost 0.45 B tiles per 560 px tile on the
+  Iris Xe (EXP-DEV-3: hn4 627 ms per 1552x2560 strip against B's 91-131 ms per tile; not
+  measured on NPUs). Its scores run about twice B's (median top-1 .85 against .47), so it is
+  scaled by {0.5, 0.35} before tracking. (ii) B on 1120 px source tiles resized to 512 (half
+  resolution, a quarter of the tiles, so cost 0.25), from two GPU dumps queued for this
+  (the SPC stride-8 window, about 02:00 on 12-05; whole Spencerport at stride 4 with converged B,
+  about 12-07).
+- **Combined:** the tracking grid crossed with the best routing setting for each cheap model
+  (chosen by the routing-alone rule below).
+
+**Instruments.**
+1. **Decides:** Spencerport gold 2 (2026-05-31, held out of B's training), all active play at
+   stride 4 with converged B. Source: B's release-gate chain `detections.json` (about 23:30 on
+   12-05), and hn4's whole-game dump on the same frame grid. GT: the game's human ball labels.
+2. **Confirms the chosen setting:** the product chain's in-frame share (`ball_select` +
+   `plan_camera` from the policy's `detections.json`, then `render_gate`'s per-frame view) on
+   Spencerport, and on Niagara Falls and Chili Vortex once their gate chains and truth sets exist.
+3. **Preliminary, decides nothing:** the SPC stride-8 window (g 3392-9388, 3-epoch B, 133 GT;
+   the full-frame replay reproduces chain 2's tracker .597/.701/.784 as .602/.707/.789). At
+   stride 8 a hypothesis ages twice as fast per detected frame.
+
+**Hours per game.** Tiles per frame x ms per tile x 1.15 (pre/post) x 26,285 detected frames,
+with EXP-DEV-3's per-tile times: Iris Xe 91-131 ms, X Elite NPU 32-39, Snapdragon 8 Gen 3 29,
+8 Elite 15-21. The 8 h budget allows about 7-10 tiles per frame on the Iris Xe, 24-30 on the
+X Elite, 33 on an 8 Gen 3 phone, and the full 60 on 2025 phones. Decode (about 1.1 h per game on
+the laptop CPU) runs beside the accelerator and is not added.
+
+**Adopt rule (fixed before any run).** On instrument 1, the adopted setting is the cheapest one
+(tiles per frame) whose tracker R10 and R15, on all GT and on far GT, are each within 3 points of
+full-frame B on the same frames. It must then hold on instrument 2: an in-frame share within 2
+points of full-frame B's on each game where it can be measured. If it fails, the next cheapest
+qualifying setting is tried. The Pareto front (tiles against R15) is reported for tracking
+alone, routing alone and both. The adopted setting's hours per game are reported per device; a
+device meets the requirement only if they are at most 8 h.
+
+**Result:** pending.
+
+---
+
 ## EXP-BALL-75 and EXP-BALL-76: meeting the overnight-on-a-laptop requirement at B's accuracy (backlog, pre-declared 2026-12-04)
 
 Both run once B has converged (EXP-BALL-74), against DECISIONS 2026-12-04 (ship requirement:
 about 1.1 s per detected frame on an integrated-GPU laptop). One line each until B's numbers are
 in:
 
-- **EXP-BALL-75, B windowed.** EXP-DEV-1's scan-and-track replay (`roi_tracking_sim.py`) on
-  B's own full-frame candidates. B is a tiled box model, so a window is a subset of tiles.
-  Windowing is what brings a Snapdragon X Elite NPU inside 8 h (EXP-DEV-3: 17-20 h full frame,
-  8-9 h windowed). B's top-1 is much stronger than the current model's, so its windowed loss may
-  be smaller than EXP-DEV-1's. Input: B's Spencerport gate chain, full game at stride 4, scored
-  against SPC's human labels. No extra GPU dump is needed; the replay runs on the CPU. Answer: B's
-  accuracy at 0.5x and 0.3x tiles.
+- **EXP-BALL-75, B windowed:** taken over and extended below. See "EXP-BALL-75: tracked tiles
+  and near-tile routing for B" (pre-declared 2026-12-05).
 - **EXP-BALL-76, a fast model trained on B's outputs.** B labels many unlabelled games, and a
   heatmap model trains on those labels plus the human labels. EXP-DEV-3 measured that on the
   Iris Xe the cost follows pixels, not architecture. The current model at product settings is 31 h

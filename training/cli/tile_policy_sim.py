@@ -1,0 +1,396 @@
+"""Tracked tiles and near-tile routing for a tiled box detector, replayed over full-frame dumps.
+
+A tiled box detector (``detr_detector``: the field band cut into 560 px tiles, 64 px overlap)
+can run on any subset of its tiles. Detection inside a tile does not depend on the other tiles,
+so running a subset yields the full-frame candidates that lie inside it (up to the cross-tile
+merge and per-frame top-k, which can hide a weaker duplicate). This tool replays a causal tile
+policy over a saved full-frame dump on the CPU, scores the production tracker (``track_ball``)
+on the candidates the policy would have produced against human GT in meters (the same gates
+and radii as ``roi_tracking_sim`` / ``eval_detector``), and reports the cost in tiles.
+
+**Tracked tiles** (EXP-BALL-75). The policy keeps up to ``k`` ball hypotheses. Each hypothesis
+is the last confident detection (score >= ``conf``), its velocity, and the time since that
+detection, ``dt``. Between sweeps only the tiles within ``R(dt) = r0 + v * dt`` meters of the
+hypothesis' predicted position run (meters converted to source px through the expected ball
+size there). A full sweep (every tile) runs when no hypothesis has been confirmed for more
+than ``t_sweep`` seconds, and at least every ``p_sweep`` seconds. With no hypothesis at all,
+sweeps repeat every ``backoff`` seconds and nothing runs in between.
+
+**Near-tile routing.** A tile whose expected ball diameter at its centre is at least
+``near_px`` takes its candidates from a second, cheaper dump (``--cheap``) at a cost of
+``cheap_cost`` tiles instead of 1. Tracking and routing combine: a routed tile in a window or
+a sweep costs ``cheap_cost``.
+
+Candidate sources (``--cands`` and ``--cheap``):
+
+* ``props:<file.jsonl>``: ``clean_label_proposals`` rows (``_frame`` markers and
+  ``{seg, f, x, y, conf, d}`` rows, segment-local ``f``).
+* ``dump:<dir>``: a ``dump_game_candidates`` directory.
+* ``det:<detections.json>@<g_offset>``: a ``ball_detect`` artifact (clip-local frames), any
+  number of them, comma-separated.
+
+    python -m training.cli.tile_policy_sim --game-dir <dir> --cands props:B_grid.jsonl \
+        --cheap dump:spc_hn4s4 --out rows.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import math
+import pickle
+from pathlib import Path
+
+import numpy as np
+
+from training.cli.roi_tracking_sim import RADII, gate, score
+
+BALL_M = 0.22  # ball diameter in meters, turns expected ball px into px per meter
+
+
+def load_source(spec: str, seg_off: dict[str, int]) -> tuple[dict[int, list], int]:
+    """``{global frame: [(x, y, score, size), ...]}`` and the stride."""
+    kind, _, arg = spec.partition(":")
+    out: dict[int, list] = {}
+    if kind == "props":
+        # a ``_frame`` marker (global frame, written after its rows) records every
+        # detected frame, including those with no candidate
+        for line in open(arg, encoding="utf-8"):
+            r = json.loads(line)
+            if "_frame" in r:
+                out.setdefault(int(r["_frame"]), [])
+                continue
+            g = seg_off[r["seg"]] + int(r["f"])
+            out.setdefault(g, []).append((r["x"], r["y"], r["conf"], r.get("d")))
+    elif kind == "dump":
+        d = Path(arg)
+        meta = json.loads((d / "meta.json").read_text())
+        for p in meta["parts"]:
+            with open(d / p, "rb") as fh:
+                out.update(pickle.load(fh))
+    elif kind == "det":
+        for part in arg.split(","):
+            path, _, off = part.rpartition("@")
+            det = json.loads(Path(path).read_text(encoding="utf-8"))
+            for f, rows in det["frames"].items():
+                out[int(f) + int(off)] = [tuple(r) for r in rows]
+    else:
+        raise SystemExit(f"unknown source kind {kind!r}")
+    ef = sorted(out)
+    stride = int(np.median(np.diff(ef))) if len(ef) > 1 else 1
+    return out, stride
+
+
+class Tiles:
+    """The product tile grid, with each candidate's tile membership and each tile's depth."""
+
+    def __init__(self, polygon, src_w: int, src_h: int, geom):
+        from video_grouper.inference.detr_detector import (  # noqa: PLC0415
+            TILE,
+            field_band_rect,
+            tile_origins,
+        )
+
+        self.size = TILE
+        self.org = np.asarray(
+            tile_origins(field_band_rect(polygon, src_w, src_h)), float
+        )
+        self.n = len(self.org)
+        c = self.org + TILE / 2.0
+        d = geom.expected_ball_diameter_px(c)
+        self.ball_px = np.where(np.isfinite(d), d, 0.0)
+
+    def member(self, x: float, y: float) -> np.ndarray:
+        o = self.org
+        return (
+            (x >= o[:, 0])
+            & (x < o[:, 0] + self.size)
+            & (y >= o[:, 1])
+            & (y < o[:, 1] + self.size)
+        )
+
+    def near_disk(self, p, r: float) -> np.ndarray:
+        """Tiles that intersect the disk of radius ``r`` px around ``p``."""
+        o = self.org
+        cx = np.clip(p[0], o[:, 0], o[:, 0] + self.size)
+        cy = np.clip(p[1], o[:, 1], o[:, 1] + self.size)
+        return (cx - p[0]) ** 2 + (cy - p[1]) ** 2 <= r * r
+
+
+def px_per_m(geom, p) -> float:
+    d = float(geom.expected_ball_diameter_px(np.asarray([p], float))[0])
+    return (d if np.isfinite(d) and d > 0 else 8.0) / BALL_M
+
+
+def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
+    """Replay one causal policy. Returns visible candidates per frame and cost per frame."""
+    near = tiles.ball_px >= route["near_px"] if route else np.zeros(tiles.n, bool)
+    tile_cost = np.where(near, route["cheap_cost"] if route else 1.0, 1.0)
+    full = pol is None
+    hyps: list[dict] = []
+    since_sweep = math.inf
+    prev = None
+    vis_all, cost, sweeps = [], [], []
+    for f in ef:
+        dt = 0.0 if prev is None else (f - prev) / fps
+        if (
+            prev is not None and f - prev > 64
+        ):  # gap in the dump (half-time): start over
+            hyps, since_sweep = [], math.inf
+        prev = f
+        since_sweep += dt
+        for h in hyps:
+            h["dt"] += dt
+        if full:
+            sel = np.ones(tiles.n, bool)
+        elif not hyps:
+            sel = (
+                np.ones(tiles.n, bool)
+                if since_sweep >= pol["backoff"]
+                else np.zeros(tiles.n, bool)
+            )
+        elif (
+            min(h["dt"] for h in hyps) > pol["t_sweep"] or since_sweep >= pol["p_sweep"]
+        ):
+            sel = np.ones(tiles.n, bool)
+        else:
+            sel = np.zeros(tiles.n, bool)
+            for h in hyps:
+                h["pred"] = h["pos"] + h["vel"] * min(h["dt"], 1.0)
+                h["r"] = (pol["r0"] + pol["v"] * h["dt"]) * px_per_m(geom, h["pred"])
+                sel |= tiles.near_disk(h["pred"], h["r"])
+        sweep = bool(sel.all())
+        if sweep:
+            since_sweep = 0.0
+        vis = []
+        for src, mask in (
+            (frames.get(f, []), sel & ~near),
+            (cheap.get(f, []), sel & near),
+        ):
+            if not mask.any():
+                continue
+            for c in src:
+                if (tiles.member(c.x, c.y) & mask).any():
+                    vis.append(c)
+        vis_all.append(vis)
+        cost.append(float(tile_cost[sel].sum()))
+        sweeps.append(sweep)
+        if full:
+            continue
+        used: set[int] = set()
+        for h in hyps:
+            if "pred" not in h or sweep:
+                h["pred"] = h["pos"] + h["vel"] * min(h["dt"], 1.0)
+                h["r"] = (pol["r0"] + pol["v"] * h["dt"]) * px_per_m(geom, h["pred"])
+            loc = [
+                c
+                for c in vis
+                if id(c) not in used
+                and (c.x - h["pred"][0]) ** 2 + (c.y - h["pred"][1]) ** 2 <= h["r"] ** 2
+            ]
+            best = max(loc, key=lambda c: c.score, default=None)
+            if best is not None and best.score >= pol["conf"]:
+                used.add(id(best))
+                p = np.asarray([best.x, best.y], float)
+                if h["dt"] > 0:
+                    v_new = (p - h["pos"]) / h["dt"]
+                    h["vel"] = 0.5 * h["vel"] + 0.5 * v_new
+                h["pos"], h["dt"], h["score"] = p, 0.0, best.score
+            h.pop("pred", None)
+        if sweep:
+            # a hypothesis unconfirmed past t_sweep is dropped at a sweep; the strongest
+            # free candidates seed new ones, or replace the weakest by switch_margin
+            hyps = [h for h in hyps if h["dt"] <= pol["t_sweep"]]
+            for c in sorted(vis, key=lambda c: -c.score):
+                if c.score < pol["conf"] or id(c) in used:
+                    continue
+                new = {
+                    "pos": np.asarray([c.x, c.y], float),
+                    "vel": np.zeros(2),
+                    "dt": 0.0,
+                    "score": c.score,
+                }
+                if len(hyps) < pol["k"]:
+                    hyps.append(new)
+                    used.add(id(c))
+                    continue
+                wi = min(range(len(hyps)), key=lambda i: hyps[i]["score"])
+                if c.score > hyps[wi]["score"] + pol["switch_margin"]:
+                    hyps[wi] = new
+                    used.add(id(c))
+                else:
+                    break
+    return vis_all, np.asarray(cost), np.asarray(sweeps)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--game-dir", required=True)
+    ap.add_argument("--cands", required=True, help="the full-detail model's dump")
+    ap.add_argument("--cheap", default=None, help="the cheap model's dump (routing)")
+    ap.add_argument("--fps", type=float, default=19.47)
+    ap.add_argument("--confs", type=float, nargs="+", default=[0.25, 0.4])
+    ap.add_argument("--r0s", type=float, nargs="+", default=[3.0, 6.0])
+    ap.add_argument("--vs", type=float, nargs="+", default=[10.0, 25.0])
+    ap.add_argument("--t-sweeps", type=float, nargs="+", default=[0.5, 1.0, 2.0])
+    ap.add_argument("--p-sweeps", type=float, nargs="+", default=[2.0, 5.0, 1e9])
+    ap.add_argument("--backoffs", type=float, nargs="+", default=[0.0, 1.0])
+    ap.add_argument("--ks", type=int, nargs="+", default=[1, 2])
+    ap.add_argument("--switch-margin", type=float, default=0.15)
+    ap.add_argument("--near-pxs", type=float, nargs="*", default=[])
+    ap.add_argument("--cheap-cost", type=float, default=0.25)
+    ap.add_argument(
+        "--cheap-scales",
+        type=float,
+        nargs="+",
+        default=[1.0],
+        help="multiply the cheap model's scores (the two models' scores differ in scale)",
+    )
+    ap.add_argument("--cheap-tol", type=int, default=2, help="max frame offset to pair")
+    ap.add_argument("--no-tracking", action="store_true", help="routing rows only")
+    ap.add_argument("--stride-sub", type=int, default=1, help="keep every n-th frame")
+    ap.add_argument("--gt-pad", type=int, default=100)
+    ap.add_argument("--range", type=int, nargs=2, default=None, help="global g lo hi")
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args()
+
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+    from video_grouper.inference.world_geometry import (  # noqa: PLC0415
+        build_field_geometry,
+    )
+
+    gd = Path(a.game_dir)
+    gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    poly = np.asarray(gj["field_polygon"], float)
+    geom = build_field_geometry(poly)
+    seg_off = dd.seg_offsets(gj["segments"])
+    src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
+    tiles = Tiles(poly, src_w, src_h, geom)
+    balls, _ = dd.load_human_labels(gd / "ball_labels.jsonl", seg_off)
+
+    raw, stride = load_source(a.cands, seg_off)
+    if a.range:
+        raw = {f: v for f, v in raw.items() if a.range[0] <= f <= a.range[1]}
+    ef = sorted(raw)[:: a.stride_sub]
+    stride *= a.stride_sub
+    frames = gate({f: raw[f] for f in ef}, geom)
+    cheap_raw: dict = {}
+    if a.cheap:
+        craw, _ = load_source(a.cheap, seg_off)
+        # the two dumps may sit on frame grids offset by a frame or two: pair each frame
+        # with the cheap dump's nearest frame within --cheap-tol
+        cf = np.asarray(sorted(craw))
+        pair = {}
+        for f in ef:
+            j = int(np.searchsorted(cf, f))
+            near = min(
+                (int(cf[i]) for i in (j - 1, j) if 0 <= i < len(cf)),
+                key=lambda g: abs(g - f),
+            )
+            if abs(near - f) > a.cheap_tol:
+                raise SystemExit(f"cheap dump has no frame within {a.cheap_tol} of {f}")
+            pair[f] = craw[near]
+        cheap_raw = pair
+    lo, hi = ef[0], ef[-1]
+    balls = {g: xy for g, xy in balls.items() if lo <= g <= hi}
+    gtf = np.asarray(sorted(balls))
+
+    def near_gt(f):
+        j = int(np.searchsorted(gtf, f))
+        return any(
+            0 <= k < len(gtf) and abs(gtf[k] - f) <= a.gt_pad for k in (j - 1, j)
+        )
+
+    keep = [i for i, f in enumerate(ef) if near_gt(f)]
+    print(
+        f"{gj['game_id']}: {len(ef)} frames (stride {stride}), {tiles.n} tiles, "
+        f"near tiles by px {[int((tiles.ball_px >= p).sum()) for p in a.near_pxs]}, "
+        f"{len(balls)} GT, {len(keep)} frames scored",
+        flush=True,
+    )
+
+    def evaluate(params, vis, cost, sweeps):
+        sub_ef = [ef[i] for i in keep]
+        gaps = [stride] + [sub_ef[i] - sub_ef[i - 1] for i in range(1, len(sub_ef))]
+        res = score(sub_ef, [vis[i] for i in keep], stride, gaps, geom, balls)
+        row = {
+            "game": gj["game_id"],
+            "stride": stride,
+            **params,
+            "tiles": round(float(cost.mean()), 2),
+            "tiles_frac": round(float(cost.mean()) / tiles.n, 4),
+            "sweep_frac": round(float(sweeps.mean()), 4),
+            **{
+                f"{b}_{k}_R{r}": res[b][k][f"R{r}"]
+                for b in ("all", "near", "far")
+                for k in ("track", "ceiling")
+                for r in RADII
+            },
+            "n_all": res["all"]["track"]["n"],
+            "n_far": res["far"]["track"]["n"],
+        }
+        print(json.dumps(row), flush=True)
+        if a.out:
+            with open(a.out, "a") as fh:
+                fh.write(json.dumps(row) + "\n")
+
+    cheap_by_scale = {
+        sc: gate(
+            {
+                f: [(r[0], r[1], r[2] * sc, *r[3:]) for r in rows]
+                for f, rows in cheap_raw.items()
+            },
+            geom,
+        )
+        for sc in (a.cheap_scales if cheap_raw else [])
+    }
+    routes = [None] + [
+        {"near_px": p, "cheap_cost": a.cheap_cost, "cheap_scale": sc}
+        for p in a.near_pxs
+        for sc in a.cheap_scales
+    ]
+    for route in routes:
+        vis, cost, sw = run_policy(
+            ef,
+            frames,
+            cheap_by_scale.get(route and route["cheap_scale"], {}),
+            tiles,
+            geom,
+            a.fps,
+            pol=None,
+            route=route,
+        )
+        evaluate({"policy": "full", **(route or {})}, vis, cost, sw)
+    if a.no_tracking:
+        return
+    for route, cf, r0, v, ts, ps, bo, k in itertools.product(
+        routes, a.confs, a.r0s, a.vs, a.t_sweeps, a.p_sweeps, a.backoffs, a.ks
+    ):
+        if ps <= ts:
+            continue
+        pol = {
+            "conf": cf,
+            "r0": r0,
+            "v": v,
+            "t_sweep": ts,
+            "p_sweep": ps,
+            "backoff": bo,
+            "k": k,
+            "switch_margin": a.switch_margin,
+        }
+        vis, cost, sw = run_policy(
+            ef,
+            frames,
+            cheap_by_scale.get(route and route["cheap_scale"], {}),
+            tiles,
+            geom,
+            a.fps,
+            pol=pol,
+            route=route,
+        )
+        evaluate({"policy": "tracked", **pol, **(route or {})}, vis, cost, sw)
+
+
+if __name__ == "__main__":
+    main()
