@@ -195,6 +195,23 @@ mAP50-95 below that, the gate uses whichever of the two checkpoints has the high
 (chain 2's `arms\B_rfdetr_small\checkpoint_best_ema.pth`, or this run's). The ONNX export and
 parity step follow the chosen checkpoint, and the write-up says which one it was. Status at the
 time of writing: epochs 0-5 gave 0.075, 0.088, 0.1085, 0.1084, 0.105, and epoch 6 was running.
+
+**LR schedule finding and stage 2 (pre-declared 2026-12-05 ~03:55, before epoch 6's metric).**
+This run uses rfdetr 1.12.1's managed `step` schedule with no `lr_drop` set. The default is
+`lr_drop = 100` epochs, past the 40-epoch budget. No warm-up, so the LR is a constant 1e-4 (encoder
+1.5e-4) for the whole run, confirmed per epoch in `metrics.csv` (`train/lr` 1e-4, epochs 0-5).
+The step schedule's only decay is 10x at `lr_drop`. A plateau at a constant LR is therefore not
+convergence, and stopping early would skip the decay that usually gives the last gain.
+
+Fix (the Orchestrator's second option: move the drop to the plateau):
+- **Stage 1** is this run as it stands. Its early stop marks the plateau.
+- **Stage 2** fine-tunes from stage 1's best EMA checkpoint at a tenth of the LR: 1e-5, encoder
+  1.5e-5. That is the same 10x decay the step schedule would have applied. Same tiles and val set,
+  patience 5, min delta 0.001, budget 15 epochs.
+- **Converged** means stage 2's early stop fires inside its budget.
+- **Gate checkpoint:** stage 1's best, stage 2's best and chain 2's B are ranked by best val
+  `val/mAP_50_95` on the same val set. The highest goes to the gate, and that extends the checkpoint
+  rule above. The write-up names the chosen checkpoint and all three values.
 ---
 
 ## EXP-BALL-75: tracked tiles and near-tile routing for B (pre-declared 2026-12-05)
