@@ -4,6 +4,72 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## Chain 2: ball detectors trained on clean labels, five arms on Spencerport (2026-12-05)
+
+**Arms** (all on the same clean-label tiles; none uses any earlier model's labels):
+
+| arm | what |
+|---|---|
+| A0 | heatmap, human labels only |
+| A | heatmap, clean labels |
+| B | RF-DETR Small, clean labels, about 3 epochs |
+| C | D-FINE Small, clean labels, 86 min (about 7 epochs; val recall peaked at epoch 5) |
+| D | RF-DETR Base, zero-shot |
+| E | the current model, the baseline |
+
+**Detector tier, SPC-18k (g 5473-23473, 905 human labels), R5m / R10m / R15m:**
+
+| arm | tracker | candidate ceiling | top-1 |
+|---|---|---|---|
+| A0 | .157 / .266 / .351 | | |
+| A | .254 / .330 / .420 | | |
+| E | .293 / .385 / .476 | | |
+| D | .232 / .330 / .414 | | |
+| **B** | **.536 / .655 / .723** | .807 / .913 / .952 | .442 / .492 / .538 |
+| C | .388 / .499 / .582 | .683 / .856 / .917 | .172 / .235 / .281 |
+
+Stride-8 SPC window (134 labels), tracker: B .597 / .701 / .784, C .493 / .701 / .858. D also
+jumped at stride 8, so the stride-8 effect is read only after a second window.
+
+Tracker R15m by stratum on SPC-18k: B normal .556 / hard .511 / agree .623; C .287 / .265 / .351;
+D .326 / .290 / .299.
+
+**Referee (`compose_verdict`) hierarchy walk.** It prints a **DISQUALIFIER** for B against A:
+"decisive primary-family regression (SPC-18k ceil d=-0.018)", with events 8 against 17 and
+pm = 0.027. B's top-1 is decisively better on every instrument: SPC-18k +.179, SPC-134 +.231,
+FAIR-6k +.646. C gets the same flag (ceiling -.053), and A against E is disqualified for FAIR-6k
+top-1 -.583. B beats D decisively on SPC-18k (ceiling +.145, top-1 +.233).
+
+**Why B goes to the release gate anyway (Orchestrator, 2026-12-05).** The referee's rules were
+written for promoting one detector over another on detector rows. The release gate (DECISIONS
+2026-12-04: rendered in-frame share of active play, 90% on the Wilson lower bound) now decides
+what ships. A 1.8-point ceiling dip within noise (8 against 17 events) does not outweigh an
+18-65 point top-1 gain. The verdict is recorded here and not overridden silently.
+
+**Aim, the whole Spencerport game** (5,985 frames, 133 human ball labels; agreement and distance
+are against the camera aim of a reference broadcast of the same game):
+
+| arm | agree within 600 px | median abs dx (px) | labelled ball in view |
+|---|---|---|---|
+| B | .598 | 455 | .970 |
+| C | .609 | 490 | .962 |
+| D | .547 | 536 | .977 |
+| E (current model) | .495 | 623 | **.571** |
+| A | .387 | 793 | .962 |
+| A0 | .327 | 922 | .752 |
+
+The current model keeps the labelled ball in view only 57% of the time. Every model trained on clean
+labels except A0 keeps it in view 96-98%.
+
+**Cost on the GTX 1060** (PyTorch, ms per frame, CUDA / CPU): heatmap 1,138-1,157 / about
+15,000; B 1,755 / 13,969; C 1,692 / 16,947; D 2,909 / 22,039. B costs about 1.5x the heatmap
+on CUDA.
+
+**Decision.** B goes to the release gate first, after training to convergence (EXP-BALL-74). Still
+to be added here: the FAIR-6k in-play re-score, the mask-ceiling section and the EXP-BALL-73 result.
+
+---
+
 ## EXP-BALL-73: a selector trained only on human labels, on arm A's candidates (pre-declared, 2026-12-04)
 
 **Why:** in chain 2, arm A (heatmap detector on clean labels) puts the ball among its candidates more
