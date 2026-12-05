@@ -399,12 +399,12 @@ def inframe(
 
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
     if a.score_map:
-        bp = np.asarray(
-            json.loads(Path(a.score_map).read_text(encoding="utf-8")), float
-        )
+        sm = json.loads(Path(a.score_map).read_text(encoding="utf-8"))
+        # the gate's B_cal file ({"breakpoints": [[raw, cal], ...], ...}) or a bare list
+        bp = np.asarray(sm["breakpoints"] if isinstance(sm, dict) else sm, float)
 
         def smap(v):
-            return float(np.interp(v, bp[:, 0], bp[:, 1]))
+            return min(1.0, float(np.interp(v, bp[:, 0], bp[:, 1])))
     else:
 
         def smap(v):
