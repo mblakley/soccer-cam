@@ -102,8 +102,18 @@ someone had to disable tracking and restart the recording by hand.
 - A successful retry uploads only the processed video, publishes both views (the receiving side
   keeps the existing full-field view), and completes the group. A retry that finishes during the
   full-field upload is picked up when that upload ends.
+- "Tracked is ready" also needs a pipeline state file with no failed step, so **Restart from
+  Upload** on a failed run uploads only the full-field video. That restart now leaves the group at
+  `pipeline_failed`.
+- Writers that may now overlap (a retry finishing during an hour-long full-field upload) do not
+  overwrite each other. The pipeline's status writes hold the `state.json` lock. The upload
+  records a YouTube answer as a message only and never writes back a status it read earlier. A
+  group whose retry started during an upload is not completed or archived.
+- Recovery queues a failed group until its full-field video is published (`full_field_published`),
+  not just uploaded. A stop between YouTube's "it plays" and the publication still publishes it.
 - A missing, empty or unreadable full-field file fails the upload with what to do (restart from
-  Trim), on the step report and on Status.
+  Trim), on the step report and on Status. The check opens the file and does not decode it, so
+  damaged packets inside a readable file still upload.
 - We did not use the alternative of producing a centred "tracked" video from a no-field
   recording. That alternative would hide the failure and present a view that tracks nothing.
 

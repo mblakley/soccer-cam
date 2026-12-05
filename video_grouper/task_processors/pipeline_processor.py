@@ -29,9 +29,11 @@ import asyncio
 import configparser
 import json
 import logging
+import os
 from pathlib import Path
 
 from video_grouper.utils.config import Config, sanitize_ttt_conn
+from video_grouper.utils.locking import FileLock
 
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
@@ -327,13 +329,10 @@ class PipelineProcessor(QueueProcessor):
     def _mark_recovery_attempted(group_dir: Path) -> None:
         state_file = group_dir / "state.json"
         try:
-            state_data: dict = {}
-            if state_file.exists():
-                with open(state_file) as f:
-                    state_data = json.load(f)
-            state_data["corrupt_recovery_attempted"] = True
-            with open(state_file, "w") as f:
-                json.dump(state_data, f, indent=4)
+            _edit_state(
+                state_file,
+                lambda state_data: state_data.update(corrupt_recovery_attempted=True),
+            )
         except (OSError, json.JSONDecodeError) as e:
             logger.error(
                 "PIPELINE: could not mark recovery attempt for %s: %s",
@@ -378,11 +377,10 @@ class PipelineProcessor(QueueProcessor):
             return
 
         try:
-            with open(state_file) as f:
-                state_data = json.load(f)
-            state_data["status"] = "pipeline_complete"
-            with open(state_file, "w") as f:
-                json.dump(state_data, f, indent=4)
+            _edit_state(
+                state_file,
+                lambda state_data: state_data.update(status="pipeline_complete"),
+            )
         except (OSError, json.JSONDecodeError) as e:
             logger.error(
                 "PIPELINE: could not update status for group %s: %s", group_name, e
@@ -408,12 +406,12 @@ class PipelineProcessor(QueueProcessor):
         state_file = item.group_dir / "state.json"
         if state_file.exists():
             try:
-                with open(state_file) as f:
-                    state_data = json.load(f)
-                state_data["status"] = "pipeline_cancelled"
-                state_data.pop("pipeline_error", None)
-                with open(state_file, "w") as f:
-                    json.dump(state_data, f, indent=4)
+
+                def cancel(state_data: dict) -> None:
+                    state_data["status"] = "pipeline_cancelled"
+                    state_data.pop("pipeline_error", None)
+
+                _edit_state(state_file, cancel)
             except (OSError, json.JSONDecodeError) as e:
                 logger.error(
                     "PIPELINE: could not record cancellation for %s: %s",
@@ -439,13 +437,13 @@ class PipelineProcessor(QueueProcessor):
         if not state_file.exists():
             return
         try:
-            with open(state_file) as f:
-                state_data = json.load(f)
-            state_data["status"] = "pipeline_failed"
-            if error:
-                state_data["pipeline_error"] = error
-            with open(state_file, "w") as f:
-                json.dump(state_data, f, indent=4)
+
+            def fail(state_data: dict) -> None:
+                state_data["status"] = "pipeline_failed"
+                if error:
+                    state_data["pipeline_error"] = error
+
+            _edit_state(state_file, fail)
         except (OSError, json.JSONDecodeError) as e:
             logger.error(
                 "PIPELINE: could not record failure for group %s: %s",
@@ -476,3 +474,19 @@ class PipelineProcessor(QueueProcessor):
                 group_dir.name,
                 e,
             )
+
+
+def _edit_state(state_file: Path, mutate) -> None:
+    """Read-modify-write ``state.json`` under the same lock DirectoryState
+    uses, so a concurrent writer (an upload saving its receipt while a retry
+    finishes) is not overwritten. Raises OSError / JSONDecodeError."""
+    with FileLock(str(state_file)):
+        state_data: dict = {}
+        if state_file.exists():
+            with open(state_file) as f:
+                state_data = json.load(f)
+        mutate(state_data)
+        tmp = state_file.with_name(state_file.name + ".tmp")
+        with open(tmp, "w") as f:
+            json.dump(state_data, f, indent=4)
+        os.replace(tmp, state_file)

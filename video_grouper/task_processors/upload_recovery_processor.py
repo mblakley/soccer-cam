@@ -132,10 +132,8 @@ def _full_field_pending(group_dir: Path, storage_path: str) -> bool:
     try:
         state = DirectoryState(str(group_dir), storage_path)
         raw = state.get_uploaded_videos().get("raw")
-        if not raw:
-            return True
-        return raw not in state.get_youtube_playable_ids() or isinstance(
-            state.get_youtube_availability(), dict
-        )
+        # Until it is published: a stop between YouTube's "it plays" and the
+        # publication must not leave the game page without it.
+        return not raw or state.get_full_field_published() != raw
     except Exception:  # noqa: BLE001 -- unreadable state: let the upload decide
         return True

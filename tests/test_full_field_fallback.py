@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
+import video_grouper.task_processors.tasks.upload.youtube_upload_task as yt_mod
 from video_grouper.integrations.recordings.fake import FakeRecordingSink
 from video_grouper.models import DirectoryState, RecordingFile
 from video_grouper.pipeline import register_step
@@ -335,7 +336,9 @@ async def test_a_retry_finishing_during_the_full_field_upload_uploads_tracked(
     def upload_then_finish_retry(path, *a, **k):
         vid = upload(path, *a, **k)
         if path.endswith("-raw.mp4"):
+            # The retry's run: the render is redone and the run completes.
             raw.with_name("g.mp4").write_bytes(b"tracked")
+            _manifest(group, "complete")
             (group / "state.json").write_text(
                 json.dumps(
                     {
@@ -455,8 +458,21 @@ async def test_recovery_queues_a_failed_group_until_its_full_field_video_plays(
         uploaded_videos={"raw": "R"},
         youtube_playable_ids=["R"],
     )
+    recovery.RETRY_AFTER_SEC = 0
     await recovery.discover_work()
-    assert upload.add_work.await_count == 2, "a playable full-field video is done"
+    assert upload.add_work.await_count == 3, (
+        "playable but not yet published (a stop in between): queued again"
+    )
+
+    _write_status(
+        group,
+        "pipeline_failed",
+        uploaded_videos={"raw": "R"},
+        youtube_playable_ids=["R"],
+        full_field_published="R",
+    )
+    await recovery.discover_work()
+    assert upload.add_work.await_count == 3, "a published full-field video is done"
 
     # A retry completed the group: queued again, for the tracked video.
     _write_status(
@@ -466,7 +482,7 @@ async def test_recovery_queues_a_failed_group_until_its_full_field_video_plays(
         youtube_playable_ids=["R"],
     )
     await recovery.discover_work()
-    assert upload.add_work.await_count == 3
+    assert upload.add_work.await_count == 4
 
 
 @pytest.mark.asyncio
@@ -491,3 +507,107 @@ async def test_recovery_does_not_count_a_group_already_in_the_queue(tmp_path):
     upload._queued_items = set()
     await recovery.discover_work()
     upload.add_work.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Races and restarts
+# ---------------------------------------------------------------------------
+
+
+def _manifest(group: Path, *statuses: str) -> None:
+    (group / "pipeline_state.json").write_text(
+        json.dumps(
+            {
+                "steps": [
+                    {"step_id": f"s{i}", "status": s} for i, s in enumerate(statuses)
+                ]
+            }
+        )
+    )
+
+
+def test_a_failed_step_holds_the_tracked_view_whatever_the_status(tmp_path):
+    _manifest(tmp_path, "complete", "failed")
+    assert tracked_view_pending("pipeline_complete", str(tmp_path)) is True
+    _manifest(tmp_path, "complete", "complete")
+    assert tracked_view_pending("pipeline_complete", str(tmp_path)) is False
+
+
+def test_restart_from_upload_keeps_a_failed_run_failed(tmp_path):
+    from video_grouper.pipeline.reprocess import apply_restart
+
+    _write_status(tmp_path, "pipeline_failed")
+    _manifest(tmp_path, "complete", "failed")
+    apply_restart(tmp_path, "upload", None, storage_path=tmp_path, requested_by="test")
+    assert json.loads((tmp_path / "state.json").read_text())["status"] == (
+        "pipeline_failed"
+    )
+    _manifest(tmp_path, "complete", "complete")
+    apply_restart(tmp_path, "upload", None, storage_path=tmp_path, requested_by="test")
+    assert json.loads((tmp_path / "state.json").read_text())["status"] == (
+        "pipeline_complete"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_retry_started_during_the_upload_is_not_completed(tmp_path):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    raw.with_name("g.mp4").write_bytes(b"tracked")
+    await DirectoryState(str(group), str(storage)).update_group_status(
+        "pipeline_complete"
+    )
+    h = _Harness(storage, group, raw)
+    upload = h.youtube.upload_video
+
+    def upload_then_start_retry(path, *a, **k):
+        vid = upload(path, *a, **k)
+        if path.endswith("-raw.mp4"):
+            invalidate_pipeline_from(group, "render", None, requested_by="test")
+        return vid
+
+    h.youtube.upload_video = upload_then_start_retry  # type: ignore[method-assign]
+    h.queued.append(YoutubeUploadTask(group_dir=group.name))
+    await h.drain_uploads()
+    assert h.state().status == "pipeline_queued_reprocess"
+    h.archive.add_work.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_retry_finishing_during_a_youtube_wait_keeps_its_status(tmp_path):
+    """The full-field video's YouTube answer is recorded beside the status;
+    it never writes back the status the upload read when it started."""
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    RENDER["fail"] = True
+    await h.pipeline.process_item(h.task())
+
+    def processing_and_retry_done(vid):
+        raw.with_name("g.mp4").write_bytes(b"tracked")
+        _edit = json.loads((group / "state.json").read_text())
+        _edit["status"] = "pipeline_complete"
+        (group / "state.json").write_text(json.dumps(_edit))
+        return VideoAvailability("processing", "processing")
+
+    h.youtube.check_availability = processing_and_retry_done  # type: ignore[method-assign]
+    await h.drain_uploads()
+    assert h.state().status == "pipeline_complete"
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_full_field_video_does_not_delay_the_tracked_upload(
+    tmp_path,
+):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    RENDER["fail"] = True
+    await h.pipeline.process_item(h.task())
+    h.youtube.answers["yt-g-raw"] = VideoAvailability("blocked", "Content ID claim")
+    await h.drain_uploads()
+    assert yt_mod.youtube_recheck_not_due(str(group)) is True
+
+    invalidate_pipeline_from(group, "render", None, requested_by="test")
+    RENDER["fail"] = False
+    await h.pipeline.process_item(h.task())
+    assert yt_mod.youtube_recheck_not_due(str(group)) is False
+    await h.drain_uploads()
+    assert [name for name, _ in h.youtube.uploads] == ["g-raw.mp4", "g.mp4"]

@@ -74,6 +74,20 @@ def is_pipeline_running(group_dir: Path) -> bool:
     return False
 
 
+def pipeline_has_failed_step(group_dir: Path) -> bool:
+    """True iff the runner's state file records a failed step for this
+    group: its last run did not finish, so the file at the processed
+    video's path is not a finished render."""
+    path = pipeline_state_path(group_dir)
+    if not path.exists():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return False
+    return any(step.get("status") == "failed" for step in data.get("steps", []))
+
+
 def write_cancel_request(group_dir: Path) -> Path:
     """Drop the marker the runner checks between steps. Idempotent —
     re-writing during an existing cancel is a no-op."""
@@ -428,8 +442,15 @@ def apply_restart(
 
     elif from_step == UPLOAD_STEP:
         # "pipeline_complete" is what PipelineDiscoveryProcessor._recover_upload
-        # picks up to queue the upload again.
-        write_group_status(group_dir, "pipeline_complete")
+        # picks up to queue the upload again. A run that failed stays
+        # "pipeline_failed": its full-field video uploads, never the failed
+        # run's partial render.
+        write_group_status(
+            group_dir,
+            "pipeline_failed"
+            if pipeline_has_failed_step(group_dir)
+            else "pipeline_complete",
+        )
 
     elif from_step == DOWNLOAD_STEP:
         # TODO: implement a clean re-download once the download processor has

@@ -54,15 +54,22 @@ def tracked_view_pending(status: str | None, group_dir: str) -> bool:
     """
     if status in _TRACKED_NOT_READY_STATUSES:
         return True
-    if status in _TRACKED_DONE_STATUSES:
-        # The run finished; a step a crash left marked "running" in the
-        # runner's state file must not hold the upload back.
-        return False
     from pathlib import Path
 
-    from video_grouper.pipeline.reprocess import is_pipeline_running
+    from video_grouper.pipeline.reprocess import (
+        is_pipeline_running,
+        pipeline_has_failed_step,
+    )
 
     try:
+        if pipeline_has_failed_step(Path(group_dir)):
+            # e.g. "Restart from Upload" on a failed run: the render at the
+            # processed path is still the failed run's.
+            return True
+        if status in _TRACKED_DONE_STATUSES:
+            # The run finished; a step a crash left marked "running" in the
+            # runner's state file must not hold the upload back.
+            return False
         return is_pipeline_running(Path(group_dir))
     except Exception:  # noqa: BLE001 -- unreadable run state: trust the status
         return False
@@ -143,14 +150,26 @@ def youtube_recheck_not_due(group_dir: str, now: float | None = None) -> bool:
     The state auditor re-queues such groups every minute; this keeps that from
     costing a YouTube call (and a TTT report) each time.
     """
-    record = DirectoryState(group_dir).get_youtube_availability()
+    state = DirectoryState(group_dir)
+    record = state.get_youtube_availability()
     if not isinstance(record, dict):
         return False
     try:
         next_check = float(record.get("next_check", 0))
     except (TypeError, ValueError):
         return False
-    return (time.time() if now is None else now) < next_check
+    if (time.time() if now is None else now) >= next_check:
+        return False
+    # A tracked video a retry just finished is uploaded now, not when the
+    # full-field video's next check is due (up to hours for a blocked one).
+    uploaded = state.get_uploaded_videos()
+    tracked_waiting = (
+        bool(uploaded.get("raw"))
+        and not uploaded.get("processed")
+        and not _only_recheck_needed(group_dir)
+        and not tracked_view_pending(state.status, group_dir)
+    )
+    return not tracked_waiting
 
 
 @dataclass(unsafe_hash=True)
@@ -249,6 +268,12 @@ class YoutubeUploadTask(BaseUploadTask):
         self.full_field_only = tracked_view_pending(state.status, group_dir)
         uploaded = state.get_uploaded_videos(strict=True)
         if not uploaded.get("raw"):
+            return False
+        if self.full_field_only and state.get_full_field_published() == uploaded.get(
+            "raw"
+        ):
+            # Already published on its own: nothing to restore until a retry
+            # finishes the tracked video.
             return False
         if isinstance(state.get_youtube_availability(), dict):
             # YouTube was still processing or blocking a video at the last
@@ -608,8 +633,9 @@ class YoutubeUploadTask(BaseUploadTask):
         """Show *problem* on the dashboard, keeping the group's status (a
         failed group's own error stays in its pipeline steps)."""
         try:
-            state = DirectoryState(group_dir, storage_path)
-            await state.update_group_status(state.status, problem)
+            await asyncio.to_thread(
+                DirectoryState(group_dir, storage_path).set_error_message, problem
+            )
         except Exception as e:  # noqa: BLE001 -- best-effort display
             logger.warning("YOUTUBE_UPLOAD: could not record %r: %s", problem, e)
 
@@ -708,7 +734,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     "pipeline_complete", self.youtube_reason
                 )
             elif self.full_field_only:
-                await state.update_group_status(state.status, self.youtube_reason)
+                state.set_error_message(self.youtube_reason)
             logger.warning(
                 "YOUTUBE_UPLOAD: %s: YouTube no longer has %s; uploading again",
                 self.group_dir,
@@ -776,7 +802,7 @@ class YoutubeUploadTask(BaseUploadTask):
             self.youtube_newly_blocked = outcome == "blocked" and (
                 previous.get("outcome") != "blocked"
             )
-            await state.update_group_status(state.status, reason)
+            state.set_error_message(reason)
             log = logger.error if outcome == "blocked" else logger.info
             log("YOUTUBE_UPLOAD: %s not published yet. %s", self.group_dir, reason)
             return False

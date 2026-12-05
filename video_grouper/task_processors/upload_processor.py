@@ -175,7 +175,23 @@ class UploadProcessor(QueueProcessor):
                     # Processing did not finish: the full-field video is
                     # published on its own, and the group keeps its status so
                     # it stays retryable and its source is not archived.
+                    if raw_video_id and recorded_at is not None:
+                        await asyncio.to_thread(
+                            DirectoryState(
+                                group_dir, self.storage_path
+                            ).mark_full_field_published,
+                            raw_video_id,
+                        )
                     await self._after_full_field_only(item, group_dir)
+                    return
+                if await asyncio.to_thread(_retry_started, group_dir):
+                    # A retry started while this upload ran: leave the group
+                    # to it (the retry's own upload completes it).
+                    logger.info(
+                        "UPLOAD: a retry of %s started during the upload; "
+                        "not completing it",
+                        item.get_item_path(),
+                    )
                     return
 
                 # Keep the group eligible for recovery until publication has
@@ -526,6 +542,16 @@ def _youtube_recheck_not_due(item: BaseUploadTask, group_dir: str) -> bool:
         return youtube_recheck_not_due(group_dir)
     except Exception:  # noqa: BLE001 -- unreadable state: just run the task
         return False
+
+
+def _retry_started(group_dir: str) -> bool:
+    from .tasks.upload.youtube_upload_task import tracked_view_pending
+
+    try:
+        status = DirectoryState(group_dir).status
+    except Exception:  # noqa: BLE001 -- unreadable: carry on as before
+        return False
+    return tracked_view_pending(status, group_dir)
 
 
 def _first_recording_start(group_dir: str):
