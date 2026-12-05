@@ -185,6 +185,34 @@ venues, or a softer floor with a check), then re-run this table.
 
 ---
 
+## EXP-BALL-78: a selector trained only on human labels, on B's candidates (pre-declared 2026-12-05)
+
+**Why.** The gate runs B with the current selector (v7), which was not trained on clean labels and
+was fitted to another detector's candidates (see EXP-BALL-73). B's scores are distributed
+differently from the heatmap models', so v7 may rank B's candidates poorly. B's top-1 (dense SPC
+window R15m .619) sits far below its candidate ceiling (.963), so the choice among candidates is
+where B loses the ball.
+
+**Method.** EXP-BALL-73's recipe, with the detector swapped. B's gate checkpoint
+(`gate/B_final`, EXP-BALL-74's choice) proposes candidates on every human-labelled frame (balls and
+not-visible) of the same 12 training games, with chain 2's tile geometry (560 px tiles, floor 0.05).
+Then `eval_detector --cands-jsonl --gt-frames-only --also-novis --dump-cands`, then
+`build_selector_labels --human-only`, `kill_test_selector` (v7's recipe), and `export_ball_selector`.
+Held out as in EXP-BALL-73. The selector's held-out diagnostics use B's own dumps from item 012
+(dense SPC stride-8 window and SPC-18k). About 1.5 GPU-hours (queue item 013).
+
+**Measure (pre-declared).** Primary: the release gate on the three gate games. B's gate-chain
+detections are re-selected with this selector (`gate_run.py B_selB`: ball_select and plan_camera
+only, the same detections; queue item 014) and scored like every gate model. **Adopt** this selector
+with B if its pooled in-frame share is at least B with v7's. The pooled Wilson lower bound against
+0.90 decides whether B_selB passes the gate, as for any model. `kill_test_selector`'s held-out rows
+are reported as diagnostics only. If it loses, B ships with v7 only if B with v7 passes. v7's
+labelling provenance is then recorded as a known gap, as in EXP-BALL-73.
+
+**Result:** pending.
+
+---
+
 ## EXP-BALL-74: train arm B (RF-DETR Small, clean labels) to convergence before the release gate (pre-declared 2026-12-04)
 
 **Why.** In chain 2, arm B beat every other arm on every Spencerport instrument after only about
