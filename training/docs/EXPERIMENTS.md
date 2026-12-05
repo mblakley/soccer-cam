@@ -664,6 +664,24 @@ detection also costs more, because the windows grow with the longer `dt`. On 133
 this long, nothing can be read from it. Spencerport at stride 4 (gaps 8 and 12) and the in-frame
 share decide.
 
+**Added 2026-12-05 (Mark: "I would be ok with being able to go back a few frames if we miss a
+ball"), before any whole-game run: backfill.** The trigger is a detection after a skipped
+stretch: the previous detected frame confirmed the ball and this one does not. The policy then
+goes back and detects skipped stride-4 frames, up to `K` frames before the miss. It uses windows
+only, seeded from the last confirmed position, and their radius grows with the time since it.
+- **Sequential** runs forward from the last confirmed frame and stops at the first frame that
+  does not confirm (the moment of loss).
+- **Bisection** probes the middle skipped frame. If that frame confirms, it moves to the later
+  half; if not, to the earlier half.
+The state then carries forward from the last confirmed frame, re-applying the miss frame's
+candidates (no new inference), and the policy continues. Each backfilled frame costs its tiles
+(EXP-DEV-4 model) plus a re-decode/buffer cost per frame, `--backfill-extra-s`. That cost is not
+measured yet (the pipeline-profile worker is measuring it). Until then rows are reported at 0 and
+0.2 s, and the decision uses the measured value.
+Grid: `K` {4, 8, 12} frames x {sequential, bisection} plus no backfill. Because backfill is what
+makes long gaps safe, `gap_slow` gains {16, 24} (the full set is {8, 12, 16, 24}), x `v_slow` {3,
+8}. All of this is crossed with the same 10-setting tracked shortlist and picked by the same rule.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
