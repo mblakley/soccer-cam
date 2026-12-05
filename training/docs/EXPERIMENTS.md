@@ -692,6 +692,26 @@ Plumbing check on the stride-8 window (decides nothing):
   3.0 h at fixed stride 8.
 - The tracker on 133 labels swings with a few frame choices, so only the whole game can rank these.
 
+**Finding while testing the in-frame instrument (2026-12-05): selector v7 mis-selects on B's raw
+scores.** Setup: the SPC stride-8 window (133-134 human labels in active play), with the product's
+`ball_select` (`selector_v7.npz`), `plan_camera` and the render view at defaults, on full-frame
+candidates:
+
+| candidates | in frame |
+|---|---|
+| hn4 | .918 |
+| B (3-epoch), raw scores | **.135** |
+| B, scores x 1.8 | .850 |
+| B, scores x 2.5 | .887 |
+
+With raw scores the selected trajectory stays at x 6351-7649, while the labelled ball spans x
+2357-7274. v7 was fitted on heatmap-scale scores (median top-1 .85, against B's .47), so it needs
+B's scores calibrated, or a selector of its own, before any B in-frame number means anything. The
+detector is not at fault: on the same window B's tracker R15 is .789. B's gate chains run with v7
+(raised with the Orchestrator and the gate worker). Their detections stay valid; only `ball_select`
+and `plan_camera` need re-running. EXP-BALL-75's in-frame comparisons are paired, and they use
+whatever selector the gate settles on.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied

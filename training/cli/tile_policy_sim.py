@@ -134,6 +134,24 @@ def px_per_m(geom, p) -> float:
     return (d if np.isfinite(d) and d > 0 else 8.0) / BALL_M
 
 
+def graded_route(m: float, tiles: Tiles, scale_px: list[float]) -> dict:
+    """Each tile takes the largest source tile that keeps its expected ball >= ``m`` px at
+    the 512 model input; source j > 0 is ``scale_px[j - 1]``, 0 the product's 560."""
+    tsrc = np.zeros(tiles.n, int)
+    tpx = np.full(tiles.n, float(tiles.size))
+    for j, px in enumerate(scale_px, start=1):
+        ok = (tiles.ball_px * 512.0 / px >= m) & (px > tpx)
+        tsrc[ok], tpx[ok] = j, px
+    return {
+        "graded_m": m,
+        "graded_tiles": {
+            str(int(px)): int((tpx == px).sum()) for px in sorted(set(tpx))
+        },
+        "tile_src": tsrc,
+        "tile_cost": (tiles.size / tpx) ** 2,
+    }
+
+
 def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
     """Replay one causal policy over the dump's frames ``ef``.
 
@@ -341,7 +359,18 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
 
 
 def inframe(
-    a, gj, geom, tiles, ef, frames, cheap_by_scale, raw, cheap_rows, balls, policies
+    a,
+    gj,
+    geom,
+    tiles,
+    ef,
+    frames,
+    cheap_by_scale,
+    raw,
+    cheap_rows,
+    balls,
+    policies,
+    scales,
 ):
     """The product chain's in-frame share for each policy: the policy's tiles filter the raw
     dump rows, ``ball_select`` and ``plan_camera`` run on them per half clip (defaults, the
@@ -385,7 +414,8 @@ def inframe(
     in_play = [
         (g, xy)
         for g, xy in sorted(balls.items())
-        if any(c["play"][0] <= g <= c["play"][1] for c in clips)
+        if ef[0] <= g <= ef[-1]
+        and any(c["play"][0] <= g <= c["play"][1] for c in clips)
     ]
     label_sets = {
         "human": [
@@ -399,16 +429,23 @@ def inframe(
         )
     stride = int(np.median(np.diff(ef)))
     for pi, params in enumerate(policies):
-        route = (
-            {
-                k: params[k]
-                for k in ("near_px", "cheap_cost", "cheap_scale", "sweep_cheap")
-            }
-            if params.get("near_px") is not None
-            else None
-        )
+        scale_srcs, scale_raw, scale_px = scales
+        if params.get("graded_m") is not None:
+            if not scale_px:
+                raise SystemExit("a graded policy needs --scale-dumps")
+            route = graded_route(params["graded_m"], tiles, scale_px)
+            cheap = scale_srcs
+        else:
+            route = (
+                {
+                    k: params[k]
+                    for k in ("near_px", "cheap_cost", "cheap_scale", "sweep_cheap")
+                }
+                if params.get("near_px") is not None
+                else None
+            )
+            cheap = cheap_by_scale.get(route and route["cheap_scale"], {})
         pol = None if params["policy"] == "full" else params
-        cheap = cheap_by_scale.get(route and route["cheap_scale"], {})
         _, cost, _, masks, det, _ = run_policy(
             ef, frames, cheap, tiles, geom, a.fps, pol=pol, route=route
         )
@@ -417,11 +454,18 @@ def inframe(
             if not d:
                 continue
             keep = []
-            sc = route["cheap_scale"] if route else 1.0
-            for src, mask, k in (
-                (raw.get(f, []), sel & ~routed, 1.0),
-                (cheap_rows.get(f, []), sel & routed, sc),
-            ):
+            if route and "tile_src" in route:
+                srcs = [
+                    (sv.get(f, []), sel & (route["tile_src"] == j), 1.0)
+                    for j, sv in enumerate([raw, *scale_raw])
+                ]
+            else:
+                sc = route["cheap_scale"] if route else 1.0
+                srcs = [
+                    (raw.get(f, []), sel & ~routed, 1.0),
+                    (cheap_rows.get(f, []), sel & routed, sc),
+                ]
+            for src, mask, k in srcs:
                 if mask.any():
                     keep += [
                         [r[0], r[1], r[2] * k, *r[3:]]
@@ -700,31 +744,19 @@ def main() -> None:
         for p in a.near_pxs
         for sc in a.cheap_scales
     ]
-    scale_srcs, scale_px = [], []
+    scale_srcs: list = []
+    scale_raw: list = []
+    scale_px: list[float] = []
     for spec in a.scale_dumps:
         px, _, src = spec.partition("=")
         sraw, _ = load_source(src, seg_off)
         missing = [f for f in ef if f not in sraw]
         if missing:
             raise SystemExit(f"{src} lacks {len(missing)} of the {len(ef)} frames")
-        scale_srcs.append(gate({f: sraw[f] for f in ef}, geom))
+        scale_raw.append({f: sraw[f] for f in ef})
+        scale_srcs.append(gate(scale_raw[-1], geom))
         scale_px.append(float(px))
-    for m in a.min_input_pxs if scale_srcs else []:
-        tsrc = np.zeros(tiles.n, int)
-        tpx = np.full(tiles.n, float(tiles.size))
-        for j, px in enumerate(scale_px, start=1):
-            ok = (tiles.ball_px * 512.0 / px >= m) & (px > tpx)
-            tsrc[ok], tpx[ok] = j, px
-        routes.append(
-            {
-                "graded_m": m,
-                "graded_tiles": {
-                    str(int(px)): int((tpx == px).sum()) for px in sorted(set(tpx))
-                },
-                "tile_src": tsrc,
-                "tile_cost": (tiles.size / tpx) ** 2,
-            }
-        )
+    routes += [graded_route(m, tiles, scale_px) for m in a.min_input_pxs if scale_srcs]
 
     def src_for(route):
         if route and "tile_src" in route:
@@ -748,6 +780,7 @@ def main() -> None:
             cheap_raw,
             balls,
             pols,
+            (scale_srcs, scale_raw, scale_px),
         )
         return
     shard_i, shard_n = (int(v) for v in a.shard.split("/"))
