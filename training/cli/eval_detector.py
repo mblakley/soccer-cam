@@ -242,6 +242,18 @@ def main() -> None:
         "whose polygon ruler is off (FAIR-badpoly = 2.54; DECISIONS 07-24 (m))",
     )
     ap.add_argument(
+        "--mask-line-margin-balls",
+        type=float,
+        default=0.0,
+        help="widen the detection mask on the near touchline and end lines by this many "
+        "ball diameters (EXP-MASK-1); 0 = today's mask",
+    )
+    ap.add_argument(
+        "--mask-clip-far-wedge",
+        action="store_true",
+        help="extend the end lines under the far-margin lift instead of rotating them (EXP-MASK-1)",
+    )
+    ap.add_argument(
         "--stabilize",
         action="store_true",
         help="wind-align bands to the first decoded frame before inference; OUR "
@@ -259,7 +271,6 @@ def main() -> None:
 
     from training.data_prep.heatmap_dataset import (
         _dewarp_mask_gray,
-        _far_margin_polygon,
         _native_iso_warp,
     )
     from training.data_prep.warped_dataset import (
@@ -270,7 +281,7 @@ def main() -> None:
     from training.world_model.geometry import build_field_geometry
     from training.world_model.reranker import track_ball
     from training.world_model.tbd import Candidate
-    from video_grouper.inference.iso_warp import BandStabilizer
+    from video_grouper.inference.iso_warp import BandStabilizer, detection_mask_polygon
 
     vdir = Path(args.game_dir)
     gj = json.loads((vdir / "game.json").read_text(encoding="utf-8", errors="ignore"))
@@ -387,7 +398,9 @@ def main() -> None:
         ):
             if warp is None:
                 sh, sw = img.shape[:2]
-                far_poly = _far_margin_polygon(poly, 400.0)
+                far_poly = detection_mask_polygon(
+                    poly, 400.0, args.mask_line_margin_balls, args.mask_clip_far_wedge
+                )
                 warp = _native_iso_warp(far_poly, sw, sh, args.target_width)
                 mpoly = warp.points(far_poly).astype(np.int32)
                 mask = np.zeros(warp.shape, np.uint8)

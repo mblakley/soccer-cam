@@ -179,6 +179,18 @@ def main() -> None:
         help="--detections-dir files are already-linked labels (clean_label_proposals link): "
         "use them as-is, no whole-game reference_model track, no thinning",
     )
+    ap.add_argument(
+        "--mask-line-margin-balls",
+        type=float,
+        default=0.0,
+        help="widen the detection mask on the near touchline and end lines by this many "
+        "ball diameters (EXP-MASK-1); 0 = today's mask",
+    )
+    ap.add_argument(
+        "--mask-clip-far-wedge",
+        action="store_true",
+        help="extend the end lines under the far-margin lift instead of rotating them (EXP-MASK-1)",
+    )
     args = ap.parse_args()
 
     holdout, val = set(args.holdout), set(args.val)
@@ -232,6 +244,8 @@ def main() -> None:
         hwaccel=not args.no_hwaccel,
         stabilize=args.stabilize,
         geo_channel=args.geo_channel,
+        mask_line_margin_balls=args.mask_line_margin_balls,
+        mask_clip_far_wedge=args.mask_clip_far_wedge,
     )
     print("\nDATASET:", summary, flush=True)
 

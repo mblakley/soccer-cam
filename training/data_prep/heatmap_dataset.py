@@ -35,6 +35,7 @@ from training.data_prep.warped_dataset import (
     resolve_video_rotation,
 )
 from video_grouper.inference.iso_warp import (
+    detection_mask_polygon,
     dewarp_mask_gray,
     far_margin_polygon,
     native_iso_warp,
@@ -95,6 +96,8 @@ def build_heatmap_crops(
     sigma: float = 4.0,
     jitter: int = 48,
     far_margin: float = 400.0,
+    mask_line_margin_balls: float = 0.0,
+    mask_clip_far_wedge: bool = False,
     neg_ratio: float = 0.7,
     val_game_ids: set[str] | None = None,
     target_width: int | None = None,
@@ -206,7 +209,10 @@ def build_heatmap_crops(
         # the band top includes the far margin — airborne/very-far balls above the ground
         # far line stay in-band (cropping the band at the raw far line dropped ~1/3 of the
         # very-far GT balls, capping far recall).
-        far_poly = _far_margin_polygon(polygon, far_margin)
+        # mask_* = the EXP-MASK-1 variants; the defaults are the far-margin polygon
+        far_poly = detection_mask_polygon(
+            polygon, far_margin, mask_line_margin_balls, mask_clip_far_wedge
+        )
         # per-game target_width (for cross-camera ball-size normalization) overrides the global one
         warp = _native_iso_warp(far_poly, sw, sh, g.get("target_width") or target_width)
         bh, bw = warp.shape
@@ -378,6 +384,11 @@ def build_heatmap_crops(
     if geo_channel:
         # only when on — legacy stores stay byte-identical
         summary["geo_channel"] = True
+    if mask_line_margin_balls or mask_clip_far_wedge:
+        summary["mask"] = {
+            "line_margin_balls": mask_line_margin_balls,
+            "clip_far_wedge": mask_clip_far_wedge,
+        }
     (out_dir / "index.json").write_text(
         json.dumps({"summary": summary, "items": index})
     )
