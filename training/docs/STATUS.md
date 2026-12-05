@@ -15,13 +15,15 @@
   1. Chain 2 finishes about 01:30 on 12-05; the human-only selector's candidate dumps (EXP-BALL-73)
      run to about 03:00.
   2. Arm B trained to convergence (EXP-BALL-74), started 02:16 on 12-05. Stage 1 runs at a
-     constant LR (the step schedule never drops inside the budget) until its early stop, about
-     05:00. Stage 2 then runs at a tenth of the LR from the plateau, about 07:00 to 10:00. The gate
-     takes the best of stage 1, stage 2 and chain 2's B by val mAP (pre-declared 2026-12-05).
+     constant LR (the step schedule never drops inside the budget) until its early stop. It was still
+     climbing at epoch 18 (best val mAP50-95 0.129), so it may use the whole 40 epochs, to about
+     15:45. Stage 2 then runs at a tenth of the LR from the plateau, up to 15 epochs. The gate takes the
+     best of stage 1, stage 2 and chain 2's B by val mAP (pre-declared 2026-12-05). Mark (12-05): "I
+     don't mind waiting as long as we are still improving", so neither stage is cut short.
   3. B exported to ONNX at 512, torch-vs-ONNX parity checked, DirectML seconds per frame on the
      GTX 1060 for B and the current model: minutes.
-  4. B's gate chains, Spencerport first (about 01:00 to 04:00 on 12-06), all three games about
-     11:00 to 14:00 on 12-07: about 68k detected frames at about 2.6 s each.
+  4. B's gate chains, Spencerport first (about 05:00 to 12:00 on 12-06, depending on when
+     training stops), all three games about 17 h after that: about 68k detected frames at about 2.6 s each.
   5. B on chain 2's instruments, so the gain from training to convergence is measured: about 2 h.
   6. EXP-MASK-1, control vs M1: about 2.5 h, to about 14:00 on 12-07.
   7. The current model's gate chains (the baseline), about 20 GPU-h: to about 10:00 on 12-08.
