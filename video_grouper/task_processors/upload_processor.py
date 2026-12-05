@@ -171,6 +171,13 @@ class UploadProcessor(QueueProcessor):
                         recorded_at,
                     )
 
+                if getattr(item, "full_field_only", False):
+                    # Processing did not finish: the full-field video is
+                    # published on its own, and the group keeps its status so
+                    # it stays retryable and its source is not archived.
+                    await self._after_full_field_only(item, group_dir)
+                    return
+
                 # Keep the group eligible for recovery until publication has
                 # been sent or saved for retry outside the recording folder.
                 if isinstance(item, YoutubeUploadTask) and (yt_url or raw_url):
@@ -212,6 +219,7 @@ class UploadProcessor(QueueProcessor):
                         step_type="upload",
                         label="YouTube Upload",
                         status="failed",
+                        error=getattr(item, "failure_reason", None) or None,
                     ),
                 )
 
@@ -221,6 +229,35 @@ class UploadProcessor(QueueProcessor):
             if isinstance(e, YouTubeQuotaError | PublicationSaveError):
                 raise  # Let the queue hold for quota or retry local persistence.
             logger.error(f"UPLOAD: Error processing task {item}: {e}")
+
+    async def _after_full_field_only(
+        self, item: YoutubeUploadTask, group_dir: str
+    ) -> None:
+        """A retry may have finished while the full-field video uploaded (that
+        takes an hour or more). Its own upload request was dropped then,
+        because this task held the group's queue slot: upload the processed
+        video now, once."""
+        from .tasks.upload.youtube_upload_task import tracked_view_pending
+
+        try:
+            status = DirectoryState(group_dir, self.storage_path).status
+        except Exception as e:  # noqa: BLE001 -- recovery queues it later
+            logger.warning("UPLOAD: could not re-read %s: %s", group_dir, e)
+            return
+        if tracked_view_pending(status, group_dir):
+            logger.info(
+                "UPLOAD: published the full-field video of %s; processing "
+                "did not finish (status %s), so it stays retryable",
+                item.get_item_path(),
+                status,
+            )
+            return
+        logger.info(
+            "UPLOAD: processing of %s finished during the full-field upload; "
+            "uploading the processed video",
+            item.get_item_path(),
+        )
+        await self.process_item(YoutubeUploadTask(group_dir=item.group_dir))
 
     async def _upload_to_youtube(self, item: BaseUploadTask) -> bool:
         from video_grouper.utils.youtube_upload import (

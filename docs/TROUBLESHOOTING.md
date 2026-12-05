@@ -85,6 +85,19 @@ soccer-cam asks YouTube whether each video plays, and only then marks the game
   being checked until it plays again; when the claim is released, soccer-cam tells
   Team Tech Tools it plays again and the game page shows the player again.
 
+### Processing failed, but the full-field video uploaded
+
+When a processing step fails (field detection, ball detection or the render),
+the recording keeps the status `pipeline_failed` and Status shows the step that
+failed with its error. The full-field video still uploads to YouTube with your
+usual settings and is published on its own; the ball-following (Tracked) view
+is not uploaded, because a failed run can leave a partial render behind. The
+recording's source stays on disk, so you can fix the cause and use **Restart
+from** the failed step. When the retry finishes, only the Tracked video uploads,
+it is added beside the full-field one, and the recording completes.
+
+If Status says no full-field video (a `-raw.mp4` file) was found, or that it
+could not be read, restart the recording from **Trim** to rebuild it.
 
 ## Video Processing Seems Slow
 

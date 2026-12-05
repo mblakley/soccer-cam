@@ -33,6 +33,79 @@ YOUTUBE_BLOCKED_RECHECK_SECONDS = 6 * 60 * 60
 
 _KIND_LABELS = {"processed": "ball-following video", "raw": "full-field video"}
 
+#: Group statuses at which the processed (Tracked) video must not be uploaded:
+#: the run failed or was cancelled (a partial render may sit at its path), or
+#: a retry is queued and will replace it.
+_TRACKED_NOT_READY_STATUSES = frozenset(
+    {"pipeline_failed", "pipeline_cancelled", "pipeline_queued_reprocess"}
+)
+_TRACKED_DONE_STATUSES = frozenset(
+    {"pipeline_complete", "ball_tracking_complete", "complete", "upload_blocked"}
+)
+
+
+def tracked_view_pending(status: str | None, group_dir: str) -> bool:
+    """True when only the full-field video may be uploaded for the group now.
+
+    Processing failed, was cancelled, or a retry is queued or running: the
+    file at the processed video's path is not a finished render. The
+    full-field video still uploads and is published on its own, and the group
+    keeps its status so it stays retryable (and is not archived).
+    """
+    if status in _TRACKED_NOT_READY_STATUSES:
+        return True
+    if status in _TRACKED_DONE_STATUSES:
+        # The run finished; a step a crash left marked "running" in the
+        # runner's state file must not hold the upload back.
+        return False
+    from pathlib import Path
+
+    from video_grouper.pipeline.reprocess import is_pipeline_running
+
+    try:
+        return is_pipeline_running(Path(group_dir))
+    except Exception:  # noqa: BLE001 -- unreadable run state: trust the status
+        return False
+
+
+def full_field_problem(path: str | None, where: str = "") -> str | None:
+    """Why the full-field video at *path* cannot be uploaded, or None.
+
+    A missing, empty or unreadable file is reported with what to do, instead
+    of being sent to YouTube.
+    """
+    hint = "Restart the recording from Trim to rebuild it."
+    if not path:
+        folder = f" in {where}" if where else ""
+        return f"No full-field video (a -raw.mp4 file) was found{folder}. {hint}"
+    if not os.path.exists(path):
+        return f"The full-field video ({os.path.basename(path)}) is missing. {hint}"
+    if os.path.getsize(path) == 0:
+        return f"The full-field video ({os.path.basename(path)}) is empty. {hint}"
+    unreadable = _video_unreadable(path)
+    if unreadable:
+        return (
+            f"The full-field video ({os.path.basename(path)}) could not be "
+            f"read ({unreadable}). {hint}"
+        )
+    return None
+
+
+def _video_unreadable(path: str) -> str | None:
+    """Open *path* (no decode): None when it has a video stream with a
+    length, else what is wrong with it."""
+    try:
+        from video_grouper.utils.ffmpeg_utils import av_open_read
+
+        with av_open_read(path) as container:
+            if not container.streams.video:
+                return "no video stream"
+            if not (container.duration or container.streams.video[0].duration):
+                return "no duration"
+    except Exception as e:  # noqa: BLE001 -- any read failure means unusable
+        return str(e)
+    return None
+
 
 def _only_recheck_needed(group_dir: str) -> bool:
     """True when nothing is left to upload: the full-field video (always
@@ -112,6 +185,13 @@ class YoutubeUploadTask(BaseUploadTask):
         default_factory=dict, compare=False, hash=False, repr=False
     )
     youtube_newly_blocked: bool = field(default=False, compare=False, hash=False)
+    # Set by execute()/restore_completed_upload(): processing failed (or a
+    # retry is pending), so only the full-field video is uploaded and
+    # published, and the group keeps its status instead of completing.
+    full_field_only: bool = field(default=False, compare=False, hash=False)
+    # Why the upload could not run, for the step report and the dashboard
+    # (e.g. the full-field video is missing). Empty when it ran.
+    failure_reason: str = field(default="", compare=False, hash=False)
     # Reasons for videos YouTube rejected during this run's upload, by id: the
     # rejection is already confirmed even if a later status lookup fails.
     _rejected: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
@@ -166,6 +246,7 @@ class YoutubeUploadTask(BaseUploadTask):
         group_dir = str(resolve_path(self.group_dir, storage_path))
         state = DirectoryState(group_dir, storage_path)
         self._save_upload_receipts(state)
+        self.full_field_only = tracked_view_pending(state.status, group_dir)
         uploaded = state.get_uploaded_videos(strict=True)
         if not uploaded.get("raw"):
             return False
@@ -173,7 +254,7 @@ class YoutubeUploadTask(BaseUploadTask):
             # YouTube was still processing or blocking a video at the last
             # check: execute() asks again before anything is published.
             return False
-        if not _only_recheck_needed(group_dir):
+        if not self.full_field_only and not _only_recheck_needed(group_dir):
             # A ball-following video is still to upload: execute() does that.
             return False
         saved = {v for v in (uploaded.get("raw"), uploaded.get("processed")) if v}
@@ -251,13 +332,24 @@ class YoutubeUploadTask(BaseUploadTask):
 
             # Resolve the group directory path
             resolved_group_dir = str(resolve_path(self.group_dir, storage_path))
+            self.failure_reason = ""
+            self.full_field_only = tracked_view_pending(
+                DirectoryState(resolved_group_dir, storage_path).status,
+                resolved_group_dir,
+            )
             if youtube_recheck_not_due(resolved_group_dir):
                 # Uploaded already; YouTube was still processing (or blocking)
                 # it at the last check, and the next one is not due yet.
                 self.youtube_outcome = "not_due"
                 return False
-            if _waiting_on_youtube(resolved_group_dir) and _only_recheck_needed(
-                resolved_group_dir
+            if _waiting_on_youtube(resolved_group_dir) and (
+                _only_recheck_needed(resolved_group_dir)
+                or (
+                    self.full_field_only
+                    and DirectoryState(resolved_group_dir)
+                    .get_uploaded_videos()
+                    .get("raw")
+                )
             ):
                 # Every video is on YouTube already; only its answer is
                 # pending. Re-check with the saved ids -- no playlist names,
@@ -314,11 +406,16 @@ class YoutubeUploadTask(BaseUploadTask):
 
             # Find the subdirectory containing the videos
             raw_video_path, processed_video_path = self._video_paths(resolved_group_dir)
-            if not raw_video_path or not os.path.exists(raw_video_path):
-                logger.error(
-                    "No raw video file found in the output folder under %s",
-                    resolved_group_dir,
+            if not DirectoryState(resolved_group_dir).get_uploaded_videos().get(
+                "raw"
+            ) and (
+                problem := await asyncio.to_thread(
+                    full_field_problem, raw_video_path, resolved_group_dir
                 )
+            ):
+                logger.error("YOUTUBE_UPLOAD: %s: %s", self.group_dir, problem)
+                self.failure_reason = problem
+                await self._record_problem(resolved_group_dir, storage_path, problem)
                 return False
 
             # Which of the two videos are already on YouTube? This task
@@ -348,6 +445,13 @@ class YoutubeUploadTask(BaseUploadTask):
                     already["processed"],
                 )
                 self.youtube_video_id = already["processed"]
+            elif self.full_field_only:
+                logger.info(
+                    "Skipping processed video for %s: processing did not finish "
+                    "(status %s); uploading the full-field video only",
+                    self.group_dir,
+                    _state.status,
+                )
             elif processed_video_path and os.path.exists(processed_video_path):
                 spans = camera_spans(processed_video_path, files)
                 logger.info(f"Uploading processed video: {processed_video_path}")
@@ -433,7 +537,13 @@ class YoutubeUploadTask(BaseUploadTask):
                 # whose videos play is complete (and reported as published).
                 if not await self._check_availability(uploader, _state):
                     return False
-                if finalize_group:
+                if self.full_field_only:
+                    logger.info(
+                        "YOUTUBE_UPLOAD: full-field video for %s plays; processing "
+                        "did not finish, so the group stays retryable",
+                        self.group_dir,
+                    )
+                elif finalize_group:
                     await self._mark_complete(storage_path)
                 else:
                     logger.info(
@@ -492,6 +602,17 @@ class YoutubeUploadTask(BaseUploadTask):
             self._rejected[rejected.video_id] = str(rejected)
             return rejected.video_id
 
+    async def _record_problem(
+        self, group_dir: str, storage_path: str, problem: str
+    ) -> None:
+        """Show *problem* on the dashboard, keeping the group's status (a
+        failed group's own error stays in its pipeline steps)."""
+        try:
+            state = DirectoryState(group_dir, storage_path)
+            await state.update_group_status(state.status, problem)
+        except Exception as e:  # noqa: BLE001 -- best-effort display
+            logger.warning("YOUTUBE_UPLOAD: could not record %r: %s", problem, e)
+
     async def _mark_complete(self, storage_path: str) -> None:
         try:
             resolved = str(resolve_path(self.group_dir, storage_path))
@@ -523,7 +644,7 @@ class YoutubeUploadTask(BaseUploadTask):
         self._restore_playback_spans(state)
         if not await self._check_availability(uploader, state):
             return False
-        if finalize_group:
+        if finalize_group and not self.full_field_only:
             await self._mark_complete(storage_path)
         return True
 
@@ -586,6 +707,8 @@ class YoutubeUploadTask(BaseUploadTask):
                 await state.update_group_status(
                     "pipeline_complete", self.youtube_reason
                 )
+            elif self.full_field_only:
+                await state.update_group_status(state.status, self.youtube_reason)
             logger.warning(
                 "YOUTUBE_UPLOAD: %s: YouTube no longer has %s; uploading again",
                 self.group_dir,
@@ -647,6 +770,16 @@ class YoutubeUploadTask(BaseUploadTask):
         )
         self.youtube_outcome = outcome
         self.youtube_reason = reason
+        if self.full_field_only:
+            # Processing did not finish: the group keeps its status (it stays
+            # retryable); the reason is shown beside it.
+            self.youtube_newly_blocked = outcome == "blocked" and (
+                previous.get("outcome") != "blocked"
+            )
+            await state.update_group_status(state.status, reason)
+            log = logger.error if outcome == "blocked" else logger.info
+            log("YOUTUBE_UPLOAD: %s not published yet. %s", self.group_dir, reason)
+            return False
         self.youtube_newly_blocked = (
             outcome == "blocked" and state.status != UPLOAD_BLOCKED_STATUS
         )

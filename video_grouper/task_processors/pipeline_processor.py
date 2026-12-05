@@ -232,6 +232,17 @@ class PipelineProcessor(QueueProcessor):
                     result.error,
                 )
                 await self._mark_failed(item, result.error)
+                # A failed processing step does not hold back the full-field
+                # video: it uploads and is published on its own, and the group
+                # stays at pipeline_failed so it can be retried (see
+                # YoutubeUploadTask.full_field_only).
+                if self.config.youtube.enabled:
+                    logger.info(
+                        "PIPELINE: queuing the full-field upload for %s despite "
+                        "the processing failure",
+                        item.group_dir.name,
+                    )
+                    await self._add_to_youtube_queue(item.group_dir)
         except Exception as e:
             logger.error("PIPELINE: error processing task %s: %s", item, e)
 

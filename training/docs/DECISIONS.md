@@ -83,6 +83,32 @@ content or decision changed.*
 
 ---
 
+## 2026-12-05: A failed processing run still publishes the full-field video
+
+**Context.** When a processing step failed (for example, a recording with too few visible field
+keypoints), the group stopped at `pipeline_failed`. Only a complete run queued the upload, so the
+full-field video, which needs no processing, never reached YouTube or the game page. To get it out,
+someone had to disable tracking and restart the recording by hand.
+
+**Decided.**
+- A failed run queues the ordinary upload. While the group is `pipeline_failed`,
+  `pipeline_cancelled` or `pipeline_queued_reprocess`, or a run is in progress, the upload sends
+  only the full-field video. It never sends a file at the processed path, which may be a partial
+  render. The full-field video is published on its own.
+- The group keeps its status. The failure stays visible with its step and error, **Restart from**
+  stays available, and the archive step (which takes only `complete` groups) keeps the source. A
+  YouTube block or a still-processing answer for that video is shown beside the status and does not
+  replace it.
+- A successful retry uploads only the processed video, publishes both views (the receiving side
+  keeps the existing full-field view), and completes the group. A retry that finishes during the
+  full-field upload is picked up when that upload ends.
+- A missing, empty or unreadable full-field file fails the upload with what to do (restart from
+  Trim), on the step report and on Status.
+- We did not use the alternative of producing a centred "tracked" video from a no-field
+  recording. That alternative would hide the failure and present a view that tracks nothing.
+
+---
+
 ## 2026-12-04: One check-in replaces the heartbeat; Team Tech Tools is asked only when something changed
 
 **Context.** An idle install polled Team Tech Tools' API about 1,100 times an hour (heartbeat,

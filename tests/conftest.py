@@ -176,6 +176,16 @@ def mock_ffmpeg():
 
 
 @pytest.fixture(autouse=True)
+def readable_full_field_videos(monkeypatch):
+    """Upload tests hold placeholder bytes, not real videos, at their
+    ``-raw.mp4`` paths: treat them as readable. A test of the probe itself
+    calls ``monkeypatch.undo()``."""
+    import video_grouper.task_processors.tasks.upload.youtube_upload_task as yt
+
+    monkeypatch.setattr(yt, "_video_unreadable", lambda path: None)
+
+
+@pytest.fixture(autouse=True)
 def mock_file_system():
     """Mock file system operations for all tests."""
     with (
