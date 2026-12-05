@@ -948,6 +948,36 @@ If none passes, it runs on the tracker Pareto front instead, and the cheapest se
 points of full frame in frame is reported, marked as found by this fallback. Until the gate
 freezes B's selector arm (B_cal + v7 or B_selB), in-frame is reported for both.
 
+**Added 2026-12-05 (Mark: get much nearer the reference tool's speed), before any whole-game run:
+a low-resolution proposal pass.**
+- **Speed reference.** A reference broadcast tool runs one detector pass per frame on the whole
+  panorama at 1600 px wide. Measured from its own log on the GTX 1060 server, a full 8K Reolink
+  game is 6,900.6 s for 114,720 frames: 60 ms per frame, or 1.75 h per 90-minute game at every
+  frame. On the Iris Xe laptop only 60 s 8K clips exist: 300-380 ms per frame including startup,
+  very roughly 9 h per game. Its far-ball recall is the weak point this project exists to fix.
+- **Arm.** B on 1680 px source tiles (5 tiles across the band, about 2,200 px of frame width
+  per 512 input) is the cheap whole-frame pass. Its candidates above `conf_p` are proposals. B's
+  full-detail 560 tiles then run only where needed: within 3 m of the top `P` proposals, plus
+  the tracked windows.
+  - `replace_sweeps`: the low-resolution pass plus proposal tiles stand in for every full sweep.
+  - `every_frame`: the low-resolution pass runs on every detected frame, and full sweeps run only
+    every `p_full` seconds.
+- **Grid:** mode {`replace_sweeps`, `every_frame`} x `P` {1, 3, 6} x `conf_p` {0.1, 0.25} x
+  `p_full` {10 s, none}, crossed with the same 10-setting tracked shortlist. Same adopt rule,
+  in-frame confirmation included.
+- **Cost.**
+  - The low-resolution pass is costed as 4 tiles. A product layout would cut the 1,579 px band
+    into 4 tiles of about 1,790 px in one row; the replay's 5-tile 1680 dump is its accuracy
+    stand-in.
+  - Iris Xe: the EXP-DEV-4 model with batch-4 rounding on the frame's total tiles.
+  - GTX 1060: B's gate chain measured 2.87 s per detected frame for 60 tiles, so 48 ms per tile,
+    taken as linear. Its per-frame overhead at small tile counts is not measured, so 1060 hours
+    for windowed policies are a lower bound.
+  - Hours per game are reported for both devices against the reference tool's 1.75 h on the 1060.
+- **Dumps.** The SPC stride-8 window at 1680 is already queued (item 008). The decision on the
+  whole game needs B at 1680 over all of Spencerport's active play at stride 4 with the final B:
+  about 1.5-2 GPU-h, queued after the gate chains with item 011.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
