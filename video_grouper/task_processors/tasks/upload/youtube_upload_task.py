@@ -114,6 +114,20 @@ def _video_unreadable(path: str) -> str | None:
     return None
 
 
+def upload_privacy(youtube_config, team_game: bool) -> str:
+    """The YouTube visibility for a recording's full-game videos.
+
+    A recording linked to a scheduled game of the install's team uses
+    ``team_game_privacy`` (Unlisted by default, so teammates can play it from
+    the game page); everything else uses ``privacy_status``.
+    """
+    if team_game:
+        chosen = getattr(youtube_config, "team_game_privacy", None)
+        if isinstance(chosen, str) and chosen.strip():
+            return chosen.strip()
+    return youtube_config.privacy_status
+
+
 def _only_recheck_needed(group_dir: str) -> bool:
     """True when nothing is left to upload: the full-field video (always
     uploaded) has an id, and so does the ball-following video if one is on
@@ -211,6 +225,9 @@ class YoutubeUploadTask(BaseUploadTask):
     # Why the upload could not run, for the step report and the dashboard
     # (e.g. the full-field video is missing). Empty when it ran.
     failure_reason: str = field(default="", compare=False, hash=False)
+    # Set by the upload processor: the recording is linked to a scheduled
+    # game of the install's team, so both views use team_game_privacy.
+    team_game: bool = field(default=False, compare=False, hash=False)
     # Reasons for videos YouTube rejected during this run's upload, by id: the
     # rejection is already confirmed even if a later status lookup fails.
     _rejected: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
@@ -425,7 +442,13 @@ class YoutubeUploadTask(BaseUploadTask):
                 )
                 return False  # Will be retried later
 
-            privacy_status = youtube_config.privacy_status
+            privacy_status = upload_privacy(youtube_config, self.team_game)
+            logger.info(
+                "YOUTUBE_UPLOAD: %s uploads as %s (%s)",
+                self.group_dir,
+                privacy_status,
+                "shared with the team's game" if self.team_game else "not shared",
+            )
             uploader = YouTubeUploader(credentials_file, token_file)
             success = True
 

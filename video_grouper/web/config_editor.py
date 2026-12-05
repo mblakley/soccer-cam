@@ -64,7 +64,10 @@ _SENSITIVE_FIELDS = frozenset(
 # config_migrations.pending), and setting it back re-runs migrations. Neither
 # is something to offer behind a text box.
 _MACHINE_OWNED_SECTIONS = frozenset({"SCHEMA"})
-_SEPARATE_EDITOR_FIELDS = frozenset({("TTT", "team_id")})
+# Shown elsewhere: the team picker, and the dashboard's one-time notice.
+_SEPARATE_EDITOR_FIELDS = frozenset(
+    {("TTT", "team_id"), ("YOUTUBE", "team_game_notice")}
+)
 
 
 def _is_scalar_field(annotation: Any) -> bool:

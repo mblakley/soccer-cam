@@ -84,6 +84,10 @@ class UploadProcessor(QueueProcessor):
             if not await self.recordings.prepare_publication(group_dir):
                 logger.info("UPLOAD: waiting for publication destination for %s", item)
                 return
+            if isinstance(item, YoutubeUploadTask):
+                # Shared with the team: the full-game videos use the team's
+                # visibility ([YOUTUBE] team_game_privacy).
+                item.team_game = await self.recordings.team_game(group_dir)
 
             await self.recordings.progress(
                 group_dir,

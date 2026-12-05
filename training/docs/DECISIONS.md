@@ -28,7 +28,7 @@ compromised key left it trusted everywhere. A new worker capability was never ad
 - `[NODE] capabilities` empty means everything the release supports
   (`NodeConfig.advertised_capabilities()`). A list narrows it, and is always intersected with what
   the release has. A list naming everything collapses to empty.
-- Config migration v5 drops the frozen default key and keeps any other well-formed string keys.
+- Config migration v6 drops the frozen default key and keeps any other well-formed string keys.
   It empties a capabilities list equal to the old default, and turns an explicitly empty one into
   `combine, trim`, which is what empty meant before.
 
@@ -126,6 +126,34 @@ In that state Google ends the sign-in after 7 days and uploads stop.
   one model, no iGPU cost. Joint co-training (λ-sweep) is the FALLBACK only if frozen-head
   person quality is insufficient (EXP-BALL-70: ph1v2's far-ordering damage is the only
   CI-separated harm on record).
+
+---
+
+## 2026-12-05: Team games upload as Unlisted; everything else keeps its visibility
+
+**Context.** Every full-game upload used the install's single `[YOUTUBE] privacy_status`, which
+is Private by default. A recording linked to a scheduled game of the camera's team was therefore
+published to the game page, but teammates who don't own the channel could not play either view. A
+fresh install offered no way to change this short of editing the setting by hand. `save_config`
+writes every default to disk, so an existing `private` can't be told apart from a deliberate one.
+
+**Decided** (Mark, 2026-12-05):
+- New `[YOUTUBE] team_game_privacy`, Unlisted by default. Both views of a recording use it only
+  when the recording sink confirms the recording is registered and bound to a scheduled game for
+  the team it was registered to, at the current endpoint (`IRecordingSink.team_game`, which runs
+  after `prepare_publication` pins the game). Every other upload keeps `privacy_status`:
+  standalone installs, recordings matched to a game only by time, and anything not shared. Goal
+  clips keep their own team opt-in. Visibility follows the game the recording is published to: a
+  recording pinned to a game of a team the install has since left still goes to that team's game
+  page, so it stays shared with that team.
+- Signing in handles the setup. The wizard's Team Tech Tools step explains that team games
+  upload as Unlisted and that anyone with the link can watch.
+- Upgrade: installs already signed in switch to Unlisted for team games. Config migration v5
+  writes `team_game_privacy = unlisted` once. Where TTT is enabled it also sets
+  `team_game_notice = pending`, which shows a one-time dashboard notice once YouTube uploads are on
+  (then or later). The wizard copy and the notice describe the visibility actually set.
+  The schema version records that it ran, so a later choice in Settings sticks. Videos already on
+  YouTube keep their visibility; nothing changes them.
 
 ---
 

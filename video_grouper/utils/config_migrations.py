@@ -224,6 +224,37 @@ def _v4_recording_team_choice(
     return raw
 
 
+def _v5_team_game_privacy(
+    raw: dict[str, dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    """``[YOUTUBE] team_game_privacy``: team games upload as Unlisted.
+
+    Full-game videos of a recording linked to a team game used the install's
+    single ``privacy_status`` (private by default), so teammates could not
+    play them. Linked recordings now use ``team_game_privacy``, Unlisted.
+    An install that already uploads team games (TTT and YouTube both on) gets
+    a one-time dashboard notice saying so. Recordings not shared with a team
+    keep ``privacy_status``, and videos already on YouTube are not changed.
+    Runs once: a value the user sets later is kept.
+    """
+    youtube = raw.setdefault("YOUTUBE", {})
+    youtube.setdefault("team_game_privacy", "unlisted")
+
+    def on(section: str) -> bool:
+        return (raw.get(section) or {}).get("enabled", "").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
+
+    # Linked to Team Tech Tools: the notice shows once YouTube uploads are on
+    # (now or later), so the change is never silent.
+    if on("TTT"):
+        youtube["team_game_notice"] = "pending"
+    return raw
+
+
 #: What earlier releases wrote into every config.ini as the default.
 _FROZEN_SIGNING_KEYS = frozenset(
     {"a0c4e0e103b82c60e567b8521cbff1778e4947116db17f081228b1eeafa899f2"}
@@ -247,7 +278,7 @@ def _ini_list(value: str) -> list[str]:
     return [item.strip() for item in text.split(",") if item.strip()]
 
 
-def _v5_release_owned_defaults(
+def _v6_release_owned_defaults(
     raw: dict[str, dict[str, str]],
 ) -> dict[str, dict[str, str]]:
     """Stop freezing release-owned defaults into config.ini.
@@ -302,8 +333,13 @@ MIGRATIONS: list[Migration] = [
     ),
     Migration(
         version=5,
+        description="[YOUTUBE] team games upload as Unlisted (team_game_privacy)",
+        apply=_v5_team_game_privacy,
+    ),
+    Migration(
+        version=6,
         description="signing keys and node capabilities come from the release",
-        apply=_v5_release_owned_defaults,
+        apply=_v6_release_owned_defaults,
     ),
 ]
 

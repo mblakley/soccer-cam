@@ -4,7 +4,7 @@ Earlier releases wrote the default signing keys and worker capabilities into
 config.ini on every save, so a key rotation, a revocation or a new capability
 in a later release never reached existing installs. The release now supplies
 them; config.ini holds only what an operator added (extra keys) or narrowed
-(fewer capabilities). Config migration v5 strips the frozen copies.
+(fewer capabilities). Config migration v6 strips the frozen copies.
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ def test_the_migration_keeps_only_added_keys(keys, expected):
             "TTT": {"plugin_signing_public_keys": keys},
         }
     )
-    assert 5 in [m.version for m in applied]
+    assert 6 in [m.version for m in applied]
     assert raw["TTT"]["plugin_signing_public_keys"] == expected
 
 

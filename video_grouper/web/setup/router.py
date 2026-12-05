@@ -699,6 +699,29 @@ def _render_youtube_body(
     return body
 
 
+def team_sharing_note(team_privacy: str = "unlisted", usual: str = "private") -> str:
+    """What signing in does to full-game sharing, for the current settings."""
+    team_privacy = (team_privacy or "unlisted").lower()
+    shared = {
+        "unlisted": "so your teammates can play both views from the game page. "
+        "Anyone who has the link can watch an Unlisted video.",
+        "public": "so anyone, including your teammates, can find and play them.",
+    }.get(
+        team_privacy,
+        "so only your YouTube account can play them: teammates see the game "
+        "page but can't play the videos.",
+    )
+    return (
+        '<p class="muted">Full-game videos of recordings linked to your '
+        "team&rsquo;s scheduled games upload to YouTube as "
+        f"<strong>{html.escape(team_privacy.capitalize())}</strong>, {shared} "
+        "Recordings not linked to a team game keep your usual visibility "
+        f"({html.escape((usual or 'private').capitalize())}), and goal clips "
+        "keep their own team setting. Change these in "
+        '<a href="/config#YOUTUBE">Settings</a> under YouTube.</p>'
+    )
+
+
 def _render_ttt_body(
     status: dict,
     choices: dict[str, str] | None,
@@ -707,7 +730,9 @@ def _render_ttt_body(
     manage: bool = False,
     message: str = "",
     shared_team_ids: list[str] | None = None,
+    sharing_note: str | None = None,
 ) -> str:
+    note = team_sharing_note() if sharing_note is None else sharing_note
     path = "/setup/ttt/team" if manage else "/setup/ttt"
     nav = (
         '<a class="btn-ghost btn" href="/">Back to status</a>'
@@ -773,12 +798,15 @@ def _render_ttt_body(
             )
         else:
             content += '<p class="warn">This account has no managed teams. Ask a team admin to give you camera access.</p>'
+        if choices:
+            content += note
         return f"{content}{alert}<div class='row'>{nav}</div>"
     return (
         "<p>Sign in to <strong>Team Tech Tools</strong> to link this camera to "
         "your team. That also lets soccer-cam upload to YouTube without you "
         "setting up anything in Google Cloud yourself.</p>"
-        f'<p><a class="btn" href="/login?return_to={path}">'
+        + note
+        + f'<p><a class="btn" href="/login?return_to={path}">'
         "Sign in to Team Tech Tools</a></p>"
         "<p class='muted'>Opens Team Tech Tools in your browser. Sign in there "
         "however you normally do, approve this camera, and you'll come back "
@@ -1182,6 +1210,14 @@ def build_router(
         except Exception as exc:
             logger.warning("SETUP: could not read %s (%s)", config_path, exc)
             return None
+
+    def _sharing_note() -> str:
+        existing = _existing_config()
+        if existing is None:
+            return team_sharing_note()
+        return team_sharing_note(
+            existing.youtube.team_game_privacy, existing.youtube.privacy_status
+        )
 
     def _finished_config() -> Config | None:
         existing = _existing_config()
@@ -1883,6 +1919,7 @@ def build_router(
             manage=manage,
             message=message,
             shared_team_ids=shared_team_ids,
+            sharing_note=_sharing_note(),
         )
         page = (
             chrome.notice_page("Soccer Cam", "Recording team", body)

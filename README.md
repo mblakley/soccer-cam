@@ -122,7 +122,12 @@ Install the [NTFY app](https://ntfy.sh) and subscribe to your topic.
 ```ini
 [YOUTUBE]
 enabled = true
+# Recordings not shared with a team (standalone, or not linked to a team game)
 privacy_status = private
+# Both views of a recording linked to your team's scheduled game in Team Tech
+# Tools, so teammates can play them from the game page. Anyone with the link
+# can watch an Unlisted video.
+team_game_privacy = unlisted
 ```
 Requires Google Cloud OAuth credentials. See `video_grouper/youtube/README.md` for setup.
 
