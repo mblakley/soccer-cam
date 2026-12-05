@@ -224,6 +224,54 @@ def _v4_recording_team_choice(
     return raw
 
 
+#: What earlier releases wrote into every config.ini as the default.
+_FROZEN_SIGNING_KEYS = frozenset(
+    {"a0c4e0e103b82c60e567b8521cbff1778e4947116db17f081228b1eeafa899f2"}
+)
+_FROZEN_CAPABILITIES = ["combine", "trim", "pipeline"]
+
+
+def _ini_list(value: str) -> list[str]:
+    import ast
+
+    text = (value or "").strip()
+    if text in ("", "[]"):
+        return []
+    if text.startswith("[") and text.endswith("]"):
+        try:
+            parsed = ast.literal_eval(text)
+            if isinstance(parsed, list):
+                return [str(v).strip() for v in parsed if str(v).strip()]
+        except (ValueError, SyntaxError):
+            pass
+    return [item.strip() for item in text.split(",") if item.strip()]
+
+
+def _v5_release_owned_defaults(
+    raw: dict[str, dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    """Stop freezing release-owned defaults into config.ini.
+
+    Every save wrote the default signing keys and node capabilities, so a key
+    rotation or revocation (or a new capability) in a release never reached
+    an existing install. The release now supplies them; the config keeps only
+    what an operator added (extra keys) or narrowed (fewer capabilities).
+    """
+    ttt = raw.get("TTT")
+    if ttt and "plugin_signing_public_keys" in ttt:
+        extra = [
+            k
+            for k in _ini_list(ttt["plugin_signing_public_keys"])
+            if k.lower() not in _FROZEN_SIGNING_KEYS
+        ]
+        ttt["plugin_signing_public_keys"] = str(extra)
+    node = raw.get("NODE")
+    if node and "capabilities" in node:
+        if sorted(_ini_list(node["capabilities"])) == sorted(_FROZEN_CAPABILITIES):
+            node["capabilities"] = "[]"
+    return raw
+
+
 # Ordered, contiguous from 1. Append only — never renumber or edit a shipped
 # migration, or configs part-way through the sequence will skip it.
 MIGRATIONS: list[Migration] = [
@@ -246,6 +294,11 @@ MIGRATIONS: list[Migration] = [
         version=4,
         description="[TTT] make the recording team configurable",
         apply=_v4_recording_team_choice,
+    ),
+    Migration(
+        version=5,
+        description="signing keys and node capabilities come from the release",
+        apply=_v5_release_owned_defaults,
     ),
 ]
 
