@@ -65,6 +65,33 @@ venues, or a softer floor with a check), then re-run this table.
 
 ---
 
+## EXP-BALL-74: train arm B (RF-DETR Small, clean labels) to convergence before the release gate (pre-declared 2026-12-04)
+
+**Why.** In chain 2, arm B beat every other arm on every Spencerport instrument after only about
+3 epochs. Its training stopped at the chain's equal 90-minute cap (val EMA mAP50 .200, .257, .303,
+.291 at epochs 0-3). Detector + tracker R5m/R10m/R15m: SPC-18k .536/.655/.723 against the
+current model's .293/.385/.476; SPC stride-8 window .597/.701/.784. Gating an undertrained B
+would spend about 50 GPU-hours on a model that is not finished.
+
+**Run (pre-declared).** Same tiles (`tiles_link`), variant (Small, 512), batch 4 x accum 4, lr
+1e-4, val set and seed as chain 2's B. Fresh start. Budget 40 epochs (about 18 min each on the
+GTX 1060, so at most about 12 h). Early stop on val mAP50-95 (rfdetr's default monitor), patience
+5 epochs, min delta 0.001.
+
+**Converged** = the early stop fires inside the budget. If the budget runs out first, B is
+reported as not converged and its best EMA checkpoint still goes to the gate, flagged.
+
+**Then.** Same three detector-tier instruments and the stride-8 window as chain 2, so the change
+from 3 epochs is measured. The best EMA checkpoint is exported to ONNX at 512 and gated through the
+product chain. The product's box-query detector reproduces chain 2's geometry for B: 560 px
+native-resolution tiles over the field band, resized to 512, floor 0.05, 12 px merge, top 20.
+On CPU it matches all 40 of B's top-5 PyTorch candidates on 8 Spencerport frames within 3 px
+(median 0.09 px; confidence within 0.031).
+
+**Result:** pending.
+
+---
+
 ## EXP-MASK-1: how many labelled balls the detection mask hides, and a pre-declared margin A/B (2026-12-04)
 
 **Question.** The detector only sees pixels inside the field mask (the field polygon, with the far

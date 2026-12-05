@@ -179,6 +179,8 @@ def cmd_train_rfdetr(a) -> None:
         lr=a.lr,
         output_dir=a.out,
         early_stopping=True,
+        early_stopping_patience=a.patience,
+        early_stopping_min_delta=a.min_delta,
         num_workers=2,
         device=a.device,
     )
@@ -456,6 +458,13 @@ def main() -> None:
     r.add_argument("--batch", type=int, default=4)
     r.add_argument("--accum", type=int, default=4)
     r.add_argument("--lr", type=float, default=1e-4)
+    r.add_argument(
+        "--patience",
+        type=int,
+        default=10,
+        help="early stop after this many epochs without val mAP50-95 improving by --min-delta",
+    )
+    r.add_argument("--min-delta", type=float, default=0.001)
     f = sub.add_parser("train-dfine")
     f.add_argument("--device", default="cuda")
     f.add_argument("--tiles", required=True)
