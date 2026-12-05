@@ -712,6 +712,23 @@ detector is not at fault: on the same window B's tracker R15 is .789. B's gate c
 and `plan_camera` need re-running. EXP-BALL-75's in-frame comparisons are paired, and they use
 whatever selector the gate settles on.
 
+**The tracker metric does not predict the product chain for windowed policies (window, v7
+with B's scores x 2.5 as a stand-in calibration, 133 labels):**
+
+| policy | tiles | tracker R15 | in frame |
+|---|---|---|---|
+| full frame | 60 | .789 | .887 |
+| tracked pick | 14.2 | .835 | **.737** |
+| tracked + B at 1120 on near tiles | 10.2 | .835 | .805 |
+| same + `gap_slow` 24, `v_slow` 8, backfill 16 | 6.9 | .835 | .865 |
+
+`track_ball` gains from windows that hide distractors, but `ball_select` loses up to 15 points.
+So the in-frame step of the adopt rule is the binding one. **Added before any whole-game run:**
+the in-frame confirmation walks the tracker-qualifying settings from cheapest, up to 40 of them.
+If none passes, it runs on the tracker Pareto front instead, and the cheapest setting within 2
+points of full frame in frame is reported, marked as found by this fallback. Until the gate
+freezes B's selector arm (B_cal + v7 or B_selB), in-frame is reported for both.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
