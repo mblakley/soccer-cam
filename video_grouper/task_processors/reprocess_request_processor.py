@@ -135,6 +135,16 @@ class ReprocessRequestProcessor(QueueProcessor):
 
             group_dir = found
             if group_dir is None:
+                if not claimed.get("claimed_machine_id"):
+                    # TTT does not record which install claimed it (claimed
+                    # before installs named themselves): it may be another
+                    # install's, so it isn't this one's to fail.
+                    logger.info(
+                        "reprocess: %s is in flight without a named install and "
+                        "its footage is not here; leaving it",
+                        ttt_id,
+                    )
+                    return
                 await self._report_failure(
                     request,
                     "The recording's folder is no longer on the computer that "
@@ -371,7 +381,23 @@ class ReprocessRequestProcessor(QueueProcessor):
             return
 
         receipt = restart_receipt(group_dir, request.id)
+        if (receipt is None or not receipt.get("applied")) and request.payload.get(
+            "cancel_requested"
+        ):
+            # Cancelled before it was applied (say while the service was off):
+            # nothing to undo, and the recording is left as it was.
+            write_restart_receipt(group_dir, request.id, from_step=from_step)
+            try:
+                await self.work.cancelled(request)
+                write_restart_receipt(group_dir, request.id, reported="cancelled")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("restart: could not report cancelled (%s)", exc)
+            return
         if receipt is None or not receipt.get("applied"):
+            # A crash between apply_restart and the receipt's applied=True
+            # applies it again on the next start: each restart only resets
+            # state to where its re-run begins, so applying it twice in a row,
+            # with nothing run in between, leaves the same state.
             write_restart_receipt(
                 group_dir,
                 request.id,
@@ -476,7 +502,10 @@ class ReprocessRequestProcessor(QueueProcessor):
         if not file_group:
             return None, recording
         candidate = Path(self.storage_path) / file_group
-        return (candidate if candidate.is_dir() else None), recording
+        # A recording folder has its state.json; an empty or leftover folder
+        # of the same name does not hold the footage.
+        held = (candidate / "state.json").is_file()
+        return (candidate if held else None), recording
 
     async def _resolve_group_dir(self, request: WorkItem) -> Path | None:
         return (await self._find_group_dir(request))[0]

@@ -403,3 +403,81 @@ async def test_cancel_while_a_step_runs_asks_the_runner_to_stop(tmp_path):
     await _poller(tmp_path, work, _queue_proc()).discover_work()
     assert (g / "cancel_request.json").exists()
     assert work.called("cancelled") == []
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups (2026-12-05)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cancelled_before_it_was_applied_leaves_the_recording(tmp_path):
+    """Claimed, then the service stopped, then the manager cancelled: on the
+    next start the restart is reported cancelled and never applied."""
+    g = _group(tmp_path, "complete", {"a.dav": {"on_disk": True}})
+    (g / "combined.mp4").write_bytes(b"keep")
+    row = _restart_row(
+        status="claimed", cancel_requested=True, phases={"from_step": "download"}
+    )
+    work = _work(row)
+    await _processor(tmp_path, work).process_item(_task(row))
+    assert len(work.called("cancelled")) == 1
+    assert _state(g)["status"] == "complete"
+    assert (g / "combined.mp4").exists()
+    assert restart_receipt(g, "r1").get("applied") is not True
+
+
+@pytest.mark.asyncio
+async def test_a_final_verdict_is_kept_until_ttt_has_it(tmp_path):
+    """A download failed after the camera answered, but the report was lost;
+    meanwhile the download is retried. The failure is what gets reported."""
+    g = _group(tmp_path, "complete", {"a.dav": {}})
+    _download_receipt(g)
+    _set_files(g, **{"a.dav": ("download_failed", 1)})
+    poller = _poller(
+        tmp_path,
+        _listing(_in_flight("running"), errors={"fail": RuntimeError("timeout")}),
+        _queue_proc(),
+    )
+    clock = [1000.0]
+    poller._clock = lambda: clock[0]
+    await poller.discover_work()
+    assert restart_receipt(g, "r1")["verdict"]["status"] == "failed"
+
+    _set_files(g, **{"a.dav": ("downloading", 1)})  # the retry started
+    poller.work = _listing(_in_flight("running"))
+    clock[0] += TTTPoller.IN_FLIGHT_SECONDS
+    await poller.discover_work()
+    (call,) = poller.work.called("fail")
+    assert "a.dav" in call.args[0]
+    assert poller.work.called("progress") == []
+
+
+def test_a_folder_that_lost_its_state_fails_the_restart(tmp_path):
+    g = _group(tmp_path, "pipeline_complete")
+    (g / "state.json").unlink()
+    p = restart_progress(g, {"from_step": "upload", "applied": True})
+    assert p["status"] == "failed"
+    assert "state.json" in p["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_removed_folder_is_looked_up_again(tmp_path):
+    g = _group(tmp_path, "pipeline_complete")
+    write_restart_receipt(g, "r1", from_step="upload", applied=True)
+    proc = _queue_proc()
+    poller = _poller(tmp_path, _listing(_in_flight("running")), proc)
+    clock = [1000.0]
+    poller._clock = lambda: clock[0]
+    await poller.discover_work()
+    assert poller._reprocess_tracked["r1"] == g
+
+    for f in g.iterdir():
+        f.unlink()
+    g.rmdir()
+    poller.work = _listing(_in_flight("running"))
+    clock[0] += TTTPoller.IN_FLIGHT_SECONDS
+    await poller.discover_work()
+    # Gone: the processor gets it, and reports the missing folder to TTT.
+    assert len(proc.add_work.await_args_list) == 1
+    assert "r1" not in poller._reprocess_tracked

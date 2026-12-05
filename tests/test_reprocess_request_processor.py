@@ -157,9 +157,13 @@ async def test_footage_held_elsewhere_leaves_the_request_alone(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_own_request_whose_folder_is_gone_reports_failure(tmp_path: Path):
-    """A request this install already claimed, whose folder has since gone:
-    that one is ours to fail, with a reason."""
-    work = _mk_work(_claimed(kind="restart", phases={"from_step": "upload"}))
+    """A request this install already claimed (TTT names the claiming
+    install), whose folder has since gone: that one is ours to fail."""
+    work = _mk_work(
+        _claimed(
+            kind="restart", phases={"from_step": "upload"}, claimed_machine_id="m-pk"
+        )
+    )
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(_task(status="claimed"))
@@ -167,6 +171,31 @@ async def test_own_request_whose_folder_is_gone_reports_failure(tmp_path: Path):
     (call,) = work.called("fail")
     assert call.id == "req-1"
     assert "no longer" in call.args[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_in_flight_without_a_named_install_is_not_failed_here(tmp_path: Path):
+    """Claimed before installs named themselves: it may be another install's
+    request, so a missing folder here is no reason to fail it."""
+    work = _mk_work(_claimed(kind="restart", phases={"from_step": "upload"}))
+    proc = _mk_processor(tmp_path, work)
+
+    await proc.process_item(_task(status="claimed"))
+
+    assert work.called("fail") == []
+
+
+@pytest.mark.asyncio
+async def test_a_folder_without_state_is_not_the_footage(tmp_path: Path):
+    """An empty or leftover folder of the same name does not hold the
+    recording: the request is left for the install that does."""
+    (tmp_path / _GROUP).mkdir()
+    work = _mk_work(_claimed(kind="restart", phases={"from_step": "upload"}))
+    proc = _mk_processor(tmp_path, work)
+
+    await proc.process_item(_task())
+
+    assert [c.verb for c in work.calls] == ["details"]
 
 
 @pytest.mark.asyncio

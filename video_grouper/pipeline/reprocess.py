@@ -584,18 +584,26 @@ def restart_progress(group_dir: Path, receipt: dict) -> dict:
     and no longer has files ("Camera no longer has N of M files"), or a file's
     download failed after the camera answered. Only meaningful once the
     restart was applied (``receipt["applied"]``): before that the folder still
-    shows the previous run.
+    shows the previous run. ``unknown``: ``state.json`` could not be read this
+    time (it is being written); ask again later.
+
+    Known limit: an upload already running when an Upload restart is applied
+    can finish afterwards and settle the request with its own result. The
+    restart re-queues the same video, so that result describes it.
     """
     group_dir = Path(group_dir)
     state_path = group_dir / "state.json"
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        state = {}
-    status = str(state.get("status") or "")
 
     def out(st, step=None, error=None, outcome=None):
         return {"status": st, "step": step, "error": error, "outcome": outcome}
+
+    if not state_path.exists():
+        return out("failed", error="The recording's folder lost its state (state.json)")
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return out("unknown")  # being written right now; read it again later
+    status = str(state.get("status") or "")
 
     if status in _UPLOADED_STATUSES:
         return out("completed", outcome="uploaded")

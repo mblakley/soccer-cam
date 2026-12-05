@@ -414,6 +414,9 @@ class TTTPoller(PollingProcessor):
 
         req_id = item.id
         group_dir = self._reprocess_tracked.get(req_id)
+        if group_dir is not None and not group_dir.is_dir():
+            self._reprocess_tracked.pop(req_id, None)  # removed: look again
+            group_dir = None
         if group_dir is None:
             group_dir = await self._resolve_reprocess_group_dir(item)
             if group_dir is None:
@@ -431,8 +434,12 @@ class TTTPoller(PollingProcessor):
             )
             return
 
-        progress = restart_progress(group_dir, receipt)
+        # A final verdict, once reached, is the one reported until TTT has it:
+        # the folder may move on meanwhile (a retried download, say).
+        progress = receipt.get("verdict") or restart_progress(group_dir, receipt)
         status = progress["status"]
+        if status == "unknown":
+            return  # state.json could not be read this time; look next poll
         if item.payload.get("cancel_requested") and status == "running":
             if is_pipeline_running(group_dir):
                 # The runner stops at its next step boundary and reports
@@ -443,6 +450,10 @@ class TTTPoller(PollingProcessor):
                 # No runner step to stop (waiting for the camera, the upload):
                 # the request ends here; the recording carries on as usual.
                 status = "cancelled"
+        if status != "running" and not receipt.get("verdict"):
+            write_restart_receipt(
+                group_dir, req_id, verdict={**progress, "status": status}
+            )
         step = progress["step"]
         if status == "running" and (
             item.status == "running" and step == item.payload.get("current_step")
