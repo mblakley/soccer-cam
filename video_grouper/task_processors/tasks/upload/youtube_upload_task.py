@@ -452,6 +452,11 @@ class YoutubeUploadTask(BaseUploadTask):
             _state = DirectoryState(resolved_group_dir, storage_path)
             self._save_upload_receipts(_state)
             already = _state.get_uploaded_videos(strict=True)
+            # Decide again on the state just read: a retry may have started
+            # (or failed) while the playlist lookup was awaited.
+            self.full_field_only = tracked_view_pending(
+                _state.status, resolved_group_dir
+            )
             files = list(_state.files.values())
             self.youtube_video_id = self.raw_youtube_video_id = None
             self.playback_spans = {}

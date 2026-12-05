@@ -668,3 +668,43 @@ async def test_the_youtube_message_clears_once_the_full_field_video_plays(tmp_pa
     assert after.error_message is None
     assert after.status == "pipeline_failed"
     assert after.get_full_field_published() == "yt-g-raw"
+
+
+@pytest.mark.asyncio
+async def test_a_retry_failing_during_the_playlist_lookup_skips_the_partial_render(
+    tmp_path,
+):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    raw.with_name("g.mp4").write_bytes(b"tracked")
+    await DirectoryState(str(group), str(storage)).update_group_status(
+        "pipeline_complete"
+    )
+    h = _Harness(storage, group, raw)
+
+    async def playlists_while_a_retry_fails(*a, **k):
+        raw.with_name("g.mp4").write_bytes(b"partial")
+        _manifest(group, "failed")
+        _write_status(
+            group,
+            "pipeline_failed",
+            **{
+                k: v
+                for k, v in json.loads((group / "state.json").read_text()).items()
+                if k != "status"
+            },
+        )
+        return ("PL", "PL - FF")
+
+    h.queued.append(YoutubeUploadTask(group_dir=group.name))
+    p = _youtube_patches(storage, h.youtube)
+    with (
+        p[0],
+        p[1],
+        p[2],
+        patch.object(
+            YoutubeUploadTask, "_get_playlist_names", new=playlists_while_a_retry_fails
+        ),
+    ):
+        await h.upload.process_item(h.queued.pop(0))
+    assert [name for name, _ in h.youtube.uploads] == ["g-raw.mp4"]
+    assert h.state().status == "pipeline_failed"
