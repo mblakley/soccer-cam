@@ -564,6 +564,11 @@ def main() -> None:
     ap.add_argument("--range", type=int, nargs=2, default=None, help="global g lo hi")
     ap.add_argument("--out", default=None)
     ap.add_argument(
+        "--shard",
+        default="0/1",
+        help="i/n: run only grid rows with index %% n == i (full-frame rows on shard 0)",
+    )
+    ap.add_argument(
         "--inframe-policies",
         default=None,
         help="jsonl of policy rows (this tool's output) to score through the product chain",
@@ -745,7 +750,8 @@ def main() -> None:
             pols,
         )
         return
-    for route in routes:
+    shard_i, shard_n = (int(v) for v in a.shard.split("/"))
+    for route in routes if shard_i == 0 else []:
         vis, cost, sw, _, det, bf = run_policy(
             ef,
             frames,
@@ -770,11 +776,22 @@ def main() -> None:
             for bk in ([0] if bf_mode == "none" else a.backfill_ks)
         ]
     )
-    for route, cf, r0, v, ts, ps, bo, k, (gs, vs, bfm, bk) in itertools.product(
-        routes, a.confs, a.r0s, a.vs, a.t_sweeps, a.p_sweeps, a.backoffs, a.ks, adapt
-    ):
-        if ps <= ts:
-            continue
+    grid = [
+        g
+        for g in itertools.product(
+            routes,
+            a.confs,
+            a.r0s,
+            a.vs,
+            a.t_sweeps,
+            a.p_sweeps,
+            a.backoffs,
+            a.ks,
+            adapt,
+        )
+        if g[5] > g[4]  # p_sweep above t_sweep
+    ]
+    for route, cf, r0, v, ts, ps, bo, k, (gs, vs, bfm, bk) in grid[shard_i::shard_n]:
         pol = {
             "conf": cf,
             "r0": r0,

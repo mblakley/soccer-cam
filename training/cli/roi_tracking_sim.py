@@ -56,25 +56,38 @@ def load_dump(dump_dir: Path) -> tuple[dict[int, list], int]:
 
 
 def gate(cands: dict[int, list], geom, *, thr=0.1, top_k=24, margin=120.0, ratio=3.0):
-    """eval_detector's candidate gates: score floor, top-k, in-field support, size."""
+    """eval_detector's candidate gates: score floor, top-k, in-field support, size.
+
+    Each frame's candidates go through the geometry in one batch."""
     from video_grouper.inference.ball_tracker import Candidate  # noqa: PLC0415
 
     out: dict[int, list] = {}
     for f, rows in cands.items():
+        top = [
+            r for r in sorted(rows, key=lambda r: -r[2])[:top_k] if float(r[2]) >= thr
+        ]
+        if not top:
+            out[f] = []
+            continue
+        xy = np.asarray([(float(r[0]), float(r[1])) for r in top], float)
+        sizes = [float(r[3]) if len(r) > 3 and r[3] is not None else None for r in top]
+        support = geom.is_in_support(xy, margin_px=margin)
+        need = [i for i, d in enumerate(sizes) if d is not None and support[i]]
+        exp = np.zeros(len(top))
+        if need:
+            exp[need] = geom.expected_ball_diameter_px(xy[need])
         keep = []
-        for r in sorted(rows, key=lambda r: -r[2])[:top_k]:
-            x, y, s = float(r[0]), float(r[1]), float(r[2])
-            d = float(r[3]) if len(r) > 3 and r[3] is not None else None
-            if s < thr:
+        for i, r in enumerate(top):
+            d = sizes[i]
+            if not bool(support[i]):
                 continue
-            xy = np.asarray([(x, y)], float)
-            if not bool(geom.is_in_support(xy, margin_px=margin)[0]):
+            if d is not None and exp[i] > 0 and d > ratio * float(exp[i]):
                 continue
-            if d is not None:
-                exp = float(geom.expected_ball_diameter_px(xy)[0])
-                if exp > 0 and d > ratio * exp:
-                    continue
-            keep.append(Candidate(x=x, y=y, score=s, size_px=d))
+            keep.append(
+                Candidate(
+                    x=float(xy[i, 0]), y=float(xy[i, 1]), score=float(r[2]), size_px=d
+                )
+            )
         out[f] = keep
     return out
 
