@@ -390,10 +390,15 @@ def cmd_run(a) -> None:
     h, w = bgr.shape[:2]
     base_rss, _ = _peak_mb()
     meta = _meta(a.model)
-    arm = meta.get("arm", Path(a.model).stem)
     t0 = time.perf_counter()
     runner = Runner(a.model, a.ep, a.threads)
     load_s = time.perf_counter() - t0
+    arm = meta.get("arm")
+    if arm is None:
+        # an unstamped model (e.g. a product heatmap export): tell the family from its outputs
+        shapes = [list(o.shape or []) for o in runner.get_outputs()]
+        box = len(shapes) == 2 and any(len(s) == 3 and s[-1] == 4 for s in shapes)
+        arm = Path(a.model).stem if box else "heatmap"
     extra = {}
     if arm == "heatmap":
         fn, n_tiles, band = _heatmap_pipeline(runner, polygon, w, h, a.tile_w)
