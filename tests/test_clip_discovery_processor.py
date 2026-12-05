@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import av
 import pytest
 
+from video_grouper.integrations.device_link import RemoteChanges
 from video_grouper.integrations.ttt_recording_time import playback_spans
 from video_grouper.models import MatchInfo
 from video_grouper.task_processors.clip_discovery_processor import (
@@ -79,6 +80,8 @@ class FakeMomentApi:
         self.fail_clip_creates = False
         self.lose_create_response = False
         self.retry_safe = False
+        self.error_count = 0  # MomentApiClient.error_count
+        self.fail_lookups = 0  # this many session lookups fail (an error)
 
     def add_tag(self, tag_id: str, tagged_at: str = TAG_AT_10_10) -> None:
         self.tags[tag_id] = {
@@ -90,6 +93,10 @@ class FakeMomentApi:
 
     async def get_game_session_by_dir(self, recording_group_dir: str):
         self.calls.append(f"session:{recording_group_dir}")
+        if self.fail_lookups > 0:
+            self.fail_lookups -= 1
+            self.error_count += 1
+            return None  # what the client returns on an HTTP error
         return self.sessions.get(recording_group_dir)
 
     async def get_pending_tags(self, game_session_id: str):
@@ -221,6 +228,7 @@ def _processor(
     *,
     render_expected: bool = False,
     after_upload: str = "keep",
+    changes: RemoteChanges | None = None,
 ):
     config = MagicMock()
     config.app.timezone = "America/New_York"
@@ -232,6 +240,7 @@ def _processor(
         config=config,
         api_client=api,
         clip_processor=clips,
+        changes=changes,
     )
     clock = FakeClock()
     processor._clock = clock
@@ -667,6 +676,61 @@ async def test_a_finished_game_is_not_asked_about_on_every_poll(tmp_path):
     clock.now += 1
     await processor.discover_work()
     assert api.calls == first * 2
+
+
+@pytest.mark.asyncio
+async def test_with_a_work_counter_a_finished_game_is_asked_about_only_on_a_change(
+    tmp_path,
+):
+    """With the device link's work counter, no timer: a finished game is asked
+    about again only once the counter moved (a tag arrived or changed)."""
+    _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, clips, clock = _processor(tmp_path, api, changes=changes)
+
+    await processor.discover_work()
+    first = list(api.calls)
+    assert first == [f"session:{GROUP}", f"pending:{SESSION}"]
+
+    clock.now += 7 * 24 * 3600  # however long: no change, no request
+    await processor.discover_work()
+    assert api.calls == first
+
+    api.add_tag("tag-00000001")
+    changes.note(work=5, schedule=None)
+    await processor.discover_work()
+    assert api.calls[: 2 * len(first)] == first * 2
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_is_retried_after_a_growing_wait(tmp_path):
+    """An error is not "no tags": the game is asked about again, after a wait
+    that doubles, even though the work counter did not move."""
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.fail_lookups = 2
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, clips, clock = _processor(tmp_path, api, changes=changes)
+
+    await processor.discover_work()  # fails
+    lookups = api.calls.count(f"session:{GROUP}")
+    clock.now += processor.retry_seconds - 1
+    await processor.discover_work()
+    assert api.calls.count(f"session:{GROUP}") == lookups  # still waiting
+
+    clock.now += 1
+    await processor.discover_work()  # fails again: the wait doubles
+    clock.now += processor.retry_seconds
+    await processor.discover_work()
+    assert api.calls.count(f"session:{GROUP}") == lookups + 1
+    clock.now += processor.retry_seconds
+    await processor.discover_work()  # works
+
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
 
 
 @pytest.mark.asyncio

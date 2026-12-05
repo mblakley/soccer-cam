@@ -1,5 +1,5 @@
-"""No device link (TTT off): nothing is sent, every camera stays enabled and
-no commands ever arrive."""
+"""No device link (TTT off): nothing is sent, every camera stays enabled, no
+commands ever arrive and no change counters either."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from video_grouper.integrations.registry import NULL_PRIORITY, provides
 
 from ..base import (
     CameraContact,
+    CheckInReply,
     CommandReport,
     DeviceCamera,
     DeviceHealth,
-    HeartbeatReply,
     IDeviceLink,
     StuckDownload,
 )
@@ -27,6 +27,10 @@ class NullDeviceLink(IDeviceLink):
     def from_context(cls, context) -> NullDeviceLink:
         return cls()
 
+    @property
+    def can_check_in(self) -> bool:
+        return False  # nobody to check in with
+
     async def register(self, capabilities: dict[str, Any]) -> None:
         return None
 
@@ -37,12 +41,13 @@ class NullDeviceLink(IDeviceLink):
     async def register_cameras(self, cameras: list[DeviceCamera]) -> dict[str, str]:
         return {}
 
-    async def heartbeat(
+    async def check_in(
         self,
+        next_check_in_seconds: int,
         health: DeviceHealth | None = None,
         contacts: dict[str, CameraContact] | None = None,
-    ) -> HeartbeatReply:
-        return HeartbeatReply()
+    ) -> CheckInReply:
+        return CheckInReply()
 
     async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
         return {}

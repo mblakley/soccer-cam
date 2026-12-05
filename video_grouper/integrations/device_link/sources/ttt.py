@@ -5,42 +5,40 @@ port                   TTT client call(s)
 =====================  ===================================================
 register(capabilities) register_service(machine_name, capabilities), once
                        it returns an id; only while signed in
-heartbeat(health,      enhanced_heartbeat(service_id, health) if registered
-          contacts)    (send_heartbeat(service_id, "online")  + signed in;
-                        when there is no health to send)
-                       update_camera_status(camera_id, reachable)
-                                              if camera_id and this install
-                                              polls that camera (contacts)
-                       list_machine_cameras() -> camera_enabled
-                                                              if machine_id
-                       get_pending_commands(camera_id) -> commands
-                                                              if camera_id
+register_cameras       register_device(machine_id, machine_name, cameras)
+check_in(next, health, check_in({p_machine_id, p_service_id,
+         contacts)      p_next_check_in_seconds, p_health, p_cameras}):
+                       one call to the address the session names, never
+                       to TTT's API. On {registered: false}:
+                       register_device(machine_id, machine_name, the last
+                       described cameras or none), then check_in again.
+stitch_profiles        get_camera_config(camera_id) per camera
 acknowledge_command    acknowledge_command(command_id)
 complete_command       complete_command(command_id, result)
 report_stuck_downloads report_stuck_downloads(machine_id, rows)
                                                   if machine_id + signed in
 =====================  ===================================================
 
-A command whose ``parameters`` carry a ``machine_id`` is addressed to one
-install: several installs can share a TTT camera, so one addressed to another
-machine is left pending for it (neither returned nor acknowledged here).
-Stuck downloads are sent under each camera's TTT id; one whose camera has no
-id here is left out.
+The check-in reports every camera id this install has (``p_cameras``), with
+``reachable`` only for a camera it polls and has polled since start-up: TTT
+returns commands and enablement only for the cameras reported, and has already
+left out commands addressed to another install. Stuck downloads are sent under
+each camera's TTT id; one whose camera has no id here is left out.
 
-"Signed in" is ``ensure_signed_in`` (an expired access token is refreshed
-first), checked once per heartbeat; signed out, a heartbeat sends nothing and
-reports no news. ``camera_id`` is each id in the shared ``TTTCameraIds`` (the
-registered ids, else ``[TTT] camera_id``); ``machine_name`` is
-``[TTT] machine_name`` or the host name; ``machine_id`` is this computer's
-stable id (``utils.machine_id``), looked up once on the first heartbeat.
-Every call is caught and logged on its own, so one failing endpoint never
-stops the others or the caller.
+"Signed in" is ``ensure_signed_in`` (an expired access token is renewed
+first) plus a session that names where to check in (``has_sync``). Signed out,
+a check-in sends nothing and reports no news. ``camera_id`` is each id in the
+shared ``TTTCameraIds`` (the registered ids, else ``[TTT] camera_id``);
+``machine_name`` is ``[TTT] machine_name`` or the host name; ``machine_id`` is
+this computer's stable id (``utils.machine_id``), looked up once. Every call is
+caught and logged on its own, so a failing call never reaches the caller.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import platform
 from dataclasses import asdict
 from datetime import datetime
@@ -51,16 +49,19 @@ from video_grouper.integrations.ttt_recording_time import recording_time_iso
 
 from ..base import (
     CameraContact,
+    CheckInReply,
     CommandReport,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
-    HeartbeatReply,
     IDeviceLink,
     StuckDownload,
 )
 
 logger = logging.getLogger(__name__)
+
+# The most cameras one check-in takes (the other end dedupes and caps there).
+MAX_REPORTED_CAMERAS = 64
 
 _UNSET = object()
 
@@ -93,6 +94,24 @@ def _report_failed(verb: str, command_id: str, error: Exception) -> CommandRepor
         "TTT: could not %s command %s, will try again: %s", verb, command_id, error
     )
     return "retry"
+
+
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _version(value: Any) -> int | None:
+    """A change counter from the reply (None: absent or not a number)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _iso_or_none(value: str | None) -> str | None:
@@ -135,9 +154,13 @@ class TTTDeviceLink(IDeviceLink):
         self._cameras = camera_ids
         self._machine_id = machine_id
         self._service_id: str | None = None
+        # The cameras last described to register_cameras, for registering the
+        # machine again when TTT no longer knows it.
+        self._described: list[DeviceCamera] = []
         # The last stuck-downloads report failed (logged once until it works).
         self._stuck_report_failing = False
-        self.heartbeat_interval = int(getattr(ttt_config, "heartbeat_interval", 30))
+        # The last check-in failed (logged once until one works).
+        self._check_in_failing = False
 
     @classmethod
     def from_context(cls, context) -> TTTDeviceLink | None:
@@ -172,6 +195,22 @@ class TTTDeviceLink(IDeviceLink):
         except Exception:
             return False
 
+    @property
+    def can_check_in(self) -> bool:
+        """A machine id, a session, and an address to check in at (no
+        network)."""
+        try:
+            return (
+                self._machine() is not None
+                and bool(self._client.has_session())
+                and bool(self._client.has_sync())
+            )
+        except Exception:
+            return False
+
+    def _machine_name(self) -> str:
+        return getattr(self._ttt_config, "machine_name", "") or platform.node()
+
     # ------------------------------------------------------------------
     # register
     # ------------------------------------------------------------------
@@ -182,7 +221,7 @@ class TTTDeviceLink(IDeviceLink):
         if not await self._signed_in():
             logger.debug("TTT: not signed in, service registration deferred")
             return
-        machine_name = getattr(self._ttt_config, "machine_name", "") or platform.node()
+        machine_name = self._machine_name()
         try:
             result = await asyncio.to_thread(
                 self._client.register_service, machine_name, capabilities
@@ -208,15 +247,23 @@ class TTTDeviceLink(IDeviceLink):
         """POST /device-link/register: this machine + its cameras (keyed on
         serial by TTT), ids remembered for the recording sink."""
         cameras = [c for c in cameras if c.serial]
+        if cameras:
+            self._described = list(cameras)
         machine_id = self._machine()
         if not cameras or not machine_id or not await self._signed_in():
             return {}
-        machine_name = getattr(self._ttt_config, "machine_name", "") or platform.node()
+        return await self._register_device(machine_id, cameras) or {}
+
+    async def _register_device(
+        self, machine_id: str, cameras: list[DeviceCamera]
+    ) -> dict[str, str] | None:
+        """Register this machine with ``cameras`` (may be none). The ids TTT
+        gave the cameras; None when the call failed."""
         try:
             result = await asyncio.to_thread(
                 self._client.register_device,
                 machine_id,
-                machine_name,
+                self._machine_name(),
                 [
                     {
                         "name": c.name,
@@ -230,7 +277,7 @@ class TTTDeviceLink(IDeviceLink):
             )
         except Exception as e:
             logger.warning("TTT: device registration failed: %s", e)
-            return {}
+            return None
         rows = (result or {}).get("cameras", [])
         for row in rows:
             if row.get("error"):
@@ -251,141 +298,129 @@ class TTTDeviceLink(IDeviceLink):
         return ids
 
     # ------------------------------------------------------------------
-    # heartbeat
+    # check-in
     # ------------------------------------------------------------------
 
-    async def heartbeat(
+    async def check_in(
         self,
+        next_check_in_seconds: int,
         health: DeviceHealth | None = None,
         contacts: dict[str, CameraContact] | None = None,
-    ) -> HeartbeatReply:
-        if not await self._signed_in():
-            return HeartbeatReply()  # no news: keep the last camera state
-        await self._service_heartbeat(health)
-        await self._camera_heartbeat(contacts or {})
-        camera_enabled = await self._camera_enabled_state()
-        commands = await self._pending_commands()
-        return HeartbeatReply(camera_enabled=camera_enabled, commands=commands)
+    ) -> CheckInReply:
+        machine_id = self._machine()
+        if not machine_id or not self.can_check_in or not await self._signed_in():
+            return CheckInReply()  # no news: keep the last camera state
+        ids = self._cameras.all_ids()
+        body: dict[str, Any] = {
+            "p_machine_id": machine_id,
+            "p_next_check_in_seconds": int(next_check_in_seconds),
+            "p_health": (
+                {k: v for k, v in asdict(health).items() if v is not None}
+                if health
+                else {}
+            ),
+            "p_cameras": self._camera_reports(ids, contacts or {}),
+        }
+        if self._service_id:
+            body["p_service_id"] = self._service_id
+        data = await self._post_check_in(body)
+        if data is not None and data.get("registered") is False:
+            # TTT doesn't know this machine (yet, or any more): register it,
+            # with the cameras last described here (or none), and check in
+            # again.
+            logger.info("TTT: this install is not registered; registering it")
+            registered = await self._register_device(machine_id, self._described)
+            if registered is None:
+                return CheckInReply()
+            ids = self._cameras.all_ids()
+            body["p_cameras"] = self._camera_reports(ids, contacts or {})
+            data = await self._post_check_in(body)
+            if data is not None and data.get("registered") is False:
+                logger.warning("TTT: check-in still finds no registered machine")
+                return CheckInReply()
+        if data is None:
+            return CheckInReply()
+        if data.get("throttled"):
+            wait = _number(data.get("retry_after_seconds"))
+            logger.debug("TTT: check-in throttled; next in %ss", wait)
+            return CheckInReply(retry_after=wait if wait is not None else 15.0)
+        return self._reply(data, ids)
 
-    async def _service_heartbeat(self, health: DeviceHealth | None) -> None:
-        if not self._service_id:
-            return
-        metrics = (
-            {k: v for k, v in asdict(health).items() if v is not None} if health else {}
-        )
+    async def _post_check_in(self, body: dict[str, Any]) -> dict[str, Any] | None:
         try:
-            if metrics:
-                # heartbeat-enhanced also marks the service online, so it
-                # replaces the plain heartbeat rather than adding to it.
-                await asyncio.to_thread(
-                    self._client.enhanced_heartbeat, self._service_id, metrics
-                )
-            else:
-                await asyncio.to_thread(
-                    self._client.send_heartbeat, self._service_id, "online"
-                )
-        except Exception as exc:
-            logger.debug("TTT_JOBS: heartbeat failed: %s", exc)
+            data = await asyncio.to_thread(self._client.check_in, body)
+        except Exception as e:
+            log = logger.debug if self._check_in_failing else logger.warning
+            log("TTT: check-in failed: %s", e)
+            self._check_in_failing = True
+            return None
+        if self._check_in_failing:
+            logger.info("TTT: check-in works again")
+        self._check_in_failing = False
+        return data if isinstance(data, dict) else None
 
-    def _update_camera_status_sync(
-        self, camera_id: str, contact: CameraContact
-    ) -> None:
-        self._client.update_camera_status(
-            camera_id=camera_id,
-            status="online" if contact.reachable else "offline",
-            reachable=contact.reachable,
-        )
+    @staticmethod
+    def _camera_reports(
+        ids: dict[str, str], contacts: dict[str, CameraContact]
+    ) -> list[dict[str, Any]]:
+        """Every camera id this install has, with ``reachable`` only for a
+        camera it polls and has polled since start-up (TTT times it); one
+        with no contact here is reported without a claim either way. The
+        camera id configured without a name (``""``) is this install's only
+        camera.
 
-    async def _camera_heartbeat(self, contacts: dict[str, CameraContact]) -> None:
-        """Report each camera this install polls: reachable on the latest
-        poll or not (TTT times it). A camera with no contact
-        here (polled by another computer, or not polled yet since start-up)
-        is not reported at all, so nothing is claimed about it. The camera id
-        configured without a name (``""``) is this install's only camera."""
-        for name, camera_id in self._cameras.all_ids().items():
+        Each camera id goes once (two local names for one camera: reachable
+        if either reached it), and at most ``MAX_REPORTED_CAMERAS`` -- the
+        most the check-in takes."""
+        reports: dict[str, dict[str, Any]] = {}
+        for name, camera_id in ids.items():
+            if not camera_id:
+                continue
             contact = contacts.get(name)
             if contact is None and name == "" and len(contacts) == 1:
                 contact = next(iter(contacts.values()))
-            if contact is None:
-                continue
-            try:
-                await asyncio.to_thread(
-                    self._update_camera_status_sync, camera_id, contact
-                )
-                logger.debug("TTT: camera %s contact reported", camera_id)
-            except Exception as e:
-                logger.warning("TTT: camera status report failed: %s", e)
-
-    async def _camera_enabled_state(self) -> dict[str, bool] | None:
-        """Camera name -> enabled on this machine; None when unknown."""
-        machine_id = self._machine()
-        if not machine_id:
-            return None
-        try:
-            entries = await asyncio.to_thread(self._client.list_machine_cameras)
-        except Exception as e:
-            logger.warning("TTT: Failed to sync camera enabled state: %s", e)
-            return None
-        # Only an entry for THIS machine decides. TTT lists every registered
-        # machine under every team camera, so no entry for us means this
-        # machine isn't registered in TTT -- that must not switch off a local
-        # camera that merely shares a TTT camera's name (e.g. "default").
-        state: dict[str, bool] = {}
-        for entry in entries or []:
-            camera_name = entry.get("camera_name", "")
-            if not camera_name:
-                continue
-            mine = [
-                m
-                for m in entry.get("machines", [])
-                if m.get("machine_id") == machine_id
-            ]
-            if mine:
-                state[camera_name] = any(bool(m.get("enabled")) for m in mine)
-        return state
-
-    def _for_this_install(self, cmd: dict[str, Any]) -> bool:
-        """False for a command addressed to another install (its parameters
-        name another ``machine_id``); one naming no machine is for any."""
-        params = cmd.get("parameters")
-        if not isinstance(params, dict) or "machine_id" not in params:
-            return True
-        mine = self._machine()
-        return mine is not None and (
-            str(params["machine_id"]).strip().lower() == str(mine).strip().lower()
-        )
-
-    async def _pending_commands(self) -> list[DeviceCommand]:
-        commands: list[DeviceCommand] = []
-        for name, camera_id in self._cameras.all_ids().items():
-            try:
-                result = await asyncio.to_thread(
-                    self._client.get_pending_commands, camera_id
-                )
-            except Exception as e:
-                logger.warning("TTT: Failed to poll commands: %s", e)
-                continue
-            # Another install's command stays pending for it: not acknowledged
-            # (or even logged at INFO, since it is seen every beat until then).
-            ours = [cmd for cmd in result or [] if self._for_this_install(cmd)]
-            if len(ours) < len(result or []):
-                logger.debug(
-                    "TTT: %d pending command(s) for another machine",
-                    len(result or []) - len(ours),
-                )
-            if ours:
-                logger.info("TTT: Found %d pending command(s)", len(ours))
-            commands.extend(
-                DeviceCommand(
-                    id=str(cmd["id"]),
-                    type=cmd.get("command_type") or "",
-                    parameters=cmd.get("parameters") or {},
-                    camera=name or None,
-                )
-                for cmd in ours
-                if cmd.get("id")
+            entry = reports.setdefault(camera_id, {"camera_id": camera_id})
+            if contact is not None:
+                entry["reachable"] = entry.get("reachable", False) or contact.reachable
+        if len(reports) > MAX_REPORTED_CAMERAS:
+            logger.warning(
+                "TTT: %d cameras; the check-in reports the first %d",
+                len(reports),
+                MAX_REPORTED_CAMERAS,
             )
-        return commands
+        return list(reports.values())[:MAX_REPORTED_CAMERAS]
+
+    def _reply(self, data: dict[str, Any], ids: dict[str, str]) -> CheckInReply:
+        names = {camera_id: name for name, camera_id in ids.items()}
+        camera_enabled: dict[str, bool] = {}
+        for entry in data.get("cameras") or []:
+            if not isinstance(entry, dict):
+                continue
+            camera_id = str(entry.get("camera_id") or "")
+            # This install's name for it; the id configured without a name
+            # goes by TTT's name for the camera.
+            name = names.get(camera_id) or str(entry.get("camera_name") or "")
+            if name:
+                camera_enabled[name] = bool(entry.get("enabled"))
+        commands = [
+            DeviceCommand(
+                id=str(cmd["id"]),
+                type=cmd.get("command_type") or "",
+                parameters=cmd.get("parameters") or {},
+                camera=names.get(str(cmd.get("camera_id") or "")) or None,
+            )
+            for cmd in data.get("commands") or []
+            if isinstance(cmd, dict) and cmd.get("id")
+        ]
+        if commands:
+            logger.info("TTT: Found %d pending command(s)", len(commands))
+        return CheckInReply(
+            camera_enabled=camera_enabled,
+            commands=commands,
+            work_version=_version(data.get("work_version")),
+            schedule_version=_version(data.get("schedule_version")),
+            reached=True,
+        )
 
     # ------------------------------------------------------------------
     # commands

@@ -157,7 +157,31 @@ async def test_reprocess_queue_failure_is_quiet(caplog):
     with caplog.at_level(logging.DEBUG):
         assert await source.pending([REPROCESS]) == []
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert any("reprocess: queue poll failed" in r.message for r in caplog.records)
+    assert any("reprocess: queue poll refused" in r.message for r in caplog.records)
+    # An answer, not a failure: nothing to ask again about.
+    assert source.last_pending_complete is True
+
+
+@pytest.mark.asyncio
+async def test_a_kind_that_fails_to_list_marks_the_listing_incomplete():
+    source, client = _source()
+    client.get_pending_clip_requests.side_effect = TTTApiError("down", status_code=503)
+    client.get_reprocess_queue.return_value = []
+    assert await source.pending([CLIP, REPROCESS]) == []
+    assert source.last_pending_complete is False
+
+    client.get_pending_clip_requests.side_effect = None
+    client.get_pending_clip_requests.return_value = []
+    await source.pending([CLIP, REPROCESS])
+    assert source.last_pending_complete is True
+
+
+@pytest.mark.asyncio
+async def test_signed_out_listing_is_incomplete():
+    source, client = _source()
+    client.ensure_signed_in.return_value = False
+    assert await source.pending([CLIP]) == []
+    assert source.last_pending_complete is False
 
 
 @pytest.mark.asyncio

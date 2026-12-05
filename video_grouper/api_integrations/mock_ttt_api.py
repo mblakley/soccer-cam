@@ -92,6 +92,10 @@ class MockTTTApiClient:
         self._recording_statuses: list[dict[str, Any]] = []
         self._pending_commands: list[dict[str, Any]] = []
         self._auto_record_rules: dict[str, Any] = {}
+        # Check-ins received, and the change counters a check-in replies with.
+        self.check_ins: list[dict[str, Any]] = []
+        self.work_version = 1
+        self.schedule_version = 1
         self._acknowledged_commands: list[str] = []
         self._completed_commands: list[dict[str, Any]] = []
 
@@ -121,9 +125,6 @@ class MockTTTApiClient:
         logger.debug("Mock login for %s", email)
         self._authenticated = True
 
-    def refresh_token(self) -> None:
-        pass
-
     def is_authenticated(self) -> bool:
         return self._authenticated
 
@@ -132,6 +133,41 @@ class MockTTTApiClient:
 
     def has_session(self) -> bool:
         return self._authenticated
+
+    def has_sync(self) -> bool:
+        return self._authenticated
+
+    def check_in(self, body: dict[str, Any]) -> dict[str, Any]:
+        """A registered install's check-in: its pending commands for the
+        cameras it reports, every reported camera enabled, versions unchanged."""
+        reported = {
+            str(c.get("camera_id"))
+            for c in body.get("p_cameras") or []
+            if isinstance(c, dict)
+        }
+        self.check_ins.append(body)
+        return {
+            "registered": True,
+            "throttled": False,
+            "work_version": self.work_version,
+            "schedule_version": self.schedule_version,
+            "commands": [
+                {
+                    "id": c.get("id"),
+                    "camera_id": c.get("camera_id"),
+                    "command_type": c.get("command_type"),
+                    "parameters": c.get("parameters") or {},
+                    "created_at": c.get("created_at"),
+                }
+                for c in self._pending_commands
+                if c.get("status") == "pending"
+                and (not c.get("camera_id") or str(c.get("camera_id")) in reported)
+            ],
+            "cameras": [
+                {"camera_id": cid, "camera_name": "", "enabled": True}
+                for cid in sorted(reported)
+            ],
+        }
 
     # ------------------------------------------------------------------
     # Existing clip request methods
@@ -531,16 +567,12 @@ class MockTTTApiClient:
         return {"id": clip_id, **fields}
 
     # ------------------------------------------------------------------
-    # Command polling & auto-record rules
+    # Commands & auto-record rules
     # ------------------------------------------------------------------
 
     def get_auto_record_rules(self, camera_id: str) -> dict[str, Any] | None:
         logger.debug("Mock get_auto_record_rules for camera %s", camera_id)
         return self._auto_record_rules or None
-
-    def get_pending_commands(self, camera_id: str) -> list[dict[str, Any]]:
-        logger.debug("Mock get_pending_commands for camera %s", camera_id)
-        return [c for c in self._pending_commands if c.get("status") == "pending"]
 
     def acknowledge_command(self, command_id: str) -> dict[str, Any]:
         logger.debug("Mock acknowledge_command %s", command_id)

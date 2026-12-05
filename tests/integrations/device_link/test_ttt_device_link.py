@@ -1,8 +1,10 @@
 """TTTDeviceLink on its own: each verb maps onto the right TTT client calls
-with the right arguments and gates (service calls only while signed in and
-registered; camera status + commands only with a camera id; camera state only
-with a machine id), and every call fails on its own without raising."""
+with the right arguments and gates (the check-in is one call, only signed in,
+with a machine id and an address to check in at; an unregistered install
+registers and checks in again), and every call fails on its own without
+raising."""
 
+import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,9 +14,9 @@ import pytest
 from video_grouper.api_integrations.ttt_api import TTTApiClient
 from video_grouper.integrations.device_link import (
     CameraContact,
+    CheckInReply,
     DeviceCamera,
-    DeviceCommand,
-    HeartbeatReply,
+    DeviceHealth,
 )
 from video_grouper.integrations.device_link.sources.ttt import TTTDeviceLink
 from video_grouper.integrations.registry import IntegrationContext
@@ -26,17 +28,14 @@ def _client(signed_in=True):
     c = MagicMock(spec=TTTApiClient)
     c.ensure_signed_in.return_value = signed_in
     c.register_service.return_value = {"id": "svc-1"}
-    c.list_machine_cameras.return_value = []
-    c.get_pending_commands.return_value = []
+    c.has_session.return_value = True
+    c.has_sync.return_value = True
+    c.check_in.return_value = dict(REPLY)
     return c
 
 
-def _cfg(camera_id="cam-1", machine_name="box", heartbeat_interval=30):
-    return SimpleNamespace(
-        camera_id=camera_id,
-        machine_name=machine_name,
-        heartbeat_interval=heartbeat_interval,
-    )
+def _cfg(camera_id="cam-1", machine_name="box"):
+    return SimpleNamespace(camera_id=camera_id, machine_name=machine_name)
 
 
 def _link(client=None, *, machine_id=None, **cfg):
@@ -52,14 +51,13 @@ def _link(client=None, *, machine_id=None, **cfg):
 def test_serves_only_when_ttt_is_enabled_and_shares_the_client():
     client = object()
     on = IntegrationContext(
-        SimpleNamespace(ttt=SimpleNamespace(enabled=True, heartbeat_interval=45)),
+        SimpleNamespace(ttt=SimpleNamespace(enabled=True)),
         ".",
         {"ttt": client},
     )
     link = TTTDeviceLink.from_context(on)
     assert isinstance(link, TTTDeviceLink)
     assert link._client is client
-    assert link.heartbeat_interval == 45
 
     off = IntegrationContext(SimpleNamespace(ttt=SimpleNamespace(enabled=False)), ".")
     assert TTTDeviceLink.from_context(off) is None
@@ -116,101 +114,288 @@ async def test_register_retries_until_it_gets_an_id(outcome, caplog):
 
 
 # ---------------------------------------------------------------------------
-# heartbeat
+# check_in -> one check-in call
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_service_heartbeat_only_once_registered_and_signed_in():
-    link, client = _link()
-    await link.heartbeat()
-    client.send_heartbeat.assert_not_called()  # not registered yet
-
-    await link.register(CAPS)
-    await link.heartbeat()
-    client.send_heartbeat.assert_called_once_with("svc-1", "online")
-
-    client.ensure_signed_in.return_value = False
-    await link.heartbeat()
-    client.send_heartbeat.assert_called_once()  # signed out: skipped
-
-
-@pytest.mark.asyncio
-async def test_health_goes_through_the_enhanced_heartbeat_instead():
-    from video_grouper.integrations.device_link import DeviceHealth
-
-    link, client = _link()
-    await link.register(CAPS)
-    await link.heartbeat(
-        DeviceHealth(cpu_usage_percent=12.5, version="1.2.3", error_count_24h=0)
-    )
-    client.enhanced_heartbeat.assert_called_once_with(
-        "svc-1", {"cpu_usage_percent": 12.5, "version": "1.2.3", "error_count_24h": 0}
-    )
-    client.send_heartbeat.assert_not_called()  # enhanced also marks it online
-
-
-@pytest.mark.asyncio
-async def test_empty_health_falls_back_to_the_plain_heartbeat():
-    from video_grouper.integrations.device_link import DeviceHealth
-
-    link, client = _link()
-    await link.register(CAPS)
-    await link.heartbeat(DeviceHealth())
-    client.enhanced_heartbeat.assert_not_called()
-    client.send_heartbeat.assert_called_once_with("svc-1", "online")
-
 
 REACHABLE = CameraContact(reachable=True)
 AWAY = CameraContact(reachable=False)
 
+REPLY = {
+    "registered": True,
+    "throttled": False,
+    "server_time": "2026-12-04T18:00:00Z",
+    "next_report_due_at": "2026-12-04T18:02:00Z",
+    "work_version": 7,
+    "schedule_version": 3,
+    "commands": [],
+    "cameras": [],
+}
+
+
+def _body(client):
+    (body,), _ = client.check_in.call_args
+    return body
+
 
 @pytest.mark.asyncio
-async def test_commands_for_the_camera_id_with_no_contact_claim():
-    """No contact known (not polled here, or not yet): the camera is not
-    reported at all -- never the old unconditional "online"."""
-    link, client = _link(camera_id="cam-9")
-    await link.heartbeat()
-    client.update_camera_status.assert_not_called()
-    client.get_pending_commands.assert_called_once_with("cam-9")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("contact", "status"),
-    [(REACHABLE, "online"), (AWAY, "offline")],
-)
-async def test_reports_what_the_poller_found(contact, status):
-    link, client = _link(camera_id="cam-9")
-    await link.heartbeat(contacts={"front": contact})
-    # the configured id (no name) is this install's only camera; no timestamp
-    client.update_camera_status.assert_called_once_with(
-        camera_id="cam-9", status=status, reachable=contact.reachable
+async def test_check_in_is_one_call_with_the_announced_interval_and_health():
+    client = _client()
+    link, _ = _link(client, machine_id="me", camera_id="cam-typed")
+    await link.register(CAPS)
+    reply = await link.check_in(
+        120,
+        DeviceHealth(cpu_usage_percent=12.5, version="1.2.3"),
+        {"": REACHABLE},
     )
+    client.check_in.assert_called_once()
+    assert _body(client) == {
+        "p_machine_id": "me",
+        "p_service_id": "svc-1",
+        "p_next_check_in_seconds": 120,
+        "p_health": {"cpu_usage_percent": 12.5, "version": "1.2.3"},
+        "p_cameras": [{"camera_id": "cam-typed", "reachable": True}],
+    }
+    assert reply.reached is True
+    assert (reply.work_version, reply.schedule_version) == (7, 3)
+    assert reply.commands == [] and reply.camera_enabled == {}
+    # Nothing else goes to TTT's API.
+    client.register_device.assert_not_called()
+    client.get_camera_config.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_no_service_id_until_registered_and_no_health_sends_an_empty_object():
+    link, client = _link(machine_id="me")
+    await link.check_in(60)
+    body = _body(client)
+    assert "p_service_id" not in body
+    assert body["p_health"] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("contact", "reachable"), [(REACHABLE, True), (AWAY, False)])
+async def test_reports_what_the_poller_found(contact, reachable):
+    link, client = _link(machine_id="me", camera_id="cam-9")
+    await link.check_in(60, contacts={"front": contact})
+    # The unnamed configured id is this install's only camera.
+    assert _body(client)["p_cameras"] == [
+        {"camera_id": "cam-9", "reachable": reachable}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_camera_with_no_contact_is_reported_without_a_claim():
+    link, client = _link(machine_id="me", camera_id="cam-9")
+    await link.check_in(60)
+    # Reported (so its commands and enablement come back), but no contact claim.
+    assert _body(client)["p_cameras"] == [{"camera_id": "cam-9"}]
 
 
 @pytest.mark.asyncio
 async def test_unnamed_camera_id_is_not_guessed_among_several_cameras():
-    link, client = _link(camera_id="cam-9")
-    await link.heartbeat(contacts={"front": REACHABLE, "back": AWAY})
-    client.update_camera_status.assert_not_called()
+    link, client = _link(machine_id="me", camera_id="cam-9")
+    await link.check_in(60, contacts={"front": REACHABLE, "back": AWAY})
+    assert _body(client)["p_cameras"] == [{"camera_id": "cam-9"}]
 
 
 @pytest.mark.asyncio
-async def test_no_camera_id_no_camera_calls():
-    link, client = _link(camera_id="")
-    assert await link.heartbeat(contacts={"front": REACHABLE}) == HeartbeatReply()
-    client.update_camera_status.assert_not_called()
-    client.get_pending_commands.assert_not_called()
+async def test_each_camera_is_reported_once_and_at_most_64():
+    client = _client()
+    client.register_device.return_value = {
+        "cameras": [
+            {"name": "front", "camera_id": "c-1"},
+            {"name": "alias", "camera_id": "c-1"},
+        ]
+        + [{"name": f"n{i}", "camera_id": f"x-{i}"} for i in range(70)]
+    }
+    link, _ = _link(client, machine_id="me", camera_id="")
+    await link.register_cameras(CAMS)
+    await link.check_in(60, contacts={"front": AWAY, "alias": REACHABLE})
+    reported = _body(client)["p_cameras"]
+    assert len(reported) == 64
+    assert len({r["camera_id"] for r in reported}) == 64
+    # One camera under two local names: reached if either name reached it.
+    assert reported[0] == {"camera_id": "c-1", "reachable": True}
 
 
 @pytest.mark.asyncio
-async def test_configured_camera_id_is_the_fallback_until_registration():
-    link, client = _link(camera_id="cam-typed")
-    await link.heartbeat(contacts={"front": AWAY})
-    client.update_camera_status.assert_called_once_with(
-        camera_id="cam-typed", status="offline", reachable=False
+async def test_no_camera_id_reports_no_cameras():
+    link, client = _link(machine_id="me", camera_id="")
+    await link.check_in(60, contacts={"front": REACHABLE})
+    assert _body(client)["p_cameras"] == []
+
+
+@pytest.mark.asyncio
+async def test_commands_and_enablement_come_back_by_this_installs_camera_names():
+    client = _client()
+    client.register_device.return_value = {
+        "cameras": [
+            {"name": "front", "camera_id": "c-1"},
+            {"name": "back", "camera_id": "c-2"},
+        ]
+    }
+    client.check_in.return_value = {
+        **REPLY,
+        "commands": [
+            {
+                "id": "k-1",
+                "camera_id": "c-1",
+                "command_type": "skip_download",
+                "parameters": {"group_dir": "g"},
+                "created_at": "2026-12-04T17:59:00Z",
+            },
+            {"id": None, "command_type": "x"},  # malformed: dropped
+        ],
+        "cameras": [
+            {"camera_id": "c-1", "camera_name": "Front field", "enabled": True},
+            {"camera_id": "c-2", "camera_name": "Back field", "enabled": False},
+        ],
+    }
+    link, _ = _link(client, machine_id="me")
+    await link.register_cameras(
+        [DeviceCamera("front", "S1", "reolink"), DeviceCamera("back", "S2", "dahua")]
     )
+    reply = await link.check_in(60, contacts={"front": REACHABLE})
+    assert _body(client)["p_cameras"] == [
+        {"camera_id": "c-1", "reachable": True},
+        {"camera_id": "c-2"},
+    ]
+    assert reply.camera_enabled == {"front": True, "back": False}
+    (command,) = reply.commands
+    assert (command.id, command.type, command.camera) == (
+        "k-1",
+        "skip_download",
+        "front",
+    )
+    assert command.parameters == {"group_dir": "g"}
+
+
+@pytest.mark.asyncio
+async def test_the_unnamed_configured_camera_goes_by_ttts_name():
+    client = _client()
+    client.check_in.return_value = {
+        **REPLY,
+        "cameras": [{"camera_id": "cam-9", "camera_name": "default", "enabled": False}],
+    }
+    link, _ = _link(client, machine_id="me", camera_id="cam-9")
+    assert (await link.check_in(60)).camera_enabled == {"default": False}
+
+
+@pytest.mark.asyncio
+async def test_an_unregistered_install_registers_and_checks_in_again(caplog):
+    """TTT doesn't know this machine: register it (with no cameras when none
+    were described), then check in again within the same call."""
+    client = _client()
+    client.check_in.side_effect = [{"registered": False, "server_time": "t"}, REPLY]
+    client.register_device.return_value = {"machine_id": "me", "cameras": []}
+    link, _ = _link(client, machine_id="me", machine_name="box", camera_id="")
+    with caplog.at_level(logging.INFO):
+        reply = await link.check_in(120)
+    client.register_device.assert_called_once_with("me", "box", [])
+    assert client.check_in.call_count == 2
+    assert reply.reached and reply.work_version == 7
+    assert "not registered" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_unregistered_install_registers_with_the_cameras_last_described():
+    client = _client()
+    client.register_device.return_value = {
+        "cameras": [{"name": "front", "camera_id": "c-1"}]
+    }
+    link, _ = _link(client, machine_id="me", camera_id="")
+    await link.register_cameras(CAMS)
+    client.check_in.side_effect = [{"registered": False}, REPLY]
+    await link.check_in(60)
+    assert client.register_device.call_count == 2
+    (_, _, cameras), _ = client.register_device.call_args
+    assert [c["serial"] for c in cameras] == ["SER-1"]
+    # The second check-in reports the camera the registration named.
+    assert _body(client)["p_cameras"] == [{"camera_id": "c-1"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registration", [RuntimeError("down"), "still unknown"])
+async def test_an_unregistered_install_that_cannot_register_gets_no_news(
+    registration,
+):
+    client = _client()
+    if isinstance(registration, Exception):
+        client.register_device.side_effect = registration
+        client.check_in.return_value = {"registered": False}
+    else:
+        client.register_device.return_value = {"cameras": []}
+        client.check_in.return_value = {"registered": False}
+    link, _ = _link(client, machine_id="me")
+    reply = await link.check_in(60)
+    assert reply.reached is False and reply.camera_enabled is None
+
+
+@pytest.mark.asyncio
+async def test_a_throttled_check_in_says_how_long_to_wait():
+    client = _client()
+    client.check_in.return_value = {
+        "registered": True,
+        "throttled": True,
+        "retry_after_seconds": 9,
+    }
+    link, _ = _link(client, machine_id="me")
+    reply = await link.check_in(60)
+    assert reply.retry_after == 9
+    assert reply.reached is False and reply.camera_enabled is None
+    assert reply.work_version is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_in_is_no_news_and_logged_once(caplog):
+    client = _client()
+    client.check_in.side_effect = RuntimeError("offline")
+    link, _ = _link(client, machine_id="me")
+    with caplog.at_level(logging.WARNING):
+        assert (await link.check_in(60)).reached is False
+        assert (await link.check_in(60)).reached is False
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1 and "offline" in warnings[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_signed_out_check_in_sends_nothing_and_reports_no_news():
+    link, client = _link(_client(signed_in=False), machine_id="me")
+    assert await link.check_in(60, contacts={"front": REACHABLE}) == CheckInReply()
+    client.check_in.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_no_sync_addresses_no_check_in():
+    client = _client()
+    client.has_sync.return_value = False
+    link, _ = _link(client, machine_id="me")
+    assert link.can_check_in is False
+    assert await link.check_in(60) == CheckInReply()
+    client.check_in.assert_not_called()
+    client.ensure_signed_in.assert_not_called()  # not even a renewal
+
+
+@pytest.mark.asyncio
+async def test_no_machine_id_no_check_in():
+    link, client = _link(machine_id=None)
+    assert link.can_check_in is False
+    assert await link.check_in(60) == CheckInReply()
+    client.check_in.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_machine_id_is_looked_up_once_from_storage(tmp_path):
+    client = _client()
+    link = TTTDeviceLink(client, _cfg(), storage_path=str(tmp_path))
+    with patch(
+        "video_grouper.utils.machine_id.get_or_create_machine_id",
+        return_value="m-1",
+    ) as lookup:
+        await link.check_in(60)
+        await link.check_in(60)
+    lookup.assert_called_once_with(str(tmp_path))
+    assert _body(client)["p_machine_id"] == "m-1"
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +409,7 @@ CAMS = [
 
 
 @pytest.mark.asyncio
-async def test_registers_machine_and_cameras_and_heartbeats_each():
+async def test_registers_machine_and_cameras_and_checks_in_with_their_ids():
     client = _client()
     client.register_device.return_value = {
         "machine_id": "me",
@@ -243,11 +428,9 @@ async def test_registers_machine_and_cameras_and_heartbeats_each():
             "mac_address": "AA:BB:CC:00:11:22",
         }
     ]
-    await link.heartbeat(contacts={"front": REACHABLE, "no-serial": AWAY})
-    client.update_camera_status.assert_called_once_with(
-        camera_id="c-1", status="online", reachable=True
-    )  # the registered id replaces the hand-typed one
-    client.get_pending_commands.assert_called_once_with("c-1")
+    await link.check_in(60, contacts={"front": REACHABLE, "no-serial": AWAY})
+    # The registered id replaces the hand-typed one.
+    assert _body(client)["p_cameras"] == [{"camera_id": "c-1", "reachable": True}]
 
 
 @pytest.mark.asyncio
@@ -267,132 +450,6 @@ async def test_registration_errors_are_swallowed():
     client.register_device.side_effect = RuntimeError("404")
     link, _ = _link(client, machine_id="me")
     assert await link.register_cameras(CAMS) == {}
-
-
-@pytest.mark.asyncio
-async def test_commands_carry_the_camera_they_target():
-    client = _client()
-    client.register_device.return_value = {
-        "cameras": [{"name": "front", "camera_id": "c-1"}]
-    }
-    client.get_pending_commands.return_value = [
-        {"id": "k-1", "command_type": "restart", "parameters": {}}
-    ]
-    link, _ = _link(client, machine_id="me")
-    await link.register_cameras(CAMS)
-    (command,) = (await link.heartbeat()).commands
-    assert (command.id, command.camera) == ("k-1", "front")
-
-
-@pytest.mark.asyncio
-async def test_camera_state_is_this_machines_enabled_flag_per_camera():
-    client = _client()
-    client.list_machine_cameras.return_value = [
-        {
-            "camera_name": "front",
-            "machines": [
-                {"machine_id": "other", "enabled": True},
-                {"machine_id": "me", "enabled": True},
-            ],
-        },
-        {  # this machine not listed (unregistered here): no say -> stays enabled
-            "camera_name": "back",
-            "machines": [{"machine_id": "other", "enabled": True}],
-        },
-        {  # this machine listed, not enabled
-            "camera_name": "side",
-            "machines": [{"machine_id": "me", "enabled": False}],
-        },
-        {"camera_name": "lonely", "machines": []},
-        {"camera_name": "", "machines": [{"machine_id": "me", "enabled": True}]},
-    ]
-    link, _ = _link(client, machine_id="me")
-    reply = await link.heartbeat()
-    assert reply.camera_enabled == {"front": True, "side": False}
-
-
-@pytest.mark.asyncio
-async def test_no_machine_id_no_camera_state():
-    link, client = _link(machine_id=None)
-    assert (await link.heartbeat()).camera_enabled is None
-    client.list_machine_cameras.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_machine_id_is_looked_up_once_from_storage(tmp_path):
-    client = _client()
-    link = TTTDeviceLink(client, _cfg(), str(tmp_path))
-    with patch(
-        "video_grouper.utils.machine_id.get_or_create_machine_id",
-        return_value="m-1",
-    ) as lookup:
-        await link.heartbeat()
-        await link.heartbeat()
-    lookup.assert_called_once_with(str(tmp_path))
-    assert client.list_machine_cameras.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_machine_id_lookup_failure_means_no_camera_state():
-    client = _client()
-    link = TTTDeviceLink(client, _cfg(), ".")
-    with patch(
-        "video_grouper.utils.machine_id.get_or_create_machine_id",
-        side_effect=OSError("read-only"),
-    ) as lookup:
-        assert (await link.heartbeat()).camera_enabled is None
-        await link.heartbeat()
-    lookup.assert_called_once()  # not retried
-    client.list_machine_cameras.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_pending_commands_become_device_commands(caplog):
-    client = _client()
-    client.get_pending_commands.return_value = [
-        {"id": "c1", "command_type": "restart", "parameters": {"a": 1}},
-        {"id": "c2", "command_type": "delete_old_files", "parameters": None},
-        {"command_type": "restart"},  # no id: skipped
-    ]
-    link, _ = _link(client)
-    with caplog.at_level(logging.INFO):
-        reply = await link.heartbeat()
-    assert reply.commands == [
-        DeviceCommand("c1", "restart", {"a": 1}),
-        DeviceCommand("c2", "delete_old_files", {}),
-    ]
-    assert "Found 3 pending command(s)" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_each_heartbeat_call_fails_on_its_own(caplog):
-    client = _client()
-    client.send_heartbeat.side_effect = RuntimeError("svc down")
-    client.update_camera_status.side_effect = RuntimeError("status down")
-    client.list_machine_cameras.return_value = [
-        {"camera_name": "front", "machines": [{"machine_id": "me", "enabled": True}]}
-    ]
-    client.get_pending_commands.return_value = [{"id": "c1", "command_type": "x"}]
-    link, _ = _link(client, machine_id="me")
-    await link.register(CAPS)
-    with caplog.at_level(logging.WARNING):
-        reply = await link.heartbeat(contacts={"front": REACHABLE})
-    assert reply.camera_enabled == {"front": True}
-    assert [c.id for c in reply.commands] == ["c1"]
-    assert "camera status report failed: status down" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_lookup_failures_mean_no_news_and_no_commands(caplog):
-    client = _client()
-    client.list_machine_cameras.side_effect = RuntimeError("down")
-    client.get_pending_commands.side_effect = RuntimeError("down")
-    link, _ = _link(client, machine_id="me")
-    with caplog.at_level(logging.WARNING):
-        assert await link.heartbeat(contacts={"front": AWAY}) == HeartbeatReply()
-    assert "Failed to sync camera enabled state" in caplog.text
-    assert "Failed to poll commands" in caplog.text
-    client.update_camera_status.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -521,12 +578,20 @@ async def test_an_expired_token_is_refreshed_and_the_service_registers(expired_t
 
 
 @pytest.mark.asyncio
-async def test_signed_out_heartbeat_sends_nothing_and_reports_no_news():
-    link, client = _link(_client(signed_in=False), machine_id="me")
-    assert await link.heartbeat(contacts={"front": REACHABLE}) == HeartbeatReply()
-    client.update_camera_status.assert_not_called()
-    client.list_machine_cameras.assert_not_called()
-    client.get_pending_commands.assert_not_called()
+async def test_an_expired_token_is_renewed_before_the_check_in(expired_ttt):
+    """The check-in goes to the session's own address, renewed first; nothing
+    goes to TTT's API."""
+    link = TTTDeviceLink(expired_ttt.client, _cfg(camera_id="c-1"), machine_id="me")
+    assert link.can_check_in is True
+    reply = await link.check_in(120)
+    assert expired_ttt.refreshes == 1
+    (check_in,) = [r for r in expired_ttt.requests if r.url.path == "/check-in"]
+    assert check_in.headers["apikey"] == "public-key"
+    assert check_in.headers["Authorization"] == expired_ttt.bearer(check_in)
+    assert check_in.headers["Authorization"].startswith("Bearer ")
+    assert json.loads(check_in.content)["p_next_check_in_seconds"] == 120
+    assert not [r for r in expired_ttt.requests if r.url.host == "ttt.example"]
+    assert reply.reached is False  # the stub answers 404: no news
 
 
 def test_registers_cameras_only_with_a_machine_id_and_a_session():
@@ -685,45 +750,6 @@ async def test_a_failing_stuck_report_is_swallowed_and_logged_once(caplog):
     with caplog.at_level(logging.WARNING):
         await link.report_stuck_downloads([_stuck()])
     assert "down again" in caplog.text  # a new failure after a success is news
-
-
-# ---------------------------------------------------------------------------
-# Commands addressed to an install (machine_id): several installs can share
-# one camera, so another install's command is left pending for it
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_commands_for_another_install_are_neither_returned_nor_acknowledged():
-    client = _client()
-    client.get_pending_commands.return_value = [
-        {
-            "id": "theirs",
-            "command_type": "skip_download",
-            "parameters": {"machine_id": "other-machine", "group_dir": "g"},
-        },
-        {
-            "id": "mine",
-            "command_type": "skip_download",
-            "parameters": {"machine_id": "ME-UUID", "group_dir": "g"},
-        },
-        {"id": "anyone", "command_type": "restart", "parameters": {}},
-    ]
-    link, _ = _link(client, machine_id="me-uuid")
-    reply = await link.heartbeat()
-    assert [c.id for c in reply.commands] == ["mine", "anyone"]
-    client.acknowledge_command.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_without_a_machine_id_addressed_commands_are_not_ours():
-    client = _client()
-    client.get_pending_commands.return_value = [
-        {"id": "addressed", "command_type": "x", "parameters": {"machine_id": "m"}},
-        {"id": "plain", "command_type": "x", "parameters": None},
-    ]
-    link, _ = _link(client, machine_id=None)
-    assert [c.id for c in (await link.heartbeat()).commands] == ["plain"]
 
 
 @pytest.mark.asyncio

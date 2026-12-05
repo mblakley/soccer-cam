@@ -1,10 +1,12 @@
 """DeviceLinkProcessor against the interface (FakeDeviceLink): announce when it
-takes jobs, heartbeat every tick, keep the camera-enabled state, and run each
-command acknowledge -> execute -> complete. The TTT mapping is tested in
+takes jobs, check in every tick on an adaptive cadence, keep the
+camera-enabled state, record the change counters, and run each command
+acknowledge -> execute -> complete. The TTT mapping is tested in
 tests/integrations/device_link/test_ttt_device_link.py."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -15,8 +17,8 @@ import pytest
 
 from video_grouper.integrations.device_link import (
     CameraContact,
+    CheckInReply,
     DeviceCommand,
-    HeartbeatReply,
 )
 from video_grouper.integrations.device_link.fake import FakeDeviceLink
 from video_grouper.task_processors.device_link_processor import (
@@ -47,21 +49,17 @@ def _executor(result=None):
     return executor
 
 
-def test_ticks_on_the_links_cadence(tmp_path):
-    assert _processor(tmp_path, FakeDeviceLink(heartbeat_interval=7)).poll_interval == 7
-
-
 @pytest.mark.asyncio
-async def test_heartbeats_every_tick(tmp_path):
+async def test_checks_in_every_tick(tmp_path):
     link = FakeDeviceLink()
     processor = _processor(tmp_path, link)
     await processor.discover_work()
     await processor.discover_work()
-    assert link.heartbeats == 2
+    assert link.check_ins == 2
 
 
 @pytest.mark.asyncio
-async def test_heartbeat_carries_what_the_pollers_found(tmp_path):
+async def test_check_in_carries_what_the_pollers_found(tmp_path):
     cameras = [
         SimpleNamespace(name="front", reachable=True),
         SimpleNamespace(name="back", reachable=False),
@@ -100,7 +98,7 @@ async def test_does_not_announce_when_not_taking_jobs(tmp_path):
     link = FakeDeviceLink()
     await _processor(tmp_path, link).discover_work()
     assert link.registered == []
-    assert link.heartbeats == 1
+    assert link.check_ins == 1
 
 
 def test_job_capabilities_come_from_local_config():
@@ -133,7 +131,7 @@ def test_job_capabilities_without_a_camera_omit_the_camera():
 # ---------------------------------------------------------------------------
 
 
-def test_every_camera_enabled_before_any_heartbeat(tmp_path):
+def test_every_camera_enabled_before_any_check_in(tmp_path):
     assert _processor(tmp_path, FakeDeviceLink()).is_camera_enabled("cam") is True
 
 
@@ -151,9 +149,9 @@ async def test_reply_sets_camera_state_and_unlisted_cameras_stay_enabled(tmp_pat
 async def test_no_news_keeps_the_last_state_and_a_new_map_replaces_it(tmp_path):
     link = FakeDeviceLink(
         [
-            HeartbeatReply(camera_enabled={"front": False}),
-            HeartbeatReply(camera_enabled=None),  # e.g. the lookup failed
-            HeartbeatReply(camera_enabled={}),  # nothing listed -> all enabled
+            CheckInReply(camera_enabled={"front": False}),
+            CheckInReply(camera_enabled=None),  # e.g. the lookup failed
+            CheckInReply(camera_enabled={}),  # nothing listed -> all enabled
         ]
     )
     processor = _processor(tmp_path, link)
@@ -168,8 +166,8 @@ async def test_no_news_keeps_the_last_state_and_a_new_map_replaces_it(tmp_path):
 async def test_logs_when_a_camera_is_disabled_here(tmp_path, caplog):
     link = FakeDeviceLink(
         [
-            HeartbeatReply(camera_enabled={"front": True}),
-            HeartbeatReply(camera_enabled={"front": False}),
+            CheckInReply(camera_enabled={"front": True}),
+            CheckInReply(camera_enabled={"front": False}),
         ]
     )
     processor = _processor(tmp_path, link)
@@ -280,19 +278,19 @@ async def test_no_commands_no_command_calls(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Loop: a link that breaks its no-raise promise doesn't stop the heartbeat
+# Loop: a link that breaks its no-raise promise doesn't stop the check-in
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_a_raising_heartbeat_is_logged_and_the_next_tick_runs(tmp_path, caplog):
-    link = FakeDeviceLink(errors={"heartbeat": RuntimeError("bug")})
+async def test_a_raising_check_in_is_logged_and_the_next_tick_runs(tmp_path, caplog):
+    link = FakeDeviceLink(errors={"check_in": RuntimeError("bug")})
     processor = _processor(tmp_path, link)
     with caplog.at_level(logging.ERROR):
         await processor.discover_work()  # does not raise
         await processor.discover_work()
-    assert link.heartbeats == 2
-    assert "heartbeat raised" in caplog.text
+    assert link.check_ins == 2
+    assert "check-in raised" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -316,7 +314,7 @@ async def test_one_raising_step_does_not_skip_the_heartbeat_or_commands(
     )
     with caplog.at_level(logging.ERROR):
         await processor.discover_work()
-    assert link.heartbeats == 1
+    assert link.check_ins == 1
     assert [c[:2] for c in link.command_calls] == [("ack", "k-1"), ("complete", "k-1")]
     assert "raised; the other steps still run" in caplog.text
 
@@ -345,8 +343,8 @@ def _one_command_then_quiet(command_id="c1"):
     (an acknowledged command is not offered again)."""
     return FakeDeviceLink(
         [
-            HeartbeatReply(commands=[DeviceCommand(command_id, "skip_download")]),
-            HeartbeatReply(),
+            CheckInReply(commands=[DeviceCommand(command_id, "skip_download")]),
+            CheckInReply(),
         ]
     )
 
@@ -440,7 +438,7 @@ async def test_an_undelivered_result_is_given_up_after_the_max_age(tmp_path, cap
 
 
 @pytest.mark.asyncio
-async def test_results_are_not_resent_while_the_heartbeat_fails(tmp_path):
+async def test_results_are_not_resent_while_the_check_in_fails(tmp_path):
     from video_grouper.task_processors.device_link_processor import (
         UNSENT_RESULTS_FILE,
     )
@@ -448,7 +446,7 @@ async def test_results_are_not_resent_while_the_heartbeat_fails(tmp_path):
     (tmp_path / UNSENT_RESULTS_FILE).write_text(
         json.dumps({"c1": {"result": OK, "first_failed": time.time()}})
     )
-    link = FakeDeviceLink(errors={"heartbeat": RuntimeError("down")})
+    link = FakeDeviceLink(errors={"check_in": RuntimeError("down")})
     await _processor(tmp_path, link).discover_work()
     assert _completes(link) == []
 
@@ -473,9 +471,9 @@ async def test_a_command_offered_again_after_a_failed_acknowledgement_runs_once(
     command = DeviceCommand("c1", "skip_download")
     link = FakeDeviceLink(
         [
-            HeartbeatReply(commands=[command]),
-            HeartbeatReply(commands=[command]),
-            HeartbeatReply(),
+            CheckInReply(commands=[command]),
+            CheckInReply(commands=[command]),
+            CheckInReply(),
         ]
     )
     link.command_outcomes["acknowledge_command"] = ["retry"]
@@ -500,7 +498,7 @@ async def test_a_command_that_raises_is_still_reported_as_failed(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_each_heartbeat_carries_this_installs_health(tmp_path):
+async def test_each_check_in_carries_this_installs_health(tmp_path):
     from unittest.mock import patch
 
     from video_grouper.version import __version__
@@ -549,7 +547,7 @@ async def test_registers_cameras_that_can_identify_themselves(tmp_path):
     assert link.registered_cameras == [
         [DeviceCamera("front", "SER-1", "reolink", "RLC-81MA", "aa:bb")]
     ]
-    await processor.discover_work()  # registered: not again within the hour
+    await processor.discover_work()  # registered: not again
     assert len(link.registered_cameras) == 1
 
 
@@ -580,7 +578,7 @@ async def test_failed_camera_registration_backs_off(tmp_path, monkeypatch):
     assert len(link.registered_cameras) == 6
     clock[0] += 3599
     await processor.discover_work()
-    assert len(link.registered_cameras) == 6  # success: hourly from here
+    assert len(link.registered_cameras) == 6  # success: only on a change now
 
 
 @pytest.mark.asyncio
@@ -619,19 +617,28 @@ async def test_cameras_are_not_described_when_the_link_cannot_register(tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_cameras_are_re_announced_hourly(tmp_path, monkeypatch):
+async def test_cameras_are_registered_again_only_when_what_they_say_changes(
+    tmp_path, monkeypatch
+):
+    """Describing is local; registering asks the other end. A day of ticks
+    with the same cameras registers once; a new camera registers at its next
+    description."""
     import video_grouper.task_processors.device_link_processor as dlp
 
     clock = [1000.0]
     monkeypatch.setattr(dlp.time, "monotonic", lambda: clock[0])
     link = FakeDeviceLink()
-    link.camera_ids = {"front": "c-1"}
-    processor = _processor(tmp_path, link, cameras=lambda: [_Camera("front")])
+    link.camera_ids = {"front": "c-1", "back": "c-2"}
+    cams = [_Camera("front", "SER-1")]
+    processor = _processor(tmp_path, link, cameras=lambda: cams)
+    for _ in range(24 * 12):
+        await processor.discover_work()
+        clock[0] += 300
+    assert len(link.registered_cameras) == 1
+
+    cams.append(_Camera("back", "SER-2"))
     await processor.discover_work()
-    clock[0] += 3599
-    await processor.discover_work()
-    clock[0] += 2
-    await processor.discover_work()
+    assert [c.name for c in link.registered_cameras[-1]] == ["front", "back"]
     assert len(link.registered_cameras) == 2
 
 
@@ -675,7 +682,7 @@ async def test_different_profiles_for_two_cameras_install_neither(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Stuck downloads: reported when they change, hourly regardless
+# Stuck downloads: reported when they change
 # ---------------------------------------------------------------------------
 
 _GROUP = "2026.07.01-10.00.00"
@@ -753,13 +760,13 @@ async def test_an_empty_list_is_reported_on_the_first_tick(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_an_unchanged_list_is_not_re_sent_within_the_hour(tmp_path, clock):
+async def test_an_unchanged_list_is_never_re_sent(tmp_path, clock):
     _stuck_group(tmp_path, {"a.mp4": _failing()})
     link = FakeDeviceLink()
     processor = _processor(tmp_path, link)
-    for _ in range(119):  # just under an hour of 30 s ticks
+    for _ in range(24 * 60):  # a day of 60 s ticks
         await processor.discover_work()
-        clock[0] += 30
+        clock[0] += 60
     assert len(link.stuck_reports) == 1
 
 
@@ -784,22 +791,6 @@ async def test_a_changed_list_is_sent_at_once(tmp_path, clock):
         [("a.mp4", 3), ("b.mp4", 2)],
     ]
     assert link.stuck_reports[-1][0].camera is None
-
-
-@pytest.mark.asyncio
-async def test_an_unchanged_list_is_re_sent_hourly(tmp_path, clock):
-    """So the other end can tell the report is fresh."""
-    _stuck_group(tmp_path, {"a.mp4": _failing()})
-    link = FakeDeviceLink()
-    processor = _processor(tmp_path, link)
-    await processor.discover_work()
-    clock[0] += 3599
-    await processor.discover_work()
-    assert len(link.stuck_reports) == 1
-    clock[0] += 1
-    await processor.discover_work()
-    assert len(link.stuck_reports) == 2
-    assert link.stuck_reports[0] == link.stuck_reports[1]
 
 
 @pytest.mark.asyncio
@@ -834,9 +825,9 @@ async def test_new_camera_ids_resend_the_list(tmp_path, clock):
     clock[0] += 300  # the registration retry
     await processor.discover_work()
     assert len(link.stuck_reports) == 2
-    clock[0] += 3600  # hourly re-registration, same ids: just the hourly resend
+    clock[0] += 3600  # nothing changed since
     await processor.discover_work()
-    assert len(link.stuck_reports) == 3
+    assert len(link.stuck_reports) == 2
 
 
 @pytest.mark.asyncio
@@ -870,7 +861,7 @@ async def test_signing_back_in_reports_again_at_once(tmp_path, clock):
 
 
 @pytest.mark.asyncio
-async def test_a_raising_stuck_list_does_not_stop_the_heartbeat(
+async def test_a_raising_stuck_list_does_not_stop_the_check_in(
     tmp_path, monkeypatch, caplog
 ):
     import video_grouper.task_processors.device_link_processor as dlp
@@ -883,14 +874,300 @@ async def test_a_raising_stuck_list_does_not_stop_the_heartbeat(
     processor = _processor(tmp_path, link, command_executor=_executor())
     with caplog.at_level(logging.ERROR):
         await processor.discover_work()
-    assert link.heartbeats == 1
+    assert link.check_ins == 1
     assert [c[:2] for c in link.command_calls] == [("ack", "k-1"), ("complete", "k-1")]
     assert link.stuck_reports == []
     assert "stuck downloads report raised" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_stuck_downloads_are_reported_even_when_the_heartbeat_raises(tmp_path):
-    link = FakeDeviceLink(errors={"heartbeat": RuntimeError("bug")})
+async def test_stuck_downloads_are_reported_even_when_the_check_in_raises(tmp_path):
+    link = FakeDeviceLink(errors={"check_in": RuntimeError("bug")})
     await _processor(tmp_path, link).discover_work()
     assert link.stuck_reports == [[]]
+
+
+# ---------------------------------------------------------------------------
+# Cadence: 60 s while active, 120 s -> x1.5 -> 300 s idle, announced each time
+# ---------------------------------------------------------------------------
+
+
+def _quiet():
+    return CheckInReply(reached=True)
+
+
+@pytest.mark.asyncio
+async def test_idle_check_ins_back_off_to_five_minutes(tmp_path):
+    link = FakeDeviceLink([_quiet()])
+    processor = _processor(tmp_path, link)
+    waits = []
+    for _ in range(6):
+        await processor.discover_work()
+        waits.append(processor.poll_interval)
+    # Each check-in announces the wait that follows it.
+    assert link.announced == [120, 180, 270, 300, 300, 300]
+    assert waits == link.announced
+
+
+@pytest.mark.asyncio
+async def test_local_work_in_progress_checks_in_every_minute(tmp_path):
+    busy = [True]
+    link = FakeDeviceLink([_quiet()])
+    processor = _processor(tmp_path, link, busy=lambda: busy[0])
+    for _ in range(3):
+        await processor.discover_work()
+    assert link.announced == [60, 60, 60]
+    busy[0] = False
+    await processor.discover_work()
+    await processor.discover_work()
+    # Idle again: the idle wait was not grown while busy.
+    assert link.announced[3:] == [120, 180]
+
+
+@pytest.mark.asyncio
+async def test_a_game_window_checks_in_every_minute(tmp_path):
+    link = FakeDeviceLink([_quiet()])
+    processor = _processor(tmp_path, link, in_game_window=lambda: True)
+    await processor.discover_work()
+    await processor.discover_work()
+    assert link.announced == [60, 60]
+
+
+@pytest.mark.asyncio
+async def test_a_raising_activity_check_counts_as_idle(tmp_path):
+    def broken():
+        raise RuntimeError("schedule cache unreadable")
+
+    link = FakeDeviceLink([_quiet()])
+    processor = _processor(tmp_path, link, busy=broken, in_game_window=broken)
+    await processor.discover_work()
+    assert link.announced == [120]
+
+
+@pytest.mark.asyncio
+async def test_a_command_brings_the_next_check_in_within_a_minute(tmp_path):
+    link = FakeDeviceLink(
+        [
+            _quiet(),
+            CheckInReply(commands=[DeviceCommand("k-1", "restart")], reached=True),
+            _quiet(),
+        ]
+    )
+    processor = _processor(tmp_path, link, command_executor=_executor())
+    await processor.discover_work()  # idle: 120
+    await processor.discover_work()  # announced 180, but a command came
+    assert processor.poll_interval == 60
+    await processor.discover_work()  # active after the command
+    await processor.discover_work()  # idle again, starting over
+    assert link.announced == [120, 180, 60, 120]
+
+
+@pytest.mark.asyncio
+async def test_a_counter_change_is_recorded_and_makes_the_next_minute_active(
+    tmp_path,
+):
+    from video_grouper.integrations.device_link import (
+        SCHEDULE,
+        WORK,
+        RemoteChanges,
+    )
+
+    changes = RemoteChanges()
+    link = FakeDeviceLink(
+        [
+            CheckInReply(work_version=4, schedule_version=2, reached=True),
+            CheckInReply(work_version=4, schedule_version=2, reached=True),
+            CheckInReply(work_version=5, schedule_version=2, reached=True),
+            CheckInReply(work_version=5, schedule_version=2, reached=True),
+        ]
+    )
+    processor = _processor(tmp_path, link, changes=changes)
+    for _ in range(4):
+        await processor.discover_work()
+    assert (changes.version(WORK), changes.version(SCHEDULE)) == (5, 2)
+    # The first counters heard are a change too (start-up).
+    assert link.announced == [120, 60, 120, 60]
+
+
+@pytest.mark.asyncio
+async def test_a_counter_that_goes_down_is_a_change_too(tmp_path):
+    """The counters are sums over the account's teams: leaving a team lowers
+    them. Any difference from the last value is a change."""
+    from video_grouper.integrations.device_link import WORK, RemoteChanges
+
+    changes = RemoteChanges()
+    watch = changes.watch(WORK)
+    assert changes.note(work=9, schedule=4) is True
+    assert watch.due()
+    watch.done()
+    assert changes.note(work=9, schedule=4) is False
+    assert not watch.due()
+    assert changes.note(work=6, schedule=4) is True
+    assert watch.due()
+
+
+@pytest.mark.asyncio
+async def test_unsent_command_results_keep_the_minute_cadence(tmp_path):
+    link = FakeDeviceLink.replying(commands=[DeviceCommand("k-1", "restart")])
+    link.command_outcomes["complete_command"] = ["retry"] * 10
+    processor = _processor(tmp_path, link, command_executor=_executor())
+    await processor.discover_work()
+    link.replies = [_quiet()]
+    await processor.discover_work()
+    await processor.discover_work()
+    assert link.announced[1:] == [60, 60]
+
+
+@pytest.mark.asyncio
+async def test_nobody_to_check_in_with_means_no_calls_at_all(tmp_path):
+    link = FakeDeviceLink(connected=False)
+    link.camera_ids = {"front": "c-1"}
+    asked = []
+
+    class _Counting(_Camera):
+        async def get_device_info(self):
+            asked.append(1)
+            return await super().get_device_info()
+
+    processor = _processor(
+        tmp_path,
+        link,
+        capabilities={"ffmpeg": True},
+        cameras=lambda: [_Counting("front")],
+    )
+    for _ in range(3):
+        await processor.discover_work()
+    assert link.check_ins == 0
+    assert link.registered == [] and link.registered_cameras == []
+    assert link.stuck_reports == [] and asked == []
+
+
+@pytest.mark.asyncio
+async def test_a_throttled_check_in_waits_what_the_other_end_asked(
+    tmp_path, monkeypatch
+):
+    import video_grouper.task_processors.device_link_processor as dlp
+
+    slept = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(dlp.asyncio, "sleep", fake_sleep)
+    link = FakeDeviceLink([CheckInReply(retry_after=9)])
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    await processor._wait()
+    assert slept == [9]
+
+
+@pytest.mark.asyncio
+async def test_signed_out_waits_the_longest_idle_interval(tmp_path):
+    from video_grouper.integrations.device_link import RemoteChanges
+
+    changes = RemoteChanges()
+    waited = []
+
+    async def wait(timeout):
+        waited.append(timeout)
+        return False
+
+    changes.wait_for_check_in_request = wait  # type: ignore[method-assign]
+    processor = _processor(tmp_path, FakeDeviceLink(connected=False), changes=changes)
+    await processor._wait()
+    assert waited == [processor.IDLE_MAX_INTERVAL]
+
+
+@pytest.mark.asyncio
+async def test_check_in_now_wakes_the_wait_and_starts_idling_over(
+    tmp_path, monkeypatch
+):
+    """A local action (a sign-in, saved settings) asks for a check-in now; it
+    comes no sooner than the other end takes one (15 s after the last)."""
+    import video_grouper.task_processors.device_link_processor as dlp
+
+    clock = [1000.0]
+    monkeypatch.setattr(dlp.time, "monotonic", lambda: clock[0])
+    slept = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(dlp.asyncio, "sleep", fake_sleep)
+    link = FakeDeviceLink([_quiet()])
+    processor = _processor(tmp_path, link)
+    for _ in range(3):
+        await processor.discover_work()
+    assert processor.poll_interval == 270
+    clock[0] += 5
+
+    waiting = asyncio.create_task(processor._wait())
+    await real_sleep(0)
+    processor.changes.request_check_in()
+    await asyncio.wait_for(waiting, timeout=2)
+    assert slept == [10]  # 15 s after the last check-in
+    await processor.discover_work()
+    assert link.announced[-1] == 120
+
+
+@pytest.mark.asyncio
+async def test_a_check_in_requested_from_another_thread_is_not_lost(tmp_path):
+    import threading
+
+    processor = _processor(tmp_path, FakeDeviceLink([_quiet()]))
+    waiting = asyncio.create_task(processor.changes.wait_for_check_in_request(30))
+    await asyncio.sleep(0)
+    thread = threading.Thread(target=processor.changes.request_check_in)
+    thread.start()
+    thread.join()
+    assert await asyncio.wait_for(waiting, timeout=2) is True
+    # A request made while nobody waits is kept for the next wait.
+    processor.changes.request_check_in()
+    assert await processor.changes.wait_for_check_in_request(30) is True
+    assert await processor.changes.wait_for_check_in_request(0.01) is False
+
+
+# ---------------------------------------------------------------------------
+# Stitch profile: at the first check-in and when the work counter moves
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_stitch_profile_is_pulled_only_when_the_work_counter_moves(
+    tmp_path,
+):
+    pulls = []
+    link = FakeDeviceLink(
+        [
+            CheckInReply(work_version=1, reached=True),
+            CheckInReply(work_version=1, reached=True),
+            CheckInReply(work_version=1, reached=True),
+            CheckInReply(work_version=2, reached=True),
+            CheckInReply(work_version=2, reached=True),
+        ]
+    )
+    original = link.stitch_profiles
+
+    async def counting():
+        pulls.append(1)
+        return await original()
+
+    link.stitch_profiles = counting  # type: ignore[method-assign]
+    processor = _processor(tmp_path, link)
+    for _ in range(5):
+        await processor.discover_work()
+    assert len(pulls) == 2  # start-up, then the change
+
+
+@pytest.mark.asyncio
+async def test_no_stitch_profile_pull_until_a_check_in_is_answered(tmp_path):
+    link = FakeDeviceLink([CheckInReply()])  # not reached (offline)
+    link.profiles = {"front": _PROFILE}
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    assert not (tmp_path / "stitch_profile.json").exists()
+    link.replies = [_quiet()]
+    await processor.discover_work()
+    assert (tmp_path / "stitch_profile.json").exists()

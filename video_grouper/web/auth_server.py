@@ -1398,6 +1398,7 @@ def create_app(
     node_role: str = "standalone",
     update_processor: Any | None = None,
     resume_recording: Callable[[str], Awaitable[None]] | None = None,
+    on_local_action: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for the headless auth server.
 
@@ -1411,6 +1412,10 @@ def create_app(
     ``queue_sizes`` (dict[str, int]) and ``cameras`` (list of
     ``{name, ip, connected}``). The dashboard renders ``—`` /
     "not available" when ``None`` (used by tests and standalone runs).
+
+    ``on_local_action``: called after every change made here that went
+    through (a state-changing request, or a completed TTT sign-in), so the
+    device link checks in at once instead of at its next idle tick.
     """
     client = TTTApiClient(
         api_base_url=resolve_api_base_url(ttt_config.api_base_url),
@@ -1541,6 +1546,21 @@ def create_app(
                 )
 
         return await call_next(request)
+
+    if on_local_action is not None:
+
+        @app.middleware("http")
+        async def check_in_after_local_action(request: Request, call_next):
+            response = await call_next(request)
+            changed = request.method in ("POST", "PUT", "PATCH", "DELETE") or (
+                request.url.path == "/ttt/callback"
+            )
+            if changed and response.status_code < 400:
+                try:
+                    on_local_action()
+                except Exception:
+                    logger.debug("check-in request failed", exc_info=True)
+            return response
 
     # One-shot result messages for the dashboard, keyed by an unguessable
     # token in the redirect URL. Carrying the token rather than the text keeps

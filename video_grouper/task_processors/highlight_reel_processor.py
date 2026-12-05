@@ -35,9 +35,9 @@ import logging
 import os
 import shutil
 import tempfile
-import time
 from pathlib import Path
 
+from ..integrations.device_link import WORK, RemoteChanges
 from ..integrations.work import HIGHLIGHT_REEL, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
@@ -102,14 +102,12 @@ class HighlightReelProcessor(QueueProcessor):
     processor sees an item the poller already enqueued and returns).
 
     The reel stays pending upstream (another install may hold its footage),
-    so every work poll lists it again. Its clips are remembered and re-checked
-    against local files without asking TTT; they are fetched again when their
-    footage turns up here, when the reel is retried or re-rendered, or after
-    ``unrenderable_recheck_seconds`` (the listing does not show an edit to the
-    reel's clips).
+    so every work listing returns it again. Its clips are remembered and
+    re-checked against local files without asking TTT; they are fetched again
+    when their footage turns up here, when the reel is retried or re-rendered,
+    or when the work counter moved since they were fetched (an edit to the
+    reel's clips moves it; the listing itself does not show one).
     """
-
-    unrenderable_recheck_seconds: float = 10 * 60
 
     def __init__(
         self,
@@ -118,18 +116,19 @@ class HighlightReelProcessor(QueueProcessor):
         work: IWorkSource | None = None,
         youtube_uploader=None,
         resource_manager=None,
+        changes: RemoteChanges | None = None,
     ):
         super().__init__(storage_path, config)
+        self.changes = changes if changes is not None else RemoteChanges()
         self.work: IWorkSource = work or NullWorkSource()
         self.youtube_uploader = youtube_uploader
         self.resource_manager = resource_manager
         # Suppress repeat "skipped — source not local" logs across
         # retries. Used by `_process_reel_from_clips`.
         self._already_skipped: set[str] = set()
-        # reel id -> (clips, the reel's revision, when fetched) for reels this
-        # install could not render.
-        self._unrenderable: dict[str, tuple[list[dict], tuple, float]] = {}
-        self._clock = time.monotonic
+        # reel id -> (clips, the reel's revision, the work counter when
+        # fetched) for reels this install could not render.
+        self._unrenderable: dict[str, tuple[list[dict], tuple, int | None]] = {}
 
     def _still_unrenderable(self, reel: dict) -> bool:
         """The reel was found unrenderable and nothing says that has changed.
@@ -137,10 +136,10 @@ class HighlightReelProcessor(QueueProcessor):
         known = self._unrenderable.get(reel["id"])
         if known is None:
             return False
-        clips, revision, fetched = known
+        clips, revision, version = known
         if (
             _revision(reel) != revision
-            or self._clock() - fetched >= self.unrenderable_recheck_seconds
+            or version != self.changes.version(WORK)
             or (clips and all(self._clip_source(clip) for clip in clips))
         ):
             del self._unrenderable[reel["id"]]
@@ -154,13 +153,13 @@ class HighlightReelProcessor(QueueProcessor):
         return reel_source_for(recording_dir, clip) if recording_dir else None
 
     def _remember_unrenderable(self, reel: dict, clips: list[dict]) -> None:
-        now = self._clock()
+        version = self.changes.version(WORK)
         # A reel that stops being listed (rendered elsewhere, deleted) is never
-        # asked about again: drop what has expired.
-        for reel_id, (_, _, fetched) in list(self._unrenderable.items()):
-            if now - fetched >= self.unrenderable_recheck_seconds:
+        # asked about again: drop what an older counter made stale.
+        for reel_id, (_, _, seen) in list(self._unrenderable.items()):
+            if seen != version:
                 del self._unrenderable[reel_id]
-        self._unrenderable[reel["id"]] = (clips, _revision(reel), now)
+        self._unrenderable[reel["id"]] = (clips, _revision(reel), version)
 
     @property
     def queue_type(self) -> QueueType:

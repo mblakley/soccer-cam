@@ -4,19 +4,33 @@ Per the project's "one PollingProcessor for TTT" invariant: every kind of
 remote work (clip requests, highlight reels, processing jobs, reprocess
 requests) is queued onto a dedicated :class:`QueueProcessor`, and this class
 is the ONE thing that asks the work source (:class:`IWorkSource`) for new
-work and enqueues it. One ``pending()`` call per tick, for just the kinds a
-processor is wired for; each item goes to its kind's processor. It also owns:
+work and enqueues it: one ``pending()`` call for just the kinds a processor is
+wired for, each item to its kind's processor.
 
-* the shared poll cadence (no per-feature timers)
+It lists work only when there can be something new (the ticks in between are
+local and free):
+
+* at start-up, and whenever the device link's check-in reports that the work
+  counter moved (:class:`RemoteChanges`, ``WORK``);
+* after a listing that failed, after a wait (``VersionWatch``);
+* while a reprocess request this install runs is in flight, every
+  ``IN_FLIGHT_SECONDS``, to report its progress and pick up a cancel;
+* when work the last listing returned may be waiting for footage here and the
+  local recordings changed (a game was trimmed or rendered): nothing on the
+  other end moves then, so only this install can tell.
+
+It also owns:
+
+* the shared cadence (no per-feature timers)
 * per-kind exception isolation — one bad item or kind can't starve the
   others (the work source isolates kinds while listing, too)
 * the reprocess-request lifecycle dance — cancel propagation and
   status reporting for in-flight rows, which aren't discrete enqueueable
   jobs
-* the schedule refresh, still behind the ``ttt.enabled`` +
-  ``ensure_signed_in`` gate on the TTT client
+* the schedule refresh (``ScheduleService.refresh_due`` decides when), behind
+  the ``ttt.enabled`` + ``ensure_signed_in`` gate on the TTT client
 
-Announcing this install and its heartbeat are not here: they belong to the
+Announcing this install and its check-in are not here: they belong to the
 device link (:class:`~video_grouper.task_processors.device_link_processor.DeviceLinkProcessor`).
 
 The processors handle the heavyweight work (FFmpeg, uploads, etc.) and
@@ -29,9 +43,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..integrations.device_link import WORK, RemoteChanges
 from ..integrations.work import (
     CLIP,
     HIGHLIGHT_REEL,
@@ -82,9 +99,21 @@ class TTTPoller(PollingProcessor):
         ttt_job_processor: TTTJobProcessor | None = None,
         reprocess_request_processor: ReprocessRequestProcessor | None = None,
         schedule_service=None,
-        poll_interval: int = 60,
+        changes: RemoteChanges | None = None,
+        poll_interval: int = 10,
     ):
         super().__init__(storage_path, config, poll_interval)
+        self.changes = changes if changes is not None else RemoteChanges()
+        self._work_watch = self.changes.watch(WORK)
+        self._clock = time.monotonic
+        # time.monotonic() of the last listing (None: none yet).
+        self._listed_at: float | None = None
+        # The last listing returned work (that may be waiting for footage).
+        self._listed_any = False
+        # The local recordings' (directory, status) when last listed, and when
+        # that was last looked at.
+        self._footage: frozenset[tuple[str, str]] | None = None
+        self._footage_checked_at: float | None = None
         # Only the schedule refresh's session gate still reads the client.
         self.ttt_client = ttt_client
         self.work: IWorkSource = work or NullWorkSource()
@@ -120,13 +149,72 @@ class TTTPoller(PollingProcessor):
         ]
         logger.info("TTTPoller: %d feature(s) wired (%s)", len(wired), ", ".join(wired))
 
+    def has_work_in_flight(self) -> bool:
+        """A reprocess request this install runs is in flight (local only)."""
+        return bool(self._reprocess_tracked)
+
+    # A reprocess request in flight is listed this often (progress, cancel).
+    IN_FLIGHT_SECONDS = 60
+    # The local recordings are looked at no more often than this.
+    FOOTAGE_CHECK_SECONDS = 60
+
     async def discover_work(self) -> None:
-        """One tick: one ``pending()`` for the wired kinds, then the schedule
-        refresh (TTT, gated). Exceptions are caught + logged per step and per
-        item so one bad endpoint or item can't starve the others."""
-        await self._safe_poll("work", self._poll_work)
-        if await self._ttt_session_ready():
+        """One tick: list the wired kinds if anything may be new, then the
+        schedule refresh if due (TTT, gated). Exceptions are caught + logged
+        per step and per item so one bad endpoint or item can't starve the
+        others."""
+        if await self._work_due():
+            await self._safe_poll("work", self._poll_work)
+        schedule = self.schedule_service
+        if (
+            schedule is not None
+            and schedule.refresh_due()
+            and await self._ttt_session_ready()
+        ):
             await self._safe_poll("schedule", self._poll_schedule)
+
+    async def _work_due(self) -> bool:
+        if not self._processors:
+            return False
+        if self._work_watch.due():
+            return True
+        now = self._clock()
+        if (
+            self._reprocess_tracked
+            and self._listed_at is not None
+            and now - self._listed_at >= self.IN_FLIGHT_SECONDS
+        ):
+            return True
+        if not self._listed_any:
+            return False
+        if (
+            self._footage_checked_at is not None
+            and now - self._footage_checked_at < self.FOOTAGE_CHECK_SECONDS
+        ):
+            return False
+        self._footage_checked_at = now
+        footage = await asyncio.to_thread(self._local_footage)
+        return footage != self._footage
+
+    def _local_footage(self) -> frozenset[tuple[str, str]]:
+        """(recording directory, status) of every local recording."""
+        out: set[tuple[str, str]] = set()
+        try:
+            entries = list(os.scandir(self.storage_path))
+        except OSError:
+            return frozenset()
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            try:
+                with open(
+                    os.path.join(entry.path, "state.json"), encoding="utf-8"
+                ) as fh:
+                    status = json.load(fh).get("status")
+            except (OSError, ValueError, AttributeError):
+                continue
+            out.add((entry.name, str(status)))
+        return frozenset(out)
 
     async def _ttt_session_ready(self) -> bool:
         """The TTT gate for the schedule refresh (an expired access token is
@@ -162,7 +250,20 @@ class TTTPoller(PollingProcessor):
     async def _poll_work(self) -> None:
         if not self._processors:
             return
-        for item in await self.work.pending(list(self._processors)):
+        self._footage = await asyncio.to_thread(self._local_footage)
+        self._footage_checked_at = self._clock()
+        self._listed_at = self._clock()
+        try:
+            items = await self.work.pending(list(self._processors))
+        except Exception:
+            self._work_watch.failed()  # asked again after a wait, not every tick
+            raise
+        if self.work.last_pending_complete:
+            self._work_watch.done()
+        else:
+            self._work_watch.failed()
+        self._listed_any = bool(items)
+        for item in items:
             try:
                 await self._dispatch(item)
             except asyncio.CancelledError:

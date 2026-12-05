@@ -15,6 +15,13 @@ from video_grouper.api_integrations.ttt_api import (
     saved_session_path,
 )
 
+# The sync addresses a sign-in hands out (opaque to the client).
+SYNC = {
+    "check_in_url": "https://sync.example/check-in",
+    "token_url": "https://sync.example/token?grant_type=refresh_token",
+    "api_key": "public-key",
+}
+
 
 def _mock_response(status_code=200, json_data=None, text=""):
     """Create a mock httpx response."""
@@ -37,6 +44,7 @@ class TestTTTApiClient(unittest.TestCase):
         self.client._access_token = "test-jwt-token"
         self.client._expires_at = time.time() + 3600
         self.client._refresh_token_value = "test-refresh"
+        self.client._sync = dict(SYNC)
 
     # ------------------------------------------------------------------
     # Auth
@@ -769,11 +777,12 @@ def test_begin_sign_in_builds_pkce_start_url(tmp_path):
     assert 43 <= len(verifier) <= 128
 
 
-def test_refresh_goes_through_ttt_not_supabase(tmp_path):
+def test_refresh_goes_to_the_sessions_token_address(tmp_path):
     from unittest.mock import MagicMock
 
     c = _client(tmp_path)
     c._refresh_token_value = "old"
+    c._sync = dict(SYNC)
     resp = MagicMock(status_code=200)
     resp.json.return_value = {
         "access_token": "a.e30.s",
@@ -783,11 +792,78 @@ def test_refresh_goes_through_ttt_not_supabase(tmp_path):
     c._http = MagicMock()
     c._http.post.return_value = resp
     c.refresh_token()
-    assert (
-        c._http.post.call_args.args[0] == "https://ttt.example/api/device-auth/refresh"
-    )
+    assert c._http.post.call_args.args[0] == SYNC["token_url"]
+    assert c._http.post.call_args.kwargs["headers"] == {"apikey": "public-key"}
     assert c._http.post.call_args.kwargs["json"] == {"refresh_token": "old"}
     assert c._refresh_token_value == "new"
+    assert c._sync == SYNC  # a renewal carries none; the sign-in's are kept
+
+
+def test_sign_in_keeps_the_sync_addresses_with_the_session(tmp_path):
+    from unittest.mock import MagicMock
+
+    c = _client(tmp_path)
+    c._http = MagicMock()
+    c._http.post.return_value = _mock_response(
+        200,
+        json_data={
+            "access_token": "a.e30.s",
+            "refresh_token": "r1",
+            "expires_in": 3600,
+            "sync": SYNC,
+        },
+    )
+    c.complete_sign_in("c" * 30, "v" * 43, "http://127.0.0.1:8765/ttt/callback")
+    assert c.has_sync()
+    saved = json.loads(c._token_file.read_text(encoding="utf-8"))
+    assert saved["sync"] == SYNC
+    assert _client(tmp_path).has_sync()  # another client reads them from disk
+
+
+@pytest.mark.parametrize(
+    "sync",
+    [None, {}, {**SYNC, "api_key": ""}, {"check_in_url": "x", "token_url": "y"}],
+)
+def test_incomplete_sync_addresses_are_not_kept(tmp_path, sync):
+    c = _client(tmp_path)
+    c._store_auth_response(
+        {"access_token": "a", "refresh_token": "r", "expires_in": 3600, "sync": sync}
+    )
+    assert c.has_sync() is False
+
+
+def test_check_in_posts_to_the_sessions_address(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.post.return_value = _mock_response(
+        200, json_data={"registered": True, "work_version": 3}
+    )
+    body = {"p_machine_id": "m-1", "p_next_check_in_seconds": 120}
+    assert c.check_in(body) == {"registered": True, "work_version": 3}
+    call = c._http.post.call_args
+    assert call.args[0] == SYNC["check_in_url"]
+    assert call.kwargs["json"] == body
+    assert call.kwargs["headers"]["apikey"] == "public-key"
+    assert call.kwargs["headers"]["Authorization"] == "Bearer old.e30.s"
+    c._http.request.assert_not_called()  # nothing to TTT's API
+
+
+def test_a_check_in_401_marks_the_token_stale(tmp_path):
+    import time as _time
+
+    c = _signed_in(tmp_path)
+    c._http.post.return_value = _mock_response(401, text='{"message":"JWT expired"}')
+    with pytest.raises(TTTApiError) as err:
+        c.check_in({"p_machine_id": "m-1"})
+    assert err.value.status_code == 401
+    assert c._expires_at is not None and c._expires_at < _time.time()
+
+
+def test_check_in_without_sync_addresses_sends_nothing(tmp_path):
+    c = _signed_in(tmp_path)
+    c._sync = None
+    with pytest.raises(TTTApiError):
+        c.check_in({"p_machine_id": "m-1"})
+    c._http.post.assert_not_called()
 
 
 def test_other_instances_pick_up_sign_in_and_sign_out(tmp_path):
@@ -891,6 +967,7 @@ def test_second_client_adopts_a_refresh_instead_of_reusing_the_token(tmp_path):
                 "access_token": "old",
                 "refresh_token": "r1",
                 "expires_at": time.time() - 5,
+                "sync": SYNC,
             }
         )
     )
@@ -920,6 +997,7 @@ def _signed_in(tmp_path, *, expires_in=3600):
     c._access_token = "old.e30.s"
     c._refresh_token_value = "refresh-1"
     c._expires_at = _time.time() + expires_in
+    c._sync = dict(SYNC)
     c._save_tokens()
     c._http = MagicMock()
     return c

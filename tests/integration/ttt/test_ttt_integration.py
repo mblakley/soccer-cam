@@ -24,6 +24,7 @@ from .conftest import (
     GAME_SESSION_ID,
     MOMENT_TAG_1_ID,
     PENDING_CLIP_REQUEST_ID,
+    SYNC_CHECK_IN_URL,
     TEAM_ID,
     TTT_API_URL,
     seed_session,
@@ -89,7 +90,7 @@ class TestOnboardingWorkflow:
 
 
 class TestServiceRegistrationWorkflow:
-    """App startup: register service -> heartbeat -> camera status."""
+    """App startup: register service -> check in -> camera config."""
 
     _service_id = None
 
@@ -109,39 +110,39 @@ class TestServiceRegistrationWorkflow:
         assert "id" in result
         TestServiceRegistrationWorkflow._service_id = result["id"]
 
-    def test_02_send_heartbeat(self, ttt_client):
-        """Basic heartbeat keepalive with registered service."""
+    def test_02_check_in(self, ttt_client):
+        """One check-in carries health and camera contact, and answers with
+        the change counters, commands and camera enablement."""
+        if not SYNC_CHECK_IN_URL:
+            pytest.skip("TTT_SYNC_CHECK_IN_URL not set")
         sid = TestServiceRegistrationWorkflow._service_id
         assert sid is not None, "Service not registered"
-        result = ttt_client.send_heartbeat(sid, "online")
-        assert result is None or isinstance(result, dict)
-
-    def test_03_enhanced_heartbeat(self, ttt_client):
-        """Enhanced heartbeat with system metrics."""
-        sid = TestServiceRegistrationWorkflow._service_id
-        assert sid is not None
-        result = ttt_client.enhanced_heartbeat(
-            sid,
+        machine_id = str(uuid.uuid4())
+        reply = ttt_client.check_in(
             {
-                "cpu_usage_percent": 25.5,
-                "memory_usage_percent": 42.0,
-                "disk_free_gb": 150.7,
-                "active_job_count": 0,
-                "queue_depth": 2,
-                "uptime_seconds": 3600,
-                "version": "2.5.0-test",
-                "last_error": None,
-                "error_count_24h": 0,
-            },
+                "p_machine_id": machine_id,
+                "p_next_check_in_seconds": 120,
+                "p_cameras": [{"camera_id": CAMERA_ID, "reachable": True}],
+            }
         )
-        assert result is None or isinstance(result, dict)
-
-    def test_04_camera_status_online(self, ttt_client):
-        """Report camera as online with firmware version."""
-        result = ttt_client.update_camera_status(
-            CAMERA_ID, "online", firmware_version="v3.1.0"
+        # A new machine id: TTT doesn't know it yet.
+        assert reply.get("registered") is False
+        ttt_client.register_device(machine_id, "integ-test", [])
+        reply = ttt_client.check_in(
+            {
+                "p_machine_id": machine_id,
+                "p_service_id": sid,
+                "p_next_check_in_seconds": 120,
+                "p_health": {"cpu_usage_percent": 25.5, "version": "2.5.0-test"},
+                "p_cameras": [{"camera_id": CAMERA_ID, "reachable": True}],
+            }
         )
-        assert result is None or isinstance(result, dict)
+        if reply.get("throttled"):
+            assert reply.get("retry_after_seconds", 0) > 0
+        else:
+            assert reply.get("registered") is True
+            assert isinstance(reply.get("work_version"), int)
+            assert isinstance(reply.get("commands"), list)
 
     def test_05_get_camera_config(self, ttt_client):
         """Fetch camera configuration from TTT."""
@@ -502,11 +503,20 @@ class TestCommandWorkflow:
         assert "id" in result
         TestCommandWorkflow._command_id = result["id"]
 
-    def test_02_get_pending_commands(self, ttt_client):
-        """Poll pending commands, verify the created command appears."""
-        result = ttt_client.get_pending_commands(CAMERA_ID)
-        assert isinstance(result, list)
-        cmd_ids = [c.get("id") for c in result]
+    def test_02_check_in_hands_out_the_command(self, ttt_client):
+        """The next check-in carries the created command."""
+        if not SYNC_CHECK_IN_URL:
+            pytest.skip("TTT_SYNC_CHECK_IN_URL not set")
+        machine_id = str(uuid.uuid4())
+        ttt_client.register_device(machine_id, "integ-test", [])
+        reply = ttt_client.check_in(
+            {
+                "p_machine_id": machine_id,
+                "p_next_check_in_seconds": 120,
+                "p_cameras": [{"camera_id": CAMERA_ID}],
+            }
+        )
+        cmd_ids = [c.get("id") for c in reply.get("commands", [])]
         assert TestCommandWorkflow._command_id in cmd_ids
 
     def test_03_acknowledge_command(self, ttt_client):
@@ -570,27 +580,29 @@ class TestErrorDisplayWorkflows:
         assert failure_alerts[0].get("severity") == "error"
 
     def test_02_disk_space_alert(self, ttt_client):
-        """Enhanced heartbeat with low disk triggers storage_low alert."""
-        # Register a service for the heartbeat
+        """A check-in reporting low disk raises a storage_low alert."""
+        if not SYNC_CHECK_IN_URL:
+            pytest.skip("TTT_SYNC_CHECK_IN_URL not set")
         machine = f"disk-alert-test-{uuid.uuid4().hex[:8]}"
         svc = ttt_client.register_service(machine, {"ffmpeg": True})
-        svc_id = svc["id"]
-        TestErrorDisplayWorkflows._error_service_id = svc_id
-
-        # Send heartbeat with dangerously low disk
-        ttt_client.enhanced_heartbeat(
-            svc_id,
+        TestErrorDisplayWorkflows._error_service_id = svc["id"]
+        machine_id = str(uuid.uuid4())
+        ttt_client.register_device(machine_id, machine, [])
+        ttt_client.check_in(
             {
-                "cpu_usage_percent": 10.0,
-                "memory_usage_percent": 30.0,
-                "disk_free_gb": 3.5,  # Below 10 GB threshold
-                "active_job_count": 0,
-                "queue_depth": 0,
-                "version": "test",
-            },
+                "p_machine_id": machine_id,
+                "p_service_id": svc["id"],
+                "p_next_check_in_seconds": 120,
+                "p_health": {
+                    "cpu_usage_percent": 10.0,
+                    "disk_free_gb": 3.5,  # Below 10 GB threshold
+                    "last_error": "[download] connection timeout",
+                    "error_count_24h": 3,
+                    "version": "test",
+                },
+            }
         )
 
-        # Check for storage_low alert
         alerts = ttt_client._request(
             "GET",
             f"{TTT_API_URL}/api/camera-alerts",
@@ -631,42 +643,16 @@ class TestErrorDisplayWorkflows:
         assert our_job[0].get("status") == "error"
         assert "deliberate failure" in (our_job[0].get("error") or "")
 
-    def test_04_heartbeat_error_metrics_on_dashboard(self, ttt_client):
-        """Enhanced heartbeat error metrics visible on service dashboard."""
-        svc_id = TestErrorDisplayWorkflows._error_service_id
-        if svc_id is None:
-            pytest.skip("No service registered for this test")
-
-        ttt_client.enhanced_heartbeat(
-            svc_id,
-            {
-                "cpu_usage_percent": 85.0,
-                "memory_usage_percent": 70.0,
-                "disk_free_gb": 50.0,
-                "last_error": "[download] connection timeout",
-                "error_count_24h": 3,
-                "version": "test",
-            },
-        )
-
+    def test_04_check_in_error_metrics_on_dashboard(self, ttt_client):
+        """Error metrics from the check-in show on the service dashboard."""
+        if TestErrorDisplayWorkflows._error_service_id is None:
+            pytest.skip("No service checked in for this test")
         dashboard = ttt_client._request("GET", f"{TTT_API_URL}/api/service-dashboard")
         assert isinstance(dashboard, dict)
-        # Dashboard should have service info
         svc = dashboard.get("service")
         if svc:
             assert svc.get("error_count_24h") == 3
             assert "[download]" in (svc.get("last_error") or "")
-
-    def test_05_camera_status_error_and_recovery(self, ttt_client):
-        """Report error status, then recover to online."""
-        # Report error
-        ttt_client.update_camera_status(
-            CAMERA_ID, "error", error_message="Integration test: sensor failure"
-        )
-
-        # Report recovery
-        result = ttt_client.update_camera_status(CAMERA_ID, "online")
-        assert result is None or isinstance(result, dict)
 
     def test_06_mark_alert_as_read(self, ttt_client):
         """Mark an alert as read and verify unread count decreases."""
@@ -703,28 +689,8 @@ class TestErrorDisplayWorkflows:
             assert new_count < initial_count
 
 
-class TestHeartbeatAndMonitoring:
-    """Ongoing monitoring: heartbeat, config sync."""
-
-    def test_01_enhanced_heartbeat_full_metrics(self, ttt_client):
-        """Send heartbeat with all system metrics."""
-        machine = f"monitor-test-{uuid.uuid4().hex[:8]}"
-        svc = ttt_client.register_service(machine, {"ffmpeg": True})
-        result = ttt_client.enhanced_heartbeat(
-            svc["id"],
-            {
-                "cpu_usage_percent": 15.0,
-                "memory_usage_percent": 35.0,
-                "disk_free_gb": 200.0,
-                "active_job_count": 1,
-                "queue_depth": 5,
-                "uptime_seconds": 86400,
-                "version": "2.5.0",
-                "last_error": None,
-                "error_count_24h": 0,
-            },
-        )
-        assert result is None or isinstance(result, dict)
+class TestMonitoring:
+    """Ongoing monitoring: config sync."""
 
     def test_02_push_camera_config(self, ttt_client):
         """Push local camera config to TTT for backup."""
@@ -893,14 +859,15 @@ class TestStandaloneOperation:
     @pytest.mark.asyncio
     async def test_null_device_link_sends_nothing(self):
         """Every device-link verb is a no-op; the reply says nothing."""
-        from video_grouper.integrations.device_link import HeartbeatReply
+        from video_grouper.integrations.device_link import CheckInReply
         from video_grouper.integrations.device_link.sources.null import (
             NullDeviceLink,
         )
 
         link = NullDeviceLink()
         await link.register({"ffmpeg": True})
-        assert await link.heartbeat() == HeartbeatReply()
+        assert link.can_check_in is False
+        assert await link.check_in(120) == CheckInReply()
         await link.acknowledge_command("cmd-1")
         await link.complete_command("cmd-1", {"success": True})
 
@@ -975,12 +942,12 @@ class TestGracefulDegradation:
         """A signed-in TTT client that errors on every method."""
         client = MagicMock()
         client.ensure_signed_in.return_value = True
+        client.has_session.return_value = True
+        client.has_sync.return_value = True
         for method_name in [
             "register_service",
-            "send_heartbeat",
-            "update_camera_status",
-            "list_machine_cameras",
-            "get_pending_commands",
+            "register_device",
+            "check_in",
             "acknowledge_command",
             "complete_command",
             "register_recordings",
@@ -1000,9 +967,7 @@ class TestGracefulDegradation:
 
         return TTTDeviceLink(
             self._failing_client(),
-            SimpleNamespace(
-                camera_id="test-camera", machine_name="test", heartbeat_interval=30
-            ),
+            SimpleNamespace(camera_id="test-camera", machine_name="test"),
             machine_id="machine-1",
         )
 
@@ -1038,12 +1003,12 @@ class TestGracefulDegradation:
         await self._failing_link().register({"ffmpeg": True})
 
     @pytest.mark.asyncio
-    async def test_heartbeat_survives_error(self):
-        """A heartbeat with an unreachable TTT doesn't raise and says
+    async def test_check_in_survives_error(self):
+        """A check-in with an unreachable TTT doesn't raise and says
         nothing: camera state unknown, no commands."""
-        from video_grouper.integrations.device_link import HeartbeatReply
+        from video_grouper.integrations.device_link import CheckInReply
 
-        assert await self._failing_link().heartbeat() == HeartbeatReply()
+        assert await self._failing_link().check_in(120) == CheckInReply()
 
     @pytest.mark.asyncio
     async def test_command_reports_survive_error(self):
@@ -1063,7 +1028,6 @@ class TestGracefulDegradation:
         mock_client = MagicMock()
         mock_client.ensure_signed_in.return_value = True
         mock_client.register_service = MagicMock(return_value={"id": "svc-1"})
-        mock_client.send_heartbeat = MagicMock()
         mock_client.get_pending_jobs.side_effect = Exception("Network error")
 
         config = MagicMock()
@@ -1107,7 +1071,7 @@ class TestIntegrationValueAdd:
         """Service dashboard shows registered services and metrics."""
         result = ttt_client._request("GET", f"{TTT_API_URL}/api/service-dashboard")
         assert isinstance(result, dict)
-        # Dashboard should have service info from our heartbeats
+        # Dashboard should have service info from our check-ins
         assert "service" in result or "active_jobs" in result
 
     def test_config_backup_and_restore(self, ttt_client):
@@ -1152,7 +1116,8 @@ class TestAuthEdgeCases:
         )
         seed_session(client)
         assert client.is_authenticated()
-        client.refresh_token()
+        client._expires_at = 0  # expired: the next sign-in check renews it
+        assert client.ensure_signed_in() is True
         assert client.is_authenticated()
 
     def test_token_persistence_and_reload(self, ttt_backend_available, tmp_path):

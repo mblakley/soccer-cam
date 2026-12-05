@@ -508,7 +508,6 @@ class TTTConfig(BaseModel):
     shared_team_ids: list[str] = Field(default_factory=list)
     email: str = ""
     password: str = ""
-    clip_request_poll_interval: int = 60
     google_drive_folder_id: str = ""
     # Hex-encoded Ed25519 public keys accepted for plugin signature verification.
     # List form lets operators rotate keys by adding a new one, shipping a release,
@@ -520,7 +519,6 @@ class TTTConfig(BaseModel):
     plugin_refresh_headroom_days: int = 7
     plugin_sync_interval: int = 3600
     camera_id: str = ""
-    heartbeat_interval: int = 30
     job_polling_enabled: bool = False
     job_poll_interval: int = 30
     machine_name: str = ""

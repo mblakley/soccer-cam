@@ -2,20 +2,25 @@
 
 from .base import (
     CameraContact,
+    CheckInReply,
     DeviceCamera,
     DeviceCommand,
     DeviceHealth,
-    HeartbeatReply,
     IDeviceLink,
     StuckDownload,
 )
+from .changes import SCHEDULE, WORK, RemoteChanges, VersionWatch
 
 __all__ = [
     "CameraContact",
+    "CheckInReply",
     "DeviceCamera",
     "DeviceCommand",
     "DeviceHealth",
-    "HeartbeatReply",
     "IDeviceLink",
+    "RemoteChanges",
+    "SCHEDULE",
     "StuckDownload",
+    "VersionWatch",
+    "WORK",
 ]

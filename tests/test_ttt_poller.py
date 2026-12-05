@@ -205,7 +205,7 @@ async def test_cancelled_error_propagates(tmp_path):
 
 @pytest.mark.asyncio
 async def test_job_feature_makes_no_device_link_calls(tmp_path):
-    # Announcing the install + its heartbeat moved to DeviceLinkProcessor
+    # Announcing the install + its check-in live in DeviceLinkProcessor
     # (tests/test_device_link_processor.py).
     ttt = _mk_ttt()
     work = FakeWorkSource([WorkItem(PROCESS_RECORDING, "j1", {"id": "j1"})])
@@ -215,7 +215,7 @@ async def test_job_feature_makes_no_device_link_calls(tmp_path):
     await poller.discover_work()
 
     ttt.register_service.assert_not_called()
-    ttt.send_heartbeat.assert_not_called()
+    ttt.check_in.assert_not_called()
     p_job.add_work.assert_awaited()
 
 
@@ -420,3 +420,143 @@ async def test_an_expired_ttt_token_is_refreshed_for_the_schedule(tmp_path):
     await poller.discover_work()
     schedule.refresh.assert_called_once()
     assert session.refreshes == 1
+
+
+# ---------------------------------------------------------------------------
+# Listing only when something may be new
+# ---------------------------------------------------------------------------
+
+
+def _gated(tmp_path, work, **kwargs):
+    from video_grouper.integrations.device_link import RemoteChanges
+
+    changes = RemoteChanges()
+    changes.note(work=1, schedule=1)
+    clock = [1000.0]
+    poller = _mk_poller(tmp_path, work, changes=changes, **kwargs)
+    poller._clock = lambda: clock[0]
+    poller._work_watch = changes.watch("work", clock=lambda: clock[0])
+    return poller, changes, clock
+
+
+@pytest.mark.asyncio
+async def test_work_is_listed_at_start_up_and_then_only_on_a_change(tmp_path):
+    work = FakeWorkSource()
+    poller, changes, clock = _gated(
+        tmp_path, work, clip_request_processor=_mk_processor()
+    )
+    for _ in range(100):  # however many ticks: nothing new, nothing asked
+        await poller.discover_work()
+        clock[0] += 10
+    assert len(work.pending_kinds) == 1
+
+    changes.note(work=2, schedule=None)
+    await poller.discover_work()
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_incomplete_listing_is_retried_after_a_wait(tmp_path):
+    work = FakeWorkSource()
+    work.last_pending_complete = False  # e.g. one kind failed to list
+    poller, _, clock = _gated(tmp_path, work, clip_request_processor=_mk_processor())
+    await poller.discover_work()
+    clock[0] += 59
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1  # not every tick
+    clock[0] += 1
+    work.last_pending_complete = True
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+    clock[0] += 3600
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2  # it worked: seen
+
+
+@pytest.mark.asyncio
+async def test_a_raising_listing_is_retried_after_a_wait(tmp_path):
+    work = FakeWorkSource(errors={"pending": RuntimeError("down")})
+    poller, _, clock = _gated(tmp_path, work, clip_request_processor=_mk_processor())
+    await poller.discover_work()
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+def _recording(storage, name, status):
+    group = storage / name
+    group.mkdir(exist_ok=True)
+    (group / "state.json").write_text(json.dumps({"status": status}))
+
+
+@pytest.mark.asyncio
+async def test_work_waiting_for_footage_is_listed_again_when_a_recording_changes(
+    tmp_path,
+):
+    """Footage turning up here moves nothing on the other end: a reel or clip
+    request this install could not serve is listed again when a local
+    recording changes (trimmed, rendered), at most once a minute."""
+    _recording(tmp_path, "2026.01.01-10.00.00", "combined")
+    work = FakeWorkSource([WorkItem(HIGHLIGHT_REEL, "r1", {"id": "r1"})])
+    poller, _, clock = _gated(tmp_path, work, highlight_reel_processor=_mk_processor())
+    await poller.discover_work()
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1  # nothing changed here
+
+    _recording(tmp_path, "2026.01.01-10.00.00", "trimmed")
+    clock[0] += 30
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1  # looked at no more than once a minute
+    clock[0] += 30
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_no_listed_work_means_local_changes_ask_nothing(tmp_path):
+    _recording(tmp_path, "2026.01.01-10.00.00", "combined")
+    work = FakeWorkSource()
+    poller, _, clock = _gated(tmp_path, work, highlight_reel_processor=_mk_processor())
+    await poller.discover_work()
+    _recording(tmp_path, "2026.01.01-10.00.00", "trimmed")
+    clock[0] += 120
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reprocess_in_flight_is_listed_every_minute(tmp_path):
+    from pathlib import Path
+
+    work = FakeWorkSource()
+    poller, _, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is False
+    poller._reprocess_tracked["rp1"] = Path(tmp_path)
+    assert poller.has_work_in_flight() is True
+    clock[0] += 59
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+    clock[0] += 1
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_is_refreshed_only_when_due(tmp_path):
+    ttt = _mk_ttt()
+    schedule = MagicMock()
+    schedule.refresh_due.return_value = False
+    poller = _mk_poller(tmp_path, FakeWorkSource(), ttt, schedule_service=schedule)
+    await poller.discover_work()
+    schedule.refresh.assert_not_called()
+    ttt.ensure_signed_in.assert_not_called()  # not even the session gate
+    schedule.refresh_due.return_value = True
+    await poller.discover_work()
+    schedule.refresh.assert_called_once()

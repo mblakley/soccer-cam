@@ -17,6 +17,12 @@ import httpx
 from video_grouper.api_integrations.ttt_api import TTTApiClient
 
 API = "https://ttt.example"
+# Where the session says to check in and renew (handed out at sign-in).
+SYNC = {
+    "check_in_url": "https://sync.example/check-in",
+    "token_url": "https://sync.example/token?grant_type=refresh_token",
+    "api_key": "public-key",
+}
 
 
 def make_jwt(exp: float, sub: str = "user-1") -> str:
@@ -39,12 +45,21 @@ class ExpiredTTTSession:
         self.client._access_token = make_jwt(expired)
         self.client._expires_at = expired
         self.client._refresh_token_value = "refresh-1"
+        self.client._sync = dict(SYNC)
+        # The renewals received: (apikey header, refresh token sent).
+        self.renewals: list[tuple[str | None, str]] = []
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if request.url.path == "/api/device-auth/refresh":
+        if request.url.host == "sync.example" and request.url.path == "/token":
+            self.renewals.append(
+                (
+                    request.headers.get("apikey"),
+                    json.loads(request.content)["refresh_token"],
+                )
+            )
             if not self.refresh_ok:
-                return httpx.Response(400, json={"error": "invalid_grant"})
+                return httpx.Response(503, json={"msg": "unavailable"})
             return httpx.Response(
                 200,
                 json={
@@ -63,7 +78,7 @@ class ExpiredTTTSession:
 
     @property
     def refreshes(self) -> int:
-        return len(self.calls("POST", "/api/device-auth/refresh"))
+        return len(self.calls("POST", "/token"))
 
     def bearer(self, request: httpx.Request) -> str:
         return request.headers.get("Authorization", "")

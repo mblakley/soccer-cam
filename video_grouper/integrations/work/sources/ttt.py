@@ -213,15 +213,24 @@ class TTTWorkSource(IWorkSource):
 
     async def pending(self, kinds: Collection[str] | None = None) -> list[WorkItem]:
         wanted = [k for k in KINDS if kinds is None or k in kinds]
-        if not wanted or not await self._signed_in():
+        self.last_pending_complete = True
+        if not wanted:
+            return []
+        if not await self._signed_in():
+            self.last_pending_complete = False
             return []
         items: list[WorkItem] = []
         for kind in wanted:
             try:
                 rows = await asyncio.to_thread(self._list, kind)
             except Exception as exc:
+                if kind == REPROCESS and getattr(exc, "status_code", None) == 403:
+                    # "Not a camera-manager for any team": an answer, not a
+                    # failure worth asking again about.
+                    logger.debug("reprocess: queue poll refused (%s)", exc)
+                    continue
+                self.last_pending_complete = False
                 if kind == REPROCESS:
-                    # 403 = "not a camera-manager for any team" -- quiet log.
                     logger.debug("reprocess: queue poll failed (%s)", exc)
                 else:
                     logger.exception(
