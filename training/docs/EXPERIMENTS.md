@@ -286,6 +286,25 @@ are at stride 8 (13,143 detected frames), because the window was dumped at strid
 - **Stride.** On this window, stride 16 against stride 8: full frame R15 .774 against .789, R10
   .684 against .707. The cheapest tracked setting within 3 points at stride 16 uses 16.9 tiles.
 
+**Preliminary, part 2 (same window; B at 1120 px tiles dumped 02:11 on 12-05, same 749 frames).**
+
+| setting | tiles per frame | R10 | R15 | far R15 | Iris Xe h (stride 8) |
+|---|---|---|---|---|---|
+| full frame, B at 560 | 60 | .707 | .789 | .763 | 23-33 |
+| full frame, all tiles at 1120 (half resolution) | 15 | .271 | .331 | .342 | |
+| B at 1120 on near tiles (>= 12 px), 560 elsewhere | 35.3 | .699 | .789 | .763 | 13-19 |
+| tracked, sweeps at 1120 (cheapest at R15 >= .75) | 10.2 | .684 | .759 | .746 | 3.9-5.6 |
+| **tracked + B at 1120 on near tiles** (same setting as the tracked-only pick) | **10.2** | **.759** | **.835** | **.833** | **3.9-5.6** |
+
+- **Half resolution only works on near tiles.** On every tile it loses the far balls (far
+  ceiling R15 .965 to .640). On tiles where the ball is 12 px or more it costs nothing, and the
+  tile count falls to 0.59x on every device, because the cheap model is B itself.
+- **Half-resolution sweeps fail.** A sweep is what finds a far ball again, so it needs full detail.
+  Median R15 is .13-.16 at 8-16 tiles.
+- **Tracking and near-tile routing combine.** The tracked-only pick runs at 10.2 tiles instead of
+  14.2 with the same accuracy. Across the grid the medians rise too: R15 .67-.68 at 8-16 tiles,
+  against .48-.56 for tracking alone.
+
 **Result:** pending.
 
 ---
