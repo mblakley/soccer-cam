@@ -189,6 +189,73 @@ venues, or a softer floor with a check), then re-run this table.
 
 ---
 
+## EXP-BALL-79: B's gate arm, chosen on training games: score calibration or B's own selector (pre-declared 2026-12-05 ~13:00)
+
+**Why. B with selector v7 on B's raw scores is not a valid gate arm.** On the dense SPC window
+(g 3397-9382, every 8th frame), the product's `ball_select` (v7) + `plan_camera` + the render
+step's per-frame view were scored on 133 human labels in active play (`tile_policy_sim
+--inframe-policies`). The current model's (hn4) candidates give .918 in frame. B's raw candidates
+give .135, and the trajectory sits at x 6351-7649 while the labelled ball spans x 2357-7274.
+B's scores multiplied by 1.8 give .850. (Found by the tracked-tiles work; .1353 and .8496
+reproduced independently from B's chain-2 grid dump.) v7 was fitted to heatmap-scale scores. On
+that window the per-frame top-1 medians are:
+
+| model | top-1 median | p25-p75 |
+|---|---|---|
+| hn4 | .854 | .83-.89 |
+| C | .734 | .65-.79 |
+| B | .467 | .39-.52 |
+| D | .451 | .36-.62 |
+
+So every box model is off v7's scale. B's gate detections (`gate/chain/B`) are unaffected and
+are reused. Only `ball_select` + `plan_camera` re-run, on CPU. The B (raw + v7) gate rows will be
+scored and reported, but as this known-invalid arm, not as B's verdict.
+
+**Arms (both re-select B's saved gate detections, on CPU):**
+- **B_cal + v7.** Every candidate's score goes through a monotone map onto hn4's scale. The map
+  is quantile matching of B's per-frame top-1 score to hn4's on the same frames (nearest hn4
+  frame, at most 2 apart): 21 quantiles, with (0, 0) and (1, 1) ends, piecewise linear. It is
+  stored as `{"breakpoints": [[raw, cal], ...]}`, `gate/B_cal/score_map.json`.
+- **B_selB.** B's raw scores with EXP-BALL-78's selector: trained only on human labels, on B's
+  candidates on the 12 training games' labelled frames.
+
+**Fit games.** Fairport 05.30 and BU15 06.07. They are the only training games with both a dense
+hn4 dump (`cand_hn4`, stride 4, the calibration reference) and enough human labels: 141 and 143
+in active play. WNY Flash 05.30 also has a dense hn4 dump but only 34 labels, so it is not used.
+B runs on their human-set active play (15 s kickoff guard) at stride 8: 8,515 + 10,262 frames,
+about 10 GPU-hours. In-frame needs dense candidates, for the same reason as the chain 2
+correction. The labels are about one per 400 frames, so short windows hold too few.
+
+**Choice rule (frozen now, before any B gate-game score exists).** Two folds, each leaving one
+fit game out:
+1. Fit the calibration on the other fit game, and train B_selB on the 11 other training games.
+2. Score both arms' in-frame share on the held-out game through the product chain
+   (`tile_policy_sim --inframe-policies`: `ball_select` + `plan_camera` + the render step's view,
+   human labels in active play).
+3. Pool over both folds (about 284 labels), with a Wilson 95% interval for each arm.
+4. **B's gate arm is B_selB only if its pooled in-frame beats B_cal's by more than 0.03. Within
+   ±0.03 the tie rule picks B_cal** (the simpler change: v7 unchanged, one monotone map).
+
+The same runs also report hn4 + v7 and B raw + v7 on the same frames. hn4 + v7 is the regression
+check on this dense path, computed before any GPU was spent: Fairport 05.30, 109 of 141 = .773,
+and BU15 06.07, 73 of 143 = .511 (pooled 182 of 284 = .641). BU15 is well below hn4's .918 on
+the SPC window and below Fairport. It is a game noted before as truncated with a no-play plateau.
+It has not been investigated, so it is flagged, not explained. Both arms are scored on the same
+frames and path, so the comparison stays like for like. After the choice, the gate's calibration is fitted on both fit games and the gate's B_selB is
+trained on all 12 training games. The choice is written to `gate/b_arm/choice.json` with its
+timestamp, before the B_cal and B_selB gate chains run. Both arms' gate rows are scored. The
+frozen primary arm is B's gate verdict, and the other is reported alongside. Runner:
+`gate/b_arm.py` (plan / detect / choose).
+
+**Fallback models.** C and D get the same procedure, frozen here: quantile-matched calibration
+fitted on their own candidates on the same fit games' active play. It runs only if the fallback
+is needed.
+
+**Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
+about 02:00-04:00 on 12-06).
+
+---
+
 ## EXP-BALL-78: a selector trained only on human labels, on B's candidates (pre-declared 2026-12-05)
 
 **Why.** The gate runs B with the current selector (v7), which was not trained on clean labels and
@@ -207,8 +274,11 @@ Held out as in EXP-BALL-73. The selector's held-out diagnostics use B's own dump
 
 **Measure (pre-declared).** Primary: the release gate on the three gate games. B's gate-chain
 detections are re-selected with this selector (`gate_run.py B_selB`: ball_select and plan_camera
-only, the same detections; queue item 014) and scored like every gate model. **Adopt** this selector
-with B if its pooled in-frame share is at least B with v7's. The pooled Wilson lower bound against
+only, the same detections; queue item 014) and scored like every gate model. **Superseded
+2026-12-05 ~13:00 by EXP-BALL-79:** B with v7 on raw scores is not a valid arm, so this
+selector is compared with B_cal + v7 on held-out training games, and that rule picks B's gate
+arm before any gate score exists. The adopt rule below was the original wording:
+**Adopt** this selector with B if its pooled in-frame share is at least B with v7's. The pooled Wilson lower bound against
 0.90 decides whether B_selB passes the gate, as for any model. `kill_test_selector`'s held-out rows
 are reported as diagnostics only. If it loses, B ships with v7 only if B with v7 passes. v7's
 labelling provenance is then recorded as a known gap, as in EXP-BALL-73.

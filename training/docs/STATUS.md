@@ -36,8 +36,14 @@
      4.8 min, steady). About 68k frames is about 54 h, so all three games are done around 18:00
      on 12-07. Spencerport goes first.
   5. B on chain 2's instruments, so the gain from training to convergence is measured: about 2 h.
-  5b. EXP-BALL-78: a selector trained only on human labels, on B's candidates (about 1.5 GPU-h),
-     then B's gate detections re-selected with it (B_selB, no detector run).
+  5b. B's gate arm (EXP-BALL-79, pre-declared 12-05 ~13:00). Selector v7 cannot run on B's raw
+     scores (in frame .135 on the SPC window, .850 with the scores x 1.8). At the
+     Spencerport-to-Niagara boundary (about 02:00 on 12-06) B's gate chains yield to: 008 (graded
+     tiles, ~15 min), 008b (B's candidates on the 12 training games' labelled frames, ~1.2 h), and
+     008c (B dense on Fairport 05.30 + BU15 06.07 active play, ~10 h). Then the gate chains resume.
+     On CPU, the arm choice (B_cal + v7 against B_selB, held out) is frozen. After the gate
+     chains, both arms re-select B's detections (B_cal, B_selB: no detector run). The boundary
+     pushes B's chains to about 06:00 on 12-08.
   6. EXP-MASK-1, control vs M1: about 2.5 h, to about 14:00 on 12-07.
   7. The current model's gate chains (the baseline), about 20 GPU-h: to about 10:00 on 12-08.
   8. Arm A's gate chains, skipped if any model has passed: to about 06:00 on 12-09.
@@ -54,6 +60,8 @@
     not queued, and goes in only if B and B_selB both fail.
   - D would also need a class filter, because it is COCO zero-shot, and the product's box-query
     decoder counts every class as ball.
+  - C and D are off v7's score scale as well (top-1 medians on the SPC window: C .734, D .451,
+    hn4 .854). If either is needed, it gets EXP-BALL-79's calibration procedure first.
   9. The gate winner's write-up also records whether its ONNX runs under onnxruntime's DirectML
      provider and how fast: the GTX 1060, and the Iris Xe if available. Shipping detection will
      probably use onnxruntime-directml on any DX12 GPU (Mark; the choice waits on the new
