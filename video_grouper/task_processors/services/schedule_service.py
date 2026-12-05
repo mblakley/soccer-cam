@@ -48,6 +48,9 @@ _GAME_LEAD = timedelta(minutes=30)
 _GAME_DEFAULT_LENGTH = timedelta(hours=2)
 
 
+_UNRESOLVED = object()
+
+
 class ScheduleService:
     """Fetches and caches the TTT team schedule, then matches recordings to games.
 
@@ -99,6 +102,8 @@ class ScheduleService:
         self._sync_user()
         if self._team_id and not refresh:
             return self._team_id
+        self._resolve_error = False
+        self._resolved_for = self._configured_team()
         try:
             choices = managed_team_choices(self._ttt_client.get_team_assignments())
             team_id = select_recording_team(choices, self._config.ttt.team_id)
@@ -110,6 +115,7 @@ class ScheduleService:
         except Exception as exc:
             logger.error("ScheduleService: failed to resolve team_id: %s", exc)
             self.lookup_failed = True
+            self._resolve_error = True
             if isinstance(exc, TTTApiError) and exc.status_code in (401, 403):
                 self._team_id = self._team_name = None
             if allow_offline:
@@ -335,7 +341,11 @@ class ScheduleService:
         this run, the schedule counter moved since, ``SCHEDULE_MAX_AGE_SECONDS``
         passed, or a failed fetch's retry wait is over."""
         self._sync_user()
-        return self._watch.due()
+        due = self._watch.due()  # always: it snapshots the counter that done() records
+        # A changed recording-team setting resolves again at once.
+        return due or self._configured_team() != getattr(
+            self, "_resolved_for", _UNRESOLVED
+        )
 
     def refresh(self, *, force: bool = False) -> bool:
         """Fetch the schedule from TTT and write it to the local cache, when
@@ -348,13 +358,23 @@ class ScheduleService:
             return True
         team_id = self._resolve_team_id(refresh=True)
         if not team_id:
-            self._watch.failed()
+            if getattr(self, "_resolve_error", True):
+                self._watch.failed()  # TTT unreachable or refused: retry with backoff
+            else:
+                # TTT answered, but no single team can be chosen (several managed, none
+                # configured). Retrying can't change that: wait for a counter change, the
+                # daily refresh, or a new team setting, not a retry every few minutes.
+                self._watch.done()
             return False
         if self._fetch_schedule(team_id):
             self._watch.done()
             return True
         self._watch.failed()
         return False
+
+    def _configured_team(self) -> str | None:
+        ttt = getattr(self._config, "ttt", None)
+        return getattr(ttt, "team_id", None) or None
 
     def in_game_window(self, now: datetime | None = None) -> bool:
         """A game on the cached schedule starts within ``_GAME_LEAD`` or is on
