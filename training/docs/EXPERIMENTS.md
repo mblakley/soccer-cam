@@ -98,13 +98,22 @@ Both run once B has converged (EXP-BALL-74), against DECISIONS 2026-12-04 (ship 
 about 1.1 s per detected frame on an integrated-GPU laptop). One line each until B's numbers are
 in:
 
-- **EXP-BALL-75, B windowed.** EXP-DEV-1's scan-and-track replay (`roi_tracking_sim.py`) on B's
-  full-frame candidates. B is a tiled box model, so a window is just a subset of tiles. Answer:
-  B's accuracy loss at 0.5x and 0.3x tiles. Cheap: CPU replay over one full-game B dump.
-- **EXP-BALL-76, a fast model trained on B's outputs.** B labels many unlabelled games. A
-  heatmap model sized to about 1 s per frame on the Iris Xe, by input width or channels, trains on
-  those labels plus the human labels. Speed is measured before training. It is adopted only if it
-  meets the speed requirement and its gate in-frame result is no more than 3 points below B's.
+- **EXP-BALL-75, B windowed.** EXP-DEV-1's scan-and-track replay (`roi_tracking_sim.py`) on
+  B's own full-frame candidates. B is a tiled box model, so a window is a subset of tiles.
+  Windowing is what brings a Snapdragon X Elite NPU inside 8 h (EXP-DEV-3: 17-20 h full frame,
+  8-9 h windowed). B's top-1 is much stronger than the current model's, so its windowed loss may
+  be smaller than EXP-DEV-1's. Input: B's Spencerport gate chain, full game at stride 4, scored
+  against SPC's human labels. No extra GPU dump is needed; the replay runs on the CPU. Answer: B's
+  accuracy at 0.5x and 0.3x tiles.
+- **EXP-BALL-76, a fast model trained on B's outputs.** B labels many unlabelled games, and a
+  heatmap model trains on those labels plus the human labels. EXP-DEV-3 measured that on the
+  Iris Xe the cost follows pixels, not architecture. The current model at product settings is 31 h
+  per game. A 1552x2560 band strip takes 627 ms and a 776x2560 strip 333 ms. So the model has to
+  run on about a quarter of the pixels: a half-resolution band (`target_width` 3840), about 8 h
+  full frame and about 4 h windowed. There the ball is about 5-8 px. **Step 1 (cheap, decides
+  feasibility):** the current recipe at half resolution, scored on chain 2's instruments by ball
+  size. **Then:** adopted only if it meets the speed requirement on the Iris Xe and its gate in-frame
+  result is no more than 3 points below B's.
 
 ---
 
