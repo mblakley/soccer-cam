@@ -113,7 +113,8 @@ visibility was a free-text field.
 **Decided:**
 - A playlist is optional. The upload waits only while a playlist question sent to the phone (NTFY)
   is open, and for at most 24 hours (`PLAYLIST_QUESTION_WAIT`). Otherwise it uploads without a
-  playlist.
+  playlist. A question that could not be sent counts as not open: nobody can answer it, and a
+  game on YouTube without a playlist beats one that never uploads.
 - Status gives a recording waiting for game details a **Process as a test** button. It fills the
   blank (or Unknown) details with Camera Test vs Practice at Home from 00:00, keeps anything
   already set, and resumes the recording. It is not offered where a Team Tech Tools schedule

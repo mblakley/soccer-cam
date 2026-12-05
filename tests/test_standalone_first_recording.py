@@ -294,3 +294,31 @@ def test_the_guide_names_both_files_and_the_test_button(tmp_path):
     assert "-raw.mp4" in page and "Full field" in page
     assert "Process as a test" in page
     assert "match_info.ini" not in page
+
+
+def test_process_as_a_test_refuses_a_recording_with_details(tmp_path):
+    group = _state(tmp_path, "combined")
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Flash\nopponent_team_name = Opp\n"
+        "location = Away\nstart_time_offset = 05:00\n",
+        encoding="utf-8",
+    )
+    with _app(tmp_path) as client:
+        response = client.post(
+            f"/recordings/{GROUP}/test-recording", headers={"origin": LOCAL}
+        )
+    assert response.status_code == 409
+    assert "Flash" in (group / "match_info.ini").read_text(encoding="utf-8")
+
+
+def test_process_as_a_test_explains_an_unreadable_match_info(tmp_path):
+    group = _state(tmp_path, "combined")
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = A\n[MATCH]\nlocation = B\n", encoding="utf-8"
+    )
+    with _app(tmp_path) as client:
+        response = client.post(
+            f"/recordings/{GROUP}/test-recording", headers={"origin": LOCAL}
+        )
+    assert response.status_code == 422
+    assert "match_info.ini" in response.text

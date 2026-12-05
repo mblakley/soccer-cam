@@ -2122,17 +2122,32 @@ def create_app(
             )
         except (OSError, json.JSONDecodeError, AttributeError):
             status = None
-        if status != "combined":
+        shared_routing = bool(
+            config_path and ttt_config.enabled and ttt_config.shared_team_ids
+        )
+        if (
+            status != "combined"
+            or shared_routing
+            or _match_info_populated(group_dir, storage)
+        ):
             raise HTTPException(
                 status_code=409,
                 detail="Only a recording waiting for game details can be "
                 "processed as a test.",
             )
         import asyncio
+        import configparser
 
         from video_grouper.models.match_info import fill_test_match_info
 
-        await asyncio.to_thread(fill_test_match_info, str(group_dir), str(storage))
+        try:
+            await asyncio.to_thread(fill_test_match_info, str(group_dir), str(storage))
+        except configparser.Error as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="This recording's match_info.ini could not be read "
+                f"({exc}). Fix or remove it, then try again.",
+            ) from exc
         if resume_recording:
             await resume_recording(str(group_dir))
         return RedirectResponse("/#games", status_code=303)

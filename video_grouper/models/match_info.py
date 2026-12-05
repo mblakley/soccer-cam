@@ -485,7 +485,16 @@ def fill_test_match_info(group_dir: str, storage_path: str) -> None:
         current = (match.get(key) or "").strip()
         if not current or current.lower() == "unknown":
             match[key] = value
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        config.write(f)
-    os.replace(tmp, path)
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(path), prefix=".match_info.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            config.write(f)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
