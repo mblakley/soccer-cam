@@ -98,7 +98,14 @@ model-sourced rows (82 on Spencerport), which earlier runs counted.
 Adopt this selector for the clean chain if (1) is at least A + v7's and (2) is no more than 0.02 worse.
 If it loses, the clean chain still cannot ship v7 as "clean"; the next step is more human selection labels.
 
-**Result:** pending.
+**Result (2026-12-05 02:02): selector trained; the pre-declared comparison is still pending.**
+Arm A's candidates were dumped on all 12 games, giving 2,452 training frames (527 of them
+not-visible). The selector trained to a best validation loss of 2.199 at 60 epochs (T = 1.00) and
+was exported as `gate\selA\selector_humanonly_A.{pt,npz}` on the GPU server.
+Diagnostic only, not a pre-declared measure: on arm A's held-out SPC-18k dump the learned argmax
+reaches R15 .403 against the raw-score argmax's .358 (far .435 against .339; near .211 against
+.474). The pre-declared measures come from arm A's gate chains with this selector (queue item 030,
+skipped if a model passes) and the SPC stride-8 tracker R10m.
 
 ---
 
