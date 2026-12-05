@@ -106,7 +106,19 @@ contract are in its `.claude/features/soccer-cam-integration/device-sync.md`.
   (`SCHEDULE_MAX_AGE_SECONDS`), because TTT refreshes external calendar feeds only when asked;
   6 h was rejected as it alone would cap the free hosting tier at about 60 installs. Footage
   turning up locally moves no counter, so work this install could not serve is listed again
-  when a local recording changes (at most once a minute).
+  when a local recording changes, including its game video appearing without a status change
+  (at most once a minute). A fetch that worked only in part (one of two clip queues, one
+  camera's stitch-profile lookup, one camera's registration, a clip record TTT refused) never
+  marks its counter seen: it is retried on the same doubling wait. The counters are per-account
+  sums, so each check-in reply carries the account its token named, and another account (or
+  signing out) starts a new generation in `RemoteChanges`: consumers see `(generation,
+  counter)`, so an equal sum under another account still reads as a change, for every
+  consumer at once.
+- **Sync addresses must be HTTPS** (plain HTTP only to a loopback host, for local
+  development); a session handing out anything else does not check in. A request takes its
+  token, address and key from one session snapshot. Error bodies from the sync addresses are
+  quoted redacted (tokens, refresh token, key, anything JWT- or bearer-shaped) and cut to 300
+  characters.
 - **Adaptive cadence.** Every 60 s while active (local work, unsent command results, a command
   just arrived, a counter moved, from 30 min before a scheduled game to its end); idle starts at
   120 s and grows ×1.5 per quiet check-in to 300 s. Each check-in announces its planned wait

@@ -838,7 +838,11 @@ def test_check_in_posts_to_the_sessions_address(tmp_path):
         200, json_data={"registered": True, "work_version": 3}
     )
     body = {"p_machine_id": "m-1", "p_next_check_in_seconds": 120}
-    assert c.check_in(body) == {"registered": True, "work_version": 3}
+    assert c.check_in(body) == {
+        "registered": True,
+        "work_version": 3,
+        TTTApiClient.CHECK_IN_ACCOUNT_KEY: None,  # this token names no account
+    }
     call = c._http.post.call_args
     assert call.args[0] == SYNC["check_in_url"]
     assert call.kwargs["json"] == body
@@ -1243,3 +1247,170 @@ def test_sign_out_waits_for_a_refresh_in_flight(tmp_path):
     assert done.is_set()
     assert not client._token_file.exists()
     assert not client.has_session()
+
+
+def test_check_in_sends_one_sessions_credentials_together(tmp_path):
+    """Another thread may load a different sign-in from disk while a check-in
+    is being put together: the address, token and key all come from one
+    session, never the old session's address with the new account's token."""
+    c = _signed_in(tmp_path)
+
+    class _SwappedMidRead(dict):
+        def __getitem__(self, key):
+            value = super().__getitem__(key)
+            if key == "check_in_url":  # a concurrent reload lands right here
+                c._access_token = "new.e30.s"
+                c._sync = {
+                    "check_in_url": "https://other.example/check-in",
+                    "token_url": "https://other.example/token",
+                    "api_key": "new-key",
+                }
+            return value
+
+    c._sync = _SwappedMidRead(SYNC)
+    c._http.post.return_value = _mock_response(200, json_data={"registered": True})
+    c.check_in({"p_machine_id": "m-1"})
+    call = c._http.post.call_args
+    assert call.args[0] == SYNC["check_in_url"]
+    assert call.kwargs["headers"]["Authorization"] == "Bearer old.e30.s"
+    assert call.kwargs["headers"]["apikey"] == "public-key"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://sync.example/check-in",
+        "http://localhost.example.com/check-in",
+        "http://10.0.0.5/check-in",
+        "ftp://sync.example/check-in",
+        "https:///no-host",
+        "sync.example/check-in",
+    ],
+)
+def test_a_sync_address_that_is_not_https_is_not_kept(tmp_path, url):
+    """The check-in and renewal carry the session's tokens: never in clear
+    text off this computer."""
+    for field in ("check_in_url", "token_url"):
+        c = _client(tmp_path)
+        c._store_auth_response(
+            {
+                "access_token": "a",
+                "refresh_token": "r",
+                "expires_in": 3600,
+                "sync": {**SYNC, field: url},
+            }
+        )
+        assert c.has_sync() is False, (field, url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://sync.example/check-in",
+        "http://127.0.0.1:54321/check-in",
+        "http://127.8.9.10:54321/check-in",
+        "http://localhost:54321/check-in",
+        "http://[::1]:54321/check-in",
+    ],
+)
+def test_https_or_loopback_sync_addresses_are_kept(tmp_path, url):
+    """Local development runs the other end on this computer over plain HTTP."""
+    c = _client(tmp_path)
+    c._store_auth_response(
+        {
+            "access_token": "a",
+            "refresh_token": "r",
+            "expires_in": 3600,
+            "sync": {"check_in_url": url, "token_url": url, "api_key": "k"},
+        }
+    )
+    assert c.has_sync() is True
+
+
+def _echo(*values):
+    """An error body as a gateway that echoes the request might send it."""
+    return "upstream error; request was: " + " ".join(values) + " " + "x" * 2000
+
+
+def test_check_in_errors_never_quote_credentials(tmp_path, caplog):
+    c = _signed_in(tmp_path)
+    c._http.post.return_value = _mock_response(
+        502,
+        text=_echo(
+            "Authorization: Bearer old.e30.s",
+            "apikey: public-key",
+            "refresh-1",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.c2ln",
+        ),
+    )
+    with pytest.raises(TTTApiError) as err:
+        c.check_in({"p_machine_id": "m-1"})
+    for text in (str(err.value), err.value.response_body or ""):
+        for secret in ("old.e30.s", "public-key", "refresh-1", "eyJhbGci"):
+            assert secret not in text
+        assert len(text) < 500
+    assert err.value.status_code == 502
+
+
+def test_renewal_errors_never_quote_credentials(tmp_path, caplog):
+    import logging
+
+    c = _signed_in(tmp_path, expires_in=-10)
+    c._http.post.return_value = _mock_response(
+        502, text=_echo("refresh_token=refresh-1", "apikey: public-key")
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert c.ensure_signed_in() is False
+    with pytest.raises(TTTApiError) as err:
+        c._refresh_retry_at = 0.0
+        c.refresh_token()
+    for text in (caplog.text, str(err.value), err.value.response_body or ""):
+        assert "refresh-1" not in text and "public-key" not in text
+    assert len(str(err.value)) < 500
+
+
+def test_api_errors_never_quote_the_access_token(tmp_path):
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(
+        500, text='{"detail":"bad","echo":"Bearer old.e30.s"}'
+    )
+    with pytest.raises(TTTApiError) as err:
+        c.get_team_assignments()
+    assert "old.e30.s" not in str(err.value)
+    assert '"detail":"bad"' in (err.value.response_body or "")
+
+
+def test_renewal_backoff_survives_a_week_of_failures(tmp_path):
+    """2 ** n past ~1,024 failures no longer fits a float: the exponent is
+    capped, not only the result."""
+    c = _client(tmp_path)
+    c._refresh_failures = 5000
+    assert c._refresh_backoff() == c.REFRESH_BACKOFF_MAX_SECONDS
+
+
+def _jwt(sub):
+    import base64
+
+    def part(obj):
+        raw = json.dumps(obj).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'none'})}.{part({'sub': sub, 'exp': 9999999999})}.sig"
+
+
+def test_check_in_reports_the_account_of_the_token_it_sent(tmp_path):
+    """The counters in the reply are that account's. A sign-in landing while
+    the check-in is out must not relabel them with the new account."""
+    c = _signed_in(tmp_path)
+    c._access_token = _jwt("user-a")
+    c._http.post.return_value = _mock_response(
+        200, json_data={"registered": True, TTTApiClient.CHECK_IN_ACCOUNT_KEY: "x"}
+    )
+
+    def post(*args, **kwargs):
+        c._access_token = _jwt("user-b")  # another sign-in lands meanwhile
+        return c._http.post.return_value
+
+    c._http.post.side_effect = post
+    reply = c.check_in({"p_machine_id": "m-1"})
+    assert reply[TTTApiClient.CHECK_IN_ACCOUNT_KEY] == "user-a"  # never the reply's

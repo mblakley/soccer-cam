@@ -37,7 +37,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from ..integrations.device_link import WORK, RemoteChanges
+from ..integrations.device_link import WORK, RemoteChanges, Version
 from ..integrations.work import HIGHLIGHT_REEL, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
@@ -128,7 +128,7 @@ class HighlightReelProcessor(QueueProcessor):
         self._already_skipped: set[str] = set()
         # reel id -> (clips, the reel's revision, the work counter when
         # fetched) for reels this install could not render.
-        self._unrenderable: dict[str, tuple[list[dict], tuple, int | None]] = {}
+        self._unrenderable: dict[str, tuple[list[dict], tuple, Version]] = {}
 
     def _still_unrenderable(self, reel: dict) -> bool:
         """The reel was found unrenderable and nothing says that has changed.
@@ -152,12 +152,18 @@ class HighlightReelProcessor(QueueProcessor):
         )
         return reel_source_for(recording_dir, clip) if recording_dir else None
 
-    def _remember_unrenderable(self, reel: dict, clips: list[dict]) -> None:
-        version = self.changes.version(WORK)
+    def _remember_unrenderable(
+        self, reel: dict, clips: list[dict], version: Version
+    ) -> None:
+        """Remember ``clips`` as fetched at work counter ``version``, taken
+        before the request: a change that lands while it is in flight then
+        leaves the entry stale (fetched again), instead of filing an old answer
+        under the new counter."""
+        current = self.changes.version(WORK)
         # A reel that stops being listed (rendered elsewhere, deleted) is never
         # asked about again: drop what an older counter made stale.
         for reel_id, (_, _, seen) in list(self._unrenderable.items()):
-            if seen != version:
+            if seen != current:
                 del self._unrenderable[reel_id]
         self._unrenderable[reel["id"]] = (clips, _revision(reel), version)
 
@@ -233,6 +239,8 @@ class HighlightReelProcessor(QueueProcessor):
                 return float(clip["start_time"]), float(clip["end_time"])
 
         work_item = WorkItem(HIGHLIGHT_REEL, reel_id, reel)
+        # The counter these clips answer for: taken before asking.
+        version = self.changes.version(WORK)
         try:
             clips = (await self.work.details(work_item)).get("clips") or []
         except Exception as e:
@@ -243,19 +251,22 @@ class HighlightReelProcessor(QueueProcessor):
 
         if not clips:
             logger.warning("%s: reel %s has no clips, skipping", fetch_label, reel_id)
-            self._remember_unrenderable(reel, [])
+            self._remember_unrenderable(reel, [], version)
             return
 
-        await self._process_reel_from_clips(work_item, clips, extract_offsets)
+        await self._process_reel_from_clips(work_item, clips, extract_offsets, version)
 
     async def _process_reel_from_clips(
         self,
         work_item: WorkItem,
         clips: list[dict],
         extract_offsets,
+        version: Version,
     ) -> None:
         """Shared render pipeline: resolve sources → claim → trim → concat →
         upload → complete (or report blocked / fail).
+
+        ``version``: the work counter taken before ``clips`` were fetched.
 
         ``extract_offsets(clip) -> (start_seconds, end_seconds)`` adapts the
         per-clip shape (game_clips use int start_time/end_time; moment_clips
@@ -293,7 +304,7 @@ class HighlightReelProcessor(QueueProcessor):
                     self.storage_path, recording_group_dir
                 )
                 if not resolved_dir:
-                    self._remember_unrenderable(reel, clips)
+                    self._remember_unrenderable(reel, clips, version)
                     if reel_id not in self._already_skipped:
                         reason = (
                             f"Clip {idx} source unavailable: "
@@ -314,7 +325,7 @@ class HighlightReelProcessor(QueueProcessor):
                     return
                 source = reel_source_for(resolved_dir, clip)
                 if not source:
-                    self._remember_unrenderable(reel, clips)
+                    self._remember_unrenderable(reel, clips, version)
                     if reel_id not in self._already_skipped:
                         reason = (
                             f"Clip {idx}: no trimmed game video in {resolved_dir}. "

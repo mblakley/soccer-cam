@@ -43,7 +43,8 @@ class FakeDeviceLink(IDeviceLink):
         self.contact_reports: list[dict[str, CameraContact] | None] = []
         self.registered_cameras: list[list[DeviceCamera]] = []
         self.camera_ids: dict[str, str] = {}
-        self.profiles: dict[str, dict[str, Any]] = {}
+        # None: stitch_profiles can't say right now.
+        self.profiles: dict[str, dict[str, Any]] | None = {}
         self.check_ins = 0
         # next_check_in_seconds of every check-in, in order
         self.announced: list[int] = []
@@ -113,9 +114,9 @@ class FakeDeviceLink(IDeviceLink):
             return CheckInReply(reached=True)
         return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
 
-    async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
+    async def stitch_profiles(self) -> dict[str, dict[str, Any]] | None:
         self._maybe_raise("stitch_profiles")
-        return dict(self.profiles)
+        return None if self.profiles is None else dict(self.profiles)
 
     def _outcome(self, verb: str) -> CommandReport:
         queued = self.command_outcomes.get(verb)

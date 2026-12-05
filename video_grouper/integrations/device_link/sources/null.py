@@ -49,7 +49,7 @@ class NullDeviceLink(IDeviceLink):
     ) -> CheckInReply:
         return CheckInReply()
 
-    async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
+    async def stitch_profiles(self) -> dict[str, dict[str, Any]] | None:
         return {}
 
     # No commands ever arrive here; a report has nobody to go to.

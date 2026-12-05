@@ -10,6 +10,13 @@ last successful fetch, plus once at start-up. With no device link (TTT off) the
 counters never arrive, so a watch is due once and then only on its
 ``max_age``.
 
+The counters are per account (sums over that account's teams), so each reply
+also says which account it was sent as. Another account -- or signing out --
+starts a new generation: the counters are forgotten and :meth:`version`
+returns ``(generation, counter)``, an opaque value consumers only store and
+compare. An equal sum under another account then still reads as a change, for
+every consumer at once.
+
 It also carries the "check in now" request: a local action that the other end
 should hear about at once (a sign-in, a saved setting) calls
 :meth:`RemoteChanges.request_check_in`, from any thread.
@@ -26,26 +33,65 @@ WORK = "work"
 SCHEDULE = "schedule"
 
 _NEVER = object()
+# note()'s default: the reply says nothing about the account.
+KEEP_ACCOUNT: object = object()
+_NO_ACCOUNT_YET = object()
+
+# A counter as consumers see it: (generation, value), or None (nothing heard
+# in this generation). Opaque: store it and compare with == / != only.
+type Version = tuple[int, int] | None
+
+
+def backoff_seconds(base: float, failures: int, cap: float) -> float:
+    """``base`` doubled for each failure in a row after the first, at most
+    ``cap``. The exponent is capped too: ``2 ** n`` past ~1,024 failures (a
+    week offline) no longer fits a float, and ``min()`` would come too late."""
+    return min(base * 2 ** min(max(failures - 1, 0), 32), cap)
 
 
 class RemoteChanges:
     def __init__(self) -> None:
         self._versions: dict[str, int | None] = {WORK: None, SCHEDULE: None}
+        # Bumped whenever the account changes; part of every Version.
+        self._generation = 0
+        self._account: object = _NO_ACCOUNT_YET
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake: asyncio.Event | None = None
         # A request made before anyone waits is kept for the next wait.
         self._requested = False
 
-    def version(self, kind: str) -> int | None:
+    def version(self, kind: str) -> Version:
         with self._lock:
-            return self._versions.get(kind)
+            value = self._versions.get(kind)
+            return None if value is None else (self._generation, value)
 
-    def note(self, work: int | None, schedule: int | None) -> bool:
-        """Record a reply's counters (None: no news, kept as it was). True when
-        either moved, including the first value heard since start-up."""
+    @property
+    def generation(self) -> int:
+        """Moves when another account signed in, or the account signed out."""
+        with self._lock:
+            return self._generation
+
+    def note(
+        self,
+        work: int | None,
+        schedule: int | None,
+        account: object = KEEP_ACCOUNT,
+    ) -> bool:
+        """Record a reply's counters (None: no news, kept as it was) and the
+        account it was sent as (``KEEP_ACCOUNT``: the reply can't say, e.g. it
+        never reached the other end; None: signed out). An account other than
+        the last one noted starts a new generation before the counters are
+        recorded. True when anything moved, including the first value heard
+        since start-up."""
         changed = False
         with self._lock:
+            if account is not KEEP_ACCOUNT:
+                if self._account is not _NO_ACCOUNT_YET and account != self._account:
+                    self._generation += 1
+                    self._versions = {WORK: None, SCHEDULE: None}
+                    changed = True
+                self._account = account
             for kind, value in ((WORK, work), (SCHEDULE, schedule)):
                 if value is not None and value != self._versions[kind]:
                     self._versions[kind] = value
@@ -130,13 +176,13 @@ class VersionWatch:
         self.max_age = max_age
         self._clock = clock
         self._seen: object = _NEVER
-        self._pending: int | None = None
+        self._pending: Version = None
         self._done_at = 0.0
         self._failures = 0
         self._retry_at = 0.0
 
     @property
-    def version(self) -> int | None:
+    def version(self) -> Version:
         return self._changes.version(self._kind)
 
     def due(self) -> bool:
@@ -157,10 +203,9 @@ class VersionWatch:
 
     def failed(self) -> None:
         self._failures += 1
-        wait = min(
-            self.RETRY_SECONDS * 2 ** (self._failures - 1), self.RETRY_MAX_SECONDS
+        self._retry_at = self._clock() + backoff_seconds(
+            self.RETRY_SECONDS, self._failures, self.RETRY_MAX_SECONDS
         )
-        self._retry_at = self._clock() + wait
 
     def reset(self) -> None:
         self._seen = _NEVER

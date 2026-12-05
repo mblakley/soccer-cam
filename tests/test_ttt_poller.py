@@ -560,3 +560,138 @@ async def test_the_schedule_is_refreshed_only_when_due(tmp_path):
     schedule.refresh_due.return_value = True
     await poller.discover_work()
     schedule.refresh.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_due_check_does_not_block_the_event_loop(tmp_path):
+    """refresh_due reads the session, whose lock a renewal (a network call)
+    may hold: it runs off the event loop, so everything else keeps going."""
+    import threading
+
+    released = threading.Event()
+    waited = []
+
+    def refresh_due():
+        waited.append(released.wait(2))  # held up, as by a renewal in flight
+        return False
+
+    schedule = MagicMock()
+    schedule.refresh_due.side_effect = refresh_due
+    poller = _mk_poller(tmp_path, FakeWorkSource(), schedule_service=schedule)
+    tick = asyncio.create_task(poller.discover_work())
+    await asyncio.sleep(0.05)  # the loop is free while the check waits
+    released.set()
+    await tick
+    assert waited == [True]
+
+
+@pytest.mark.asyncio
+async def test_another_account_signing_in_lists_its_work(tmp_path):
+    """The counter is per account: a new account whose counter happens to
+    equal the last one's still gets its work listed; the same account and
+    counter stays quiet. The last account's tracked requests are dropped."""
+    from pathlib import Path
+
+    work = FakeWorkSource()
+    poller, changes, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    changes.note(work=1, schedule=1, account="a")
+    await poller.discover_work()
+    changes.note(work=1, schedule=1, account="a")
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+
+    poller._reprocess_tracked["rp-a"] = Path(tmp_path)
+    changes.note(work=1, schedule=1, account="b")  # same sum on its side
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+    assert poller.has_work_in_flight() is False
+    clock[0] += 3600
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_reprocess_request_no_longer_listed_is_untracked(tmp_path):
+    """Finished or deleted on the other end: it stops keeping this install
+    active and listing every minute."""
+    _seed_reprocess(tmp_path, "processing", running_step="stabilize")
+    work = _reprocess_work(_in_flight("claimed"))
+    poller, _, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is True
+
+    work.items = []  # gone from the queue
+    clock[0] += poller.IN_FLIGHT_SECONDS
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is False
+    listed = len(work.pending_kinds)
+    clock[0] += 3600
+    await poller.discover_work()
+    assert len(work.pending_kinds) == listed
+
+
+@pytest.mark.asyncio
+async def test_a_reprocess_request_is_kept_when_the_listing_failed(tmp_path):
+    from video_grouper.integrations.work.fake import FakeWorkSource as _Fake
+
+    class _Incomplete(_Fake):
+        async def pending(self, kinds=None):
+            items = await super().pending(kinds)
+            self.last_pending_complete = not self.fail
+            return [] if self.fail else items
+
+    _seed_reprocess(tmp_path, "processing", running_step="stabilize")
+    work = _Incomplete(
+        [_in_flight("claimed")],
+        details={"rp1": {"recording": {"id": "rec-1", "file_group": _GROUP}}},
+    )
+    work.fail = False
+    poller, _, clock = _gated(
+        tmp_path, work, reprocess_request_processor=_mk_processor()
+    )
+    await poller.discover_work()
+    work.fail = True
+    clock[0] += poller.IN_FLIGHT_SECONDS
+    await poller.discover_work()
+    assert poller.has_work_in_flight() is True  # unknown is not "gone"
+
+
+@pytest.mark.asyncio
+async def test_a_game_video_restored_without_a_status_change_lists_work_again(
+    tmp_path,
+):
+    """The trimmed video of a ``complete`` game was missing and is put back:
+    no status changes, but the reel waiting for it is listed again."""
+    from pathlib import Path
+
+    from video_grouper.models import MatchInfo
+    from video_grouper.utils.paths import get_trimmed_video_path
+
+    name = "2026.01.01-10.00.00"
+    _recording(tmp_path, name, "complete")
+    group = tmp_path / name
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Flash\nopponent_team_name = IYSA\n"
+        "location = home\nstart_time_offset = 00:05:00\n"
+    )
+    info = MatchInfo.from_file(str(group / "match_info.ini"))
+    raw = Path(
+        get_trimmed_video_path(str(group), info, str(tmp_path), create_dir=False)
+    )
+    raw.parent.mkdir(parents=True, exist_ok=True)
+
+    work = FakeWorkSource([WorkItem(HIGHLIGHT_REEL, "r1", {"id": "r1"})])
+    poller, _, clock = _gated(tmp_path, work, highlight_reel_processor=_mk_processor())
+    await poller.discover_work()
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+
+    raw.write_bytes(b"\x00" * 16)  # restored; state.json untouched
+    clock[0] += 60
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2

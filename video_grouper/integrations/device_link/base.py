@@ -72,6 +72,10 @@ class CheckInReply:
     # The other end took the check-in (False: signed out, unreachable, or it
     # failed; the reply then says nothing).
     reached: bool = False
+    # The account the check-in was sent as (the session it carried), when the
+    # link can tell. The counters are that account's: another account's equal
+    # sum is not the same state (RemoteChanges starts a new generation).
+    account: str | None = None
 
 
 @dataclass(frozen=True)
@@ -159,9 +163,11 @@ class IDeviceLink(Provider, ABC):
         checked in again inside it."""
 
     @abstractmethod
-    async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
+    async def stitch_profiles(self) -> dict[str, dict[str, Any]] | None:
         """Stitch profiles saved for this install's cameras elsewhere (e.g. a
-        web calibration tool), by camera name; cameras without one are absent."""
+        web calibration tool), by camera name; cameras without one are absent.
+        None when it can't say right now (signed out, a camera's lookup
+        failed): the caller asks again later rather than taking "none"."""
 
     @abstractmethod
     async def acknowledge_command(self, command_id: str) -> CommandReport:

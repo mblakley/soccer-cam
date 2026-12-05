@@ -12,7 +12,8 @@ through; a result that did not get through is kept on disk
 or refuses it, up to ``UNSENT_RESULT_MAX_AGE``. The stitch profile is pulled at
 the first check-in and whenever the work counter moves. Last, the downloads that
 keep failing here (``directory_state.list_stuck_downloads``) are reported when
-that list changed. The camera pollers ask :meth:`is_camera_enabled` before
+that list changed. A stitch-profile pull or a camera registration that did not
+fully work is tried again after a wait, without waiting for another change. The camera pollers ask :meth:`is_camera_enabled` before
 every poll.
 
 When the next tick comes is adaptive (:meth:`next_interval`), and each
@@ -48,6 +49,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..integrations.device_link import (
+    WORK,
     CameraContact,
     CheckInReply,
     DeviceCamera,
@@ -57,14 +59,13 @@ from ..integrations.device_link import (
     RemoteChanges,
     StuckDownload,
 )
+from ..integrations.device_link.changes import KEEP_ACCOUNT
 from ..models.directory_state import list_stuck_downloads
 from ..utils.atomic_json import read_json, write_json
 from ..utils.config import Config
 from .base_polling_processor import PollingProcessor
 
 logger = logging.getLogger(__name__)
-
-_NOT_YET = object()
 
 # Command results the device link could not deliver, kept under the storage
 # root until the other end takes them.
@@ -139,9 +140,9 @@ class DeviceLinkProcessor(PollingProcessor):
         self._camera_retry = self.CAMERA_REGISTRATION_RETRY
         # The camera set last registered (None: none yet this run).
         self._registered_cameras: list[DeviceCamera] | None = None
-        # The work counter the stitch profile was last pulled at (_NOT_YET:
-        # not pulled this run).
-        self._profiles_version: object = _NOT_YET
+        # When the stitch profile is due: at the first answered check-in,
+        # when the work counter moves, and after a failed pull (doubling wait).
+        self._profiles_watch = self.changes.watch(WORK, clock=lambda: self._clock())
         # camera name -> enabled here. Empty: nothing heard yet, all enabled.
         self._camera_enabled: dict[str, bool] = {}
         # The camera ids the last successful registration returned.
@@ -210,7 +211,14 @@ class DeviceLinkProcessor(PollingProcessor):
         if now < self._next_camera_registration:
             return
         ids = await self.link.register_cameras(described)
-        if not ids:
+        if ids and ids != self._registered_ids:
+            # A stuck download sent before its camera had an id was left out
+            # of the report: send the list again now it has one.
+            self._registered_ids = dict(ids)
+            self._stuck_sent = None
+        if not ids or any(camera.name not in ids for camera in described):
+            # Refused, or a camera got no id (registered only in part): try
+            # again after a wait, not only once what the cameras say changes.
             self._next_camera_registration = now + self._camera_retry
             self._camera_retry = min(
                 self._camera_retry * 2, self.CAMERA_REGISTRATION_RETRY_MAX
@@ -221,28 +229,29 @@ class DeviceLinkProcessor(PollingProcessor):
         self._registered_cameras = described
         self._camera_retry = self.CAMERA_REGISTRATION_RETRY
         self._next_camera_registration = 0.0
-        if ids != self._registered_ids:
-            # A stuck download sent before its camera had an id was left out
-            # of the report: send the list again now it has one.
-            self._registered_ids = dict(ids)
-            self._stuck_sent = None
 
     async def _maybe_pull_stitch_profile(self, reply: CheckInReply) -> None:
         """Install a stitch profile saved in a web calibration tool at the file
         the local calibration writes, unless a newer local calibration is
         there (see :func:`video_grouper.utils.stitch_remap.local_profile_path`).
         Pulled at the first check-in the other end answers and whenever the
-        work counter moves (a saved profile moves it)."""
-        if not reply.reached:
+        work counter moves (a saved profile moves it); a pull that failed is
+        tried again after a wait doubling up to ten minutes. The counter is
+        recorded as seen only once the profile is installed (or there is none
+        to install)."""
+        if not reply.reached or not self._profiles_watch.due():
             return
-        version = reply.work_version
-        if self._profiles_version is not _NOT_YET and (
-            version is None or version == self._profiles_version
-        ):
+        try:
+            profiles = await self.link.stitch_profiles()
+        except Exception:
+            self._profiles_watch.failed()
+            raise
+        if profiles is None:
+            logger.info("DEVICE_LINK: stitch profile not available now; retrying")
+            self._profiles_watch.failed()
             return
-        self._profiles_version = version
-        profiles = await self.link.stitch_profiles()
         if not profiles:
+            self._profiles_watch.done()
             return
         distinct = {json.dumps(p, sort_keys=True) for p in profiles.values()}
         if len(distinct) > 1:
@@ -253,17 +262,23 @@ class DeviceLinkProcessor(PollingProcessor):
                 "not installing either",
                 sorted(profiles),
             )
+            self._profiles_watch.done()  # nothing to retry until it changes
             return
         from video_grouper.utils.stitch_remap import (
             install_pulled_profile,
             local_profile_path,
         )
 
-        outcome = await asyncio.to_thread(
-            install_pulled_profile,
-            local_profile_path(self.storage_path),
-            next(iter(profiles.values())),
-        )
+        try:
+            outcome = await asyncio.to_thread(
+                install_pulled_profile,
+                local_profile_path(self.storage_path),
+                next(iter(profiles.values())),
+            )
+        except Exception:
+            self._profiles_watch.failed()
+            raise
+        self._profiles_watch.done()
         logger.info("DEVICE_LINK: stitch profile from the link: %s", outcome)
 
     # A report the link could not deliver is tried again after this long, not
@@ -377,7 +392,10 @@ class DeviceLinkProcessor(PollingProcessor):
         if not self.link.can_check_in:
             self._stuck_sent = None
             self._registered_cameras = None
-            self._profiles_version = _NOT_YET
+            self._profiles_watch.reset()
+            # Signed out: the next account's counters start a new generation,
+            # whoever it is. (Local only: nothing is fetched while signed out.)
+            self.changes.note(None, None, account=None)
             return
         if self.capabilities is not None:
             await self._step("register", self.link.register(self.capabilities))
@@ -389,7 +407,13 @@ class DeviceLinkProcessor(PollingProcessor):
         self.poll_interval = interval
         if reply.retry_after is not None:
             self._retry_after = reply.retry_after
-        changed = self.changes.note(reply.work_version, reply.schedule_version)
+        # The counters are the account's the check-in was sent as; a reply that
+        # never reached the other end says nothing about the account.
+        changed = self.changes.note(
+            reply.work_version,
+            reply.schedule_version,
+            account=reply.account if reply.reached else KEEP_ACCOUNT,
+        )
         if answered is not None:
             self._apply_camera_state(reply)
             await self._step("unsent command results", self._resend_results())

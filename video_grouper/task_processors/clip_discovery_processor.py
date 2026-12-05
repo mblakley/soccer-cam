@@ -16,7 +16,8 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
-from video_grouper.integrations.device_link import WORK, RemoteChanges
+from video_grouper.integrations.device_link import WORK, RemoteChanges, Version
+from video_grouper.integrations.device_link.changes import backoff_seconds
 from video_grouper.integrations.ttt_recording_time import playback_spans
 from video_grouper.models import DirectoryState, MatchInfo, RecordingFile
 from video_grouper.task_processors.recording_locator import (
@@ -199,7 +200,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         self._unplaceable: dict[str, _RecordingVersion] = {}
         # group_dir -> (recording version, work counter, monotonic time) of its
         # last successful tag check.
-        self._checked: dict[str, tuple[_RecordingVersion, int | None, float]] = {}
+        self._checked: dict[str, tuple[_RecordingVersion, Version, float]] = {}
         # group_dir -> (failed checks in a row, monotonic time of the next try).
         self._retry: dict[str, tuple[int, float]] = {}
         # Conditions already logged, so a poll does not repeat them every minute.
@@ -280,7 +281,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         except OSError:
             return 0.0
 
-    def _work_version(self) -> int | None:
+    def _work_version(self) -> Version:
         return self.changes.version(WORK) if self.changes is not None else None
 
     def _check_due(self, group_dir: str, recording_version: _RecordingVersion) -> bool:
@@ -301,7 +302,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
 
     def _check_failed(self, group_dir: str) -> None:
         failures = self._retry.get(group_dir, (0, 0.0))[0] + 1
-        wait = min(self.retry_seconds * 2 ** (failures - 1), self.retry_max_seconds)
+        wait = backoff_seconds(self.retry_seconds, failures, self.retry_max_seconds)
         self._retry[group_dir] = (failures, self._clock() + wait)
         self._checked.pop(group_dir, None)
 
@@ -378,6 +379,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
             return
         all_settled = True
         if game_session and pending_tags:
+            errors = self.api_client.error_count
             all_settled = await self._process_pending_tags(
                 game_session["id"],
                 pending_tags,
@@ -385,8 +387,14 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 state_data,
                 recording_version,
             )
-        # Retry an unfinished handoff on the next poll. Otherwise wait for
-        # the recording or the work counter to change.
+            if self.api_client.error_count != errors:
+                # A clip record or offset could not be saved (the API is down,
+                # 503 ...): the counter won't move for that, so ask again after
+                # a wait doubling up to retry_max_seconds, not every poll.
+                self._check_failed(group_dir)
+                return
+        # Retry a handoff left unfinished here (local) on the next poll.
+        # Otherwise wait for the recording or the work counter to change.
         self._retry.pop(group_dir, None)
         if all_settled:
             self._checked[group_dir] = (

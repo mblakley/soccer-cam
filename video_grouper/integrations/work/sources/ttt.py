@@ -163,7 +163,9 @@ class TTTWorkSource(IWorkSource):
     def _unsupported(verb: str, item: WorkItem) -> NotImplementedError:
         return NotImplementedError(f"TTT has no '{verb}' for {item.kind} work")
 
-    def _list(self, kind: str) -> Any:
+    def _list(self, kind: str) -> tuple[Any, bool]:
+        """``kind``'s rows, and whether they are all of them (False: a queue
+        failed and its rows are missing, so the listing must be asked again)."""
         if kind == CLIP:
             # Two independent queues: one failing (an older TTT without the recorded
             # route, a timeout, a non-JSON reply) never drops the other's work.
@@ -191,12 +193,15 @@ class TTTWorkSource(IWorkSource):
                     failures.append(exc)
             if len(failures) == (2 if machine_id else 1):
                 raise failures[0]  # every queue failed: the poller logs it as a failure
-            return [*legacy, *recorded]
+            # One queue failed: hand out the other's work, but say the listing
+            # is incomplete, or the counter would be marked seen and the failed
+            # queue's work missed until the next change.
+            return [*legacy, *recorded], not failures
         if kind == HIGHLIGHT_REEL:
-            return self._pending_reels()
+            return self._pending_reels(), True
         if kind == PROCESS_RECORDING:
-            return self._client.get_pending_jobs()
-        return self._client.get_reprocess_queue()
+            return self._client.get_pending_jobs(), True
+        return self._client.get_reprocess_queue(), True
 
     def _reprocess_status(
         self,
@@ -222,7 +227,7 @@ class TTTWorkSource(IWorkSource):
         items: list[WorkItem] = []
         for kind in wanted:
             try:
-                rows = await asyncio.to_thread(self._list, kind)
+                rows, complete = await asyncio.to_thread(self._list, kind)
             except Exception as exc:
                 if kind == REPROCESS and getattr(exc, "status_code", None) == 403:
                     # "Not a camera-manager for any team": an answer, not a
@@ -237,6 +242,8 @@ class TTTWorkSource(IWorkSource):
                         "TTT work: %s poll raised; other kinds unaffected", kind
                     )
                 continue
+            if not complete:
+                self.last_pending_complete = False
             for row in rows or []:
                 row_id = row.get("id")
                 if not row_id:

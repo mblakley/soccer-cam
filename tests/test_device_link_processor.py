@@ -984,7 +984,7 @@ async def test_a_counter_change_is_recorded_and_makes_the_next_minute_active(
     processor = _processor(tmp_path, link, changes=changes)
     for _ in range(4):
         await processor.discover_work()
-    assert (changes.version(WORK), changes.version(SCHEDULE)) == (5, 2)
+    assert (changes.version(WORK), changes.version(SCHEDULE)) == ((0, 5), (0, 2))
     # The first counters heard are a change too (start-up).
     assert link.announced == [120, 60, 120, 60]
 
@@ -1004,6 +1004,18 @@ async def test_a_counter_that_goes_down_is_a_change_too(tmp_path):
     assert not watch.due()
     assert changes.note(work=6, schedule=4) is True
     assert watch.due()
+
+
+def test_a_watch_survives_a_week_of_failures():
+    """2 ** n past ~1,024 failures no longer fits a float: the exponent is
+    capped, not only the result."""
+    from video_grouper.integrations.device_link import WORK, RemoteChanges
+
+    clock = [0.0]
+    watch = RemoteChanges().watch(WORK, clock=lambda: clock[0])
+    for _ in range(2000):
+        watch.failed()
+    assert watch._retry_at == watch.RETRY_MAX_SECONDS
 
 
 @pytest.mark.asyncio
@@ -1171,3 +1183,144 @@ async def test_no_stitch_profile_pull_until_a_check_in_is_answered(tmp_path):
     link.replies = [_quiet()]
     await processor.discover_work()
     assert (tmp_path / "stitch_profile.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stitch_profile_pull_is_retried_without_a_change(
+    tmp_path, clock
+):
+    """A pull that could not be answered (a camera's config timed out) does
+    not use up the counter move: it is tried again after a wait, until it
+    works, while the counter stays where it is."""
+    link = FakeDeviceLink([CheckInReply(work_version=7, reached=True)])
+    link.profiles = None  # can't say right now
+    pulls = []
+    original = link.stitch_profiles
+
+    async def counting():
+        pulls.append(clock[0])
+        return await original()
+
+    link.stitch_profiles = counting  # type: ignore[method-assign]
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    await processor.discover_work()  # within the retry wait: not asked
+    assert len(pulls) == 1
+    assert not (tmp_path / "stitch_profile.json").exists()
+
+    link.profiles = {"front": _PROFILE}
+    clock[0] += 60
+    await processor.discover_work()
+    assert len(pulls) == 2
+    assert (tmp_path / "stitch_profile.json").exists()
+    clock[0] += 3600
+    await processor.discover_work()
+    assert len(pulls) == 2  # installed: nothing more until the counter moves
+
+
+@pytest.mark.asyncio
+async def test_a_raising_stitch_profile_pull_is_retried_too(tmp_path, clock):
+    link = FakeDeviceLink(
+        [CheckInReply(work_version=7, reached=True)],
+        errors={"stitch_profiles": RuntimeError("bug")},
+    )
+    link.profiles = {"front": _PROFILE}
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    del link.errors["stitch_profiles"]
+    clock[0] += 60
+    await processor.discover_work()
+    assert (tmp_path / "stitch_profile.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_camera_left_out_of_a_registration_is_retried(tmp_path, clock):
+    """Two cameras, one refused (no id back): the registration is not taken as
+    done, so the refused camera is registered again after the retry wait, not
+    only once what the cameras say changes."""
+    link = FakeDeviceLink()
+    link.camera_ids = {"front": "c-1"}  # "back" gets no id
+    cams = [_Camera("front", "SER-1"), _Camera("back", "SER-2")]
+    processor = _processor(tmp_path, link, cameras=lambda: cams)
+    await processor.discover_work()
+    assert len(link.registered_cameras) == 1
+    assert processor._registered_ids == {"front": "c-1"}  # the one that worked
+
+    clock[0] += processor.CAMERA_REGISTRATION_RETRY - 1
+    await processor.discover_work()
+    assert len(link.registered_cameras) == 1  # waits, not every tick
+
+    link.camera_ids["back"] = "c-2"
+    clock[0] += 1
+    await processor.discover_work()
+    assert len(link.registered_cameras) == 2
+    assert processor._registered_ids == {"front": "c-1", "back": "c-2"}
+    clock[0] += 24 * 3600
+    await processor.discover_work()
+    assert len(link.registered_cameras) == 2  # all registered: only on a change
+
+
+def test_an_equal_sum_under_another_account_is_a_new_version():
+    """The counters are sums over an account's teams: another account's equal
+    sum is a different state, and every consumer must see it as a change."""
+    from video_grouper.integrations.device_link import WORK, RemoteChanges
+
+    changes = RemoteChanges()
+    watch = changes.watch(WORK)
+    assert changes.note(work=9, schedule=4, account="a") is True
+    assert watch.due()
+    watch.done()
+    before = changes.version(WORK)
+
+    # Same account, same sum: quiet (an idle install fetches nothing).
+    assert changes.note(work=9, schedule=4, account="a") is False
+    assert changes.version(WORK) == before
+    assert not watch.due()
+    # A reply that can't say who it was sent as changes nothing either.
+    assert changes.note(work=None, schedule=None) is False
+    assert changes.version(WORK) == before
+
+    assert changes.note(work=9, schedule=4, account="b") is True
+    assert changes.version(WORK) != before
+    assert watch.due()
+
+
+def test_signing_out_starts_a_new_generation_once():
+    from video_grouper.integrations.device_link import WORK, RemoteChanges
+
+    changes = RemoteChanges()
+    changes.note(work=9, schedule=4, account="a")
+    first = changes.generation
+    assert changes.note(None, None, account=None) is True
+    assert changes.version(WORK) is None  # the last account's counters are gone
+    assert changes.generation == first + 1
+    assert changes.note(None, None, account=None) is False
+    assert changes.generation == first + 1
+    changes.note(work=9, schedule=4, account="a")  # back in: a new generation
+    assert changes.generation == first + 2
+
+
+@pytest.mark.asyncio
+async def test_the_check_in_account_travels_with_the_counters(tmp_path):
+    from video_grouper.integrations.device_link import WORK, RemoteChanges
+
+    changes = RemoteChanges()
+    link = FakeDeviceLink(
+        [
+            CheckInReply(work_version=5, reached=True, account="a"),
+            CheckInReply(work_version=5),  # not reached: says nothing
+            CheckInReply(work_version=5, reached=True, account="a"),
+            CheckInReply(work_version=5, reached=True, account="b"),
+        ]
+    )
+    processor = _processor(tmp_path, link, changes=changes)
+    seen = []
+    for _ in range(4):
+        await processor.discover_work()
+        seen.append(changes.version(WORK))
+    assert seen[0] == seen[1] == seen[2]
+    assert seen[3] != seen[2]
+
+    link.connected = False  # signed out
+    await processor.discover_work()
+    assert changes.version(WORK) is None

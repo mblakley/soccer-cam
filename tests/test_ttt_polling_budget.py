@@ -198,10 +198,31 @@ def test_a_unique_overlap_lookup_asks_for_the_teams_once(tmp_path, monkeypatch):
 async def test_reels_no_longer_listed_are_forgotten(tmp_path):
     clip = {"id": "k1", "recording_group_dir": None}
     processor, _, changes = _reel_processor(tmp_path, [clip])
-    processor._remember_unrenderable({"id": "gone"}, [clip])
+    processor._remember_unrenderable({"id": "gone"}, [clip], 1)
     changes.note(work=2, schedule=None)  # the next listing comes with a change
     await _run(processor)
     assert list(processor._unrenderable) == ["r1"]
+
+
+@pytest.mark.asyncio
+async def test_clips_fetched_before_a_change_are_not_filed_under_it(tmp_path):
+    """The work counter moves while the clips are being fetched (an edit to
+    the reel): the old answer must not be remembered as current for the new
+    counter, or the edited clips are never fetched."""
+    clip = {"id": "k1", "recording_group_dir": None}
+    processor, work, changes = _reel_processor(tmp_path, [clip])
+    details = work.details
+
+    async def details_racing_a_change(item):
+        result = await details(item)
+        changes.note(work=2, schedule=None)  # lands while the request is out
+        return result
+
+    work.details = details_racing_a_change  # type: ignore[method-assign]
+    await _run(processor)
+    work.details = details  # type: ignore[method-assign]
+    await _run(processor)
+    assert len(work.called("details")) == 2
 
 
 @pytest.mark.asyncio
@@ -316,3 +337,20 @@ def test_a_game_with_no_end_lasts_two_hours(tmp_path, monkeypatch):
     service.refresh()
     assert service.in_game_window(datetime(2026, 1, 1, 16, 59, tzinfo=UTC))
     assert not service.in_game_window(datetime(2026, 1, 1, 17, 1, tzinfo=UTC))
+
+
+@pytest.mark.asyncio
+async def test_another_account_with_an_equal_work_sum_fetches_the_reel_again(
+    tmp_path,
+):
+    clip = {"id": "k1", "recording_group_dir": None}
+    processor, work, changes = _reel_processor(tmp_path, [clip])
+    changes.note(work=1, schedule=1, account="a")
+    await _run(processor)
+    changes.note(work=1, schedule=1, account="a")
+    await _run(processor)
+    assert len(work.called("details")) == 1  # same account, same sum: cached
+
+    changes.note(work=1, schedule=1, account="b")
+    await _run(processor)
+    assert len(work.called("details")) == 2

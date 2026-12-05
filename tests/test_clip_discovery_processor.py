@@ -121,6 +121,7 @@ class FakeMomentApi:
         self.calls.append(f"offset:{tag_id}")
         if self.fail_offset_writes > 0:
             self.fail_offset_writes -= 1
+            self.error_count += 1
             return None  # what the client returns on an HTTP error
         if self.offset_writes_stick:
             self.tags[tag_id]["video_offset_seconds"] = video_offset
@@ -130,7 +131,8 @@ class FakeMomentApi:
     async def create_clip(self, **fields):
         self.calls.append(f"clip:{fields['moment_tag_id']}")
         if self.fail_clip_creates:
-            return None
+            self.error_count += 1
+            return None  # what the client returns on an HTTP error
         if self.retry_safe:
             for clip in self.clips:
                 if clip["moment_tag_id"] == fields["moment_tag_id"]:
@@ -805,13 +807,15 @@ async def test_no_clip_until_the_offset_is_saved_then_exactly_one(tmp_path):
     _stage_group(tmp_path, "complete")
     api = _api_with_tag()
     api.fail_offset_writes = 1
-    processor, clips, _ = _processor(tmp_path, api)
+    processor, clips, clock = _processor(tmp_path, api)
 
     await processor.discover_work()
     assert api.clips == []
     assert clips.tasks == []
 
-    await processor.discover_work()  # the very next poll, no interval to wait
+    # The very next poll (a minute later): the failed write's retry wait.
+    clock.now += processor.retry_seconds
+    await processor.discover_work()
     await processor.discover_work()
 
     assert len(api.clips) == 1
@@ -977,3 +981,62 @@ def test_an_allowed_upload_privacy_is_kept(value):
     from video_grouper.task_processors.clip_discovery_processor import requested_privacy
 
     assert requested_privacy({"upload_privacy": value}) == value
+
+
+@pytest.mark.asyncio
+async def test_a_clip_record_that_keeps_failing_is_retried_after_a_growing_wait(
+    tmp_path,
+):
+    """The tags are listed but the clip record can't be saved (TTT answers
+    503): the work counter won't move for that, so the game is asked about
+    again after a doubling wait, not on every poll."""
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.retry_safe = True
+    api.fail_clip_creates = True
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, clips, clock = _processor(tmp_path, api, changes=changes)
+
+    for _ in range(30):  # half an hour of once-a-minute polls
+        await processor.discover_work()
+        clock.now += 60
+    # 0, 1, 3, 7, 15 and 25 minutes (waits of 1, 2, 4, 8, then 10 minutes)
+    assert api.calls.count("clip:tag-00000001") == 6
+
+    api.fail_clip_creates = False
+    clock.now += processor.retry_max_seconds
+    await processor.discover_work()
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+def test_retry_waits_survive_a_week_of_failures(tmp_path):
+    """2 ** n past ~1,024 failures no longer fits a float: the exponent is
+    capped, not only the result."""
+    processor, _, _ = _processor(tmp_path, FakeMomentApi())
+    processor._retry["g"] = (5000, 0.0)
+    processor._check_failed("g")
+    assert processor._retry["g"][1] == 1000.0 + processor.retry_max_seconds
+
+
+@pytest.mark.asyncio
+async def test_another_account_with_an_equal_work_sum_is_asked_again(tmp_path):
+    """The work counter is a per-account sum: another account's equal sum is
+    still a change. The same account and sum stays quiet."""
+    _stage_group(tmp_path, "complete")
+    api = FakeMomentApi()
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1, account="a")
+    processor, clips, _ = _processor(tmp_path, api, changes=changes)
+
+    await processor.discover_work()
+    first = list(api.calls)
+    changes.note(work=4, schedule=1, account="a")
+    await processor.discover_work()
+    assert api.calls == first  # nothing changed: nothing asked
+
+    api.add_tag("tag-00000001")
+    changes.note(work=4, schedule=1, account="b")
+    await processor.discover_work()
+    assert api.calls[: 2 * len(first)] == first * 2
+    assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]

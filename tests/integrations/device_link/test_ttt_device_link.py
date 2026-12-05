@@ -532,14 +532,36 @@ async def test_stitch_profiles_come_from_each_cameras_config():
 
 
 @pytest.mark.asyncio
-async def test_no_stitch_profiles_while_signed_out_or_on_error():
+async def test_stitch_profiles_cant_say_while_signed_out_or_on_error():
+    """None (can't say), not {} (none saved): the caller must not take a
+    failed lookup as "no profile" and mark the change seen."""
     link, client = _link(_client(signed_in=False))
-    assert await link.stitch_profiles() == {}
+    assert await link.stitch_profiles() is None
     client.get_camera_config.assert_not_called()
     failing = _client()
     failing.get_camera_config.side_effect = RuntimeError("down")
     link, _ = _link(failing)
-    assert await link.stitch_profiles() == {}
+    assert await link.stitch_profiles() is None
+
+
+@pytest.mark.asyncio
+async def test_one_failed_camera_config_makes_the_profiles_unknown():
+    client = _client()
+    client.register_device.return_value = {
+        "cameras": [
+            {"name": "front", "camera_id": "c-1"},
+            {"name": "back", "camera_id": "c-2"},
+        ]
+    }
+    client.get_camera_config.side_effect = [
+        {"stitch_profile": {"seam_x": 1}},
+        RuntimeError("timed out"),
+    ]
+    link, _ = _link(client, machine_id="me")
+    await link.register_cameras(
+        [DeviceCamera("front", "S1", "reolink"), DeviceCamera("back", "S2", "reolink")]
+    )
+    assert await link.stitch_profiles() is None
 
 
 @pytest.mark.asyncio
@@ -759,3 +781,17 @@ async def test_an_unnamed_stuck_download_goes_under_the_only_camera():
     await link.report_stuck_downloads([_stuck(None)])
     (_, rows), _ = client.report_stuck_downloads.call_args
     assert [r["camera_id"] for r in rows] == ["c-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_check_in_reply_carries_the_account_it_was_sent_as():
+    client = _client()
+    client.check_in.return_value = {
+        **REPLY,
+        TTTApiClient.CHECK_IN_ACCOUNT_KEY: "user-a",
+    }
+    link, _ = _link(client, machine_id="me")
+    reply = await link.check_in(120)
+    assert reply.reached and reply.account == "user-a"
+    client.check_in.return_value = dict(REPLY)  # a token naming no account
+    assert (await link.check_in(120)).account is None

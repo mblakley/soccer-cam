@@ -16,8 +16,14 @@ local and free):
 * while a reprocess request this install runs is in flight, every
   ``IN_FLIGHT_SECONDS``, to report its progress and pick up a cancel;
 * when work the last listing returned may be waiting for footage here and the
-  local recordings changed (a game was trimmed or rendered): nothing on the
-  other end moves then, so only this install can tell.
+  local recordings changed (a game was trimmed or rendered, its video turned
+  up): nothing on the other end moves then, so only this install can tell;
+* when another account signed in: its counter is its own, and may happen to
+  equal the last account's (``RemoteChanges`` starts a new generation, so it
+  compares unequal); the last account's tracked requests are dropped then.
+
+A reprocess request no longer listed (finished or deleted on the other end)
+stops being tracked at the next complete listing.
 
 It also owns:
 
@@ -60,6 +66,7 @@ from ..integrations.work import (
 from ..integrations.work.sources.null import NullWorkSource
 from ..utils.config import Config
 from .base_polling_processor import PollingProcessor
+from .recording_locator import ready_broadcast_for, trimmed_raw_for
 from .tasks.clip.clip_request_task import ClipRequestTask
 from .tasks.ttt.highlight_reel_task import HighlightReelTask
 from .tasks.ttt.reprocess_request_task import ReprocessRequestTask
@@ -110,10 +117,12 @@ class TTTPoller(PollingProcessor):
         self._listed_at: float | None = None
         # The last listing returned work (that may be waiting for footage).
         self._listed_any = False
-        # The local recordings' (directory, status) when last listed, and when
+        # The local recordings (_local_footage) when last listed, and when
         # that was last looked at.
-        self._footage: frozenset[tuple[str, str]] | None = None
+        self._footage: frozenset[tuple[str, str, str]] | None = None
         self._footage_checked_at: float | None = None
+        # The RemoteChanges generation (account) the state below belongs to.
+        self._generation = self.changes.generation
         # Only the schedule refresh's session gate still reads the client.
         self.ttt_client = ttt_client
         self.work: IWorkSource = work or NullWorkSource()
@@ -168,14 +177,32 @@ class TTTPoller(PollingProcessor):
         schedule = self.schedule_service
         if (
             schedule is not None
-            and schedule.refresh_due()
+            # Off the event loop: it reads the session, whose lock a renewal
+            # (a network call) may be holding.
+            and await asyncio.to_thread(schedule.refresh_due)
             and await self._ttt_session_ready()
         ):
             await self._safe_poll("schedule", self._poll_schedule)
 
+    def _check_account(self) -> None:
+        """Drop the last account's local work state when another account
+        signed in (or it signed out). The work watch needs nothing: the new
+        generation's counter compares unequal to anything seen before
+        (:class:`RemoteChanges`)."""
+        generation = self.changes.generation
+        if generation == self._generation:
+            return
+        self._generation = generation
+        if self._reprocess_tracked or self._listed_any:
+            logger.info("TTTPoller: the signed-in account changed")
+        self._reprocess_tracked.clear()  # the other account's requests
+        self._listed_any = False
+        self._footage = None
+
     async def _work_due(self) -> bool:
         if not self._processors:
             return False
+        self._check_account()
         if self._work_watch.due():
             return True
         now = self._clock()
@@ -196,9 +223,11 @@ class TTTPoller(PollingProcessor):
         footage = await asyncio.to_thread(self._local_footage)
         return footage != self._footage
 
-    def _local_footage(self) -> frozenset[tuple[str, str]]:
-        """(recording directory, status) of every local recording."""
-        out: set[tuple[str, str]] = set()
+    def _local_footage(self) -> frozenset[tuple[str, str, str]]:
+        """(recording directory, status, the game video work is cut from) of
+        every local recording: a video restored or rendered into a recording
+        whose status stays the same still counts as a change."""
+        out: set[tuple[str, str, str]] = set()
         try:
             entries = list(os.scandir(self.storage_path))
         except OSError:
@@ -213,8 +242,18 @@ class TTTPoller(PollingProcessor):
                     status = json.load(fh).get("status")
             except (OSError, ValueError, AttributeError):
                 continue
-            out.add((entry.name, str(status)))
+            out.add((entry.name, str(status), self._game_video(entry.path)))
         return frozenset(out)
+
+    @staticmethod
+    def _game_video(recording_dir: str) -> str:
+        """The video clips and reels are cut from (what the clip request and
+        highlight reel processors look for), or "" when there is none."""
+        try:
+            raw = trimmed_raw_for(recording_dir)
+            return ready_broadcast_for(raw, recording_dir) if raw else ""
+        except Exception:
+            return ""
 
     async def _ttt_session_ready(self) -> bool:
         """The TTT gate for the schedule refresh (an expired access token is
@@ -260,6 +299,18 @@ class TTTPoller(PollingProcessor):
             raise
         if self.work.last_pending_complete:
             self._work_watch.done()
+            if REPROCESS in self._processors:
+                # A request no longer listed was finished or deleted on the
+                # other end: nothing left to report, and tracking it would
+                # keep this install active and listing every minute.
+                listed = {i.id for i in items if i.kind == REPROCESS}
+                for req_id in list(self._reprocess_tracked):
+                    if req_id not in listed:
+                        logger.info(
+                            "reprocess: %s is no longer listed; stopped tracking it",
+                            req_id,
+                        )
+                        del self._reprocess_tracked[req_id]
         else:
             self._work_watch.failed()
         self._listed_any = bool(items)

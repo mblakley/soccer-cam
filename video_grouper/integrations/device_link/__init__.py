@@ -9,7 +9,7 @@ from .base import (
     IDeviceLink,
     StuckDownload,
 )
-from .changes import SCHEDULE, WORK, RemoteChanges, VersionWatch
+from .changes import SCHEDULE, WORK, RemoteChanges, Version, VersionWatch
 
 __all__ = [
     "CameraContact",
@@ -21,6 +21,7 @@ __all__ = [
     "RemoteChanges",
     "SCHEDULE",
     "StuckDownload",
+    "Version",
     "VersionWatch",
     "WORK",
 ]

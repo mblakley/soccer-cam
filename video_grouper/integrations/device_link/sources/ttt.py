@@ -12,7 +12,8 @@ check_in(next, health, check_in({p_machine_id, p_service_id,
                        to TTT's API. On {registered: false}:
                        register_device(machine_id, machine_name, the last
                        described cameras or none), then check_in again.
-stitch_profiles        get_camera_config(camera_id) per camera
+stitch_profiles        get_camera_config(camera_id) per camera; None
+                       (can't say) when signed out or any lookup failed
 acknowledge_command    acknowledge_command(command_id)
 complete_command       complete_command(command_id, result)
 report_stuck_downloads report_stuck_downloads(machine_id, rows)
@@ -44,6 +45,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
+from video_grouper.api_integrations.ttt_api import TTTApiClient
 from video_grouper.integrations.registry import provides
 from video_grouper.integrations.ttt_recording_time import recording_time_iso
 
@@ -346,6 +348,11 @@ class TTTDeviceLink(IDeviceLink):
             return CheckInReply(retry_after=wait if wait is not None else 15.0)
         return self._reply(data, ids)
 
+    @staticmethod
+    def _sent_as(data: dict[str, Any]) -> str | None:
+        account = data.get(TTTApiClient.CHECK_IN_ACCOUNT_KEY)
+        return account if isinstance(account, str) and account else None
+
     async def _post_check_in(self, body: dict[str, Any]) -> dict[str, Any] | None:
         try:
             data = await asyncio.to_thread(self._client.check_in, body)
@@ -420,18 +427,22 @@ class TTTDeviceLink(IDeviceLink):
             work_version=_version(data.get("work_version")),
             schedule_version=_version(data.get("schedule_version")),
             reached=True,
+            account=self._sent_as(data),
         )
 
     # ------------------------------------------------------------------
     # commands
     # ------------------------------------------------------------------
 
-    async def stitch_profiles(self) -> dict[str, dict[str, Any]]:
+    async def stitch_profiles(self) -> dict[str, dict[str, Any]] | None:
         """GET /device-link/camera-config per registered camera ->
-        ``stitch_profile`` (set in TTT's calibration tool)."""
+        ``stitch_profile`` (set in TTT's calibration tool). None when signed
+        out or any camera's lookup failed: a partial answer could miss the
+        profile that changed, or disagree with the one that wasn't read."""
         if not await self._signed_in():
-            return {}
+            return None
         profiles: dict[str, dict[str, Any]] = {}
+        complete = True
         for name, camera_id in self._cameras.all_ids().items():
             try:
                 config = await asyncio.to_thread(
@@ -439,11 +450,12 @@ class TTTDeviceLink(IDeviceLink):
                 )
             except Exception as e:
                 logger.warning("TTT: camera config for %s failed: %s", camera_id, e)
+                complete = False
                 continue
             profile = (config or {}).get("stitch_profile")
             if isinstance(profile, dict):
                 profiles[name] = profile
-        return profiles
+        return profiles if complete else None
 
     async def acknowledge_command(self, command_id: str) -> CommandReport:
         try:
