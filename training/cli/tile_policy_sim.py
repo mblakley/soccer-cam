@@ -130,7 +130,7 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
     hyps: list[dict] = []
     since_sweep = math.inf
     prev = None
-    vis_all, cost, sweeps = [], [], []
+    vis_all, cost, sweeps, masks = [], [], [], []
     for f in ef:
         dt = 0.0 if prev is None else (f - prev) / fps
         if (
@@ -186,6 +186,7 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
             else float(sel.sum())
         )
         sweeps.append(sweep)
+        masks.append((sel, routed))
         if full:
             continue
         used: set[int] = set()
@@ -231,7 +232,162 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
                     used.add(id(c))
                 else:
                     break
-    return vis_all, np.asarray(cost), np.asarray(sweeps)
+    return vis_all, np.asarray(cost), np.asarray(sweeps), masks
+
+
+def inframe(
+    a, gj, geom, tiles, ef, frames, cheap_by_scale, raw, cheap_rows, balls, policies
+):
+    """The product chain's in-frame share for each policy: the policy's tiles filter the raw
+    dump rows, ``ball_select`` and ``plan_camera`` run on them per half clip (defaults, the
+    given selector), and each labelled ball counts as in frame when it falls inside the
+    render step's own per-frame view (``render_gate``)."""
+    from training.cli import render_gate as rg  # noqa: PLC0415
+    from video_grouper.inference.field_geometry import (  # noqa: PLC0415
+        field_lateral_yaw_extent,
+    )
+    from video_grouper.pipeline.steps.ball_select import (  # noqa: PLC0415
+        BallSelectStepConfig,
+        _run_selection,
+    )
+    from video_grouper.pipeline.steps.plan_camera import (  # noqa: PLC0415
+        PlanCameraStepConfig,
+        _plan,
+    )
+    from video_grouper.pipeline.steps.render import (  # noqa: PLC0415
+        RenderStepConfig,
+        _command_for,
+        _frame_view,
+        _load_commands,
+        _project_maps,
+        _resolve_geometry,
+    )
+
+    src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
+    work = Path(a.inframe_work)
+    work.mkdir(parents=True, exist_ok=True)
+    poly_path = work / "field_polygon.json"
+    poly_path.write_text(json.dumps({"polygon": gj["field_polygon"]}))
+    clips = [json.loads(Path(p).read_text(encoding="utf-8")) for p in a.clip_meta]
+    cfg = RenderStepConfig()
+    out_w, out_h = cfg.render_output_width, cfg.render_output_height
+    polygon = np.asarray(gj["field_polygon"], dtype=np.float32)
+    rgeom = _resolve_geometry(src_w, src_h, cfg, polygon)
+    yaw_min, yaw_max = field_lateral_yaw_extent(polygon, src_w, rgeom.src_hfov_deg)
+    half = rgeom.src_hfov_deg / 2.0
+    yaw_min = max(yaw_min - cfg.render_yaw_padding_deg, -half)
+    yaw_max = min(yaw_max + cfg.render_yaw_padding_deg, half)
+    in_play = [
+        (g, xy)
+        for g, xy in sorted(balls.items())
+        if any(c["play"][0] <= g <= c["play"][1] for c in clips)
+    ]
+    label_sets = {
+        "human": [
+            {"frame_idx": g, "action": "ball", "x": xy[0], "y": xy[1]}
+            for g, xy in in_play
+        ]
+    }
+    if a.truth_labels:
+        label_sets["truth"] = json.loads(
+            Path(a.truth_labels).read_text(encoding="utf-8")
+        )
+    stride = int(np.median(np.diff(ef)))
+    for pi, params in enumerate(policies):
+        route = (
+            {
+                k: params[k]
+                for k in ("near_px", "cheap_cost", "cheap_scale", "sweep_cheap")
+            }
+            if params.get("near_px") is not None
+            else None
+        )
+        pol = None if params["policy"] == "full" else params
+        cheap = cheap_by_scale.get(route and route["cheap_scale"], {})
+        _, cost, _, masks = run_policy(
+            ef, frames, cheap, tiles, geom, a.fps, pol=pol, route=route
+        )
+        out_frames: dict[int, list] = {}
+        for f, (sel, routed) in zip(ef, masks, strict=True):
+            keep = []
+            sc = route["cheap_scale"] if route else 1.0
+            for src, mask, k in (
+                (raw.get(f, []), sel & ~routed, 1.0),
+                (cheap_rows.get(f, []), sel & routed, sc),
+            ):
+                if mask.any():
+                    keep += [
+                        [r[0], r[1], r[2] * k, *r[3:]]
+                        for r in src
+                        if (tiles.member(r[0], r[1]) & mask).any()
+                    ]
+            out_frames[f] = keep
+        paths = {}
+        for c in clips:
+            d = work / f"p{pi}_h{c['half']}"
+            d.mkdir(exist_ok=True)
+            off, n = int(c["g_offset"]), int(c["n_frames"])
+            art = {
+                "schema": "candidates/2",
+                "stride": stride,
+                "src_w": src_w,
+                "src_h": src_h,
+                "fps": a.fps,
+                "n_frames": n,
+                "frames": {
+                    str(g - off): rows
+                    for g, rows in out_frames.items()
+                    if off <= g < off + n
+                },
+            }
+            traj, cam = d / "trajectory.json", d / "camera_path.json"
+            _run_selection(
+                art, str(poly_path), str(traj), BallSelectStepConfig(), a.selector
+            )
+            _plan(
+                str(traj),
+                str(poly_path),
+                str(cam),
+                src_w,
+                src_h,
+                a.fps,
+                PlanCameraStepConfig(),
+            )
+            paths[(off, n)] = _load_commands(str(cam))
+
+        def view_for(g: int):
+            for (off, n), (commands, g0) in paths.items():
+                if off <= g < off + n:
+                    params_, yaw = _frame_view(
+                        _command_for(commands, g0, g - off),
+                        rgeom,
+                        cfg,
+                        yaw_min,
+                        yaw_max,
+                        src_w,
+                        src_h,
+                        out_w,
+                        out_h,
+                    )
+                    return _project_maps(rgeom, cfg, params_, yaw)
+            raise SystemExit(f"frame {g} is in no clip")
+
+        row = {
+            "game": gj["game_id"],
+            "stride": stride,
+            **params,
+            "tiles": round(float(cost.mean()), 2),
+        }
+        for name, rows in label_sets.items():
+            res = rg.score_rows(rows, view_for)
+            row[f"inframe_{name}"] = (
+                None if res["in_frame"] is None else round(res["in_frame"], 4)
+            )
+            row[f"n_{name}"] = res["scored"]
+        print(json.dumps(row), flush=True)
+        if a.out:
+            with open(a.out, "a") as fh:
+                fh.write(json.dumps(row) + "\n")
 
 
 def main() -> None:
@@ -269,6 +425,19 @@ def main() -> None:
     ap.add_argument("--gt-pad", type=int, default=100)
     ap.add_argument("--range", type=int, nargs=2, default=None, help="global g lo hi")
     ap.add_argument("--out", default=None)
+    ap.add_argument(
+        "--inframe-policies",
+        default=None,
+        help="jsonl of policy rows (this tool's output) to score through the product chain",
+    )
+    ap.add_argument("--selector", default=None, help="ball_select selector .npz")
+    ap.add_argument(
+        "--clip-meta", nargs="*", default=[], help="gate_clip.json per half"
+    )
+    ap.add_argument(
+        "--truth-labels", default=None, help="render_gate truth labels.json"
+    )
+    ap.add_argument("--inframe-work", default=None)
     a = ap.parse_args()
 
     from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
@@ -371,8 +540,24 @@ def main() -> None:
         for p in a.near_pxs
         for sc in a.cheap_scales
     ]
+    if a.inframe_policies:
+        pols = [json.loads(line) for line in open(a.inframe_policies, encoding="utf-8")]
+        inframe(
+            a,
+            gj,
+            geom,
+            tiles,
+            ef,
+            frames,
+            cheap_by_scale,
+            {f: raw[f] for f in ef},
+            cheap_raw,
+            balls,
+            pols,
+        )
+        return
     for route in routes:
-        vis, cost, sw = run_policy(
+        vis, cost, sw, _ = run_policy(
             ef,
             frames,
             cheap_by_scale.get(route and route["cheap_scale"], {}),
@@ -400,7 +585,7 @@ def main() -> None:
             "k": k,
             "switch_margin": a.switch_margin,
         }
-        vis, cost, sw = run_policy(
+        vis, cost, sw, _ = run_policy(
             ef,
             frames,
             cheap_by_scale.get(route and route["cheap_scale"], {}),
