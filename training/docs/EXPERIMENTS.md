@@ -219,6 +219,58 @@ Fix (the Orchestrator's second option: move the drop to the plateau):
   checkpoint rule above (chain 2's 0.116 is the non-EMA number).
 ---
 
+## EXP-DEV-4: running B's tiles more efficiently on an integrated-GPU laptop (pre-declared 2026-12-05)
+
+**Question (Mark):** "I'm more worried about inference time per frame - can you run other
+experiments using the original B model locally to see if we can improve inference time by using
+the model on tiles more efficiently?" The target is DECISIONS 2026-12-04: a 90-minute game in about
+8 h on a laptop with no dedicated GPU, about 1.1 s per detected frame all in. The machine is that
+laptop: i7-1270P, Iris Xe (96 EU), 32 GB, no NPU, on mains power, High performance plan.
+EXP-BALL-75 owns which tiles run (tracked tiles, near-tile routing); this experiment owns what one
+tile, or one frame's worth of tiles, costs.
+
+**Model.** B's 3-epoch EMA checkpoint (the one behind `gate/models/b_dev`, written 2026-12-04
+20:07), at RF-DETR Small 512. Every variant is exported from that checkpoint, so the accuracy
+deltas are paired. Speed does not depend on training.
+
+**Measurements.** Each is reported as **ms per frame at 60-tile equivalent** (the product geometry:
+the field band in 560 px tiles, overlap 64, each resized to 512; 60 tiles on the bench frame),
+median over at least 5 frames after 2 warm-up frames, on the Iris Xe and on the CPU where it
+applies:
+1. **Runtime and precision on the Iris Xe:** OpenVINO GPU fp16 and fp32; ONNX Runtime DirectML;
+   ONNX Runtime with the OpenVINO EP (if a wheel for this Python exists).
+2. **Batching and pipelining:** batch 1/2/4/8/16; asynchronous inference with several requests in
+   flight; the CPU and the GPU running tiles at the same time.
+3. **int8 that compiles on the iGPU:** NNCF settings that avoid the failing 1x1-convolution
+   pattern (weight-only compression; excluding those layers from quantization; other presets).
+4. **Tile geometry:** non-square strips (one input per row of tiles, e.g. 512x1536 or 640x2048),
+   if the model exports at those shapes; less overlap; a smaller input (448, 384) with native-scale
+   tiles; tiles that do not meet the field polygon are dropped.
+5. **Model side:** fewer decoder queries (300 to 100 or 50) and fewer decoder layers at export;
+   no post-processing on tiles with nothing above the floor.
+6. **End to end on this laptop:** PyAV HEVC decode of 8K frames, tiling, inference and
+   post-processing, overlapped, for the real seconds per detected frame.
+
+**Accuracy instruments (paired against fp32 at the product geometry, same checkpoint):**
+- **Tile set** (for 1-3 and 5): the 400 validation tiles EXP-DEV-3 used (even image ids, all
+  with a ball), each 560 px tile resized to the input. Top-1 and top-5 within 10 px at the product
+  floor .05.
+- **Frame set** (for 4, and for the final stack): 300 frames of Spencerport gold 2 (2026-05-31,
+  held out of B's training), spread evenly over its human ball labels inside the field band. Each
+  frame is cut and merged the way the variant does it (`detr_detector.merge`, 12 px, top 20). Top-1
+  and top-5 within 10 px of the label.
+
+**Adopt rule (fixed before any run).** A change is adopted if it is faster and loses at most 1
+point of top-5 (and is reported with its top-1) on its instrument against the fp32 reference. The
+best combined stack is the adopted changes together, re-measured together on the frame set and on
+the bench frame. Reported: ms per frame on the Iris Xe, and hours per 90-minute game at stride 4
+(26,285 detected frames) and stride 8 (13,143), full frame and with EXP-BALL-75's tracked-tile
+reduction (about 10-14 tiles per frame), using the end-to-end per-frame cost, not inference alone.
+
+**Result:** pending.
+
+---
+
 ## EXP-BALL-75: tracked tiles and near-tile routing for B (pre-declared 2026-12-05)
 
 **Question.** Can B run on far fewer tiles per frame at nearly full-frame accuracy, enough to
