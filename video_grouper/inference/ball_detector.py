@@ -370,6 +370,10 @@ def create_detector(
     session: ort.InferenceSession, config: DetectorConfig
 ) -> BallDetector:
     """Dispatch on float tensor shapes from the loaded model, independent of its source."""
+    from video_grouper.inference.detr_detector import (
+        DetrBoxDetector,
+        is_box_query_model,
+    )
     from video_grouper.inference.yolo_detector import YoloBoxDetector
 
     inputs, outputs = session.get_inputs(), session.get_outputs()
@@ -391,9 +395,12 @@ def create_detector(
                     return HeatmapDetector(session, config)
             case (3, _, _), (_, 6):
                 return YoloBoxDetector(session, config)
+    if is_box_query_model(session):
+        return DetrBoxDetector(session, config)
     raise ValueError(
         "Unsupported ball detector: expected a heatmap (3/4 planes, dynamic H/W, "
-        "1 ball plane or a ball/person heatmap) or YOLO boxes (RGB, [N,6] or [1,N,6]). "
+        "1 ball plane or a ball/person heatmap), YOLO boxes (RGB, [N,6] or [1,N,6]) "
+        "or box queries (RGB, fixed size; [1,Q,4] boxes + [1,Q,C] logits). "
         f"Got inputs {[(v.type, v.shape) for v in inputs]} and outputs {[(v.type, v.shape) for v in outputs]}"
     )
 
