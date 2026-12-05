@@ -241,7 +241,7 @@ def _ini_list(value: str) -> list[str]:
         try:
             parsed = ast.literal_eval(text)
             if isinstance(parsed, list):
-                return [str(v).strip() for v in parsed if str(v).strip()]
+                return [v.strip() for v in parsed if isinstance(v, str) and v.strip()]
         except (ValueError, SyntaxError):
             pass
     return [item.strip() for item in text.split(",") if item.strip()]
@@ -267,8 +267,13 @@ def _v5_release_owned_defaults(
         ttt["plugin_signing_public_keys"] = str(extra)
     node = raw.get("NODE")
     if node and "capabilities" in node:
-        if sorted(_ini_list(node["capabilities"])) == sorted(_FROZEN_CAPABILITIES):
+        listed = _ini_list(node["capabilities"])
+        if sorted(listed) == sorted(_FROZEN_CAPABILITIES):
             node["capabilities"] = "[]"
+        elif not listed:
+            # Empty used to mean combine and trim only; keep that meaning now
+            # that empty means everything the release supports.
+            node["capabilities"] = str(["combine", "trim"])
     return raw
 
 

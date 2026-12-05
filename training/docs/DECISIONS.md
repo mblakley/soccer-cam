@@ -22,10 +22,15 @@ compromised key left it trusted everywhere. A new worker capability was never ad
   Consumers use `TTTConfig.trusted_signing_keys()` (release keys plus extras). There is no way to
   replace the release keys from config: nothing needs it, and a config that can drop a release
   key could also keep a revoked one.
+  Loading drops any extra that is a release key, a retired key (`RETIRED_SIGNING_PUBLIC_KEYS`) or
+  not a 64-character hex key, so no saved copy can outlive a revocation. That holds even for a file
+  saved before it was migrated.
 - `[NODE] capabilities` empty means everything the release supports
-  (`NodeConfig.advertised_capabilities()`). A list narrows it.
-- Config migration v5 drops the frozen default key and keeps any others. It empties a
-  capabilities list equal to the old default.
+  (`NodeConfig.advertised_capabilities()`). A list narrows it, and is always intersected with what
+  the release has. A list naming everything collapses to empty.
+- Config migration v5 drops the frozen default key and keeps any other well-formed string keys.
+  It empties a capabilities list equal to the old default, and turns an explicitly empty one into
+  `combine, trim`, which is what empty meant before.
 
 ---
 

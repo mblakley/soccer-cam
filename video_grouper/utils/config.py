@@ -64,6 +64,10 @@ RELEASE_SIGNING_PUBLIC_KEYS: tuple[str, ...] = (
     "a0c4e0e103b82c60e567b8521cbff1778e4947116db17f081228b1eeafa899f2",
 )
 
+#: Keys earlier releases trusted and this one does not. Never trusted, even
+#: if a config.ini still lists one.
+RETIRED_SIGNING_PUBLIC_KEYS: tuple[str, ...] = ()
+
 #: Everything a worker node of this release can do.
 RELEASE_NODE_CAPABILITIES: tuple[str, ...] = ("combine", "trim", "pipeline")
 
@@ -479,7 +483,20 @@ class NodeConfig(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
 
     def advertised_capabilities(self) -> list[str]:
-        return list(self.capabilities or RELEASE_NODE_CAPABILITIES)
+        """The release's capabilities, narrowed to the configured list if one
+        is set. Never one the release no longer has."""
+        if not self.capabilities:
+            return list(RELEASE_NODE_CAPABILITIES)
+        return [c for c in self.capabilities if c in RELEASE_NODE_CAPABILITIES]
+
+    @field_validator("capabilities", mode="after")
+    @classmethod
+    def _full_set_means_release(cls, v: list[str]) -> list[str]:
+        # A list naming everything this release has is not a narrowing: keep
+        # it empty so a later release's additions still reach this worker.
+        if v and set(v) >= set(RELEASE_NODE_CAPABILITIES):
+            return []
+        return v
 
     @field_validator("worker_tokens", "capabilities", mode="before")
     @classmethod
@@ -531,6 +548,33 @@ class TTTConfig(BaseModel):
     # never written here, so a rotation or revocation in a release reaches
     # every install. Use trusted_signing_keys(), not this field.
     plugin_signing_public_keys: list[str] = Field(default_factory=list)
+
+    @field_validator("plugin_signing_public_keys", mode="after")
+    @classmethod
+    def _only_added_keys(cls, v: list[str]) -> list[str]:
+        """Keep only well-formed keys the release doesn't supply itself, so a
+        release key (or a retired one) is never persisted as an extra and a
+        later revocation can't be undone by a saved copy."""
+        import re
+
+        owned = {
+            k.lower()
+            for k in (*RELEASE_SIGNING_PUBLIC_KEYS, *RETIRED_SIGNING_PUBLIC_KEYS)
+        }
+        kept: list[str] = []
+        for key in v:
+            key = str(key).strip().lower()
+            if key in owned or key in kept:
+                continue
+            if not re.fullmatch(r"[0-9a-f]{64}", key):
+                logging.getLogger(__name__).warning(
+                    "Ignoring [TTT] plugin_signing_public_keys entry %r: not a "
+                    "64-character hex Ed25519 public key",
+                    key,
+                )
+                continue
+            kept.append(key)
+        return kept
 
     def trusted_signing_keys(self) -> list[str]:
         """The release's signing keys plus any added here, without repeats."""

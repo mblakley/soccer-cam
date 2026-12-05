@@ -134,3 +134,47 @@ def test_licensed_models_trust_the_release_keys():
 
 def test_node_default_is_the_release_set():
     assert NodeConfig().advertised_capabilities() == list(RELEASE_NODE_CAPABILITIES)
+
+
+def test_a_release_key_is_never_kept_as_an_extra(tmp_path):
+    ttt = TTTConfig(
+        plugin_signing_public_keys=[RELEASE_SIGNING_PUBLIC_KEYS[0].upper(), OWN_KEY]
+    )
+    assert ttt.plugin_signing_public_keys == [OWN_KEY]
+
+
+def test_a_saved_release_key_does_not_survive_its_revocation(tmp_path, monkeypatch):
+    """Load and save without migrating first (e.g. an old file the editor
+    saves): the frozen key still isn't written, so revoking it works."""
+    path = _upgraded_install(tmp_path, f"['{OLD_KEY}']", "[]")
+    save_config(load_config(path), path)
+    assert OLD_KEY not in path.read_text(encoding="utf-8")
+    monkeypatch.setattr(config_module, "RELEASE_SIGNING_PUBLIC_KEYS", (NEW_KEY,))
+    assert OLD_KEY not in load_config(path).ttt.trusted_signing_keys()
+
+
+def test_malformed_and_non_string_keys_are_not_trusted():
+    ttt = TTTConfig(plugin_signing_public_keys=["not-hex", "ab" * 10, OWN_KEY])
+    assert ttt.plugin_signing_public_keys == [OWN_KEY]
+    raw, _ = migrate(
+        {
+            "SCHEMA": {"version": "4"},
+            "TTT": {"plugin_signing_public_keys": "[" + "1" * 64 + "]"},
+        }
+    )
+    assert raw["TTT"]["plugin_signing_public_keys"] == "[]"
+
+
+def test_an_explicit_empty_capability_list_keeps_its_old_meaning():
+    raw, _ = migrate({"SCHEMA": {"version": "4"}, "NODE": {"capabilities": "[]"}})
+    assert raw["NODE"]["capabilities"] == "['combine', 'trim']"
+
+
+def test_a_capability_the_release_dropped_is_not_advertised(monkeypatch):
+    node = NodeConfig(capabilities=["combine", "pipeline"])
+    monkeypatch.setattr(config_module, "RELEASE_NODE_CAPABILITIES", ("combine", "trim"))
+    assert node.advertised_capabilities() == ["combine"]
+
+
+def test_listing_every_capability_follows_the_release():
+    assert NodeConfig(capabilities=list(RELEASE_NODE_CAPABILITIES)).capabilities == []
