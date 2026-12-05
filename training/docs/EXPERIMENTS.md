@@ -226,6 +226,34 @@ qualifying setting is tried. The Pareto front (tiles against R15) is reported fo
 alone, routing alone and both. The adopted setting's hours per game are reported per device; a
 device meets the requirement only if they are at most 8 h.
 
+**Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
+Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
+(`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
+to the sweep. Same tracking grid, same adopt rule.
+
+**Preliminary result (SPC stride-8 window, 3-epoch B, 133 GT; decides nothing).** Hours per game
+are at stride 8 (13,143 detected frames), because the window was dumped at stride 8.
+
+| setting | tiles per frame | R10 | R15 | far R15 | Iris Xe h | X Elite h | 8 Gen 3 h |
+|---|---|---|---|---|---|---|---|
+| full frame | 60 | .707 | .789 | .763 | 23-33 | 8.0-9.8 | 7.3 |
+| tracked, cheapest within 3 points (conf .25, r0 3 m, v 10 m/s, sweep after 2 s and every 5 s, k 2) | 14.2 | .782 | .835 | .825 | 5.4-7.8 | 1.9-2.3 | 1.7 |
+| tracked, 9.8 tiles (k 1, sweep after 1 s) | 9.8 | .586 | .737 | .746 | 3.7-5.4 | | |
+| full frame + hn4 on near tiles (>= 12 px, scores x 0.35) | 41.9* | .699 | .789 | .763 | | | |
+| tracked + hn4 near tiles | 12.9* | .805 | .865 | .842 | 4.9-7.1* | | |
+
+\* Iris Xe cost units (hn4 at 0.45 of a B tile); hn4 is not measured on NPUs.
+
+- **Tracked tiles cost about a quarter of the tiles at no loss on this window.** The best settings
+  score above full frame, because the windows hide distractors from the tracker. That is the top
+  of a 256-setting grid on 133 labels, so it is partly selection: the median setting at 10-20
+  tiles scores R15 .53-.69. Two hypotheses (k 2) beat one (median R15 .74 against .69).
+- **hn4 on near tiles needs score calibration.** Unscaled, its scores (median top-1 .85 against
+  B's .47) pull the tracker onto near-field distractors (R15 .789 to .15 at >= 10 px). Scaled by
+  0.35 it costs nothing at >= 12 px, but saves only 30% of the Iris Xe cost.
+- **Stride.** On this window, stride 16 against stride 8: full frame R15 .774 against .789, R10
+  .684 against .707. The cheapest tracked setting within 3 points at stride 16 uses 16.9 tiles.
+
 **Result:** pending.
 
 ---

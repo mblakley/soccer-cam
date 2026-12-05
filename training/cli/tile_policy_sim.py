@@ -126,7 +126,6 @@ def px_per_m(geom, p) -> float:
 def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
     """Replay one causal policy. Returns visible candidates per frame and cost per frame."""
     near = tiles.ball_px >= route["near_px"] if route else np.zeros(tiles.n, bool)
-    tile_cost = np.where(near, route["cheap_cost"] if route else 1.0, 1.0)
     full = pol is None
     hyps: list[dict] = []
     since_sweep = math.inf
@@ -163,10 +162,17 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
         sweep = bool(sel.all())
         if sweep:
             since_sweep = 0.0
+        # sweep_cheap: every sweep runs on the cheap source (e.g. B at half resolution),
+        # windows on the full-detail one
+        routed = (
+            np.ones(tiles.n, bool)
+            if sweep and route and route.get("sweep_cheap")
+            else near
+        )
         vis = []
         for src, mask in (
-            (frames.get(f, []), sel & ~near),
-            (cheap.get(f, []), sel & near),
+            (frames.get(f, []), sel & ~routed),
+            (cheap.get(f, []), sel & routed),
         ):
             if not mask.any():
                 continue
@@ -174,7 +180,11 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
                 if (tiles.member(c.x, c.y) & mask).any():
                     vis.append(c)
         vis_all.append(vis)
-        cost.append(float(tile_cost[sel].sum()))
+        cost.append(
+            float(np.where(routed, route["cheap_cost"], 1.0)[sel].sum())
+            if route
+            else float(sel.sum())
+        )
         sweeps.append(sweep)
         if full:
             continue
@@ -248,6 +258,12 @@ def main() -> None:
         help="multiply the cheap model's scores (the two models' scores differ in scale)",
     )
     ap.add_argument("--cheap-tol", type=int, default=2, help="max frame offset to pair")
+    ap.add_argument(
+        "--sweep-cheap",
+        action="store_true",
+        help="sweeps run every tile on the cheap source; windows use --cands "
+        "(--near-pxs then routes window tiles too; use a huge value to route none)",
+    )
     ap.add_argument("--no-tracking", action="store_true", help="routing rows only")
     ap.add_argument("--stride-sub", type=int, default=1, help="keep every n-th frame")
     ap.add_argument("--gt-pad", type=int, default=100)
@@ -346,7 +362,12 @@ def main() -> None:
         for sc in (a.cheap_scales if cheap_raw else [])
     }
     routes = [None] + [
-        {"near_px": p, "cheap_cost": a.cheap_cost, "cheap_scale": sc}
+        {
+            "near_px": p,
+            "cheap_cost": a.cheap_cost,
+            "cheap_scale": sc,
+            "sweep_cheap": a.sweep_cheap,
+        }
         for p in a.near_pxs
         for sc in a.cheap_scales
     ]
