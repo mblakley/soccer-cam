@@ -206,7 +206,7 @@ every 40). Software HEVC decode of the 8K smoke clip (`tiny__h1.mp4`, PyAV 19, t
 detected frame, and it can run beside GPU or NPU inference. Pre/post is 10–17% of frame time
 (EXP-DEV-1). That leaves **about 0.9 s per frame of inference, or about 15 ms per tile at 60 tiles**.
 
-**Model.** B's best EMA checkpoint from the EXP-BALL-74 run (the 20:07 checkpoint, training still running at about epoch 4, copied from the server,
+**Model.** B's best EMA checkpoint from chain 2's arm B run (written at 20:07, best at epoch 2, while training was still running at about epoch 4; EXP-BALL-74 had not started), copied from the server,
 whose GPU was not used), exported at 512 with `rfdetr` 1.12.1 the way `device_bench export` does:
 `RFDETRSmall(resolution=512, pretrain_weights=..., num_classes=1).export(shape=(512, 512))`.
 The model has opset 17, 1,537 nodes and 28.5M parameters: 121 MB in fp32, 31 MB in int8. It is a
