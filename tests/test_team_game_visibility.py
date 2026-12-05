@@ -195,6 +195,51 @@ async def test_other_recordings_are_not_team_games(tmp_path, state):
     assert await _sink(tmp_path).team_game(str(group)) is False
 
 
+def _camera_file(name: str) -> dict:
+    return {
+        "file_path": f"{name}.mp4",
+        "start_time": "2026-07-11T10:56:44",
+        "end_time": "2026-07-11T11:56:44",
+        "status": "downloaded",
+        "metadata": {"camera_name": name},
+    }
+
+
+def _pinned_to_game(group: Path, *cameras: str) -> None:
+    _pin(
+        group,
+        ttt_recording_id=f"rec-{group.name}",
+        ttt_publication_game_id="game-1",
+        ttt_recording_scope={
+            "endpoint": "http://127.0.0.1:24680",
+            "team_id": "team-1",
+        },
+        files={f"{c}.mp4": _camera_file(c) for c in cameras},
+    )
+
+
+@pytest.mark.asyncio
+async def test_each_camera_of_a_two_camera_game_is_shared(tmp_path):
+    """A game filmed by two cameras is two groups, one per camera, both
+    pinned to the same game: both are team games."""
+    field = tmp_path / "2026.07.11-10.56.44"
+    endline = tmp_path / "2026.07.11-10.57.02"
+    _pinned_to_game(field, "Field cam")
+    _pinned_to_game(endline, "End line")
+    sink = _sink(tmp_path)
+    assert await sink.team_game(str(field)) is True
+    assert await sink.team_game(str(endline)) is True
+
+
+@pytest.mark.asyncio
+async def test_a_group_mixing_two_cameras_is_not_shared(tmp_path):
+    """Such a group is never attached to the game page, so it keeps the
+    usual visibility instead of being Unlisted with nowhere to play it."""
+    group = tmp_path / "2026.07.11-10.56.44"
+    _pinned_to_game(group, "Field cam", "End line")
+    assert await _sink(tmp_path).team_game(str(group)) is False
+
+
 # ---------------------------------------------------------------------------
 # The upload path
 # ---------------------------------------------------------------------------
