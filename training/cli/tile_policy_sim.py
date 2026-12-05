@@ -136,7 +136,15 @@ def px_per_m(geom, p) -> float:
 
 def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
     """Replay one causal policy. Returns visible candidates per frame and cost per frame."""
-    near = tiles.ball_px >= route["near_px"] if route else np.zeros(tiles.n, bool)
+    graded = route is not None and "tile_src" in route
+    if graded:
+        # graded scales: tile i takes its candidates from source tile_src[i] (0 = frames,
+        # j > 0 = cheap[j - 1]) at cost tile_cost[i]
+        srcs = [frames, *cheap]
+        tsrc, tcost = route["tile_src"], route["tile_cost"]
+        near = tsrc > 0
+    else:
+        near = tiles.ball_px >= route["near_px"] if route else np.zeros(tiles.n, bool)
     full = pol is None
     hyps: list[dict] = []
     since_sweep = math.inf
@@ -181,21 +189,27 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
             else near
         )
         vis = []
-        for src, mask in (
-            (frames.get(f, []), sel & ~routed),
-            (cheap.get(f, []), sel & routed),
-        ):
+        pairs = (
+            [(sv.get(f, []), sel & (tsrc == i)) for i, sv in enumerate(srcs)]
+            if graded
+            else [
+                (frames.get(f, []), sel & ~routed),
+                (cheap.get(f, []), sel & routed),
+            ]
+        )
+        for src, mask in pairs:
             if not mask.any():
                 continue
             for c in src:
                 if (tiles.member(c.x, c.y) & mask).any():
                     vis.append(c)
         vis_all.append(vis)
-        cost.append(
-            float(np.where(routed, route["cheap_cost"], 1.0)[sel].sum())
-            if route
-            else float(sel.sum())
-        )
+        if graded:
+            cost.append(float(tcost[sel].sum()))
+        elif route:
+            cost.append(float(np.where(routed, route["cheap_cost"], 1.0)[sel].sum()))
+        else:
+            cost.append(float(sel.sum()))
         sweeps.append(sweep)
         masks.append((sel, routed))
         if full:
@@ -431,6 +445,20 @@ def main() -> None:
         help="sweeps run every tile on the cheap source; windows use --cands "
         "(--near-pxs then routes window tiles too; use a huge value to route none)",
     )
+    ap.add_argument(
+        "--scale-dumps",
+        nargs="*",
+        default=[],
+        help="graded scales: <source tile px>=<source spec>, e.g. 1120=props:t1120.jsonl",
+    )
+    ap.add_argument(
+        "--min-input-pxs",
+        type=float,
+        nargs="*",
+        default=[],
+        help="graded scales: each tile takes the largest source tile that keeps the expected "
+        "ball at least this many px at the 512 model input",
+    )
     ap.add_argument("--no-tracking", action="store_true", help="routing rows only")
     ap.add_argument("--stride-sub", type=int, default=1, help="keep every n-th frame")
     ap.add_argument("--gt-pad", type=int, default=100)
@@ -553,6 +581,40 @@ def main() -> None:
         for p in a.near_pxs
         for sc in a.cheap_scales
     ]
+    scale_srcs, scale_px = [], []
+    for spec in a.scale_dumps:
+        px, _, src = spec.partition("=")
+        sraw, _ = load_source(src, seg_off)
+        missing = [f for f in ef if f not in sraw]
+        if missing:
+            raise SystemExit(f"{src} lacks {len(missing)} of the {len(ef)} frames")
+        scale_srcs.append(gate({f: sraw[f] for f in ef}, geom))
+        scale_px.append(float(px))
+    for m in a.min_input_pxs if scale_srcs else []:
+        tsrc = np.zeros(tiles.n, int)
+        tpx = np.full(tiles.n, float(tiles.size))
+        for j, px in enumerate(scale_px, start=1):
+            ok = (tiles.ball_px * 512.0 / px >= m) & (px > tpx)
+            tsrc[ok], tpx[ok] = j, px
+        routes.append(
+            {
+                "graded_m": m,
+                "graded_tiles": {
+                    str(int(px)): int((tpx == px).sum()) for px in sorted(set(tpx))
+                },
+                "tile_src": tsrc,
+                "tile_cost": (tiles.size / tpx) ** 2,
+            }
+        )
+
+    def src_for(route):
+        if route and "tile_src" in route:
+            return scale_srcs
+        return cheap_by_scale.get(route and route["cheap_scale"], {})
+
+    def shown(route):
+        return {k: v for k, v in (route or {}).items() if not isinstance(v, np.ndarray)}
+
     if a.inframe_policies:
         pols = [json.loads(line) for line in open(a.inframe_policies, encoding="utf-8")]
         inframe(
@@ -573,14 +635,14 @@ def main() -> None:
         vis, cost, sw, _ = run_policy(
             ef,
             frames,
-            cheap_by_scale.get(route and route["cheap_scale"], {}),
+            src_for(route),
             tiles,
             geom,
             a.fps,
             pol=None,
             route=route,
         )
-        evaluate({"policy": "full", **(route or {})}, vis, cost, sw)
+        evaluate({"policy": "full", **shown(route)}, vis, cost, sw)
     if a.no_tracking:
         return
     for route, cf, r0, v, ts, ps, bo, k in itertools.product(
@@ -601,14 +663,14 @@ def main() -> None:
         vis, cost, sw, _ = run_policy(
             ef,
             frames,
-            cheap_by_scale.get(route and route["cheap_scale"], {}),
+            src_for(route),
             tiles,
             geom,
             a.fps,
             pol=pol,
             route=route,
         )
-        evaluate({"policy": "tracked", **pol, **(route or {})}, vis, cost, sw)
+        evaluate({"policy": "tracked", **pol, **shown(route)}, vis, cost, sw)
 
 
 if __name__ == "__main__":
