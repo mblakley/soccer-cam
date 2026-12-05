@@ -16,7 +16,9 @@
   3. Champion (hn4 + v7) chains on the three games, about 20 GPU-h: to about 23:00 on 12-05.
   4. Arm A chains, about 20 GPU-h: to about 19:00 on 12-06. Its detections are then rescored with
      the human-only selector (ball_select and plan_camera only, minutes).
-  5. Then the detection-mask A/B (EXP-MASK-1), three short trainings: from about 19:00 on 12-06.
+  5. Then the detection-mask A/B (EXP-MASK-1): control vs M1, two short trainings and their evals,
+     about 2.5 h, from about 19:00 on 12-06. M1w was ruled out on CPU (EXPERIMENTS). After the
+     gate, a standing GPU queue runs pre-declared items back to back, so the GPU never idles.
   6. The gate winner's write-up also records whether its ONNX export runs under the DirectML
      provider, and its seconds per frame there: the GTX 1060 via DirectML, and the Iris Xe if
      available. Shipping detection will probably use onnxruntime-directml on any DX12 GPU

@@ -119,7 +119,25 @@ count above. **Adopted only if** it is no worse on the SPC-18k and SPC-134 detec
 **and** recovers on-line balls. If both variants pass, M1w wins (it removes the wedge). The
 winner is implemented.
 
-**Result of the A/B:** pending.
+**M1w is out before any training (2026-12-04, CPU).** `detection_mask_polygon` implements both
+variants (commits 238948bf, 762f1432). Counting human-labelled balls outside each mask:
+
+| set | human balls | control | M1 | M1w |
+|---|---|---|---|---|
+| SPC-18k | 823 | 41 | 33 | 228 |
+| SPC-134 | 134 | 1 | 1 | 19 |
+| training games | 2489 | 153 | 116 | 467 |
+
+M1 recovers what the counts above predicted (+8, +37). M1w masks 187 more SPC-18k balls than the
+control. On the frames they are goal-mouth play at the far goal, about 3.5 ball diameters past the
+drawn end line. Lens curvature bends the real goal line outward there, while the outline's end-line
+edge is straight. The wedge the far-margin lift adds behind the goal is therefore not only fetched
+balls: it is what keeps far goal-mouth play detectable. M1w would cut SPC-18k's ceiling by about 23
+points, which fails the pre-declared "no worse" condition, so it is not trained. The far end line
+needs a curved (or lens-aware) edge before any clip can work.
+
+**Result of the A/B (control vs M1):** pending. Both stores are built with the gate checkout's code
+and trained with arm A's recipe; it runs on the GPU queue after the gate chains.
 
 ---
 
