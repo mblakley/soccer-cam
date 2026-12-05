@@ -92,6 +92,22 @@ On CPU it matches all 40 of B's top-5 PyTorch candidates on 8 Spencerport frames
 
 ---
 
+## EXP-BALL-75 and EXP-BALL-76: meeting the overnight-on-a-laptop requirement at B's accuracy (backlog, pre-declared 2026-12-04)
+
+Both run once B has converged (EXP-BALL-74), against DECISIONS 2026-12-04 (ship requirement:
+about 1.1 s per detected frame on an integrated-GPU laptop). One line each until B's numbers are
+in:
+
+- **EXP-BALL-75, B windowed.** EXP-DEV-1's scan-and-track replay (`roi_tracking_sim.py`) on B's
+  full-frame candidates. B is a tiled box model, so a window is just a subset of tiles. Answer:
+  B's accuracy loss at 0.5x and 0.3x tiles. Cheap: CPU replay over one full-game B dump.
+- **EXP-BALL-76, a fast model trained on B's outputs.** B labels many unlabelled games. A
+  heatmap model sized to about 1 s per frame on the Iris Xe, by input width or channels, trains on
+  those labels plus the human labels. Speed is measured before training. It is adopted only if it
+  meets the speed requirement and its gate in-frame result is no more than 3 points below B's.
+
+---
+
 ## EXP-MASK-1: how many labelled balls the detection mask hides, and a pre-declared margin A/B (2026-12-04)
 
 **Question.** The detector only sees pixels inside the field mask (the field polygon, with the far

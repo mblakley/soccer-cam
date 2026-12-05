@@ -79,6 +79,29 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-04: Ship requirement for the ball model: a 90-minute game processed overnight on a laptop without a dedicated GPU, or a recent phone or tablet (Mark)
+
+**Mark's words:** "Ideally I want to be able to run on a laptop without a dedicated GPU, or a
+phone/tablet from the past 3 years, and have it process 90 minutes of video 'overnight'."
+
+**What it means in numbers.** Overnight is taken as 8 hours. A 90-minute game at the production
+stride (4, 19.47 fps) is about 26,300 detected frames, so the whole pipeline has about 1.1 s per
+detected frame on an integrated-GPU laptop, including decode.
+
+**Where the candidates stand (EXP-DEV-1, Iris Xe i7-1270P, best runtime):** the current heatmap
+model takes 4.24 s per frame (about 4x too slow). RF-DETR Small, arm B's architecture, takes
+10.67 s (about 10x). Windowed scan-and-track detection saves at most about 2x at the accuracy cost
+EXP-DEV-1 measured. Neither model meets the requirement today.
+
+**How it applies.** This is a ship requirement alongside the 90% in-frame release gate: a model
+ships only if it meets both. The gate keeps measuring the most accurate models (arm B first),
+because they show what accuracy is reachable. The shipped model may then need to be a fast model
+trained on the accurate model's outputs (the accurate model as the reference model), or the
+accurate model run windowed. Both are pre-declared in EXPERIMENTS (EXP-BALL-75, EXP-BALL-76) and
+queued behind B's convergence.
+
+---
+
 ## 2026-12-04: Release gate for the ball model: the ball stays in the rendered frame ≥90% of active play (Mark)
 
 **The gate (Mark).** A ball model ships only if, on held-out recent Reolink games that were not in
