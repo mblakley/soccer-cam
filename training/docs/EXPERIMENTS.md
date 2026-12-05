@@ -528,6 +528,20 @@ device meets the requirement only if they are at most 8 h.
   existing human ball labels in active play. Those labels are not a time-uniform sample, so the
   figure is used only for the paired comparison against full frame.
 
+**Added 2026-12-05, after EXP-DEV-4 and before any whole-game run: the Iris Xe cost is measured,
+not estimated.** EXP-DEV-4's best stack (OpenVINO GPU fp16, static batch 4, pre-processing on the
+GPU) runs a frame's tiles in batches of 4, so each frame's count rounds up to a multiple of 4. The
+tool reports `iris_s`, the mean over frames of 0.08 + 0.064 x (tiles rounded up to 4) seconds, or
+0.13 s (decode only) for a frame that runs no tile. That fits EXP-DEV-4's measured end-to-end 12 /
+16 / 60 tiles = 0.85 / 1.09-1.21 / 3.64-4.03 s (fit: 0.85 / 1.10 / 3.92). `iris_h` is that times the
+game's detected frames. **"Cheapest" in the adopt rule now means lowest `iris_s`**, not mean tiles.
+The NPU and phone hours stay on EXP-DEV-3's per-tile figures, with no batching assumed.
+
+Preliminary window, re-costed this way (stride 8, so 13,143 detected frames per game): full frame
+3.92 s per frame, 14.3 h. Tracked pick 1.08 s, 3.9 h. Tracked + B at 1120 on near tiles 0.82 s,
+3.0 h. Stride 4 doubles the frame count; whether the per-frame cost then falls (each window covers
+half the motion) is measured on the whole game.
+
 **Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
 Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
 (`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied

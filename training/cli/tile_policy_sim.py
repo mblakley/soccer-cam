@@ -47,6 +47,17 @@ import numpy as np
 from training.cli.roi_tracking_sim import RADII, gate, score
 
 BALL_M = 0.22  # ball diameter in meters, turns expected ball px into px per meter
+GAME_FRAMES = 105_138  # a 90-minute game at 19.47 fps
+
+
+def iris_xe_seconds(cost: np.ndarray) -> float:
+    """Mean end-to-end seconds per detected frame on the Iris Xe laptop (EXP-DEV-4's best
+    stack: OpenVINO GPU fp16, static batch 4, pre-processing on the GPU). A frame's tiles
+    run in batches of 4, so its count rounds up to a multiple of 4. Fit to the measured
+    12 / 16 / 60 tiles = 0.85 / 1.09-1.21 / 3.64-4.03 s; a frame that runs no tile still
+    decodes (0.13 s)."""
+    n4 = 4 * np.ceil(np.ceil(cost - 1e-9) / 4.0)
+    return float(np.where(n4 > 0, 0.08 + 0.064 * n4, 0.13).mean())
 
 
 def load_source(spec: str, seg_off: dict[str, int]) -> tuple[dict[int, list], int]:
@@ -506,6 +517,8 @@ def main() -> None:
             "tiles": round(float(cost.mean()), 2),
             "tiles_frac": round(float(cost.mean()) / tiles.n, 4),
             "sweep_frac": round(float(sweeps.mean()), 4),
+            "iris_s": round(iris_xe_seconds(cost), 3),
+            "iris_h": round(iris_xe_seconds(cost) * GAME_FRAMES / stride / 3600, 2),
             **{
                 f"{b}_{k}_R{r}": res[b][k][f"R{r}"]
                 for b in ("all", "near", "far")
