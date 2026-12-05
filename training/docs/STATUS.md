@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-04 — release-gate runs queued with dates; truth sets ready for labelling.*
+*Last updated: 2026-12-05 — EXP-DEV-4 (B laptop runtime); release-gate runs queued with dates; truth sets ready for labelling.*
+
+## 2026-12-05 — B on the Iris Xe laptop: 1.5x from batching and on-GPU pre-processing (EXP-DEV-4)
+
+- Best stack: static batch-4 export, resize + normalise inside the OpenVINO GPU graph, 2 requests in
+  flight. End to end (8K decode included) 3.6-4.0 s per detected frame at 60 tiles, against 6.0 s the
+  product's way. No accuracy cost. A 90-min game takes 27-29 h at stride 4 and 14 h at stride 8.
+- With EXP-BALL-75's tracked tiles (10-14 per frame) it takes 6.0-8.8 h at stride 4 and 3-4 h at
+  stride 8. That is the only way found to the 8 h laptop budget.
+- Ruled out on this laptop: int8 (compiles once the projector stays float, but is no faster and
+  breaks at fp16), CPU+GPU split, fewer queries or decoder layers, strips, fewer tiles and 0.8 scale
+  (-2.3 to -4.3 top-5).
+- Product follow-up: `detr_detector` should run B batched through OpenVINO, hard-failing on a silent
+  CPU fallback. DirectML is 2.4x slower on this GPU.
 
 ## 2026-12-04 — Release gate: truth sets ready, runs queued (plan with dates)
 

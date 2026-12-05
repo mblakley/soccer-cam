@@ -293,7 +293,7 @@ Fix (the Orchestrator's second option: move the drop to the plateau):
   checkpoint rule above (chain 2's 0.116 is the non-EMA number).
 ---
 
-## EXP-DEV-4: running B's tiles more efficiently on an integrated-GPU laptop (pre-declared 2026-12-05)
+## EXP-DEV-4: running B's tiles more efficiently on an integrated-GPU laptop (pre-declared and run 2026-12-05): batching and on-GPU pre-processing give 1.5x; 8 h needs tracked tiles too
 
 **Question (Mark):** "I'm more worried about inference time per frame - can you run other
 experiments using the original B model locally to see if we can improve inference time by using
@@ -341,7 +341,113 @@ the bench frame. Reported: ms per frame on the Iris Xe, and hours per 90-minute 
 (26,285 detected frames) and stride 8 (13,143), full frame and with EXP-BALL-75's tracked-tile
 reduction (about 10-14 tiles per frame), using the end-to-end per-frame cost, not inference alone.
 
-**Result:** pending.
+**Tool:** `training/cli/tile_runtime_bench.py` (`export`, `frames`, `acc`, `e2e`). OpenVINO 2026.5,
+ONNX Runtime 1.24, rfdetr 1.12.1. Per-inference times are medians after a 4 s warm-up. The first
+run after the GPU idles reads up to 2x slow, so short warm-ups overstate the cost. EXP-DEV-3's "91 ms"
+was close to warm.
+
+**Result 1: runtime, precision, batching (Iris Xe unless stated, ms per 512 tile).**
+
+| setting | ms per tile | per frame (60 tiles) | tile-set top-1 / top-5 |
+|---|---|---|---|
+| fp32 reference (OV CPU or GPU f32) | 145 (GPU f32) | 8.7 s | .533 / .683 |
+| OV GPU fp16, batch 1 (the product today, through OV) | 87-88 | 5.2 s | .538 / .683 |
+| OV GPU fp16, 2 or 4 async requests, batch 1 | 81-88 | 4.9-5.3 s | |
+| **OV GPU fp16, batch 4** (static batch at export) | **63-65** | **3.8 s** | same graph |
+| batch 2 / 8 / 16 | 68 / 64 / 68 | | |
+| ORT + OpenVINO EP, GPU FP16, batch 4 | 65 | 3.9 s | |
+| ORT DirectML, batch 1 / 4 | 155 / 161 | 9.3 s | |
+| weight-only int8 (NNCF), GPU fp16 | 92 | 5.5 s | .530 / .673 |
+| int8 (NNCF PTQ, projector 1x1 convs left in float), GPU fp16 | 70 | | **.003 / .003 (broken)** |
+| same int8, GPU f32 | 112 | | .528 / .665 |
+| same int8, CPU | | | .528 / .680 |
+| GPU fp16 batch 4 + CPU int8 (4 or 8 threads) at once | 66-68 combined | | |
+
+- **Batching is the runtime lever: 87 to 64 ms per tile (-27%), at no accuracy cost** (same
+  weights, same graph). It needs a static-batch export; OpenVINO cannot reshape this graph's batch
+  (the class-token concat is batch 1).
+- **fp16 costs nothing:** frame set top-5 .397 against fp32 .390 (+2 frames, -0).
+- **int8 does not help on the Iris Xe.** Leaving the projector's 1x1 convolutions in float
+  avoids EXP-DEV-3's compile failure (`ConvertWeightCompressedConv1x1ToMatmul`), but the model is
+  no faster than fp16 (70 against 65 ms). With fp16 activations its output is garbage, and with fp32
+  activations it is as slow as fp32. Weight-only int8 is slower. Calibrating took 43 min on the CPU,
+  so the broken layer was not narrowed down: even when it works, it is not faster.
+- **The CPU and the iGPU do not add up.** They share the package's power and memory bandwidth: with
+  the CPU running int8 tiles, the GPU slows from 65 to 77-88 ms, for 66-68 ms per tile combined.
+- **Fewer decoder queries or layers buy nothing:** 300 to 100 or 50 queries 84-86 ms, 3 to 1 or 2
+  layers 83-90 ms, against 84-88 (batch 1). The ViT backbone is the cost.
+- **ORT's OpenVINO EP matches native OpenVINO,** but on Windows it silently runs on the CPU (1.4 s
+  per tile, provider list "CPU" only) unless `onnxruntime.tools.add_openvino_win_libs` puts the
+  OpenVINO DLLs on the path. Any product use must hard-fail on that fallback.
+
+**Result 2: cost scales with input pixels.** At batch 4: 512 px 63 ms, 448 px 48, 384 px 37, which
+is about 0.24 µs per input pixel at every size. Strips are no cheaper per pixel (batch 1: 512x1024
+168 ms, 512x1536 316, 512x2048 447, 640x2048 583, against 2 x 84, 3 x 84, 4 x 84). So the only geometry
+levers are fewer tiles or a lower scale.
+
+**Result 3: geometry on the frame set** (300 Spencerport frames, fp16, top-1 and top-5 within 10 px;
+lost/gained = frames whose top-5 hit changed against fp32):
+
+| geometry | tiles | top-1 | top-5 | lost / gained | top-5 within 20 px |
+|---|---|---|---|---|---|
+| fp32, product (560, overlap 64, 15 x 4) | 60 | .220 | .390 | | .480 |
+| fp16, product, resize + normalise on the GPU | 60 | .220 | .390 | 0 / 0 | .477 |
+| control: 15 x 4 spread evenly (same count, other placement) | 60 | .200 | .387 | 14 / 13 | .473 |
+| 14 x 4, polygon filter | 54 | .233 | .363 | 18 / 10 | .447 |
+| 16 x 3 | 48 | .233 | .367 | 16 / 9 | .457 |
+| 14 x 3 (fit, overlap >= 48; band 1579 px tall) | 42 | .220 | .363 | 16 / 8 | .447 |
+| 14 x 3, polygon filter | 40 | .220 | .363 | 16 / 8 | .447 |
+| 640 px tiles to 512 (scale 0.8), 12 x 3 | 36 | .230 | .347 | 20 / 7 | .430 |
+| 560 px tiles to 448 (scale 0.8), product grid | 60 (77% of the pixels) | .210 | .353 | 17 / 6 | .437 |
+
+- **No geometry change meets the adopt rule.** Every one loses 2.3-4.3 points of top-5, while
+  top-1 holds or rises. The placement control shows the churn is large (27 of 300 frames change
+  either way at equal tile count, net 0). The fewer-tile settings all net -7 or -8 frames, and scale 0.8 nets -11 to -13 (42 tiles:
+  16 against 8, p about 0.15 alone, but every variant points the same way).
+- The product tiler spends a fourth row of tiles on 27 px of band (1579 px tall against
+  3 x 496 + 64). An even 3-row fit covers it with 42 tiles at about 50 px overlap, but loses the
+  2.7 points above. The polygon filter drops only 2-3 tiles on this game, the bands being mostly field.
+- Scale 0.8 (both ways) loses more (3.7-4.3 points). It is not a lever.
+
+**Result 4: end to end on this laptop** (PyAV HEVC 8K decode of every frame, tiling, inference,
+merge; threads overlap; seconds per detected frame, steady state, bench clip):
+
+| stack | tiles | stride 4 | stride 8 |
+|---|---|---|---|
+| batch 1, CPU resize/normalise (the product's way) | 60 | 6.04 s | |
+| batch 4, CPU resize/normalise | 60 | 4.81 | 4.54 |
+| **batch 4, resize/normalise on the GPU, 2 requests in flight** | 60 | **3.64-4.03** | **3.82** |
+| same | 10 (runs as 12: batch padding) | 0.82 | 0.82 |
+| same | 12 | 0.85 | |
+| same | 14 (runs as 16) | 1.21 | 1.09 |
+
+Decode is not the bottleneck: decode + tiling alone runs at 0.41 s per detected frame with CPU
+normalisation and 0.13 s with GPU normalisation, overlapped. The CPU normalisation (60 float tiles) was
+costing the GPU through the shared power budget: 4.81 against 4.03 s.
+
+**Hours per 90-minute game on the Iris Xe laptop** (26,285 detected frames at stride 4, 13,143 at
+stride 8; end-to-end cost, nothing added):
+
+| stack | stride 4 | stride 8 |
+|---|---|---|
+| today's way (batch 1, CPU pre-processing), full frame | 44 h | 22 h |
+| **best stack, full frame (60 tiles)** | **27-29 h** | **14 h** |
+| best stack + EXP-BALL-75 tracked tiles (10-14 tiles) | 6.0-8.8 h | 3.0-4.0 h |
+
+**Conclusions:**
+1. **Adopted:** a static batch-4 export, resize and normalisation inside the GPU graph (uint8 tiles
+   in), and 2 requests in flight. That is 1.5x end to end at no accuracy cost (frame set 0 lost / 0
+   gained). Full frame is still about 3.5x over the 8 h budget.
+2. **Not adopted:** int8 on the iGPU (not faster; broken at fp16), CPU+GPU split (no gain), fewer
+   queries or decoder layers (no gain), strips (no gain per pixel), fewer or larger tiles and scale
+   0.8 (2.3-4.3 points of top-5).
+3. **The 8 h laptop requirement is met only with EXP-BALL-75's tracked tiles on this stack:** about
+   10-12 tiles per frame at stride 4 (6-6.2 h), or up to 14 at stride 8 (4 h). Tile counts should be
+   rounded to the batch (4), or the tracked path should use a batch-2 export (68 ms per tile), since a
+   10-tile frame runs as 12.
+4. **For the product** (`detr_detector` runs batch 1 through ORT): run B through OpenVINO (native,
+   or the ORT EP with its DLLs loaded and a hard failure on CPU fallback) with a batch-4 export and
+   on-device pre-processing. DirectML is 2.4x slower than OpenVINO on this GPU.
 
 ---
 
