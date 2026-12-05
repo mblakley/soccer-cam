@@ -36,8 +36,11 @@
   is above B's .784), so they come before A.
   - C's gate run is queued only if B and B_selB both fail. It runs ahead of A, and the current
     model's run stays as the baseline either way.
-  - The product cannot yet run C: a D-FINE ONNX export and parity check through the box-query
-    detector are needed, and they are prepared while B's gate runs, so the GPU does not wait.
+  - C is ready for the gate (2026-12-05 11:20). The box-query detector now accepts D-FINE's
+    logits-first export and its 0-1 input scaling. Parity on 8 Spencerport frames against chain
+    2's C proposals: 40 of 40 top-5 candidates within 3 px (median 0.08 px, max |dconf| .094), at
+    21.8 s per frame on the server CPU (60 tiles). Its gate item (`025_C_gate`) is staged but
+    not queued, and goes in only if B and B_selB both fail.
   - D would also need a class filter, because it is COCO zero-shot, and the product's box-query
     decoder counts every class as ball.
   9. The gate winner's write-up also records whether its ONNX runs under onnxruntime's DirectML
