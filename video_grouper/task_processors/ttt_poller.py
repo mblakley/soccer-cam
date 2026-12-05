@@ -332,6 +332,9 @@ class TTTPoller(PollingProcessor):
             return
         if item.kind == REPROCESS and item.status != "pending":
             if item.status in ("claimed", "running"):
+                if item.payload.get("kind") == "restart":
+                    await self._restart_in_flight(item, processor)
+                    return
                 # In-flight rows: handle cancel propagation + progress
                 # reporting inline. Light I/O, no queue needed.
                 await self._propagate_cancel_if_set(item)
@@ -393,6 +396,87 @@ class TTTPoller(PollingProcessor):
             )
             return
         if new_status in ("completed", "cancelled", "failed"):
+            self._reprocess_tracked.pop(req_id, None)
+
+    async def _restart_in_flight(self, item: WorkItem, processor) -> None:
+        """A restart this install claimed. Not applied yet (the service stopped,
+        or the claim's response was lost, between claim and apply): hand it to
+        the processor, which applies it once. Applied: report how far the
+        re-run has got, from the receipt, until TTT holds its final status.
+        """
+        from video_grouper.pipeline.reprocess import (
+            is_pipeline_running,
+            restart_progress,
+            restart_receipt,
+            write_cancel_request,
+            write_restart_receipt,
+        )
+
+        req_id = item.id
+        group_dir = self._reprocess_tracked.get(req_id)
+        if group_dir is not None and not group_dir.is_dir():
+            self._reprocess_tracked.pop(req_id, None)  # removed: look again
+            group_dir = None
+        if group_dir is None:
+            group_dir = await self._resolve_reprocess_group_dir(item)
+            if group_dir is None:
+                # Ours but the folder is gone: the processor says so to TTT.
+                await processor.add_work(
+                    _TASKS[item.kind](ttt_id=item.id, payload=item.payload)
+                )
+                return
+            self._reprocess_tracked[req_id] = group_dir
+
+        receipt = restart_receipt(group_dir, req_id)
+        if receipt is None or not receipt.get("applied"):
+            await processor.add_work(
+                _TASKS[item.kind](ttt_id=item.id, payload=item.payload)
+            )
+            return
+
+        # A final verdict, once reached, is the one reported until TTT has it:
+        # the folder may move on meanwhile (a retried download, say).
+        progress = receipt.get("verdict") or restart_progress(group_dir, receipt)
+        status = progress["status"]
+        if status == "unknown":
+            return  # state.json could not be read this time; look next poll
+        if item.payload.get("cancel_requested") and status == "running":
+            if is_pipeline_running(group_dir):
+                # The runner stops at its next step boundary and reports
+                # pipeline_cancelled, which settles the request.
+                write_cancel_request(group_dir)
+                logger.info("reprocess: propagated cancel for %s", req_id)
+            else:
+                # No runner step to stop (waiting for the camera, the upload):
+                # the request ends here; the recording carries on as usual.
+                status = "cancelled"
+        if status != "running" and not receipt.get("verdict"):
+            write_restart_receipt(
+                group_dir, req_id, verdict={**progress, "status": status}
+            )
+        step = progress["step"]
+        if status == "running" and (
+            item.status == "running" and step == item.payload.get("current_step")
+        ):
+            return
+        try:
+            if status == "running":
+                await self.work.progress(item, step or "")
+            elif status == "completed":
+                await self.work.complete(item, {"outcome": progress["outcome"]})
+            elif status == "cancelled":
+                await self.work.cancelled(item)
+            else:
+                await self.work.fail(item, progress["error"])
+        except Exception as exc:
+            # Retried at the next listing: TTT accepts a repeated status.
+            logger.warning(
+                "reprocess: failed to report %s -> %s (%s)", req_id, status, exc
+            )
+            return
+        write_restart_receipt(group_dir, req_id, reported=status)
+        if status in ("completed", "cancelled", "failed"):
+            logger.info("reprocess: restart %s settled: %s", req_id, status)
             self._reprocess_tracked.pop(req_id, None)
 
     async def _resolve_reprocess_group_dir(self, item: WorkItem) -> Path | None:

@@ -1,6 +1,33 @@
 # Current Status
 
-*Last updated: 2026-12-04 — Ball detection reports when it runs on the CPU; the Windows installer cannot run it on a GPU (options measured).*
+*Last updated: 2026-12-05 — Restart requests from Team Tech Tools finish, and go to the install that holds the footage.*
+
+## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
+
+Free launch audit finding 5. A camera manager's **Restart from here** stayed "claimed" for good:
+the restart was applied, then reported `completed` straight from `claimed`, which TTT refuses
+(claimed -> running -> completed), so the request never settled and blocked any later restart. A
+second install of the same team also claimed the owner's request, found no folder and failed it.
+Branch `fix/restart-request-lifecycle`, with the matching TTT change (T3.111):
+- **The folder is looked up before claiming.** An install without the recording leaves the
+  request alone. Claims and reports carry this install's id; TTT gives a request only to the
+  install that downloaded the recording. A recording with no install on record goes to the first
+  install that has its footage, which then owns it.
+- **A restart completes when the re-run reaches a new upload**, not when it is applied: `running`
+  (with the step) until then; `completed` with outcome `uploaded`, or `upload_blocked` when
+  YouTube rejected the upload or is still processing it; or `failed` / `cancelled`. Any final
+  status from `claimed` goes through `running`.
+- **Applied once per request, reported until TTT has it.** A receipt in the recording folder
+  (`restart_request.json`) records the request, whether it was applied and the last status TTT
+  acknowledged. A service restart or a lost response resumes from it.
+- **Restart from Download fetches only the missing camera files.** Files still on disk are kept;
+  missing (or given-up) ones go back to pending. An unreachable camera is normal (at the field or
+  off): the request stays running, "waiting for camera", and never counts a strike. It fails only
+  when the camera answers and no longer has the files ("Camera no longer has N of M files") or a
+  download fails after it answered.
+- Tests: `tests/test_restart_request_lifecycle.py` (folders on disk, fake work source; includes the
+  two-install case), and `tests/integration/ttt/test_ttt_restart_request_lifecycle.py` against
+  the real TTT handler on a local stack (simulated folders, no camera, no YouTube).
 
 ## 2026-12-04 — Ball detection on the CPU is reported; the installer has no working GPU path
 

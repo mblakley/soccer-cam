@@ -266,6 +266,11 @@ def saved_session_path(storage_path: str | Path, api_base_url: str) -> Path:
     return per_endpoint
 
 
+def _machine_params(machine_id: str | None) -> dict[str, str]:
+    """``?machine_id=`` when this install knows its own id, else nothing."""
+    return {"machine_id": str(machine_id)} if machine_id else {}
+
+
 class TTTApiClient:
     """Client for the Team Tech Tools API.
 
@@ -1983,22 +1988,31 @@ class TTTApiClient:
     # Reprocess requests (cross-network reprocess flow)
     # ------------------------------------------------------------------
 
-    def get_reprocess_queue(self) -> list[dict[str, Any]]:
-        """Pending + this-user's in-flight reprocess requests across all
-        teams the caller is a camera_manager for.
+    def get_reprocess_queue(
+        self, machine_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Pending requests for this install (and untargeted ones) plus this
+        install's in-flight ones, across the teams the caller manages cameras for.
+
+        ``machine_id`` is this install's own id: a request is for the install
+        that holds the recording's footage. Servers that don't know the
+        parameter ignore it.
 
         GET {api_base_url}/api/internal/reprocess-requests/queue
         """
         url = f"{self.api_base_url}/api/internal/reprocess-requests/queue"
-        return self._request("GET", url)
+        return self._request("GET", url, params=_machine_params(machine_id))
 
-    def claim_reprocess_request(self, request_id: str) -> dict[str, Any]:
-        """Atomically claim a pending request — only one camera-manager wins.
+    def claim_reprocess_request(
+        self, request_id: str, machine_id: str | None = None
+    ) -> dict[str, Any]:
+        """Atomically claim a pending request; only one install wins. Claiming
+        again from the install that holds it returns the row.
 
         POST {api_base_url}/api/internal/reprocess-requests/{request_id}/claim
         """
         url = f"{self.api_base_url}/api/internal/reprocess-requests/{request_id}/claim"
-        return self._request("POST", url)
+        return self._request("POST", url, params=_machine_params(machine_id))
 
     def update_reprocess_status(
         self,
@@ -2006,8 +2020,14 @@ class TTTApiClient:
         status: str,
         current_step: str | None = None,
         error_message: str | None = None,
+        *,
+        outcome: str | None = None,
+        machine_id: str | None = None,
     ) -> dict[str, Any]:
         """Advance the lifecycle column (claimed → running → completed/cancelled/failed).
+
+        ``outcome`` (with ``completed`` only): ``uploaded`` or ``upload_blocked``.
+        Repeating the current status is accepted, so a lost response is retried.
 
         POST {api_base_url}/api/internal/reprocess-requests/{request_id}/status
         """
@@ -2017,7 +2037,9 @@ class TTTApiClient:
             body["current_step"] = current_step
         if error_message is not None:
             body["error_message"] = error_message
-        return self._request("POST", url, json=body)
+        if outcome is not None:
+            body["outcome"] = outcome
+        return self._request("POST", url, json=body, params=_machine_params(machine_id))
 
     def get_camera_recording(self, recording_id: str) -> dict[str, Any]:
         """Fetch a single recording by id — used by the reprocess flow to

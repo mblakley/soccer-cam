@@ -115,7 +115,8 @@ class IWorkSource(Provider, ABC):
         - ``clip``: ``{"url": <where the clips are>, "notes": <str | None>}``
         - ``highlight_reel``: ``{"file_path": <local file>, "youtube_video_id": <id>}``
         - ``process_recording``: the job's result (e.g. ``{"youtube_url": ...}``), as is
-        - ``reprocess``: ``{}``
+        - ``reprocess``: ``{}``, or for a restart ``{"outcome": "uploaded" |
+          "upload_blocked"}`` (how the re-run's new upload ended)
         """
 
     @abstractmethod

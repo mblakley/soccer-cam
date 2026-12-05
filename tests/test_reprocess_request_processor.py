@@ -78,8 +78,12 @@ def _seed_group(storage, file_group: str, state_status: str = "pipeline_complete
     return g
 
 
-def _task():
-    return ReprocessRequestTask(ttt_id="req-1", payload={"id": "req-1"})
+def _task(status="pending"):
+    # As the queue lists it: the row, with its recording and status.
+    return ReprocessRequestTask(
+        ttt_id="req-1",
+        payload={"id": "req-1", "recording_id": "rec-1", "status": status},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -95,11 +99,12 @@ async def test_process_item_claims_and_writes_marker(tmp_path: Path):
 
     await proc.process_item(_task())
 
-    # claim, then the recording of the claimed request; a stabilization
-    # request reports nothing more (the pipeline picks the marker up).
+    # The recording first (is its footage here?), then the claim; a
+    # stabilization request reports nothing more (the pipeline picks the
+    # marker up).
     assert work.calls == [
-        WorkCall("claim", REPROCESS, "req-1"),
         WorkCall("details", REPROCESS, "req-1"),
+        WorkCall("claim", REPROCESS, "req-1"),
     ]
     local = json.loads((group / "reprocess_request.json").read_text())
     assert local["stabilization_strength"] == "extreme"
@@ -120,49 +125,101 @@ async def test_process_item_claim_failure_is_quiet(tmp_path: Path):
     await proc.process_item(_task())
 
     assert not (tmp_path / _GROUP / "reprocess_request.json").exists()
-    assert work.called("details") == []
+    assert work.called("fail") == []
 
 
 @pytest.mark.asyncio
 async def test_process_item_lost_claim_is_quiet(tmp_path: Path):
     _seed_group(tmp_path, _GROUP)
-    work = FakeWorkSource(claims={"req-1": None})
+    work = _mk_work()
+    work.claims["req-1"] = None
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(_task())
 
     assert not (tmp_path / _GROUP / "reprocess_request.json").exists()
-    assert [c.verb for c in work.calls] == ["claim"]
+    assert [c.verb for c in work.calls] == ["details", "claim"]
 
 
 @pytest.mark.asyncio
-async def test_process_item_missing_local_dir_reports_failure(tmp_path: Path):
-    # The recording's file_group is not present locally.
-    work = _mk_work(_claimed(stabilization_strength="heavy"))
+async def test_footage_held_elsewhere_leaves_the_request_alone(tmp_path: Path):
+    """Two installs (free launch audit finding 5): this one does not hold the
+    recording's folder. It must neither claim nor fail the request, so the
+    install that holds the footage still gets it."""
+    work = _mk_work(_claimed(kind="restart", phases={"from_step": "upload"}))
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(_task())
+
+    assert [c.verb for c in work.calls] == ["details"]
+    assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_own_request_whose_folder_is_gone_reports_failure(tmp_path: Path):
+    """A request this install already claimed (TTT names the claiming
+    install), whose folder has since gone: that one is ours to fail."""
+    work = _mk_work(
+        _claimed(
+            kind="restart", phases={"from_step": "upload"}, claimed_machine_id="m-pk"
+        )
+    )
+    proc = _mk_processor(tmp_path, work)
+
+    await proc.process_item(_task(status="claimed"))
 
     (call,) = work.called("fail")
     assert call.id == "req-1"
-    assert "local" in call.args[0].lower()
+    assert "no longer" in call.args[0].lower()
 
 
 @pytest.mark.asyncio
-async def test_process_item_recording_fetch_error_reports_failure(tmp_path: Path):
-    _seed_group(tmp_path, _GROUP)
-    work = _mk_work(errors={"details": RuntimeError("404")})
+async def test_in_flight_without_a_named_install_is_not_failed_here(tmp_path: Path):
+    """Claimed before installs named themselves: it may be another install's
+    request, so a missing folder here is no reason to fail it."""
+    work = _mk_work(_claimed(kind="restart", phases={"from_step": "upload"}))
+    proc = _mk_processor(tmp_path, work)
+
+    await proc.process_item(_task(status="claimed"))
+
+    assert work.called("fail") == []
+
+
+@pytest.mark.asyncio
+async def test_a_folder_without_state_is_not_the_footage(tmp_path: Path):
+    """An empty or leftover folder of the same name does not hold the
+    recording: the request is left for the install that does."""
+    (tmp_path / _GROUP).mkdir()
+    work = _mk_work(_claimed(kind="restart", phases={"from_step": "upload"}))
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(_task())
 
-    assert len(work.called("fail")) == 1
+    assert [c.verb for c in work.calls] == ["details"]
+
+
+@pytest.mark.asyncio
+async def test_process_item_recording_fetch_error_is_retried(tmp_path: Path):
+    """TTT could not be asked about the recording: nothing is claimed or
+    failed, and the queue retries the item."""
+    _seed_group(tmp_path, _GROUP)
+    work = _mk_work(errors={"details": RuntimeError("502")})
+    proc = _mk_processor(tmp_path, work)
+
+    with pytest.raises(RuntimeError):
+        await proc.process_item(_task())
+
+    assert work.called("claim") == []
+    assert work.called("fail") == []
     assert not (tmp_path / _GROUP / "reprocess_request.json").exists()
 
 
 @pytest.mark.asyncio
 async def test_failure_report_error_is_logged_not_raised(tmp_path: Path):
-    work = _mk_work(errors={"fail": RuntimeError("502")})
+    _seed_group(tmp_path, _GROUP)
+    work = _mk_work(
+        _claimed(kind="restart", phases={}), errors={"fail": RuntimeError("502")}
+    )
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(_task())  # must not raise
@@ -184,9 +241,9 @@ async def test_no_work_source_claims_nothing(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_through_the_ttt_work_source(tmp_path: Path):
-    """Wiring: the recording is looked up from the CLAIMED row (the queued
-    payload carries only the id) and the TTT calls are the ones made before
-    the port."""
+    """Wiring: the recording is looked up from the listed row BEFORE the
+    claim, the claim names this install, and a final status from claimed goes
+    through running."""
     group = _seed_group(tmp_path, _GROUP)
     client = MagicMock()
     client.claim_reprocess_request.return_value = _claimed(kind="restart", phases={})
@@ -195,14 +252,17 @@ async def test_through_the_ttt_work_source(tmp_path: Path):
 
     await proc.process_item(_task())
 
-    client.claim_reprocess_request.assert_called_once_with("req-1")
+    client.claim_reprocess_request.assert_called_once_with("req-1", None)
     client.get_camera_recording.assert_called_once_with("rec-1")
-    client.update_reprocess_status.assert_called_once_with(
-        "req-1",
-        "failed",
-        None,
-        "restart request missing required from_step field",
-    )
+    assert [c.args for c in client.update_reprocess_status.call_args_list] == [
+        ("req-1", "running", None, None),
+        (
+            "req-1",
+            "failed",
+            None,
+            "restart request missing required from_step field",
+        ),
+    ]
     assert not (group / "reprocess_request.json").exists()
 
 

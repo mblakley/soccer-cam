@@ -54,6 +54,13 @@ def _outcome(work) -> tuple[str, tuple]:
     return call.verb, call.args
 
 
+def _restart_running(work) -> bool:
+    """A restart was applied: reported running, nothing final yet."""
+    return bool(work.called("progress")) and not [
+        c for c in work.calls if c.verb in ("complete", "fail", "cancelled")
+    ]
+
+
 def _seed_group(storage, file_group, status="pipeline_complete"):
     g = storage / file_group
     g.mkdir(parents=True)
@@ -88,7 +95,9 @@ async def test_phase_correction_applies_human_phases_and_repushes(
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-1", payload={"id": "req-1"})
+        ReprocessRequestTask(
+            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
+        )
     )
 
     # local phases overwritten, source=human
@@ -117,7 +126,9 @@ async def test_phase_correction_no_times_reports_failure(
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-1", payload={"id": "req-1"})
+        ReprocessRequestTask(
+            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
+        )
     )
 
     assert _outcome(work)[0] == "fail"
@@ -135,7 +146,9 @@ async def test_phase_correction_repush_skipped_when_no_session(
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-1", payload={"id": "req-1"})
+        ReprocessRequestTask(
+            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
+        )
     )
 
     # still applied locally + completed; the sink was offered them and declined
@@ -168,7 +181,9 @@ async def test_verify_phases_calls_callback_and_completes(
     proc.on_verify_phases = _cb
 
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-v", payload={"id": "req-v"})
+        ReprocessRequestTask(
+            ttt_id="req-v", payload={"id": "req-v", "recording_id": "rec-1"}
+        )
     )
 
     assert str(called["group_dir"]) == str(group)
@@ -189,7 +204,9 @@ async def test_verify_phases_without_callback_reports_failure(tmp_path: Path):
     proc = _mk_processor(tmp_path, work)  # on_verify_phases stays None
 
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-v", payload={"id": "req-v"})
+        ReprocessRequestTask(
+            ttt_id="req-v", payload={"id": "req-v", "recording_id": "rec-1"}
+        )
     )
 
     assert _outcome(work)[0] == "fail"
@@ -214,7 +231,9 @@ async def test_stabilization_row_unchanged_by_dispatch(
     proc = _mk_processor(tmp_path, work)
 
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-2", payload={"id": "req-2"})
+        ReprocessRequestTask(
+            ttt_id="req-2", payload={"id": "req-2", "recording_id": "rec-1"}
+        )
     )
 
     marker = json.loads((group / "reprocess_request.json").read_text())
@@ -248,7 +267,9 @@ async def test_truncated_start_reruns_and_repushes(
     monkeypatch.setattr(pgs, "_run_detector", fake_run)
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-1", payload={"id": "req-1"})
+        ReprocessRequestTask(
+            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
+        )
     )
 
     assert seen == {"ts": True, "te": False}
@@ -288,7 +309,9 @@ async def test_truncated_end_reruns_with_end_flag(
     monkeypatch.setattr(pgs, "_run_detector", fake_run)
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-1", payload={"id": "req-1"})
+        ReprocessRequestTask(
+            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
+        )
     )
 
     assert seen == {"ts": False, "te": True}
@@ -341,12 +364,14 @@ async def test_restart_trim_sets_combined_state(tmp_path: Path, monkeypatch):
 
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+        ReprocessRequestTask(
+            ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
+        )
     )
 
     state = json.loads((group / "state.json").read_text())
     assert state["status"] == "combined"
-    assert _outcome(work)[0] == "complete"
+    assert _restart_running(work)
     assert not (group / "reprocess_request.json").exists()
 
 
@@ -376,7 +401,9 @@ async def test_restart_trim_fails_when_match_info_not_populated(
 
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+        ReprocessRequestTask(
+            ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
+        )
     )
 
     assert _outcome(work)[0] == "fail"
@@ -426,7 +453,9 @@ async def test_restart_pipeline_step_invalidates_manifest_and_queues(
 
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+        ReprocessRequestTask(
+            ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
+        )
     )
 
     # Manifest: field_detect stays complete; ball_detect + render reset to pending
@@ -445,7 +474,7 @@ async def test_restart_pipeline_step_invalidates_manifest_and_queues(
     rr = _json.loads((group / "reprocess_request.json").read_text())
     assert "ttt:restart:ball_detect" in rr["requested_by"]
 
-    assert _outcome(work)[0] == "complete"
+    assert _restart_running(work)
 
 
 @pytest.mark.asyncio
@@ -458,12 +487,14 @@ async def test_restart_pipeline_step_with_preset(tmp_path: Path, monkeypatch):
 
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+        ReprocessRequestTask(
+            ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
+        )
     )
 
     rr = _json.loads((group / "reprocess_request.json").read_text())
     assert rr.get("config_preset") == "homegrown"
-    assert _outcome(work)[0] == "complete"
+    assert _restart_running(work)
 
 
 @pytest.mark.asyncio
@@ -474,7 +505,9 @@ async def test_restart_pipeline_step_invalid_preset_reports_failure(tmp_path: Pa
 
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+        ReprocessRequestTask(
+            ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
+        )
     )
 
     assert _outcome(work)[0] == "fail"
@@ -488,12 +521,14 @@ async def test_restart_upload_sets_pipeline_complete(tmp_path: Path):
 
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+        ReprocessRequestTask(
+            ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
+        )
     )
 
     state = json.loads((group / "state.json").read_text())
     assert state["status"] == "pipeline_complete"
-    assert _outcome(work)[0] == "complete"
+    assert _restart_running(work)
 
 
 @pytest.mark.asyncio
@@ -510,23 +545,38 @@ async def test_restart_missing_from_step_reports_failure(tmp_path: Path):
 
     proc = _mk_processor(tmp_path, work)
     await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+        ReprocessRequestTask(
+            ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
+        )
     )
 
     assert _outcome(work)[0] == "fail"
 
 
 @pytest.mark.asyncio
-async def test_restart_completion_always_reported(tmp_path: Path):
-    """Completion status is always reported, even for unknown step IDs."""
-    _seed_group(tmp_path, "grp-1", status="pipeline_complete")
-    # "upload" is a known step that always succeeds
+async def test_restart_reports_running_not_completed(tmp_path: Path):
+    """Free launch audit finding 5: applying a restart is not completing it.
+    The request goes to running (with a step) and stays in flight until the
+    re-run reaches a new upload; the receipt records it was applied once."""
+    _seed_group(tmp_path, "grp-1", status="complete")
     work = _mk_work(_restart_claim("upload"))
 
     proc = _mk_processor(tmp_path, work)
-    await proc.process_item(
-        ReprocessRequestTask(ttt_id="req-r", payload={"id": "req-r"})
+    task = ReprocessRequestTask(
+        ttt_id="req-r", payload={"id": "req-r", "recording_id": "rec-1"}
     )
+    await proc.process_item(task)
 
-    assert _outcome(work) == ("complete", ({},))
-    assert [c.id for c in work.called("complete")] == ["req-r"]
+    assert _restart_running(work)
+    receipt = json.loads((tmp_path / "grp-1" / "restart_request.json").read_text())
+    assert receipt["req-r"]["applied"] is True
+    assert receipt["req-r"]["reported"] == "running"
+    state = json.loads((tmp_path / "grp-1" / "state.json").read_text())
+    assert state["status"] == "pipeline_complete"
+
+    # The same request again (a lost claim response, a service restart):
+    # not applied a second time.
+    (tmp_path / "grp-1" / "state.json").write_text(json.dumps({"status": "complete"}))
+    await proc.process_item(task)
+    state = json.loads((tmp_path / "grp-1" / "state.json").read_text())
+    assert state["status"] == "complete"

@@ -1,6 +1,13 @@
-"""ReprocessRequestProcessor — claims a reprocess request, resolves
-the recording's local group dir, writes the marker the local
+"""ReprocessRequestProcessor — finds the recording's local group dir,
+claims the reprocess request, writes the marker the local
 pipeline_processor honors.
+
+A request is for the install that holds the recording's footage. The folder
+is looked up BEFORE claiming: an install that doesn't have it leaves the
+request alone (it never fails it), so the owning install still gets it. A
+restart keeps a receipt in the folder (``restart_request.json``) so it is
+applied at most once per request, whatever happens to the service or the
+network in between; the poller reports the re-run's progress from there.
 
 Requests arrive from the work source (``IWorkSource``, kind ``reprocess``)
 via the work poller; claim / details (the recording) / complete / fail go
@@ -22,13 +29,25 @@ from pathlib import Path
 
 from ..integrations.work import REPROCESS, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
-from ..pipeline.reprocess import apply_restart, nudge_to_reprocess
+from ..pipeline.reprocess import (
+    apply_restart,
+    nudge_to_reprocess,
+    restart_progress,
+    restart_receipt,
+    write_restart_receipt,
+)
 from ..utils.config import Config
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
 from .tasks.ttt.reprocess_request_task import ReprocessRequestTask
 
 logger = logging.getLogger(__name__)
+
+
+def _now_iso() -> str:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).isoformat()
 
 
 class ReprocessRequestProcessor(QueueProcessor):
@@ -75,11 +94,28 @@ class ReprocessRequestProcessor(QueueProcessor):
 
         async def _do_work() -> None:
             ttt_id = item.ttt_id
+            listed_status = str(item.payload.get("status") or "pending")
+            listed = WorkItem(REPROCESS, ttt_id, item.payload, status=listed_status)
+
+            # Find the footage before claiming. A recording another install
+            # holds is that install's request: leave it alone (claiming and then
+            # failing it here used to kill the owner's request).
+            found, recording = await self._find_group_dir(listed)
+            if found is None and recording is None:
+                # Could not ask TTT about the recording: let the queue retry
+                # rather than drop a request that may be ours.
+                raise RuntimeError(f"reprocess: could not look up request {ttt_id}")
+            mine = listed_status in ("claimed", "running")
+            if found is None and not mine:
+                logger.info(
+                    "reprocess: %s is for a recording this install does not hold; "
+                    "leaving it for the install that does",
+                    ttt_id,
+                )
+                return
 
             try:
-                claimed = await self.work.claim(
-                    WorkItem(REPROCESS, ttt_id, item.payload)
-                )
+                claimed = await self.work.claim(listed)
             except Exception as exc:
                 # Lost the race or the row is gone — quiet success.
                 logger.debug("reprocess: claim %s failed (%s)", ttt_id, exc)
@@ -87,16 +123,32 @@ class ReprocessRequestProcessor(QueueProcessor):
             if claimed is None:
                 logger.debug("reprocess: claim %s lost to another worker", ttt_id)
                 return
-            # From here on the request is the claimed row.
-            request = WorkItem(REPROCESS, ttt_id, claimed, status="claimed")
+            # From here on the request is the claimed row (a repeated claim by
+            # this install returns it as it stands: claimed or running).
+            claimed = {**item.payload, **claimed}
+            request = WorkItem(
+                REPROCESS,
+                ttt_id,
+                claimed,
+                status=str(claimed.get("status") or "claimed"),
+            )
 
-            group_dir = await self._resolve_group_dir(request)
+            group_dir = found
             if group_dir is None:
+                if not claimed.get("claimed_machine_id"):
+                    # TTT does not record which install claimed it (claimed
+                    # before installs named themselves): it may be another
+                    # install's, so it isn't this one's to fail.
+                    logger.info(
+                        "reprocess: %s is in flight without a named install and "
+                        "its footage is not here; leaving it",
+                        ttt_id,
+                    )
+                    return
                 await self._report_failure(
                     request,
-                    "Could not resolve local recording_group_dir for this "
-                    "recording. Make sure the camera-manager box has the "
-                    "source video.",
+                    "The recording's folder is no longer on the computer that "
+                    "downloaded it.",
                 )
                 return
 
@@ -116,7 +168,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                 await self._handle_truncated(request, group_dir, kind)
                 return
             if kind == "restart":
-                await self._handle_restart(request, group_dir)
+                await self._handle_restart(request, group_dir, recording or {})
                 return
 
             local_request = {
@@ -303,7 +355,9 @@ class ReprocessRequestProcessor(QueueProcessor):
     # Restart handler (kind="restart")
     # ------------------------------------------------------------------
 
-    async def _handle_restart(self, request: WorkItem, group_dir: Path) -> None:
+    async def _handle_restart(
+        self, request: WorkItem, group_dir: Path, recording: dict
+    ) -> None:
         """Handle a TTT-initiated pipeline restart from a specific step.
 
         The request's ``phases`` field is reused as a generic payload:
@@ -311,6 +365,10 @@ class ReprocessRequestProcessor(QueueProcessor):
         ``from_step`` is one of: "download", "combine", "trim", a pipeline
         manifest step id (e.g. "ball_detect", "render"), or "upload".
         ``config_preset`` is an optional preset name ("homegrown", "autocam").
+
+        Applied once per request (the receipt says so), then reported
+        ``running``. The request completes when the re-run reaches a new upload
+        (the poller reports that, from :func:`restart_progress`), not here.
         """
         payload = request.payload.get("phases") or {}
         from_step = str(payload.get("from_step") or "").strip()
@@ -322,39 +380,116 @@ class ReprocessRequestProcessor(QueueProcessor):
             )
             return
 
-        try:
-            apply_restart(
+        receipt = restart_receipt(group_dir, request.id)
+        if (receipt is None or not receipt.get("applied")) and request.payload.get(
+            "cancel_requested"
+        ):
+            # Cancelled before it was applied (say while the service was off):
+            # nothing to undo, and the recording is left as it was.
+            write_restart_receipt(group_dir, request.id, from_step=from_step)
+            try:
+                await self.work.cancelled(request)
+                write_restart_receipt(group_dir, request.id, reported="cancelled")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("restart: could not report cancelled (%s)", exc)
+            return
+        if receipt is None or not receipt.get("applied"):
+            # A crash between apply_restart and the receipt's applied=True
+            # applies it again on the next start: each restart only resets
+            # state to where its re-run begins, so applying it twice in a row,
+            # with nothing run in between, leaves the same state.
+            write_restart_receipt(
                 group_dir,
+                request.id,
+                from_step=from_step,
+                config_preset=config_preset,
+                applied=False,
+            )
+            try:
+                info = apply_restart(
+                    group_dir,
+                    from_step,
+                    config_preset,
+                    storage_path=self.storage_path,
+                    requested_by=f"ttt:restart:{from_step}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "restart: %s failed (from_step=%r): %s",
+                    group_dir.name,
+                    from_step,
+                    exc,
+                )
+                write_restart_receipt(group_dir, request.id, failed=str(exc))
+                await self._report_failure(
+                    request, f"restart from {from_step!r} failed: {exc}"
+                )
+                return
+            receipt = write_restart_receipt(
+                group_dir,
+                request.id,
+                applied=True,
+                applied_at=_now_iso(),
+                **(info or {}),
+            )
+            await self._reset_steps(group_dir, recording, from_step)
+            logger.info(
+                "restart: applied from_step=%r preset=%r to %s",
                 from_step,
                 config_preset,
-                storage_path=self.storage_path,
-                requested_by=f"ttt:restart:{from_step}",
+                group_dir.name,
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "restart: %s failed (from_step=%r): %s", group_dir.name, from_step, exc
-            )
-            await self._report_failure(
-                request, f"restart from {from_step!r} failed: {exc}"
-            )
-            return
 
+        step = restart_progress(group_dir, receipt).get("step") or from_step
         try:
-            await self.work.complete(request, {})
+            await self.work.progress(request, step)
+            write_restart_receipt(group_dir, request.id, reported="running")
         except Exception as exc:  # noqa: BLE001
-            logger.warning("restart: could not report completion (%s)", exc)
-        logger.info(
-            "restart: applied from_step=%r preset=%r to %s",
-            from_step,
-            config_preset,
-            group_dir.name,
-        )
+            # The poller reports it again from the receipt.
+            logger.warning("restart: could not report running (%s)", exc)
+
+    async def _reset_steps(
+        self, group_dir: Path, recording: dict, from_step: str
+    ) -> None:
+        """Show the steps the restart re-runs as pending on the recording, so
+        the old result (a failed upload, say) stops reading as current. Best
+        effort: the steps report themselves again as they run."""
+        steps = [
+            s for s in (recording.get("pipeline_steps") or []) if isinstance(s, dict)
+        ]
+        start = next((i for i, s in enumerate(steps) if s.get("id") == from_step), None)
+        if start is None:
+            return
+        try:
+            from video_grouper.integrations import active
+            from video_grouper.integrations.recordings.base import StepReport
+
+            sink = active().recordings
+            for s in steps[start:]:
+                if s.get("status") == "pending" or not s.get("id"):
+                    continue
+                await sink.progress(
+                    str(group_dir),
+                    StepReport(
+                        step_id=str(s["id"]),
+                        step_type=str(s.get("type") or s["id"]),
+                        label=str(s.get("label") or s["id"]),
+                        status="pending",
+                        config=s.get("config"),
+                    ),
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("restart: could not reset the recording's steps (%s)", exc)
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
 
-    async def _resolve_group_dir(self, request: WorkItem) -> Path | None:
+    async def _find_group_dir(
+        self, request: WorkItem
+    ) -> tuple[Path | None, dict | None]:
+        """``(the recording's local folder or None, the recording)``. The
+        recording is None when TTT could not be asked (try again later)."""
         recording_id = request.payload["recording_id"]
         try:
             recording = (await self.work.details(request)).get("recording") or {}
@@ -362,12 +497,18 @@ class ReprocessRequestProcessor(QueueProcessor):
             logger.warning(
                 "reprocess: could not fetch recording %s (%s)", recording_id, exc
             )
-            return None
+            return None, None
         file_group = recording.get("file_group")
         if not file_group:
-            return None
+            return None, recording
         candidate = Path(self.storage_path) / file_group
-        return candidate if candidate.is_dir() else None
+        # A recording folder has its state.json; an empty or leftover folder
+        # of the same name does not hold the footage.
+        held = (candidate / "state.json").is_file()
+        return (candidate if held else None), recording
+
+    async def _resolve_group_dir(self, request: WorkItem) -> Path | None:
+        return (await self._find_group_dir(request))[0]
 
     async def _report_failure(self, request: WorkItem, message: str) -> None:
         try:
