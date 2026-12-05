@@ -26,11 +26,21 @@ via the work poller. Per-reel flow, every report through the same port:
    ``latest`` shows a previous run already uploaded it.
 7. ``complete`` with file_path + youtube_video_id, or ``fail`` on any
    exception after the claim.
+
+A render that stops part-way (a crash, a restart, sleep) resumes (TTT
+T3.114): the listing includes this install's own unfinished reels, TTT gives
+a reel back to the install holding its claim, and a render receipt in
+``<storage>/highlights/receipts/<reel id>.json`` (the same clips) skips what
+already happened: an upload whose id is in it is reported, not repeated; a
+rendered cut still on disk is uploaded, not cut again. The receipt goes once
+TTT has the result. Meanwhile TTT keeps the claim alive from the progress
+reports and, if they stop, hands the reel back to pending (failed after two).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -80,6 +90,61 @@ def reel_source_for(recording_dir: str, clip: dict) -> str | None:
     if clip.get("video_type") in _FULL_FIELD_TYPES:
         return raw
     return ready_broadcast_for(raw, recording_dir)
+
+
+def _clips_signature(resolved_sources: list[tuple[dict, str]], extract_offsets) -> list:
+    """What a render receipt answers for: each clip, its cut and its source."""
+    return [
+        [str(clip.get("id")), *extract_offsets(clip), str(source)]
+        for clip, source in resolved_sources
+    ]
+
+
+def _receipt_path(storage_path: str, reel_id: str) -> Path:
+    return Path(storage_path) / "highlights" / "receipts" / f"{reel_id}.json"
+
+
+def read_render_receipt(storage_path: str, reel_id: str, signature: list) -> dict:
+    """The receipt of an earlier run of this render ({} if none, unreadable, or
+    for other clips)."""
+    try:
+        data = json.loads(_receipt_path(storage_path, reel_id).read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("clips") != signature:
+        return {}
+    return data
+
+
+def write_render_receipt(storage_path: str, reel_id: str, data: dict) -> None:
+    """Atomically replace the receipt."""
+    path = _receipt_path(storage_path, reel_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), "utf-8")
+    os.replace(tmp, path)
+
+
+def drop_render_receipt(storage_path: str, reel_id: str) -> None:
+    try:
+        _receipt_path(storage_path, reel_id).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        logger.warning(
+            "HIGHLIGHT_REEL: could not remove receipt for %s: %s", reel_id, exc
+        )
+
+
+def _rendered_cut(receipt: dict) -> str | None:
+    """The receipt's rendered cut, if it is still the file that was rendered."""
+    path, size = receipt.get("rendered"), receipt.get("size")
+    try:
+        if path and size is not None and os.path.getsize(path) == size:
+            return path
+    except OSError:
+        pass
+    return None
 
 
 def _revision(reel: dict) -> tuple:
@@ -256,6 +321,75 @@ class HighlightReelProcessor(QueueProcessor):
 
         await self._process_reel_from_clips(work_item, clips, extract_offsets, version)
 
+    async def _cut(
+        self,
+        work_item: WorkItem,
+        resolved_sources: list[tuple[dict, str]],
+        extract_offsets,
+        title: str,
+        signature: list,
+    ) -> str:
+        """Trim each clip and join them into the reel's cut; note it in the
+        render receipt. Returns the cut's path; raises on any failure."""
+        reel = work_item.payload
+        reel_id = work_item.id
+        total_clips = len(resolved_sources)
+        await self._report_progress(work_item, "trimming", 0)
+        # Trim each clip into a tmpdir. Use float for start/end to preserve
+        # sub-second precision: moment-tag offsets may legitimately carry
+        # fractional seconds that int() would otherwise truncate.
+        tmpdir = tempfile.mkdtemp(prefix=f"reel-{reel_id}-")
+        try:
+            trimmed_paths: list[str] = []
+            for idx, (clip, source) in enumerate(resolved_sources):
+                start, end = extract_offsets(clip)
+                duration = end - start
+                if duration <= 0:
+                    raise ValueError(
+                        f"Clip {idx} has non-positive duration: start={start} end={end}"
+                    )
+                out_path = os.path.join(tmpdir, f"clip-{idx:03d}.mp4")
+                ok = await trim_video(
+                    source, out_path, f"{start:.3f}", f"{duration:.3f}"
+                )
+                if not ok:
+                    raise RuntimeError(
+                        f"trim_video failed for clip {idx} ({source} {start}-{end})"
+                    )
+                trimmed_paths.append(out_path)
+                await self._report_progress(
+                    work_item,
+                    "trimming",
+                    int((idx + 1) * 100 / total_clips),
+                )
+
+            # Concatenate via the existing HighlightCompilationTask.
+            await self._report_progress(work_item, "concatenating", 0)
+            output_dir = str(Path(self.storage_path) / "highlights")
+            task = HighlightCompilationTask(
+                highlight_id=reel_id,
+                title=title,
+                player_name=reel.get("player_name") or "",
+                clip_local_paths=tuple(trimmed_paths),
+                output_dir=output_dir,
+            )
+            ok = await task.execute()
+            if not ok:
+                raise RuntimeError("combine_videos failed during reel concatenation")
+            await self._report_progress(work_item, "concatenating", 100)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        write_render_receipt(
+            self.storage_path,
+            reel_id,
+            {
+                "clips": signature,
+                "rendered": task.output_path,
+                "size": os.path.getsize(task.output_path),
+            },
+        )
+        return task.output_path
+
     async def _process_reel_from_clips(
         self,
         work_item: WorkItem,
@@ -278,7 +412,6 @@ class HighlightReelProcessor(QueueProcessor):
         """
         reel = work_item.payload
         reel_id = work_item.id
-        tmpdir: str | None = None
         final_output_path: str | None = None
         claimed = False
 
@@ -375,52 +508,37 @@ class HighlightReelProcessor(QueueProcessor):
                 len(resolved_sources),
             )
 
-            total_clips = len(resolved_sources)
-            await self._report_progress(work_item, "trimming", 0)
-
-            # Trim each clip into a tmpdir. Use float for start/end to preserve
-            # sub-second precision — moment-tag offsets may legitimately carry
-            # fractional seconds that int() would otherwise truncate.
-            tmpdir = tempfile.mkdtemp(prefix=f"reel-{reel_id}-")
-            trimmed_paths: list[str] = []
-            for idx, (clip, source) in enumerate(resolved_sources):
-                start, end = extract_offsets(clip)
-                duration = end - start
-                if duration <= 0:
-                    raise ValueError(
-                        f"Clip {idx} has non-positive duration: start={start} end={end}"
-                    )
-                out_path = os.path.join(tmpdir, f"clip-{idx:03d}.mp4")
-                ok = await trim_video(
-                    source, out_path, f"{start:.3f}", f"{duration:.3f}"
+            title = reel.get("title") or f"Highlight reel {reel_id}"
+            signature = _clips_signature(resolved_sources, extract_offsets)
+            receipt = read_render_receipt(self.storage_path, reel_id, signature)
+            uploaded = receipt.get("youtube_video_id")
+            if uploaded and uploaded != superseded_yt_id:
+                # An earlier run uploaded this cut and stopped before TTT heard.
+                logger.info(
+                    "HIGHLIGHT_REEL: reel %s resumed: already uploaded as %s",
+                    reel_id,
+                    uploaded,
                 )
-                if not ok:
-                    raise RuntimeError(
-                        f"trim_video failed for clip {idx} ({source} {start}-{end})"
-                    )
-                trimmed_paths.append(out_path)
-                await self._report_progress(
+                await self.work.complete(
                     work_item,
-                    "trimming",
-                    int((idx + 1) * 100 / total_clips),
+                    {
+                        "file_path": receipt.get("rendered"),
+                        "youtube_video_id": uploaded,
+                    },
                 )
-
-            # Concatenate via the existing HighlightCompilationTask.
-            await self._report_progress(work_item, "concatenating", 0)
-            output_dir = str(Path(self.storage_path) / "highlights")
-            task = HighlightCompilationTask(
-                highlight_id=reel_id,
-                title=reel.get("title") or f"Highlight reel {reel_id}",
-                player_name=reel.get("player_name") or "",
-                clip_local_paths=tuple(trimmed_paths),
-                output_dir=output_dir,
-            )
-            ok = await task.execute()
-            if not ok:
-                raise RuntimeError("combine_videos failed during reel concatenation")
-            await self._report_progress(work_item, "concatenating", 100)
-
-            final_output_path = task.output_path
+                drop_render_receipt(self.storage_path, reel_id)
+                return
+            final_output_path = _rendered_cut(receipt)
+            if final_output_path:
+                logger.info(
+                    "HIGHLIGHT_REEL: reel %s resumed: uploading the cut already made",
+                    reel_id,
+                )
+                await self._report_progress(work_item, "concatenating", 100)
+            else:
+                final_output_path = await self._cut(
+                    work_item, resolved_sources, extract_offsets, title, signature
+                )
 
             # Idempotent-upload guard: if a prior run uploaded to YouTube but
             # failed to report complete (transient outage), the reel already
@@ -461,6 +579,7 @@ class HighlightReelProcessor(QueueProcessor):
                         "youtube_video_id": existing_yt_id,
                     },
                 )
+                drop_render_receipt(self.storage_path, reel_id)
                 logger.info(
                     "HIGHLIGHT_REEL: reel %s ready (youtube_video_id=%s, idempotent)",
                     reel_id,
@@ -497,7 +616,7 @@ class HighlightReelProcessor(QueueProcessor):
             youtube_video_id = await asyncio.to_thread(
                 self.youtube_uploader.upload_video,
                 final_output_path,
-                task.title,
+                title,
                 description,
                 None,  # tags
                 "unlisted",  # privacy_status
@@ -514,11 +633,25 @@ class HighlightReelProcessor(QueueProcessor):
                     "YouTube upload returned no video id (see soccer-cam logs)"
                 )
 
+            # Kept before reporting: if this run stops now, the next one reports
+            # this upload instead of making another.
+            write_render_receipt(
+                self.storage_path,
+                reel_id,
+                {
+                    **read_render_receipt(self.storage_path, reel_id, signature),
+                    "clips": signature,
+                    "rendered": final_output_path,
+                    "youtube_video_id": youtube_video_id,
+                },
+            )
+
             # Report back.
             await self.work.complete(
                 work_item,
                 {"file_path": final_output_path, "youtube_video_id": youtube_video_id},
             )
+            drop_render_receipt(self.storage_path, reel_id)
             logger.info(
                 "HIGHLIGHT_REEL: reel %s ready (youtube_video_id=%s)",
                 reel_id,
@@ -538,6 +671,3 @@ class HighlightReelProcessor(QueueProcessor):
                         reel_id,
                         report_exc,
                     )
-        finally:
-            if tmpdir:
-                shutil.rmtree(tmpdir, ignore_errors=True)

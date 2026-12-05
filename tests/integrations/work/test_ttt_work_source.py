@@ -115,7 +115,9 @@ async def test_pending_asks_only_for_the_requested_kinds():
 async def test_pending_reels_are_scoped_to_this_camera(camera_id, sent):
     source, client = _source(camera_id=camera_id)
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with(sent, None)
+    client.get_pending_highlights.assert_called_once_with(
+        sent, None, include_claimed=True
+    )
 
 
 @pytest.mark.asyncio
@@ -813,7 +815,7 @@ async def test_pending_reels_ask_once_per_registered_camera_and_dedupe():
     source, client = _self_registered_source(
         _registered(("front", "c-1"), ("back", "c-2"))
     )
-    client.get_pending_highlights.side_effect = lambda cam, machine: {
+    client.get_pending_highlights.side_effect = lambda cam, machine, **_: {
         "c-1": [{"id": "r1"}, {"id": "r2"}],
         "c-2": [{"id": "r2"}, {"id": "r3"}],
     }[cam]
@@ -829,7 +831,9 @@ async def test_pending_reels_ask_once_per_registered_camera_and_dedupe():
 async def test_claim_and_blocker_use_the_only_registered_camera():
     source, client = _self_registered_source(_registered(("front", "c-1")))
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with("c-1", None)
+    client.get_pending_highlights.assert_called_once_with(
+        "c-1", None, include_claimed=True
+    )
     await source.claim(_item(HIGHLIGHT_REEL))
     client.claim_highlight.assert_called_once_with("w-1", "c-1", None)
     await source.blocked(_item(HIGHLIGHT_REEL), "missing")
@@ -875,7 +879,9 @@ async def test_listing_and_claiming_reels_send_this_installs_id():
         client, SimpleNamespace(camera_id="cam-xyz"), machine_id="m-1"
     )
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with("cam-xyz", "m-1")
+    client.get_pending_highlights.assert_called_once_with(
+        "cam-xyz", "m-1", include_claimed=True
+    )
     client.claim_highlight.return_value = {"id": "w-1"}
     await source.claim(_item(HIGHLIGHT_REEL))
     client.claim_highlight.assert_called_once_with("w-1", "cam-xyz", "m-1")

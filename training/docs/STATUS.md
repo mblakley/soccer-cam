@@ -1,6 +1,24 @@
 # Current Status
 
-*Last updated: 2026-12-05 — Restart requests from Team Tech Tools finish, and go to the install that holds the footage.*
+*Last updated: 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
+
+## 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back
+
+Free launch audit B1. A reel whose render stopped part-way (crash, restart, auto-update, sleep)
+stayed "Rendering" in Team Tech Tools for good: the re-claim got 409 and was skipped, and only the
+dead run could have reported. Branch `fix/highlight-reel-resume`, with the matching TTT change
+(T3.114: the claim is a 20-minute lease extended by progress; the install holding it may claim
+again; a lapsed reel goes back to pending, and fails on the second lapse):
+- **The poll lists this install's own unfinished reels** (`include_claimed`), and the persisted
+  queue already re-runs one that was in progress; TTT now gives it back instead of 409.
+- **A render receipt** (`highlights/receipts/<reel id>.json`, for the same clips) makes the
+  resumed run report an upload TTT never heard about instead of uploading again, and upload a cut
+  still on disk instead of cutting it again. It goes once TTT has the result.
+- Tests: `tests/test_highlight_reel_processor.py` (resume cases, fake work source),
+  `tests/test_ttt_api.py`, `tests/integrations/work/test_ttt_work_source.py`, and
+  `tests/integration/ttt/test_ttt_highlight_reel_resume.py` against the real TTT handler on a
+  local stack (simulated recording folder, fake trim/concat, no YouTube upload).
+
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 

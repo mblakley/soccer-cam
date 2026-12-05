@@ -1093,3 +1093,131 @@ def test_no_match_info_means_no_source(tmp_path):
         reel_source_for(str(tmp_path / "game-A"), _make_moment_clip(0, "game-A"))
         is None
     )
+
+
+# ---------------------------------------------------------------------------
+# Resuming a render that stopped part-way (TTT T3.114, free launch audit B1)
+# ---------------------------------------------------------------------------
+
+
+def _receipt(tmp_path, reel_id="reel-r"):
+    import json
+
+    path = tmp_path / "highlights" / "receipts" / f"{reel_id}.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def _resume_reel():
+    return {"id": "reel-r", "title": "Resume me", "status": "generating"}
+
+
+@pytest.mark.asyncio
+async def test_an_upload_ttt_never_heard_about_is_reported_not_repeated(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+    # The run uploads, then stops before TTT hears (the report fails).
+    first = _work(clips, errors={"complete": RuntimeError("TTT unreachable")})
+    uploader = MagicMock()
+    uploader.upload_video = MagicMock(return_value="YT_FIRST")
+    await _drain(
+        _make_processor(tmp_path, work=first, youtube_uploader=uploader), _resume_reel()
+    )
+    assert _receipt(tmp_path)["youtube_video_id"] == "YT_FIRST"
+
+    # The next run (after a restart) reports that upload; nothing is cut or uploaded again.
+    trims = stub_trim_video.call_count
+    second = _work(clips)
+    uploader.upload_video.reset_mock()
+    await _drain(
+        _make_processor(tmp_path, work=second, youtube_uploader=uploader),
+        _resume_reel(),
+    )
+    uploader.upload_video.assert_not_called()
+    assert stub_trim_video.call_count == trims
+    (result,) = _only(second, "complete")
+    assert result["youtube_video_id"] == "YT_FIRST"
+    assert _receipt(tmp_path) is None  # TTT has it: the receipt goes
+
+
+@pytest.mark.asyncio
+async def test_a_cut_already_made_is_uploaded_not_cut_again(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A"), _make_clip(1, "game-A", 30, 40)]}
+    failing = MagicMock()
+    failing.upload_video = MagicMock(side_effect=RuntimeError("network down"))
+    await _drain(
+        _make_processor(tmp_path, work=_work(clips), youtube_uploader=failing),
+        _resume_reel(),
+    )
+    receipt = _receipt(tmp_path)
+    assert receipt["rendered"] and "youtube_video_id" not in receipt
+
+    trims = stub_trim_video.call_count
+    work = _work(clips)
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, _resume_reel())
+    assert stub_trim_video.call_count == trims
+    processor.youtube_uploader.upload_video.assert_called_once()
+    assert (
+        processor.youtube_uploader.upload_video.call_args.args[0] == receipt["rendered"]
+    )
+    (result,) = _only(work, "complete")
+    assert result["youtube_video_id"] == "YT_REEL_123"
+    assert _receipt(tmp_path) is None
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_for_other_clips_is_not_used(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    failing = MagicMock()
+    failing.upload_video = MagicMock(side_effect=RuntimeError("network down"))
+    await _drain(
+        _make_processor(
+            tmp_path,
+            work=_work({"reel-r": [_make_clip(0, "game-A")]}),
+            youtube_uploader=failing,
+        ),
+        _resume_reel(),
+    )
+    trims = stub_trim_video.call_count
+    # A clip joined the reel meanwhile: the old cut is not this reel any more.
+    work = _work({"reel-r": [_make_clip(0, "game-A"), _make_clip(1, "game-A", 30, 40)]})
+    await _drain(_make_processor(tmp_path, work=work), _resume_reel())
+    assert stub_trim_video.call_count == trims + 2
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_REEL_123"
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_upload_that_is_the_superseded_video_is_not_reported(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A re-render keeps the reel's old video until the new cut is reported: a receipt
+    naming that old video is not this render's upload."""
+    import json
+
+    _stage_recording(tmp_path, "game-A")
+    clip = _make_clip(0, "game-A")
+    failing = MagicMock()
+    failing.upload_video = MagicMock(side_effect=RuntimeError("network down"))
+    await _drain(
+        _make_processor(
+            tmp_path, work=_work({"reel-r": [clip]}), youtube_uploader=failing
+        ),
+        _resume_reel(),
+    )
+    path = tmp_path / "highlights" / "receipts" / "reel-r.json"
+    path.write_text(json.dumps({**_receipt(tmp_path), "youtube_video_id": "OLD"}))
+    work = _work(
+        {"reel-r": [clip]},
+        claims={"reel-r": {"youtube_video_id": "OLD", "upload_new_video": True}},
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, _resume_reel())
+    processor.youtube_uploader.upload_video.assert_called_once()
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_REEL_123"

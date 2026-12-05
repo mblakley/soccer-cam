@@ -205,6 +205,17 @@ class TestTTTApiClient(unittest.TestCase):
             params, {"camera_id": "cam-1", "team_id": "team-1", "machine_id": "m-1"}
         )
 
+    def test_the_reel_poll_can_ask_for_this_installs_own_renders(self):
+        """TTT T3.114: with include_claimed the install's unfinished renders come
+        back too, so a restart resumes them. Only alongside its machine id."""
+        self.client._http.request = Mock(return_value=_mock_response(200, []))
+        self.client.get_pending_highlights("cam-1", "m-1", include_claimed=True)
+        params = self.client._http.request.call_args[1]["params"]
+        self.assertEqual(params["include_claimed"], "true")
+        self.client.get_pending_highlights("cam-1", None, include_claimed=True)
+        params = self.client._http.request.call_args[1]["params"]
+        self.assertNotIn("include_claimed", params)
+
     def test_reel_calls_without_a_machine_id_send_none(self):
         self.client._http.request = Mock(return_value=_mock_response(200, []))
         self.client.get_pending_highlights("cam-1")

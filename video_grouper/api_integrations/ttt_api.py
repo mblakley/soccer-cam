@@ -1023,7 +1023,10 @@ class TTTApiClient:
     # ------------------------------------------------------------------
 
     def get_pending_highlights(
-        self, camera_id: str | None = None, machine_id: str | None = None
+        self,
+        camera_id: str | None = None,
+        machine_id: str | None = None,
+        include_claimed: bool = False,
     ) -> list[dict[str, Any]]:
         """List the current user's highlight reels with status=pending.
 
@@ -1033,6 +1036,10 @@ class TTTApiClient:
         lists only the reels this install renders: those cut from a recording it
         registered, i.e. whose footage it downloaded. ``camera_id`` is still sent for
         older servers, which ignore it.
+
+        ``include_claimed`` (with ``machine_id``): also the reels this install
+        claimed and is still rendering (status ``generating``), so a restarted
+        install resumes them (TTT T3.114). Older servers ignore it.
         """
         url = f"{self.api_base_url}/api/highlights"
         params: dict[str, str] = {"status": "pending"}
@@ -1040,6 +1047,8 @@ class TTTApiClient:
             params["camera_id"] = camera_id
         if machine_id:
             params["machine_id"] = machine_id
+            if include_claimed:
+                params["include_claimed"] = "true"
         logger.debug(
             "Fetching pending highlight reels (camera_id=%s, machine_id=%s)",
             camera_id,

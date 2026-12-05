@@ -136,12 +136,25 @@ class TTTWorkSource(IWorkSource):
     def _pending_reels(self) -> list[dict[str, Any]]:
         camera_ids = self._camera_ids()
         machine_id = self._machine()
+        # include_claimed: this install's own unfinished renders come back too
+        # (status generating), so a restart resumes them; TTT gives them back on
+        # claim (T3.114).
         if not camera_ids:
-            return self._client.get_pending_highlights(None, machine_id) or []
+            return (
+                self._client.get_pending_highlights(
+                    None, machine_id, include_claimed=True
+                )
+                or []
+            )
         rows: list[dict[str, Any]] = []
         seen: set[Any] = set()
         for camera_id in camera_ids:
-            for row in self._client.get_pending_highlights(camera_id, machine_id) or []:
+            for row in (
+                self._client.get_pending_highlights(
+                    camera_id, machine_id, include_claimed=True
+                )
+                or []
+            ):
                 if row.get("id") in seen:
                     continue
                 seen.add(row.get("id"))

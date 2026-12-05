@@ -3596,3 +3596,25 @@ an unreachable camera is the normal state, not an error.
 **Rejected.** Treating `upload_blocked` as failed (the upload exists; its playability is the
 recording's Upload step); failing a Download restart on an unreachable camera; re-applying a
 restart each time it is listed (a receipt in the folder applies it once per request).
+
+## Decision: a highlight reel left rendering resumes on its install, or TTT hands it back (2026-12-05)
+
+**What.** A reel claimed for rendering is a 20-minute lease held by this install, extended by
+every progress report (per clip, during the upload). After a crash, restart, sleep or power loss
+this install resumes its own unfinished reels: its poll asks for them (`include_claimed`), TTT
+gives a reel back to the install holding the claim, and a render receipt
+(`<storage>/highlights/receipts/<reel id>.json`, for the same clips) skips what already happened:
+an upload TTT never heard about is reported, not repeated; a cut still on disk is uploaded, not cut
+again. If nothing reports for 20 minutes, TTT puts the reel back to pending for this install, and
+fails it on the second lapse in a row ("Rendering stopped on <PC> and didn't finish. Retry when
+that computer is on."); the camera manager or the family can Retry it. Decided by Mark,
+2026-12-05 (free launch audit B1; TTT T3.114).
+
+**Why.** The claim moved a reel to `generating` and only a report from the same run moved it on;
+a run that died never sent one, so the reel showed "Rendering" forever, and a re-claim got 409 and
+was skipped. The receipt keeps a resumed run from uploading a second copy of the same reel.
+
+**Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
+a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a
+lapsed reel's earlier uploads (never auto-deleted).
+
