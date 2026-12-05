@@ -65,8 +65,33 @@ labels except A0 keeps it in view 96-98%.
 15,000; B 1,755 / 13,969; C 1,692 / 16,947; D 2,909 / 22,039. B costs about 1.5x the heatmap
 on CUDA.
 
-**Decision.** B goes to the release gate first, after training to convergence (EXP-BALL-74). Still
-to be added here: the FAIR-6k in-play re-score, the mask-ceiling section and the EXP-BALL-73 result.
+**FAIR-6k in play only.** FAIR-6k (g 47640-53640) is mostly half-time: 126 of its 175 labelled balls
+fall between the halves (Fairport 06.06 halves g 0-48388 and 54571-96419, human-set). Re-scored on
+the 49 in-play labels (ceiling and top-1, R5m / R10m / R15m; with n = 49, one label is 2 points):
+
+| arm | ceiling, all 175 | top-1, all 175 | ceiling, in play | top-1, in play |
+|---|---|---|---|---|
+| A0 | .903 / .914 / .914 | .171 / .200 / .206 | .918 / .959 / .959 | .429 / .469 / .490 |
+| A | .977 / .994 / .994 | .143 / .154 / .154 | .939 / .980 / .980 | .408 / .449 / .449 |
+| B | .960 / .966 / .971 | .800 / .800 / .800 | .857 / .878 / .898 | .551 / .551 / .551 |
+| C | .954 / .960 / .960 | .691 / .697 / .714 | .857 / .878 / .878 | .531 / .551 / .612 |
+| D | .954 / .960 / .977 | .834 / .834 / .869 | .837 / .857 / .918 | .469 / .469 / .592 |
+| E | .994 / .994 / 1.000 | .714 / .714 / .737 | .980 / .980 / 1.000 | .449 / .449 / .531 |
+
+Half-time is what made FAIR-6k's top-1 look decisive (A against E -.583, B against A +.646). In play,
+the arms sit within about 0.16 of each other on 49 labels, and E has the highest ceiling. FAIR-6k
+counts as a half-time stress test, not a measure of play. The referee's FAIR-6k rows above use all
+175 labels.
+
+**What the detection mask hides (EXP-MASK-1).** The production mask hides 41 of SPC-18k's 905
+labelled balls. That caps any arm's SPC-18k candidate ceiling at 0.955, and B's 0.952 at R15 is at
+the cap. Only one of those events is in play: a corner kick with the ball on the line, about 0.4% of
+the labels. The rest are balls behind the goal lines or at the top edge of the frame, so the cap
+barely matters for in-play coverage. SPC-134 loses 1 of 134 and FAIR-6k none.
+
+**Human-only selector (EXP-BALL-73).** Trained on arm A's candidates. Its result is in EXP-BALL-73.
+
+**Decision.** B goes to the release gate first, after training to convergence (EXP-BALL-74).
 
 ---
 
