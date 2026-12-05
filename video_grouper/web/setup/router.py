@@ -699,6 +699,19 @@ def _render_youtube_body(
     return body
 
 
+#: What signing in does to full-game sharing, shown where the camera is
+#: linked to a team.
+_TEAM_SHARING_NOTE = (
+    '<p class="muted">Full-game videos of recordings linked to your team&rsquo;s '
+    "scheduled games upload to YouTube as <strong>Unlisted</strong>, so your "
+    "teammates can play both views from the game page. Anyone who has the link "
+    "can watch an Unlisted video. Recordings not linked to a team game keep "
+    "your usual visibility (Private unless you change it), and goal clips "
+    'keep their own team setting. Change these in <a href="/config#YOUTUBE">'
+    "Settings</a> under YouTube.</p>"
+)
+
+
 def _render_ttt_body(
     status: dict,
     choices: dict[str, str] | None,
@@ -773,12 +786,15 @@ def _render_ttt_body(
             )
         else:
             content += '<p class="warn">This account has no managed teams. Ask a team admin to give you camera access.</p>'
+        if choices:
+            content += _TEAM_SHARING_NOTE
         return f"{content}{alert}<div class='row'>{nav}</div>"
     return (
         "<p>Sign in to <strong>Team Tech Tools</strong> to link this camera to "
         "your team. That also lets soccer-cam upload to YouTube without you "
         "setting up anything in Google Cloud yourself.</p>"
-        f'<p><a class="btn" href="/login?return_to={path}">'
+        + _TEAM_SHARING_NOTE
+        + f'<p><a class="btn" href="/login?return_to={path}">'
         "Sign in to Team Tech Tools</a></p>"
         "<p class='muted'>Opens Team Tech Tools in your browser. Sign in there "
         "however you normally do, approve this camera, and you'll come back "

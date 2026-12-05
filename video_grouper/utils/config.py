@@ -567,7 +567,17 @@ class YouTubePlaylistConfig(BaseModel):
 
 class YouTubeConfig(BaseModel):
     enabled: bool = False
+    # Visibility of uploads that are not shared with a team: standalone
+    # recordings, and recordings not linked to a scheduled team game.
     privacy_status: str = "private"
+    # Visibility of the full-game videos (both views) of a recording linked
+    # to a scheduled Team Tech Tools game for this install's team. Unlisted
+    # lets teammates play them from the game page; anyone with the link can
+    # watch. Goal clips have their own setting.
+    team_game_privacy: str = "unlisted"
+    # "pending" while the dashboard should explain team_game_privacy once
+    # (set by the config upgrade for installs already sharing with a team).
+    team_game_notice: str = ""
     use_mock: bool = False
     # Smoke-test escape hatch: short-circuit upload_video to return a fake
     # video id without calling the Google API. Must NOT be enabled in

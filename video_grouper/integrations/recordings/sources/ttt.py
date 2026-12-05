@@ -700,6 +700,26 @@ class TTTRecordingSink(IRecordingSink):
                 ) from e
             logger.warning("TTT: attaching %s failed: %s", group_dir, e)
 
+    async def team_game(self, group_dir: str) -> bool:
+        from video_grouper.models import DirectoryState
+
+        try:
+            state = await asyncio.to_thread(DirectoryState, group_dir)
+        except Exception as e:  # noqa: BLE001 -- unreadable: not shared
+            logger.warning("TTT: could not read %s: %s", group_dir, e)
+            return False
+        scope = state.ttt_recording_scope or {}
+        # Pinned by prepare_publication: a registered recording, bound to the
+        # game it will be published to, for a team at this endpoint.
+        return bool(
+            state.ttt_publication_game_id
+            and state.ttt_recording_id
+            and scope.get("team_id")
+            and scope.get("endpoint")
+            and scope.get("endpoint") == self._endpoint()
+            and len(state.camera_names) <= 1
+        )
+
     def recording_ref(self, group_dir: str) -> str | None:
         try:
             from video_grouper.models import DirectoryState

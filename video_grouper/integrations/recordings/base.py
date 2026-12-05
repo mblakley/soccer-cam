@@ -75,6 +75,13 @@ class IRecordingSink(Provider, ABC):
         match = MatchInfo.from_file(str(path)) if path.is_file() else None
         return not (match and (match.full_capture or match.ttt_team_id))
 
+    async def team_game(self, group_dir: str) -> bool:
+        """True when this recording is linked to a scheduled game of the
+        install's team at this sink, so its full-game videos are shared with
+        that team (and use ``[YOUTUBE] team_game_privacy``). Called after
+        ``prepare_publication`` returned True. False by default."""
+        return False
+
     def recording_ref(self, group_dir: str) -> str | None:
         """The sink's own id for this recording, if it has one: kept so a
         later report (video_unavailable) still reaches it after the group's
