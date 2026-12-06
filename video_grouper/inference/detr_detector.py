@@ -8,8 +8,13 @@ panorama would halve the ball's size. Overlapping tiles are merged by a greedy d
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+from collections import deque
+from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor
+from itertools import islice
 from typing import TYPE_CHECKING
 
 import cv2
@@ -36,6 +41,18 @@ SCORE_FLOOR = 0.05
 TOP_K = 20
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+# Tile preparation beside GPU inference: threads, and tiles prepared ahead (each
+# about 3 MB as model input at 512 px).
+PREP_THREADS = 2
+PREP_AHEAD = 4
+_GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
+
+
+def _runs_on_gpu(session: object) -> bool:
+    """True when ``session``'s first provider is a GPU provider."""
+    get_providers = getattr(session, "get_providers", None)
+    providers = list(get_providers()) if get_providers is not None else []
+    return bool(providers) and providers[0] in _GPU_PROVIDERS
 
 
 def field_band_rect(polygon, w: int, h: int) -> tuple[int, int, int, int]:
@@ -157,31 +174,87 @@ class DetrBoxDetector:
             TOP_K,
         )
 
+        # The part of the frame the tiles read: only it is converted to RGB. Slicing
+        # clips it to the frame, exactly as it clips each tile.
+        self.read_rect = (
+            min(x for x, _ in self.origins),
+            min(y for _, y in self.origins),
+            max(x for x, _ in self.origins) + TILE,
+            max(y for _, y in self.origins) + TILE,
+        )
+        # On a GPU, tiles are prepared on worker threads while the GPU runs the ones
+        # before them (EXP-DEV-7: preparation was 20% of each frame, done while the
+        # GPU waited). On the CPU, inference already uses every core, so the work
+        # stays serial, as the decode does (DECISIONS 2026-12-05).
+        self._pool = (
+            ThreadPoolExecutor(PREP_THREADS, thread_name_prefix="detr-tile-prep")
+            if _runs_on_gpu(session)
+            else None
+        )
+
     def _blob(self, rgb_tile: np.ndarray) -> np.ndarray:
         h, w = self.input_hw
         x = cv2.resize(rgb_tile, (w, h), interpolation=cv2.INTER_LINEAR)
         x = (x.astype(np.float32) / 255.0 - self.mean) / self.std
         return np.ascontiguousarray(x.transpose(2, 0, 1)[None])
 
+    def _tile(
+        self, rgb: np.ndarray, origin: tuple[int, int]
+    ) -> tuple[np.ndarray, int, int]:
+        """The model input for the tile at ``origin`` (frame px), and the tile's
+        size before padding. ``rgb`` holds :attr:`read_rect` of the frame."""
+        rx, ry = self.read_rect[:2]
+        x, y = origin[0] - rx, origin[1] - ry
+        tile = rgb[y : y + TILE, x : x + TILE]
+        th, tw = tile.shape[:2]
+        if th < TILE or tw < TILE:
+            tile = cv2.copyMakeBorder(
+                tile, 0, TILE - th, 0, TILE - tw, cv2.BORDER_CONSTANT
+            )
+        return self._blob(tile), th, tw
+
+    def _tiles(self, rgb: np.ndarray) -> Generator[tuple[np.ndarray, int, int]]:
+        """Every tile's model input, in :attr:`origins` order. With a pool, up to
+        :data:`PREP_AHEAD` are prepared ahead on its threads."""
+        if self._pool is None:
+            for origin in self.origins:
+                yield self._tile(rgb, origin)
+            return
+        todo = iter(self.origins)
+        ahead: deque[Future] = deque(
+            self._pool.submit(self._tile, rgb, o) for o in islice(todo, PREP_AHEAD)
+        )
+        try:
+            while ahead:
+                item = ahead.popleft().result()
+                nxt = next(todo, None)
+                if nxt is not None:
+                    ahead.append(self._pool.submit(self._tile, rgb, nxt))
+                yield item
+        finally:
+            for f in ahead:  # an error or an early stop: drop what's queued
+                f.cancel()
+
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
         if not self.cfg.sampled(frame.index):
             return []
-        rgb = cv2.cvtColor(frame.bgr, cv2.COLOR_BGR2RGB)
+        x0, y0, x1, y1 = self.read_rect
+        rgb = cv2.cvtColor(frame.bgr[y0:y1, x0:x1], cv2.COLOR_BGR2RGB)
         rows: list[CandidateRow] = []
-        for x, y in self.origins:
-            tile = rgb[y : y + TILE, x : x + TILE]
-            th, tw = tile.shape[:2]
-            if th < TILE or tw < TILE:
-                tile = cv2.copyMakeBorder(
-                    tile, 0, TILE - th, 0, TILE - tw, cv2.BORDER_CONSTANT
+        # closing(): a failed run drops the tiles queued behind it now, not at a
+        # later garbage collection.
+        with contextlib.closing(self._tiles(rgb)) as tiles:
+            for (x, y), (blob, th, tw) in zip(self.origins, tiles, strict=True):
+                out = self.session.run(
+                    [self.box_out, self.logit_out], {self.input_name: blob}
                 )
-            out = self.session.run(
-                [self.box_out, self.logit_out], {self.input_name: self._blob(tile)}
-            )
-            for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
-                if cx < tw and cy < th:
-                    rows.append((x + cx, y + cy, s, d))
+                for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
+                    if cx < tw and cy < th:
+                        rows.append((x + cx, y + cy, s, d))
         return merge(rows, MERGE_RADIUS, TOP_K)
 
     def close(self) -> None:
-        """Tiles are processed synchronously; nothing to release."""
+        """Stops the tile-preparation threads, if any."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            self._pool = None
