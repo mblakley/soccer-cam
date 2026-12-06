@@ -7,6 +7,61 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06 (b): Ball-in-frame design: how its experiments decide, after an independent review
+
+**Context.** The entry below records Mark's goal and answers, and in its item 4 a first
+labelling rule. An independent review of the design's second draft found that rule and
+several others unsound. The orchestrating session asked for all findings to be fixed, with
+this guidance: no influence from held-out games; name selector v7 for what it is; size
+decisions for the large steps the chain needs (+0.08 to +0.10), report "inconclusive" apart
+from "failed", do not spend Mark's time to resolve +0.03; and make the readiness check pass
+a chain truly at 0.93 with high probability. This entry records what the design now says
+(`BALL_IN_FRAME_DESIGN.md`, draft 3). It replaces item 4's second half; Mark's words in that
+item stand. No code changes with this entry.
+
+**Decisions.**
+1. **Clean chain only.** Design decisions are made on a detector and selector trained on a
+   person's labels (the arms the release gate allows to pass, DECISIONS 2026-12-05 (b)).
+   Selector v7 was trained on a reference model's track snapped to candidates, so a result
+   on a v7 chain is a screen and adopts nothing.
+2. **No held-out influence.** No prior, constant or rule of the design comes from a
+   measurement on a gate or held-out game. Restart places come from the Laws of the Game,
+   motion limits from published measurements, and fitted values from human labels on
+   non-gate games. A tile recipe is chosen on development games and frozen before the gate.
+   The shipped search keeps its constants, some tuned on held-out games, only as the fixed
+   base that new arms are compared with.
+3. **Labelling.** A frame is skipped in a comparison only when the two arms' views are
+   identical to the scorer. Every other frame is unresolved until a person labels it;
+   nothing is imputed. Early stops are defined on the least and most favourable completion
+   of the unlabelled frames, game by game.
+4. **Two sets.** Each deciding game's 200 list frames are split into a working set (100)
+   for all arm comparisons and a confirmation set (100) that stays unlabelled until one
+   finalist chain is frozen, and is read once.
+5. **Three outcomes, sized for large steps.** Adopted: at least +0.03 pooled, p < .05 by a
+   block test fixed in advance, no deciding game lower by more than 0.08, smoothness guards
+   met. Dropped: the interval's upper end is below +0.03, or a guard fails. Otherwise
+   inconclusive. About 350 scored working frames find a true +0.08 in 76% to 97% of
+   runs and a true +0.03 in 15% to 26%; that is accepted. Framing and cost changes adopt on
+   non-inferiority at −0.05. The per-game guard was −0.05 and the framing margin −0.02 in
+   the second draft; neither was Mark's number, and each change carries its arithmetic in
+   the design.
+6. **Readiness before a gate attempt.** The finalist is ready at 166 of 175 scored
+   confirmation frames, or 319 of 350 after the second batch. A chain truly at 0.93 is
+   declared ready 92% of the time, one truly at 0.90 27% of the time. The gate remains the
+   release test.
+7. **Tilt.** A ninth smoothness guard, S9, binds tilt: at most 15°/s, with tilt rate,
+   acceleration and reversals not above the frozen baseline. It is new and Mark has not seen
+   it; like the 5% black cap, it is a proposal until he does. Baselines are frozen per game
+   before any challenger, and a missing or violated guard stops a deciding run.
+8. **A reported-only game steers nothing.** BU15 06.07 cannot satisfy a prerequisite, set a
+   value or veto an arm.
+
+**Mark's time.** The lists cost at most 57 minutes: nothing before the screen, at most 29
+minutes for all comparisons together, then 14 minutes, and 14 more only if the first
+confirmation batch is undecided. Two asks are outside the 1,000 list frames he agreed to and
+are put to him only if their trigger fires: 300 consecutive frames (about 21 minutes) to
+tell detection from planning, and at most 180 (about 13 minutes) for labelled flights.
+
 ## 2026-12-06: Ball-in-frame design: Mark's goal, the constraints that serve it, and three answers
 
 **Context.** A design for keeping the ball in the rendered frame was written on 2026-12-06
