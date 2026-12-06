@@ -26,9 +26,24 @@ VERSION_INFO = {
 }
 
 
+def app_version_string(version: str, build_number: str) -> str:
+    """The version the updater compares: ``version`` for a release (build number
+    "0"), else the PEP 440 dev version ``{version}.dev{build_number}``.
+
+    Dev builds are stamped with the patch release they lead up to and their
+    commit count, so two dev builds compare in commit order, each one sorts
+    below the release it leads up to, and an install can tell the build it
+    runs from the one it is offered.
+    """
+    build = str(build_number or "0").strip()
+    if build in ("", "0"):
+        return version
+    return f"{version}.dev{build}"
+
+
 def get_version():
-    """Get the current version string."""
-    return VERSION
+    """The version the updater compares (see ``app_version_string``)."""
+    return app_version_string(VERSION, BUILD_NUMBER)
 
 
 def get_full_version():
