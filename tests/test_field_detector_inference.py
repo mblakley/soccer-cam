@@ -38,7 +38,13 @@ class TestCreateFieldSession:
             field_detector.create_field_session(Path("model.onnx"), use_gpu=True)
 
         _args, kwargs = mock_cls.call_args
-        assert kwargs["providers"] == ["DmlExecutionProvider", "CPUExecutionProvider"]
+        assert kwargs["providers"] == [
+            (
+                "DmlExecutionProvider",
+                {"performance_preference": "high_performance", "device_filter": "gpu"},
+            ),
+            "CPUExecutionProvider",
+        ]
 
     def test_use_gpu_false_lists_cpu_only(self):
         with patch.object(field_detector.ort, "InferenceSession") as mock_cls:

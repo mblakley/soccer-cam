@@ -177,7 +177,8 @@ type = ball_detect
 # ball_class = 0
 # model_key = ball_detection
 # model_path = /path/to/model.onnx
-# device = cuda:0
+# device = cuda:0   (any value but cpu uses the GPU the installed runtime offers:
+#                   DirectML on Windows, CUDA on Linux; cpu forces the CPU)
 # detect_confidence = 0.45
 
 [PIPELINE.track]

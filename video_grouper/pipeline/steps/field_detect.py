@@ -193,7 +193,7 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
         cfg = self.config
         in_path = Path(cast(str, manifest.get("input_path")))
 
-        use_gpu = cfg.device.startswith(("cuda", "gpu"))
+        use_gpu = cfg.device.strip().lower() != "cpu"
         if cfg.model_path:
             session = await asyncio.to_thread(
                 create_field_session, Path(cfg.model_path), use_gpu

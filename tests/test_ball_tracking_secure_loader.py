@@ -206,7 +206,10 @@ class TestAcquireHappyPath:
         loaded = loader.acquire(MODEL_KEY)
 
         assert fake_session_class.call_args.kwargs["providers"] == [
-            "DmlExecutionProvider",
+            (
+                "DmlExecutionProvider",
+                {"performance_preference": "high_performance", "device_filter": "gpu"},
+            ),
             "CPUExecutionProvider",
         ]
         assert loaded.provider == "DmlExecutionProvider"
@@ -462,7 +465,7 @@ class TestProviderSelection:
 
     def test_falls_back_to_directml_when_no_cuda(self, monkeypatch):
         _patch_providers(monkeypatch, ["DmlExecutionProvider", "CPUExecutionProvider"])
-        assert sl._select_providers()[0] == "DmlExecutionProvider"
+        assert sl._select_providers()[0][0] == "DmlExecutionProvider"
 
     def test_falls_back_to_cpu_when_nothing_else(self, monkeypatch):
         _patch_providers(monkeypatch, ["CPUExecutionProvider"])
