@@ -1388,6 +1388,13 @@ async def test_an_upload_youtube_discarded_is_cut_again_on_retry(
 # ---------------------------------------------------------------------------
 
 DAY = 86400.0
+OLD = "00000000-0000-4000-8000-000000000001"
+LIVE = "00000000-0000-4000-8000-000000000002"
+YOUNG = "00000000-0000-4000-8000-000000000003"
+GONE = "00000000-0000-4000-8000-000000000004"
+BARE = "00000000-0000-4000-8000-000000000005"
+UNFINISHED_YOUNG = "00000000-0000-4000-8000-000000000006"
+UNREPORTED = "00000000-0000-4000-8000-000000000007"
 
 
 def _stage_cut(tmp_path, reel_id, *, acknowledged_days_ago=None, age_days=0.0):
@@ -1419,9 +1426,9 @@ def test_an_acknowledged_old_cut_is_deleted_with_its_receipt(tmp_path):
         prune_highlight_cuts,
     )
 
-    folder = _stage_cut(tmp_path, "old", acknowledged_days_ago=31, age_days=31)
-    assert prune_highlight_cuts(str(tmp_path), 30, set()) == ["old"]
-    assert not folder.exists() and _receipt(tmp_path, "old") is None
+    folder = _stage_cut(tmp_path, OLD, acknowledged_days_ago=31, age_days=31)
+    assert prune_highlight_cuts(str(tmp_path), 30, set()) == [OLD]
+    assert not folder.exists() and _receipt(tmp_path, OLD) is None
 
 
 def test_an_unacknowledged_cut_of_a_live_reel_is_kept(tmp_path):
@@ -1429,9 +1436,9 @@ def test_an_unacknowledged_cut_of_a_live_reel_is_kept(tmp_path):
         prune_highlight_cuts,
     )
 
-    folder = _stage_cut(tmp_path, "live", age_days=90)
-    assert prune_highlight_cuts(str(tmp_path), 30, {"live"}) == []
-    assert folder.exists() and _receipt(tmp_path, "live") is not None
+    folder = _stage_cut(tmp_path, LIVE, age_days=90)
+    assert prune_highlight_cuts(str(tmp_path), 30, {LIVE}) == []
+    assert folder.exists() and _receipt(tmp_path, LIVE) is not None
 
 
 def test_a_young_acknowledged_cut_is_kept(tmp_path):
@@ -1439,7 +1446,7 @@ def test_a_young_acknowledged_cut_is_kept(tmp_path):
         prune_highlight_cuts,
     )
 
-    folder = _stage_cut(tmp_path, "young", acknowledged_days_ago=3, age_days=3)
+    folder = _stage_cut(tmp_path, YOUNG, acknowledged_days_ago=3, age_days=3)
     assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
     assert folder.exists()
 
@@ -1454,14 +1461,16 @@ def test_orphans_are_deleted(tmp_path):
         prune_highlight_cuts,
     )
 
-    _stage_cut(tmp_path, "gone", age_days=31)
-    bare = tmp_path / "highlights" / "bare"
+    _stage_cut(tmp_path, GONE, age_days=31)
+    bare = tmp_path / "highlights" / BARE
     bare.mkdir()
     stamp = time.time() - 31 * DAY
     os.utime(bare, (stamp, stamp))
-    young = _stage_cut(tmp_path, "unfinished-young", age_days=2)
+    young = _stage_cut(tmp_path, UNFINISHED_YOUNG, age_days=2)
 
-    assert sorted(prune_highlight_cuts(str(tmp_path), 30, set())) == ["bare", "gone"]
+    assert sorted(prune_highlight_cuts(str(tmp_path), 30, set())) == sorted(
+        [BARE, GONE]
+    )
     assert young.exists()
 
 
@@ -1473,22 +1482,22 @@ def test_an_upload_ttt_has_not_recorded_is_never_pruned(tmp_path):
         prune_highlight_cuts,
     )
 
-    folder = _stage_cut(tmp_path, "unreported", age_days=90)
-    path = tmp_path / "highlights" / "receipts" / "unreported.json"
+    folder = _stage_cut(tmp_path, UNREPORTED, age_days=90)
+    path = tmp_path / "highlights" / "receipts" / f"{UNREPORTED}.json"
     data = json.loads(path.read_text())
     data["youtube_video_id"] = "YTUNREPORT1"
     path.write_text(json.dumps(data))
     stamp = folder.stat().st_mtime
     os.utime(path, (stamp, stamp))
     assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
-    assert folder.exists() and _receipt(tmp_path, "unreported")["youtube_video_id"]
+    assert folder.exists() and _receipt(tmp_path, UNREPORTED)["youtube_video_id"]
 
 
 @pytest.mark.asyncio
 async def test_the_prune_runs_once_at_startup_after_the_saved_queue(tmp_path):
     processor = _make_processor(tmp_path)
     processor.config.storage.highlight_cut_retention_days = 30
-    folder = _stage_cut(tmp_path, "old", acknowledged_days_ago=40, age_days=40)
+    folder = _stage_cut(tmp_path, OLD, acknowledged_days_ago=40, age_days=40)
     await processor.start()
     try:
         assert not folder.exists()
@@ -1512,3 +1521,53 @@ def test_an_acknowledged_receipt_is_never_reused(tmp_path):
         )
     )
     assert read_render_receipt(str(tmp_path), "reel-r", []) == {}
+
+
+def _old(path):
+    import time
+
+    stamp = time.time() - 90 * DAY
+    os.utime(path, (stamp, stamp))
+
+
+def test_the_prune_touches_only_reel_folders_inside_highlights(tmp_path):
+    """A stray ``.json`` or ``..json`` receipt names highlights/ itself or its parent, and
+    a folder that isn't a reel id isn't ours: none of them is deleted."""
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    keep = tmp_path / "highlights" / "My Reel"
+    keep.mkdir(parents=True)
+    (keep / "Reel.mp4").write_bytes(b"cut")
+    receipts = tmp_path / "highlights" / "receipts"
+    receipts.mkdir()
+    for name in (".json", "..json", "not-a-reel.json"):
+        (receipts / name).write_text("{}")
+        _old(receipts / name)
+    _old(keep)
+    (tmp_path / "sibling.txt").write_text("outside")
+
+    assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
+    assert (keep / "Reel.mp4").exists() and (tmp_path / "sibling.txt").exists()
+    assert sorted(p.name for p in receipts.iterdir()) == [
+        "..json",
+        ".json",
+        "not-a-reel.json",
+    ]
+
+
+def test_a_receipt_that_cannot_be_read_is_kept(tmp_path, caplog):
+    """It may hold an upload TTT hasn't recorded: keep it and say so."""
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, OLD, age_days=90)
+    path = tmp_path / "highlights" / "receipts" / f"{OLD}.json"
+    path.write_text("{not json")
+    _old(path)
+    with caplog.at_level("WARNING"):
+        assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
+    assert folder.exists() and path.exists()
+    assert "can't be read" in caplog.text

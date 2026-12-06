@@ -45,6 +45,7 @@ import os
 import shutil
 import tempfile
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -169,8 +170,19 @@ def acknowledge_render_receipt(storage_path: str, reel_id: str) -> None:
     )
 
 
-def _older_than(stamp: float, cutoff: float) -> bool:
-    return stamp < cutoff
+def _reel_id(name: str) -> str | None:
+    """``name`` if it is a reel id (a UUID in canonical form), else None. The prune acts only
+    on these: anything else in highlights/ is not ours to delete."""
+    try:
+        return name if str(uuid.UUID(name)) == name.lower() else None
+    except ValueError:
+        return None
+
+
+def _holds_unrecorded_work(data: dict) -> bool:
+    """An upload TTT hasn't recorded, or one that may be in flight: deleting the receipt
+    would let the next render upload the reel again."""
+    return bool(data.get("youtube_video_id") or data.get("upload_session"))
 
 
 def prune_highlight_cuts(
@@ -181,19 +193,24 @@ def prune_highlight_cuts(
 ) -> list[str]:
     """Delete reel cut folders (and their receipts) TTT acknowledged more than
     ``retention_days`` ago, and orphans: a receipt not acknowledged, or a cut folder with no
-    receipt, older than that and for no reel this install has queued. A receipt holding an
-    upload TTT hasn't recorded is always kept. Returns the reel ids deleted; logs each."""
-    root = Path(storage_path) / "highlights"
+    receipt, older than that and for no reel this install has queued.
+
+    Only names that are reel ids are touched, and only folders directly inside highlights/.
+    Always kept: a receipt that can't be read (reported), and one holding an upload TTT
+    hasn't recorded or one in flight. Returns the reel ids deleted; logs each."""
+    root = (Path(storage_path) / "highlights").resolve()
     receipts = root / "receipts"
     cutoff = (time.time() if now is None else now) - retention_days * 86400
     deleted: list[str] = []
 
     def _delete(reel_id: str, why: str) -> None:
-        shutil.rmtree(root / reel_id, ignore_errors=True)
-        try:
-            (receipts / f"{reel_id}.json").unlink()
-        except FileNotFoundError:
-            pass
+        folder = (root / reel_id).resolve()
+        if folder.parent != root or folder.name != reel_id:
+            logger.warning("HIGHLIGHT_REEL: not pruning %s: outside %s", folder, root)
+            return
+        if folder.is_dir():
+            shutil.rmtree(folder)
+        (receipts / f"{reel_id}.json").unlink(missing_ok=True)
         logger.info(
             "HIGHLIGHT_REEL: deleted the local cut of reel %s (%s)", reel_id, why
         )
@@ -202,29 +219,36 @@ def prune_highlight_cuts(
     seen: set[str] = set()
     if receipts.is_dir():
         for path in receipts.glob("*.json"):
-            reel_id = path.stem
+            reel_id = _reel_id(path.stem)
+            if reel_id is None:
+                continue
             seen.add(reel_id)
             if reel_id in live_reel_ids:
                 continue
             try:
                 data = json.loads(path.read_text("utf-8"))
-                acked = data.get("acknowledged_at") if isinstance(data, dict) else None
+                if not isinstance(data, dict):
+                    raise ValueError("not an object")
+                acked = data.get("acknowledged_at")
                 stamp = (
                     datetime.fromisoformat(acked).timestamp()
                     if acked
                     else path.stat().st_mtime
                 )
-            except (OSError, ValueError, TypeError):
-                data, acked, stamp = None, None, path.stat().st_mtime
-            if not acked and isinstance(data, dict) and data.get("youtube_video_id"):
-                # An upload TTT hasn't recorded: deleting this would upload the reel again.
-                logger.info(
-                    "HIGHLIGHT_REEL: keeping reel %s's cut: its upload %s isn't recorded yet",
+            except (OSError, ValueError, TypeError) as exc:
+                logger.warning(
+                    "HIGHLIGHT_REEL: keeping reel %s's cut: its receipt can't be read (%s)",
                     reel_id,
-                    data["youtube_video_id"],
+                    exc,
                 )
                 continue
-            if _older_than(stamp, cutoff):
+            if not acked and _holds_unrecorded_work(data):
+                logger.info(
+                    "HIGHLIGHT_REEL: keeping reel %s's cut: its upload isn't recorded yet",
+                    reel_id,
+                )
+                continue
+            if stamp < cutoff:
                 _delete(
                     reel_id,
                     f"result recorded over {retention_days} days ago"
@@ -233,13 +257,14 @@ def prune_highlight_cuts(
                 )
     if root.is_dir():
         for folder in root.iterdir():
-            reel_id = folder.name
+            reel_id = _reel_id(folder.name)
             if (
-                folder.is_dir()
-                and reel_id != "receipts"
+                reel_id is not None
+                and folder.is_dir()
+                and not folder.is_symlink()
                 and reel_id not in seen
                 and reel_id not in live_reel_ids
-                and _older_than(folder.stat().st_mtime, cutoff)
+                and folder.stat().st_mtime < cutoff
             ):
                 _delete(
                     reel_id, f"no receipt or live reel for over {retention_days} days"
