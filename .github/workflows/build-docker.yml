@@ -183,11 +183,13 @@ jobs:
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    # One publish at a time across main and version-tag runs, so release tags
-    # from two builds never interleave. A publish waiting here is replaced by a
-    # newer one (GitHub keeps one pending): it shows as cancelled, to re-run.
+    # One publish at a time per ref. Not one group for all refs: GitHub keeps
+    # only the newest pending run in a group, so a version tag's publish could
+    # be cancelled by a later main push and that release never tagged. A main
+    # publish and a tag publish that do interleave are caught by the read-back
+    # below, which fails the job (re-running it settles the tags).
     concurrency:
-      group: docker-publish
+      group: docker-publish-${{ github.ref }}
       cancel-in-progress: false
     steps:
     - name: Set up Docker Buildx

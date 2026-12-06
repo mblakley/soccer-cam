@@ -111,10 +111,11 @@ outline asked only for CUDA and the phase model only for DirectML.
   main. Until the first promotion `latest-cuda` does not exist: the docs and the banner say to keep
   the current image until it is published (on the CPU image, or the old one, whose CUDA path also
   fell back to the CPU, detection runs on the CPU either way). A manual Docker build of a branch
-  pushes only its `dev-<sha>` images (no release tag moves). Publishing runs one at a time
-  across main and version-tag builds, and moves `cuda-candidate` before the CPU tags, so a
-  failed registry write leaves the CPU tags where they were; it then reads every tag back and
-  fails unless each has the digest it was given.
+  pushes only its `dev-<sha>` images (no release tag moves). Publishing runs one at a time per
+  ref (one group for all refs would let a later main push cancel a pending version-tag publish),
+  and moves `cuda-candidate` before the CPU tags, so a failed registry write leaves the CPU tags
+  where they were; it then reads every tag back and fails unless each has the digest it was
+  given, which also catches a main and a version-tag publish that interleaved.
 - **Two Docker images, so CPU users don't carry CUDA** (2026-12-05, starting from the most
   aggressive size option). The default tags are a CPU
   image: ONNX Runtime's CPU build on plain Ubuntu, 0.24 GB (the old image was 0.94 GB), capped at
