@@ -36,8 +36,9 @@ gets almost no penalty.
    rule-based restart spots, and above the panorama. This follows Maksai et al. 2016 and
    Vorobev et al. 2025.
 2. **Physics in metres, converted to pixels per frame** through each game's field geometry:
-   - a youth kick cap of 30 m/s, about 1.54 m per source frame at 19.5 fps (the code allows
-     2.5 m/f, about 49 m/s, plus a 3× noise gate);
+   - a kick cap of 36 m/s, about 1.85 m per source frame at 19.5 fps (the code allows
+     2.5 m/f, about 49 m/s, plus a 3× noise gate). The draft had 30 m/s; it was raised on
+     reconciliation (§3.1);
    - gravity in the air;
    - rolling deceleration on the ground.
 3. **Local-in-time distractor evidence.** Replace the whole-game share with dwell inside a
@@ -70,7 +71,9 @@ detects about +0.07. The release-bar arithmetic (§6.3) says the design should r
   pooled ≥ 0.90 over the three gate games.
 - **O2, smooth and continuous.** A required co-metric with pre-declared limits (§3.8). Each
   frame's framing starts from the previous frame's framing.
-- **O3, no black.** No output pixel samples outside the panorama, on any frame.
+- **O3, no black.** No output pixel samples outside the panorama, on any frame. *(Mark,
+  relayed 2026-12-06 after this draft: "Allow a little black", with design A's declared cap,
+  proposed at 5%; see §3.8. The inclusion constraint in §3.7 is relaxed to that cap.)*
 - Mark's principle (DECISIONS 2026-12-05 (d)): "in the end, I really don't care exactly where
   the ball is, as long as it is within the frame that we render." Every stage below is judged
   by what it does to O1 under O2 and O3.
@@ -187,7 +190,7 @@ The table lists what each work does and reports. Numbers were read from the pape
 | Gandhi, Ronfard, Gleicher, CVMP 2014; Kumar et al. 2017 | Virtual PTZ sub-clips from **one static wide shot**, by L1 convex optimisation with cinematographic rules | sub-clips usable for editing | The same setting as ours (one fixed wide master shot) |
 | RED "Panning speed" (industry guidance) † | "pan no faster than a full image width every seven seconds", based on 24 fps viewing | a rule of thumb | Our output is about 20 fps, so judder matters; limits in §3.8 |
 | Goff, Asai, Hong (Proc. IMechE P) † | Wind-tunnel drag of match balls. F_D = ½ρA·C_D·v², A = 0.038 m², ρ = 1.2; κ = ρA/2m = 0.0527 m⁻¹ | C_D = 0.16 (Brazuca) and 0.20 (Jabulani) at 35 m/s; "super-critical at 20 m/s" | Drag in the air mode |
-| Rađa et al. 2019, PLOS ONE † | Youth instep kick speed (U-15/17/19, male academy) | U-15 first team 100.27 ± 4.76 km/h (27.9 m/s); reserves 90.59 | Kick cap 30 m/s (§3.1) |
+| Rađa et al. 2019, PLOS ONE † | Youth instep kick speed (U-15/17/19, male academy) | U-15 first team 100.27 ± 4.76 km/h (27.9 m/s); reserves 90.59; U-19 first team 111.3 ± 4.35 km/h (30.9 m/s) | Kick cap 36 m/s (§3.1) |
 | ISSS ball-roll methods note (Gabrielsen) † | Surface roll tests. FIFA EN 12234 needs 6.0-10.6 m of roll from a 1 m drop (about 3.2 m/s at impact); deceleration modelled as `dec = a + b·v` | method and requirement | A rolling deceleration of about 0.5-1 m/s² (my derivation from v²/2d, to be measured, §3.1) |
 
 **The standard answer, in one line.** Track the ball as a multi-mode physical system with
@@ -211,8 +214,11 @@ smoothness is the objective.
   carry W's uncertainty, and any physics threshold derived from them must be checked on a
   dev game. This is Mark's 2026-07-24 (p) "ray geometry, polygon as a scale anchor only",
   applied to tracking.
-- **Ground points.** A ground ray meets the field plane at one point, which equals the
-  existing homography inside the polygon. An **aerial** ray does not: its ground intersection
+- **Ground points.** A ground ray meets the field plane at one point. Use the ray model on
+  the ground too, not the 10-point homography. Design A measured, under the renderer's
+  projection, that the outline's straight edges miss the true lines by up to 42 px (Fairport
+  05.30) and 92 px (BU15 06.07); I have not re-measured this. An **aerial** ray does not meet
+  the plane under the ball: its ground intersection
   lies beyond the ball. That is why aerial balls read as fast, far or off-field in metres
   (EXP-BALL-30). Most off-outline *labelled* balls are not aerial, though: they are out of
   bounds (§1.2 update), which mode O handles. A ball off the outline is therefore never a
@@ -222,7 +228,7 @@ smoothness is the objective.
 | constant | value | source |
 |---|---|---|
 | frame rate | 19.47 fps (production, STATUS); per game from the stream | STATUS |
-| max kick speed | **30 m/s = 1.54 m per source frame** (the code allows 2.5 m/f = 48.7 m/s, and the hard gate is at 3× the allowance) | Rađa 2019: elite U-15 boys average about 28 m/s; our youth players are slower |
+| max kick speed | **36 m/s = 1.85 m per source frame** (the code allows 2.5 m/f = 48.7 m/s, and the hard gate is at 3× the allowance) | Rađa 2019: the U-19 first team *averages* 30.9 m/s, and a cap must bound the fastest kick, not the mean. The draft's 30 m/s would forbid real kicks from older teams. A slightly high cap costs little, because depth noise dominates the gate. Raised on reconciliation with design A |
 | gravity | 9.81 m/s² = 0.0259 m per source frame² | — |
 | air drag | a_drag = κ·C_D·v², κ = 0.0527 m⁻¹, C_D about 0.2 (supercritical); 6.6 m/s² at 25 m/s | Goff, Asai, Hong |
 | rolling deceleration | about 0.5-1 m/s² (derived: v²/(2·roll) with 3 m/s and 5-10 m of roll), speed-dependent; plus air drag when fast | ISSS note; **measure on dev labels** |
@@ -232,7 +238,7 @@ smoothness is the objective.
   `rerank` as `fsig / phys_sigma_px`), one step of length v_max·Δt allows a pixel distance of
   v_max·Δt / J(x).
   - Example: on the Dahua rig, EXP-BALL-32 measured J ≈ 0.02 m/px near and 0.13 m/px at the
-    far line. 30 m/s is then about 77 px per frame near and 12 px per frame far.
+    far line. 36 m/s is then about 92 px per frame near and 14 px per frame far.
   - Reolink 7680 px panoramas differ. Compute J per game; never hard-code pixels.
   - Measurement noise stays a separate, depth-dependent term (σ_px·J), as now. Speed and
     noise are not merged into one loose cap.
@@ -424,12 +430,18 @@ degrees and seconds:
 | S4 | zoom \|ḟ\| | ≤ 6 °/s, and ≤ 15% of f per second | a slow ease (the current planner's ethos) |
 | S5 | pan reversals | ≤ 2 per minute (sign change with ≥ 2° of travel on both sides within 3 s) | hunting is the most visible amateur artifact |
 | S6 | high-frequency jitter | RMS of ψ − (1 s centred moving average of ψ) ≤ 0.3° | about 13 px at 1920 px output and a 45° view |
-| S7 | black | 0 frames with any invalid sample | O3, hard |
+| S7 | black | 0 frames with any invalid sample | O3, hard (superseded: see the note below the table) |
 
 S1-S4 and S7 hold by construction in §3.7, and are re-measured. S5 and S6 are outcomes. The
 current product is measured on the same scale in B-E0. **These limits are fixed before any
 result and are not relaxed afterwards.** If Mark's side-by-side review rejects a passing path,
 the limits are amended by a dated decision, never fitted.
+
+**Mark's answer (2026-12-06, relayed through design A after this draft; recorded in design A,
+§4.9 and §10).** On design A's S table, Mark said "Use the proposed numbers". On black, he
+chose "Allow a little black" over none, with 5% of the frame as design A's proposed size of
+"a little". So design A's limits govern, and the limits above are reported beside them, not
+enforced. O3 and S7 become "at most design A's declared black cap" in place of zero.
 
 ---
 
@@ -440,7 +452,7 @@ Collected from STATUS, DECISIONS, EXPERIMENTS, GAMES and ROADMAP on
 
 | # | suggestion (source) | verdict in this design | reason |
 |---|---|---|---|
-| 1 | "the ball can't teleport, it follows physics", max speed, gravity, field geometry (2026-12-06; EXP-BALL-32 "base it on physics — velocity + gravity predict where the ball comes down") | **Core** (§3.1, §3.3) | Physics becomes per mode and per hypothesis. The 30 m/s cap replaces 2.5 m/f. Gravity and drag in A and U |
+| 1 | "the ball can't teleport, it follows physics", max speed, gravity, field geometry (2026-12-06; EXP-BALL-32 "base it on physics — velocity + gravity predict where the ball comes down") | **Core** (§3.1, §3.3) | Physics becomes per mode and per hypothesis. The 36 m/s cap replaces 2.5 m/f. Gravity and drag in A and U |
 | 2 | "probably close to the cluster of players"; "use them as a cluster around the ball" (EXP-BALL-80) | **Adopted as a prior** (§3.6) | Literature: player-only prediction errs by metres (Amirli). Clearances leave the cluster (EXP-31 note). A prior, gated on cost |
 | 3 | "each new frame is preceded by the ball location (and framing) of the previous frame" | **Core** (§3.4, §3.7) | Recursive per-hypothesis state; framing optimised with derivative limits |
 | 4 | Rules of soccer when the ball goes out (EXP-BALL-35: "MUST return [...] near where it left") | **Kept and extended** (§3.5) | Adds goal → centre, D-mode free kicks, carry-back not followed |
@@ -501,16 +513,29 @@ These are tried only after the standard stages, each with its own pre-declared s
 ## 6. Dev benchmark (no gate game, no Irondequoit 06.15)
 
 ### 6.1 Games
-- **Primary (B's dense dumps and EXP-BALL-79 fold selectors already exist):**
-  `heat__2026.05.30_vs_Fairport_away` and `heat__2026.06.07_vs_BU15_-_Flaitz_away`. Each is
-  scored with a selector trained without it.
+- **Primary:** `heat__2026.05.30_vs_Fairport_away` and `heat__2026.06.07_vs_BU15_-_Flaitz_away`.
+  Each is scored with a selector trained without it.
+  - **Corrected 2026-12-06** (server, read-only): B's dense fit-game dumps do **not** exist
+    yet. They are queue item 008c's output. `G:\pipeline_work\test\gate\b_arm` holds only
+    the hn4 (heatmap) chains for these two games, written 2026-12-05.
+  - Until 008c lands, B-E0 and B-E1 run on those hn4 chains and on the July full-game dumps
+    (below), and say so. The decision on B's detector waits for 008c.
 - **Secondary.** Three more non-gate games, chosen in B-E0 by four criteria:
   - Reolink 7680×2160, checked in `game_registry.json`;
   - human halves in `game.json`;
-  - an existing dense candidate dump (`G:\ballresearch\selector\fullgame`, stride 8);
+  - an existing dense candidate dump (`G:\ballresearch\selector\fullgame`, stride 8, July
+    2026, the earlier heatmap detector);
   - not at a gate venue.
-  Candidates: `heat__2026.05.28_vs_Fairport_away`, `heat__2026.06.10_vs_Lakefront_SC_away`,
-  `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away`, `flash__2026.05.09_vs_Cleveland_Force_SC_White_home`.
+  Verified on the server 2026-12-06 (read-only): those dumps exist for 16 games, including
+  both fit games.
+  - Candidates with a dump: `heat__2026.05.28_vs_Fairport_away`,
+    `flash__2026.05.09_vs_Cleveland_Force_SC_White_home`, `heat__2026.06.07_vs_Lakefront_SC_home`.
+  - Spares with a dump: `flash__2026.05.10_vs_Upper_90_FC_home`,
+    `heat__2026.05.30_vs_Western_NY_Flash_away`, `heat__2026.06.01_vs_Pittsford_Mustangs_away`,
+    `heat__2026.06.06_vs_Fairport_away`, `heat__2026.06.06_vs_Lakefront_SC_Sullivan_away`.
+  - The draft's `heat__2026.06.10_vs_Lakefront_SC_away` and
+    `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` have no dump there and are dropped.
+  - The Reolink and human-halves checks are still to be done in B-E0(d).
   Excluded on purpose: `heat__2026.06.04_vs_Irondequoit_away` (same opponent as the excluded
   06.15 game) and `heat__2026.05.27_vs_Chili_Vortex_away` (same opponent as a gate game;
   possibly the same venue).
@@ -576,8 +601,8 @@ Rules for every step:
 |---|---|---|
 | **B-E0** | CPU, read-only, about 1-2 h, existing dumps, no new labels. On dev chains (B folds plus secondary dumps): (a) classify each selection miss: **cap-blocked** (the true candidate is more than 60 m from the path's miss exit), short-dwell distractor (local dwell > 0.5 in ±10 s, whole-game < 0.05), off-field, or other; (b) the share of labels outside the polygon, split into out of bounds (beyond a line, reached continuously from play; Mark's reading of the gate game) and aerial (above the field's image region with no line crossing), by image band; (c) the current product's S1-S7 and black share; (d) secondary-game eligibility | Order of work. B-E1 is run first if cap-blocked ≥ 1/3 of selection misses; otherwise B-E1b. If the aerial part of (b) ≥ 10% of labels, B-E4 moves up |
 | **B-E1** | **One flag, no code.** `reacq_cap_max_m = 0` (and a second arm with `reacq_dist_w = 0` too), replayed through ball_select + plan_camera + render maps on dev; screen on the 284 labels, decide on the 400 fit-game truth labels | Tests F1 on real data. Adopting it alone is allowed under the rule above, but B-E1b is the real fix |
-| **B-E1b** | The per-hypothesis beam filter (§3.4) with modes G/O/D (no A/U yet), local dwell, the 30 m/s cap. Code plus CPU | The structural fix against the better of base and B-E1 |
-| **B-E2** | The constrained planner (§3.7): inclusion, limits, posterior containment, stoppage hold; on B-E1b's output against the EMA planner | Non-inferiority on O1; S1-S7 must pass; black must be 0 |
+| **B-E1b** | The per-hypothesis beam filter (§3.4) with modes G/O/D (no A/U yet), local dwell, the 36 m/s cap. Code plus CPU | The structural fix against the better of base and B-E1 |
+| **B-E2** | The constrained planner (§3.7): inclusion, limits, posterior containment, stoppage hold; on B-E1b's output against the EMA planner | Non-inferiority on O1; S1-S7 must pass (as amended by Mark's answer in §3.8); black within the declared cap |
 | **B-E3** | Player context (§3.6) as a prior plus a fallback. GPU person pass at 1-2 Hz on the dev games (≤ 0.25 h per game on Iris Xe, measured first) | Adopt rule. Runs only after its cost check passes |
 | **B-E4** | Air and above-view modes with ray depth, arc seeding and the out-of-view apex (§3.3, novel 2) | Adopt rule; earlier if B-E0(b) is large |
 | **B-E5** | Novel ideas 1, 3, 4, 6, one at a time | Adopt rule each |
@@ -593,6 +618,11 @@ exist (B-E1 screens on the existing 284 labels even earlier). No GPU before B-E3
   before any build. If cap-blocking is rare, B-E1b still fixes the shared-miss collapse,
   which also kills the ball's hypothesis at short gaps when a distractor path is momentarily
   cheaper.
+- **Caution from design A (its measurement, not re-checked by me).** On the two fit games
+  the wrong track sat a median 47-57 m from the ball, and it was moving at 0.6-0.8 m per
+  frame, not static. So cap-blocking (more than 60 m) may explain less there than on
+  Spencerport, and a moving distractor is not caught by local dwell. B-E0(a) decides between
+  B-E1 and B-E1b on dev for this reason.
 - **Removing the cap could bring back the far swings it was added for** (the 2024 Spencerport
   0:28 grab, EXP-BALL-39). B-E1 measures it on O1 and S5. The per-hypothesis gates in B-E1b
   are the principled answer.
