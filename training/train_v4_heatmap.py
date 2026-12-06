@@ -481,6 +481,7 @@ def main():
             record_depth=far_on or dyn_on,
             geo_channel=geo_on,
             excluded_targets=excl.summary(),
+            provenance=dd.CLEAN,  # far-label sets: a person's clicks only (filter_set_clicks)
         )
         print("dataset:", summary, flush=True)
 
@@ -496,6 +497,11 @@ def main():
     assert isinstance(
         trained_index, dict
     )  # require_store_exclusions refuses a bare list
+    # only a person's labels train a selectable detector (DECISIONS 2026-12-05 (g))
+    dd.require_clean(
+        (trained_index.get("summary") or {}).get("provenance"),
+        f"crop store {out} (index v{_v or 'current'})",
+    )
     # gray3geo <-> geo store must agree BOTH ways: a 3-ch store under gray3geo
     # feeds the net a missing channel; a 4-ch geo store under gray3 crashes the
     # first conv at best and silently retrains on geometry at worst.

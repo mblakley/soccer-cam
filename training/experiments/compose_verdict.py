@@ -243,6 +243,15 @@ def main() -> None:
                         f"  {INSTRUMENT_NAMES[inst]:<14} {arm:<10} " + "  ".join(cells)
                     )
 
+    if args.legacy_refilter:
+        # LEGACY is diagnostic only (DECISIONS 2026-12-05 (g), overnight decisions): the table
+        # above may be read, but no verdict is composed from legacy-refiltered truth
+        print(
+            "\nLEGACY: dumps re-filtered with --legacy-refilter; diagnostic table only, "
+            "no verdict composed"
+        )
+        return
+
     # hierarchy walk: decisive-or-zero per pair
     pairs = args.pairs or []
     if not pairs and len(args.arms) >= 2:

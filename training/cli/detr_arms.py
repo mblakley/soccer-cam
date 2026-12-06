@@ -82,6 +82,7 @@ def verify_tile_manifest(tiles: Path) -> tuple[dict, dict[str, dict]]:
 
     m = json.loads(mf.read_text(encoding="utf-8"))
     dd.require_exclusion_record(m.get("excluded_targets"), f"tiles {tiles}")
+    dd.require_clean(m.get("provenance"), f"tiles {tiles}")
     _check_gate_holdout(
         m["args"].get("games", []), m["args"].get("val", []), m["args"]["holdout"]
     )
@@ -158,8 +159,8 @@ def cmd_tiles(a) -> None:
         cfgs,
         base_stride=a.base_stride,
         report=True,
-        direct=a.direct_labels,
         exclusions=excl,
+        allow_reference_track=a.allow_reference_track,
     )
     built = {gm["game_id"] for gm in games}
     if built != keep:
@@ -267,6 +268,7 @@ def cmd_tiles(a) -> None:
                 "args": {k: v for k, v in vars(a).items() if k != "func"},
                 "tile": TILE,
                 "excluded_targets": _exclusion_record(excl),
+                "provenance": dd.NON_CLEAN if a.allow_reference_track else dd.CLEAN,
                 "label_sources_sha256": sources,
                 "images_sha256": {
                     s: _images_digest(out, s, d["images"]) for s, d in coco.items()
@@ -855,7 +857,8 @@ def main() -> None:
     t.add_argument("--val", nargs="+", required=True)
     t.add_argument("--holdout", nargs="+", required=True)
     t.add_argument("--base-stride", type=int, default=4)
-    t.add_argument("--direct-labels", action="store_true")
+    t.add_argument("--direct-labels", action="store_true", help="the default")
+    t.add_argument("--allow-reference-track", action="store_true")
     t.add_argument("--max-per-game", type=int, default=2500)
     t.add_argument("--neg-per-frame", type=int, default=1)
     t.add_argument("--min-box", type=float, default=8.0)

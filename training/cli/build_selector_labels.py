@@ -219,10 +219,19 @@ def main() -> None:
     ap.add_argument(
         "--human-only",
         action="store_true",
-        help="supervise from human labels alone (src=human ball / not_visible rows): no "
-        "reference-model track, so every label is a person's",
+        help="the default (kept for existing scripts): supervise from human labels alone "
+        "(src=human ball / not_visible rows), so every label is a person's",
+    )
+    ap.add_argument(
+        "--allow-reference-track",
+        action="store_true",
+        help="also supervise from the reference tool's track. The labels are marked "
+        "provenance NON_CLEAN and kill_test_selector refuses them (DECISIONS 2026-12-05 (g))",
     )
     args = ap.parse_args()
+    if args.human_only and args.allow_reference_track:
+        raise SystemExit("--human-only and --allow-reference-track are exclusive")
+    human_only = not args.allow_reference_track
 
     from training.data_prep import reference_label_dataset as dd
     from training.world_model.geometry import build_field_geometry
@@ -252,14 +261,14 @@ def main() -> None:
         hb, hn = dd.load_human_labels(
             gd / "ball_labels.jsonl",
             offs,
-            src="human" if args.human_only else None,
+            src="human" if human_only else None,
             exclusions=excl,
             game_id=gj["game_id"],
         )
     else:
         excl.require_no_entries(gj["game_id"])
         hb, hn = {}, set()
-    if args.human_only:
+    if human_only:
         reference_model: dict[int, tuple[float, float]] = {}
     else:
         detections = dd.load_detections(gd / "autocam_detections.jsonl", offs)
@@ -312,7 +321,8 @@ def main() -> None:
             "gap_frames": args.gap_frames,
             "gold_weight": args.gold_weight,
             "conf_floor": args.conf_floor,
-            "human_only": bool(args.human_only),
+            "human_only": human_only,
+            "provenance": dd.CLEAN if human_only else dd.NON_CLEAN,
             "excluded_targets": excl.summary(),
         },
         "stats": stats,

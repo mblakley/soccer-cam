@@ -155,6 +155,12 @@ def main() -> None:
 
     ap.add_argument("--legacy-refilter", action="store_true", help=LEGACY_REFILTER_HELP)
     args = ap.parse_args()
+    if args.legacy_refilter and args.save_net:
+        # LEGACY is diagnostic only (DECISIONS 2026-12-05 (g), overnight decisions): a net
+        # chosen on legacy-refiltered truth is a selectable output, so it is never written
+        raise SystemExit(
+            "--legacy-refilter is diagnostic only; refusing --save-net on a LEGACY run"
+        )
 
     from training.cli.sweep_tracker import (
         _ceiling,
@@ -195,11 +201,26 @@ def main() -> None:
             (payload.get("params") or {}).get("excluded_targets"),
             f"selector labels {labels_path}",
         )
+        # only a person's labels train a selectable selector (DECISIONS 2026-12-05 (g))
+        dd.require_clean(
+            (payload.get("params") or {}).get("provenance"),
+            f"selector labels {labels_path}",
+        )
         d, frames, geom = _load_dump(dump_path)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
         print(f"train {dump_path}: {len(lab)} labeled frames")
-    evals = [(p, *_load_dump(p)) for p in args.eval]
+    from training.data_prep import reference_label_dataset as _dd  # noqa: PLC0415
+
+    # every held-out dump's truth is checked (exclusion record, or the opt-in legacy
+    # re-filter) BEFORE any training or --save-net: a refused dump must not leave a net behind
+    evals = []
+    for p in args.eval:
+        d, frames, geom = _load_dump(p)
+        balls = _dd.dump_truth(
+            d, f"eval dump {p}", legacy_refilter=args.legacy_refilter
+        )
+        evals.append((p, d, frames, geom, balls))
 
     def line(name, det, near, far):
         a, nr, fr = _hits(det), _hits(near), _hits(far)
@@ -302,15 +323,8 @@ def main() -> None:
             save_selector(net, keep, args.save_net)
             print(f"saved net -> {args.save_net}")
 
-        for path, d, frames, geom in evals:
-            from training.data_prep import (
-                reference_label_dataset as _dd,  # noqa: PLC0415
-            )
-
+        for path, d, frames, geom, balls in evals:
             ef, gaps = d["ef"], d["gaps"]
-            balls = _dd.dump_truth(
-                d, f"eval dump {path}", legacy_refilter=args.legacy_refilter
-            )
             far_px, stride = d["far_size_px"], d["stride"]
             print(f"\n--- held-out {path} ---")
             cd, cn, cf = _ceiling(frames, ef, balls, geom, far_px, stride)

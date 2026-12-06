@@ -116,6 +116,7 @@ def build_heatmap_crops(
     stabilize: bool = False,
     geo_channel: bool = False,
     excluded_targets: dict | None = None,
+    provenance: str | None = None,
 ) -> dict:
     """Pre-render 3-frame grayscale crops + ball-center targets to ``out_dir``.
 
@@ -431,6 +432,8 @@ def build_heatmap_crops(
     if excluded_targets is not None:
         # TargetExclusions.summary(): the exclusion list's sha256 + per-game dropped rows
         summary["excluded_targets"] = excluded_targets
+    if provenance is not None:
+        summary["provenance"] = provenance  # CLEAN / NON_CLEAN: checked by the trainer
     (out_dir / "index.json").write_text(
         json.dumps({"summary": summary, "items": index})
     )

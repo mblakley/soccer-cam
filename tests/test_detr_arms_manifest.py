@@ -27,6 +27,7 @@ def _tiles(tmp_path, record=None, holdout=da.GATE_GAMES, image_game=None):
         "tile": da.TILE,
         "args": {"games": GAMES, "val": VAL, "holdout": list(holdout)},
         "excluded_targets": record or _applied(),
+        "provenance": "CLEAN",
         "annotations_sha256": {},
         "images_sha256": {},
     }
