@@ -105,6 +105,79 @@ def open_recording(path, game_dir, what: str = ""):
     return av.open(str(path))
 
 
+class FrameBasis:
+    """How a far-label set's ``frame_idx`` maps onto its game's recordings. The ONE mapping
+    used by the exclusion filter, the heatmap base build and the human-crop build.
+
+    ``kind``:
+      * ``"game"``: the clip is the game's ``combined.mp4`` (any letter case) or its recording
+        directory, so ``frame_idx`` is game-wide (game.json segment offsets);
+      * ``"segment"``: the clip is one of game.json's segment clips, so ``frame_idx`` is local
+        to that segment (verified on the server 2026-12-06: a ``__seg12`` set's strips match
+        its own local frames, not the game-wide ones);
+      * ``"own_clip"``: any other clip (a rotated or raw combined file, a trim). Its frames are
+        its own; they cannot be placed on game.json's segments, so :meth:`to_segf` is None.
+
+    A manifest that records per-frame ``seg``/``f`` must agree with the clip's basis on every
+    frame, or it is refused."""
+
+    def __init__(self, clip, segments, manifest_frames=None):
+        self.clip = Path(str(clip))
+        self.segments = sorted(segments or [], key=lambda s: int(s["global_offset"]))
+        self.offs = {s["seg"]: int(s["global_offset"]) for s in self.segments}
+        if self.clip.is_dir() or self.clip.name.lower() == "combined.mp4":
+            self.kind = "game"
+        elif self.clip.stem in self.offs:
+            self.kind = "segment"
+        else:
+            self.kind = "own_clip"
+        if self.kind != "own_clip" and not self.segments:
+            raise SystemExit(f"{self.clip}: game.json has no segments; refusing")
+        rec = [
+            fr
+            for fr in (manifest_frames or [])
+            if fr.get("seg") or fr.get("f") is not None
+        ]
+        for fr in rec:
+            fi = int(fr["frame_idx"])
+            if self.to_segf(fi) != (str(fr.get("seg")), int(fr.get("f", -1))):
+                raise SystemExit(
+                    f"{self.clip}: the manifest records frame_idx {fi} as "
+                    f"{fr.get('seg')}/{fr.get('f')}, which its clip's {self.kind} basis "
+                    f"places at {self.to_segf(fi)}; refusing"
+                )
+
+    def to_segf(self, fi: int):
+        """``(seg, f)`` of ``frame_idx`` on game.json's segments, or None (an ``own_clip``
+        set, or a frame past its segment)."""
+        fi = int(fi)
+        if fi < 0 or self.kind == "own_clip":
+            return None
+        if self.kind == "segment":
+            seg = next(s for s in self.segments if s["seg"] == self.clip.stem)
+            n = seg.get("frames")
+            return (seg["seg"], fi) if n is None or fi < int(n) else None
+        for s in reversed(self.segments):
+            off = int(s["global_offset"])
+            if fi >= off:
+                n = s.get("frames")
+                return (s["seg"], fi - off) if n is None or fi - off < int(n) else None
+        return None
+
+    def to_global(self, fi: int):
+        """The game-wide frame of ``frame_idx`` (None when it has no place on the segments)."""
+        sf = self.to_segf(fi)
+        return None if sf is None else self.offs[sf[0]] + sf[1]
+
+    def decode_segments(self) -> list[dict]:
+        """The segment list a decoder takes for this set's (game-wide, for ``game`` and
+        ``segment`` sets after :meth:`to_global`) frames: game.json's segments, or for an
+        ``own_clip`` set its clip as one synthetic segment (its own local frames)."""
+        if self.kind == "own_clip":
+            return [{"seg": self.clip.stem, "global_offset": 0, "frames": 10**9}]
+        return self.segments
+
+
 def iter_frames_from_segments(
     game_dir,
     segments: list[dict],

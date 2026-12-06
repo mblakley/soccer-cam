@@ -307,8 +307,15 @@ def build_heatmap_crops(
         # has its own frame basis (and the latter is already rotated, so ``vrot`` would turn
         # it twice).
         gsegs = gjson.get("segments")
-        if gsegs and (
-            video_p.name == "combined.mp4"
+        if g.get("frame_basis") in ("game", "segment"):
+            # a far-label set's labels, already moved to game-wide frames (FrameBasis)
+            if not gsegs:
+                raise SystemExit(f"{gid}: game.json has no segments; refusing")
+            segments = gsegs
+        elif g.get("frame_basis") == "own_clip":
+            segments = [{"seg": video_p.stem, "global_offset": 0, "frames": 10**9}]
+        elif gsegs and (
+            video_p.name.lower() == "combined.mp4"
             or all((game_dir / f"{s['seg']}.mp4").exists() for s in gsegs)
         ):
             segments = gsegs

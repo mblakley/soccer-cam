@@ -1006,6 +1006,16 @@ class TargetExclusions:
         listed_frames = {
             (r["seg"], int(r["f"])) for _i, r in self._entries if r["game_id"] == game
         }
+        if frame_map is CALLER_APPLIES_FRAME_RULE:
+            import sys  # noqa: PLC0415
+
+            caller = sys._getframe(1).f_globals.get("__name__")
+            if caller != "training.cli.render_gate":
+                raise ExcludedTargetError(
+                    f"review set {set_name}: CALLER_APPLIES_FRAME_RULE is render_gate's "
+                    f"truth reader's alone (it applies the frame rule itself); {caller} "
+                    "must pass set_frame_map"
+                )
         if listed_frames and frame_map is None:
             raise ExcludedTargetError(
                 f"review set {set_name} of listed game {game_id}: read without its frame "
@@ -1053,11 +1063,17 @@ class TargetExclusions:
             # a listed verdict of any action (not_visible has no point) copied here: same time
             at_time = any(_same_time(c.get("submitted_at"), t) for t in times)
             # any verdict on a listed frame, whatever its action, point or time
-            at_frame = (
-                bool(listed_frames)
-                and frame_map is not CALLER_APPLIES_FRAME_RULE
-                and frame_map(int(c["frame_idx"])) in listed_frames
-            )
+            at_frame = False
+            if listed_frames and frame_map is not CALLER_APPLIES_FRAME_RULE:
+                sf = frame_map(int(c["frame_idx"]))
+                if sf is None:  # a frame with no place on the game's segments
+                    raise ExcludedTargetError(
+                        f"review set {set_name} of listed game {game_id}: frame_idx "
+                        f"{c['frame_idx']} has no place on the game's segments (clip of "
+                        "no known kind, or past its segment); it cannot be checked against "
+                        "listed frames, refusing"
+                    )
+                at_frame = sf in listed_frames
             if at_point or at_time or at_frame:
                 n += 1
                 print(
@@ -1444,46 +1460,32 @@ CALLER_APPLIES_FRAME_RULE = object()
 
 
 def set_frame_map(manifest: dict, read=None):
-    """``frame_idx -> (seg, f)`` for a far-label set: the manifest's own per-frame ``seg``/``f``
-    when it records them; else, for a ``combined.mp4`` clip, game.json's segment offsets
-    (``read``: a build's ReadOnce reader); else the clip is one segment and its index is local.
-    A frame the set never queued, or past the last segment, maps to None."""
-    frames = manifest.get("frames") or []
-    if frames and all(fr.get("seg") and fr.get("f") is not None for fr in frames):
-        own = {int(fr["frame_idx"]): (str(fr["seg"]), int(fr["f"])) for fr in frames}
-        return own.get
-    clip = Path(str(manifest.get("clip") or ""))
-    if clip.name == "combined.mp4":
-        # loaded on first use: only a set of a listed game is mapped
-        segs: list = []
+    """``frame_idx -> (seg, f)`` for a far-label set, through the one shared basis
+    (:class:`training.data_prep.segment_decode.FrameBasis`: the clip's kind, game.json's
+    segments, the manifest's own seg/f checked against both). ``read``: a build's ReadOnce
+    reader. game.json is loaded on first use (only a set of a listed game is mapped); a
+    clip of no known kind maps every frame to None, which the filter refuses."""
+    from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
 
-        def from_offsets(fi: int):
-            if not segs:
-                gjp = set_game_json_path(manifest)
-                if gjp is None:
-                    raise ExcludedTargetError(
-                        f"{clip}: a combined clip with no game.json has no frame mapping"
-                    )
-                raw = read(gjp) if read is not None else gjp.read_bytes()
-                got = json.loads(raw.decode("utf-8")).get("segments")
-                if not got:
-                    raise ExcludedTargetError(
-                        f"{gjp}: no segments, so the set's frames cannot be mapped; refusing"
-                    )
-                segs.extend(sorted(got, key=lambda s: int(s["global_offset"])))
-            for s in reversed(segs):
-                off = int(s["global_offset"])
-                if fi >= off:
-                    n = s.get("frames")
-                    return (
-                        (s["seg"], fi - off) if n is None or fi - off < int(n) else None
-                    )
-            return None
-
-        return from_offsets
-    if not clip.name:
+    clip = str(manifest.get("clip") or "")
+    if not clip:
         raise ExcludedTargetError("a far-label set with no clip has no frame mapping")
-    return lambda fi: (clip.stem, int(fi))
+    basis: list = []
+
+    def to_segf(fi: int):
+        if not basis:
+            gjp = set_game_json_path(manifest)
+            if gjp is None:
+                raise ExcludedTargetError(f"{clip}: no game.json, so no frame mapping")
+            raw = read(gjp) if read is not None else gjp.read_bytes()
+            segs = json.loads(raw.decode("utf-8")).get("segments")
+            try:
+                basis.append(FrameBasis(clip, segs, manifest.get("frames")))
+            except SystemExit as e:
+                raise ExcludedTargetError(str(e)) from e
+        return basis[0].to_segf(fi)
+
+    return to_segf
 
 
 def require_not_held_out(game_id: str, what: str) -> None:

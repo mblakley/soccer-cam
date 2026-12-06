@@ -1014,7 +1014,14 @@ def test_a_selectable_trainer_refuses_non_clean(tmp_path, monkeypatch):
 def _review_set(root, name, hint, verdicts, game_id=GAME, src="open-model"):
     gdir = root / "games" / game_id
     gdir.mkdir(parents=True, exist_ok=True)
-    (gdir / "game.json").write_text(json.dumps({"game_id": game_id}))
+    (gdir / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": game_id,
+                "segments": [{"seg": "RecTEST_0001", "global_offset": 0}],
+            }
+        )
+    )
     d = root / name
     d.mkdir()
     frames = [
@@ -3896,13 +3903,45 @@ def test_far_label_verdicts_on_a_listed_frame_are_dropped_whatever_they_say(tmp_
     # a ball far from the listed point, on the listed frame: dropped too
     far = [{"frame_idx": 110, "action": "ball", "x": 900.0, "y": 900.0, **_human(3)}]
     assert ex.filter_set_clicks(GAME + "__x", GAME, far, fmap) == []
-    # a single-clip set: its index is local to that segment; the manifest's own seg/f wins
-    assert dd.set_frame_map({"clip": f"C:/x/{SEG}.mp4"})(10) == (SEG, 10)
-    own = {
-        "clip": "C:/x/combined.mp4",
+    # one basis for every clip name (round 12): a segment clip's index is local to it (the
+    # server's __seg12 strips match their own local frames); COMBINED.MP4 is the combined
+    # file; any other clip (rotated, raw, trim) has no place on the segments
+    g = tmp_path / "g"
+    assert dd.set_frame_map({"clip": str(g / f"{SEG}.mp4")})(10) == (SEG, 10)
+    assert dd.set_frame_map({"clip": str(g / "COMBINED.MP4")})(110) == (SEG, 10)
+    rotated = {"clip": str(g / "combined_rotated.mp4")}
+    assert dd.set_frame_map(rotated)(110) is None
+    with pytest.raises(dd.ExcludedTargetError, match="no place on the game's segments"):
+        ex.filter_set_clicks(GAME + "__x", GAME, fresh, dd.set_frame_map(rotated))
+    # a manifest's recorded seg/f must agree with its clip's basis
+    ok = {
+        "clip": str(g / "combined.mp4"),
+        "frames": [{"frame_idx": 110, "seg": SEG, "f": 10}],
+    }
+    assert dd.set_frame_map(ok)(110) == (SEG, 10)
+    bad = {
+        "clip": str(g / "combined.mp4"),
         "frames": [{"frame_idx": 3, "seg": SEG, "f": 10}],
     }
-    assert dd.set_frame_map(own)(3) == (SEG, 10) and dd.set_frame_map(own)(4) is None
+    with pytest.raises(dd.ExcludedTargetError, match="its clip's game basis"):
+        dd.set_frame_map(bad)(3)
+    # the render_gate marker is that reader's alone
+    with pytest.raises(dd.ExcludedTargetError, match="render_gate's truth reader"):
+        ex.filter_set_clicks(GAME + "__x", GAME, fresh, dd.CALLER_APPLIES_FRAME_RULE)
+    # the heatmap base build moves a segment set's labels to game-wide frames (it read them
+    # as game-wide: the wrong segment's frame)
+    from training.data_prep.segment_decode import FrameBasis
+
+    b = FrameBasis(
+        g / f"{SEG}.mp4",
+        [
+            {"seg": "RecTEST_0000", "global_offset": 0, "frames": 100},
+            {"seg": SEG, "global_offset": 100, "frames": 100},
+        ],
+    )
+    assert b.kind == "segment" and b.to_global(64) == 164 and b.to_global(150) is None
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    assert "basis.to_global(fi)" in src and '"frame_basis": basis.kind' in src
     # a listed game's set read without its mapping is refused; an unlisted game's is not
     with pytest.raises(dd.ExcludedTargetError, match="frame mapping"):
         ex.filter_set_clicks(GAME + "__x", GAME, fresh)

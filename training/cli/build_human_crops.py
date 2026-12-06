@@ -279,7 +279,15 @@ def add_human_crops(
         require_in_game_dir(clip_p2, game_dir, f"{sd.name} clip")
         gjp = game_dir / "game.json"
         gjson = json.loads(read(gjp).decode("utf-8")) if gjp.exists() else {}
-        if clip_p2.name == "combined.mp4" and gjp.exists():
+        # the one shared basis (FrameBasis); a manifest seg/f that disagrees is refused
+        from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
+
+        try:
+            basis = FrameBasis(clip_p2, gjson.get("segments"), m.get("frames"))
+        except SystemExit as e:
+            sets_failed[sd.name] = str(e)
+            continue
+        if basis.kind == "game":
             segments = gjson["segments"]
         else:
             seg = {"seg": clip_p2.stem, "global_offset": 0}

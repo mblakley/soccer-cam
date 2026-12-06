@@ -232,6 +232,24 @@ def assemble_games(
             continue
         gjp = dd.set_game_json_path(m)
         gjson = json.loads(read(gjp).decode("utf-8"))
+        # the set's frames on the one shared basis: a segment clip's labels are local to that
+        # segment and move to game-wide frames here, so the decoder cuts the frame the person
+        # labelled (it used to read them as game-wide: the wrong segment's frame, round 12)
+        from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
+
+        basis = FrameBasis(m["clip"], gjson.get("segments"), m.get("frames"))
+        if basis.kind == "own_clip":
+            mapped = dict(labels)
+        else:
+            mapped = {}
+            for fi, xy in labels.items():
+                g = basis.to_global(fi)
+                if g is None:
+                    raise SystemExit(
+                        f"{d.name}: frame_idx {fi} has no place on {game_id}'s segments; "
+                        "refusing"
+                    )
+                mapped[g] = xy
         games.append(
             {
                 "canonical_game_id": game_id,
@@ -242,7 +260,8 @@ def assemble_games(
                 "video": m["clip"],
                 "game_json": gjson,
                 "polygon": _set_polygon(d.name),
-                "labels": labels,
+                "labels": mapped,
+                "frame_basis": basis.kind,
                 "split": "train",
             }
         )
