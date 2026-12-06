@@ -282,15 +282,25 @@ def test_choose_needs_a_finished_detect(arm, monkeypatch):
     ck = arm.sg.sha256_file(arm.CKPT)
     g = next(iter(arm.FIT))
     for gid in arm.FIT:
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
         (arm.OUT / f"B_{gid}.jsonl").write_text("{}" + chr(10))
         arm.sg.write_json_atomic(
             arm.OUT / f"B_{gid}.done.json",
             {
                 **arm.detect_record(gid, ck),
                 "jsonl_sha256": arm.sg.sha256_file(arm.OUT / f"B_{gid}.jsonl"),
+                "plan_sha256": arm.sg.sha256_file(arm.OUT / f"plan_{gid}.json"),
             },
         )
     arm.check_detect_inputs(ck)  # complete and bound
+    (arm.OUT / f"plan_{g}.json").write_text(json.dumps({"ranges": [[0, 200]]}))
+    with pytest.raises(SystemExit) as e:
+        arm.check_detect_inputs(
+            ck
+        )  # the plan changed after detect: its proposals don't cover it
+    assert e.value.code == 3
+    (arm.OUT / f"plan_{g}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
+    arm.check_detect_inputs(ck)
     (arm.OUT / f"B_{g}.jsonl").write_text(
         ("{}" + chr(10)) * 2
     )  # changed after detect finished
@@ -510,3 +520,30 @@ def test_rebuild_a_adopts_relabels_trains_and_publishes(sela, monkeypatch):
     rec = json.loads((sela.OUT / "selector_humanonly_A.complete.json").read_text())
     assert rec["size_unknown"] and rec["selector_source"] == a.out
     assert "ADOPT legacy dump" in sela.LOG.read_text()
+
+
+def test_props_label_check_accepts_valid_labels_and_keeps_them(
+    selb, monkeypatch, tmp_path
+):
+    """The guarded label step as props/rebuild run it: build, validate, and on a rerun keep the
+    valid cached file (an earlier version refused every valid label file here)."""
+    from tests.test_selector_guard import ALLOW, _game
+    from training.cli import build_selector_labels
+
+    gd, dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 16])
+    builds = []
+
+    def run(args, name, env=None, logdir=None):
+        builds.append(name)
+        monkeypatch.setattr("sys.argv", ["build_selector_labels", *args[1:]])
+        build_selector_labels.main()
+
+    monkeypatch.setattr(selb, "run", run)
+    selb.ensure_labels(ALLOW[0], gd, dump)
+    lab = selb.OUT / f"sel_labels_{ALLOW[0]}_humanonly.json"
+    assert lab.exists() and builds == [f"labels_{ALLOW[0]}"]
+    selb.ensure_labels(ALLOW[0], gd, dump)  # valid cached labels: no rebuild
+    assert builds == [f"labels_{ALLOW[0]}"]
+    dump.write_bytes(dump.read_bytes() + b"x")  # the dump changed: rebuild
+    selb.ensure_labels(ALLOW[0], gd, dump)
+    assert len(builds) == 2 and list(selb.OUT.glob("sel_labels_*.superseded_*"))

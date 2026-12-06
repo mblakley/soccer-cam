@@ -71,9 +71,8 @@ def read_dump(path: str | Path) -> tuple[dict, str]:
 
 def label_rows_digest(rows: Iterable[tuple[int, float, float]]) -> str:
     """Digest of scored label rows (frame, x, y): two arms scored the same labels iff equal."""
-    s = ";".join(
-        f"{int(g)},{float(x):.3f},{float(y):.3f}" for g, x, y in sorted(set(rows))
-    )
+    # repr() of a float round-trips exactly, so any coordinate change changes the digest
+    s = ";".join(f"{int(g)},{float(x)!r},{float(y)!r}" for g, x, y in sorted(set(rows)))
     return hashlib.sha256(s.encode()).hexdigest()
 
 
