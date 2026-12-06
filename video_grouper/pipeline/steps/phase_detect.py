@@ -117,7 +117,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         # This recording's own record of where the person model ran: the cached
         # session is shared with game-start detection, so not a per-model status.
         run: dict = {}
-        started = execution_report.now()
+        run_no = execution_report.start_run()
 
         def detect() -> dict | None:
             with track_execution(run):
@@ -150,7 +150,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         finally:
             # Where the person model ran (a CPU fallback is reported, not fatal).
             status = execution_of(run)
-            await gpu_fallback.report(ctx, "phase", status, ctx.group_dir.name, started)
+            await gpu_fallback.report(ctx, "phase", status, ctx.group_dir.name, run_no)
         if status is not None:
             payload["execution"] = status
 

@@ -26,15 +26,16 @@ async def report(
     model: str,
     status: dict | None,
     recording: str,
-    started: str | None = None,
+    run: int | None = None,
 ) -> None:
     """Record ``status`` for ``model`` (``"field"`` or ``"phase"``) and, when it is a
-    fallback, alert once per cause. ``started`` is when the run began (see
+    fallback, alert once per cause. ``run`` is the run's number (see
     ``execution_report.record``). Best-effort: never raises."""
     if status is None:
         return
-    if not execution_report.record(ctx.storage_path, status, recording, model, started):
-        return
+    outcome = execution_report.record(ctx.storage_path, status, recording, model, run)
+    if outcome == execution_report.STALE:
+        return  # a newer run of this recording already reported
     if not status.get("gpu_fallback") or ctx.notify is None:
         return
     key = (

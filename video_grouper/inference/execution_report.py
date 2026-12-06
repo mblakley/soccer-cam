@@ -7,10 +7,10 @@ soon as the first frame has been inferred, and again at the end of the run. The
 dashboard shows a banner while the latest record says the GPU was dropped. A later
 run on the GPU replaces the record, which clears the banner.
 
-Each write carries the time its run started. A write from a run that started
-before the last recorded run of the same recording is refused: a decode its
-caller abandoned keeps running, and its late result must not replace a newer
-run's record. Field outline and
+Each write carries its run's number (``start_run``, in start order within the
+process). A write from a run that started before the last recorded run of the
+same recording is refused: a decode its caller abandoned keeps running, and its
+late result must not replace a newer run's record. Field outline and
 phase detection keep their own records (``field_detect_execution.json``,
 ``phase_detect_execution.json``) with ``providers.session_status``, the same way.
 
@@ -19,6 +19,7 @@ No onnxruntime import: the web app reads this file.
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import os
@@ -38,14 +39,22 @@ MODELS = {
 }
 
 
-# Recordings whose latest run start is kept in a record, at most.
-_RUNS_KEPT = 50
 _lock = threading.Lock()
+# Run numbers, in the order runs start in this process (a counter, not a clock:
+# a clock correction must not reorder runs). Only this process's runs need
+# ordering: a decode its caller abandoned is a thread of this process, and ends
+# with it. Kept for the life of the process, one int per recording and model.
+_runs = itertools.count(1)
+_latest: dict[tuple[str, str, str], int] = {}
+
+# What ``record`` did.
+WRITTEN, STALE, FAILED = "written", "stale", "failed"
 
 
-def now() -> str:
-    """A run's start time, in the form ``record`` compares."""
-    return datetime.now(UTC).isoformat(timespec="microseconds")
+def start_run() -> int:
+    """A number for a run that starts now; later runs get larger numbers."""
+    with _lock:
+        return next(_runs)
 
 
 def _path(storage_path: str | Path, model: str) -> Path:
@@ -61,41 +70,38 @@ def record(
     status: dict,
     recording: str,
     model: str = "ball",
-    started: str | None = None,
-) -> bool:
+    run: int | None = None,
+) -> str:
     """Replace ``model``'s record with ``status`` for ``recording`` (best-effort).
 
-    ``started`` is when the run began (``now()`` at its start; the write time
-    when omitted). Returns False, writing nothing, when a run of ``recording``
-    that started later has already been recorded, or when the write failed."""
+    ``run`` is the run's number from ``start_run()`` at its start (a new number
+    when omitted: the newest run). Returns ``STALE``, writing nothing, when a
+    run of ``recording`` that started later in this process is already
+    recorded; ``FAILED`` when the file could not be written; else ``WRITTEN``.
+    Only a stale write is not news: a failed one may hide a real fallback."""
     path = _path(storage_path, model)
-    started = started or now()
+    key = (os.path.abspath(str(storage_path)), model, recording)
     with _lock:
-        prev = read(storage_path, model) or {}
-        kept = prev.get("runs")
-        runs: dict = kept if isinstance(kept, dict) else {}
-        latest = runs.get(recording)
-        if isinstance(latest, str) and latest > started:
+        if run is None:
+            run = next(_runs)
+        latest = _latest.get(key)
+        if latest is not None and latest > run:
             logger.info(
-                "detect: not recording a %s run of %s that started at %s: a run "
-                "started at %s is already recorded",
+                "detect: not recording an earlier %s run of %s: a run that "
+                "started after it is already recorded",
                 model,
                 recording,
-                started,
-                latest,
             )
-            return False
-        runs = {k: v for k, v in runs.items() if k != recording}
-        runs[recording] = started
-        runs = dict(sorted(runs.items(), key=lambda kv: str(kv[1]))[-_RUNS_KEPT:])
+            return STALE
+        _latest[key] = run
         payload = {
             **status,
             "recording": recording,
             "at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "started": started,
-            "runs": runs,
         }
-        return _write(path, payload)
+        # Written whole and renamed into place: a reader, or another process
+        # writing the same record, sees one complete record or the other.
+        return WRITTEN if _write(path, payload) else FAILED
 
 
 def _write(path: Path, payload: dict) -> bool:

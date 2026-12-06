@@ -269,7 +269,7 @@ async def _run_detector(
     if not polygon:
         return None
     run: dict = {}
-    started = execution_report.now()
+    run_no = execution_report.start_run()
 
     def detect() -> dict | None:
         # Recorded here in the worker, not after the await: a caller that stops
@@ -292,26 +292,35 @@ async def _run_detector(
                 # Kept with the recording too (state.json, via _persist_phases):
                 # the dashboard record holds only the install's latest phase run.
                 result["execution"] = status
-            _record_execution(storage_path, group_dir, status, started)
+            # Also kept on the recording (state.json), whatever the result:
+            # an untrusted kickoff or a game with no play persists no phases.
+            # Not when a newer run of this recording has already recorded.
+            if (
+                _record_execution(storage_path, group_dir, status, run_no)
+                != (execution_report.STALE)
+                and status is not None
+            ):
+                _persist_execution(group_dir, storage_path, status)
 
     return await asyncio.to_thread(detect)
 
 
 def _record_execution(
-    storage_path: str | None, group_dir: str, status: dict | None, started: str
-) -> None:
-    """Record where game-start detection's person model ran (best-effort). A run
-    that started before the recording's last recorded one is not recorded."""
+    storage_path: str | None, group_dir: str, status: dict | None, run_no: int
+) -> str | None:
+    """Record where game-start detection's person model ran for the dashboard
+    (best-effort); the outcome of ``execution_report.record``, or None when
+    there is nothing to record."""
     if status is None or not storage_path:
-        return
+        return None
     from video_grouper.inference import execution_report
 
-    execution_report.record(
+    return execution_report.record(
         storage_path,
         status,
         os.path.basename(os.path.normpath(group_dir)),
         "phase",
-        started,
+        run_no,
     )
 
 
@@ -638,10 +647,6 @@ async def _detect_and_resolve(
     # rare case, we auto-proceed on trust and let the post-detection verify loop (S3)
     # or a viewer catch the rare miss. Attention is spent only when the detector is
     # itself unsure (ko_trustworthy False -> the NTFY walk below).
-    if isinstance(result, dict) and result.get("execution") is not None:
-        # On the recording whatever the outcome below (an untrusted kickoff
-        # persists no phases, but where the detector ran still matters).
-        _persist_execution(group_dir, storage_path, result["execution"])
     if not result or not result.get("ko_trustworthy"):
         logger.info(
             "phase game-start: detector finished in %.1fs; KO not trustworthy for %s "

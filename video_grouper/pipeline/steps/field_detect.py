@@ -235,7 +235,7 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
             source = "public"
 
         status = _session_status(session, use_gpu)
-        started = execution_report.now()
+        run_no = execution_report.start_run()
 
         def after_run() -> None:
             nonlocal status
@@ -257,7 +257,7 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
                 after_run,
             )
         finally:
-            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name, started)
+            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name, run_no)
         if result is None or len(result[0]) != 10:
             raise RuntimeError(
                 "field_detect: the field-outline model could not produce the required "

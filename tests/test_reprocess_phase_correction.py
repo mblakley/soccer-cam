@@ -314,6 +314,7 @@ async def test_truncated_end_reruns_with_end_flag(
             "times": {"kickoff": 60.0, "end": 5400.0},
             "truncated_start": False,
             "truncated_end": True,
+            "execution": {"gpu_fallback": False},
         }
 
     monkeypatch.setattr(pgs, "_run_detector", fake_run)
@@ -325,8 +326,43 @@ async def test_truncated_end_reruns_with_end_flag(
     )
 
     assert seen == {"ts": False, "te": True, "storage_path": str(tmp_path)}
+    gp = json.loads((group / "state.json").read_text())["game_phases"]
+    assert gp["execution"] == {"gpu_fallback": False}
     ((_, payload),) = fake_integrations.recordings.phase_payloads
     assert payload["truncated_end"] is True
+    assert "execution" not in payload
+    assert _outcome(work)[0] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_truncated_rerun_never_runs_beside_another_decode(
+    tmp_path: Path, monkeypatch, fake_integrations
+):
+    """While another decode of the recording runs (an NTFY "already started"
+    re-run, say), a TTT truncation request does not start a second one."""
+    group = _seed_group(tmp_path, "grp-1")
+    (group / "combined.mp4").write_bytes(b"x")
+    work = _mk_work(_claim(kind="truncated_end", phases=None))
+
+    import video_grouper.task_processors.phase_game_start as pgs
+
+    calls = []
+
+    async def fake_run(*_a, **_k):
+        calls.append(1)
+        return {"ok": True, "times": {"kickoff": 60.0}}
+
+    monkeypatch.setattr(pgs, "_run_detector", fake_run)
+    monkeypatch.setattr(pgs, "_DECODING", {pgs._inflight_key(str(group))})
+    proc = _mk_processor(tmp_path, work)
+    await proc.process_item(
+        ReprocessRequestTask(
+            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
+        )
+    )
+
+    assert calls == []
+    assert fake_integrations.recordings.phase_payloads == []
     assert _outcome(work)[0] == "complete"
 
 

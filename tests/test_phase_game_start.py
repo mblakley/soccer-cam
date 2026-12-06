@@ -503,7 +503,8 @@ async def test_duplicate_triggers_share_one_detector_run(
     # Wait for the first run to really be inside the detector (a fixed sleep
     # flaked under a loaded parallel run), then let the duplicate settle.
     await asyncio.wait_for(calls["entered"].wait(), timeout=5)
-    await asyncio.sleep(0.05)
+    for _ in range(5):  # the duplicate reaches its await without blocking
+        await asyncio.sleep(0)
     assert calls["n"] == 1  # the duplicate is waiting on the first run
     release.set()
 
@@ -530,7 +531,8 @@ async def test_cancelled_duplicate_does_not_cancel_shared_run(
     # Wait for the first run to really be inside the detector (a fixed sleep
     # flaked under a loaded parallel run), then let the duplicate settle.
     await asyncio.wait_for(calls["entered"].wait(), timeout=5)
-    await asyncio.sleep(0.05)
+    for _ in range(5):  # the duplicate reaches its await without blocking
+        await asyncio.sleep(0)
     dup.cancel()
     release.set()
 
@@ -699,7 +701,6 @@ async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
     """A timeout or shutdown cancels the await, not the decode thread: the
     fallback that thread runs into is still recorded when it ends."""
     import threading
-    import time
     from unittest.mock import MagicMock
 
     import numpy as np
@@ -736,6 +737,16 @@ async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
     monkeypatch.setattr(
         pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
     )
+    recorded = threading.Event()
+    real_record = pgs._record_execution
+
+    def record_and_signal(*a):
+        try:
+            return real_record(*a)
+        finally:
+            recorded.set()
+
+    monkeypatch.setattr(pgs, "_record_execution", record_and_signal)
     group = tmp_path / "grp-cancel"
     group.mkdir()
     task = asyncio.ensure_future(
@@ -749,11 +760,8 @@ async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
         await task
     go.set()
     assert done.wait(5)
-    for _ in range(100):  # the record is written just after detect_phases returns
-        record = execution_report.read(tmp_path, "phase")
-        if record:
-            break
-        time.sleep(0.02)
+    assert recorded.wait(5)  # written just after detect_phases returns
+    record = execution_report.read(tmp_path, "phase")
     assert record and record["gpu_fallback"] is True
 
 
@@ -764,6 +772,14 @@ async def test_a_cancelled_truncated_rerun_keeps_its_decode_marked(
     """Cancelling a truncated_* re-run's await leaves its decode thread running:
     the game stays marked until that decode ends, so no second one starts."""
     group, combined = _make_group(tmp_path)
+    released = asyncio.Event()
+
+    class Decoding(set):
+        def discard(self, key):
+            super().discard(key)
+            released.set()
+
+    monkeypatch.setattr(pgs, "_DECODING", Decoding())
     release = asyncio.Event()
     fake, calls = _gated_detector(release, _OK_RESULT)
     monkeypatch.setattr(pgs, "_run_detector", fake)
@@ -777,11 +793,9 @@ async def test_a_cancelled_truncated_rerun_keeps_its_decode_marked(
     assert pgs._decode_busy(pgs._inflight_key(group))
     assert await pgs._guarded_rerun(group, combined, str(tmp_path)) is None
     assert calls["n"] == 1
+    assert not released.is_set()
     release.set()
-    for _ in range(100):
-        if not pgs._decode_busy(pgs._inflight_key(group)):
-            break
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(released.wait(), timeout=5)
     assert not pgs._decode_busy(pgs._inflight_key(group))
 
 
@@ -839,33 +853,53 @@ async def test_an_abandoned_runs_late_record_never_replaces_a_newer_run(
     assert execution_report.read(tmp_path, "phase")["gpu_fallback"] is False
 
 
+def _fake_detection(monkeypatch, result):
+    """detect_phases returns ``result`` after a run that fell back to the CPU."""
+    import contextlib
+    import threading
+
+    from video_grouper.inference import phase_detector
+
+    local = threading.local()
+
+    @contextlib.contextmanager
+    def track(run):
+        local.run = run
+        yield
+
+    def detect(video, polygon, **_k):
+        local.run["status"] = {"gpu_fallback": True, "warning": "on the CPU"}
+        return result
+
+    monkeypatch.setattr(phase_detector, "track_execution", track)
+    monkeypatch.setattr(phase_detector, "execution_of", lambda run: run.get("status"))
+    monkeypatch.setattr(phase_detector, "detect_phases", detect)
+    monkeypatch.setattr(
+        pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
+    )
+
+
 @pytest.mark.asyncio
-async def test_an_untrusted_kickoff_still_keeps_where_detection_ran(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "result",
+    [
+        # An untrusted kickoff: no phases are persisted.
+        {"ok": False, "ko_trustworthy": False, "times": {"kickoff": 600.0}},
+        # No play found: the detector returns nothing.
+        None,
+    ],
+)
+async def test_where_detection_ran_is_kept_when_no_phases_are(
+    tmp_path, monkeypatch, fresh_flight_state, result
 ):
-    """No phases are persisted for an untrusted kickoff, but where the detector
-    ran is kept on the recording."""
     import json
 
     group, combined = _make_group(tmp_path)
-    status = {"gpu_fallback": True, "warning": "on the CPU"}
-    monkeypatch.setattr(
-        pgs,
-        "_run_detector",
-        _async_return(
-            {
-                "ok": False,
-                "ko_trustworthy": False,
-                "times": {"kickoff": 600.0},
-                "reasons": ["asym"],
-                "execution": status,
-            }
-        ),
-    )
+    _fake_detection(monkeypatch, result)
     assert (
         await pgs.maybe_resolve_phase_game_start(group, combined, _cfg(), str(tmp_path))
         is False
     )
     state = json.loads((Path(group) / "state.json").read_text(encoding="utf-8"))
-    assert state["phase_execution"] == status
+    assert state["phase_execution"]["gpu_fallback"] is True
     assert "game_phases" not in state

@@ -274,14 +274,18 @@ class ReprocessRequestProcessor(QueueProcessor):
         result = None
         if combined.exists():
             try:
-                from video_grouper.task_processors.phase_game_start import _run_detector
+                from video_grouper.task_processors.phase_game_start import (
+                    _guarded_rerun,
+                )
 
-                result = await _run_detector(
+                # Through the one-decode-per-game guard: skipped (None) while
+                # another decode of this recording is running or abandoned.
+                result = await _guarded_rerun(
                     str(group_dir),
                     str(combined),
+                    self.storage_path,
                     truncated_start=ts,
                     truncated_end=not ts,
-                    storage_path=self.storage_path,
                 )
             except Exception as exc:  # noqa: BLE001 — never break the flow
                 logger.warning(
