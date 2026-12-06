@@ -1610,22 +1610,85 @@ def test_verify_refuses_a_selector_published_under_another_exclusion_list(
 
 def test_008c_checks_the_choose_task_runs_this_commits_launcher_before_the_gpu_hours():
     """Round-7 review 1: the registered b_arm_choose action still ran the old
-    gate\b_arm_choose.ps1. 008c now requires the task's one action to be powershell -File on
-    the queue's copy of the launcher, with the repo's bytes at the pinned commit, before any
-    detection runs."""
+    gate\b_arm_choose.ps1. 008c now requires the task's one action to be exactly
+    powershell.exe -File on the queue's copy of the launcher (round-8 review 6: exactly, not a
+    substring, which let b_arm_choose.ps1.old.ps1 pass), with the repo's bytes at the pinned
+    commit, before any detection runs."""
+    import os
+    import subprocess
+
     src = (
         Path(__file__).parents[1] / "training/gate/items/008c_B_dense_fit_games.ps1"
     ).read_text(encoding="utf-8")
     bs = chr(92)
     launcher = f"$launcher = 'G:{bs}pipeline_work{bs}test{bs}gpuq{bs}items{bs}b_arm_choose.ps1'"
     assert launcher in src
-    assert '[regex]::Escape("-File $launcher")' in src and "$acts.Count -eq 1" in src
+    assert ".Arguments -ceq $wantArgs" in src and "$acts.Count -eq 1" in src
     assert (
         f'(Get-FileHash "$repo{bs}training{bs}gate{bs}items{bs}b_arm_choose.ps1").Hash'
         in src
     )
     # both checks come before the frame counts and the GPU detection
     assert src.index("Get-FileHash $launcher") < src.index('b_arm.py" detect')
+    # not shutil.which: conftest's autouse mock_file_system patches os.path.exists, which
+    # makes which() name a phantom path
+    ps = (
+        Path(os.environ.get("SystemRoot", "C:/Windows"))
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    if not ps.is_file():
+        pytest.skip("no PowerShell to evaluate the guard")
+    lines = src.splitlines()
+    want = next(x for x in lines if x.startswith("$wantArgs = "))
+    cond = next(x for x in lines if x.startswith("Precondition ($acts.Count"))
+    cond = cond[len("Precondition ") : cond.index(') "') + 1]
+    for args, ok in (
+        (f"-NoProfile -ExecutionPolicy Bypass -File G:{bs}pipeline_work{bs}test{bs}gpuq{bs}items{bs}b_arm_choose.ps1", True),
+        (f"-NoProfile -ExecutionPolicy Bypass -File G:{bs}pipeline_work{bs}test{bs}gpuq{bs}items{bs}b_arm_choose.ps1.old.ps1", False),
+        (f"-NoProfile -ExecutionPolicy Bypass -File G:{bs}pipeline_work{bs}test{bs}gate{bs}b_arm_choose.ps1", False),
+        (f"-Command & G:{bs}x.ps1; -File G:{bs}pipeline_work{bs}test{bs}gpuq{bs}items{bs}b_arm_choose.ps1", False),
+    ):  # fmt: skip
+        script = (
+            f"{launcher}; {want}; "
+            f"$acts = @([pscustomobject]@{{Execute='powershell.exe'; Arguments='{args}'}}); "
+            f"if {cond} {{ 'YES' }} else {{ 'NO' }}"
+        )
+        out = subprocess.run(
+            [ps, "-NoProfile", "-Command", script], capture_output=True, text=True
+        )
+        assert out.stdout.strip() == ("YES" if ok else "NO"), (
+            args,
+            out.stdout,
+            out.stderr,
+        )
+
+
+def test_every_gate_item_and_launcher_parses_as_powershell():
+    """Round-8 review V1: a deploy script with a stray line could not run at all (a parse
+    error, exit 1). Every gate queue item and launcher must parse."""
+    import os
+    import subprocess
+
+    # not shutil.which: conftest's autouse mock_file_system patches os.path.exists, which
+    # makes which() name a phantom path
+    ps = (
+        Path(os.environ.get("SystemRoot", "C:/Windows"))
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    if not ps.is_file():
+        pytest.skip("no PowerShell parser here")
+    items = sorted((Path(__file__).parents[1] / "training/gate/items").glob("*.ps1"))
+    assert len(items) >= 10
+    for f in items:
+        script = (
+            "$e=$null;$t=$null;"
+            f"[void][System.Management.Automation.Language.Parser]::ParseFile('{f}',[ref]$t,[ref]$e);"
+            "$e.Count"
+        )
+        out = subprocess.run(
+            [ps, "-NoProfile", "-Command", script], capture_output=True, text=True
+        )
+        assert out.stdout.strip() == "0", (f.name, out.stdout, out.stderr)
 
 
 def test_fold_replay_scores_labels_between_the_kickoff_and_the_first_candidate():

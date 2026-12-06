@@ -1756,6 +1756,16 @@ Orchestrator; review round 7).**
     `grid_anchor`, a digest of the grid), and fold in-frame scoring checks that B's proposals
     are exactly that grid (`--expect-grid 4 --grid-anchor segment --ko-guard-s 0`) and are the
     bytes hashed when it was launched.
+  - **The whole clip, not only its in-play part (review round 8, 2026-12-06 ~14:40).** A gate
+    chain detects every 4th frame of each half's clip, and the clip starts at the first frame
+    of the segment holding the kickoff, so ball_select and plan_camera see frames before the
+    kickoff (650 on Fairport h2 and 1,447 on BU15 h2, by the review's count). The folds now
+    detect on exactly those frames (`active_grid(gj, 4, 0.0, "clip")`: every 4th frame of each
+    half's clip, pre-kickoff and post-whistle included), so a track set up before the kickoff
+    carries into the scored view as it does live. The fold still scores in-play labels only,
+    and now every in-play label inside its clip, including those between the kickoff and the
+    first candidate (`tile_policy_sim.in_play_labels`; before, a bound on the dump's first and
+    last frame dropped them).
 - **Unchanged.** The recipe rule (knockout unless the with-window recipe beats it by more than
   0.03 pooled fold in-frame, on integer counts over an identical frame set), the fit games and
   the folds. The 15 s kickoff guard is dropped from the fold frames (above), so they match the
@@ -1773,6 +1783,9 @@ Orchestrator; review round 7).**
   three labels, all hit by every arm. The amendment does not depend on them in any case. Its
   rule is to measure on the frames the gate scores, which holds whichever way the result goes,
   and the recipe rule itself is unchanged.
+- **Status: disclosed, not blind (Orchestrator, 2026-12-06).** This amendment was written after
+  the rehearsal's fold results had been seen, so it is not a blind pre-registration. It is
+  accepted as disclosed: the rehearsal had 3 labels, every arm tied, and it was uninformative.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,

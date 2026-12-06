@@ -1339,6 +1339,29 @@ def test_052_fails_when_a_sela_cannot_run(tmp_path):
     with pytest.raises(SystemExit) as e:
         exec(compile(body, "gate_run.py", "exec"), g)
     assert e.value.code == 3 and ran == []
+    # round-8 ruling (a): a valid B PASS skips A's information run, but only AFTER the
+    # selector's digest is checked: other bytes are still exit 3, never "SKIP A"
+    (g["GATE"] / "PASS_B_selB").write_text("{}")
+
+    class _GvValidPass:
+        def __getattr__(self, name):
+            if name == "check_flag_file":
+                return lambda *a, **k: (True, "valid (test)")
+            return getattr(gv, name)
+
+    g["gv"] = _GvValidPass()
+    with pytest.raises(SystemExit) as e:
+        exec(compile(body, "gate_run.py", "exec"), g)
+    assert e.value.code == 3 and ran == []
+    assert "SKIP A" not in g["LOG"].read_text()
+    import hashlib as _h
+
+    g["SEL_A_SHA256"] = _h.sha256(b"another selector").hexdigest()
+    with pytest.raises(SystemExit) as e:  # the pinned bytes and a valid B PASS: skipped
+        exec(compile(body, "gate_run.py", "exec"), g)
+    assert e.value.code == 0 and ran == [] and "SKIP A" in g["LOG"].read_text()
+    (g["GATE"] / "PASS_B_selB").unlink()
+    g["gv"] = gv
     # the pinned bytes: A_v7 then A_selA, each against exactly the pin, with no publication
     # record and no selB_run verify
     import hashlib

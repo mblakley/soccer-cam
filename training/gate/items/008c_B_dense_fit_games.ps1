@@ -17,7 +17,11 @@ Precondition ($null -ne $t -and $t.State -eq 'Ready') "task b_arm_choose exists 
 # bytes are the repo's item at the pinned commit
 $launcher = 'G:\pipeline_work\test\gpuq\items\b_arm_choose.ps1'
 $acts = @($t.Actions)
-Precondition ($acts.Count -eq 1 -and $acts[0].Execute -match 'powershell(\.exe)?$' -and $acts[0].Arguments -match [regex]::Escape("-File $launcher") -and $acts[0].Arguments -notmatch '-Command') "task b_arm_choose runs $launcher (action: $($acts | % { "$($_.Execute) $($_.Arguments)" }))"
+# exactly: the one action is powershell.exe with exactly these arguments (round-8 review 6: a
+# substring match let a registration of b_arm_choose.ps1.old.ps1 pass while the file hashed was
+# b_arm_choose.ps1); deploy registers it with these exact strings
+$wantArgs = "-NoProfile -ExecutionPolicy Bypass -File $launcher"
+Precondition ($acts.Count -eq 1 -and $acts[0].Execute -ceq 'powershell.exe' -and $acts[0].Arguments -ceq $wantArgs) "task b_arm_choose runs exactly powershell.exe $wantArgs (action: $($acts | % { "$($_.Execute) $($_.Arguments)" }))"
 Precondition ((Test-Path $launcher) -and (Get-FileHash $launcher).Hash -eq (Get-FileHash "$repo\training\gate\items\b_arm_choose.ps1").Hash) "$launcher is the repo's b_arm_choose.ps1 at the pinned commit"
 # every segment of the 12 games holds the frames game.json declares (fail-closed, exit 3;
 # counted by demuxing, every time)

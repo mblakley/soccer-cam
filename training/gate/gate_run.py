@@ -924,6 +924,16 @@ elif which == "B_selB_zoom":
             zoom=z,
         )
 elif which == "A":
+    # A's selector integrity first, always (Orchestrator ruling, round 8 (a)): it must be the
+    # pinned bytes before anything else, even when a valid B PASS then skips A's information
+    # run; every A_selA chain later uses a frozen copy of exactly them (EXPECT). Missing or
+    # changed bytes are a failure, never a skip (round-7 review V1).
+    got = gv.sha256_file(SEL_A) if Path(SEL_A).exists() else None
+    if got != SEL_A_SHA256:
+        log(
+            f"PRECONDITION FAILED: A_selA not run: {SEL_A} is {got}, not the pinned {SEL_A_SHA256[:12]}"
+        )
+        sys.exit(3)
     # Skip A only on a PASS flag that re-validates now: a selectable arm, the three holdouts,
     # fingerprints equal to the current inputs, and the recomputed verdict still >= 0.90.
     # the clip videos are hashed again here, not trusted from the chain records (round-7
@@ -940,15 +950,6 @@ elif which == "A":
     if valid:
         log(f"SKIP A: {valid} re-validated")
         sys.exit(0)
-    # A runs for information only (no release PASS). Its selector must be the pinned bytes,
-    # checked before A_v7's hours, and every A_selA chain uses a frozen copy of exactly them
-    # (EXPECT): a missing or changed selector is a failure, never a skip (round-7 review V1)
-    got = gv.sha256_file(SEL_A) if Path(SEL_A).exists() else None
-    if got != SEL_A_SHA256:
-        log(
-            f"PRECONDITION FAILED: A_selA not run: {SEL_A} is {got}, not the pinned {SEL_A_SHA256[:12]}"
-        )
-        sys.exit(3)
     onnx_a = export("A")
     run_model("A_v7", onnx_a, V7)
     EXPECT["selector_sha256"] = SEL_A_SHA256
