@@ -79,13 +79,33 @@ def meta_path(bench: Path) -> Path:
     return bench.with_name(bench.stem + ".meta.json")
 
 
-def read_benchmark(bench: Path, game_id: str) -> list[dict]:
-    """The rows of a cached benchmark, for every scorer that reads one: refused unless its
-    record (written by :func:`main` beside it) is for ``game_id``, matches these bytes, and
-    names the current exclusion list (DECISIONS 2026-12-05 (g)). A benchmark built before
-    the list carries listed verdicts in its human tier."""
+def _person_labels(gd: Path, gj: dict, excl) -> tuple[dict, set]:
     from training.data_prep import reference_label_dataset as dd
 
+    offs = dd.seg_offsets(gj["segments"])
+    if (gd / "ball_labels.jsonl").exists():
+        return dd.load_human_labels(
+            gd / "ball_labels.jsonl",
+            offs,
+            src="human",
+            exclusions=excl,
+            game_id=gj["game_id"],
+        )
+    excl.require_no_entries(gj["game_id"])
+    return {}, set()
+
+
+def read_benchmark(bench: Path, game_dir: Path) -> list[dict]:
+    """The rows of a cached benchmark, for every scorer that reads one: refused unless its
+    record (written by :func:`main` beside it) is for this game, matches these bytes, names the
+    current exclusion list (DECISIONS 2026-12-05 (g)), and was built from the game's CURRENT
+    person labels (their digest is recomputed here). A benchmark built before the list carries
+    listed verdicts in its human tier; one built before EXP-PROV-3 may carry reference rows."""
+    from training.data_prep import reference_label_dataset as dd
+
+    gd = Path(game_dir)
+    gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    game_id = gj["game_id"]
     data = bench.read_bytes()
     mp = meta_path(bench)
     if not mp.exists():
@@ -99,6 +119,12 @@ def read_benchmark(bench: Path, game_id: str) -> list[dict]:
     if meta.get("sha256") != hashlib.sha256(data).hexdigest():
         raise SystemExit(f"{bench}: changed since its record was written; rebuild it")
     dd.require_exclusion_record(meta.get("excluded_targets"), str(bench))
+    hb, hn = _person_labels(gd, gj, dd.TargetExclusions())
+    if meta.get("human_labels_sha256") != dd.human_labels_digest(hb, hn):
+        raise SystemExit(
+            f"{bench}: its human tier was not built from {game_id}'s current person labels "
+            "(edited since, or built before they were recorded); rebuild it with --force"
+        )
     return [json.loads(ln) for ln in data.decode("utf-8").splitlines() if ln.strip()]
 
 
@@ -120,13 +146,7 @@ def main() -> None:
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
     offs = dd.seg_offsets(gj["segments"])
     excl = dd.TargetExclusions()
-    if (gd / "ball_labels.jsonl").exists():
-        hb, hn = dd.load_human_labels(
-            gd / "ball_labels.jsonl", offs, exclusions=excl, game_id=gj["game_id"]
-        )
-    else:
-        excl.require_no_entries(gj["game_id"])
-        hb, hn = {}, set()
+    hb, hn = _person_labels(gd, gj, excl)  # a person's rows only (EXP-PROV-3)
     vp: dict[int, tuple[float, float]] = {}
     vpp = gd / "autocam_viewport.jsonl"
     if vpp.exists():
@@ -175,6 +195,7 @@ def main() -> None:
             {
                 "game_id": gj["game_id"],
                 "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+                "human_labels_sha256": dd.human_labels_digest(hb, hn),
                 "excluded_targets": excl.summary(),
             },
             indent=1,

@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -62,20 +63,33 @@ def _exclusion_record(excl) -> dict:
     return {"path": excl.path.name, **excl.summary()}
 
 
-def _images_digest(tiles: Path, split: str, images: list[dict]) -> str:
-    """One sha256 over the split's image files, in record order (name, then bytes)."""
+def _images_digest(
+    tiles: Path, split: str, images: list[dict], keep: dict | None = None
+) -> str:
+    """One sha256 over the split's image files, in record order (name, then bytes). ``keep``
+    (a dict) receives each file's bytes, so the trainer decodes exactly the bytes hashed."""
     h = hashlib.sha256()
     for im in images:
+        b = (tiles / split / im["file_name"]).read_bytes()
         h.update(im["file_name"].encode())
-        h.update((tiles / split / im["file_name"]).read_bytes())
+        h.update(b)
+        if keep is not None:
+            keep[im["file_name"]] = b
     return h.hexdigest()
 
 
-def verify_tile_manifest(tiles: Path) -> tuple[dict, dict[str, dict]]:
+def verify_tile_manifest(
+    tiles: Path, expect: dict | None = None, images: dict | None = None
+) -> tuple[dict, dict[str, dict]]:
     """Hard-fail unless ``tiles`` was built by ``detr_arms tiles`` against the CURRENT exclusion
     list, its annotation files are the ones that build wrote, and no image comes from a gate
     game (by the ``game_id`` inside each image record). Each annotation file is read once: the
-    bytes hashed are the bytes parsed. Returns ``(manifest, {split: coco dict})``."""
+    bytes hashed are the bytes parsed. Returns ``(manifest, {split: coco dict})``.
+
+    ``expect`` (the plan's pins): ``{"train_sha": .., "valid_sha": .., "train_games": [..],
+    "val_games": [..]}`` -- each split's annotation sha256 and the exact set of games in it, by
+    the ``game_id`` inside the image records. ``images`` (a dict) receives ``{split: {file name:
+    bytes}}``, the bytes the digest was computed from, for training to decode."""
     mf = tiles / MANIFEST
     if not mf.exists():
         raise SystemExit(
@@ -101,8 +115,23 @@ def verify_tile_manifest(tiles: Path) -> tuple[dict, dict[str, dict]]:
         ids = [im.get("game_id") for im in d["images"]]
         if None in ids:
             raise SystemExit(f"{tiles}/{split}: an image record has no game_id")
-        if _images_digest(tiles, split, d["images"]) != m["images_sha256"][split]:
+        keep: dict | None = {} if images is not None else None
+        if _images_digest(tiles, split, d["images"], keep) != m["images_sha256"][split]:
             raise SystemExit(f"{tiles}/{split}: tile images changed since the build")
+        if images is not None:
+            images[split] = keep
+        if expect is not None:
+            want_sha = expect["train_sha" if split == "train" else "valid_sha"]
+            if hashlib.sha256(blob).hexdigest() != want_sha:
+                raise SystemExit(
+                    f"{tiles}/{split}: annotations are not the pinned ones"
+                )
+            want_games = set(expect["train_games" if split == "train" else "val_games"])
+            if set(ids) != want_games:
+                raise SystemExit(
+                    f"{tiles}/{split}: games {sorted(set(ids) ^ want_games)} differ from "
+                    "the declared set"
+                )
         bad = set(ids) & set(GATE_GAMES)
         if bad:
             raise SystemExit(
@@ -159,6 +188,33 @@ def cmd_tiles(a) -> None:
         }
         for c in cfgs
     }
+    # each linked label file must be a finished `link --verdicts` run: its completion record
+    # names these bytes and the audited review sets it took verdicts from
+    link_records = {}
+    for c in cfgs:
+        det = c.get("detections")
+        if a.allow_reference_track or not det or not Path(det).is_file():
+            continue  # a reference-track build is NON_CLEAN and has no link records
+        if Path(det).stat().st_size == 0 and c["game_id"] in set(a.val):
+            # a validation game's empty linked file: it is scored on its human GT only, as in
+            # B's build; a TRAINING game's file always needs its link record
+            link_records[c["game_id"]] = {"empty": True}
+            continue
+        rp = Path(str(det) + ".link.json")
+        rec = json.loads(rp.read_text(encoding="utf-8")) if rp.is_file() else {}
+        if (
+            not rec.get("complete")
+            or rec.get("out_sha256") != sources[c["game_id"]]["detections"]
+            or rec.get("game_id") != c["game_id"]
+            or not rec.get("review_set_sha256")
+        ):
+            raise SystemExit(
+                f"{det}: not a finished `link --verdicts` output of {c['game_id']} "
+                "(no matching .link.json); re-link it"
+            )
+        link_records[c["game_id"]] = {
+            k: rec[k] for k in ("out_sha256", "props_sha256", "review_set_sha256")
+        }
     games = dd.build_reference_label_games(
         cfgs,
         base_stride=a.base_stride,
@@ -166,6 +222,17 @@ def cmd_tiles(a) -> None:
         exclusions=excl,
         allow_reference_track=a.allow_reference_track,
     )
+    # the label sources were hashed before the builder read them; they must be unchanged after
+    after = {
+        c["game_id"]: {
+            k: _sha256(Path(c[k]))
+            for k in ("detections", "human_labels")
+            if c.get(k) and Path(c[k]).is_file()
+        }
+        for c in cfgs
+    }
+    if after != sources:
+        raise SystemExit("a label source changed during the build; rebuild")
     built = {gm["game_id"] for gm in games}
     if built != keep:
         raise SystemExit(f"games that produced no labels: {sorted(keep - built)}")
@@ -273,6 +340,7 @@ def cmd_tiles(a) -> None:
                 "tile": TILE,
                 "excluded_targets": _exclusion_record(excl),
                 "provenance": dd.NON_CLEAN if a.allow_reference_track else dd.CLEAN,
+                "link_records": link_records,
                 "label_sources_sha256": sources,
                 "images_sha256": {
                     s: _images_digest(out, s, d["images"]) for s, d in coco.items()
@@ -464,8 +532,9 @@ def cmd_train_dfine(a) -> None:
     )
 
 
-def _yolox_batch(tiles: Path, split: str, items, anns, inp: int, rng, augment: bool):
-    """Tiles -> (BGR 0-255 float [B,3,inp,inp], targets [B,max,5] cls cx cy w h in input px)."""
+def _yolox_batch(images: dict, items, anns, inp: int, rng, augment: bool):
+    """Tiles -> (BGR 0-255 float [B,3,inp,inp], targets [B,max,5] cls cx cy w h in input px).
+    ``images``: ``{file name: bytes}`` as verified (``verify_tile_manifest``)."""
     import cv2  # noqa: PLC0415
 
     def augment_hsv(img, hgain=5, sgain=30, vgain=30):
@@ -479,7 +548,15 @@ def _yolox_batch(tiles: Path, split: str, items, anns, inp: int, rng, augment: b
 
     xs, ts = [], []
     for im in items:
-        bgr = cv2.imread(str(tiles / split / im["file_name"]))
+        bgr = cv2.imdecode(
+            np.frombuffer(images[im["file_name"]], np.uint8), cv2.IMREAD_COLOR
+        )
+        if (
+            bgr is None
+            or bgr.shape[:2] != (TILE, TILE)
+            or (im["height"], im["width"]) != (TILE, TILE)
+        ):
+            raise SystemExit(f"{im['file_name']}: not a decodable {TILE} px tile")
         h, w = bgr.shape[:2]
         sx, sy = inp / w, inp / h
         bgr = cv2.resize(bgr, (inp, inp), interpolation=cv2.INTER_LINEAR)
@@ -520,7 +597,7 @@ def val_recall_at_budget(pos_hits, neg_max, budget: float = NEG_FIRE_BUDGET):
     return float((ph >= t).mean()), t
 
 
-def _yolox_val_recall(model, tiles: Path, d: dict, dev, inp: int, radius: float):
+def _yolox_val_recall(model, images: dict, d: dict, dev, inp: int, radius: float):
     """Validation pass: ``(recall at the negative-tile budget, its threshold, recall at score
     >= 0.3, share of tiles whose top detection lies outside the tile: a divergence check)``.
     "Within ``radius``" is Euclidean distance in tile px from the ball's centre."""
@@ -538,9 +615,11 @@ def _yolox_val_recall(model, tiles: Path, d: dict, dev, inp: int, radius: float)
     ims = d["images"]
     for i in range(0, len(ims), 16):
         items = ims[i : i + 16]
-        x, _ = _yolox_batch(tiles, "valid", items, anns, inp, None, False)
+        x, _ = _yolox_batch(images, items, anns, inp, None, False)
         with torch.no_grad():
             o = model(torch.from_numpy(x).to(dev)).cpu().numpy()
+        if not np.isfinite(o).all():
+            raise SystemExit("non-finite validation outputs")
         for im, p in zip(items, o, strict=True):
             s = inp / im["width"]
             sc = p[:, 4] * p[:, 5]
@@ -556,7 +635,60 @@ def _yolox_val_recall(model, tiles: Path, d: dict, dev, inp: int, radius: float)
                 pos_hits.append(float(sc[near].max()) if near.any() else 0.0)
     rec, t = val_recall_at_budget(pos_hits, neg_max)
     rec03 = float((np.asarray(pos_hits) >= 0.3).mean())
-    return rec, t, rec03, outside / len(ims)
+    counts = {
+        "pos_n": len(pos_hits),
+        "pos_hit": int((np.asarray(pos_hits) >= t).sum()),
+        "neg_n": len(neg_max),
+        "neg_fire": int((np.asarray(neg_max) >= t).sum()),
+    }
+    return rec, t, rec03, outside / len(ims), counts
+
+
+def _forbid_cpu_assignment(head) -> None:
+    """YOLOX 0.3.0's loss catches a CUDA out-of-memory error in target assignment and retries
+    on the CPU (``get_assignments(..., "cpu")``). A silent fallback is not allowed: refuse."""
+    orig = head.get_assignments
+
+    def guarded(*args, **kw):
+        if kw.get("mode") == "cpu" or (args and args[-1] == "cpu"):
+            raise SystemExit(
+                "YOLOX fell back to the CPU for target assignment (CUDA out of memory); "
+                "refusing. Lower --batch."
+            )
+        return orig(*args, **kw)
+
+    head.get_assignments = guarded
+
+
+def _yolox_pins(a) -> dict | None:
+    """The plan's pins for a production run (all four required unless --max-images, a smoke
+    test): full sha256 of each split's annotations and the exact game set of each split."""
+    keys = (
+        "expect_train_sha",
+        "expect_valid_sha",
+        "expect_train_games",
+        "expect_val_games",
+    )
+    given = [getattr(a, k) is not None for k in keys]
+    if any(given) and not all(given):
+        raise SystemExit("give all four --expect-* pins or none")
+    if not all(given):
+        if a.max_images == 0:
+            raise SystemExit(
+                "a production run needs --expect-train-sha, --expect-valid-sha, "
+                "--expect-train-games and --expect-val-games (the plan's pins)"
+            )
+        return None
+    for k in keys[:2]:
+        if not re.fullmatch(r"[0-9a-f]{64}", getattr(a, k)):
+            raise SystemExit(f"--{k.replace('_', '-')}: a full sha256 (64 hex)")
+    expect = {
+        "train_sha": a.expect_train_sha,
+        "valid_sha": a.expect_valid_sha,
+        "train_games": a.expect_train_games,
+        "val_games": a.expect_val_games,
+    }
+    return expect
 
 
 def cmd_train_yolox(a) -> None:
@@ -584,7 +716,9 @@ def cmd_train_yolox(a) -> None:
         # a checkpoint or log left by another run must never pass as this run's
         raise SystemExit(f"{out} is not empty; use a new --out")
     out.mkdir(parents=True, exist_ok=True)
-    manifest, data = verify_tile_manifest(tiles)
+    expect = _yolox_pins(a)
+    images: dict = {}  # the verified bytes; training decodes these, never the files again
+    manifest, data = verify_tile_manifest(tiles, expect, images)
     init_blob = Path(a.coco_init).read_bytes()  # hashed and loaded from the same bytes
     meta = {
         "tiles": str(tiles),
@@ -599,15 +733,10 @@ def cmd_train_yolox(a) -> None:
         raise SystemExit(
             f"{a.coco_init}: not the pinned COCO weights (sha256 mismatch)"
         )
-    if a.expect_train_sha and not meta["train_ann_sha256"].startswith(
-        a.expect_train_sha
-    ):
-        raise SystemExit(
-            f"train annotations {meta['train_ann_sha256'][:16]} != expected"
-        )
     if dev.startswith("cuda") and not torch.cuda.is_available():
         raise SystemExit("--device cuda but no CUDA device")
     model, info = build_yolox(init_blob, trained=False, name=a.coco_init)
+    _forbid_cpu_assignment(model.head)
     meta["init"] = info
     model.to(dev)
     d = data["train"]
@@ -641,10 +770,14 @@ def cmd_train_yolox(a) -> None:
     for epoch in range(1, a.epochs + 1):
         model.train()
         order = rng.permutation(len(imgs))
-        tot = 0.0
+        tot, done = 0.0, 0
         for i in range(steps_per_epoch):
+            # the cap is checked BEFORE every step, so no step starts past it
+            if time.time() - t0 > a.max_minutes * 60:
+                capped = True
+                break
             items = [imgs[j] for j in order[i * a.batch : (i + 1) * a.batch]]
-            x, tgt = _yolox_batch(tiles, "train", items, anns, a.input, rng, True)
+            x, tgt = _yolox_batch(images["train"], items, anns, a.input, rng, True)
             # YOLOX's warm-up: quadratic over its first epochs (here at least 1,000 steps)
             warm = max(1000, a.warmup_epochs * steps_per_epoch)
             lr = (
@@ -666,18 +799,23 @@ def cmd_train_yolox(a) -> None:
                 raise SystemExit(f"non-finite training loss at epoch {epoch}, step {i}")
             tot += lv
             step += 1
-            if time.time() - t0 > a.max_minutes * 60:
-                capped = True
-                break
-        rec, thr, rec03, outside = _yolox_val_recall(
-            ema.ema, tiles, data["valid"], dev, a.input, 8.0
+            done += 1
+        if capped and done == 0:
+            break  # no step ran in this epoch: nothing new to validate
+        rec, thr, rec03, outside, counts = _yolox_val_recall(
+            ema.ema, images["valid"], data["valid"], dev, a.input, 8.0
         )
         log.append(
             {
                 "epoch": epoch,
-                "loss": round(tot / max(1, i + 1), 3),
+                "loss": round(tot / max(1, done), 3),
+                "steps": done,
                 "val_recall_at_budget": round(rec, 3),
                 "budget_threshold": round(thr, 4),
+                # exact values and counts: the checkpoint choice uses these
+                "val_recall_exact": rec,
+                "budget_threshold_exact": thr,
+                **{f"val_{k}": v for k, v in counts.items()},
                 "val_recall_at_0.3": round(rec03, 3),
                 "top_outside_tile": round(outside, 3),
                 "lr": round(lr, 6),
@@ -721,6 +859,11 @@ def cmd_train_yolox(a) -> None:
         )
     )
     os.replace(tmp, out / "train_log.json")
+    if capped:
+        raise SystemExit(
+            f"stopped by the {a.max_minutes:g}-minute cap: best.pth is a partial checkpoint "
+            "(recorded as partial; the labeler refuses it)"
+        )
 
 
 def cmd_bench(a) -> None:
@@ -922,9 +1065,16 @@ def main() -> None:
     y.add_argument("--warmup-epochs", type=int, default=5)
     y.add_argument("--max-images", type=int, default=0, help="smoke tests only")
     y.add_argument(
-        "--expect-train-sha",
-        default=None,
-        help="refuse unless the train annotations match",
+        "--expect-train-sha", default=None, help="the train annotations' full sha256"
+    )
+    y.add_argument(
+        "--expect-valid-sha", default=None, help="the valid annotations' full sha256"
+    )
+    y.add_argument(
+        "--expect-train-games", nargs="+", default=None, help="exact training game set"
+    )
+    y.add_argument(
+        "--expect-val-games", nargs="+", default=None, help="exact validation game set"
     )
     b = sub.add_parser("bench")
     b.add_argument("--arm", choices=("heatmap", "rfdetr", "dfine"), required=True)
@@ -940,13 +1090,43 @@ def main() -> None:
         a, "allow_reference_track", False
     ):
         raise SystemExit("--direct-labels and --allow-reference-track are exclusive")
-    {
-        "tiles": cmd_tiles,
-        "train-rfdetr": cmd_train_rfdetr,
-        "train-dfine": cmd_train_dfine,
-        "train-yolox": cmd_train_yolox,
-        "bench": cmd_bench,
-    }[a.cmd](a)
+    if a.cmd.startswith("train-"):
+        train_on_unchanged_tiles(
+            {
+                "train-rfdetr": cmd_train_rfdetr,
+                "train-dfine": cmd_train_dfine,
+                "train-yolox": cmd_train_yolox,
+            }[a.cmd],
+            a,
+        )
+        return
+    {"tiles": cmd_tiles, "bench": cmd_bench}[a.cmd](a)
+
+
+def train_on_unchanged_tiles(train, a) -> None:
+    """Run a trainer, then verify the tile set again: the trainers read images (RF-DETR also
+    annotations) from the directory after the first check, so a tile set changed during
+    training would go unseen. The manifest, every annotation hash and every image digest must
+    be what they were before training, or the run fails and its checkpoint is not to be used."""
+    before, _ = verify_tile_manifest(Path(a.tiles))
+    train(a)
+    try:
+        after, _ = verify_tile_manifest(Path(a.tiles))
+        why = None if after == before else "its manifest changed"
+    except SystemExit as e:
+        why = str(e)
+    if why:
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "REJECTED.txt").write_text(
+            f"the tile set {a.tiles} changed during training ({why}); do not use any "
+            "checkpoint in this directory\n",
+            encoding="utf-8",
+        )
+        raise SystemExit(
+            f"{a.tiles}: the tile set changed during training ({why}); the checkpoint in "
+            f"{a.out} must not be used (REJECTED.txt written)"
+        )
 
 
 if __name__ == "__main__":
