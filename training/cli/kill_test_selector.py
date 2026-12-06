@@ -41,7 +41,7 @@ def game_id_of(game_dir: str) -> str | None:
         return None
 
 
-def check_not_held_out(dump_path: str, game_dir: str, payload=None) -> None:
+def check_not_held_out(dump_path: str, game_dir: str) -> None:
     """Refuse a training pair whose game is held out (the gate games, Irondequoit 06.15:
     ``reference_label_dataset.HELD_OUT_GAMES``), by the canonical ID in its game dir's
     game.json, never by a token in a path. A game that cannot be resolved is refused too."""
@@ -205,7 +205,7 @@ def main() -> None:
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
         payload = json.loads(open(labels_path, encoding="utf-8").read())
-        check_not_held_out(dump_path, str(payload.get("game_dir", "")), payload)
+        check_not_held_out(dump_path, str(payload.get("game_dir", "")))
         # selector labels must be built against the CURRENT exclusion list (DECISIONS
         # 2026-12-05 (g)); labels from before it are refused, never reused
         from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415

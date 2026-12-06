@@ -523,14 +523,25 @@ def test_a_listed_games_set_without_the_name_prefix_is_still_filtered(
     assert ex.summary()["set_clicks_dropped_per_game"] == {GAME: 1}
 
 
-def test_a_set_whose_game_cannot_be_resolved_hard_fails(tmp_path, monkeypatch):
+def test_a_set_whose_game_cannot_be_resolved_is_left_out_and_named(
+    tmp_path, monkeypatch
+):
+    # round 9 review: a set whose game cannot be resolved (16 server sets, the held-out
+    # Spencerport/Irondequoit 06.15 eval sets among them) aborted every full build. Its
+    # clicks are checked against neither the exclusion list nor the held-out games, so the
+    # whole set is left out and named in the store record; never trained on.
     from training import train_v4_heatmap as tv
 
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
-    _far_set(tmp_path, "queue_set", clicks=_CLICKS, game_json=False)
+    d, m = _far_set(tmp_path, "queue_set", clicks=_CLICKS, game_json=False)
+    with pytest.raises(dd.UnresolvedGameError, match="cannot be resolved"):
+        ex.set_identity(d, m)
     monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
-    with pytest.raises(dd.ExcludedTargetError, match="cannot be resolved"):
-        tv.assemble_games(str(tmp_path / "far"), excl=ex)
+    left_out = {}
+    assert tv.assemble_games(str(tmp_path / "far"), excl=ex, left_out=left_out) == []
+    assert list(left_out) == ["queue_set"]
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    assert '"sets_left_out": left_out,' in src
 
 
 @pytest.mark.parametrize("named", [None, "heat_0527_b"])
@@ -2512,7 +2523,7 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
         um.patch.object(tv, "DEFAULT_POLY_0527", str(poly)),
         um.patch.dict(tv.SET_POLYGONS, {}, clear=True),
     ):
-        rec = tv.far_label_inputs(str(fl))
+        rec = tv.far_label_inputs(tv.far_label_set_dirs(str(fl)))
         keys = set(rec)
         assert str((real / "labels.json").resolve()) in keys  # through the link
         assert str((gdir / "game.json").resolve()) in keys
@@ -2520,7 +2531,7 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
         assert rec[str((gdir / "clip.mp4").resolve())]["size"] == 5  # video by identity
         sv.require_inputs_unchanged(rec, "store")
         # two spellings of one directory are one set of inputs
-        assert tv.far_label_inputs(str(fl) + "/.") == rec
+        assert tv.far_label_inputs(tv.far_label_set_dirs(str(fl) + "/.")) == rec
         for f, new in (
             (real / "labels.json", '[{"frame_idx": 1, "action": "not_visible"}]'),
             (gdir / "game.json", '{"game_id": "other"}'),
@@ -2529,7 +2540,7 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
             with pytest.raises(SystemExit, match="changed since it was built"):
                 f.write_text(new)
                 sv.require_inputs_unchanged(rec, "store")
-            rec = tv.far_label_inputs(str(fl))
+            rec = tv.far_label_inputs(tv.far_label_set_dirs(str(fl)))
     with pytest.raises(SystemExit, match="records no build inputs"):
         sv.require_inputs_unchanged(None, "store")
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
@@ -2537,7 +2548,7 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
         'sv.require_inputs_unchanged(rec.get("inputs"), f"crop store {out}")',
         "verified = sv.load_verified_store(out)",
         'if rec.get("lineage") != dd.CLEAN:',
-        "a build input changed while the store was built",
+        "sv.require_same_inputs(\n                before, far_label_inputs(used)",
     ):
         assert needle in src
     ref = Path("training/cli/build_reference_label_dataset.py").read_text(
@@ -2573,8 +2584,19 @@ def test_held_out_games_are_dropped_by_canonical_id_in_every_builder(
         dd.require_not_held_out(dd.GATE_GAMES[1], "x")
 
     # the --holdout builders drop them even when --holdout names none of them
+    files = tmp_path / "ref"
+    files.mkdir()
+    for n in ("game.json", "det.jsonl", "v.mp4"):
+        (files / n).write_text("{}")
     cfgs = [
-        {"game_id": g, "camera": "reolink"} for g in (*dd.HELD_OUT_GAMES, trainable)
+        {
+            "game_id": g,
+            "camera": "reolink",
+            "game_dir": str(files),
+            "detections": str(files / "det.jsonl"),
+            "video": str(files / "v.mp4"),
+        }
+        for g in (*dd.HELD_OUT_GAMES, trainable)
     ]
     from training.cli import build_reference_label_dataset as brl
 
@@ -2718,12 +2740,25 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
         )
     )
     fld = tmp_path / "fl"
+    gdir = tmp_path / "game"
+    gdir.mkdir()
+    (gdir / "game.json").write_text(
+        json.dumps({"game_id": "heat__2026.06.04_vs_Irondequoit_away"})
+    )
+    nog = tmp_path / "nogame"
+    nog.mkdir()
     for name, rows, clip in (
         ("no_rows", [{"frame_idx": 1, "action": "ball", "source": "model"}], "x.mp4"),
         (
             "no_clip",
             [{"frame_idx": 1, "action": "ball", **_human(1)}],
-            str(tmp_path / "gone.mp4"),
+            str(gdir / "gone.mp4"),
+        ),
+        # unresolvable game, clip gone too (the server's spc_* sets): left out, not failed
+        (
+            "spc_x",
+            [{"frame_idx": 1, "action": "ball", **_human(1)}],
+            str(nog / "gone.mp4"),
         ),
     ):
         d = fld / name
@@ -2732,5 +2767,57 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
         (d / "labels.json").write_text(json.dumps(rows))
     monkeypatch.setattr(dd, "require_store_exclusions", lambda *a, **k: None)
     rec = bhc.add_human_crops(store, fld, hwaccel=False)
-    assert rec["sets_skipped"] == {"no_rows": "no human verdicts"}
-    assert list(rec["sets_failed"]) == ["no_clip"]
+    assert rec["sets_skipped"] == {
+        "no_rows": "no human verdicts",
+        "spc_x": "game unresolvable (no game.json beside its clip)",
+    }
+    assert list(rec["sets_failed"]) == ["no_clip"] and rec["sets_used"] == []
+
+
+def test_build_inputs_are_hashed_before_reading_and_name_the_segments_decoded(tmp_path):
+    # round 9 review: the "before" hash was taken after the labels were read (a verdict
+    # changed mid-read passed), the per-segment clips the builders decode were not recorded,
+    # and every set in the directory was recorded (an edit to a held-out set invalidated
+    # stores that never used it)
+    from training.data_prep import store_versions as sv
+
+    g = tmp_path / "g"
+    g.mkdir()
+    (g / "game.json").write_text(
+        json.dumps({"segments": [{"seg": "s1"}, {"seg": "s2"}, {"seg": "gone"}]})
+    )
+    for n in ("combined.mp4", "s1.mp4", "s2.mp4"):
+        (g / n).write_bytes(b"v")
+    got = sv.clip_input_paths(g / "combined.mp4")
+    assert set(got) == {
+        g / n for n in ("combined.mp4", "game.json", "s1.mp4", "s2.mp4")
+    }
+    assert sv.clip_input_paths("combined.mp4") == []  # relative: nothing to resolve
+    before = sv.file_inputs(got)
+    assert sv.require_same_inputs(before, sv.file_inputs(got[:2]), "s")
+    (g / "game.json").write_text("{}")
+    with pytest.raises(SystemExit, match="changed while it was built"):
+        sv.require_same_inputs(before, sv.file_inputs(got), "s")
+    with pytest.raises(SystemExit, match="changed while it was built"):  # never hashed
+        sv.require_same_inputs({}, sv.file_inputs(got[:1]), "s")
+    tv_src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    # hashed before assemble_games reads a label; recorded only for the sets used
+    assert tv_src.index("before = far_label_inputs(") < tv_src.index(
+        "games = assemble_games(\n"
+    )
+    assert 'used = [g["set_dir"] for g in games]' in tv_src
+    assert 'used += hc["sets_used"]' in tv_src
+    ref = Path("training/cli/build_reference_label_dataset.py").read_text(
+        encoding="utf-8"
+    )
+    assert ref.index("inputs = inputs_of(cfgs)") < ref.index(
+        "games = dd.build_reference_label_games("
+    )
+    assert 'paths += sv.clip_input_paths(c["video"])' in ref
+
+
+def test_replay_marks_an_unresolvable_game_like_a_held_out_one():
+    # round 9 review nit: a game dir without game.json used to print as a training game
+    src = Path("training/cli/replay_fullgame.py").read_text(encoding="utf-8")
+    assert "[GAME UNRESOLVED: no game.json; treat as eval-only]" in src
+    assert "if gid is None" in src

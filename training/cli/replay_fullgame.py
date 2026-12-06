@@ -202,10 +202,15 @@ def main() -> None:
         HELD_OUT_GAMES,  # noqa: PLC0415
     )
 
-    is_eval_only = game_id_of(str(gd)) in HELD_OUT_GAMES
+    # an unresolvable game (no game.json) is marked too: it cannot be shown not held out
+    gid = game_id_of(str(gd))
+    tag = (
+        " [GAME UNRESOLVED: no game.json; treat as eval-only]"
+        if gid is None
+        else (" [HELD-OUT: eval-only]" if gid in HELD_OUT_GAMES else "")
+    )
     print(
-        f"{gd.name}: {len(ef)} frames, {len(hb)} human labels"
-        f"{' [HELD-OUT: eval-only]' if is_eval_only else ''}, "
+        f"{gd.name}: {len(ef)} frames, {len(hb)} human labels{tag}, "
         f"viewport rows {len(vp)}"
     )
     report = []

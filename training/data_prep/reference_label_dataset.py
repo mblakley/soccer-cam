@@ -645,6 +645,12 @@ class ExcludedTargetError(SystemExit):
     training targets exits non-zero."""
 
 
+class UnresolvedGameError(ExcludedTargetError):
+    """A far-label set whose game cannot be resolved (no game.json with a game_id beside its
+    clip). Its clicks cannot be checked against the exclusion list or the held-out games: a
+    builder either leaves the whole set out, recording that it did, or fails."""
+
+
 class TargetExclusions:
     """The committed list of ``ball_labels.jsonl`` rows that must never become a training target
     or evaluation truth (``excluded_targets.json``). The per-game stores are canonical and
@@ -896,7 +902,7 @@ class TargetExclusions:
             except (OSError, ValueError) as e:
                 raise ExcludedTargetError(f"{set_dir}: {gj} unreadable ({e})") from e
         if not game_id:
-            raise ExcludedTargetError(
+            raise UnresolvedGameError(
                 f"{set_dir}: its game cannot be resolved (clip {clip!r} has no game.json with "
                 "a game_id); refusing to read its clicks unchecked against the exclusion list. "
                 "Leave the set out of this build."

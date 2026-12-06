@@ -244,8 +244,12 @@ DFINE_HUB_BASE = "ustc-community/dfine-small-coco"
 PRETRAINED_HUB_MODELS = {
     DFINE_HUB_BASE: {
         "revision": "f79e65b5fbb33ceb9d3ebba042955d7410c608f8",  # 2025-05-05
+        # every file the loader reads: the weights, and the configs that set id2label
+        # (how the labeler finds "sports ball") and the preprocessing
         "sha256": {
-            "model.safetensors": "a144baff3a27bfd538fe37b11fa8d4fca5744b8c054b5301e7c699a1379cd18f"
+            "model.safetensors": "a144baff3a27bfd538fe37b11fa8d4fca5744b8c054b5301e7c699a1379cd18f",
+            "config.json": "9f206c4c935c67c957af2f15c3333b4ff224e72b1881bc7bbde9f873edf4448e",
+            "preprocessor_config.json": "7e9e2245806aa3ef068a5321f5eebee3116fa4cec560173231954ffaca930eca",
         },
     },
 }

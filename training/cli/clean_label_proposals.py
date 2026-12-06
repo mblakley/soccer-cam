@@ -47,6 +47,7 @@ import numpy as np
 
 from training.cli.detr_arms import (  # the writer's guard
     DFINE_HUB_BASE,
+    PRETRAINED_HUB_MODELS,
     checked_model_source,
     checked_weights,
     require_published_run,
@@ -358,7 +359,9 @@ class DFINELabeler:
         )
 
         src = weights or DFINE_HUB_BASE
-        sha = weights_sha256(weights)
+        # the pinned hub base: its weights' digest and commit, as checked_model_source checks
+        pin = None if weights else PRETRAINED_HUB_MODELS[DFINE_HUB_BASE]
+        sha = weights_sha256(weights) if weights else pin["sha256"]["model.safetensors"]
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
         # a published run loads from a private copy of its checked bytes (config included)
@@ -377,6 +380,7 @@ class DFINELabeler:
             sha,
             "dfine",
             source=src,
+            revision=pin["revision"] if pin else None,
             floor=floor,
             device=self.dev,
         )

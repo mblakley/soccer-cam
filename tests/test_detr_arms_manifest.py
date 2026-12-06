@@ -1535,9 +1535,25 @@ def test_default_initializers_are_pinned_by_digest(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="not the pinned bytes"):
         with da.checked_model_source(hub):
             pass
-    monkeypatch.setitem(
-        pin["sha256"], "model.safetensors", hashlib.sha256(b"dfine").hexdigest()
-    )
+    for name, data in (
+        ("model.safetensors", b"dfine"),
+        ("config.json", b"{}"),
+        ("preprocessor_config.json", None),
+    ):
+        if data is None:  # a pinned file the snapshot lacks is refused
+            with pytest.raises(
+                SystemExit, match="preprocessor_config.json is not the pinned"
+            ):
+                with da.checked_model_source(hub):
+                    pass
+            data = b"{}"
+            (snap / name).write_bytes(data)
+        monkeypatch.setitem(pin["sha256"], name, hashlib.sha256(data).hexdigest())
+    assert set(pin["sha256"]) == {
+        "model.safetensors",
+        "config.json",
+        "preprocessor_config.json",
+    }
     with da.checked_model_source(hub) as got:
         assert (
             Path(got) != snap
@@ -1545,7 +1561,7 @@ def test_default_initializers_are_pinned_by_digest(tmp_path, monkeypatch):
         )
         (snap / "model.safetensors").write_bytes(b"swapped")  # after the check
         assert (Path(got) / "model.safetensors").read_bytes() == b"dfine"
-    assert not Path(got).exists() and asked == [hub, hub]
+    assert not Path(got).exists() and asked == [hub, hub, hub]
     # a local directory with the hub id's name is refused, never loaded in its place
     monkeypatch.chdir(tmp_path)
     (tmp_path / hub).mkdir(parents=True)

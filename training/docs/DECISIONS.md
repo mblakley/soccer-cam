@@ -566,6 +566,17 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     no human verdicts is named in `sets_skipped`; a set with verdicts whose clip is missing
     fails the build. Human crops (3-channel, no depth) cannot join a geo or depth store, and a
     store with crops of more than one shape is refused before publication.
+  - **Own review of round 9.** A far-label set whose game cannot be resolved (no game.json
+    beside its clip) is left out whole and named in the store record (`sets_left_out`; the
+    human-crop builder: `sets_skipped`), not a build abort: its clicks can be checked against
+    neither the exclusion list nor the held-out games, so they are never trained on. On the
+    server (read 2026-12-06) 16 of 133 sets are such: every `spc_*` (Spencerport, held out),
+    `heat_0615_*` and `irondequoit` (Irondequoit 06.15, held out) and one legacy 05.07 queue
+    set without a clip. A held-out set is skipped before its clip is looked for. Build inputs
+    are hashed before any label is read, include the per-segment clips game.json lists, and
+    are recorded only for the sets the build used. The D-FINE pin covers its two config
+    files. Recorded paths are resolved absolute paths: a store is used on the machine (and
+    drive spelling) it was built on.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the

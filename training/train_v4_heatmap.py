@@ -85,11 +85,11 @@ def require_resumable(ck, what) -> None:
     )
 
 
-def far_label_inputs(far_label_dir, human_crops_from=None) -> dict:
-    """Every file a far-label store build reads, by identity (store_versions.file_inputs):
-    each set's labels.json and manifest.json (sets reached as the build reaches them,
-    symlinked set directories included), the game.json beside its clip and the clip, the
-    field polygons and the exclusion list."""
+def far_label_inputs(set_dirs) -> dict:
+    """Every file a far-label store build reads for ``set_dirs``, by identity
+    (store_versions.file_inputs): each set's labels.json and manifest.json, its clip with the
+    game.json beside it and the per-segment clips it lists (store_versions.clip_input_paths),
+    the field polygons and the exclusion list."""
     from training.data_prep import store_versions as sv  # noqa: PLC0415
 
     paths = {
@@ -97,32 +97,35 @@ def far_label_inputs(far_label_dir, human_crops_from=None) -> dict:
         Path(DEFAULT_POLY_0527),
         *map(Path, SET_POLYGONS.values()),
     }
-    for root in (far_label_dir, human_crops_from):
-        if not root:
+    for d in map(Path, set_dirs):
+        man, lab = d / "manifest.json", d / "labels.json"
+        if not man.is_file():
             continue
-        for d in sorted(Path(root).iterdir()):
-            man, lab = d / "manifest.json", d / "labels.json"
-            if not (d.is_dir() and man.is_file()):
-                continue
-            paths.add(man)
-            if lab.is_file():
-                paths.add(lab)
-            clip = Path(
-                str(json.loads(man.read_text(encoding="utf-8")).get("clip") or "")
-            )
-            if clip.is_absolute():
-                gdir = clip if clip.is_dir() else clip.parent
-                if (gdir / "game.json").is_file():
-                    paths.add(gdir / "game.json")
-                if clip.is_file():
-                    paths.add(clip)
+        paths.add(man)
+        if lab.is_file():
+            paths.add(lab)
+        clip = json.loads(man.read_text(encoding="utf-8")).get("clip")
+        paths.update(sv.clip_input_paths(clip))
     return sv.file_inputs(p for p in paths if p.is_file())
+
+
+def far_label_set_dirs(root, include_sets=None) -> list[Path]:
+    """The set directories a build may read under ``root`` (``include_sets``: by name)."""
+    if not root:
+        return []
+    want = set(include_sets) if include_sets else None
+    return [
+        d
+        for d in sorted(Path(root).iterdir())
+        if (d / "manifest.json").is_file() and (want is None or d.name in want)
+    ]
 
 
 def assemble_games(
     far_label_dir: str,
     include_sets: list[str] | None = None,
     excl: dd.TargetExclusions | None = None,
+    left_out: dict | None = None,
 ) -> list[dict]:
     """Build game specs from the far-label sets.
 
@@ -132,6 +135,9 @@ def assemble_games(
     names) restricts to those sets; ``None`` = every set with labels. The held-out
     Spencerport eval is ALWAYS excluded from training (hard assert) — it is the GT.
     The exclusion list applies to every set's clicks (``excl``; pass one to record it).
+    A set whose game cannot be resolved (no game.json beside its clip) is left out whole and
+    named in ``left_out``: its clicks can be checked against neither the exclusion list nor
+    the held-out games, so they are never trained on.
     """
     excl = excl if excl is not None else dd.TargetExclusions()
     root = Path(far_label_dir)
@@ -150,11 +156,19 @@ def assemble_games(
             raise dd.ExcludedTargetError(
                 f"{d}: review set is on the exclusion list; refusing to train on it"
             )
+        if not (d / "labels.json").is_file():
+            continue
         m = json.loads(man.read_text())
         # CRITICAL eval-leak guard: a held-out game (the gate games, Irondequoit 06.15) is
         # skipped by its canonical ID, read from the game.json beside its clip, whatever the
-        # set or clip is called (unresolvable game = hard fail, in set_identity)
-        _name, game_id = excl.set_identity(d, m)
+        # set or clip is called; a set whose game is unresolvable is left out whole
+        try:
+            _name, game_id = excl.set_identity(d, m)
+        except dd.UnresolvedGameError as e:
+            if left_out is not None:
+                left_out[d.name] = "game unresolvable (no game.json beside its clip)"
+            print(f"  LEFT OUT {d.name}: {e}", flush=True)
+            continue
         if game_id in dd.HELD_OUT_GAMES:
             continue
         labels = _ball_labels(d / "labels.json", excl, m)
@@ -164,6 +178,7 @@ def assemble_games(
             {
                 "canonical_game_id": game_id,
                 "game_id": d.name,
+                "set_dir": str(d),
                 "video": m["clip"],
                 "polygon": _set_polygon(d.name),
                 "labels": labels,
@@ -478,7 +493,10 @@ def main():
     ap.add_argument(
         "--person-sidecar",
         default=None,
-        help="ph1: JSON sidecar {crop_file: [[x1,y1,x2,y2,conf], ...]} of yolo26n "
+        help="REFUSED (round 9): a detector's person boxes as loss targets, no person "
+        "confirming them (DECISIONS 2026-12-05 (g)); the person-head code below the refusal "
+        "is kept for a future person-confirmed sidecar. Was: "
+        "ph1: JSON sidecar {crop_file: [[x1,y1,x2,y2,conf], ...]} of yolo26n "
         "person boxes on the stored crops (no store rebuild). Enables the out_ch=2 "
         "ball+person multi-task head: channel 1 learns person centers so shared "
         "features separate a 22cm ball from a 22cm head (EXP-BALL-47). Crops "
@@ -557,7 +575,16 @@ def main():
     # 2026-12-05 (g), round 8). An existing --out is only ever read.
     if not out.exists():
         excl = dd.TargetExclusions()
-        games = assemble_games(args.far_label_dir, args.include_sets, excl=excl)
+        # every file the build may read, hashed BEFORE any is read; what the build used is
+        # hashed again after it and must match (store_versions.require_same_inputs)
+        before = far_label_inputs(
+            far_label_set_dirs(args.far_label_dir, args.include_sets)
+            + far_label_set_dirs(args.human_crops_from)
+        )
+        left_out: dict[str, str] = {}
+        games = assemble_games(
+            args.far_label_dir, args.include_sets, excl=excl, left_out=left_out
+        )
         if args.include_sets:
             got = {g["game_id"] for g in games}
             gone = sorted(set(args.include_sets) - got)
@@ -568,7 +595,7 @@ def main():
         val_ids = {g["game_id"] for g in games if g["split"] == "val"}
         print(f"assembled {len(games)} games; val={val_ids}", flush=True)
         staging = sv.staging_for(out)
-        inputs = far_label_inputs(args.far_label_dir, args.human_crops_from)
+        used = [g["set_dir"] for g in games]
         try:
             summary = build_heatmap_crops(
                 games,
@@ -594,14 +621,14 @@ def main():
                         f"human crops: {hc['items_added']} added; failed sets "
                         f"{hc['sets_failed']}. The store is not published."
                     )
+                used += hc["sets_used"]
             built = json.loads((staging / "index.json").read_text())
             dd.require_store_exclusions(built, f"crop store {out} (as built)")
             sv.require_uniform_crops(staging)
-            # what was hashed before the build is what it read: refused if any changed
-            if far_label_inputs(args.far_label_dir, args.human_crops_from) != inputs:
-                raise SystemExit(
-                    f"{out}: a build input changed while the store was built; refusing"
-                )
+            # what the build used, hashed again: each the bytes hashed before it read them
+            inputs = sv.require_same_inputs(
+                before, far_label_inputs(used), f"crop store {out}"
+            )
             dd.require_clean(
                 (built.get("summary") or {}).get("provenance"),
                 f"crop store {out} (as built)",
@@ -617,6 +644,7 @@ def main():
                 "builder": "train_v4_heatmap",
                 "build_args": build_args,
                 "inputs": inputs,
+                "sets_left_out": left_out,
                 "excluded_targets": excl.summary(),
             },
         )

@@ -171,6 +171,7 @@ def add_human_crops(
     sets_skipped: dict[str, str] = {}  # recorded in the round, never only logged
     # a set that should have added crops and could not: the build refuses to publish
     sets_failed: dict[str, str] = {}
+    sets_used: list[str] = []  # the sets whose crops were committed: the build's inputs
     for sd in sorted(fld.iterdir()):
         if not sd.is_dir() or (excl is not None and excl.search(sd.name)):
             continue
@@ -182,6 +183,17 @@ def add_human_crops(
         labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
         if not labels:
             sets_skipped[sd.name] = "no human verdicts"
+            continue
+        # its game from inside its files, before anything else: a held-out game is skipped by
+        # canonical ID whatever the set is called (even with its clip gone), and a set whose
+        # game is unresolvable is left out whole (its clicks cannot be checked)
+        try:
+            set_name, game_id = targets.set_identity(sd, m)
+        except dd.UnresolvedGameError:
+            sets_skipped[sd.name] = "game unresolvable (no game.json beside its clip)"
+            continue
+        if game_id in dd.HELD_OUT_GAMES:
+            sets_skipped[sd.name] = f"held-out game {game_id}"
             continue
         clip = m["clip"]
         clip_p = Path(clip)
@@ -206,12 +218,7 @@ def add_human_crops(
                 flush=True,
             )
             continue
-        # every set that contributes crops: its game from inside its files, its clicks checked
-        # against the exclusion list (unresolvable game = hard fail)
-        set_name, game_id = targets.set_identity(sd, m)
-        if game_id in dd.HELD_OUT_GAMES:  # by canonical ID, whatever the set is named
-            sets_skipped[sd.name] = f"held-out game {game_id}"
-            continue
+        # its clicks checked against the exclusion list
         labels = targets.filter_set_clicks(set_name, game_id, labels)
         if not labels:
             sets_skipped[sd.name] = "every human verdict is on the exclusion list"
@@ -331,6 +338,7 @@ def add_human_crops(
         for it in set_items:
             os.replace(crops / (it["file"][:-4] + part + ".npy"), crops / it["file"])
         items.extend(set_items)
+        sets_used.append(str(sd))
         for k in totals:
             totals[k] += set_totals[k]
         # verdicts that made no crop, counted once, for the set whose crops are committed
@@ -354,6 +362,7 @@ def add_human_crops(
             "verdicts_skipped_per_action": skipped_actions,
             "sets_skipped": sets_skipped,
             "sets_failed": sets_failed,
+            "sets_used": sets_used,
             "items_after_sha256": dd.store_items_sha256(items, "human crops"),
         }
     )

@@ -240,6 +240,23 @@ def main() -> None:
         raise SystemExit(
             f"{args.out} exists: a store is never changed after it is built; use a new --out"
         )
+    import shutil  # noqa: PLC0415
+
+    from training.data_prep import store_versions as sv
+    from training.data_prep.heatmap_dataset import build_heatmap_crops
+
+    # every file the build reads, by identity: hashed BEFORE any is read and again after the
+    # build, and recorded so a trainer refuses the store once any of them changes
+    def inputs_of(cs):
+        paths = [dd.EXCLUDED_TARGETS_PATH]
+        for c in cs:
+            paths += [Path(c["game_dir"]) / "game.json", c["detections"], c["video"]]
+            paths += sv.clip_input_paths(c["video"])  # the per-segment clips it decodes
+            if c.get("human_labels"):
+                paths.append(c["human_labels"])
+        return sv.file_inputs(paths)
+
+    inputs = inputs_of(cfgs)
     excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
         cfgs,
@@ -252,23 +269,6 @@ def main() -> None:
     if not games:
         raise SystemExit("no games produced labels")
     val_ids = {g["game_id"] for g in games if g.get("split") == "val"}
-
-    import shutil  # noqa: PLC0415
-
-    from training.data_prep import store_versions as sv
-    from training.data_prep.heatmap_dataset import build_heatmap_crops
-
-    # every file the build reads, by identity: hashed before and after the build, and
-    # recorded so a trainer refuses the store once any of them changes
-    def inputs_of(cs):
-        paths = [dd.EXCLUDED_TARGETS_PATH]
-        for c in cs:
-            paths += [Path(c["game_dir"]) / "game.json", c["detections"], c["video"]]
-            if c.get("human_labels"):
-                paths.append(c["human_labels"])
-        return sv.file_inputs(paths)
-
-    inputs = inputs_of(cfgs)
     # a new store, built once: staged, then published; never written over (round 8)
     staging = sv.staging_for(args.out)
     prov = dd.NON_CLEAN if args.allow_reference_track else dd.CLEAN
@@ -290,10 +290,7 @@ def main() -> None:
         )
         built = json.loads((staging / "index.json").read_text())
         dd.require_store_exclusions(built, f"crop store {args.out} (as built)")
-        if inputs_of(cfgs) != inputs:
-            raise SystemExit(
-                f"{args.out}: a build input changed during the build; refusing"
-            )
+        sv.require_same_inputs(inputs, inputs_of(cfgs), f"crop store {args.out}")
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise

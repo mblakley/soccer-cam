@@ -119,6 +119,45 @@ def file_inputs(paths) -> dict:
     return dict(sorted(out.items()))
 
 
+def clip_input_paths(clip) -> list[Path]:
+    """The files a crop build may decode for one ``clip``: the clip, the ``game.json``
+    beside it, and every per-segment ``{seg}.mp4`` that game.json lists (the builders decode
+    those in place of the clip when they are present). Only files that exist."""
+    import json  # noqa: PLC0415
+
+    cp = Path(str(clip or ""))
+    if not cp.is_absolute():
+        return []
+    gdir = cp if cp.is_dir() else cp.parent
+    out = [cp] if cp.is_file() else []
+    gj = gdir / "game.json"
+    if gj.is_file():
+        out.append(gj)
+        try:
+            segs = json.loads(gj.read_text(encoding="utf-8", errors="ignore")).get(
+                "segments"
+            )
+        except ValueError:
+            segs = None
+        for s in segs or []:
+            p = gdir / f"{s.get('seg')}.mp4" if isinstance(s, dict) else None
+            if p is not None and p.is_file():
+                out.append(p)
+    return out
+
+
+def require_same_inputs(before: dict, after: dict, what: str) -> dict:
+    """``after`` (the inputs a finished build used, hashed again) must each have been hashed,
+    unchanged, in ``before`` (taken before the build read anything). Returns ``after``."""
+    changed = sorted(k for k in after if before.get(k) != after[k])
+    if changed:
+        raise SystemExit(
+            f"{what}: {len(changed)} build input(s) changed while it was built (first: "
+            f"{changed[0]}); refusing"
+        )
+    return after
+
+
 def require_inputs_unchanged(inputs: dict, what: str) -> None:
     """Refuse when any recorded build input changed (a corrected verdict, a new exclusion
     list, a moved polygon, a re-encoded video): the store was built from other data."""
