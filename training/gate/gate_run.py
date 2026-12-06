@@ -461,6 +461,10 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
             require_cuda(
                 onnx
             )  # only when a detector actually runs; reuse/adoption needs no GPU
+            # the chain detects with the pinned bytes, read once in the chain's own process
+            # (round-7 review (1): it reopened the file by path after this process hashed it)
+            args = ["training.gate.pinned_chain", "--expect-onnx-sha",
+                    ONNX_PIN[str(onnx)], *args]  # fmt: skip
         run(args, f"chain_{model}_{clip.stem}")
         gv.write_chain_record(wd, ins)
         wds.append(wd)
@@ -535,7 +539,7 @@ def _log_steps(lf: Path) -> set[str]:
 
 
 def redetect(
-    clip: Path, onnx: Path, polygon_json: Path, frames: list[int]
+    clip: Path, onnx: Path, polygon_json: Path, frames: list[int], onnx_sha256: str
 ) -> tuple[dict, float, int]:
     """Amendment 6's resample: the product detector (default BallDetectStepConfig, the given
     model on CUDA, refused otherwise) on exactly ``frames``, decoding the clip sequentially as
@@ -543,12 +547,12 @@ def redetect(
     box-query detector keeps its own (detr_detector.SCORE_FLOOR / TOP_K), as it logs."""
     import av
 
+    from training.gate import pinned_chain
     from video_grouper.inference import detr_detector
     from video_grouper.inference.ball_detector import (
         DetectorConfig,
         DetectorFrame,
         create_detector,
-        create_session,
     )
     from video_grouper.pipeline.steps.ball_detect import (
         BallDetectStepConfig,
@@ -556,7 +560,8 @@ def redetect(
     )
 
     require_cuda(str(onnx))
-    sess = create_session(onnx, use_gpu=True)
+    # the detector compared with the snapshots, read once (round-7 review (1))
+    sess = pinned_chain.session(onnx, onnx_sha256, use_gpu=True)
     if sess.get_providers()[0] != "CUDAExecutionProvider":
         log(f"ABORT resample: session on {sess.get_providers()}, not CUDA")
         sys.exit(1)
@@ -729,7 +734,11 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
             if not why:
                 frames = gv.resample_frames(det["frames"].keys())
                 fresh, floor, top_k = redetect(
-                    local := wd / clip.name, onnx, wd / "field_polygon.json", frames
+                    local := wd / clip.name,
+                    onnx,
+                    wd / "field_polygon.json",
+                    frames,
+                    facts[str(onnx)]["sha256"],
                 )
                 if (
                     local.stat().st_ino != clip.stat().st_ino

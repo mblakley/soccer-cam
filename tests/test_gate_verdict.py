@@ -877,6 +877,88 @@ def test_a_detector_onnx_is_used_only_as_its_pinned_bytes(tmp_path):
     assert 'run_model("B", export("B"), V7)' in src  # B no longer taken by existence
 
 
+def test_a_chain_detects_with_its_pinned_bytes_read_once(tmp_path, monkeypatch):
+    """Round-7 review (1): gate_run hashed the detector ONNX, then the chain process reopened
+    it by path. Every detecting chain now runs through training.gate.pinned_chain, which reads
+    the file once, checks it against the pin, and builds every session for that path from
+    those bytes; a replaced file or any other model path is exit 3."""
+    import hashlib
+    from types import SimpleNamespace
+
+    from training.gate import pinned_chain
+    from video_grouper.inference import ball_detector
+
+    onnx = tmp_path / "B.onnx"
+    onnx.write_bytes(b"pinned bytes")
+    pin = hashlib.sha256(b"pinned bytes").hexdigest()
+    with pytest.raises(SystemExit) as e:
+        pinned_chain.read_pinned(onnx, "0" * 64)
+    assert e.value.code == 3
+    opened = []
+    fake_ort = SimpleNamespace(
+        get_available_providers=lambda: ["CPUExecutionProvider"],
+        InferenceSession=lambda model, **k: (
+            opened.append(model)
+            or SimpleNamespace(get_providers=lambda: k["providers"])
+        ),
+    )
+    monkeypatch.setattr(ball_detector, "ort", fake_ort)
+    sess = pinned_chain.session(onnx, pin, use_gpu=False)
+    assert opened == [b"pinned bytes"] and sess.get_providers() == [
+        "CPUExecutionProvider"
+    ]
+    onnx.write_bytes(b"replaced after the check")
+    ball_detector.create_session(onnx)  # the chain's own call: still the checked bytes
+    assert opened[-1] == b"pinned bytes"
+    with pytest.raises(SystemExit) as e:
+        ball_detector.create_session(tmp_path / "other.onnx")
+    assert e.value.code == 3
+    # the launcher refuses before the chain starts
+    started = []
+    from training.cli import run_pipeline_chain
+
+    monkeypatch.setattr(run_pipeline_chain, "main", lambda: started.append(1))
+    with pytest.raises(SystemExit) as e:
+        pinned_chain.main(["--expect-onnx-sha", pin, "--detector-onnx", str(onnx)])
+    assert e.value.code == 3 and started == []
+    onnx.write_bytes(b"pinned bytes")
+    pinned_chain.main(
+        ["--expect-onnx-sha", pin, "--detector-onnx", str(onnx), "--x", "y"]
+    )
+    assert started == [1]
+    # gate_run sends every detecting chain through it, with the pin
+    g = _gate_run_defs(tmp_path)
+    gid = "heat__2026.01.01_vs_Test_away"
+    clips, models = g["CLIPS"], g["MODELS"]
+    clips.mkdir(parents=True, exist_ok=True)
+    models.mkdir(parents=True, exist_ok=True)
+    (models / "B.onnx").write_bytes(b"pinned bytes")
+    gdir = tmp_path / "game"
+    gdir.mkdir()
+    (gdir / "game.json").write_text(
+        json.dumps({"field_polygon": [[0, 0], [1, 0], [1, 1]]})
+    )
+    for h in ("h1", "h2"):
+        (clips / f"{gid}__{h}.mp4").write_bytes(h.encode())
+        (clips / f"{gid}__{h}.json").write_text("{}")
+    g["ONNX_PIN"][str(models / "B.onnx")] = pin
+    g["require_cuda"] = lambda onnx: None
+    calls = []
+
+    def fake_run(args, name, py=None):
+        calls.append(args)
+        wd = g["CHAIN"] / "B" / name.removeprefix("chain_B_")
+        for f in ("detections.json", "trajectory.json", "camera_path.json"):
+            (wd / f).write_text("{}")
+
+    g["run"] = fake_run
+    g["chain"]("B", str(models / "B.onnx"), None, gid, str(gdir))
+    assert len(calls) == 2
+    for args in calls:
+        assert args[:3] == ["training.gate.pinned_chain", "--expect-onnx-sha", pin]
+        assert args[3] == "training.cli.run_pipeline_chain" or "--detector-onnx" in args
+
+
 def _legacy_fixture(tmp_path):
     """A gate with one game whose B chains ran to the end with no record (the legacy case),
     two snapshots of it, and bind_legacy's detector and git stubbed."""
@@ -944,8 +1026,13 @@ def _legacy_fixture(tmp_path):
             f"[{fmt(t0 + 120)}] EXIT 0 chain_B_{stem} after 2 min",
         ]
     g["LOG"].write_text("\n".join(log) + "\n")
-    g["redetect"] = lambda clip, onnx, poly, frames: (
-        {f: [(10.0, 20.0, 0.9, 5.0)] for f in frames}, 0.05, 20)  # fmt: skip
+
+    def redetect(clip, onnx, poly, frames, sha):
+        # the resample loads the detector compared with the snapshots (round-7 review (1))
+        assert sha == hashlib.sha256(onnx.read_bytes()).hexdigest()
+        return {f: [(10.0, 20.0, 0.9, 5.0)] for f in frames}, 0.05, 20
+
+    g["redetect"] = redetect
     g["subprocess"] = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(returncode=0))
 
     def snapshot(name, skip=()):
@@ -1069,8 +1156,8 @@ def test_bind_legacy_binds_every_gate_half_and_checks_existing_records(tmp_path)
         (g["CHAIN"] / "B" / f"{gid}__{h}" / gv.CHAIN_INPUTS).unlink()
     real = g["redetect"]
 
-    def racing(clip, onnx, poly, frames):
-        out = real(clip, onnx, poly, frames)
+    def racing(clip, onnx, poly, frames, sha):
+        out = real(clip, onnx, poly, frames, sha)
         (wd / "camera_path.json").write_text("swapped mid-resample")
         return out
 
