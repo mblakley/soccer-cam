@@ -905,7 +905,8 @@ class _Lab:
 def _propose(tmp_path, monkeypatch, lab, *extra):
     gd = tmp_path / "game"
     gd.mkdir(exist_ok=True)
-    gj = {"game_id": "g", "segments": [{"seg": "s", "global_offset": 0, "w": 64, "h": 64}],
+    gj = {"game_id": "g", "segments": [{"seg": "s", "global_offset": 0, "w": 64, "h": 64,
+                                        "frames": 12}],
           "field_polygon": [[0, 0], [60, 0], [60, 60], [0, 60]]}  # fmt: skip
     (gd / "game.json").write_text(json.dumps(gj))
     monkeypatch.setattr(clp, "active_grid", lambda *a, **k: [4, 8])
@@ -1270,6 +1271,46 @@ def test_a_save_pretrained_run_publishes_and_loads_by_every_file(tmp_path, monke
     (out / "best" / "model.safetensors").write_bytes(b"swapped")
     with pytest.raises(SystemExit, match="changed while the model loaded"):
         da.require_unchanged(out / "best", checked)
+
+
+def test_yolox_factory_forwards_the_device(monkeypatch):
+    # propose --device cuda reaches YOLOXLabeler, so require_device checks a real placement
+    from training.cli import clean_label_proposals as clp
+
+    seen = {}
+
+    def fake(floor, w, device=None, allow_partial=False):
+        seen.update(device=device, allow_partial=allow_partial)
+
+    monkeypatch.setattr(clp, "YOLOXLabeler", fake)
+    clp.LABELERS["yolox"](0.05, "w.pth", None, device="cuda")
+    assert seen == {"device": "cuda", "allow_partial": False}
+
+
+def test_a_crashed_resume_of_a_finished_dump_keeps_its_digest(tmp_path, monkeypatch):
+    # resuming a finished dump re-finalizes it; a crash before that must not leave a record
+    # without the digest, or a same-length edit would be resumed and certified next time
+    _frames(monkeypatch, (64, 64, 3))
+    lab = _Lab()
+    lab.detect = lambda imgs: [[] for _ in imgs]
+    _propose(tmp_path, monkeypatch, lab, "--tile", "32", "--overlap", "0")
+    meta = tmp_path / "B.jsonl.meta.json"
+    assert json.loads(meta.read_text())["complete"]
+
+    def crash(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(clp, "_finish_proposals", crash)
+    with pytest.raises(KeyboardInterrupt):
+        _propose(tmp_path, monkeypatch, lab, "--tile", "32", "--overlap", "0")
+    m = json.loads(meta.read_text())
+    assert m["complete"] and m["jsonl_sha256"]
+    out = tmp_path / "B.jsonl"
+    out.write_text(
+        out.read_text().replace('"n": 0', '"n": 7')
+    )  # same length, other bytes
+    with pytest.raises(SystemExit, match="changed since its completion record"):
+        _propose(tmp_path, monkeypatch, lab, "--tile", "32", "--overlap", "0")
 
 
 def test_rfdetr_loads_exactly_the_checked_bytes(tmp_path, monkeypatch):

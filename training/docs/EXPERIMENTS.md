@@ -913,10 +913,14 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    $py -m training.cli.clean_label_proposals propose --labeler yolox --weights $Y\run1\best.pth
      --game-dir 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
      --frames active --stride 4 --ko-guard-s 15 --burst 1 --grid-anchor segment
-     --tile 560 --overlap 64 --scale 1 --floor 0.05 --top-k 20 --no-hwaccel
+     --tile 560 --overlap 64 --scale 1 --floor 0.05 --top-k 20 --no-hwaccel --device cuda
      --expect-weights-sha <step 3's best_sha256>
      --out $Y\spc_active_s4_yolox.jsonl
    ```
+   `--device cuda` (added 2026-12-06, rehearsal): the YOLOX labeler takes `--device` like
+   rfdetr and dfine, and propose refuses unless the model's parameters are on the GPU; the
+   producer record stores where they are. Without it the labeler refuses a machine with no
+   CUDA device (never a silent CPU fallback).
    The output must not exist beforehand: a dump without a producer record is never resumed
    (`--allow-legacy-resume` is not passed). B's 1120 and 1680 px dumps add `--device cuda
    --expect-weights-sha dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839`
