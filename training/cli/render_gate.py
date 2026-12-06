@@ -244,6 +244,26 @@ def remux_concat(paths: list[Path], out: Path) -> int:
     return n
 
 
+def half_clip_metas(gj: dict) -> list[dict]:
+    """Each half's gate-clip record as game.json defines it (the same fields and values
+    cmd_half_clips writes): the in-play range, the segments overlapping it, the first one's
+    offset and their total frame count."""
+    out = []
+    for k, (lo, hi) in enumerate(in_play_ranges(gj, 0.0), start=1):
+        segs = segments_for(gj["segments"], lo, hi)
+        out.append(
+            {
+                "game_id": gj["game_id"],
+                "half": k,
+                "play": [lo, hi],
+                "g_offset": int(segs[0]["global_offset"]),
+                "n_frames": sum(int(s["frames"]) for s in segs),
+                "segments": [s["seg"] for s in segs],
+            }
+        )
+    return out
+
+
 def cmd_half_clips(a) -> None:
     game_dir = Path(a.game_dir)
     gj = load_game(game_dir)

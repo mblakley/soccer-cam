@@ -175,6 +175,51 @@ def verify_tile_manifest(
     return m, data
 
 
+LINK_RECIPE_KEYS = ("min_k", "min_backed", "static_px", "min_moving_frac", "ko_guard_s")
+
+
+def read_link_pins(path: str) -> dict[str, dict]:
+    """``{game_id: {props_sha256, sets}}`` from the pins TSV (``#`` lines are comments)."""
+    rows = [
+        ln.split("	")
+        for ln in Path(path).read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.startswith("#")
+    ]
+    head, body = rows[0], rows[1:]
+    if head != ["game_id", "props_sha256", "play_set_sha256", "nearmid_set_sha256"]:
+        raise SystemExit(f"{path}: unexpected columns {head}")
+    out = {}
+    for g, props, play, nearmid in body:
+        out[g] = {
+            "props_sha256": props,
+            "sets": {f"{g}__cleanlink_play": play, f"{g}__cleanlink_nearmid": nearmid},
+        }
+    return out
+
+
+def parse_link_recipe(spec: str) -> dict[str, float]:
+    kv = dict(part.split("=", 1) for part in spec.split(","))
+    if sorted(kv) != sorted(LINK_RECIPE_KEYS):
+        raise SystemExit(f"--expect-link-recipe needs exactly {LINK_RECIPE_KEYS}")
+    return {k: float(v) for k, v in kv.items()}
+
+
+def check_link_record(rec: dict, game_id: str, pins: dict, recipe: dict) -> None:
+    """A link record must come from the pinned proposals and review sets, linked with the
+    declared recipe: a record of another `link` run over the same game is refused."""
+    pin = pins.get(game_id)
+    if pin is None:
+        raise SystemExit(f"{game_id}: linked but not in the pins")
+    if rec.get("props_sha256") != pin["props_sha256"]:
+        raise SystemExit(f"{game_id}: linked from other proposals")
+    if rec.get("review_set_sha256") != pin["sets"]:
+        raise SystemExit(f"{game_id}: linked with other review sets")
+    args = rec.get("args") or {}
+    got = {k: args.get(k) for k in LINK_RECIPE_KEYS}
+    if any(got[k] is None or float(got[k]) != v for k, v in recipe.items()):
+        raise SystemExit(f"{game_id}: linked with {got}, not the recipe {recipe}")
+
+
 def cmd_tiles(a) -> None:
     import cv2  # noqa: PLC0415
 
@@ -213,6 +258,10 @@ def cmd_tiles(a) -> None:
     }
     # each linked label file must be a finished `link --verdicts` run: its completion record
     # names these bytes and the audited review sets it took verdicts from
+    pins = read_link_pins(a.expect_link_pins) if a.expect_link_pins else None
+    recipe = parse_link_recipe(a.expect_link_recipe) if a.expect_link_recipe else None
+    if (pins is None) != (recipe is None):
+        raise SystemExit("--expect-link-pins and --expect-link-recipe go together")
     link_records = {}
     for c in cfgs:
         det = c.get("detections")
@@ -236,9 +285,17 @@ def cmd_tiles(a) -> None:
                 f"{det}: not a finished `link --verdicts` output of {c['game_id']} "
                 "(no matching .link.json); re-link it"
             )
+        if pins is not None:
+            check_link_record(rec, c["game_id"], pins, recipe)
         link_records[c["game_id"]] = {
             k: rec[k] for k in ("out_sha256", "props_sha256", "review_set_sha256")
         }
+    if pins is not None:
+        linked = {g for g, r in link_records.items() if "out_sha256" in r}
+        if linked != set(pins):
+            raise SystemExit(
+                f"linked games {sorted(linked ^ set(pins))} differ from the pinned ones"
+            )
     games = dd.build_reference_label_games(
         cfgs,
         base_stride=a.base_stride,
@@ -861,6 +918,10 @@ def cmd_train_yolox(a) -> None:
             best_sha = hashlib.sha256(blob).hexdigest()
             (out / "best.pth.tmp").write_bytes(blob)
             os.replace(out / "best.pth.tmp", out / "best.pth")
+        # and AFTER the epoch's validation: a run whose last step or validation ends past the
+        # cap is a capped run, even on its final epoch
+        if time.time() - t0 > a.max_minutes * 60:
+            capped = True
         if capped:
             break
     # the completion record, written last: consumers (YOLOXLabeler) require it and the hash
@@ -1034,6 +1095,16 @@ def main() -> None:
     t.add_argument("--neg-per-frame", type=int, default=1)
     t.add_argument("--min-box", type=float, default=8.0)
     t.add_argument("--out", required=True)
+    t.add_argument(
+        "--expect-link-pins",
+        default=None,
+        help="TSV: game_id, props_sha256, play_set_sha256, nearmid_set_sha256 per linked game",
+    )
+    t.add_argument(
+        "--expect-link-recipe",
+        default=None,
+        help="the link arguments each record must carry, e.g. min_k=1,min_backed=6,...",
+    )
     r = sub.add_parser("train-rfdetr")
     r.add_argument("--device", default="cuda")
     r.add_argument("--resolution", type=int, default=0, help="0 = the variant's native")

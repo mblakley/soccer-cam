@@ -323,17 +323,49 @@ def test_replay_decision_flags_refused(monkeypatch, extra, match):
 
 def test_grid_check_det_source_must_cover_the_declared_grid(monkeypatch):
     a = type("A", (), {"expect_grid": 4, "ko_guard_s": 1.0, "grid_anchor": "kickoff"})()
-    gj = {"game_id": "g"}
-    monkeypatch.setattr(clp, "in_play_ranges", lambda g, k: [(120, 140), (320, 340)])
+    gj = {"game_id": "g", "segments": [
+        {"seg": "s0", "global_offset": 0, "frames": 200},
+        {"seg": "s1", "global_offset": 200, "frames": 200}]}  # fmt: skip
+    halves = [(120, 140), (320, 340)]
+    monkeypatch.setattr(clp, "in_play_ranges", lambda g, k: halves)
     grid = clp.active_grid(gj, 4, 1.0)
     assert grid[:2] == [120, 124] and grid[-1] == 340
+    good = {"x": {"offset": 0, "n_frames": 200, "stride": 4},
+            "y": {"offset": 200, "n_frames": 200, "stride": 4}}  # fmt: skip
+    monkeypatch.setattr(tps, "DET_META", dict(good))
+    spec = "det:x@0,y@200"
     raw = {f: [] for f in [0, 4, *grid]}  # warm-up frames are dropped
-    assert set(tps.grid_check("det:x@0", raw, gj, {"s": 0}, a)) == set(grid)
+    assert set(tps.grid_check(spec, raw, gj, {"s0": 0}, a)) == set(grid)
     with pytest.raises(SystemExit, match="missing 1"):
-        tps.grid_check("det:x@0", {f: [] for f in grid[1:]}, gj, {"s": 0}, a)
-    tps.INPUT_SHA256["x"] = "aa"
+        tps.grid_check(spec, {f: [] for f in grid[1:]}, gj, {"s0": 0}, a)
+    tps.INPUT_SHA256.update(x="aa", y="cc")
     with pytest.raises(SystemExit, match="not the expected"):
-        tps.grid_check("det:x@0", raw, gj, {"s": 0}, a, "bb")
+        tps.grid_check(spec, raw, gj, {"s0": 0}, a, "bb,cc")
+    del tps.INPUT_SHA256["x"], tps.INPUT_SHA256["y"]
+    # a part at the wrong offset, or decoded short, or at another stride, is refused
+    for bad in ({"offset": 4}, {"n_frames": 199}, {"stride": 2}):
+        monkeypatch.setattr(tps, "DET_META", {"x": good["x"] | bad, "y": good["y"]})
+        with pytest.raises(SystemExit, match="offsets|frames at stride"):
+            tps.grid_check(spec, raw, gj, {"s0": 0}, a)
+
+
+def test_proposal_rows_outside_their_segment_are_refused():
+    rows = [{"seg": "s0", "f": 200, "x": 1, "y": 1, "conf": 0.5}]  # = s1's frame 0
+    blob = (chr(10).join(json.dumps(r) for r in rows) + chr(10)
+            + json.dumps({"_frame": 200, "n": 1}) + chr(10)).encode()  # fmt: skip
+    offs = {"s0": 0, "s1": 200}
+    clp.check_proposal_rows(blob, [200], offs)  # no lengths: the old behaviour
+    with pytest.raises(SystemExit, match="outside segment"):
+        clp.check_proposal_rows(blob, [200], offs, {"s0": 200, "s1": 200})
+
+
+def test_tie_break_is_the_setting_not_the_results():
+    full = _grid_row("full", 90, 95)
+    # same cost; a sorts first by setting, though its measured counts sort later
+    a_ = _grid_row("tracked", 90, 95, iris=0.5, conf=0.1, all_x=9)
+    b_ = _grid_row("tracked", 90, 95, iris=0.5, conf=0.2, all_x=1)
+    _, ok = tps.tracker_qualifying([full, b_, a_], 10)
+    assert ok == [a_, b_]
 
 
 def _grid_row(policy, h10, h15, n=100, far=(80, 90, 100), iris=1.0, **kw):
@@ -468,14 +500,34 @@ def test_train_yolox_needs_full_pins(extra, match):
 
 
 def _fake_rfdetr(monkeypatch):
-    """The rfdetr package with its model class stubbed (no weights load, no inference)."""
+    """The rfdetr package with its model class stubbed as rfdetr 1.12.1 behaves: the network
+    is built on the CPU and moved to the requested device only by the first predict(); a
+    checkpoint that loads partly is reported as a warning on the "rf-detr" logger."""
+    import logging
     import types
 
+    class _Net:
+        def __init__(self):
+            self.dev = "cpu"
+
+        def parameters(self):
+            return iter([types.SimpleNamespace(device=self.dev)])
+
     class RFDETRSmall:
+        predicted: list = []
+
         def __init__(self, pretrain_weights=None, device=None):
-            self.device = device or "cpu"
+            self.model = types.SimpleNamespace(model=_Net(), device=device or "cpu")
+            if pretrain_weights and pretrain_weights.endswith("partial.pth"):
+                logging.getLogger("rf-detr").warning(
+                    "Pretrained weights at %r loaded only partially -- 3 missing",
+                    pretrain_weights,
+                )
 
         def predict(self, imgs, threshold):
+            d = self.model.device
+            self.model.model.dev = "cuda:0" if d == "cuda" else d
+            RFDETRSmall.predicted.append(len(imgs))
             return []
 
     mod = types.ModuleType("rfdetr")
@@ -501,7 +553,7 @@ def test_rfdetr_labeler_records_its_producer(tmp_path, monkeypatch):
     p = lab.provenance
     assert p["labeler"] == "rfdetr" and p["variant"] == "Small" and p["floor"] == 0.05
     assert p["weights_sha256"] == hashlib.sha256(b"weights").hexdigest()
-    assert p["weights"] == str(w) and p["device"] == "cpu"
+    assert p["weights"] == str(w) and p["device_requested"] is None
     assert clp.RFDETRLabeler(0.05, None, "Small").provenance["pretrained_default"]
 
 
@@ -695,3 +747,150 @@ def test_tiles_from_before_the_current_lineage_are_refused(tmp_path):
         (t / da.MANIFEST).write_text(json.dumps(bad))
         with pytest.raises((SystemExit, dd.ProvenanceError), match=match):
             da.verify_tile_manifest(t)
+
+
+class _Lab:
+    def __init__(self, dev="cpu", sha="ab" * 32):
+        from types import SimpleNamespace
+
+        p = SimpleNamespace(device=dev)
+        self.model = SimpleNamespace(
+            model=SimpleNamespace(parameters=lambda: iter([p]))
+        )
+        self.provenance = {"labeler": "rfdetr", "weights_sha256": sha}
+
+
+def _propose(tmp_path, monkeypatch, lab, *extra):
+    gd = tmp_path / "game"
+    gd.mkdir(exist_ok=True)
+    gj = {"game_id": "g", "segments": [{"seg": "s", "global_offset": 0, "w": 64, "h": 64}],
+          "field_polygon": [[0, 0], [60, 0], [60, 60], [0, 60]]}  # fmt: skip
+    (gd / "game.json").write_text(json.dumps(gj))
+    monkeypatch.setattr(clp, "active_grid", lambda *a, **k: [4, 8])
+    monkeypatch.setattr(clp, "in_play_ranges", lambda *a, **k: [(4, 8)])
+    monkeypatch.setitem(clp.LABELERS, "rfdetr", lambda *a, **k: lab)
+    out = tmp_path / "B.jsonl"
+    argv = ["x", "propose", "--labeler", "rfdetr", "--game-dir", str(gd), "--frames",
+            "active", "--stride", "4", "--out", str(out), *extra]  # fmt: skip
+    monkeypatch.setattr(sys, "argv", argv)
+    clp.main()
+
+
+def test_propose_device_must_be_the_models_device(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="the model is on cpu"):
+        _propose(tmp_path, monkeypatch, _Lab("cpu"), "--device", "cuda")
+    assert clp.model_device(_Lab("cuda:0").model) == "cuda:0"
+
+
+def test_propose_weights_must_match_the_pin(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="not the expected weights"):
+        _propose(tmp_path, monkeypatch, _Lab(), "--expect-weights-sha", "cd" * 32)
+
+
+def test_a_dump_without_producer_record_is_not_resumed_by_default(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "B.jsonl").write_text(json.dumps({"_frame": 4, "n": 0}) + chr(10))
+    with pytest.raises(SystemExit, match="refusing to resume"):
+        _propose(tmp_path, monkeypatch, _Lab())
+
+
+def test_inframe_shortlist_keeps_b_only_settings_beside_proposal_settings():
+    # proposal settings are all cheaper; with one shared list B-only settings would drop out
+    rows = [_grid_row("full", 90, 95)]
+    rows += [_grid_row("tracked", 90, 95, iris=0.1 + i / 100, conf=i, lr_mode="every_frame")
+             for i in range(5)]  # fmt: skip
+    rows += [_grid_row("tracked", 90, 95, iris=0.5 + i / 100, conf=i) for i in range(5)]
+    b_only = tps.tracker_qualifying([r for r in rows if not r.get("lr_mode")], 2)[1]
+    lr = tps.tracker_qualifying(
+        [r for r in rows if r.get("lr_mode") or r["policy"] == "full"], 2
+    )[1]
+    assert [r.get("lr_mode") for r in b_only] == [None, None]
+    assert [r["lr_mode"] for r in lr] == ["every_frame"] * 2
+
+
+def test_link_record_must_be_the_pinned_recipe(tmp_path):
+    tsv = tmp_path / "pins.tsv"
+    head = "game_id\tprops_sha256\tplay_set_sha256\tnearmid_set_sha256"
+    tsv.write_text(
+        "# c\n" + head + "\ng\t" + "a" * 64 + "\t" + "b" * 64 + "\t" + "c" * 64 + "\n"
+    )
+    pins = da.read_link_pins(str(tsv))
+    recipe = da.parse_link_recipe(
+        "min_k=1,min_backed=6,static_px=15,min_moving_frac=0.7,ko_guard_s=15"
+    )
+    args = {"min_k": 1, "min_backed": 6, "static_px": 15.0, "min_moving_frac": 0.7,
+            "ko_guard_s": 15.0}  # fmt: skip
+    rec = {"props_sha256": "a" * 64, "args": args,
+           "review_set_sha256": {"g__cleanlink_play": "b" * 64,
+                                 "g__cleanlink_nearmid": "c" * 64}}  # fmt: skip
+    da.check_link_record(rec, "g", pins, recipe)
+    for bad, msg in (
+        ({"args": args | {"min_backed": 5}}, "not the recipe"),
+        ({"props_sha256": "d" * 64}, "other proposals"),
+        ({"review_set_sha256": {"g__cleanlink_play": "b" * 64}}, "other review sets"),
+    ):
+        with pytest.raises(SystemExit, match=msg):
+            da.check_link_record(rec | bad, "g", pins, recipe)
+    with pytest.raises(SystemExit, match="exactly"):
+        da.parse_link_recipe("min_k=1")
+
+
+def test_clip_records_must_be_game_jsons(tmp_path, monkeypatch):
+    from training.cli import render_gate as rg
+
+    gj = {"game_id": "g", "segments": [
+        {"seg": "a", "global_offset": 0, "frames": 100},
+        {"seg": "b", "global_offset": 100, "frames": 100},
+        {"seg": "c", "global_offset": 200, "frames": 100}]}  # fmt: skip
+    monkeypatch.setattr(rg, "in_play_ranges", lambda g, k: [(30, 150), (210, 290)])
+    h1, h2 = rg.half_clip_metas(gj)
+    assert (h1["g_offset"], h1["n_frames"], h1["segments"]) == (0, 200, ["a", "b"])
+    assert (h2["g_offset"], h2["n_frames"], h2["segments"]) == (200, 100, ["c"])
+    tps.check_clip_records([h1, h2], gj)
+    with pytest.raises(SystemExit, match="not game.json"):
+        tps.check_clip_records([h1 | {"n_frames": 199}, h2], gj)
+    with pytest.raises(SystemExit, match="not game.json"):
+        tps.check_clip_records([h1, h2 | {"g_offset": 100}], gj)
+
+
+def test_rfdetr_device_is_checked_and_recorded_after_placement(tmp_path, monkeypatch):
+    _fake_rfdetr(monkeypatch)
+    w = tmp_path / "B.pth"
+    w.write_bytes(b"weights")
+    lab = clp.RFDETRLabeler(0.05, str(w), "Small", "cuda")
+    # the warm-up prediction placed it: the record and the check see the real device
+    assert (
+        lab.provenance["device"] == "cuda:0"
+        and lab.provenance["device_requested"] == "cuda"
+    )
+    clp.require_device(lab, "cuda")  # by device type: cuda:0 is cuda
+    cpu = clp.RFDETRLabeler(0.05, str(w), "Small", "cpu")
+    assert cpu.provenance["device"] == "cpu"
+    with pytest.raises(SystemExit, match="the model is on cpu"):
+        clp.require_device(cpu, "cuda")
+
+
+def test_rfdetr_partial_checkpoint_is_refused(tmp_path, monkeypatch):
+    _fake_rfdetr(monkeypatch)
+    w = tmp_path / "partial.pth"
+    w.write_bytes(b"weights")
+    with pytest.raises(SystemExit, match="loaded only partially"):
+        clp.RFDETRLabeler(0.05, str(w), "Small")
+
+
+def test_a_half_with_no_frame_past_the_guard_is_refused(monkeypatch):
+    monkeypatch.setattr(
+        clp,
+        "in_play_ranges",
+        lambda g, k: [(100, 200), (300, 310)] if k else [(0, 200), (290, 310)],
+    )
+    gj = {"segments": [{"seg": "s", "global_offset": 0}]}
+    assert clp.active_grid(gj, 4, 1.0)[0] == 100
+    monkeypatch.setattr(
+        clp,
+        "in_play_ranges",
+        lambda g, k: [(100, 200), (320, 310)] if k else [(0, 200), (290, 310)],
+    )
+    with pytest.raises(SystemExit, match="no frame past the kickoff guard"):
+        clp.active_grid(gj, 4, 1.0)
