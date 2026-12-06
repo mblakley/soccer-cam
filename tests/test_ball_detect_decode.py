@@ -10,6 +10,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -340,6 +341,10 @@ class FakeContainer:
         self.bad_convert = bad_convert
         self.untimed = set(untimed)
         self.decoded = 0
+        self.closed_by: list[str] = []
+
+    def close(self):
+        self.closed_by.append(threading.current_thread().name)
 
     def decode(self, video=0):
         i = 0
@@ -357,8 +362,16 @@ def _decode_threads():
     return [t for t in threading.enumerate() if t.name == "ball-detect-decode"]
 
 
+def _wait_for_decode_threads():
+    for t in _decode_threads():
+        t.join(10)
+    assert not _decode_threads()
+
+
 def test_decoded_frames_to_end_of_file():
-    frames = list(decoded_frames(FakeContainer(6), lambda i: i % 2 == 0, 20.0))
+    container = FakeContainer(6)
+    frames = list(decoded_frames(lambda: container, lambda i: i % 2 == 0, 20.0))
+    assert container.closed_by == ["ball-detect-decode"]
     assert [f.index for f in frames] == list(range(6))
     assert [f.timestamp for f in frames] == [i / 20 for i in range(6)]
     assert [f.bgr is not None for f in frames] == [i % 2 == 0 for i in range(6)]
@@ -367,14 +380,16 @@ def test_decoded_frames_to_end_of_file():
 
 
 def test_decoded_frames_empty_stream():
-    assert list(decoded_frames(FakeContainer(0), lambda i: True, 20.0)) == []
+    assert list(decoded_frames(lambda: FakeContainer(0), lambda i: True, 20.0)) == []
     assert not _decode_threads()
 
 
 def test_decode_error_is_raised_after_the_frames_before_it():
     got = []
     with pytest.raises(av.InvalidDataError):
-        for frame in decoded_frames(FakeContainer(10, fail_at=3), lambda i: True, 20):
+        for frame in decoded_frames(
+            lambda: FakeContainer(10, fail_at=3), lambda i: True, 20
+        ):
             got.append(frame.index)
     assert got == [0, 1, 2]
     assert not _decode_threads()
@@ -384,23 +399,37 @@ def test_conversion_error_is_raised_in_the_caller():
     got = []
     container = FakeContainer(10, bad_convert=2)
     with pytest.raises(ValueError, match="cannot convert frame 2"):
-        for frame in decoded_frames(container, lambda i: True, 20):
+        for frame in decoded_frames(lambda: container, lambda i: True, 20):
             got.append(frame.index)
     assert got == [0, 1]
+    assert container.closed_by == ["ball-detect-decode"]
+    assert not _decode_threads()
+
+
+def test_an_error_opening_the_video_is_raised_in_the_caller():
+    def cannot_open():
+        raise FileNotFoundError("no such recording")
+
+    with pytest.raises(FileNotFoundError, match="no such recording"):
+        next(decoded_frames(cannot_open, lambda i: True, 20.0))
     assert not _decode_threads()
 
 
 def test_unread_frame_is_never_converted():
     # Frame 2's conversion would fail, but the detector does not read it.
     frames = list(
-        decoded_frames(FakeContainer(4, bad_convert=2), lambda i: i != 2, 20.0)
+        decoded_frames(lambda: FakeContainer(4, bad_convert=2), lambda i: i != 2, 20.0)
     )
     assert [f.bgr is None for f in frames] == [False, False, True, False]
 
 
 def test_read_ahead_must_hold_a_frame():
     with pytest.raises(ValueError, match="at least 1"):
-        next(decoded_frames(FakeContainer(3), lambda i: True, 20.0, queue_frames=0))
+        next(
+            decoded_frames(
+                lambda: FakeContainer(3), lambda i: True, 20.0, queue_frames=0
+            )
+        )
     assert not _decode_threads()
 
 
@@ -428,7 +457,7 @@ def put_blocked(monkeypatch):
 
 def test_read_ahead_is_bounded(put_blocked):
     container = FakeContainer()  # endless
-    frames = decoded_frames(container, lambda i: True, 20.0, queue_frames=3)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=3)
     assert next(frames).index == 0
     assert put_blocked.wait(10), "the decoder never waited for room"
     # 1 handed out + 3 queued + 1 decoded and waiting for room.
@@ -439,13 +468,14 @@ def test_read_ahead_is_bounded(put_blocked):
 
 def test_closing_early_stops_the_decoder():
     container = FakeContainer()  # endless: only a stop ends it
-    frames = decoded_frames(container, lambda i: True, 20.0)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0)
     for frame in frames:
         if frame.index == 2:
             break
     frames.close()
     # close() returned, so the thread has been joined: nothing decodes any more.
     assert not _decode_threads()
+    assert container.closed_by == ["ball-detect-decode"]
 
 
 def test_close_never_starts_another_read(monkeypatch):
@@ -467,7 +497,11 @@ def test_close_never_starts_another_read(monkeypatch):
     monkeypatch.setattr(
         ball_detector,
         "threading",
-        SimpleNamespace(Event=CapturedEvent, Thread=threading.Thread),
+        SimpleNamespace(
+            Event=CapturedEvent,
+            Thread=threading.Thread,
+            current_thread=threading.current_thread,
+        ),
     )
     monkeypatch.setattr(
         ball_detector,
@@ -484,7 +518,7 @@ def test_close_never_starts_another_read(monkeypatch):
                 yield frame
 
     container = Counting()  # endless
-    frames = decoded_frames(container, lambda i: True, 20.0)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0)
     assert next(frames).index == 0
     assert events[0].wait(10), "frame 1 was never queued"
     frames.close()
@@ -525,18 +559,17 @@ def test_decode_thread_count(monkeypatch, cpus, threads):
 
 
 def _spy_on_decode(monkeypatch):
+    """Record, per thread, the decoder threading each decode runs with."""
     seen = {}
-
-    def threaded(container, reads_pixels, fps, **kw):
-        stream = container.streams.video[0]
-        seen["threaded"] = (str(stream.thread_type), stream.thread_count)
-        yield from ()
+    real_inline = inline_frames
 
     def inline(container, reads_pixels, fps):
-        seen["inline"] = str(container.streams.video[0].thread_type)
-        yield from ()
+        stream = container.streams.video[0]
+        on_decode_thread = threading.current_thread().name == "ball-detect-decode"
+        key = "threaded" if on_decode_thread else "inline"
+        seen[key] = (str(stream.thread_type), stream.thread_count)
+        yield from real_inline(container, reads_pixels, fps)
 
-    monkeypatch.setattr(ball_detector, "decoded_frames", threaded)
     monkeypatch.setattr(ball_detector, "inline_frames", inline)
     return seen
 
@@ -564,7 +597,7 @@ def test_cpu_inference_decodes_serially_as_before(moving_ball_video, monkeypatch
         moving_ball_video, session, FIELD, stride=4, target_width=480
     )
     assert "threaded" not in seen
-    assert "AUTO" not in seen["inline"]
+    assert "AUTO" not in seen["inline"][0]
 
 
 def test_configured_decode_threads_decode_ahead_on_any_provider(
@@ -615,30 +648,345 @@ def test_decode_threads_config_reaches_the_detector_and_refuses_negatives(
     assert seen["decode_threads"] == 3
 
 
-def test_cleanup_survives_an_interrupt_at_stop(monkeypatch):
-    """An interrupt while closing (here, inside stop.set()) still stops and
-    joins the decoder before close() returns, and is raised after."""
+@pytest.mark.parametrize("where", ["stop", "drain", "join"])
+def test_an_interrupt_while_closing_leaves_no_open_file(monkeypatch, where):
+    """An interrupt at any point of close(): the thread still ends and closes
+    its own file, which nothing else ever closes; the interrupt is raised."""
+    import gc
 
-    class InterruptedOnce(threading.Event):
-        fired = False
+    container = FakeContainer()  # endless: only a stop ends it
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0)
+    assert next(frames).index == 0
 
-        def set(self):
-            if not InterruptedOnce.fired:
-                InterruptedOnce.fired = True
-                raise KeyboardInterrupt
-            super().set()
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    target = {"stop": frames._stop, "drain": frames._queue, "join": frames._thread}
+    name = {"stop": "set", "drain": "get_nowait", "join": "join"}[where]
+    monkeypatch.setattr(target[where], name, interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        frames.close()
+    monkeypatch.undo()  # the real join again, for the wait below
+    del frames  # an interrupt before the stop: dropping the decoder stops it
+    gc.collect()
+    _wait_for_decode_threads()
+    assert container.closed_by == ["ball-detect-decode"]
+
+
+def test_an_interrupt_before_cleanup_leaves_no_open_file(
+    moving_ball_video, monkeypatch
+):
+    """An interrupt as ``closing.__exit__`` begins, while a detector error is
+    unwinding, so close() is never called: the decode thread still stops and
+    closes the file it opened, and only that thread closes it."""
+    import gc
+
+    containers = []
+    real_open = av.open
+
+    class Watched:
+        def __init__(self, path):
+            self._c = real_open(path)
+            self.streams = self._c.streams
+            self.closed_by: list[str] = []
+            self.decoded = False
+            containers.append(self)
+
+        def decode(self, *a, **kw):
+            self.decoded = True
+            return self._c.decode(*a, **kw)
+
+        def close(self):
+            self.closed_by.append(threading.current_thread().name)
+            self._c.close()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+    class InterruptedClosing:
+        def __init__(self, thing):
+            self.thing = thing
+
+        def __enter__(self):
+            return self.thing
+
+        def __exit__(self, *exc):
+            raise KeyboardInterrupt  # before close() is ever called
+
+    class FailsMidVideo:
+        """A detector error while the decode thread is still reading ahead."""
+
+        def reads_pixels(self, index):
+            return True
+
+        def detect(self, frame):
+            if frame.index == 1:
+                raise ValueError("inference failure")
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(av, "open", Watched)
+    monkeypatch.setattr(ball_detector, "create_detector", lambda *a: FailsMidVideo())
+    monkeypatch.setattr(
+        ball_detector, "contextlib", SimpleNamespace(closing=InterruptedClosing)
+    )
+    with pytest.raises(KeyboardInterrupt):
+        ball_detector.detect_video_candidates(
+            moving_ball_video,
+            TemporalSession(),
+            FIELD,
+            stride=4,
+            target_width=480,
+            decode_threads=4,
+        )
+    gc.collect()
+    _wait_for_decode_threads()
+    decoding = [c for c in containers if c.decoded]
+    assert len(decoding) == 1
+    assert decoding[0].closed_by == ["ball-detect-decode"]
+
+
+def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
+    monkeypatch,
+):
+    """A decoder dropped without close(), in a reference cycle, collected on
+    the decode thread while it holds the queue's lock: it is only told to stop,
+    so nothing waits for itself or takes the lock again."""
+    import gc
+
+    stopped_in_put = []
+
+    class CollectsWhilePutting(queue.Queue):
+        def _put(self, item):  # called with the queue's lock held
+            if getattr(item, "index", None) == 1:
+                gc.collect()
+                stopped_in_put.append(stop.is_set())
+            super()._put(item)
 
     monkeypatch.setattr(
         ball_detector,
-        "threading",
-        SimpleNamespace(Event=InterruptedOnce, Thread=threading.Thread),
+        "queue",
+        SimpleNamespace(Queue=CollectsWhilePutting, Full=queue.Full, Empty=queue.Empty),
     )
-    frames = decoded_frames(FakeContainer(), lambda i: True, 20.0)  # endless
+    dropped = threading.Event()
+    waited = []
+
+    class WaitsForTheDrop(FakeContainer):
+        def decode(self, video=0):
+            for frame in super().decode(video):
+                if frame.index == 1:
+                    waited.append(dropped.wait(10))  # queued after the drop
+                yield frame
+
+    container = WaitsForTheDrop()  # endless: only a stop ends it
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0)
     assert next(frames).index == 0
-    with pytest.raises(KeyboardInterrupt):
-        frames.close()
-    assert InterruptedOnce.fired
+    stop = frames._stop
+    frames.cycle = frames  # only the collector can free it
+    was_enabled = gc.isenabled()
+    gc.disable()  # so the only collection is the one inside _put
+    try:
+        del frames
+        assert not stop.is_set()
+        dropped.set()
+        _wait_for_decode_threads()
+    finally:
+        if was_enabled:
+            gc.enable()
+    assert waited == [True]
+    assert stopped_in_put == [True]  # freed, and stopped, inside _put
+    assert container.closed_by == ["ball-detect-decode"]
+
+
+def test_an_abandoned_decoder_gives_up_and_closes_its_file(monkeypatch):
+    """A caller that stops reading without closing, and keeps the decoder alive
+    (an interrupt kept in the process): the thread waits for room for at most
+    NO_PROGRESS_SECONDS, then closes its file; the caller learns why."""
+    monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 0.3)
+    container = FakeContainer()  # endless: only a stop ends it
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
+    _wait_for_decode_threads()  # nothing reads: it fills the queue, then gives up
+    assert container.closed_by == ["ball-detect-decode"]
+    assert [next(frames).index for _ in range(2)] == [0, 1]
+    with pytest.raises(RuntimeError, match="stopped early") as raised:
+        next(frames)
+    assert isinstance(raised.value.__cause__, TimeoutError)
+
+
+@pytest.mark.parametrize("fail_at", [None, 2])
+def test_the_end_or_the_error_waits_past_the_no_progress_bound(monkeypatch, fail_at):
+    """A caller paused longer than the bound after the last frame still gets a
+    clean end, or the decode error itself (so corruption handling sees it)."""
+    monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 0.2)
+    past_the_bound = threading.Event()
+    first_try: list[float] = []
+
+    class WatchesTheLastPut(queue.Queue):
+        """Sets ``past_the_bound`` once the end or the error has waited for
+        room longer than the bound."""
+
+        def put(self, item, block=True, timeout=None):
+            try:
+                super().put(item, block, timeout)
+            except queue.Full:
+                last = item is ball_detector._DECODE_END or isinstance(
+                    item, ball_detector._DecodeFailed
+                )
+                if last:
+                    first_try[:1] = first_try[:1] or [time.monotonic()]
+                    waited = time.monotonic() - first_try[0]
+                    if waited > ball_detector.NO_PROGRESS_SECONDS:
+                        past_the_bound.set()
+                raise
+
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=WatchesTheLastPut, Full=queue.Full, Empty=queue.Empty),
+    )
+    container = FakeContainer(3 if fail_at else 2, fail_at=fail_at)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
+    # The caller reads nothing until the last put has waited past the bound.
+    assert past_the_bound.wait(10)
+    assert container.closed_by == ["ball-detect-decode"]  # all decoded, queue full
+    assert [next(frames).index for _ in range(2)] == [0, 1]
+    if fail_at is None:
+        assert next(frames, "end") == "end"
+    else:
+        with pytest.raises(av.InvalidDataError):
+            next(frames)
     assert not _decode_threads()
+
+
+def test_a_pc_asleep_does_not_count_toward_the_no_progress_bound(monkeypatch):
+    """The PC sleeps (the clock jumps two hours) while the caller is between
+    reads: on waking, the decode thread still waits, and the caller gets every
+    frame and the end."""
+    monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 5.0)
+    offset = [0.0]
+    full_tries = []
+    real_monotonic = time.monotonic
+
+    class SleepsOnceWhileFull(queue.Queue):
+        def put(self, item, block=True, timeout=None):
+            try:
+                super().put(item, block, timeout)
+            except queue.Full:
+                full_tries.append(1)
+                if len(full_tries) == 1:
+                    offset[0] += 7200.0  # two hours asleep
+                raise
+
+    monkeypatch.setattr(
+        ball_detector,
+        "time",
+        SimpleNamespace(monotonic=lambda: real_monotonic() + offset[0]),
+    )
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=SleepsOnceWhileFull, Full=queue.Full, Empty=queue.Empty),
+    )
+    container = FakeContainer(4)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
+    deadline = real_monotonic() + 10
+    while len(full_tries) < 5 and real_monotonic() < deadline:
+        time.sleep(0.05)  # a few tries after the wake
+    assert len(full_tries) >= 5
+    assert [f.index for f in frames] == [0, 1, 2, 3]
+    assert container.closed_by == ["ball-detect-decode"]
+
+
+def test_a_decode_error_reaches_the_caller_even_if_it_cannot_be_queued(
+    monkeypatch,
+):
+    """If queueing the error itself fails, the thread still ends, and the
+    caller gets the decode error itself, so corruption handling still sees
+    it."""
+
+    class CannotQueueTheError(queue.Queue):
+        def put(self, item, block=True, timeout=None):
+            if isinstance(item, ball_detector._DecodeFailed):
+                raise RuntimeError("the queue broke")
+            super().put(item, block, timeout)
+
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=CannotQueueTheError, Full=queue.Full, Empty=queue.Empty),
+    )
+    container = FakeContainer(3, fail_at=2)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0)
+    assert [next(frames).index for _ in range(2)] == [0, 1]
+    with pytest.raises(av.InvalidDataError):
+        next(frames)
+    assert container.closed_by == ["ball-detect-decode"]
+    assert not _decode_threads()
+
+
+def test_close_drops_a_kept_failure():
+    frames = decoded_frames(lambda: FakeContainer(1, fail_at=0), lambda i: True, 20.0)
+    with pytest.raises(av.InvalidDataError):
+        next(frames)
+    frames.close()
+    assert frames._failure == []
+
+
+def test_an_opener_raising_stop_iteration_is_an_error_not_the_end():
+    def opener():
+        raise StopIteration
+
+    with pytest.raises(RuntimeError, match="StopIteration"):
+        next(decoded_frames(opener, lambda i: True, 20.0))
+    assert not _decode_threads()
+
+
+def test_a_stalled_read_never_hangs_close(monkeypatch):
+    monkeypatch.setattr(ball_detector, "JOIN_SECONDS", 0.2)
+    reading, release = threading.Event(), threading.Event()
+
+    class Stalls(FakeContainer):
+        def decode(self, video=0):
+            for frame in super().decode(video):
+                if frame.index == 1:
+                    reading.set()
+                    release.wait(10)  # a read that does not return
+                yield frame
+
+    container = Stalls()
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0)
+    assert next(frames).index == 0
+    assert reading.wait(10)
+    t0 = time.monotonic()
+    frames.close()
+    assert time.monotonic() - t0 < 5  # did not wait for the read
+    assert container.closed_by == []  # never closed under the stalled read
+    release.set()
+    _wait_for_decode_threads()
+    assert container.closed_by == ["ball-detect-decode"]
+
+
+def test_a_video_with_no_frames_is_refused(moving_ball_video, monkeypatch):
+    def no_frames(*args):
+        yield from ()
+
+    monkeypatch.setattr(ball_detector, "inline_frames", no_frames)
+    with pytest.raises(RuntimeError, match="no video frames"):
+        ball_detector.detect_video_candidates(
+            moving_ball_video, TemporalSession(), FIELD, stride=4, target_width=480
+        )
+
+
+def test_negative_decode_threads_are_refused(moving_ball_video):
+    with pytest.raises(ValueError, match="decode_threads"):
+        ball_detector.detect_video_candidates(
+            moving_ball_video, TemporalSession(), FIELD, decode_threads=-1
+        )
 
 
 def test_inline_frames_convert_only_read_frames_and_raise_errors():
@@ -655,8 +1003,11 @@ def test_inline_frames_convert_only_read_frames_and_raise_errors():
 
 @pytest.mark.parametrize("source", ["inline", "threaded"])
 def test_frames_without_a_timestamp_are_flagged(source):
-    make = inline_frames if source == "inline" else decoded_frames
-    frames = list(make(FakeContainer(5, untimed={1, 3}), lambda i: True, 25))
+    container = FakeContainer(5, untimed={1, 3})
+    if source == "inline":
+        frames = list(inline_frames(container, lambda i: True, 25))
+    else:
+        frames = list(decoded_frames(lambda: container, lambda i: True, 25))
     assert [f.estimated_time for f in frames] == [False, True, False, True, False]
     assert frames[1].timestamp == 1 / 25 and frames[3].timestamp == 3 / 25
 
@@ -698,11 +1049,14 @@ def test_estimated_timing_is_recorded_in_the_artifact(
                     frame.pts = None  # no presentation time
                 yield frame
 
+        def close(self):
+            self._c.close()
+
         def __enter__(self):
             return self
 
         def __exit__(self, *exc):
-            self._c.close()
+            self.close()
 
     monkeypatch.setattr(av, "open", Container)
     out = tmp_path / "detections.json"
@@ -770,19 +1124,22 @@ def _decode_all(path, threaded):
     decoding or None)."""
     out = []
     try:
-        with av.open(str(path)) as c:
-            if not threaded:
+        if not threaded:
+            with av.open(str(path)) as c:
                 for f in c.decode(video=0):
                     out.append((f.time, f.to_ndarray(format="bgr24")))
-                return out, None
-            c.streams.video[0].thread_type = "AUTO"
-            c.streams.video[0].thread_count = ball_detector.decode_thread_count()
-            frames = decoded_frames(c, lambda i: True, 20.0)
-            try:
-                for f in frames:
-                    out.append((f.timestamp, f.bgr))
-            finally:
-                frames.close()
+            return out, None
+        frames = decoded_frames(
+            lambda: av.open(str(path)),
+            lambda i: True,
+            20.0,
+            thread_count=ball_detector.decode_thread_count(),
+        )
+        try:
+            for f in frames:
+                out.append((f.timestamp, f.bgr))
+        finally:
+            frames.close()
     except av.FFmpegError as e:
         return out, type(e)
     return out, None

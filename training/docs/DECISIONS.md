@@ -7,27 +7,6 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
-## 2026-12-05: ball_detect processes camera files with missing timing, and records how much was estimated
-
-**Context.** Damaged camera recordings are normal in this product: a frame can arrive with no
-presentation time, and a stream can report no frame rate. `ball_detect` has always filled these
-in (a frame's index over the frame rate; 20 fps when the stream has none), silently. The
-project rule that automated chains hard-fail rather than warn was written for training and gate
-chains.
-
-**Decision (made overnight by the orchestrating session; Mark to review).** Keep the fallback
-for customers' recordings. A hard failure would cost a camera manager the whole game over one
-missing timestamp. But the fallback is no longer silent:
-- `ball_detect` logs a warning;
-- the candidates artifact records `timing: {fps_assumed, frames_with_estimated_time}`.
-
-A training or gate consumer can read that and refuse the artifact. Rule 7 still applies to those
-chains: they decide, the product step doesn't.
-
-**How to apply.** Product steps that meet damaged input degrade and record what they estimated.
-Automated training and gate chains check those records and hard-fail when they cannot accept
-them.
-
 ## 2026-12-06: pipeline steps stay at normal priority, and the CPU keeps the serial decode; below-normal is opt-in
 
 **Decision (Mark, 2026-12-06): "Normal, CPU serial".** `[PIPELINE] step_priority` defaults to
@@ -65,6 +44,30 @@ in the `ball_detect` step's section. The defaults stay as they are. The priority
 while a step runs, not while it waits for a resource, and is reference-counted for steps that
 overlap.
 
+## 2026-12-05: ball_detect processes camera files with missing timing, and records how much was estimated
+
+**Context.** Damaged camera recordings are normal in this product: a frame can arrive with no
+presentation time, and a stream can report no frame rate. `ball_detect` has always filled these
+in (a frame's index over the frame rate; 20 fps when the stream has none), silently. The
+project rule that automated chains hard-fail rather than warn was written for training and gate
+chains.
+
+**Decision (made overnight by the orchestrating session; Mark to review).** Keep the fallback
+for customers' recordings. A hard failure would cost a camera manager the whole game over one
+missing timestamp. But the fallback is no longer silent:
+- `ball_detect` logs a warning;
+- the candidates artifact records `timing: {fps_assumed, frames_with_estimated_time}`.
+
+A training or gate consumer can read that and refuse the artifact. Rule 7 still applies to those
+chains: they decide, the product step doesn't.
+
+**How to apply.** Product steps that meet damaged input degrade and record what they estimated.
+Automated training and gate chains check those records and hard-fail when they cannot accept
+them: `training/cli/run_pipeline_chain.py` refuses candidates with estimated timing, or with no
+timing record, unless run with `--accept-estimated-timing`. A video with no frames at all is not
+damage to work around: `ball_detect` fails on it. The chain checks the candidates it reuses with `--start-at` too, and
+refuses an empty, incomplete or missing timing record.
+
 ## 2026-12-05: ball_detect decodes ahead only when inference runs on a GPU
 
 **Context.** `ball_detect` can now decode on its own thread with the decoder's frame threads,
@@ -86,7 +89,27 @@ first provider is a GPU provider, decode ahead with 8 frame threads (at most one
 the CPU, keep the serial decode and the decoder's default threading, so CPU users see no change
 in how responsive their PC is. Both convert only the frames the detector reads. The step's
 `decode_threads` setting (0 = automatic) forces decoding ahead with that many threads on any
-provider. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
+provider. The choice is made once per video, from the session's providers: a GPU session that
+falls back to the CPU during the run keeps decoding ahead for that video. Its detections are the
+same and the fallback is already reported to the camera manager; switching decoders mid-stream
+would not be safe.
+
+The decode thread owns its file end to end: it opens the video itself and closes it in its own
+`finally`; nothing else ever closes it. Stopping it sets a stop flag, drops the queued frames and
+waits up to 30 s for the current read. If that read has stalled, closing logs it and moves on, and
+the thread closes its file when the read returns. A decoder dropped without being closed is only
+told to stop; garbage collection never waits for it. So a failed step can be retried, opening a
+second decoder, while a stalled one is still finishing its read. That is accepted: the two are
+separate read-only containers.
+
+Two known limitations, accepted because neither is worse than the serial decode before this
+change:
+- A `KeyboardInterrupt` caught and kept alive inside the process before the decoder is closed
+  keeps the decode thread waiting for room in its queue, holding the file open, until the
+  no-progress bound (30 minutes, far longer than any one detection). It then closes its file and
+  stops, and the caller learns why. In the service an interrupt ends the process.
+- A read that stalls inside the decoder blocks, as the serial decode's read did. Closing waits
+  at most 30 s for it and moves on; the thread closes its file once the read returns. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
 keep the PC responsive (a game then takes 2.5-5.5x longer on a busy PC), is Mark's call,
 proposed separately.
 

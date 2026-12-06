@@ -8,6 +8,7 @@ geometry and any state that must survive between consecutive frames.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -16,7 +17,8 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Generator
+import weakref
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -673,6 +675,15 @@ DECODE_QUEUE_FRAMES = 4
 # Each frame thread holds its own frames, so the count is capped, never automatic.
 DECODE_THREADS = 8
 _POLL_SECONDS = 0.1
+# How long closing waits for the decode thread's current read. A local read
+# takes milliseconds; past this the thread is left to finish its read on its own
+# (it closes its own file), so closing never hangs on a stalled read.
+JOIN_SECONDS = 30.0
+# How long the decode thread waits for room in the queue before it gives up and
+# closes its file. Far longer than any one detection: only a caller that stopped
+# reading without closing (an interrupt kept alive in the process) reaches it.
+NO_PROGRESS_SECONDS = 1800.0
+_MAX_COUNTED_GAP = 1.0
 
 
 def runs_on_gpu(session: object) -> bool:
@@ -719,24 +730,103 @@ def inline_frames(
         yield DetectorFrame(bgr, idx, timestamp, estimated)
 
 
-def decoded_frames(
-    container,
+def _decode_ahead(
+    open_video: Callable[[], object],
     reads_pixels: Callable[[int], bool],
     fps: float,
-    *,
-    queue_frames: int = DECODE_QUEUE_FRAMES,
-) -> Generator[DetectorFrame]:
-    """Every frame of ``container``'s first video stream, decoded on a thread.
+    thread_count: int,
+    out: queue.Queue,
+    stop: threading.Event,
+    failure: list[BaseException],
+) -> None:
+    """The decode thread: opens its own container, queues its frames, and closes
+    the container itself, before it queues the end or the error. Nothing else
+    ever touches the container. An error is also kept in ``failure``.
 
-    The thread converts a frame to BGR only when ``reads_pixels(index)``; other
-    frames come with ``bgr=None``. At most ``queue_frames`` frames wait between
-    the thread and the caller. An error while decoding or converting is raised
-    here, after the frames before it.
+    A frame waits for room at most ``NO_PROGRESS_SECONDS``; then the thread
+    gives up. The end or the error, queued once the file is closed, waits until
+    the caller reads it or closes the decoder."""
+    gave_up = False
 
-    Close the generator (``close()``, or ``contextlib.closing``) before closing
-    the container: that stops the thread and waits for it, including when the
-    caller's loop raises. The wait lasts as long as the decoder's current read,
-    as it would in a serial loop.
+    def put(item: object, bounded: bool = True) -> bool:
+        nonlocal gave_up
+        # Time spent waiting while the process runs. Each try lasts about
+        # _POLL_SECONDS, so a longer gap between two tries is the PC asleep or
+        # the process suspended, which the caller also was: it counts as one
+        # second at most.
+        waited = 0.0
+        last = time.monotonic()
+        while not stop.is_set():
+            try:
+                out.put(item, timeout=_POLL_SECONDS)
+                return True
+            except queue.Full:
+                now = time.monotonic()
+                waited += min(now - last, _MAX_COUNTED_GAP)
+                last = now
+                if bounded and waited > NO_PROGRESS_SECONDS:
+                    gave_up = True
+                    logger.warning(
+                        "detect: nothing read the decoded frames for %.0f s; "
+                        "the decode thread closes its file and stops",
+                        NO_PROGRESS_SECONDS,
+                    )
+                    failure.append(
+                        TimeoutError(
+                            f"no decoded frame was read for {NO_PROGRESS_SECONDS:.0f} s"
+                        )
+                    )
+                    return False
+        return False
+
+    outcome: object = _DECODE_END
+    try:
+        container = open_video()
+        try:
+            if thread_count:
+                stream = container.streams.video[0]  # type: ignore[attr-defined]
+                stream.thread_type = "AUTO"
+                stream.thread_count = thread_count
+            frames = inline_frames(container, reads_pixels, fps)
+            try:
+                # Check for a stop before each read, so closing never starts one.
+                while not stop.is_set():
+                    item = next(frames, None)
+                    if item is None:
+                        break
+                    if not put(item):
+                        return
+            finally:
+                frames.close()
+        finally:
+            container.close()  # type: ignore[attr-defined]
+    except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
+        failure.append(e)
+        outcome = _DecodeFailed(e)
+    if gave_up:
+        return  # nobody is reading; the caller learns why from ``failure``
+    try:
+        put(outcome, bounded=False)
+    except BaseException as e:  # noqa: BLE001 - nothing may escape the thread
+        failure.append(e)
+
+
+class DecodeAhead(Iterator[DetectorFrame]):
+    """Every frame of a video's first stream, decoded on a thread a few frames
+    ahead of the caller.
+
+    The thread opens the video with ``open_video()`` and closes it itself when
+    it ends, so the file is never closed under a running read, whatever
+    interrupts the caller. ``thread_count`` > 0 gives the decoder that many
+    frame threads. A frame is converted to BGR only when ``reads_pixels(index)``;
+    other frames come with ``bgr=None``. At most ``queue_frames`` frames wait
+    between the thread and the caller. An error while opening, decoding or
+    converting is raised here, after the frames before it.
+
+    Call :meth:`close` (or use ``contextlib.closing``): it stops the thread and
+    waits up to :data:`JOIN_SECONDS` for its current read. A decoder dropped
+    without ``close()`` is only told to stop; nothing waits for its thread from
+    a garbage collection.
 
     With frame threads, intact frames decode to the same pixels as a serial
     decode. Two differences are only possible on a file with damaged data: a
@@ -744,77 +834,113 @@ def decoded_frames(
     keyframe, can get different pixels; and a read error can end decoding a few
     frames earlier (the error still reaches the caller).
     """
-    if queue_frames < 1:
-        raise ValueError("queue_frames must be at least 1")
-    q: queue.Queue = queue.Queue(maxsize=queue_frames)
-    stop = threading.Event()
 
-    def put(item: object) -> bool:
-        while not stop.is_set():
-            try:
-                q.put(item, timeout=_POLL_SECONDS)
-                return True
-            except queue.Full:
-                continue
-        return False
+    def __init__(
+        self,
+        open_video: Callable[[], object],
+        reads_pixels: Callable[[int], bool],
+        fps: float,
+        *,
+        thread_count: int = 0,
+        queue_frames: int = DECODE_QUEUE_FRAMES,
+    ) -> None:
+        if queue_frames < 1:
+            raise ValueError("queue_frames must be at least 1")
+        self._queue: queue.Queue = queue.Queue(maxsize=queue_frames)
+        self._stop = threading.Event()
+        self._finished = False
+        self._failure: list[BaseException] = []
+        # Dropped without close(): stop the thread, never wait for it here.
+        weakref.finalize(self, self._stop.set)
+        self._thread = threading.Thread(
+            target=_decode_ahead,
+            args=(
+                open_video,
+                reads_pixels,
+                fps,
+                thread_count,
+                self._queue,
+                self._stop,
+                self._failure,
+            ),
+            name="ball-detect-decode",
+            daemon=True,
+        )
+        self._thread.start()
 
-    def run() -> None:
-        try:
-            frames = inline_frames(container, reads_pixels, fps)
-            # Check for a stop before each read, so closing never starts one.
-            while not stop.is_set():
-                item = next(frames, None)
-                if item is None:
-                    put(_DECODE_END)
-                    return
-                if not put(item):
-                    return
-        except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
-            put(_DecodeFailed(e))
-
-    thread = threading.Thread(target=run, name="ball-detect-decode", daemon=True)
-    started = False
-    try:
-        started = True  # set first: an interrupt inside start() still joins
-        thread.start()
+    def __next__(self) -> DetectorFrame:
+        if self._finished:
+            raise StopIteration
         while True:
             try:
-                item = q.get(timeout=_POLL_SECONDS)
+                item = self._queue.get(timeout=_POLL_SECONDS)
             except queue.Empty:
-                if not thread.is_alive() and q.empty():
+                if not self._thread.is_alive() and self._queue.empty():
+                    self._finished = True
+                    cause = self._failure[0] if self._failure else None
+                    if cause is not None and not isinstance(
+                        cause, TimeoutError | StopIteration
+                    ):
+                        raise cause  # noqa: B904 - the decode error itself, as the serial loop raised it
                     raise RuntimeError(
                         "detect: the decode thread stopped early"
-                    ) from None
+                    ) from cause
                 continue
-            if item is _DECODE_END:
-                return
-            if isinstance(item, _DecodeFailed):
-                raise item.error
-            yield item
-    finally:
-        # Never let the container close under a running decoder: stopping and
-        # joining are retried as a whole through an interrupt, which is raised
-        # once the thread has ended.
-        interrupted: BaseException | None = None
+            if item is _DECODE_END or isinstance(item, _DecodeFailed):
+                self._finished = True
+                self._thread.join(JOIN_SECONDS)  # it has closed its file: ending
+                if isinstance(item, _DecodeFailed):
+                    if isinstance(item.error, StopIteration):
+                        # Raised as is, it would read as the end of the video.
+                        raise RuntimeError(
+                            "detect: decoding raised StopIteration"
+                        ) from item.error
+                    raise item.error
+                raise StopIteration
+            return item
+
+    def _drop_pending(self) -> None:
+        """Drop queued frames and a kept failure (and its traceback) now, not
+        at the next garbage collection."""
+        self._failure.clear()
         while True:
             try:
-                stop.set()
-                if started:
-                    thread.join()
-                break
-            except RuntimeError:  # interrupted before the thread began
-                break
-            except BaseException as e:  # noqa: BLE001 - re-raised below
-                interrupted = e
-        if interrupted is not None:
-            raise interrupted
-        # Drop frames (and a failure's traceback) still queued, now rather than
-        # at the next garbage collection.
-        while True:
-            try:
-                q.get_nowait()
+                self._queue.get_nowait()
             except queue.Empty:
                 break
+
+    def close(self) -> None:
+        self._finished = True
+        self._stop.set()
+        self._drop_pending()
+        if threading.current_thread() is self._thread:
+            return
+        self._thread.join(JOIN_SECONDS)
+        self._drop_pending()  # anything the thread queued or kept meanwhile
+        if self._thread.is_alive():
+            logger.warning(
+                "detect: the decode thread is still reading after %.0f s; "
+                "it closes its file when the read returns",
+                JOIN_SECONDS,
+            )
+
+
+def decoded_frames(
+    open_video: Callable[[], object],
+    reads_pixels: Callable[[int], bool],
+    fps: float,
+    *,
+    thread_count: int = 0,
+    queue_frames: int = DECODE_QUEUE_FRAMES,
+) -> DecodeAhead:
+    """A :class:`DecodeAhead` over the video ``open_video()`` opens."""
+    return DecodeAhead(
+        open_video,
+        reads_pixels,
+        fps,
+        thread_count=thread_count,
+        queue_frames=queue_frames,
+    )
 
 
 def detect_video_candidates(
@@ -856,6 +982,8 @@ def detect_video_candidates(
     """
     import av  # noqa: PLC0415
 
+    if decode_threads < 0:
+        raise ValueError("decode_threads must be 0 (automatic) or more")
     t0 = time.monotonic()
     cands: dict[int, list[CandidateRow]] = {}
     n_frames = 0
@@ -891,15 +1019,25 @@ def detect_video_candidates(
         detector = create_detector(sess, config)
         # Decode ahead on a thread with frame threads when inference runs on a
         # GPU or the step asks for it; otherwise decode serially, as it is read.
+        # Chosen once, from the session's providers. A GPU session that falls
+        # back to the CPU during the run keeps decoding ahead for this video:
+        # the detections are the same, the fallback is already reported to the
+        # camera manager, and switching decoders mid-stream would not be.
         threaded = decode_threads > 0 or runs_on_gpu(sess)
+        # The decode thread opens the file itself and owns that container; this
+        # function's container then only gives the stream's size and rate.
+        frame_source: Iterator[DetectorFrame]
         if threaded:
-            vs.thread_type = "AUTO"
-            vs.thread_count = decode_threads or decode_thread_count()
-            frame_source = decoded_frames(container, detector.reads_pixels, fps)
+            frame_source = decoded_frames(
+                functools.partial(av.open, str(video_path)),
+                detector.reads_pixels,
+                fps,
+                thread_count=decode_threads or decode_thread_count(),
+            )
         else:
             frame_source = inline_frames(container, detector.reads_pixels, fps)
-        # The decode thread is stopped and joined when this block exits, before
-        # the container closes; the detector closes after it.
+        # The decode thread is told to stop when this block exits; the detector
+        # closes after it.
         try:
             with contextlib.closing(frame_source) as frames:
                 for frame in frames:
@@ -924,6 +1062,8 @@ def detect_video_candidates(
         finally:
             detector.close()
 
+    if n_frames == 0:
+        raise RuntimeError(f"detect: {video_path} has no video frames")
     elapsed = time.monotonic() - t0
     logger.info(
         "detect DONE: %d/%d frames sampled in %.0fs", len(cands), n_frames, elapsed
