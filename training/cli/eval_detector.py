@@ -118,12 +118,36 @@ def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
     return frames_cands, None, {}, None
 
 
+def checked_ckpt(path, expect_sha256: str | None):
+    """``(source, sha256)`` for a checkpoint read ONCE: its bytes are hashed and the loader is
+    handed those same bytes (``io.BytesIO``), never the path again, so a file replaced after
+    the check cannot be loaded under the checked digest. ``expect_sha256``: refuse unless the
+    bytes match it (case-insensitive hex). Without it the path is returned and hashed as
+    read, for the record."""
+    import hashlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+
+    blob = Path(path).read_bytes()
+    sha = hashlib.sha256(blob).hexdigest()
+    if expect_sha256 is not None and sha != expect_sha256.strip().lower():
+        raise SystemExit(
+            f"{path}: sha256 {sha[:16]}..., expected {expect_sha256[:16]}...; refusing"
+        )
+    return io.BytesIO(blob), sha
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--ckpt",
         default=None,
         help="HeatmapNet checkpoint (or give --cands-jsonl for any other detector)",
+    )
+    ap.add_argument(
+        "--expect-ckpt-sha",
+        default=None,
+        help="sha256 the --ckpt bytes must have; they are read once, checked, and loaded "
+        "from memory (the path is never read again)",
     )
     ap.add_argument(
         "--cands-jsonl",
@@ -265,6 +289,12 @@ def main() -> None:
         raise SystemExit("give exactly one of --ckpt / --cands-jsonl")
     if args.cands_jsonl is not None and args.stabilize:
         raise SystemExit("--stabilize needs the checkpoint path (decoded bands)")
+    if args.expect_ckpt_sha is not None and args.ckpt is None:
+        raise SystemExit("--expect-ckpt-sha needs --ckpt")
+    # the checkpoint's bytes, read and checked once, before anything else runs
+    ckpt_src, ckpt_sha = (
+        checked_ckpt(args.ckpt, args.expect_ckpt_sha) if args.ckpt else (None, None)
+    )
 
     import cv2
     import torch
@@ -378,7 +408,7 @@ def main() -> None:
         dev = "cuda" if torch.cuda.is_available() else "cpu"
         # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
         # encoding from its metadata — an explicit --base mismatch is a hard error.
-        model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
+        model, _meta = load_detector_checkpoint(ckpt_src, base=args.base, device=dev)
 
         vrot = resolve_video_rotation(video, gj.get("video_rotation"))
         from training.data_prep.segment_decode import iter_frames_from_segments
@@ -506,6 +536,7 @@ def main() -> None:
             # (dd.dump_truth)
             "game_id": gj["game_id"],
             "excluded_targets": excl.summary(),
+            "ckpt_sha256": ckpt_sha,  # the bytes the candidates came from
         }
         if stab is not None:
             dump["stabilize"] = True
@@ -616,6 +647,7 @@ def main() -> None:
         summary = {
             "game_id": gj["game_id"],
             "source": args.ckpt or args.cands_jsonl,
+            "ckpt_sha256": ckpt_sha,
             "span": [lo, hi],
             "stride": args.stride,
             "gt_in_span": len(balls),

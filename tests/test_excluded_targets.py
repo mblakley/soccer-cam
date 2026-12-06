@@ -2494,3 +2494,30 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
         'if rec.get("lineage") != dd.CLEAN:',
     ):
         assert needle in src
+
+
+def test_eval_detector_loads_exactly_the_checkpoint_bytes_it_checked(tmp_path):
+    # Codex round 8 #7 (on the gate path): 051a hashed A's checkpoint, then eval_detector
+    # torch.load-ed the path again, so a file replaced in between was loaded under the old
+    # digest. --expect-ckpt-sha now reads the bytes once, checks them, and loads from memory.
+    import hashlib
+
+    from training.cli import eval_detector as ed
+
+    ck = tmp_path / "best.pt"
+    ck.write_bytes(b"A's checkpoint")
+    sha = hashlib.sha256(b"A's checkpoint").hexdigest()
+    src, got = ed.checked_ckpt(
+        ck, sha.upper()
+    )  # the wrapper's PowerShell hash is upper-case
+    assert got == sha
+    ck.write_bytes(b"swapped after the check")  # replaced between the hash and the load
+    assert src.read() == b"A's checkpoint"  # the loader still gets the checked bytes
+    with pytest.raises(SystemExit, match="expected"):
+        ed.checked_ckpt(ck, sha)
+    assert ed.checked_ckpt(ck, None)[1] == hashlib.sha256(ck.read_bytes()).hexdigest()
+    # main hands the loader those bytes, never the path, and records their digest
+    src_text = Path("training/cli/eval_detector.py").read_text(encoding="utf-8")
+    assert "load_detector_checkpoint(ckpt_src," in src_text
+    assert "load_detector_checkpoint(args.ckpt" not in src_text
+    assert src_text.count('"ckpt_sha256": ckpt_sha') == 2  # summary and candidate dump
