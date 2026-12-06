@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -550,10 +551,21 @@ def _fake_rfdetr(monkeypatch):
     assets = types.ModuleType("rfdetr.assets")
     coco = types.ModuleType("rfdetr.assets.coco_classes")
     coco.COCO_CLASSES = {37: "sports ball"}
+    # rfdetr's cache, holding the default Small weights (pinned by digest for the test)
+    cache = Path(tempfile.mkdtemp())
+    (cache / "rf-detr-small.pth").write_bytes(b"default small")
+    monkeypatch.setitem(
+        da.PRE_PUBLICATION_WEIGHTS,
+        hashlib.sha256(b"default small").hexdigest(),
+        "rf-detr-small.pth (test stand-in)",
+    )
+    mw = types.ModuleType("rfdetr.assets.model_weights")
+    mw.get_model_cache_dir = lambda: str(cache)
     for name, m in (
         ("rfdetr", mod),
         ("rfdetr.assets", assets),
         ("rfdetr.assets.coco_classes", coco),
+        ("rfdetr.assets.model_weights", mw),
     ):
         monkeypatch.setitem(sys.modules, name, m)
 
@@ -570,7 +582,9 @@ def test_rfdetr_labeler_records_its_producer(tmp_path, monkeypatch):
     assert p["labeler"] == "rfdetr" and p["variant"] == "Small" and p["floor"] == 0.05
     assert p["weights_sha256"] == hashlib.sha256(b"weights").hexdigest()
     assert p["weights"] == str(w) and p["device_requested"] is None
-    assert clp.RFDETRLabeler(0.05, None, "Small").provenance["pretrained_default"]
+    d = clp.RFDETRLabeler(0.05, None, "Small").provenance
+    assert d["pretrained_default"]  # the default, loaded from its checked cache file
+    assert d["weights_sha256"] == hashlib.sha256(b"default small").hexdigest()
 
 
 def test_library_weights_changed_during_load_refused(tmp_path):
@@ -789,9 +803,9 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path, monkeypatch):
         clp.weights_sha256(str(ck(tmp_path / "B_copy", b"B but changed")))
     # the other RF-DETR entry points take weights through the same guard
     for mod, needle in (
-        ("training/cli/detr_arms.py", "checked_weights(a.init_weights)"),
+        ("training/cli/detr_arms.py", "checked_weights(init)"),
         ("training/cli/tile_runtime_bench.py", "checked_weights(a.weights)"),
-        ("training/cli/device_bench.py", "checked_weights(a.weights)"),
+        ("training/cli/device_bench.py", "checked_weights(src)"),
     ):
         assert needle in Path(mod).read_text(encoding="utf-8"), mod
 
@@ -1418,8 +1432,7 @@ def test_a_published_run_loads_only_under_the_current_exclusion_list(tmp_path):
 def test_dfine_base_models_load_only_a_hub_base_or_checked_bytes(tmp_path, monkeypatch):
     # review round 8: train-dfine --base-model and the D-FINE labeler go through the same
     # guard as RF-DETR: a pretrained hub id, or a private copy of a published run
-    with da.checked_model_source(da.PRETRAINED_HUB_MODELS[0]) as got:
-        assert got == da.PRETRAINED_HUB_MODELS[0]
+    # (round 9: the hub base is pinned too; see test_default_initializers_are_pinned)
     with pytest.raises(SystemExit, match="not a known pretrained"):
         with da.checked_model_source("someone/other-model"):
             pass
@@ -1482,3 +1495,85 @@ def test_the_gate_checkpoints_still_load_without_a_publication(tmp_path, monkeyp
         run,
     ):
         assert not any(g in src for g in guards)
+
+
+def test_default_initializers_are_pinned_by_digest(tmp_path, monkeypatch):
+    # Codex round 8 #6: a local directory named like the D-FINE hub id shadowed it, the hub
+    # revision floated, and RF-DETR built without weights opened its cache unchecked
+    import types
+
+    hub = da.DFINE_HUB_BASE
+    pin = da.PRETRAINED_HUB_MODELS[hub]
+    assert len(pin["revision"]) == 40 and "model.safetensors" in pin["sha256"]
+    snap = tmp_path / "snap" / pin["revision"]
+    snap.mkdir(parents=True)
+    (snap / "config.json").write_text("{}")
+    (snap / "model.safetensors").write_bytes(b"dfine")
+    asked = []
+
+    def fake_snapshot(src):
+        asked.append(src)
+        return snap
+
+    monkeypatch.setattr(da, "_hub_snapshot", fake_snapshot)
+    with pytest.raises(SystemExit, match="not the pinned bytes"):
+        with da.checked_model_source(hub):
+            pass
+    monkeypatch.setitem(
+        pin["sha256"], "model.safetensors", hashlib.sha256(b"dfine").hexdigest()
+    )
+    with da.checked_model_source(hub) as got:
+        assert (
+            Path(got) != snap
+            and (Path(got) / "model.safetensors").read_bytes() == b"dfine"
+        )
+        (snap / "model.safetensors").write_bytes(b"swapped")  # after the check
+        assert (Path(got) / "model.safetensors").read_bytes() == b"dfine"
+    assert not Path(got).exists() and asked == [hub, hub]
+    # a local directory with the hub id's name is refused, never loaded in its place
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / hub).mkdir(parents=True)
+    with pytest.raises(SystemExit, match="loaded in its place"):
+        with da.checked_model_source(hub):
+            pass
+
+    # RF-DETR's default weights come from rfdetr's own cache dir, through checked_weights
+    cache = tmp_path / "rfcache"
+    cache.mkdir()
+    mw = types.ModuleType("rfdetr.assets.model_weights")
+    mw.get_model_cache_dir = lambda: str(cache)
+    for name, mod in (
+        ("rfdetr", types.ModuleType("rfdetr")),
+        ("rfdetr.assets", types.ModuleType("rfdetr.assets")),
+        ("rfdetr.assets.model_weights", mw),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+    with pytest.raises(SystemExit, match="not in its cache"):
+        da.rfdetr_default_weights("Small")
+    with pytest.raises(SystemExit, match="no pinned default"):
+        da.rfdetr_default_weights("Nano")
+    (cache / "rf-detr-small.pth").write_bytes(b"not the pinned small")
+    path = da.rfdetr_default_weights("Small")
+    assert path == str(cache / "rf-detr-small.pth")
+    with pytest.raises(SystemExit, match="not a known pre-publication"):
+        with da.checked_weights(path):
+            pass
+    for f, needle in (
+        (
+            "training/cli/detr_arms.py",
+            "a.init_weights or rfdetr_default_weights(a.variant)",
+        ),
+        (
+            "training/cli/clean_label_proposals.py",
+            "weights or rfdetr_default_weights(variant)",
+        ),
+        (
+            "training/cli/device_bench.py",
+            "a.weights or rfdetr_default_weights(variant)",
+        ),
+        (
+            "training/cli/device_bench.py",
+            "checked_model_source(a.weights or DFINE_HUB_BASE)",
+        ),
+    ):
+        assert needle in (Path(__file__).parent.parent / f).read_text(encoding="utf-8")

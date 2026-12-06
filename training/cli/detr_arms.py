@@ -212,18 +212,81 @@ def checked_weights(weights) -> Iterator[tuple[str, str]]:
 
 
 # transformers models that load by hub id: the library's pretrained bases (never trained on our
-# data). Any other source is a published run's ``save_pretrained`` directory.
-PRETRAINED_HUB_MODELS = ("ustc-community/dfine-small-coco",)
+# data), pinned to one Hub commit (content-addressed) and their weights' sha256. Any other
+# source is a published run's ``save_pretrained`` directory.
+DFINE_HUB_BASE = "ustc-community/dfine-small-coco"
+PRETRAINED_HUB_MODELS = {
+    DFINE_HUB_BASE: {
+        "revision": "f79e65b5fbb33ceb9d3ebba042955d7410c608f8",  # 2025-05-05
+        "sha256": {
+            "model.safetensors": "a144baff3a27bfd538fe37b11fa8d4fca5744b8c054b5301e7c699a1379cd18f"
+        },
+    },
+}
+
+# RF-DETR's default initial weights (a variant built without pretrain_weights), by file name in
+# its cache; only these two, whose digests are in PRE_PUBLICATION_WEIGHTS, load
+RFDETR_DEFAULT_WEIGHTS = {"Base": "rf-detr-base.pth", "Small": "rf-detr-small.pth"}
+
+
+def rfdetr_default_weights(variant: str) -> str:
+    """The absolute path of RF-DETR ``variant``'s default weights in rfdetr's own cache
+    (``get_model_cache_dir``: RF_HOME, ROBOFLOW_HOME or ~/.roboflow/models), to load through
+    :func:`checked_weights` instead of letting the library open (or fetch) it unchecked."""
+    from rfdetr.assets.model_weights import get_model_cache_dir  # noqa: PLC0415
+
+    name = RFDETR_DEFAULT_WEIGHTS.get(variant)
+    if name is None:
+        raise SystemExit(
+            f"RF-DETR {variant}: no pinned default weights (only "
+            f"{', '.join(RFDETR_DEFAULT_WEIGHTS)}); pass the weights' path"
+        )
+    p = Path(get_model_cache_dir()).expanduser() / name
+    if not p.is_file():
+        raise SystemExit(
+            f"{p}: RF-DETR {variant}'s default weights are not in its cache; put the pinned "
+            "file there (its sha256 is in PRE_PUBLICATION_WEIGHTS)"
+        )
+    return str(p)
+
+
+def _hub_snapshot(src: str) -> Path:
+    from huggingface_hub import snapshot_download  # noqa: PLC0415
+
+    return Path(snapshot_download(src, revision=PRETRAINED_HUB_MODELS[src]["revision"]))
 
 
 @contextmanager
 def checked_model_source(src: str) -> Iterator[str]:
-    """What a transformers ``from_pretrained`` may read: a hub id in
-    ``PRETRAINED_HUB_MODELS``, or a published run's directory as a private copy of its checked
-    bytes (:func:`checked_weights`; the processor config included, so nothing read between
-    the check and the load can differ)."""
+    """What a transformers ``from_pretrained`` may read, always as a private copy of checked
+    bytes: a hub base in ``PRETRAINED_HUB_MODELS`` at its pinned commit with its weights'
+    sha256 checked (a local directory of the same name is refused: it would shadow the hub),
+    or a published run's directory (:func:`checked_weights`; the processor config included,
+    so nothing read between the check and the load can differ)."""
     if src in PRETRAINED_HUB_MODELS:
-        yield src
+        if Path(src).exists():
+            raise SystemExit(
+                f"{src}: a local path with the name of a pinned hub model would be loaded in "
+                "its place; refusing"
+            )
+        snap = _hub_snapshot(src)
+        blobs = {f: f.read_bytes() for f in sorted(snap.rglob("*")) if f.is_file()}
+        for name, want in PRETRAINED_HUB_MODELS[src]["sha256"].items():
+            got = blobs.get(snap / name)
+            if got is None or hashlib.sha256(got).hexdigest() != want:
+                raise SystemExit(
+                    f"{src}@{snap.name}: {name} is not the pinned bytes; refusing"
+                )
+        tmp = Path(tempfile.mkdtemp(prefix="hub.checked-"))
+        try:
+            for f, b in blobs.items():
+                out = tmp / f.relative_to(snap)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(b)
+            del blobs
+            yield str(tmp)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
         return
     if not Path(src).exists():
         raise SystemExit(
@@ -728,11 +791,12 @@ def cmd_train_rfdetr(a) -> None:
     # same class without a resolution, so training and inference agree
     kw: dict = {"resolution": a.resolution} if a.resolution else {}
     with ExitStack() as stack:
-        if a.init_weights:
-            # a pretrained base or a published run, from its private checked copy: train()
-            # reads the initial weights again, and must read the checked bytes
-            path, _digest = stack.enter_context(checked_weights(a.init_weights))
-            kw["pretrain_weights"] = path
+        # a pretrained base or a published run, from its private checked copy: train() reads
+        # the initial weights again, and must read the checked bytes. Omitted: the variant's
+        # default from rfdetr's cache, through the same check (never opened unchecked)
+        init = a.init_weights or rfdetr_default_weights(a.variant)
+        path, _digest = stack.enter_context(checked_weights(init))
+        kw["pretrain_weights"] = path
         _train_rfdetr(rfdetr, a, kw)
 
 

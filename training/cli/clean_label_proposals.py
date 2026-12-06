@@ -46,10 +46,11 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.detr_arms import (  # the writer's guard
-    PRETRAINED_HUB_MODELS,
+    DFINE_HUB_BASE,
     checked_model_source,
     checked_weights,
     require_published_run,
+    rfdetr_default_weights,
 )
 from training.data_prep import reference_label_dataset as dd
 
@@ -159,7 +160,8 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
         "labeler": labeler,
         "weights": str(weights) if weights else None,
         "weights_sha256": sha_before,
-        # no weights: the library's own COCO-pretrained default
+        # no weights: the library's own COCO-pretrained default (a caller that loaded the
+        # default from a checked path says so in ``kw``)
         "pretrained_default": not weights,
         **kw,
     }
@@ -246,19 +248,20 @@ class RFDETRLabeler:
 
         cls = getattr(rfdetr, f"RFDETR{variant}")
         kw = {"device": device} if device else {}
-        # the library opens a path itself: it gets a private copy of the checked bytes
+        # the library opens a path itself: it gets a private copy of the checked bytes; no
+        # weights = the variant's default from rfdetr's cache, through the same check
+        src = weights or rfdetr_default_weights(variant)
         stack = ExitStack()
-        path, sha = (
-            stack.enter_context(checked_weights(weights)) if weights else (None, None)
-        )
+        path, sha = stack.enter_context(checked_weights(src))
         try:
             self._load(cls, kw, weights, path, floor, device)
         finally:
             stack.close()
         self.provenance = library_weights_record(
-            weights,
+            src,
             sha,
             "rfdetr",
+            pretrained_default=not weights,
             variant=variant,
             floor=floor,
             # the device the model's parameters are on (None if not found), not the request
@@ -288,7 +291,7 @@ class RFDETRLabeler:
                 self.model = cls(pretrain_weights=path, **kw)
                 self.ball_ids = None
             else:
-                self.model = cls(**kw)
+                self.model = cls(pretrain_weights=path, **kw)
                 self.ball_ids = {
                     k for k, v in COCO_CLASSES.items() if v == "sports ball"
                 }
@@ -354,7 +357,7 @@ class DFINELabeler:
             AutoModelForObjectDetection,
         )
 
-        src = weights or PRETRAINED_HUB_MODELS[0]
+        src = weights or DFINE_HUB_BASE
         sha = weights_sha256(weights)
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
