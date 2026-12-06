@@ -925,6 +925,12 @@ def main() -> None:
             # GTX 1060: 48 ms per tile, linear (B's gate chain: 2.87 s for 60 tiles);
             # a lower bound for small tile counts
             "gtx_h": round(0.048 * float(dcost.mean()) * dfrac * per_game, 2),
+            # NPUs (EXP-DEV-3 per tile: X Elite 32-39 ms, Snapdragon 8 Gen 3 phone 29 ms),
+            # inference x 1.15 for pre/post as in the earlier tables; decode not included
+            **{
+                k: round(ms / 1000 * 1.15 * float(dcost.mean()) * dfrac * per_game, 2)
+                for k, ms in (("xelite_h_lo", 32), ("xelite_h_hi", 39), ("sd8g3_h", 29))
+            },
             "bf_frac": round(bf_frac, 4),
             # backfilled frames also pay a re-decode/buffer cost, not measured yet
             "iris_h_bf02": round(hours + 0.2 * bf_frac * per_game, 2),
