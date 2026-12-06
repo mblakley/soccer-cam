@@ -261,10 +261,13 @@ The image comes in two variants built from the same Dockerfile (`VARIANT` build 
 | Tags | `VARIANT` | ONNX Runtime | Pick it when |
 |---|---|---|---|
 | `latest`, `<version>` | `cpu` (default) | CPU build; the small image | No NVIDIA GPU (models run on the CPU) |
-| `latest-cuda`, `<version>-cuda` | `cuda` | onnxruntime-gpu plus CUDA 12.6, cuBLAS, cuDNN 9.5.1, cuFFT, cuRAND | An NVIDIA GPU, GTX 10-series (Pascal) or newer |
+| `latest-cuda`, `<version>-cuda` | `cuda` | onnxruntime-gpu plus CUDA 12.6, cuBLAS, cuDNN 9.5.1, NVRTC, cuFFT, cuRAND | An NVIDIA GPU, GTX 10-series (Pascal) or newer |
 
 The `-cuda` image runs ball detection on the GPU when the container can see it (`--gpus all`), and
 otherwise falls back to the CPU and shows the CPU banner. The default image never looks for a GPU.
+The container needs the GPU's `compute` capability: `--gpus all` and the compose block below
+give it (the image asks for `compute,utility`), but a runtime set to `utility` only does not.
+After pulling a new image, recreate the container (`docker compose up -d --force-recreate`).
 To build the CUDA variant with compose, set `VARIANT: cuda` under `build.args` in
 `docker-compose.yaml`.
 

@@ -45,12 +45,16 @@ outline asked only for CUDA and the phase model only for DirectML.
   ONNX Runtime falls back to the CPU at session creation.
 - **Docker on Linux, fixed in a follow-up.** The onnxruntime-gpu Linux wheel has no cuDNN, cuFFT
   or cuRAND (its CUDA provider links all three), and the image installed none, so its CUDA path
-  fell back to the CPU too. The image now copies in only the shared libraries: all of cuDNN 9.5.1
-  (the last line for Pascal; a missing sub-library fails a model at run time instead of falling
-  back, so none is dropped until a GPU run shows which are unused), cuFFT and cuRAND, about
-  1.1 GB unpacked. Every CUDA package is pinned. The image build loads the provider and each
-  library with every symbol bound (RTLD_NOW), so a missing library or a symbol the CUDA 12.6
-  runtime lacks fails the build.
+  fell back to the CPU too. The `-cuda` image now copies in only the shared libraries: all of
+  cuDNN 9.5.1 (the version verified on Pascal) and NVRTC, which its runtime-compiled engines open,
+  plus cuFFT and cuRAND, as one pinned CUDA 12.6 set matching the base image's own runtime. When a
+  library an engine needs is missing, the first run fails and ONNX Runtime retries the session on
+  the CPU (reported, but slow), so nothing is dropped until a GPU run shows what is unused. The
+  image build loads the provider first in a fresh process, then each library by soname, all with
+  every symbol bound (RTLD_NOW): a missing library or symbol fails the build. That proves loading,
+  not execution: the image is accepted only after a run on an NVIDIA GPU (Pascal) shows every
+  shipped model's nodes on CUDA. The verified Pascal run used CUDA 12.9; this run is the proof for
+  12.6.
 - **Two Docker images, so CPU users don't carry CUDA** (overnight decision, 2026-12-05, following
   Mark's rule to start with the most aggressive size optimisation). The default tags are a CPU
   image: ONNX Runtime's CPU build on plain Ubuntu, capped at 0.94 GB (the old image's size). The

@@ -120,7 +120,10 @@ finishes, but several times slower.
 - A PC whose only graphics adapter lacks DirectX 12 (very old GPUs, some remote-desktop sessions)
   runs on the CPU.
 - In Docker, only an NVIDIA GPU can be used, with the `-cuda` image and the GPU passed to the
-  container (`--gpus all`). The default image runs on the CPU.
+  container (`--gpus all`). The default image runs on the CPU. The `-cuda` image is not yet
+  confirmed on an NVIDIA GPU; if it shows the CPU banner, please report it with the log.
+- After pulling a new image, recreate the container (`docker compose up -d --force-recreate`);
+  restarting it keeps the old image.
 
 
 ## NTFY Notifications Not Arriving

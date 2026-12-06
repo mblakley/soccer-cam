@@ -78,15 +78,15 @@ jobs:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
         
-    - name: Build image (push except on pull requests)
+    # Every build is loaded and checked here first; the last step pushes the
+    # tags (except on pull requests) only once every check has passed.
+    - name: Build image
       uses: docker/build-push-action@v7
       with:
         context: .
         file: ./video_grouper/Dockerfile
-        push: ${{ github.event_name != 'pull_request' }}
-        # An image that is not pushed has to be loaded into the local daemon
-        # for the check below to run it.
-        load: ${{ github.event_name == 'pull_request' }}
+        push: false
+        load: true
         tags: |
           ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:latest${{ matrix.suffix }}
           ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:${{ env.VERSION }}${{ matrix.suffix }}
@@ -101,9 +101,9 @@ jobs:
     # The image build itself fails if its ONNX Runtime is not the variant's, and
     # in the cuda variant if the CUDA provider cannot load (Dockerfile).
     - name: Check the image size
-      if: github.event_name == 'pull_request'
       run: |
         size=$(docker image inspect -f '{{.Size}}' "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}")
+        case "$size" in ''|*[!0-9]*) echo "::error::could not read the image size: '$size'"; exit 1;; esac
         echo "${{ matrix.variant }} image size: $(awk -v s="$size" 'BEGIN {printf "%.2f", s/1e9}') GB (cap $(awk 'BEGIN {printf "%.2f", ${{ matrix.max_bytes }}/1e9}') GB)"
         if [ "$size" -gt ${{ matrix.max_bytes }} ]; then echo "::error::the ${{ matrix.variant }} image is over its size cap"; exit 1; fi
 
@@ -138,3 +138,10 @@ jobs:
         done
         echo "::error::the dashboard did not answer within the startup window"
         exit 1
+
+    - name: Push the image
+      if: github.event_name != 'pull_request'
+      run: |
+        for tag in latest ${{ env.VERSION }} dev-${{ env.BUILD_NUMBER }}; do
+          docker push "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:${tag}${{ matrix.suffix }}"
+        done
