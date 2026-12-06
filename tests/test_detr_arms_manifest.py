@@ -1482,3 +1482,29 @@ def test_the_gate_checkpoints_still_load_without_a_publication(tmp_path, monkeyp
         run,
     ):
         assert not any(g in src for g in guards)
+
+
+def test_checked_weights_refuse_a_python_without_private_temp_dirs(
+    tmp_path, monkeypatch
+):
+    """Round-6 review (6): the checked copy beside the run inherited the folder's ACL, so another
+    account could swap it before RF-DETR read it. mkdtemp's 0o700 is a private ACL on Windows
+    only from Python 3.13 (measured on the server: SYSTEM, Administrators, OWNER RIGHTS only),
+    so an older Python on Windows is refused before any copy is made."""
+    import sys
+
+    from training.cli import detr_arms
+
+    w = tmp_path / "weights.pth"
+    w.write_bytes(b"w")
+    monkeypatch.setattr(detr_arms, "require_published_run", lambda *a, **k: "d")
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "version_info", (3, 12, 9))
+    with pytest.raises(SystemExit, match="Python 3.13"):
+        with detr_arms.checked_weights(w):
+            pass
+    assert not list(tmp_path.glob("*.checked-*"))
+    monkeypatch.setattr(sys, "version_info", (3, 13, 12))
+    with detr_arms.checked_weights(w) as (path, digest):
+        assert open(path, "rb").read() == b"w" and digest == "d"
+    assert not list(tmp_path.glob("*.checked-*"))  # removed after

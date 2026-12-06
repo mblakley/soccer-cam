@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
@@ -194,6 +195,16 @@ def checked_weights(weights) -> Iterator[tuple[str, str]]:
         (d for d in (src, *src.parents) if (d / "published.json").is_file()),
         src if src.is_dir() else src.parent,
     )
+    # The copy must be writable by this user alone. mkdtemp makes its directory with mode 0o700,
+    # which on Windows sets a private ACL (no inherited entries) only from Python 3.13; before
+    # that it inherits the run folder's ACL, where another account could swap the copy between
+    # the write and the load (round-6 review (6); measured on the server 2026-12-06: Python
+    # 3.13.12 gives SYSTEM, Administrators and OWNER RIGHTS only).
+    if sys.platform == "win32" and sys.version_info < (3, 13):
+        raise SystemExit(
+            "checked weights need Python 3.13+ on Windows (a private temp directory); "
+            f"this is {sys.version.split()[0]}"
+        )
     tmp = Path(tempfile.mkdtemp(prefix=f"{anchor.name}.checked-", dir=anchor.parent))
     try:
         dst = tmp / src.name

@@ -19,7 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, r"G:\pipeline_work\test\gate\repo")
+# the checkout this file is in: its own gate_verdict, never another copy
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from training.cli import gate_verdict as gv  # noqa: E402
 
 GATE = Path(r"G:\pipeline_work\test\gate")

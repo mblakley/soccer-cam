@@ -756,6 +756,13 @@ def test_gate_scripts_run_the_code_of_their_own_checkout():
         src = (root / "training" / "gate" / f"{name}.py").read_text(encoding="utf-8")
         assert "REPO = Path(__file__).resolve().parents[2]" in src, name
         assert 'REPO = GATE / "repo"' not in src, name
+        # its modules too (round-6 review (7): gate_verdict came from the server's gate repo copy)
+        assert "gate/repo" not in src.replace(chr(92), "/"), name
+    for name in ("gate_run", "gate_score"):
+        src = (root / "training" / "gate" / f"{name}.py").read_text(encoding="utf-8")
+        assert "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))" in src, (
+            name
+        )
 
 
 def test_a_detector_onnx_is_used_only_as_its_pinned_bytes(tmp_path):
