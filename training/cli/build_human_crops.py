@@ -85,7 +85,7 @@ def main() -> None:
             continue
         m = json.loads(man.read_text())
         labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
-        labels = targets.filter_set_clicks(sd.name, labels)
+        labels = targets.filter_set_clicks(targets.set_identity(sd, m), labels)
         if not labels:
             continue
         clip = m["clip"]

@@ -444,7 +444,7 @@ def test_legacy_set_trainer_drops_copies_in_surviving_sets(tmp_path, monkeypatch
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
     d = tmp_path / "far" / (GAME + "__near")
     d.mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({"clip": "c.mp4"}))
+    (d / "manifest.json").write_text(json.dumps({"clip": "c.mp4", "set": d.name}))
     (d / "labels.json").write_text(
         json.dumps(
             [
@@ -456,6 +456,17 @@ def test_legacy_set_trainer_drops_copies_in_surviving_sets(tmp_path, monkeypatch
     monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
     games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
     assert games[0]["labels"] == {8: (400.0, 200.0)}
+
+
+@pytest.mark.parametrize("named", [None, "heat_0527_b"])
+def test_a_set_is_identified_from_its_manifest(tmp_path, named):
+    # a listed game's clicks renamed into another directory must not pass as another set
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
+    d = tmp_path / "heat_0527_b"
+    m = {"clip": "c.mp4"} if named is None else {"set": GAME + "__near"}
+    with pytest.raises(dd.ExcludedTargetError, match="identity"):
+        ex.set_identity(d, m)
+    assert ex.set_identity(d, {"set": "heat_0527_b"}) == "heat_0527_b"
 
 
 def _store(record, items=(), **extra):

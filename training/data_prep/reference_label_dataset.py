@@ -581,6 +581,17 @@ class TargetExclusions:
         self.final_dropped[game_id] = len(gone)
         return {f: v for f, v in labels.items() if f not in listed}
 
+    def set_identity(self, set_dir: Path, manifest: dict) -> str:
+        """A far-label set's name, read from inside its ``manifest.json`` (``set``), never from
+        the directory name alone; a manifest without one, or naming another set, hard-fails."""
+        name = manifest.get("set")
+        if not name or name != Path(set_dir).name:
+            raise ExcludedTargetError(
+                f"{set_dir}: manifest names set {name!r}, not the directory's; refusing to "
+                "read its clicks without a verified identity"
+            )
+        return str(name)
+
     def filter_set_clicks(self, set_name: str, clicks: list[dict]) -> list[dict]:
         """For a reader of far-label review sets (``labels.json``, which bypass
         ``load_human_labels``): a set on the list hard-fails; in a surviving set of a listed

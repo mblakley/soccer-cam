@@ -55,15 +55,19 @@ def _is_held_out(name: str, clip: str = "") -> bool:
 
 
 def _ball_labels(
-    labels_path: Path, excl: dd.TargetExclusions | None = None
+    labels_path: Path,
+    excl: dd.TargetExclusions | None = None,
+    manifest: dict | None = None,
 ) -> dict[int, tuple[float, float]]:
     if not labels_path.exists():
         return {}
     out = {}
     clicks = json.loads(labels_path.read_text())
     if excl is not None:
-        # a set's clicks bypass load_human_labels: drop listed clicks saved here too
-        clicks = excl.filter_set_clicks(labels_path.parent.name, clicks)
+        # a set's clicks bypass load_human_labels: drop listed clicks saved here too; the set's
+        # identity comes from its manifest
+        name = excl.set_identity(labels_path.parent, manifest or {})
+        clicks = excl.filter_set_clicks(name, clicks)
     for label in clicks:
         if label.get("action") == "ball" and label.get("x") is not None:
             out[int(label["frame_idx"])] = (float(label["x"]), float(label["y"]))
@@ -114,7 +118,7 @@ def assemble_games(
             # CRITICAL eval-leak guard: spc_normal1 (+ any Spencerport set) is the
             # held-out evaluation GT and must never be trained on.
             continue
-        labels = _ball_labels(d / "labels.json", excl)
+        labels = _ball_labels(d / "labels.json", excl, m)
         if not labels:
             continue
         games.append(
