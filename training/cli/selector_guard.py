@@ -139,6 +139,46 @@ def excluded_frames(
     return out
 
 
+# The 12 training games of EXP-BALL-73 / EXP-BALL-78 (reolink, field polygon, person-made ball
+# labels, not held out): the only allowlist a guarded selector training accepts.
+TRAINING_ALLOWLIST = (
+    "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
+    "heat__2026.05.27_vs_Chili_Vortex_away",
+    "heat__2026.05.28_vs_Fairport_away",
+    "heat__2026.05.30_vs_Fairport_away",
+    "heat__2026.05.30_vs_Western_NY_Flash_away",
+    "heat__2026.06.01_vs_Pittsford_Mustangs_away",
+    "heat__2026.06.04_vs_Irondequoit_away",
+    "heat__2026.06.07_vs_BU15_-_Flaitz_away",
+    "heat__2026.06.07_vs_Lakefront_SC_home",
+    "flash__2026.03.21_vs_Cuyahoga_Valley_SA_home",
+    "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+    "flash__2026.05.10_vs_Upper_90_FC_home",
+)
+
+
+def human_labels_digest(balls: dict, novis) -> str:
+    """Digest of a game's person-made labels as loaded (src == "human"): balls (frame, x, y) and
+    not-visible frames. A label file records it; any later edit of the labels makes it stale."""
+    b = label_rows_digest(
+        (int(g), float(xy[0]), float(xy[1])) for g, xy in balls.items()
+    )
+    n = ",".join(str(int(g)) for g in sorted(set(novis)))
+    return hashlib.sha256(f"{b}|{n}".encode()).hexdigest()
+
+
+def current_human_labels_digest(game_dir: str | Path) -> str:
+    """``human_labels_digest`` of the game's current ball_labels.jsonl (read once)."""
+    from training.data_prep import reference_label_dataset as dd
+
+    gd = Path(game_dir)
+    gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    hb, hn = dd.load_human_labels(
+        gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
+    )
+    return human_labels_digest(hb, hn)
+
+
 def is_gate_game(*names: str) -> bool:
     """True if any of the given game ids / directory names / paths names a gate game."""
     for n in names:
@@ -158,6 +198,7 @@ def check_label_payload(
     dump_hash: str | None = None,
     dump_game_id: str | None = None,
     exclusion_sha256: str | None = None,
+    labels_digest: str | None = None,
 ) -> list[str]:
     """A selector label file must name its game, be bound to the dump it is used with, and (for the
     gate's selector) be built from person-made labels only, name the same game as the dump itself
@@ -178,11 +219,19 @@ def check_label_payload(
                 f"built from dump {rec[:12]} but {dump_path} is {cur[:12]} (stale)"
             )
     if human_only:
-        if (
-            exclusion_sha256 is not None
-            and (payload.get("excluded_targets") or {}).get("sha256")
-            != exclusion_sha256
-        ):
+        if labels_digest is None:
+            probs.append(
+                "current person-made labels not given (cannot check the label file)"
+            )
+        elif payload.get("human_labels_sha256") != labels_digest:
+            probs.append(
+                "the game's person-made labels changed since the build (rebuild it)"
+            )
+        if exclusion_sha256 is None:
+            probs.append(
+                "current excluded-targets list not given (cannot check the label file)"
+            )
+        elif (payload.get("excluded_targets") or {}).get("sha256") != exclusion_sha256:
             probs.append("built against another excluded-targets list (rebuild it)")
         if (payload.get("params") or {}).get("human_only") is not True:
             probs.append("params.human_only is not true")
@@ -221,6 +270,8 @@ def check_training_set(
     """The games a selector is trained on must be exactly the allowlist (full fit) or the allowlist
     minus one held-out game (a fold: n-1 / 1), each once, and never a gate game."""
     probs = check_allowlist(allowlist)
+    if sorted(allowlist) != sorted(TRAINING_ALLOWLIST):
+        probs.append("allowlist is not the 12-game training allowlist (selector_guard)")
     if len(set(game_ids)) != len(game_ids):
         probs.append(f"training set has duplicates: {sorted(game_ids)}")
     if exclude is not None and exclude not in allowlist:

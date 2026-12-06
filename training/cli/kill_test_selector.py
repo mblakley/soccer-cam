@@ -217,7 +217,11 @@ def main() -> None:
 
     train_sets = []
     train_ids: list[str] = []
-    ex_sha = sg.exclusion_list()[2]["sha256"] if args.require_human_only else None
+    ex_list = sg.exclusion_list() if args.require_human_only else None
+    ex_sha = ex_list[2]["sha256"] if ex_list else None
+    eval_ctx: dict[
+        str, tuple[dict, dict]
+    ] = {}  # training dump hash -> (dump, label payload)
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
         payload = json.loads(open(labels_path, encoding="utf-8").read())
@@ -237,7 +241,9 @@ def main() -> None:
                 dump_hash=h,
                 dump_game_id=sg.dump_identity(pre, payload),
                 exclusion_sha256=ex_sha,
+                labels_digest=sg.current_human_labels_digest(payload["game_dir"]),
             )
+            eval_ctx[h] = (pre, payload)
             if probs:
                 raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))
             train_ids.append(payload["game_id"])
@@ -255,16 +261,36 @@ def main() -> None:
             + (f" minus {args.exclude_game}" if args.exclude_game else "")
             + f": {len(train_ids)} games"
         )
-    if args.require_human_only:
-        # a diagnostic eval is one of this run's own training dumps (checked by content, so a
-        # renamed dump of any other game, gate games included, is refused)
-        train_hashes = {sg.read_dump(split_train_pair(t)[0])[1] for t in args.train}
-        for p in args.eval:
-            if sg.is_gate_game(p) or sg.read_dump(p)[1] not in train_hashes:
-                raise SystemExit(
-                    f"REFUSED diagnostic eval {p}: not one of this run's training dumps"
-                )
-    evals = [(p, *_load_dump(p, size_unknown=args.size_unknown)) for p in args.eval]
+    evals = []
+    for p in args.eval:
+        if not args.require_human_only:
+            evals.append((p, *_load_dump(p, size_unknown=args.size_unknown)))
+            continue
+        # a diagnostic eval is one of this run's own training dumps, checked by content on the
+        # same bytes it is evaluated on (a renamed dump of any other game is refused); its GT
+        # loses the excluded targets, with the count logged
+        pre, h = sg.read_dump(p)
+        if sg.is_gate_game(p) or h not in eval_ctx:
+            raise SystemExit(
+                f"REFUSED diagnostic eval {p}: not one of this run's training dumps"
+            )
+        _tr, payload = eval_ctx[h]
+        gdir = Path(payload["game_dir"])
+        gj = json.loads(
+            (gdir / "game.json").read_text(encoding="utf-8", errors="ignore")
+        )
+        from training.data_prep import reference_label_dataset as dd
+
+        ex = sg.excluded_frames(
+            payload["game_id"],
+            dd.seg_offsets(gj["segments"]),
+            pre.get("balls", {}),
+            ex_list[0],
+            ex_list[1],
+        )
+        pre = {**pre, "balls": {g: xy for g, xy in pre["balls"].items() if g not in ex}}
+        print(f"eval {p}: {len(ex)} excluded targets dropped from its GT")
+        evals.append((p, *_load_dump(p, pre, args.size_unknown)))
 
     def line(name, det, near, far):
         a, nr, fr = _hits(det), _hits(near), _hits(far)

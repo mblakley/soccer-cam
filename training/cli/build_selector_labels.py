@@ -254,9 +254,18 @@ def main() -> None:
         if (gd / "ball_labels.jsonl").exists()
         else ({}, set())
     )
+    from training.cli import selector_guard as sg
+
+    # one read of the exclusion list: the list asserted is the list recorded
+    ex_targets, ex_px, ex_rec = sg.exclusion_list()
     dd.assert_no_excluded_targets(
-        gj["game_id"], offs, hb, where="build_selector_labels"
+        gj["game_id"],
+        offs,
+        hb,
+        where="build_selector_labels",
+        excluded=(ex_targets, ex_px),
     )
+    labels_digest = sg.human_labels_digest(hb, hn)
     if args.human_only:
         from training.cli import selector_guard as sg
 
@@ -274,7 +283,6 @@ def main() -> None:
         # person-made ball labels (frames and coordinates); legacy dumps record no game_id. A
         # dump made before excluded rows were dropped from ball_labels.jsonl still holds them:
         # those (and only those) are set aside before comparing.
-        ex_targets, ex_px, ex_rec = sg.exclusion_list()
         dump_balls = {
             int(g): (float(xy[0]), float(xy[1])) for g, xy in d.get("balls", {}).items()
         }
@@ -336,6 +344,7 @@ def main() -> None:
         "dump": str(src_name),
         "dump_sha256": src_hash,
         "dump_balls_sha256": sg.balls_digest(d["balls"]) if args.human_only else None,
+        "human_labels_sha256": labels_digest if args.human_only else None,
         "excluded_targets": (
             {**ex_rec, "n_in_dump_gt": len(ex_in_dump)} if args.human_only else None
         ),

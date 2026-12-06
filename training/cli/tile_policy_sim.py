@@ -573,9 +573,27 @@ def inframe(
         ]
     }
     if a.truth_labels:
-        label_sets["truth"] = json.loads(
-            Path(a.truth_labels).read_text(encoding="utf-8")
+        truth = json.loads(Path(a.truth_labels).read_text(encoding="utf-8"))
+        # the excluded-targets list applies to every truth set, with its own count
+        from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+        ex_targets, ex_px, _rec = exclusion_list()
+        tb = {
+            int(r["frame_idx"]): (float(r["x"]), float(r["y"]))
+            for r in truth
+            if r.get("action") == "ball" and r.get("x") is not None
+        }
+        ex_t = excluded_frames(
+            gj["game_id"], dd.seg_offsets(gj["segments"]), tb, ex_targets, ex_px
         )
+        label_sets["truth"] = [
+            r
+            for r in truth
+            if not (r.get("action") == "ball" and int(r["frame_idx"]) in ex_t)
+        ]
+        if excluded is not None:
+            excluded = {**excluded, "n_dropped_from_truth_labels": len(ex_t)}
+        print(f"excluded targets: {len(ex_t)} dropped from --truth-labels", flush=True)
     stride = int(np.median(np.diff(ef)))
     for pi, params in enumerate(policies):
         scale_srcs, scale_raw, scale_px = scales
