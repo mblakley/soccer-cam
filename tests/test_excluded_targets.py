@@ -1426,6 +1426,7 @@ def test_kill_test_checks_its_eval_dumps_before_training(tmp_path, monkeypatch):
             {
                 "game_dir": "x",
                 "labels": {},
+                "human_truth": {"file": "ball_labels.jsonl", "sha256": None},
                 "params": {
                     "excluded_targets": rec,
                     "provenance": dd.CLEAN,
@@ -3504,3 +3505,37 @@ def test_the_recording_digest_sidecar_is_locked_checked_and_never_silently_overr
     monkeypatch.setattr(sv, "LOCK_TIMEOUT_S", 0.3)
     with pytest.raises(SystemExit, match="held for over"):
         sv.video_identity(v)
+
+
+def test_selector_labels_are_bound_to_the_human_truth_they_came_from(tmp_path):
+    # round 11 #5: after a verdict correction the old selector labels were reused (they
+    # recorded neither the truth rows they came from nor carried them into the net)
+    from training.cli import build_selector_labels as bsl
+    from training.cli import kill_test_selector as kts
+
+    gd = tmp_path / "g"
+    gd.mkdir()
+    (gd / "ball_labels.jsonl").write_bytes(b'{"g": 1}\n')
+    truth = bsl.human_truth_record(gd)
+    assert truth.pop("_bytes") == b'{"g": 1}\n'
+    payload = {"game_dir": str(gd), "human_truth": truth}
+    kts.require_same_human_truth(payload, "sel.json")
+    (gd / "ball_labels.jsonl").write_text('{"g": 2}\n')  # a verdict corrected
+    with pytest.raises(SystemExit, match="human truth changed"):
+        kts.require_same_human_truth(payload, "sel.json")
+    with pytest.raises(SystemExit, match="no human_truth record"):
+        kts.require_same_human_truth({"game_dir": str(gd)}, "sel.json")
+    # no truth then, truth now: changed too
+    none = {"game_dir": str(gd), "human_truth": {"file": "x", "sha256": None}}
+    with pytest.raises(SystemExit, match="human truth changed"):
+        kts.require_same_human_truth(none, "sel.json")
+    src = Path("training/cli/build_selector_labels.py").read_text(encoding="utf-8")
+    assert '"human_truth": truth,' in src
+    assert 'io.StringIO(truth.pop("_bytes").decode("utf-8"), newline=None)' in src
+    kts_src = Path("training/cli/kill_test_selector.py").read_text(encoding="utf-8")
+    assert kts_src.index(
+        "require_same_human_truth(payload, labels_path)"
+    ) < kts_src.index("pre, _dump_sha = read_training_dump(dump_path, payload)")
+    assert "save_selector(net, keep, args.save_net, provenance=trained_from)" in kts_src
+    net = Path("training/models/selector_net.py").read_text(encoding="utf-8")
+    assert '"trained_from": provenance,' in net

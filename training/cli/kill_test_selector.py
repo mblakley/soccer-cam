@@ -22,6 +22,7 @@ person-density head is justified next.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pickle
 from dataclasses import replace
@@ -56,6 +57,27 @@ def check_not_held_out(dump_path: str, game_dir: str) -> None:
     if gid in dd.HELD_OUT_GAMES:
         raise SystemExit(
             f"HELD-OUT game in training set ({gid}): {dump_path}; it is eval-only"
+        )
+
+
+def require_same_human_truth(payload: dict, labels_path) -> None:
+    """Selector labels train only while the human truth they came from is unchanged: the
+    digest they recorded (build_selector_labels.human_truth_record) must be that of the
+    game's truth now. After a verdict correction the old labels are refused (rebuild them)."""
+    from training.cli.build_selector_labels import human_truth_record  # noqa: PLC0415
+
+    rec = payload.get("human_truth")
+    if not isinstance(rec, dict) or "sha256" not in rec:
+        raise SystemExit(
+            f"selector labels {labels_path}: no human_truth record (built before round 11); "
+            "rebuild them"
+        )
+    now = human_truth_record(payload.get("game_dir", ""))
+    if now["sha256"] != rec["sha256"]:
+        raise SystemExit(
+            f"selector labels {labels_path}: the game's human truth changed since they were "
+            f"built ({str(rec['sha256'])[:16]} -> {str(now['sha256'])[:16]}; a verdict "
+            "corrected?); rebuild them"
         )
 
 
@@ -241,6 +263,9 @@ def main() -> None:
 
     # ---- load training pairs once -------------------------------------------------
     train_sets = []
+    trained_from: list[
+        dict
+    ] = []  # carried into --save-net: what the net was trained on
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
         payload = json.loads(open(labels_path, encoding="utf-8").read())
@@ -270,10 +295,23 @@ def main() -> None:
                 f"selector labels {labels_path}: game_dir's game.json is not the recorded "
                 f"game {payload.get('game_id')!r}; rebuild them"
             )
+        require_same_human_truth(payload, labels_path)
         pre, _dump_sha = read_training_dump(dump_path, payload)
         d, frames, geom = _load_dump(dump_path, pre)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
+        trained_from.append(
+            {
+                "labels": str(labels_path),
+                "labels_sha256": hashlib.sha256(
+                    Path(labels_path).read_bytes()
+                ).hexdigest(),
+                "dump_sha256": payload.get("dump_sha256"),
+                "game_id": payload.get("game_id"),
+                "human_truth": payload["human_truth"],
+                "excluded_targets": payload["params"]["excluded_targets"],
+            }
+        )
         print(f"train {dump_path}: {len(lab)} labeled frames")
     from training.data_prep import reference_label_dataset as _dd  # noqa: PLC0415
 
@@ -385,7 +423,7 @@ def main() -> None:
         if args.save_net and knock == runs[0]:
             from training.models.selector_net import save_selector
 
-            save_selector(net, keep, args.save_net)
+            save_selector(net, keep, args.save_net, provenance=trained_from)
             print(f"saved net -> {args.save_net}")
 
         for path, d, frames, geom, balls in evals:

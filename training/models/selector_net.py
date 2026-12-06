@@ -153,15 +153,18 @@ def predict_probs(net, feats: np.ndarray, mask: np.ndarray) -> np.ndarray:
         return torch.softmax(logits, dim=1).numpy()
 
 
-def save_selector(net, keep: np.ndarray, path) -> None:
+def save_selector(net, keep: np.ndarray, path, provenance: list | None = None) -> None:
     """Persist a trained selector + its feature keep-mask (full-game replay needs
-    BOTH — the mask defines which FEATURE_NAMES columns the net was trained on)."""
+    BOTH — the mask defines which FEATURE_NAMES columns the net was trained on).
+    ``provenance``: per training pair, its labels, dump, game, human-truth digest and
+    exclusion record (kill_test_selector)."""
     torch, _nn = _torch()
     torch.save(
         {
             "schema": "selector_net/1",
             "state": net.state_dict(),
             "keep": np.asarray(keep, bool),
+            "trained_from": provenance,
         },
         path,
     )

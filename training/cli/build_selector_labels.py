@@ -34,6 +34,24 @@ import numpy as np
 GOLD_TOL = 4
 
 
+TRUTH_FILE = "ball_labels.jsonl"
+
+
+def human_truth_record(game_dir) -> dict:
+    """``{"file", "sha256"}`` of a game's human truth (its ``ball_labels.jsonl``; sha256 None
+    when it has none), plus ``_bytes``, the bytes hashed, for the caller to parse. What
+    selector labels record, and their consumers re-check."""
+    p = Path(game_dir) / TRUTH_FILE
+    if not p.is_file():
+        return {"file": TRUTH_FILE, "sha256": None}
+    raw = p.read_bytes()
+    return {
+        "file": TRUTH_FILE,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "_bytes": raw,
+    }
+
+
 def human_frames_off_grid(ef, balls, novis, play_ranges) -> list[int]:
     """Person-labelled frames in active play that the dump does not hold exactly (sorted):
     every ball frame and every not-visible frame, wherever it lies (one before the first ball
@@ -309,9 +327,14 @@ def main() -> None:
 
     # the committed exclusion list (DECISIONS 2026-12-05 (g)): dropped explicitly, recorded below
     excl = dd.TargetExclusions()
-    if (gd / "ball_labels.jsonl").exists():
+    # the human truth, read once: the digest recorded is of the bytes parsed (a consumer
+    # refuses the labels once a verdict in it is corrected)
+    truth = human_truth_record(gd)
+    if truth["sha256"] is not None:
+        import io  # noqa: PLC0415
+
         hb, hn = dd.load_human_labels(
-            gd / "ball_labels.jsonl",
+            io.StringIO(truth.pop("_bytes").decode("utf-8"), newline=None),
             offs,
             src="human" if human_only else None,
             exclusions=excl,
@@ -390,6 +413,8 @@ def main() -> None:
         "dump_sha256": dump_hash,
         "game_id": gj["game_id"],
         "game_dir": str(gd),
+        # the human truth rows they came from (kill_test_selector re-checks it)
+        "human_truth": truth,
         "params": {
             "snap_m": args.snap_m,
             "stability_k": args.stability_k,
