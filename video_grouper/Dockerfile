@@ -44,8 +44,8 @@ COPY pyproject.toml uv.lock README.md ./
 COPY video_grouper/ ./video_grouper/
 
 # Build a self-contained .venv with only runtime deps (no dev/tray/service extras).
-# --frozen requires uv.lock to match pyproject.toml. The default `ort-cpu` group
-# is ONNX Runtime's CPU build; the cuda variant swaps it for the `cuda` extra.
+# --frozen requires uv.lock to match pyproject.toml. The default `ort` group
+# is ONNX Runtime's CPU build on Linux; the cuda variant swaps it for the `cuda` extra.
 RUN if [ "$VARIANT" = cuda ]; then \
         uv sync --frozen --no-default-groups --extra cuda; \
     elif [ "$VARIANT" = cpu ]; then \

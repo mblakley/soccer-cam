@@ -10,10 +10,10 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 not just how fast it is: CPU (total and per-core peak), GPU use and memory, process RAM, power,
 temperature, and whether the PC stays usable?
 
-**Method.** Laptop: i7-1270P with Iris Xe, 16 GB, on mains power. Model: an earlier, smaller
-heatmap ball detector (39 nodes, 18 convolutions; the shipped hn4 has 72 convolutions, EXP-DEV-2)
-on the product's tile, 3x1552x2560 fp32. Absolute times are therefore below the shipped model's;
-what this measures is the ratio between runtimes and the load each puts on the PC. Each runtime ran alone in its own process
+**Method.** Laptop: i7-1270P with Iris Xe, 16 GB, on mains power. Model: an earlier
+heatmap ball detector with the same architecture as hn4 (both 39 nodes, 18 convolutions, input
+`[1, 3, h, w]`; EXP-DEV-2's 72 convolutions are these 18 across four tiles in the trace) but
+different weights, on the product's tile, 3x1552x2560 fp32. Each runtime ran alone in its own process
 with ONNX Runtime 1.24.4: `onnxruntime-directml`, the CPU provider, and `onnxruntime-openvino`
 1.24.1 with openvino 2025.4.1 (device GPU, FP16). The sequence was 60 s baseline, 2 warm-up
 runs, then 180 s back to back. Windows performance counters were sampled once a second: CPU

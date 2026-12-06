@@ -225,11 +225,12 @@ def _decrypt_artifact(
         raise SecureLoaderError("Artifact decryption failed (tag mismatch)") from exc
 
 
-def _select_providers() -> list:
-    """Return the preferred-first list of available ONNX Runtime providers."""
+def _select_providers(use_gpu: bool = True) -> list:
+    """The provider list for the session: one available GPU provider, then the CPU
+    (only the CPU when ``use_gpu`` is false)."""
     from video_grouper.inference.providers import session_providers  # noqa: PLC0415
 
-    return session_providers(_onnxruntime().get_available_providers())
+    return session_providers(_onnxruntime().get_available_providers(), use_gpu)
 
 
 def _download_artifact(url: str, http_client: httpx.Client | None = None) -> bytes:
@@ -348,11 +349,13 @@ class SecureLoader:
         channel: str | None = None,
         pipeline_version: str | None = None,
         session_options: Any = None,
+        use_gpu: bool = True,
     ) -> LoadedModel:
         """Licence, fetch, verify, decrypt and load ``model_key``.
 
         ``session_options`` is an ``onnxruntime.SessionOptions`` for the session
-        (``None`` = onnxruntime's defaults).
+        (``None`` = onnxruntime's defaults). ``use_gpu=False`` (``device = cpu``)
+        runs it on the CPU only.
         """
         if not self._entitlements.available:
             raise SecureLoaderError(
@@ -403,7 +406,7 @@ class SecureLoader:
         if not from_cache:
             self._cache_artifact(manifest, artifact_bytes)
 
-        providers = _select_providers()
+        providers = _select_providers(use_gpu)
         try:
             extra = {"sess_options": session_options} if session_options else {}
             session = _onnxruntime().InferenceSession(

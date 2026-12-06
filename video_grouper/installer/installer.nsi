@@ -280,17 +280,44 @@ Section "Install" SecInstall
         Abort
     ${EndIf}
 
+    ; BEGIN retired-ort-providers (tests/test_installer.py runs this block)
     ; Builds before onnxruntime-directml shipped onnxruntime-gpu's CUDA and
     ; TensorRT provider DLLs (313 MB, unusable without CUDA libraries). The
-    ; payload no longer has them; remove them so an upgrade doesn't keep them.
-    Delete "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_cuda.dll"
-    Delete "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_tensorrt.dll"
-    ${If} ${FileExists} "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_cuda.dll"
-    ${OrIf} ${FileExists} "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_tensorrt.dll"
-        !insertmacro WritePhase "retired-ort-provider-remove-failed"
-        SetErrorLevel 2
-        Abort
+    ; payload no longer has them. Left in place they only take disk space: the
+    ; DirectML build never lists or loads them (checked with both DLLs in its
+    ; capi folder). So their removal must never stop the upgrade: both are
+    ; renamed aside first (all or nothing), and only then deleted. If either
+    ; cannot be renamed, both stay as they were, the install goes on, and a note
+    ; is left; the next upgrade tries again.
+    StrCpy $R8 "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_cuda.dll"
+    StrCpy $R9 "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_tensorrt.dll"
+    Delete "$R8.retired"
+    Delete "$R9.retired"
+    ClearErrors
+    ${If} ${FileExists} "$R8"
+        Rename "$R8" "$R8.retired"
     ${EndIf}
+    ${If} ${FileExists} "$R9"
+        Rename "$R9" "$R9.retired"
+    ${EndIf}
+    ${If} ${Errors}
+        ${If} ${FileExists} "$R8.retired"
+            Rename "$R8.retired" "$R8"
+        ${EndIf}
+        ${If} ${FileExists} "$R9.retired"
+            Rename "$R9.retired" "$R9"
+        ${EndIf}
+        CreateDirectory "${STORAGE_PATH}\update"
+        FileOpen $R7 "${STORAGE_PATH}\update\retired_ort_providers_kept.txt" w
+        FileWrite $R7 "The retired CUDA/TensorRT provider DLLs could not be moved aside and were kept (unused; the next upgrade tries again)."
+        FileClose $R7
+    ${Else}
+        Delete "$R8.retired"
+        Delete "$R9.retired"
+        Delete "${STORAGE_PATH}\update\retired_ort_providers_kept.txt"
+    ${EndIf}
+    ClearErrors
+    ; END retired-ort-providers
 
     ClearErrors
     SetOverwrite try

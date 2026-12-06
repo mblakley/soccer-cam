@@ -32,10 +32,16 @@ from pydantic import BaseModel
 # at module top). In a bundle without the inference stack importing this module
 # fails and register_steps' try/except omits the step — same pattern as
 # field_detect / ball_detect.
-from video_grouper.inference.phase_detector import PersonModelUnavailable, detect_phases
+from video_grouper.inference.phase_detector import (
+    PersonModelUnavailable,
+    detect_phases,
+    resolve_person_model,
+    session_report,
+)
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps import gpu_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +112,8 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         polygon_path = cast(str, manifest.get("field_polygon_path"))
         polygon = await asyncio.to_thread(_load_polygon, polygon_path)
 
+        person_model = resolve_person_model(self.config.model_path)
+        status: dict | None = None
         try:
             result = await asyncio.to_thread(
                 detect_phases,
@@ -131,6 +139,12 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 "times": {},
                 "reasons": ["no_person_model"],
             }
+        finally:
+            # Where the person model ran (a CPU fallback is reported, not fatal).
+            status = session_report(person_model) if person_model else None
+            await gpu_fallback.report(ctx, "phase", status, ctx.group_dir.name)
+        if status is not None:
+            payload["execution"] = status
 
         phases_path = in_path.with_name("phases.json")
         with open(phases_path, "w", encoding="utf-8") as f:

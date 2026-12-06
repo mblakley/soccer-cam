@@ -156,29 +156,58 @@ def _onnxruntime_reqs(reqs: list[str]) -> dict[str, str]:
 
 
 def test_one_onnxruntime_build_per_environment():
-    """Windows ships DirectML (any GPU; a CUDA-only build there leaves every customer
-    GPU idle). Linux gets the CPU build by default and the CUDA build only through
-    the `cuda` extra, which uv refuses to combine with the CPU build (the builds
-    share the onnxruntime folder). A non-uv install has no default group, so the
-    `cpu` extra gives it the CPU build."""
+    """By default Windows gets DirectML (any GPU; a CUDA-only build there leaves every
+    customer GPU idle, and the installer bundles what Windows resolves by default)
+    and Linux the CPU build (the default Docker image). The CUDA build comes only
+    from the ``cuda`` extra (the ``-cuda`` image, the training tools), which uv
+    refuses to combine with another build (they share the onnxruntime folder). A
+    non-uv install has no default group, so it names its build with an extra."""
     root = Path(__file__).resolve().parents[1]
     py = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    assert _onnxruntime_reqs(py["project"]["dependencies"]) == {
+    assert _onnxruntime_reqs(py["project"]["dependencies"]) == {}
+    assert _onnxruntime_reqs(py["dependency-groups"]["ort"]) == {
+        "onnxruntime-directml": "sys_platform == 'win32'",
+        "onnxruntime": "sys_platform == 'linux'",
+    }
+    extras = py["project"]["optional-dependencies"]
+    assert _onnxruntime_reqs(extras["cpu"]) == {
+        "onnxruntime": "sys_platform == 'linux'"
+    }
+    assert _onnxruntime_reqs(extras["directml"]) == {
         "onnxruntime-directml": "sys_platform == 'win32'"
     }
-    assert _onnxruntime_reqs(py["dependency-groups"]["ort-cpu"]) == {
-        "onnxruntime": "sys_platform == 'linux'"
-    }
-    assert _onnxruntime_reqs(py["project"]["optional-dependencies"]["cpu"]) == {
-        "onnxruntime": "sys_platform == 'linux'"
-    }
-    assert _onnxruntime_reqs(py["project"]["optional-dependencies"]["cuda"]) == {
-        "onnxruntime-gpu": "sys_platform == 'linux'"
-    }
+    assert _onnxruntime_reqs(extras["cuda"]) == {"onnxruntime-gpu": ""}
     uv = py["tool"]["uv"]
-    assert "ort-cpu" in uv["default-groups"]
-    assert [{"group": "ort-cpu"}, {"extra": "cuda"}] in uv["conflicts"]
-    assert [{"extra": "cpu"}, {"extra": "cuda"}] in uv["conflicts"]
+    assert "ort" in uv["default-groups"]
+    for other in ({"group": "ort"}, {"extra": "cpu"}, {"extra": "directml"}):
+        assert [other, {"extra": "cuda"}] in uv["conflicts"]
+
+
+@pytest.mark.parametrize(
+    ("available", "active", "error"),
+    [
+        (DIRECTML_BUILD, None, "needs the CUDA build"),
+        ([CPU], None, "needs the CUDA build"),
+        ([CUDA, CPU], [CPU], "could not start"),
+        ([CUDA, CPU], [CUDA, CPU], None),
+    ],
+)
+def test_labeling_refuses_anything_but_cuda(monkeypatch, available, active, error):
+    """A ``uv sync`` that swaps the GPU server's runtime to DirectML (or a CUDA that
+    fails to start) stops labeling instead of quietly changing where labels are made."""
+    from training.distributed import label_job
+
+    session = MagicMock()
+    session.get_providers.return_value = active
+    monkeypatch.setattr(label_job.ort, "get_available_providers", lambda: available)
+    monkeypatch.setattr(label_job.ort, "InferenceSession", lambda *_a, **_k: session)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            label_job.open_labeling_session("m.onnx")
+    else:
+        assert label_job.open_labeling_session("m.onnx") is session
+    # Asked for the CPU: no CUDA needed.
+    assert label_job.open_labeling_session("m.onnx", use_gpu=False) is session
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows runtime")
@@ -188,14 +217,20 @@ def test_installed_windows_runtime_offers_directml():
         [
             sys.executable,
             "-c",
-            "import onnxruntime as o; print(o.get_available_providers())",
+            "import json; from video_grouper.inference.providers import "
+            "runtime_report; print(json.dumps(runtime_report()))",
         ],
         capture_output=True,
         text=True,
         timeout=120,
         check=True,
     ).stdout
-    assert DML in out and CUDA not in out
+    import json
+
+    report = json.loads(out.strip().splitlines()[-1])
+    # The same report the built service writes for CI (--onnx-runtime-report).
+    assert DML in report["providers"] and CUDA not in report["providers"]
+    assert report["directml_dll"] == "loaded"
 
 
 def test_phase_sessions_never_run_concurrently():
@@ -237,3 +272,136 @@ def test_phase_sessions_never_run_concurrently():
     for t in threads:
         t.join()
     assert state["max"] == 1
+
+
+def _switching_session(start, after, raise_on_run=False):
+    """A session on ``start`` whose providers become ``after`` once it has run (ONNX
+    Runtime's Python ``run`` resets a session to the CPU after a GPU failure and
+    retries without raising)."""
+    import numpy as np
+
+    state = {"providers": list(start), "runs": 0}
+
+    class _Session:
+        def get_providers(self):
+            return list(state["providers"])
+
+        def get_inputs(self):
+            return [MagicMock(name="input")]
+
+        def run(self, _outputs, _feeds):
+            state["runs"] += 1
+            state["providers"] = list(after)
+            if raise_on_run:
+                raise RuntimeError("provider failed")
+            return [np.zeros((1, 0, 6), np.float32)]
+
+    return _Session()
+
+
+@pytest.mark.parametrize("raise_on_run", [False, True])
+def test_phase_session_reset_to_cpu_during_a_run_is_reported_and_dropped(
+    monkeypatch, caplog, raise_on_run
+):
+    import numpy as np
+
+    from video_grouper.inference import phase_detector
+
+    sessions = [
+        _switching_session([DML, CPU], [CPU], raise_on_run),
+        _switching_session([DML, CPU], [DML, CPU]),
+    ]
+    made = []
+
+    def make(*_a, **_k):
+        made.append(sessions[len(made)])
+        return made[-1]
+
+    monkeypatch.setattr(
+        phase_detector.ort, "get_available_providers", lambda: DIRECTML_BUILD
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", make)
+    for name in ("_SESS_CACHE", "_SESS_STATUS", "_SESS_PATH"):
+        monkeypatch.setattr(phase_detector, name, {})
+
+    s = phase_detector.sess("person.onnx")
+    assert phase_detector.session_report("person.onnx")["gpu_fallback"] is False
+    frame = np.zeros((64, 128, 3), np.uint8)
+    with caplog.at_level("WARNING"):
+        if raise_on_run:
+            with pytest.raises(RuntimeError):
+                phase_detector.persons(frame, s)
+        else:
+            phase_detector.persons(frame, s)
+    report = phase_detector.session_report("person.onnx")
+    assert report["gpu_fallback"] is True and report["providers"] == [CPU]
+    assert "failed during inference" in report["warning"]
+    assert "available" not in report
+    assert any("recreated for the next recording" in r.message for r in caplog.records)
+    # The next recording gets a fresh session, back on the GPU.
+    assert phase_detector.sess("person.onnx") is sessions[1]
+    assert phase_detector.session_report("person.onnx")["gpu_fallback"] is False
+
+
+def test_session_status_at_creation_and_after_a_reset():
+    session = MagicMock()
+    session.get_providers.return_value = [CPU]
+    st = providers.session_status("field detect", session, DIRECTML_BUILD)
+    assert st == {
+        "model": "field detect",
+        "providers": [CPU],
+        "requested_gpu": [DML],
+        "gpu_fallback": True,
+        "warning": st["warning"],
+    }
+    assert "could not start" in st["warning"]
+    reset = providers.session_status(
+        "field detect", session, DIRECTML_BUILD, reset_during_run=True
+    )
+    assert "failed during inference" in reset["warning"]
+    assert providers.session_status(
+        "field detect", session, DIRECTML_BUILD, use_gpu=False
+    ) == {
+        "model": "field detect",
+        "providers": [CPU],
+        "requested_gpu": [],
+        "gpu_fallback": False,
+    }
+
+
+def test_licensed_models_honour_device_cpu(monkeypatch):
+    """``device = cpu`` keeps a licensed model off the GPU too."""
+    from video_grouper.ball_tracking import secure_loader
+
+    fake = MagicMock()
+    fake.get_available_providers = lambda: DIRECTML_BUILD
+    monkeypatch.setattr(secure_loader, "_onnxruntime", lambda: fake)
+    assert [
+        providers.provider_name(p) for p in secure_loader._select_providers(False)
+    ] == [CPU]
+    assert [providers.provider_name(p) for p in secure_loader._select_providers()] == [
+        DML,
+        CPU,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("platform", "nvidia", "expect"),
+    [
+        ("linux", False, None),  # the default (CPU) Docker image: a choice
+        ("linux", True, "latest-cuda"),  # an NVIDIA host on the CPU image
+        ("win32", False, "no GPU"),  # the Windows build always has DirectML
+    ],
+)
+def test_a_cpu_only_runtime_is_a_fallback_only_where_a_gpu_was_possible(
+    monkeypatch, platform, nvidia, expect
+):
+    monkeypatch.setattr(providers_mod.sys, "platform", platform)
+    monkeypatch.setattr(providers_mod, "nvidia_gpu_visible", lambda: nvidia)
+    session = MagicMock()
+    session.get_providers.return_value = [CPU]
+    note = providers.fallback_note("field detect", session, [CPU])
+    if expect is None:
+        assert note is None
+    else:
+        assert expect in note

@@ -33,6 +33,7 @@ from video_grouper.inference.iso_warp import (
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.providers import (
     gpu_providers,
+    nvidia_gpu_visible,
     session_providers,
 )
 
@@ -209,13 +210,6 @@ def _gpu_name() -> str | None:
         return None
     names = [ln.strip() for ln in out.splitlines() if ln.strip()]
     return ", ".join(names) or None
-
-
-def nvidia_gpu_visible() -> bool:
-    """Whether an NVIDIA GPU is exposed to this machine or container: the driver's
-    device node, or its GPU list (what ``docker run --gpus all`` mounts in)."""
-    gpus = Path("/proc/driver/nvidia/gpus")
-    return Path("/dev/nvidia0").exists() or (gpus.is_dir() and any(gpus.iterdir()))
 
 
 def execution_status(

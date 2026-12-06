@@ -179,6 +179,39 @@ def open_label_db(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+CUDA_SYNC = "uv sync --no-default-groups --group dev --extra cuda"
+
+
+def open_labeling_session(model_path, use_gpu=True):
+    """The ONNX session for labeling: on CUDA, or on the CPU when ``use_gpu`` is off.
+
+    Labels feed training and benchmarks, so where they are made must not change
+    without anyone deciding it. With ``use_gpu`` this refuses to run unless the
+    CUDA provider is offered and actually active (no DirectML, no quiet CPU
+    fallback). On Windows a plain ``uv sync`` installs the DirectML build; the
+    CUDA build comes from the ``cuda`` extra.
+    """
+    if not use_gpu:
+        return ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    available = ort.get_available_providers()
+    if "CUDAExecutionProvider" not in available:
+        raise RuntimeError(
+            "labeling needs the CUDA build of ONNX Runtime, but this one offers "
+            f"{available}. Install it with: {CUDA_SYNC}"
+        )
+    sess = ort.InferenceSession(
+        str(model_path), providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
+    )
+    actual = sess.get_providers()
+    logger.info("ONNX providers: %s", actual)
+    if "CUDAExecutionProvider" not in actual:
+        raise RuntimeError(
+            f"labeling asked for CUDA but ONNX Runtime is running on {actual}: the "
+            "CUDA provider could not start (CUDA/cuDNN libraries or driver)"
+        )
+    return sess
+
+
 def detect_balls(frame_bgr, sess, conf_threshold=CONF_THRESHOLD):
     """Detect balls in a BGR frame at full resolution."""
     orig_h, orig_w = frame_bgr.shape[:2]
@@ -404,15 +437,7 @@ def run_label_job(
     use_gpu=True,
 ):
     """Run labeling on all segments in a video directory."""
-    providers = []
-    if use_gpu:
-        providers.append("CUDAExecutionProvider")
-        providers.append("DmlExecutionProvider")
-    providers.append("CPUExecutionProvider")
-
-    sess = ort.InferenceSession(str(model_path), providers=providers)
-    actual = sess.get_providers()
-    logger.info("ONNX providers: %s", actual)
+    sess = open_labeling_session(model_path, use_gpu)
 
     # Open local manifest for output
     conn = open_label_db(db_path)

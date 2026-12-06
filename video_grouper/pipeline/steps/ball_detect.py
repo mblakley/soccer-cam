@@ -248,9 +248,8 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         if polygon is None:
             raise RuntimeError("detect: missing field polygon. Run field_detect first.")
 
-        # The licensed loader always asks for an available GPU provider; where the
-        # nodes run is only worth checking when a GPU was asked for.
-        use_gpu = bool(not cfg.model_path or cfg.device.strip().lower() != "cpu")
+        # Where the nodes run is only worth checking when a GPU was asked for.
+        use_gpu = cfg.device.strip().lower() != "cpu"
         opts = placement_session_options() if use_gpu else None
         try:
             return await self._detect(manifest, ctx, in_path, polygon, use_gpu, opts)
@@ -268,7 +267,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
     ) -> bool:
         cfg = self.config
         detections_path = in_path.with_name("detections.json")
-        session, model_info = await self._open_model(ctx, opts)
+        session, model_info = await self._open_model(ctx, opts, use_gpu)
 
         loop = asyncio.get_running_loop()
         recording = ctx.group_dir.name
@@ -302,14 +301,16 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         manifest.put("detections_path", str(detections_path))
         return True
 
-    async def _open_model(self, ctx: StepContext, opts: Any = None) -> tuple[Any, dict]:
+    async def _open_model(
+        self, ctx: StepContext, opts: Any = None, use_gpu: bool = True
+    ) -> tuple[Any, dict]:
         """Pick the model source and open it -> (session, artifact ``model`` info).
 
-        ``opts`` are the session options (``None`` = onnxruntime's defaults).
+        ``opts`` are the session options (``None`` = onnxruntime's defaults);
+        ``use_gpu=False`` (``device = cpu``) keeps every source on the CPU.
         """
         cfg = self.config
         if cfg.model_path:
-            use_gpu = cfg.device.strip().lower() != "cpu"
             path = Path(cfg.model_path).resolve()
             session = await asyncio.to_thread(
                 create_session, path, use_gpu, sess_options=opts
@@ -333,6 +334,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             cfg.detect_pipeline_version,
             ctx,
             opts,
+            use_gpu,
         )
 
         selector = embedded_selector(loaded.session)
