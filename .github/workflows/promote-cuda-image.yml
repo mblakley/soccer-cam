@@ -44,7 +44,7 @@ jobs:
         REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
         SOURCE: ${{ inputs.source }}
       run: |
-        case "$SOURCE" in cuda-candidate|dev-*-cuda) ;; *) echo "::error::source must be cuda-candidate or a dev-<sha>-cuda tag"; exit 1;; esac
+        if ! [[ "$SOURCE" =~ ^(cuda-candidate|dev-[0-9a-f]+-cuda)$ ]]; then echo "::error::source must be cuda-candidate or a dev-<sha>-cuda tag"; exit 1; fi
         digest=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest.Digest}}' | tr -d '"')
         case "$digest" in sha256:*) ;; *) echo "::error::could not resolve $REPO:$SOURCE"; exit 1;; esac
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
@@ -56,7 +56,7 @@ jobs:
         EVIDENCE: ${{ inputs.evidence }}
         DIGEST: ${{ steps.image.outputs.digest }}
       run: |
-        case "$EVIDENCE" in EXP-*) ;; *) echo "::error::evidence must be an EXPERIMENTS.md id (EXP-...)"; exit 1;; esac
+        if ! [[ "$EVIDENCE" =~ ^EXP-[A-Za-z0-9.-]+$ ]]; then echo "::error::evidence must be an EXPERIMENTS.md id such as EXP-DEV-7"; exit 1; fi
         section=$(awk -v id="## $EVIDENCE:" 'index($0, id) == 1 {on = 1; print; next} on && /^## / {exit} on {print}' training/docs/EXPERIMENTS.md)
         if [ -z "$section" ]; then echo "::error::$EVIDENCE is not in training/docs/EXPERIMENTS.md"; exit 1; fi
         if ! echo "$section" | grep -q "CUDAExecutionProvider"; then

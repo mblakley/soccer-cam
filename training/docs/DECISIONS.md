@@ -101,6 +101,10 @@ outline asked only for CUDA and the phase model only for DirectML.
   `<version>` and `cuda-candidate` only once both variants built and passed their checks, so the
   CPU tags never move while the CUDA build failed. The CPU image's build fails if any CUDA library
   is in it, and both images' builds check that exactly their ONNX Runtime build is installed.
+  The first `latest-cuda` comes from the branch: a manual run of the Docker workflow on it pushes
+  only its `dev-<sha>-cuda` image, the GPU run tests that image and records its digest, and the
+  promotion tags that digest right after the merge. So the banner's `latest-cuda` exists from the
+  start, and every later one is a `cuda-candidate` accepted the same way.
 - **Two Docker images, so CPU users don't carry CUDA** (2026-12-05, starting from the most
   aggressive size option). The default tags are a CPU
   image: ONNX Runtime's CPU build on plain Ubuntu, 0.24 GB (the old image was 0.94 GB), capped at

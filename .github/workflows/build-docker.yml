@@ -23,6 +23,10 @@ on:
       - 'Dockerfile'
       - 'build_native_loader.py'
       - '.github/workflows/build-docker.yml'
+  # A manual run builds any branch and pushes only its dev-<sha> tags (no
+  # release tag moves): the image a GPU acceptance run tests before merging,
+  # and that promote-cuda-image later tags by digest.
+  workflow_dispatch:
 
 jobs:
   build:
@@ -155,7 +159,7 @@ jobs:
   # workflow once a run on an NVIDIA GPU has accepted it (DECISIONS).
   publish:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
     - name: Set up Docker Buildx
