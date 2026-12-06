@@ -740,17 +740,23 @@ def _decode_ahead(
 ) -> None:
     """The decode thread: opens its own container, queues its frames, and closes
     the container itself, before it queues the end or the error. Nothing else
-    ever touches the container. An error is also kept in ``failure``, so it
-    reaches the caller even when it cannot be queued."""
+    ever touches the container. An error is also kept in ``failure``.
 
-    def put(item: object) -> bool:
+    A frame waits for room at most ``NO_PROGRESS_SECONDS``; then the thread
+    gives up. The end or the error, queued once the file is closed, waits until
+    the caller reads it or closes the decoder."""
+    gave_up = False
+
+    def put(item: object, bounded: bool = True) -> bool:
+        nonlocal gave_up
         waited_since = time.monotonic()
         while not stop.is_set():
             try:
                 out.put(item, timeout=_POLL_SECONDS)
                 return True
             except queue.Full:
-                if time.monotonic() - waited_since > NO_PROGRESS_SECONDS:
+                if bounded and time.monotonic() - waited_since > NO_PROGRESS_SECONDS:
+                    gave_up = True
                     logger.warning(
                         "detect: nothing read the decoded frames for %.0f s; "
                         "the decode thread closes its file and stops",
@@ -788,7 +794,12 @@ def _decode_ahead(
     except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
         failure.append(e)
         outcome = _DecodeFailed(e)
-    put(outcome)
+    if gave_up:
+        return  # nobody is reading; the caller learns why from ``failure``
+    try:
+        put(outcome, bounded=False)
+    except BaseException as e:  # noqa: BLE001 - nothing may escape the thread
+        failure.append(e)
 
 
 class DecodeAhead(Iterator[DetectorFrame]):
@@ -858,6 +869,10 @@ class DecodeAhead(Iterator[DetectorFrame]):
                 if not self._thread.is_alive() and self._queue.empty():
                     self._finished = True
                     cause = self._failure[0] if self._failure else None
+                    if cause is not None and not isinstance(
+                        cause, TimeoutError | StopIteration
+                    ):
+                        raise cause  # noqa: B904 - the decode error itself, as the serial loop raised it
                     raise RuntimeError(
                         "detect: the decode thread stopped early"
                     ) from cause
@@ -878,6 +893,7 @@ class DecodeAhead(Iterator[DetectorFrame]):
     def close(self) -> None:
         self._finished = True
         self._stop.set()
+        self._failure.clear()  # drop a failure's traceback with the frames
         # Drop queued frames (and a failure's traceback) now, not at the next
         # garbage collection.
         while True:

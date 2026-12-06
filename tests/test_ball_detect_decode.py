@@ -759,13 +759,13 @@ def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
     so nothing waits for itself or takes the lock again."""
     import gc
 
-    collected_in_put = threading.Event()
+    stopped_in_put = []
 
     class CollectsWhilePutting(queue.Queue):
         def _put(self, item):  # called with the queue's lock held
             if getattr(item, "index", None) == 1:
                 gc.collect()
-                collected_in_put.set()
+                stopped_in_put.append(stop.is_set())
             super()._put(item)
 
     monkeypatch.setattr(
@@ -785,11 +785,17 @@ def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
     container = WaitsForTheDrop()  # endless: only a stop ends it
     frames = decoded_frames(lambda: container, lambda i: True, 20.0)
     assert next(frames).index == 0
+    stop = frames._stop
     frames.cycle = frames  # only the collector can free it
-    del frames
-    dropped.set()
-    assert collected_in_put.wait(10)
-    _wait_for_decode_threads()
+    gc.disable()  # so the only collection is the one inside _put
+    try:
+        del frames
+        assert not stop.is_set()
+        dropped.set()
+        _wait_for_decode_threads()
+    finally:
+        gc.enable()
+    assert stopped_in_put == [True]  # freed, and stopped, inside _put
     assert container.closed_by == ["ball-detect-decode"]
 
 
@@ -800,13 +806,41 @@ def test_an_abandoned_decoder_gives_up_and_closes_its_file(monkeypatch):
     monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 0.3)
     container = FakeContainer()  # endless: only a stop ends it
     frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
-    assert next(frames).index == 0
-    _wait_for_decode_threads()
+    _wait_for_decode_threads()  # nothing reads: it fills the queue, then gives up
     assert container.closed_by == ["ball-detect-decode"]
-    assert [next(frames).index for _ in range(2)] == [1, 2]
+    assert [next(frames).index for _ in range(2)] == [0, 1]
     with pytest.raises(RuntimeError, match="stopped early") as raised:
         next(frames)
     assert isinstance(raised.value.__cause__, TimeoutError)
+
+
+@pytest.mark.parametrize("fail_at", [None, 2])
+def test_the_end_or_the_error_waits_past_the_no_progress_bound(monkeypatch, fail_at):
+    """A caller paused longer than the bound after the last frame still gets a
+    clean end, or the decode error itself (so corruption handling sees it)."""
+    monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 0.2)
+    container = FakeContainer(3 if fail_at else 2, fail_at=fail_at)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
+    deadline = time.monotonic() + 10
+    while not container.closed_by and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert container.closed_by == ["ball-detect-decode"]  # all decoded, queue full
+    time.sleep(0.5)  # the caller pauses past the bound
+    assert [next(frames).index for _ in range(2)] == [0, 1]
+    if fail_at is None:
+        assert next(frames, "end") == "end"
+    else:
+        with pytest.raises(av.InvalidDataError):
+            next(frames)
+    assert not _decode_threads()
+
+
+def test_close_drops_a_kept_failure():
+    frames = decoded_frames(lambda: FakeContainer(1, fail_at=0), lambda i: True, 20.0)
+    with pytest.raises(av.InvalidDataError):
+        next(frames)
+    frames.close()
+    assert frames._failure == []
 
 
 def test_an_opener_raising_stop_iteration_is_an_error_not_the_end():
