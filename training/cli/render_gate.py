@@ -135,9 +135,22 @@ def load_truth_set(
             f"{truth.name}: {len(out)} row(s), none scorable (a ball or obscured verdict with a "
             "point); a score from it would carry no truth"
         )
+    # DECISIONS 2026-12-04: the sample is the score's denominator source, labelled in full;
+    # not-visible and out-of-play verdicts are reported and not scored. The set is complete
+    # when every sampled frame (less those the exclusion list removes) has a verdict.
+    sampled = sorted({int(fr["frame_idx"]) for fr in frames})
+    required = [g for g in sampled if g not in listed]
+    have = {r["frame_idx"] for r in out}
+    actions = [r.get("action") for r in out]
     record = {
         "truth_set": manifest["set"],
         "scorable_rows": scorable,
+        "sampled_frames": len(sampled),
+        "required_frames": len(required),
+        "verdict_frames": len(have & set(required)),
+        "complete": set(required) <= have,
+        "not_visible_rows": actions.count("not_visible"),
+        "out_of_play_rows": actions.count("out_of_play"),
         "listed_frame_rows_dropped": len(on_listed),
         "lineage": dd.CLEAN,
         "truth_manifest_sha256": hashlib.sha256(mb).hexdigest(),
@@ -468,13 +481,7 @@ def cmd_score(a) -> None:
         _resolve_geometry,
     )
 
-    # a release arm is scored only against a fully labelled truth set: the minimum is the
-    # code's, never the caller's (Codex: "--min-labels 1" gave a 3/3 release PASS)
-    if release_arm(a.model) and a.min_labels < RELEASE_MIN_LABELS:
-        raise SystemExit(
-            f"{a.model} is a release arm: --min-labels {a.min_labels} is below the release "
-            f"minimum {RELEASE_MIN_LABELS}; refusing"
-        )
+    release = release_arm(a.model)
     game_dir, truth = Path(a.game_dir), Path(a.truth_dir)
     gj = load_game(game_dir)
     segs = gj["segments"]
@@ -502,7 +509,13 @@ def cmd_score(a) -> None:
     if hashlib.sha256(mb).hexdigest() != truth_record["truth_manifest_sha256"]:
         raise SystemExit(f"{truth}: manifest.json changed while it was read; re-score")
     labels, truth_summary = validate_truth_rows(labels, json.loads(mb))
-    if truth_record["scorable_rows"] < a.min_labels:
+    # a release arm is scored only on the complete 200-frame sample (the rule is the code's,
+    # never the caller's: Codex, "--min-labels 1" gave a 3/3 release PASS); --min-labels
+    # applies to information arms only
+    why = release_truth_problem(truth_record) if release else None
+    if why:
+        raise SystemExit(f"{truth.name}: release arm {a.model}: {why}; not scoring")
+    if not release and truth_record["scorable_rows"] < a.min_labels:
         raise SystemExit(
             f"{truth.name}: {truth_record['scorable_rows']} scorable labels < --min-labels "
             f"{a.min_labels}; not scoring a partly labelled set"
@@ -631,9 +644,25 @@ def require_poolable(scores: list[tuple[str, dict]]) -> None:
 # only these arms are clean end to end and can pass (DECISIONS 2026-12-05 (b)); every other
 # arm is scored for information only
 RELEASE_ARMS = ("B_selB", "A_selA")
-# labelled frames a release arm's truth set must score on each game (DECISIONS 2026-12-04:
-# Mark's 200 frames per gate game); fixed here, not by the caller
-RELEASE_MIN_LABELS = 200
+# DECISIONS 2026-12-04: "200 frames per game drawn at random (fixed seed) from active play
+# ... Not-visible and out-of-play frames are reported and not scored." A release arm is scored
+# only on a 200-frame sample with a verdict on every frame (complete), over its ball frames;
+# fixed here, not by the caller
+RELEASE_SAMPLE = 200
+
+
+def release_truth_problem(rec: dict) -> str | None:
+    """Why a truth record cannot carry a release score (None when it can)."""
+    if int(rec.get("sampled_frames") or 0) != RELEASE_SAMPLE:
+        return f"a sample of {rec.get('sampled_frames')} frames, not {RELEASE_SAMPLE}"
+    if not rec.get("complete"):
+        return (
+            f"{rec.get('verdict_frames')}/{rec.get('required_frames')} sampled frames have "
+            "a verdict (the set is not complete)"
+        )
+    return None
+
+
 # information-only arms whose names contain a release arm's (014c's zoom curve of B_selB):
 # named here so they are scored, not refused as near-misses
 INFO_ARMS = ("B_selB_z100", "B_selB_z110", "B_selB_z120")
@@ -713,14 +742,9 @@ def require_current(scores: list[tuple[str, dict]]) -> None:
             raise SystemExit(
                 f"{p}: chain inputs changed since this score ({why}); re-score"
             )
-        if release_arm(r["model"]) and (
-            int(r.get("min_labels") or 0) < RELEASE_MIN_LABELS
-            or int(r["truth"]["scorable_rows"]) < RELEASE_MIN_LABELS
-        ):
-            raise SystemExit(
-                f"{p}: release arm {r['model']} scored on fewer than {RELEASE_MIN_LABELS} "
-                "labels; refusing"
-            )
+        why = release_truth_problem(r["truth"]) if release_arm(r["model"]) else None
+        if why:
+            raise SystemExit(f"{p}: release arm {r['model']}: {why}; refusing")
 
 
 def cmd_pool(a) -> None:

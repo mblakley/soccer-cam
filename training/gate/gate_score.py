@@ -86,24 +86,22 @@ def log(m):
         f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {m}\n")
 
 
-def n_labels(gid):
-    """SCORABLE rows of the game's truth set, read exactly as render_gate score reads them
-    (load_truth_set with the game's segments): score refuses fewer than 200 scorable rows, so
-    the scorer must wait for 200 of THOSE, not 200 labelled frames (Codex round 3 #7: 199
-    balls and one not-visible launched a score that failed and parked the game). No labels
-    yet, or none scorable yet, is 0; any other refusal is None: held, never scored."""
+def truth_state(gid):
+    """The game's truth record, read exactly as render_gate score reads it (load_truth_set
+    with the game's segments). Scored when ``release_truth_problem`` is None: the 200-frame
+    sample with a verdict on every frame (DECISIONS 2026-12-04; not-visible and out-of-play
+    are reported, not scored). No labels yet, or none with a ball point yet: ``{}`` (wait).
+    Any other refusal: None (held, never scored)."""
     from training.cli.render_gate import load_truth_set  # noqa: PLC0415
 
     gj = json.loads(
         (Path(GDIR[gid]) / "game.json").read_text(encoding="utf-8", errors="ignore")
     )
     try:
-        return load_truth_set(FL / gv.truth_set_name(gid), gid, gj["segments"])[1][
-            "scorable_rows"
-        ]
+        return load_truth_set(FL / gv.truth_set_name(gid), gid, gj["segments"])[1]
     except SystemExit as e:
         if "no labels.json" in str(e) or "none scorable" in str(e):
-            return 0
+            return {}
         once(("badtruth", gid, str(e)), f"HOLD truth {gid}: {e}")
         return None
 
@@ -259,13 +257,16 @@ while True:
                     f"HOLD {model} {gid}: an invalid score is in place; not overwriting it: {sel.problems}",
                 )
                 continue
-            nl = n_labels(gid)
-            if nl is None:
+            from training.cli.render_gate import release_truth_problem  # noqa: PLC0415
+
+            rec = truth_state(gid)
+            if rec is None:
                 continue  # refused truth rows: logged (HOLD), never scored
-            if nl < 200:
+            why = release_truth_problem(rec) if rec else "no ball point labelled yet"
+            if why:
                 once(
-                    ("wait", model, gid, nl),
-                    f"WAIT labels {gid}: {nl}/200 ({model} chain ready and bound)",
+                    ("wait", model, gid, why),
+                    f"WAIT labels {gid}: {why} ({model} chain ready and bound)",
                 )
                 continue
             new = score_one(model, gid, cur[gid]) or new

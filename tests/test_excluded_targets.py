@@ -2288,17 +2288,53 @@ def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_g
         rg.pool_verdict("b_selB_v1", every, 0.99)
 
 
-def test_a_release_arm_score_cannot_lower_the_label_minimum(tmp_path):
-    # Codex exclusion round 6 (V2): --min-labels was the caller's, so "score --min-labels 1"
-    # on a one-row truth set gave a release arm a 3/3 PASS
-    from types import SimpleNamespace
-
+def test_a_release_arm_is_scored_only_on_the_complete_200_frame_sample(
+    tmp_path, monkeypatch
+):
+    """DECISIONS 2026-12-04: 200 frames per game, not-visible and out-of-play reported and not
+    scored. Codex round 4 (4): requiring 200 SCORABLE rows meant a sample with any not-visible
+    verdict could never be scored. The rule is now the code's: the 200-frame sample with a
+    verdict on every frame; --min-labels (the caller's) applies to information arms only
+    (Codex exclusion round 6: "--min-labels 1" gave a release arm a 3/3 PASS)."""
     from training.cli import render_gate as rg
 
-    for model in ("B_selB", "A_selA"):
-        a = SimpleNamespace(model=model, min_labels=1, game_dir=str(tmp_path))
-        with pytest.raises(SystemExit, match="below the release minimum 200"):
-            rg.cmd_score(a)
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    frames = tuple(range(1000, 1200))  # 200 sampled frames
+
+    def row(g, i):
+        if i % 10 == 0:  # one in ten not visible
+            return {
+                "frame_idx": g,
+                "action": "not_visible",
+                "x": None,
+                "y": None,
+                **_human(i),
+            }
+        return {"frame_idx": g, "action": "ball", "x": 1.0, "y": 2.0, **_human(i)}
+
+    full = [row(g, i) for i, g in enumerate(frames)]
+    _, rec = rg.load_truth_set(
+        _truth_set(tmp_path / "a", full, frames=frames), GAME, _segs()
+    )
+    assert (rec["sampled_frames"], rec["verdict_frames"], rec["complete"]) == (
+        200,
+        200,
+        True,
+    )
+    assert (rec["scorable_rows"], rec["not_visible_rows"]) == (180, 20)
+    assert rg.release_truth_problem(rec) is None  # scored, though only 180 are scorable
+    _, part = rg.load_truth_set(
+        _truth_set(tmp_path / "b", full[:199], frames=frames), GAME, _segs()
+    )
+    assert "199/200" in rg.release_truth_problem(part)
+    _, small = rg.load_truth_set(
+        _truth_set(tmp_path / "c", full[1:2], frames=frames[1:2]), GAME, _segs()
+    )
+    assert "a sample of 1 frames, not 200" in rg.release_truth_problem(small)
+    from types import SimpleNamespace
+
     a = SimpleNamespace(model="B_selB_quick", min_labels=1, game_dir=str(tmp_path))
     with pytest.raises(SystemExit, match="not named exactly"):
         rg.cmd_score(a)
@@ -2381,7 +2417,7 @@ def test_pool_refuses_a_score_whose_truth_or_chain_changed_or_that_scored_few_la
         "work_dirs": [str(wd2)],
         "inputs": gv.score_inputs(truth, [wd2]),
     }
-    with pytest.raises(SystemExit, match="fewer than 200 labels"):
+    with pytest.raises(SystemExit, match="a sample of 2 frames, not 200"):
         rg.require_current([("s", rel)])
     # the chain's camera path replaced after scoring
     (wd / "camera_path.json").write_text("cam2")
@@ -2532,7 +2568,7 @@ def test_bench_accuracy_records_the_exclusion_list_its_truth_went_through(
     )
 
 
-def test_scorer_waits_for_scorable_rows_and_retries_a_failure_once_the_truth_changes(
+def test_scorer_reads_truth_as_score_does_and_retries_a_failure_once_the_truth_changes(
     tmp_path, monkeypatch
 ):
     """Codex round 3 #7: gate_score launched a score at 200 LABELLED frames (199 balls and one
@@ -2564,10 +2600,14 @@ def test_scorer_waits_for_scorable_rows_and_retries_a_failure_once_the_truth_cha
     nv = {"frame_idx": 200, "action": "not_visible", "x": None, "y": None, **_human(2)}
     truth = _truth_set(tmp_path / "fl", [ok, nv])
     ns["FL"], ns["GDIR"] = truth.parent, {GAME: str(gd)}
-    assert rg.labelled_frames(truth) == 2
-    assert ns["n_labels"](GAME) == 1  # scorable rows, as score counts them
+    rec = ns["truth_state"](GAME)  # read as score reads it
+    assert (rec["verdict_frames"], rec["scorable_rows"], rec["complete"]) == (
+        2,
+        1,
+        True,
+    )
     (truth / "labels.json").rename(truth / "labels.json.aside")
-    assert ns["n_labels"](GAME) == 0
+    assert ns["truth_state"](GAME) == {}  # no labels yet: wait
     (truth / "labels.json.aside").rename(truth / "labels.json")
     failed = tmp_path / "s.failed"
     failed.write_text(
