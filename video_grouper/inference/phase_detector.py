@@ -184,6 +184,7 @@ def sess(model_path):
         s = _SESS_CACHE.get(model_path)
         if s is None:
             from video_grouper.inference.ball_detector import (
+                discard_placement_trace,
                 placement_session_options,
             )
 
@@ -193,7 +194,11 @@ def sess(model_path):
             # provider can stay registered while the nodes run on the CPU.
             opts = placement_session_options() if len(providers) > 1 else None
             extra = {"sess_options": opts} if opts is not None else {}
-            s = ort.InferenceSession(model_path, providers=providers, **extra)
+            try:
+                s = ort.InferenceSession(model_path, providers=providers, **extra)
+            except BaseException:
+                discard_placement_trace(opts)  # no session to read it from
+                raise
             log.info("phase detect: ONNX session using %s", s.get_providers())
             status = session_status(_MODEL, s, available)
             if status["gpu_fallback"]:

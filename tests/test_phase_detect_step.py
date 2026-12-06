@@ -427,3 +427,35 @@ def test_a_person_session_with_its_nodes_on_the_cpu_is_a_fallback(monkeypatch):
     assert status["gpu_fallback"] is True
     assert status["cause"] == "nodes_on_cpu"
     assert phase_detector._SESS_CACHE == {}
+
+
+def test_a_person_session_that_cannot_be_created_leaves_no_trace_folder(
+    monkeypatch, tmp_path
+):
+    from video_grouper.inference import ball_detector, phase_detector
+
+    made = []
+    real = ball_detector.placement_session_options
+
+    def options():
+        opts = real()
+        made.append(opts)
+        return opts
+
+    def refuse(*_a, **_k):
+        raise RuntimeError("bad model")
+
+    monkeypatch.setattr(ball_detector, "placement_session_options", options)
+    monkeypatch.setattr(
+        phase_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", refuse)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    with pytest.raises(RuntimeError, match="bad model"):
+        phase_detector.sess(str(tmp_path / "person.onnx"))
+    from pathlib import Path
+
+    assert made and made[0] is not None
+    assert not Path(made[0].profile_file_prefix).parent.exists()
