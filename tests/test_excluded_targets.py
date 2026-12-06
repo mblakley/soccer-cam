@@ -4336,3 +4336,38 @@ def test_selector_labels_train_only_against_the_game_json_they_were_built_from(
         kts.require_same_game_json({"game_dir": str(tmp_path)}, "l.json")
     src = Path("training/cli/build_selector_labels.py").read_text(encoding="utf-8")
     assert '"game_json_sha256": hashlib.sha256(gj_bytes).hexdigest(),' in src
+
+
+def test_a_selector_export_keeps_its_training_provenance(tmp_path):
+    # round 12 (Codex r11 should-fix 8): the npz carries the pairs it was trained from and the
+    # .pt's digest; the product loader ignores the extra entries
+    import numpy as np
+
+    from video_grouper.inference import ball_selector as bs
+
+    src = Path("training/models/selector_net.py").read_text(encoding="utf-8")
+    assert '"trained_from": np.asarray(json.dumps(rec.get("trained_from")' in src
+    assert '"source_pt_sha256": np.asarray(hashlib.sha256(pt_bytes).hexdigest())' in src
+    n = len(bs.FEATURE_NAMES)
+    h = 8
+    z = np.zeros
+    arrays = {
+        "schema": "selector_net_npz/1",
+        "w0": z((h, n), np.float32),
+        "b0": z(h, np.float32),
+        "w1": z((h, h), np.float32),
+        "b1": z(h, np.float32),
+        "w2": z((h, h), np.float32),
+        "b2": z(h, np.float32),
+        "head_w": z((1, h), np.float32),
+        "head_b": z(1, np.float32),
+        "none_w": z((1, h), np.float32),
+        "none_b": z(1, np.float32),
+        "temperature": np.float32(1.0),
+        "keep": np.ones(n, bool),
+        "feature_names": np.asarray(bs.FEATURE_NAMES),
+        "trained_from": np.asarray(json.dumps([{"labels": "l.json"}])),
+        "source_pt_sha256": np.asarray("a" * 64),
+    }
+    np.savez(tmp_path / "s.npz", **arrays)
+    bs.load_selector(tmp_path / "s.npz")
