@@ -792,6 +792,11 @@ def _main():
         help="low-resolution whole-band pass's dump (proposal arm), e.g. B at 1680 px tiles",
     )
     ap.add_argument(
+        "--expect-lowres-weights-sha",
+        default=None,
+        help="sha256 of the train-yolox checkpoint that must have produced --lowres",
+    )
+    ap.add_argument(
         "--lr-modes", nargs="*", default=[], choices=("replace_sweeps", "every_frame")
     )
     ap.add_argument("--lr-ps", type=int, nargs="+", default=[1, 3, 6])
@@ -851,10 +856,19 @@ def _main():
         "ball_select in --inframe-policies",
     )
     a = ap.parse_args()
-    if a.out and Path(a.out).exists():
+    stale = [
+        p
+        for p in (a.out, f"{a.out}.complete.json", f"{a.out}.inputs.json")
+        if a.out and Path(p).exists()
+    ]
+    if stale:
         raise SystemExit(
-            f"{a.out} exists: rows are appended, so an old file would mix runs; "
-            "remove it or choose a new --out"
+            f"{stale} exist(s): rows are appended and records describe a run, so old "
+            "files would mix runs; remove them or choose a new --out"
+        )
+    if a.lowres and not a.expect_lowres_weights_sha:
+        raise SystemExit(
+            "--lowres needs --expect-lowres-weights-sha (the plan's checkpoint)"
         )
     if (a.lr_cost is not None or a.lr_propose_only) and not a.lr_modes:
         raise SystemExit("--lr-cost / --lr-propose-only need --lr-modes (and --lowres)")
@@ -1083,6 +1097,20 @@ def _main():
         lmeta = json.loads(Path(lpath + ".meta.json").read_text(encoding="utf-8"))
         if not lmeta.get("complete"):
             raise SystemExit(f"{lpath}: its dump never finished (no completion record)")
+        if lmeta.get("legacy_resumed") or not lmeta.get("producer"):
+            raise SystemExit(f"{lpath}: no producer record (a legacy dump was resumed)")
+        prod = lmeta["producer"]
+        if lmeta.get("labeler") != "yolox" or (
+            prod.get("weights_sha256") != a.expect_lowres_weights_sha
+        ):
+            raise SystemExit(
+                f"{lpath}: produced by {lmeta.get('labeler')} "
+                f"{str(prod.get('weights_sha256'))[:16]}, not the expected checkpoint"
+            )
+        if prod.get("partial_checkpoint"):
+            raise SystemExit(
+                f"{lpath}: produced by a partial (smoke / capped) checkpoint"
+            )
         if lmeta.get("game_id") != gj["game_id"]:
             raise SystemExit(
                 f"{lpath}: dump of {lmeta.get('game_id')}, not {gj['game_id']}"

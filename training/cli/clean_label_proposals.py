@@ -244,9 +244,13 @@ def build_yolox(blob: bytes | None = None, *, trained: bool, name: str = ""):
     return model, info
 
 
-def yolox_checkpoint(weights: str) -> tuple[bytes, str]:
-    """A finished ``train-yolox`` checkpoint's bytes and sha256, read once. Refuses a file that
-    its run's completion record (``train_log.json`` beside it, ``complete``) does not name."""
+def yolox_checkpoint(
+    weights: str, allow_partial: bool = False
+) -> tuple[bytes, str, bool]:
+    """A finished ``train-yolox`` checkpoint's bytes, sha256 and ``partial`` flag, read once.
+    Refuses a file that its run's completion record (``train_log.json`` beside it,
+    ``complete``) does not name, and a smoke-subset or time-capped run (``partial``) unless
+    ``allow_partial``."""
     w = Path(weights)
     log_path = w.parent / "train_log.json"
     if not log_path.exists():
@@ -258,14 +262,28 @@ def yolox_checkpoint(weights: str) -> tuple[bytes, str]:
     sha = hashlib.sha256(blob).hexdigest()
     if not log.get("complete") or log.get("best_sha256") != sha:
         raise SystemExit(f"{w}: not the checkpoint its finished run recorded")
-    return blob, sha
+    partial = log.get("partial")
+    if partial is None:
+        raise SystemExit(f"{w}: its run record does not say whether it is partial")
+    if partial and not allow_partial:
+        raise SystemExit(
+            f"{w}: a smoke-subset or time-capped run (partial); not a production proposer "
+            "(--allow-partial-checkpoint to use it anyway)"
+        )
+    return blob, sha, bool(partial)
 
 
 class YOLOXLabeler:
     """A YOLOX-Tiny ball model trained by ``detr_arms train-yolox`` (one class, ball). Takes
     square tiles of one size (the product's 560 px), resized to ``YOLOX_INPUT``."""
 
-    def __init__(self, floor: float, weights: str | None, device: str | None = None):
+    def __init__(
+        self,
+        floor: float,
+        weights: str | None,
+        device: str | None = None,
+        allow_partial: bool = False,
+    ):
         import torch  # noqa: PLC0415
 
         if not weights:
@@ -277,7 +295,7 @@ class YOLOXLabeler:
             raise SystemExit("the yolox labeler found no CUDA device")
         self.torch = torch
         self.dev = device or "cuda"
-        blob, sha = yolox_checkpoint(weights)
+        blob, sha, partial = yolox_checkpoint(weights, allow_partial)
         self.model, info = build_yolox(blob, trained=True, name=weights)
         self.model.to(self.dev).eval()
         self.floor = floor
@@ -292,6 +310,8 @@ class YOLOXLabeler:
         self.provenance = {
             "weights": str(weights),
             "weights_sha256": sha,
+            "partial_checkpoint": partial,
+            "partial_allowed": allow_partial,
             "train_meta": info.get("meta"),
             "input": YOLOX_INPUT,
             "device": self.dev,
@@ -435,7 +455,9 @@ class GDINOLabeler(_HFTextLabeler):
 LABELERS = {
     "rfdetr": lambda floor, w=None, v="Base": RFDETRLabeler(floor, w, v),
     "dfine": lambda floor, w=None, v=None: DFINELabeler(floor, w),
-    "yolox": lambda floor, w=None, v=None: YOLOXLabeler(floor, w),
+    "yolox": lambda floor, w=None, v=None, allow_partial=False: YOLOXLabeler(
+        floor, w, allow_partial=allow_partial
+    ),
     "owlv2": lambda floor, w=None, v=None: OWLv2Labeler(
         "google/owlv2-base-patch16-ensemble", floor
     ),
@@ -575,7 +597,12 @@ def cmd_propose(a) -> None:
             frames = frames[: a.max_frames]
     out = Path(a.out)
     meta_path = Path(str(out) + ".meta.json")
-    lab = LABELERS[a.labeler](a.floor, a.weights, a.variant)
+    lab = LABELERS[a.labeler](
+        a.floor,
+        a.weights,
+        a.variant,
+        **({"allow_partial": True} if a.allow_partial_checkpoint else {}),
+    )
     if getattr(lab, "tile_px", None) and (a.tile != lab.tile_px or a.scale != 1.0):
         # train/serve parity: cut the tiles the model was trained on, at scale 1
         raise SystemExit(
@@ -600,35 +627,21 @@ def cmd_propose(a) -> None:
             if meta_path.exists()
             else None
         )
-        if old is not None and {k: v for k, v in old.items() if k != "complete"} != {
-            k: v for k, v in meta.items() if k != "complete"
-        }:
+        if old is None:
+            if a.labeler == "yolox":
+                raise SystemExit(f"{out} has no {meta_path.name}; it cannot be resumed")
+            # an older dump with no producer record (e.g. a gate item started before records
+            # existed): resumable, but never certified as produced by this run
+            meta |= {"legacy_resumed": True, "producer": None}
+        elif _resume_key(old) != _resume_key(
+            meta | {"legacy_resumed": old.get("legacy_resumed", False)}
+        ):
             raise SystemExit(
                 f"{out} was written by another producer or other arguments"
             )
-        if old is None and a.labeler == "yolox":
-            raise SystemExit(f"{out} has no {meta_path.name}; it cannot be resumed")
-        # keep only whole frames: drop rows after the last _frame marker (cut off mid-write)
-        lines = out.read_text().splitlines()
-        last = max(
-            (
-                i
-                for i, ln in enumerate(lines)
-                if ln.strip() and "_frame" in json.loads(ln)
-            ),
-            default=-1,
-        )
-        if last < len(lines) - 1:
-            print(
-                f"{out}: dropping {len(lines) - 1 - last} partial-frame row(s)",
-                flush=True,
-            )
-            out.write_text("".join(f"{ln}\n" for ln in lines[: last + 1]))
-        for ln in lines[: last + 1]:
-            if ln.strip():
-                r = json.loads(ln)
-                if "_frame" in r:
-                    done.add(int(r["_frame"]))
+        else:
+            meta["legacy_resumed"] = old.get("legacy_resumed", False)
+        done = _resume_whole_frames(out)
     meta_path.write_text(json.dumps(meta, indent=1))
     todo = [g for g in frames if g not in done]
     print(
@@ -709,6 +722,34 @@ def cmd_propose(a) -> None:
         flush=True,
     )
     _finish_proposals(out, meta_path, meta, frames)
+
+
+def _resume_key(m: dict) -> dict:
+    """The fields a resumed dump's producer record must match."""
+    return {k: v for k, v in m.items() if k not in ("complete", "jsonl_sha256")}
+
+
+def _resume_whole_frames(out: Path) -> set[int]:
+    """Truncate ``out`` after its last ``_frame`` marker (a frame cut off mid-write, including
+    a final line cut off mid-JSON) and return the frames already done. A corrupt line before
+    the last marker is not a crash artefact: refuse."""
+    lines = out.read_text(encoding="utf-8").splitlines()
+    parsed: list[dict | None] = []
+    for ln in lines:
+        try:
+            parsed.append(json.loads(ln) if ln.strip() else {})
+        except json.JSONDecodeError:
+            parsed.append(None)
+    last = max((i for i, r in enumerate(parsed) if r and "_frame" in r), default=-1)
+    bad = [i for i, r in enumerate(parsed[: last + 1]) if r is None]
+    if bad:
+        raise SystemExit(f"{out}: unreadable line(s) {bad[:5]} among finished frames")
+    if last < len(lines) - 1:
+        print(
+            f"{out}: dropping {len(lines) - 1 - last} partial-frame line(s)", flush=True
+        )
+        out.write_text("".join(f"{ln}\n" for ln in lines[: last + 1]), encoding="utf-8")
+    return {int(r["_frame"]) for r in parsed[: last + 1] if r and "_frame" in r}
 
 
 def _finish_proposals(out: Path, meta_path: Path, meta: dict, frames) -> None:
@@ -1896,6 +1937,12 @@ def main() -> None:
         "--weights",
         default=None,
         help="fine-tuned checkpoint (rfdetr / dfine / yolox arms)",
+    )
+    p.add_argument(
+        "--allow-partial-checkpoint",
+        action="store_true",
+        help="yolox: accept a smoke-subset or time-capped train-yolox run (recorded in the "
+        "dump's producer record; never for a decision run)",
     )
     p.add_argument(
         "--variant", default="Base", help="rfdetr size: Nano/Small/Medium/Base"
