@@ -247,25 +247,20 @@ def main() -> None:
     if not geom.valid:
         raise SystemExit("dump polygon does not fit a valid homography")
 
-    hb, hn = (
-        dd.load_human_labels(
-            gd / "ball_labels.jsonl", offs, src="human" if args.human_only else None
+    # the committed exclusion list (DECISIONS 2026-12-05 (g)): dropped explicitly, recorded below
+    excl = dd.TargetExclusions()
+    if (gd / "ball_labels.jsonl").exists():
+        hb, hn = dd.load_human_labels(
+            gd / "ball_labels.jsonl",
+            offs,
+            src="human" if args.human_only else None,
+            exclusions=excl,
+            game_id=gj["game_id"],
         )
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
-    from training.cli import selector_guard as sg
-
-    # one read of the exclusion list: the list asserted is the list recorded
-    ex_targets, ex_px, ex_rec = sg.exclusion_list()
-    dd.assert_no_excluded_targets(
-        gj["game_id"],
-        offs,
-        hb,
-        where="build_selector_labels",
-        excluded=(ex_targets, ex_px),
-    )
-    labels_digest = sg.human_labels_digest(hb, hn)
+    else:
+        excl.require_no_entries(gj["game_id"])
+        hb, hn = {}, set()
+    labels_digest = None
     if args.human_only:
         from training.cli import selector_guard as sg
 
@@ -275,27 +270,28 @@ def main() -> None:
             )
         if args.fullgame_dir:
             raise SystemExit("--human-only needs a --dump pickle (it is bound by hash)")
+        labels_digest = sg.human_labels_digest(hb, hn)
         if d.get("game_id") is not None and d.get("game_id") != gj.get("game_id"):
             raise SystemExit(
                 f"dump {args.dump} is of {d.get('game_id')!r}, not {gj.get('game_id')!r}"
             )
         # identity by content: the dump's embedded GT balls must be exactly this game's
         # person-made ball labels (frames and coordinates); legacy dumps record no game_id. A
-        # dump made before excluded rows were dropped from ball_labels.jsonl still holds them:
-        # those (and only those) are set aside before comparing.
+        # dump made before the exclusion list still holds listed points in its GT: the listed
+        # frames are set aside on both sides (the list's own frames, TargetExclusions)
+        listed = excl.listed_frames(offs)
         dump_balls = {
             int(g): (float(xy[0]), float(xy[1])) for g, xy in d.get("balls", {}).items()
         }
-        ex_in_dump = sg.excluded_frames(
-            str(gj.get("game_id")), offs, dump_balls, ex_targets, ex_px
-        )
-        dump_balls = {g: xy for g, xy in dump_balls.items() if g not in ex_in_dump}
+        n_listed_in_dump = sum(1 for g in dump_balls if g in listed)
         print(
-            f"excluded targets ({ex_rec['sha256'][:12]}): {len(ex_in_dump)} in the dump's GT, "
-            "set aside; 0 in the labels (asserted above)",
+            f"excluded targets ({excl.sha256[:12]}): {n_listed_in_dump} listed frame(s) in the "
+            "dump's GT set aside for the identity check",
             flush=True,
         )
-        if dump_balls != {g: (float(x), float(y)) for g, (x, y) in hb.items()}:
+        if {g: xy for g, xy in dump_balls.items() if g not in listed} != {
+            g: (float(x), float(y)) for g, (x, y) in hb.items() if g not in listed
+        }:
             raise SystemExit(
                 f"dump {args.dump}: its GT balls are not {gj.get('game_id')}'s person-made "
                 "ball labels (a dump of another game, or the labels changed since the dump)"
@@ -319,6 +315,8 @@ def main() -> None:
             human_novis=hn,
             conf_floor=args.conf_floor,
         )
+        # with a listed verdict gone, the reference track must not supply that frame's label
+        reference_model = excl.drop_final_labels(gj["game_id"], offs, reference_model)
     labels, stats = snap_reference_model_to_candidates(
         d["ef"],
         d["cands"],
@@ -345,9 +343,6 @@ def main() -> None:
         "dump_sha256": src_hash,
         "dump_balls_sha256": sg.balls_digest(d["balls"]) if args.human_only else None,
         "human_labels_sha256": labels_digest if args.human_only else None,
-        "excluded_targets": (
-            {**ex_rec, "n_in_dump_gt": len(ex_in_dump)} if args.human_only else None
-        ),
         "game_dir": str(gd),
         "params": {
             "snap_m": args.snap_m,
@@ -357,6 +352,7 @@ def main() -> None:
             "gold_weight": args.gold_weight,
             "conf_floor": args.conf_floor,
             "human_only": bool(args.human_only),
+            "excluded_targets": excl.summary(),
         },
         "stats": stats,
         "labels": {str(i): [c, w] for i, (c, w) in sorted(labels.items())},

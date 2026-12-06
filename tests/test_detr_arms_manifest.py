@@ -15,11 +15,18 @@ GAMES = ["heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28"]
 VAL = ["flash__2026.05.09_vs_Cleveland_Force_SC_White_home"]
 
 
+def _applied():
+    ex = dd.TargetExclusions()
+    ex.start_game({})  # a build that loaded no listed game
+    ex.finish_game()
+    return da._exclusion_record(ex)
+
+
 def _tiles(tmp_path, record=None, holdout=da.GATE_GAMES, image_game=None):
     m = {
         "tile": da.TILE,
         "args": {"games": GAMES, "val": VAL, "holdout": list(holdout)},
-        "excluded_targets": record or da._exclusion_record(),
+        "excluded_targets": record or _applied(),
         "annotations_sha256": {},
         "images_sha256": {},
     }
@@ -39,7 +46,7 @@ def _tiles(tmp_path, record=None, holdout=da.GATE_GAMES, image_game=None):
 
 def test_current_exclusion_list_passes(tmp_path):
     m, data = da.verify_tile_manifest(_tiles(tmp_path))
-    assert m["excluded_targets"]["n_targets"] == 22
+    assert m["excluded_targets"]["n_targets"] == 42
     assert set(data) == {"train", "valid"}
 
 
@@ -49,9 +56,15 @@ def test_missing_manifest_refused(tmp_path):
 
 
 def test_stale_exclusion_list_refused(tmp_path):
-    rec = da._exclusion_record() | {"sha256": "0" * 64}
-    with pytest.raises(SystemExit, match="rebuild the tiles"):
+    rec = _applied() | {"sha256": "0" * 64}
+    with pytest.raises(SystemExit, match="Rebuild it"):
         da.verify_tile_manifest(_tiles(tmp_path, rec))
+
+
+def test_unapplied_record_refused(tmp_path):
+    # the list was loaded but no data went through it (code-review finding)
+    with pytest.raises(SystemExit, match="no data went"):
+        da.verify_tile_manifest(_tiles(tmp_path, _applied() | {"applied": False}))
 
 
 def test_edited_annotations_refused(tmp_path):
@@ -104,13 +117,27 @@ def test_yolox_checkpoint_needs_completion_record(tmp_path):
     w.write_bytes(b"weights")
     with pytest.raises(SystemExit, match="no train_log"):
         clp.yolox_checkpoint(str(w))
-    log = {"complete": True, "best_sha256": "0" * 64}
+    log = {"complete": True, "best_sha256": "0" * 64, "partial": False}
     (tmp_path / "train_log.json").write_text(json.dumps(log))
     with pytest.raises(SystemExit, match="not the checkpoint"):
         clp.yolox_checkpoint(str(w))
     log["best_sha256"] = da._sha256(w)
     (tmp_path / "train_log.json").write_text(json.dumps(log))
     assert clp.yolox_checkpoint(str(w))[1] == log["best_sha256"]
+
+
+def test_partial_checkpoint_refused_unless_allowed(tmp_path):
+    w = tmp_path / "best.pth"
+    w.write_bytes(b"weights")
+    log = {"complete": True, "best_sha256": da._sha256(w), "partial": True}
+    (tmp_path / "train_log.json").write_text(json.dumps(log))
+    with pytest.raises(SystemExit, match="partial"):
+        clp.yolox_checkpoint(str(w))
+    assert clp.yolox_checkpoint(str(w), allow_partial=True)[2] is True
+    del log["partial"]
+    (tmp_path / "train_log.json").write_text(json.dumps(log))
+    with pytest.raises(SystemExit, match="whether it is partial"):
+        clp.yolox_checkpoint(str(w), allow_partial=True)
 
 
 def test_unfinished_proposals_get_no_completion_record(tmp_path):
@@ -141,7 +168,7 @@ def test_replay_refuses_existing_out(tmp_path, monkeypatch):
     old.write_text("{}\n")
     argv = ["x", "--game-dir", "g", "--cands", "props:c", "--out", str(old)]
     monkeypatch.setattr(sys, "argv", argv)
-    with pytest.raises(SystemExit, match="exists"):
+    with pytest.raises(SystemExit, match="exist"):
         tps.main()
 
 
@@ -161,3 +188,60 @@ def test_truth_can_be_human_rows_only():
     text = io.StringIO("".join(json.dumps(r) + "\n" for r in rows))
     balls, _ = dd.load_human_labels(text, {"s": 0}, src="human")
     assert balls == {1: (5.0, 5.0)}
+
+
+def _dump(path, lines):
+    path.write_text("".join(ln + chr(10) for ln in lines), encoding="utf-8")
+
+
+def test_resume_survives_final_line_cut_mid_json(tmp_path):
+    out = tmp_path / "p.jsonl"
+    row = json.dumps({"seg": "s", "f": 0, "x": 1, "y": 2, "conf": 0.9})
+    _dump(out, [row, json.dumps({"_frame": 7, "n": 1}), row, '{"seg": "s", "f'])
+    assert clp._resume_whole_frames(out) == {7}
+    assert out.read_text(encoding="utf-8").count(chr(10)) == 2
+
+
+def test_resume_refuses_corrupt_line_among_finished_frames(tmp_path):
+    out = tmp_path / "p.jsonl"
+    _dump(out, ["{bad", json.dumps({"_frame": 7, "n": 0})])
+    with pytest.raises(SystemExit, match="unreadable"):
+        clp._resume_whole_frames(out)
+
+
+def test_resume_key_ignores_completion_fields():
+    m = {"labeler": "yolox", "args": {"tile": 560}, "complete": False}
+    done = m | {"complete": True, "jsonl_sha256": "ab"}
+    assert clp._resume_key(m) == clp._resume_key(done)
+    assert clp._resume_key(m) != clp._resume_key(m | {"labeler": "rfdetr"})
+
+
+def test_budget_recall_penalises_firing_everywhere():
+    pos = [0.9, 0.8, 0.7, 0.2]
+    quiet_neg = [0.05] * 17 + [0.3, 0.5, 0.95]  # 2 of 20 may fire: t just above 0.3
+    loud_neg = [0.99] * 20  # fires on every negative tile
+    rec_q, t_q = da.val_recall_at_budget(pos, quiet_neg)
+    rec_l, t_l = da.val_recall_at_budget(pos, loud_neg)
+    assert 0.3 < t_q < 0.5 and rec_q == 0.75
+    assert t_l > 0.99 and rec_l == 0.0
+
+
+def test_budget_recall_needs_negatives():
+    with pytest.raises(SystemExit, match="no negative"):
+        da.val_recall_at_budget([0.9], [])
+
+
+def test_replay_refuses_stale_completion_record(tmp_path, monkeypatch):
+    out = tmp_path / "grid.jsonl"
+    (tmp_path / "grid.jsonl.complete.json").write_text("{}")
+    argv = ["x", "--game-dir", "g", "--cands", "props:c", "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit, match="exist"):
+        tps.main()
+
+
+def test_replay_lowres_needs_expected_checkpoint(monkeypatch):
+    argv = ["x", "--game-dir", "g", "--cands", "props:c", "--lowres", "props:l"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit, match="expect-lowres-weights-sha"):
+        tps.main()

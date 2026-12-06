@@ -52,20 +52,10 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _exclusion_record() -> dict:
-    """The exclusion list a build was guarded against (DECISIONS 2026-12-05): file sha256 + count."""
-    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
-
-    blob = (
-        dd.EXCLUDED_TARGETS_PATH.read_bytes()
-    )  # hashed and parsed from the same bytes
-    doc = json.loads(blob)
-    return {
-        "path": dd.EXCLUDED_TARGETS_PATH.name,
-        "sha256": hashlib.sha256(blob).hexdigest(),
-        "n_targets": len(doc["targets"]),
-        "match_px": float(doc["_meta"]["match_px"]),
-    }
+def _exclusion_record(excl) -> dict:
+    """The exclusion list a build applied (DECISIONS 2026-12-05 (g)): file sha256, entry count
+    and the rows it dropped per game (``TargetExclusions.summary``)."""
+    return {"path": excl.path.name, **excl.summary()}
 
 
 def _images_digest(tiles: Path, split: str, images: list[dict]) -> str:
@@ -88,15 +78,10 @@ def verify_tile_manifest(tiles: Path) -> tuple[dict, dict[str, dict]]:
             f"{tiles}: no {MANIFEST}; train only on a tile set built by `detr_arms tiles`, "
             "which applies the exclusion list (DECISIONS 2026-12-05)"
         )
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
     m = json.loads(mf.read_text(encoding="utf-8"))
-    now = _exclusion_record()
-    got = m.get("excluded_targets") or {}
-    if got.get("sha256") != now["sha256"] or got.get("n_targets") != now["n_targets"]:
-        raise SystemExit(
-            f"{tiles}: built against exclusion list {str(got.get('sha256'))[:16]} "
-            f"({got.get('n_targets')} targets), current is {now['sha256'][:16]} "
-            f"({now['n_targets']}); rebuild the tiles"
-        )
+    dd.require_exclusion_record(m.get("excluded_targets"), f"tiles {tiles}")
     _check_gate_holdout(
         m["args"].get("games", []), m["args"].get("val", []), m["args"]["holdout"]
     )
@@ -160,8 +145,7 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
-    # the inputs the labels are built from, recorded before the build reads them
-    excl_before = _exclusion_record()
+    excl = dd.TargetExclusions()  # the list's bytes, read once: hashed and parsed
     sources = {
         c["game_id"]: {
             k: _sha256(Path(c[k]))
@@ -171,12 +155,16 @@ def cmd_tiles(a) -> None:
         for c in cfgs
     }
     games = dd.build_reference_label_games(
-        cfgs, base_stride=a.base_stride, report=True, direct=a.direct_labels
+        cfgs,
+        base_stride=a.base_stride,
+        report=True,
+        direct=a.direct_labels,
+        exclusions=excl,
     )
     built = {gm["game_id"] for gm in games}
     if built != keep:
         raise SystemExit(f"games that produced no labels: {sorted(keep - built)}")
-    if _exclusion_record() != excl_before:
+    if dd.TargetExclusions().sha256 != excl.sha256:
         raise SystemExit("excluded_targets.json changed during the build; rebuild")
     out = Path(a.out)
     if out.exists() and any(out.iterdir()):
@@ -270,15 +258,15 @@ def cmd_tiles(a) -> None:
                 n_img += 1
     for s, d in coco.items():
         (out / s / "_annotations.coco.json").write_text(json.dumps(d))
-    # build_reference_label_games has already hard-failed on any excluded target
-    # (assert_no_excluded_targets); record which list guarded this build
+    # build_reference_label_games dropped the listed rows (logged); record the list and what it
+    # dropped per game
     (out / MANIFEST).write_text(
         json.dumps(
             {
                 "schema": "detr_arms_tiles/1",
                 "args": {k: v for k, v in vars(a).items() if k != "func"},
                 "tile": TILE,
-                "excluded_targets": excl_before,
+                "excluded_targets": _exclusion_record(excl),
                 "label_sources_sha256": sources,
                 "images_sha256": {
                     s: _images_digest(out, s, d["images"]) for s, d in coco.items()
@@ -508,23 +496,42 @@ def _yolox_batch(tiles: Path, split: str, items, anns, inp: int, rng, augment: b
     return np.stack(xs), tgt
 
 
-def _yolox_val_recall(
-    model, tiles: Path, d: dict, dev, inp: int, thr: float, radius: float
-):
-    """(share of validation balls with a detection (score >= thr) within ``radius`` tile px,
-    share of tiles whose top-scoring detection lies outside the tile: a divergence check)."""
+NEG_FIRE_BUDGET = 0.10  # checkpoint criterion: at most 10% of negative val tiles fire
+
+
+def val_recall_at_budget(pos_hits, neg_max, budget: float = NEG_FIRE_BUDGET):
+    """The pre-declared checkpoint criterion (EXP-BALL-81). ``neg_max``: each negative
+    validation tile's top score. ``pos_hits``: for each validation ball, the top score of any
+    detection within the radius of it. The threshold ``t`` is the lowest at which at most
+    ``budget`` of the negative tiles have a detection >= t; returns ``(recall at t, t)``. An
+    epoch that fires everywhere gets a high ``t`` and so a low recall."""
+    neg = np.sort(np.asarray(neg_max, float))
+    if not len(neg):
+        raise SystemExit("validation has no negative tile: the criterion needs them")
+    k = int(np.floor(budget * len(neg)))  # this many negatives may fire
+    t = float(np.nextafter(neg[len(neg) - k - 1], np.inf)) if k < len(neg) else 0.0
+    ph = np.asarray(pos_hits, float)
+    return float((ph >= t).mean()), t
+
+
+def _yolox_val_recall(model, tiles: Path, d: dict, dev, inp: int, radius: float):
+    """Validation pass: ``(recall at the negative-tile budget, its threshold, recall at score
+    >= 0.3, share of tiles whose top detection lies outside the tile: a divergence check)``.
+    "Within ``radius``" is Euclidean distance in tile px from the ball's centre."""
     import torch  # noqa: PLC0415
 
     anns: dict[int, list] = {}
     for an in d["annotations"]:
         anns.setdefault(an["image_id"], []).append(an)
-    pos = [im for im in d["images"] if im["id"] in anns]
-    if not pos:
+    if not any(im["id"] in anns for im in d["images"]):
         raise SystemExit("validation has no tile with a ball")
-    hit = n = outside = 0
+    pos_hits: list[float] = []
+    neg_max: list[float] = []
+    outside = 0
     model.eval()
-    for i in range(0, len(pos), 16):
-        items = pos[i : i + 16]
+    ims = d["images"]
+    for i in range(0, len(ims), 16):
+        items = ims[i : i + 16]
         x, _ = _yolox_batch(tiles, "valid", items, anns, inp, None, False)
         with torch.no_grad():
             o = model(torch.from_numpy(x).to(dev)).cpu().numpy()
@@ -533,18 +540,17 @@ def _yolox_val_recall(
             sc = p[:, 4] * p[:, 5]
             top = p[int(np.argmax(sc))]
             outside += not (0 <= top[0] <= inp and 0 <= top[1] <= inp)
-            keep = p[sc >= thr]
+            if im["id"] not in anns:
+                neg_max.append(float(sc.max()))
+                continue
             for an in anns[im["id"]]:
                 bx, by, bw, bh = an["bbox"]
                 cx, cy = (bx + bw / 2) * s, (by + bh / 2) * s
-                n += 1
-                hit += bool(
-                    (
-                        (np.abs(keep[:, 0] - cx) <= radius * s)
-                        & (np.abs(keep[:, 1] - cy) <= radius * s)
-                    ).any()
-                )
-    return (hit / n if n else 0.0), (outside / len(pos) if pos else 0.0)
+                near = np.hypot(p[:, 0] - cx, p[:, 1] - cy) <= radius * s
+                pos_hits.append(float(sc[near].max()) if near.any() else 0.0)
+    rec, t = val_recall_at_budget(pos_hits, neg_max)
+    rec03 = float((np.asarray(pos_hits) >= 0.3).mean())
+    return rec, t, rec03, outside / len(ims)
 
 
 def cmd_train_yolox(a) -> None:
@@ -657,14 +663,16 @@ def cmd_train_yolox(a) -> None:
             if time.time() - t0 > a.max_minutes * 60:
                 capped = True
                 break
-        rec, outside = _yolox_val_recall(
-            ema.ema, tiles, data["valid"], dev, a.input, 0.3, 8.0
+        rec, thr, rec03, outside = _yolox_val_recall(
+            ema.ema, tiles, data["valid"], dev, a.input, 8.0
         )
         log.append(
             {
                 "epoch": epoch,
                 "loss": round(tot / max(1, i + 1), 3),
-                "val_recall": round(rec, 3),
+                "val_recall_at_budget": round(rec, 3),
+                "budget_threshold": round(thr, 4),
+                "val_recall_at_0.3": round(rec03, 3),
                 "top_outside_tile": round(outside, 3),
                 "lr": round(lr, 6),
                 "min": round((time.time() - t0) / 60, 1),
@@ -694,6 +702,10 @@ def cmd_train_yolox(a) -> None:
             {
                 "complete": True,
                 "stopped_by_time_cap": capped,
+                # a smoke subset or an unfinished schedule is not a production proposer
+                "partial": bool(capped or a.max_images),
+                "max_images": a.max_images,
+                "criterion": f"recall within 8 px at <= {NEG_FIRE_BUDGET:.0%} negative tiles firing",
                 "best_val_recall": best,
                 "best_sha256": best_sha,
                 "epochs": log,

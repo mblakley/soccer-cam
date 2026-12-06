@@ -20,6 +20,7 @@ import argparse
 import json
 from pathlib import Path
 
+from training.data_prep import reference_label_dataset as dd
 from training.data_prep.heatmap_dataset import HeatmapCropDataset
 
 # 05-27 sets share the (human-corrected) autocam-keypoint polygon; Irondequoit
@@ -53,11 +54,21 @@ def _is_held_out(name: str, clip: str = "") -> bool:
     return any(t in n or t in c for t in HELD_OUT_TOKENS)
 
 
-def _ball_labels(labels_path: Path) -> dict[int, tuple[float, float]]:
+def _ball_labels(
+    labels_path: Path,
+    excl: dd.TargetExclusions | None = None,
+    manifest: dict | None = None,
+) -> dict[int, tuple[float, float]]:
     if not labels_path.exists():
         return {}
     out = {}
-    for label in json.loads(labels_path.read_text()):
+    clicks = json.loads(labels_path.read_text())
+    if excl is not None:
+        # a set's clicks bypass load_human_labels: drop listed clicks saved here too; the set's
+        # identity comes from its manifest
+        name = excl.set_identity(labels_path.parent, manifest or {})
+        clicks = excl.filter_set_clicks(name, clicks)
+    for label in clicks:
         if label.get("action") == "ball" and label.get("x") is not None:
             out[int(label["frame_idx"])] = (float(label["x"]), float(label["y"]))
     return out
@@ -72,7 +83,9 @@ def _set_polygon(name: str) -> list:
 
 
 def assemble_games(
-    far_label_dir: str, include_sets: list[str] | None = None
+    far_label_dir: str,
+    include_sets: list[str] | None = None,
+    excl: dd.TargetExclusions | None = None,
 ) -> list[dict]:
     """Build game specs from the far-label sets.
 
@@ -81,9 +94,12 @@ def assemble_games(
     set's field polygon comes from :data:`SET_POLYGONS`. ``include_sets`` (set-dir
     names) restricts to those sets; ``None`` = every set with labels. The held-out
     Spencerport eval is ALWAYS excluded from training (hard assert) — it is the GT.
+    The exclusion list applies to every set's clicks (``excl``; pass one to record it).
     """
+    excl = excl if excl is not None else dd.TargetExclusions()
     root = Path(far_label_dir)
     want = set(include_sets) if include_sets else None
+    listed = excl.sets
     games = []
     for d in sorted(root.iterdir()):
         man = d / "manifest.json"
@@ -91,12 +107,18 @@ def assemble_games(
             continue
         if want is not None and d.name not in want:
             continue
+        if d.name in listed:
+            # these sets read clicks straight from labels.json, past load_human_labels: a set
+            # on the exclusion list (DECISIONS 2026-12-05 (g)) must not reappear here
+            raise dd.ExcludedTargetError(
+                f"{d}: review set is on the exclusion list; refusing to train on it"
+            )
         m = json.loads(man.read_text())
         if _is_held_out(d.name, m.get("clip", "")):
             # CRITICAL eval-leak guard: spc_normal1 (+ any Spencerport set) is the
             # held-out evaluation GT and must never be trained on.
             continue
-        labels = _ball_labels(d / "labels.json")
+        labels = _ball_labels(d / "labels.json", excl, m)
         if not labels:
             continue
         games.append(
@@ -432,7 +454,8 @@ def main():
 
     out = Path(args.out)
     if args.rebuild or not (out / "index.json").exists():
-        games = assemble_games(args.far_label_dir)
+        excl = dd.TargetExclusions()
+        games = assemble_games(args.far_label_dir, excl=excl)
         val_ids = {g["game_id"] for g in games if g["split"] == "val"}
         print(f"assembled {len(games)} games; val={val_ids}", flush=True)
         summary = build_heatmap_crops(
@@ -443,13 +466,26 @@ def main():
             val_game_ids=val_ids,
             record_depth=far_on or dyn_on,
             geo_channel=geo_on,
+            excluded_targets=excl.summary(),
         )
         print("dataset:", summary, flush=True)
 
+    # the EXACT index this run trains on (a pinned --index-version included) must carry a record
+    # of the CURRENT exclusion list for its build, every mining round and every human-crop
+    # append (DECISIONS 2026-12-05 (g)); anything older is refused, never reused
+    from training.data_prep.store_versions import resolve_index
+
+    trained_index, _v, _s = resolve_index(out, args.index_version)
+    dd.require_store_exclusions(
+        trained_index, f"crop store {out} (index v{_v or 'current'})"
+    )
+    assert isinstance(
+        trained_index, dict
+    )  # require_store_exclusions refuses a bare list
     # gray3geo <-> geo store must agree BOTH ways: a 3-ch store under gray3geo
     # feeds the net a missing channel; a 4-ch geo store under gray3 crashes the
     # first conv at best and silently retrains on geometry at worst.
-    store_summary = json.loads((out / "index.json").read_text()).get("summary", {})
+    store_summary = trained_index.get("summary", {})
     store_geo = bool(store_summary.get("geo_channel"))
     if geo_on != store_geo:
         raise SystemExit(

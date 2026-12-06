@@ -237,7 +237,6 @@ def ensure_labels(gid, d, dump) -> None:
             human_only=True,
             dump_hash=h,
             dump_game_id=sg.dump_identity(pre, payload),
-            exclusion_sha256=sg.exclusion_list()[2]["sha256"],
             labels_digest=sg.current_human_labels_digest(d),
         )
 

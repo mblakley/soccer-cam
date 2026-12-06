@@ -48,11 +48,7 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.roi_tracking_sim import RADII, gate, score
-from training.cli.selector_guard import (
-    excluded_frames,
-    exclusion_list,
-    label_rows_digest,
-)
+from training.cli.selector_guard import label_rows_digest
 
 BALL_M = 0.22  # ball diameter in meters, turns expected ball px into px per meter
 GAME_FRAMES = 105_138  # a 90-minute game at 19.47 fps
@@ -808,6 +804,11 @@ def _main():
         help="low-resolution whole-band pass's dump (proposal arm), e.g. B at 1680 px tiles",
     )
     ap.add_argument(
+        "--expect-lowres-weights-sha",
+        default=None,
+        help="sha256 of the train-yolox checkpoint that must have produced --lowres",
+    )
+    ap.add_argument(
         "--lr-modes", nargs="*", default=[], choices=("replace_sweeps", "every_frame")
     )
     ap.add_argument("--lr-ps", type=int, nargs="+", default=[1, 3, 6])
@@ -867,10 +868,19 @@ def _main():
         "ball_select in --inframe-policies",
     )
     a = ap.parse_args()
-    if a.out and Path(a.out).exists():
+    stale = [
+        p
+        for p in (a.out, f"{a.out}.complete.json", f"{a.out}.inputs.json")
+        if a.out and Path(p).exists()
+    ]
+    if stale:
         raise SystemExit(
-            f"{a.out} exists: rows are appended, so an old file would mix runs; "
-            "remove it or choose a new --out"
+            f"{stale} exist(s): rows are appended and records describe a run, so old "
+            "files would mix runs; remove them or choose a new --out"
+        )
+    if a.lowres and not a.expect_lowres_weights_sha:
+        raise SystemExit(
+            "--lowres needs --expect-lowres-weights-sha (the plan's checkpoint)"
         )
     if (a.lr_cost is not None or a.lr_propose_only) and not a.lr_modes:
         raise SystemExit("--lr-cost / --lr-propose-only need --lr-modes (and --lowres)")
@@ -893,24 +903,20 @@ def _main():
     lb = gd / "ball_labels.jsonl"
     lbb = lb.read_bytes()
     INPUT_SHA256[str(lb)] = hashlib.sha256(lbb).hexdigest()
+    # evaluation truth obeys the exclusion ruling too (DECISIONS 2026-12-05 (g)): the loader drops
+    # the listed rows; the list is hashed from the bytes it parsed (TargetExclusions)
+    ex = dd.TargetExclusions()
+    INPUT_SHA256[str(ex.path)] = ex.sha256
     balls, _ = dd.load_human_labels(
-        io.StringIO(lbb.decode("utf-8")), seg_off, src="human"
+        io.StringIO(lbb.decode("utf-8")),
+        seg_off,
+        src="human",
+        exclusions=ex,
+        game_id=gj["game_id"],
     )
+    balls = ex.drop_final_labels(gj["game_id"], seg_off, balls)
     if not balls:
         raise SystemExit(f"{lb}: no human ball labels")
-    # evaluation truth obeys the exclusion ruling too (DECISIONS 2026-12-05): the listed
-    # targets are dropped from every truth set, counted, and the list (one read of its bytes)
-    # is recorded in each row
-    ex_targets, ex_px, ex_rec = exclusion_list()
-    INPUT_SHA256[str(dd.EXCLUDED_TARGETS_PATH)] = ex_rec["sha256"]
-    ex = excluded_frames(gj["game_id"], seg_off, balls, ex_targets, ex_px)
-    balls = {g: xy for g, xy in balls.items() if g not in ex}
-    ex_rec = {**ex_rec, "n_dropped_from_truth": len(ex)}
-    print(
-        f"excluded targets ({ex_rec['sha256'][:12]}): {len(ex)} dropped from "
-        f"{gj['game_id']}'s truth",
-        flush=True,
-    )
 
     raw, stride = load_source(a.cands, seg_off)
     if a.range:
@@ -1100,6 +1106,20 @@ def _main():
         lmeta = json.loads(Path(lpath + ".meta.json").read_text(encoding="utf-8"))
         if not lmeta.get("complete"):
             raise SystemExit(f"{lpath}: its dump never finished (no completion record)")
+        if lmeta.get("legacy_resumed") or not lmeta.get("producer"):
+            raise SystemExit(f"{lpath}: no producer record (a legacy dump was resumed)")
+        prod = lmeta["producer"]
+        if lmeta.get("labeler") != "yolox" or (
+            prod.get("weights_sha256") != a.expect_lowres_weights_sha
+        ):
+            raise SystemExit(
+                f"{lpath}: produced by {lmeta.get('labeler')} "
+                f"{str(prod.get('weights_sha256'))[:16]}, not the expected checkpoint"
+            )
+        if prod.get("partial_checkpoint"):
+            raise SystemExit(
+                f"{lpath}: produced by a partial (smoke / capped) checkpoint"
+            )
         if lmeta.get("game_id") != gj["game_id"]:
             raise SystemExit(
                 f"{lpath}: dump of {lmeta.get('game_id')}, not {gj['game_id']}"
@@ -1115,6 +1135,7 @@ def _main():
         lowres = gate(lowres_raw, geom)
 
     a.truth_parsed, pols = None, []
+    n_truth_dropped = None
     if a.truth_labels:
         tb = Path(a.truth_labels).read_bytes()
         INPUT_SHA256[a.truth_labels] = hashlib.sha256(tb).hexdigest()
@@ -1124,13 +1145,14 @@ def _main():
             for r in truth
             if r.get("action") == "ball" and r.get("x") is not None
         }
-        ex_t = excluded_frames(gj["game_id"], seg_off, tballs, ex_targets, ex_px)
+        # the list's frames, as for the human truth (TargetExclusions.drop_final_labels)
+        ex_t = set(tballs) & ex.listed_frames(seg_off)
         a.truth_parsed = [
             r
             for r in truth
             if not (r.get("action") == "ball" and int(r["frame_idx"]) in ex_t)
         ]
-        ex_rec = {**ex_rec, "n_dropped_from_truth_labels": len(ex_t)}
+        n_truth_dropped = len(ex_t)
         print(f"excluded targets: {len(ex_t)} dropped from --truth-labels", flush=True)
     if a.inframe_policies:
         pb = Path(a.inframe_policies).read_bytes()
@@ -1180,7 +1202,7 @@ def _main():
             (scale_srcs, scale_raw, scale_px),
             lowres,
             lowres_raw,
-            excluded=ex_rec,
+            excluded={**ex.summary(), "truth_labels_dropped": n_truth_dropped},
         )
         return a
     shard_i, shard_n = (int(v) for v in a.shard.split("/"))

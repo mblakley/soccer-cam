@@ -354,12 +354,14 @@ split, others are from Fairport 05.30, Irondequoit 06.04 and Pittsford 05.07. B 
 because it was trained before the ruling; YOLOX must not. So:
 - **The tiles are rebuilt** with `detr_arms tiles`, using B's games, validation game, hold-outs
   and label source (`dets_link_k1b6s15m0.7g15_reviewed`, `--direct-labels`).
-  - The build goes through `build_reference_label_games`, which hard-fails on any target in
-    `training/data_prep/excluded_targets.json` (`assert_no_excluded_targets`; it never filters
-    silently). So the build can only run after the excluded rows are dropped from those four
-    games' `ball_labels.jsonl`, as the ruling requires.
-  - It writes `build_manifest.json`: build arguments, the exclusion list's sha256 and count, the
-    per-split annotation sha256s and the counts.
+  - The build goes through `build_reference_label_games`, which drops every row in
+    `training/data_prep/excluded_targets.json` explicitly (`TargetExclusions`). Each dropped row
+    is logged.
+  - The build hard-fails if the list is unusable, a listed row is missing or a match is ambiguous.
+    The append-only `ball_labels.jsonl` stores are never edited (DECISIONS 2026-12-05 (g)
+    addendum; this replaced the first guard, which hard-failed on presence).
+  - It writes `build_manifest.json`: build arguments, the games, the exclusion list's sha256 and
+    count with the rows dropped per game, the per-split annotation sha256s and the counts.
 - **The trainer checks the manifest.** `train-yolox` refuses a tile set unless:
   - its manifest exists;
   - the manifest's exclusion record matches the repository's current list (so a set built
@@ -430,13 +432,30 @@ because it was trained before the ruling; YOLOX must not. So:
   - finishes with a completion record (`train_log.json`: `complete`, `best_sha256`,
     `stopped_by_time_cap`, and every input hash).
 - `YOLOXLabeler` loads only a checkpoint whose bytes hash to that record.
+  - It refuses a `partial` run (a `--max-images` smoke subset or one stopped by the time cap,
+    i.e. an unfinished schedule) unless `--allow-partial-checkpoint` is given.
+  - That choice is written into the dump's producer record, and the replay refuses such a dump
+    for any decision.
 - `propose` writes a producer record beside its dump (`.meta.json`: labeler, weights sha256,
-  arguments). It refuses to resume under a different producer, and it truncates a frame cut off
-  mid-write before resuming. It marks the dump complete only when every requested frame is
-  present, with the file's sha256.
-- `tile_policy_sim` refuses a proposal dump with no completion record, of another game, or
-  changed since. It refuses an existing `--out`, because rows are appended. It writes
-  `<out>.inputs.json` with the sha256 of every input, each hashed from the bytes it parsed.
+  arguments).
+  - It refuses to resume under a different producer.
+  - It truncates a frame cut off mid-write before resuming, including a final line cut off
+    mid-JSON. A corrupt line among finished frames refuses.
+  - A dump with no record (an older gate dump) can still be resumed, but it is marked
+    `legacy_resumed` with no producer. It is never certified as this run's.
+  - It marks the dump complete only when every requested frame is present, with the file's
+    sha256.
+- `tile_policy_sim --lowres` needs `--expect-lowres-weights-sha` (the trained checkpoint's
+  sha256, set here once training finishes). It refuses a proposal dump that:
+  - has no completion record;
+  - is `legacy_resumed`, or has no producer;
+  - was not made by `yolox` with that checkpoint, or was made by a partial checkpoint;
+  - is of another game, or has changed since.
+- `tile_policy_sim` also:
+  - refuses if `--out`, `<out>.complete.json` or `<out>.inputs.json` already exists;
+  - writes `<out>.inputs.json` with the sha256 of every input, each hashed from the bytes it
+    parsed;
+  - writes `<out>.complete.json` last.
 - Scoring truth is `src: human` rows only. Spencerport's file also holds 82 `src: autocam` ball
   rows; see the EXP-BALL-75 amendment.
 
@@ -449,6 +468,15 @@ because it was trained before the ruling; YOLOX must not. So:
   The manifest is verified first, but not on the same read.
 - B's own candidate dumps (gate items 008d and 008e, running now on the older code) have no
   producer record. They are checked by frame coverage only.
+- Other tools load `ball_labels.jsonl` without a source filter (the review gate's list):
+  - `clean_label_proposals --frames grid` (frame choice);
+  - `gt_near_far`;
+  - `validate_tracker`;
+  - `replay_fullgame`.
+
+  No number in this experiment comes from them: the dumps use the in-play stride frames, and
+  scoring is `tile_policy_sim`, which now filters. The gate scores from its truth set's own
+  labels, not from this file.
 
 **Model and training (`detr_arms train-yolox`).**
 - Init: the official COCO `yolox_tiny.pth` (YOLOX release 0.1.1rc0, sha256 `9de513de589ac98b...`).
@@ -457,8 +485,20 @@ because it was trained before the ruling; YOLOX must not. So:
 - Augmentation: HSV jitter and horizontal flip. Mosaic and mixup are off, because they shrink or
   blend a 4-8 px ball.
 - Optimiser, as YOLOX's recipe: SGD (lr 0.01 per 64 images), quadratic warm-up over 5 epochs (at
-  least 1,000 steps), cosine decay, EMA. 40 epochs, batch 16, capped at 240 min. The best EMA
-  checkpoint by validation recall (score >= 0.3 within 8 px) is kept.
+  least 1,000 steps), cosine decay, EMA. 40 epochs, batch 16, capped at 240 min.
+- **Checkpoint criterion** (amended 2026-12-05 ~23:55, before any run, on the review gate's
+  finding that recall at 0.3 over positives alone rewards a model that fires everywhere).
+  The best EMA epoch is the one with the highest validation recall at a fixed false-fire
+  budget, computed as follows:
+  - Take each negative validation tile's top score.
+  - The threshold `t` is the lowest at which at most 10% of the negative tiles have any
+    detection >= `t`.
+  - Recall is then the share of validation balls with a detection >= `t` within 8 px. That is
+    Euclidean distance in tile pixels from the ball's centre; it was a square window before this
+    amendment.
+
+  Recall at 0.3 and `t` are logged alongside, for information only (`val_recall_at_budget`,
+  `val_recall_at_0.3`, `budget_threshold` in `train_log.json`).
 - Input: BGR 0-255 with no mean or std, as the COCO weights expect. Checked on real tiles: the
   untouched COCO model's median top score is 0.87 this way and 0.02 with the legacy
   normalisation.

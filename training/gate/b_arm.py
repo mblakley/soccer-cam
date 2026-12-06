@@ -348,13 +348,17 @@ def inframe(run_dir, gid, cands, selector, tag):
     row = json.loads([ln for ln in txt.splitlines() if ln.startswith("{")][-1])
     if row.get("game") != gid:
         fail(f"ABORT {tag}: tile_policy_sim scored {row.get('game')}, not {gid}")
+    from training.data_prep import reference_label_dataset as dd
+
     ex = row.get("excluded_targets") or {}
-    if ex.get("sha256") != sg.exclusion_list()[2]["sha256"]:
-        fail(
-            f"ABORT {tag} {gid}: truth was not filtered by the current excluded-targets list"
-        )
+    try:
+        dd.require_exclusion_record(ex, f"tile_policy_sim row {tag} {gid}")
+    except dd.ExcludedTargetError as e:
+        fail(f"ABORT {tag} {gid}: truth was not filtered by the current list ({e})")
     log(
-        f"INFRAME {tag} {gid}: {ex.get('n_dropped_from_truth')} excluded targets dropped from truth"
+        f"INFRAME {tag} {gid}: excluded rows dropped from truth "
+        f"{ex.get('rows_dropped_per_game')}, final labels dropped "
+        f"{ex.get('final_labels_dropped_per_game')}"
     )
     k, n, dig = int(row["k_human"]), int(row["n_human"]), row["frames_sha256_human"]
     log(f"INFRAME {tag} {gid}: {k}/{n} frames {dig[:12]}")

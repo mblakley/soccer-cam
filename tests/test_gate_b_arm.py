@@ -16,6 +16,21 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _empty_exclusion_list(tmp_path, monkeypatch):
+    """Fixture games are synthetic: the real list's entries name segments they lack (which the
+    list's drift rule refuses). Tests that need entries write their own (_fake_list)."""
+    from training.data_prep import reference_label_dataset as dd
+
+    f = tmp_path / "excluded_targets_empty.json"
+    f.write_text(
+        json.dumps(
+            {"_meta": {"schema": "excluded_targets/1", "match_px": 1.0}, "targets": []}
+        )
+    )
+    monkeypatch.setattr(dd, "EXCLUDED_TARGETS_PATH", f)
+
+
 def _load(name):
     spec = importlib.util.spec_from_file_location(
         f"gate_{name}", ROOT / "training" / "gate" / f"{name}.py"
@@ -334,8 +349,10 @@ def test_inframe_refuses_a_row_for_another_game(arm, monkeypatch, tmp_path):
         "n_human": 2,
         "frames_sha256_human": "x",
         "excluded_targets": {
-            "sha256": arm.sg.exclusion_list()[2]["sha256"],
-            "n_dropped_from_truth": 0,
+            **__import__("training.data_prep.reference_label_dataset", fromlist=["x"])
+            .default_exclusions()
+            .summary(),
+            "applied": True,
         },
     }
     monkeypatch.setattr(arm, "run", lambda *a, **k: json.dumps(row))
@@ -344,7 +361,8 @@ def test_inframe_refuses_a_row_for_another_game(arm, monkeypatch, tmp_path):
     row["game"] = g
     assert arm.inframe(tmp_path, g, "props:x", "sel", "selB") == (1, 2, "x")
     row["excluded_targets"] = {
-        "sha256": "an older list"
+        **row["excluded_targets"],
+        "sha256": "an older list",
     }  # truth not filtered by the current list
     with pytest.raises(SystemExit):
         arm.inframe(tmp_path, g, "props:x", "sel", "selB")

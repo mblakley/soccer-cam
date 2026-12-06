@@ -218,8 +218,8 @@ def main() -> None:
 
     train_sets = []
     train_ids: list[str] = []
-    ex_list = sg.exclusion_list() if args.require_human_only else None
-    ex_sha = ex_list[2]["sha256"] if ex_list else None
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
     trained_on: dict[str, dict] = {}  # game -> the hashes of the bytes trained on
     eval_ctx: dict[
         str, tuple[dict, dict]
@@ -234,6 +234,12 @@ def main() -> None:
             str(payload.get("game_dir", "")),
             str(payload.get("game_id") or ""),
         )
+        # selector labels must be built against the CURRENT exclusion list (DECISIONS
+        # 2026-12-05 (g)); labels from before it are refused, never reused
+        dd.require_exclusion_record(
+            (payload.get("params") or {}).get("excluded_targets"),
+            f"selector labels {labels_path}",
+        )
         pre = None
         if args.require_human_only:
             # one read of the dump: the hash checked is the hash of the candidates trained on
@@ -244,7 +250,6 @@ def main() -> None:
                 human_only=True,
                 dump_hash=h,
                 dump_game_id=sg.dump_identity(pre, payload),
-                exclusion_sha256=ex_sha,
                 labels_digest=sg.current_human_labels_digest(payload["game_dir"]),
             )
             eval_ctx[h] = (pre, payload)
@@ -289,17 +294,13 @@ def main() -> None:
         gj = json.loads(
             (gdir / "game.json").read_text(encoding="utf-8", errors="ignore")
         )
-        from training.data_prep import reference_label_dataset as dd
-
-        ex = sg.excluded_frames(
-            payload["game_id"],
-            dd.seg_offsets(gj["segments"]),
-            pre.get("balls", {}),
-            ex_list[0],
-            ex_list[1],
-        )
-        pre = {**pre, "balls": {g: xy for g, xy in pre["balls"].items() if g not in ex}}
-        print(f"eval {p}: {len(ex)} excluded targets dropped from its GT")
+        listed = dd.default_exclusions().listed_frames(dd.seg_offsets(gj["segments"]))
+        ex = [g for g in pre.get("balls", {}) if g in listed]
+        pre = {
+            **pre,
+            "balls": {g: xy for g, xy in pre["balls"].items() if g not in listed},
+        }
+        print(f"eval {p}: {len(ex)} listed (excluded) frame(s) dropped from its GT")
         evals.append((p, *_load_dump(p, pre, args.size_unknown)))
 
     def line(name, det, near, far):
@@ -407,7 +408,7 @@ def main() -> None:
                     Path(str(args.save_net) + ".inputs.json"),
                     {
                         "games": trained_on,
-                        "excluded_targets_sha256": ex_sha,
+                        "excluded_targets_sha256": dd.default_exclusions().sha256,
                         "exclude_game": args.exclude_game,
                         "size_unknown": bool(args.size_unknown),
                     },
