@@ -1,0 +1,21 @@
+{
+  "about": "Far-label review sets whose clip has no game.json beside it, so their game (and so their exclusion-list and held-out checks) cannot be resolved. Each is left out of every build whole and named in the store record; any set NOT listed here without a game.json fails the build (DECISIONS round 9). Found read-only on the training server, D:/training_data/far_label, 2026-12-06: 16 of 133 sets.",
+  "sets": {
+    "guzzetta__2026.05.07_vs_Pittsford_Mustangs__queue": "legacy queue set; its clip directory is gone",
+    "heat_0615_gaps1": "Irondequoit 06.15 (held out); clip without game.json",
+    "heat_0615_lowconf_visible": "Irondequoit 06.15 (held out); clip without game.json",
+    "heat_0615_normlowconf1": "Irondequoit 06.15 (held out); clip without game.json",
+    "irondequoit": "an Irondequoit test clip (D:/detect_work/v4_test_clips); which game is not recorded",
+    "spc_clip1": "Spencerport 05.31 (gate game); clip gone",
+    "spc_clip2": "Spencerport 05.31 (gate game); clip gone",
+    "spc_clip3": "Spencerport 05.31 (gate game); clip gone",
+    "spc_clip4": "Spencerport 05.31 (gate game); clip gone",
+    "spc_clip5": "Spencerport 05.31 (gate game); clip gone",
+    "spc_diverge": "Spencerport 05.31 (gate game); clip gone",
+    "spc_divergence": "Spencerport 05.31 (gate game); relative clip path",
+    "spc_gt_reconfirm": "Spencerport 05.31 (gate game); relative clip path",
+    "spc_hard_review": "Spencerport 05.31 (gate game); clip gone",
+    "spc_normal1": "Spencerport 05.31 (gate game); clip gone",
+    "spc_tracker_uncertain1": "Spencerport 05.31 (gate game); clip gone"
+  }
+}

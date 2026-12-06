@@ -172,6 +172,7 @@ def add_human_crops(
     # a set that should have added crops and could not: the build refuses to publish
     sets_failed: dict[str, str] = {}
     sets_used: list[str] = []  # the sets whose crops were committed: the build's inputs
+    pinned = dd.identity_less_sets()
     for sd in sorted(fld.iterdir()):
         if not sd.is_dir() or (excl is not None and excl.search(sd.name)):
             continue
@@ -189,8 +190,8 @@ def add_human_crops(
         # game is unresolvable is left out whole (its clicks cannot be checked)
         try:
             set_name, game_id = targets.set_identity(sd, m)
-        except dd.UnresolvedGameError:
-            sets_skipped[sd.name] = "game unresolvable (no game.json beside its clip)"
+        except dd.UnresolvedGameError as e:
+            sets_skipped[sd.name] = dd.leave_out_unresolved(sd.name, e, pinned)
             continue
         if game_id in dd.HELD_OUT_GAMES:
             sets_skipped[sd.name] = f"held-out game {game_id}"
@@ -363,6 +364,7 @@ def add_human_crops(
             "sets_skipped": sets_skipped,
             "sets_failed": sets_failed,
             "sets_used": sets_used,
+            "identity_less_sets_sha256": pinned["sha256"],
             "items_after_sha256": dd.store_items_sha256(items, "human crops"),
         }
     )

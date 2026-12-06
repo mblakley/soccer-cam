@@ -94,6 +94,7 @@ def far_label_inputs(set_dirs) -> dict:
 
     paths = {
         dd.EXCLUDED_TARGETS_PATH,
+        dd.IDENTITY_LESS_SETS_PATH,
         Path(DEFAULT_POLY_0527),
         *map(Path, SET_POLYGONS.values()),
     }
@@ -126,6 +127,7 @@ def assemble_games(
     include_sets: list[str] | None = None,
     excl: dd.TargetExclusions | None = None,
     left_out: dict | None = None,
+    identity_less: dict | None = None,
 ) -> list[dict]:
     """Build game specs from the far-label sets.
 
@@ -136,10 +138,11 @@ def assemble_games(
     Spencerport eval is ALWAYS excluded from training (hard assert) — it is the GT.
     The exclusion list applies to every set's clicks (``excl``; pass one to record it).
     A set whose game cannot be resolved (no game.json beside its clip) is left out whole and
-    named in ``left_out``: its clicks can be checked against neither the exclusion list nor
-    the held-out games, so they are never trained on.
+    named in ``left_out`` when it is one of the pinned identity-less sets (``identity_less``,
+    dd.identity_less_sets()); any other such set hard-fails.
     """
     excl = excl if excl is not None else dd.TargetExclusions()
+    pinned = identity_less if identity_less is not None else dd.identity_less_sets()
     root = Path(far_label_dir)
     want = set(include_sets) if include_sets else None
     listed = excl.sets
@@ -165,9 +168,10 @@ def assemble_games(
         try:
             _name, game_id = excl.set_identity(d, m)
         except dd.UnresolvedGameError as e:
+            why = dd.leave_out_unresolved(d.name, e, pinned)  # unpinned: hard fail
             if left_out is not None:
-                left_out[d.name] = "game unresolvable (no game.json beside its clip)"
-            print(f"  LEFT OUT {d.name}: {e}", flush=True)
+                left_out[d.name] = why
+            print(f"  LEFT OUT {d.name}: {why}", flush=True)
             continue
         if game_id in dd.HELD_OUT_GAMES:
             continue
@@ -582,8 +586,13 @@ def main():
             + far_label_set_dirs(args.human_crops_from)
         )
         left_out: dict[str, str] = {}
+        identity_less = dd.identity_less_sets()
         games = assemble_games(
-            args.far_label_dir, args.include_sets, excl=excl, left_out=left_out
+            args.far_label_dir,
+            args.include_sets,
+            excl=excl,
+            left_out=left_out,
+            identity_less=identity_less,
         )
         if args.include_sets:
             got = {g["game_id"] for g in games}
@@ -645,6 +654,7 @@ def main():
                 "build_args": build_args,
                 "inputs": inputs,
                 "sets_left_out": left_out,
+                "identity_less_sets_sha256": identity_less["sha256"],
                 "excluded_targets": excl.summary(),
             },
         )

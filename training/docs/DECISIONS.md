@@ -571,10 +571,14 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     human-crop builder: `sets_skipped`), not a build abort: its clicks can be checked against
     neither the exclusion list nor the held-out games, so they are never trained on. On the
     server (read 2026-12-06) 16 of 133 sets are such: every `spc_*` (Spencerport, held out),
-    `heat_0615_*` and `irondequoit` (Irondequoit 06.15, held out) and one legacy 05.07 queue
+    `heat_0615_*` (Irondequoit 06.15, held out), `irondequoit` (an Irondequoit test clip) and one legacy 05.07 queue
     set without a clip. A held-out set is skipped before its clip is looked for. Build inputs
     are hashed before any label is read, include the per-segment clips game.json lists, and
-    are recorded only for the sets the build used. The D-FINE pin covers its two config
+    are recorded only for the sets the build used. **Tightened (Orchestrator, 2026-12-06):**
+    only the 16 sets pinned in `training/data_prep/identity_less_sets.json` (one more than
+    first counted: `spc_tracker_uncertain1`) are left out; the file's sha256 is in the store
+    record and the file is a build input. Any other set without a resolvable game fails the
+    build, so a newly added set cannot silently vanish from training. The D-FINE pin covers its two config
     files. Recorded paths are resolved absolute paths: a store is used on the machine (and
     drive spelling) it was built on.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it

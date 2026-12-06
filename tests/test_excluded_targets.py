@@ -537,11 +537,22 @@ def test_a_set_whose_game_cannot_be_resolved_is_left_out_and_named(
     with pytest.raises(dd.UnresolvedGameError, match="cannot be resolved"):
         ex.set_identity(d, m)
     monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    # Orchestrator: only the pinned identity-less sets are left out; any other set with no
+    # game.json hard-fails, so a newly added set cannot silently vanish from training
+    with pytest.raises(dd.UnresolvedGameError, match="not one of the pinned"):
+        tv.assemble_games(str(tmp_path / "far"), excl=ex)
+    pinned = {"sets": ["queue_set"], "sha256": "x"}
     left_out = {}
-    assert tv.assemble_games(str(tmp_path / "far"), excl=ex, left_out=left_out) == []
-    assert list(left_out) == ["queue_set"]
+    got = tv.assemble_games(
+        str(tmp_path / "far"), excl=ex, left_out=left_out, identity_less=pinned
+    )
+    assert got == [] and list(left_out) == ["queue_set"]
+    real = dd.identity_less_sets()
+    assert len(real["sets"]) == 16 and len(real["sha256"]) == 64
+    assert "spc_tracker_uncertain1" in real["sets"]
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
     assert '"sets_left_out": left_out,' in src
+    assert '"identity_less_sets_sha256": identity_less["sha256"],' in src
 
 
 @pytest.mark.parametrize("named", [None, "heat_0527_b"])
@@ -2756,7 +2767,7 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
         ),
         # unresolvable game, clip gone too (the server's spc_* sets): left out, not failed
         (
-            "spc_x",
+            "spc_clip1",
             [{"frame_idx": 1, "action": "ball", **_human(1)}],
             str(nog / "gone.mp4"),
         ),
@@ -2769,7 +2780,7 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
     rec = bhc.add_human_crops(store, fld, hwaccel=False)
     assert rec["sets_skipped"] == {
         "no_rows": "no human verdicts",
-        "spc_x": "game unresolvable (no game.json beside its clip)",
+        "spc_clip1": "game unresolvable (a pinned identity-less set)",
     }
     assert list(rec["sets_failed"]) == ["no_clip"] and rec["sets_used"] == []
 
@@ -2821,3 +2832,30 @@ def test_replay_marks_an_unresolvable_game_like_a_held_out_one():
     src = Path("training/cli/replay_fullgame.py").read_text(encoding="utf-8")
     assert "[GAME UNRESOLVED: no game.json; treat as eval-only]" in src
     assert "if gid is None" in src
+
+
+def test_human_crops_fail_on_an_unpinned_identity_less_set(tmp_path, monkeypatch):
+    from training.cli import build_human_crops as bhc
+
+    store = tmp_path / "hc"
+    (store / "crops").mkdir(parents=True)
+    (store / "index.json").write_text(
+        json.dumps(
+            {
+                "summary": {},
+                "items": [],
+                "excluded_targets": _dump_rec()["excluded_targets"],
+            }
+        )
+    )
+    d = tmp_path / "fl" / "brand_new_set"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(
+        json.dumps({"set": d.name, "clip": str(tmp_path / "nog" / "c.mp4")})
+    )
+    (d / "labels.json").write_text(
+        json.dumps([{"frame_idx": 1, "action": "ball", **_human(1)}])
+    )
+    monkeypatch.setattr(dd, "require_store_exclusions", lambda *a, **k: None)
+    with pytest.raises(dd.UnresolvedGameError, match="not one of the pinned"):
+        bhc.add_human_crops(store, tmp_path / "fl", hwaccel=False)

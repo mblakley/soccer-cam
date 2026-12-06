@@ -620,6 +620,32 @@ def _assert_no_eval_leak(labels: dict, game_id: str, exclude: dict) -> None:
 # ---------------------------------------------------------------------------
 
 EXCLUDED_TARGETS_PATH = Path(__file__).with_name("excluded_targets.json")
+# the far-label sets known to have no resolvable game (DECISIONS round 9): left out whole
+IDENTITY_LESS_SETS_PATH = Path(__file__).with_name("identity_less_sets.json")
+
+
+def identity_less_sets(path=None) -> dict:
+    """``{"sets": [names], "sha256": file digest}`` of the pinned identity-less far-label sets.
+    A builder leaves exactly these out when their game cannot be resolved; any other such set
+    fails the build (a new set cannot silently vanish from training)."""
+    import hashlib  # noqa: PLC0415
+
+    blob = Path(path or IDENTITY_LESS_SETS_PATH).read_bytes()
+    return {
+        "sets": sorted(json.loads(blob)["sets"]),
+        "sha256": hashlib.sha256(blob).hexdigest(),
+    }
+
+
+def leave_out_unresolved(set_name: str, err: Exception, pinned: dict) -> str:
+    """The reason a set whose game cannot be resolved is left out, if it is a pinned
+    identity-less set; otherwise re-raise ``err`` (hard fail)."""
+    if set_name not in pinned["sets"]:
+        raise UnresolvedGameError(
+            f"{err} It is not one of the pinned identity-less sets "
+            f"({IDENTITY_LESS_SETS_PATH.name}); give its clip a game.json or pin it."
+        ) from err
+    return "game unresolvable (a pinned identity-less set)"
 
 
 _ENTRY_KEYS = ("game_id", "set", "seg", "f", "a", "src", "ts")
