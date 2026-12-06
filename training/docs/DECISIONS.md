@@ -3617,6 +3617,18 @@ was skipped. The receipt keeps a resumed run from uploading a second copy of the
 records the upload as soon as YouTube assigns the id, since the uploader then waits minutes for
 YouTube's processing check before returning.
 
+**Old reel cuts (2026-12-05, decided overnight by the coordinating session; Mark can change it).**
+Each reel's cut now has its own folder (`highlights/<reel id>/`) instead of one file per title,
+so nothing bounded them. When Team Tech Tools acknowledges a reel's result, its receipt is marked
+`acknowledged_at` instead of deleted, and a later render never reuses it. At startup, after the
+saved queue loads, the reel processor deletes each cut folder and its receipt acknowledged more
+than `[STORAGE] highlight_cut_retention_days` ago (default 30), and orphans: an unfinished
+receipt, or a cut folder with no receipt, older than that, for no reel in the queue. A reel in
+the queue is never touched, and every deletion is logged. Why: disk stays bounded; recent cuts are
+on hand if YouTube processing fails or someone wants the file; an older cut can be made again
+from the footage. Rejected: deleting the cut as soon as the result is acknowledged; keeping every
+cut.
+
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a
 lapsed reel's earlier uploads (never auto-deleted).

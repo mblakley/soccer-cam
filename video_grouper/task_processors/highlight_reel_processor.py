@@ -44,6 +44,8 @@ import logging
 import os
 import shutil
 import tempfile
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..integrations.device_link import WORK, RemoteChanges, Version
@@ -118,7 +120,13 @@ def read_render_receipt(storage_path: str, reel_id: str, signature: list) -> dic
         data = json.loads(_receipt_path(storage_path, reel_id).read_text("utf-8"))
     except (OSError, ValueError):
         return {}
-    if not isinstance(data, dict) or data.get("clips") != signature:
+    if (
+        not isinstance(data, dict)
+        or data.get("clips") != signature
+        or data.get("acknowledged_at")
+    ):
+        # An acknowledged receipt is kept only so its cut ages out (prune_highlight_cuts);
+        # TTT has that result, so a later render must not report or reuse it.
         return {}
     return data
 
@@ -143,6 +151,92 @@ def note_render_receipt(storage_path: str, reel_id: str, data: dict) -> bool:
             "HIGHLIGHT_REEL: could not write the receipt for %s: %s", reel_id, exc
         )
         return False
+
+
+def acknowledge_render_receipt(storage_path: str, reel_id: str) -> None:
+    """TTT has the result: mark the receipt, so the cut is kept a while and then pruned."""
+    path = _receipt_path(storage_path, reel_id)
+    try:
+        data = json.loads(path.read_text("utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    note_render_receipt(
+        storage_path,
+        reel_id,
+        {**data, "acknowledged_at": datetime.now(UTC).isoformat()},
+    )
+
+
+def _older_than(stamp: float, cutoff: float) -> bool:
+    return stamp < cutoff
+
+
+def prune_highlight_cuts(
+    storage_path: str,
+    retention_days: int,
+    live_reel_ids: set[str],
+    now: float | None = None,
+) -> list[str]:
+    """Delete reel cut folders (and their receipts) TTT acknowledged more than
+    ``retention_days`` ago, and orphans: a receipt not acknowledged, or a cut folder with no
+    receipt, older than that and for no reel this install has queued. Returns the reel ids
+    deleted; logs each."""
+    root = Path(storage_path) / "highlights"
+    receipts = root / "receipts"
+    cutoff = (time.time() if now is None else now) - retention_days * 86400
+    deleted: list[str] = []
+
+    def _delete(reel_id: str, why: str) -> None:
+        shutil.rmtree(root / reel_id, ignore_errors=True)
+        try:
+            (receipts / f"{reel_id}.json").unlink()
+        except FileNotFoundError:
+            pass
+        logger.info(
+            "HIGHLIGHT_REEL: deleted the local cut of reel %s (%s)", reel_id, why
+        )
+        deleted.append(reel_id)
+
+    seen: set[str] = set()
+    if receipts.is_dir():
+        for path in receipts.glob("*.json"):
+            reel_id = path.stem
+            seen.add(reel_id)
+            if reel_id in live_reel_ids:
+                continue
+            try:
+                data = json.loads(path.read_text("utf-8"))
+                acked = data.get("acknowledged_at") if isinstance(data, dict) else None
+                stamp = (
+                    datetime.fromisoformat(acked).timestamp()
+                    if acked
+                    else path.stat().st_mtime
+                )
+            except (OSError, ValueError, TypeError):
+                acked, stamp = None, path.stat().st_mtime
+            if _older_than(stamp, cutoff):
+                _delete(
+                    reel_id,
+                    f"result recorded over {retention_days} days ago"
+                    if acked
+                    else f"no live reel, unfinished for over {retention_days} days",
+                )
+    if root.is_dir():
+        for folder in root.iterdir():
+            reel_id = folder.name
+            if (
+                folder.is_dir()
+                and reel_id != "receipts"
+                and reel_id not in seen
+                and reel_id not in live_reel_ids
+                and _older_than(folder.stat().st_mtime, cutoff)
+            ):
+                _delete(
+                    reel_id, f"no receipt or live reel for over {retention_days} days"
+                )
+    return deleted
 
 
 def drop_render_receipt(storage_path: str, reel_id: str) -> None:
@@ -214,6 +308,18 @@ class HighlightReelProcessor(QueueProcessor):
         # reel id -> (clips, the reel's revision, the work counter when
         # fetched) for reels this install could not render.
         self._unrenderable: dict[str, tuple[list[dict], tuple, Version]] = {}
+
+    async def start(self) -> None:
+        await super().start()
+        # A quiet point: the saved queue is loaded, nothing has started rendering yet.
+        live = set(self._queued_items)
+        retention = self.config.storage.highlight_cut_retention_days
+        try:
+            await asyncio.to_thread(
+                prune_highlight_cuts, self.storage_path, retention, live
+            )
+        except Exception as exc:
+            logger.warning("HIGHLIGHT_REEL: pruning old reel cuts failed: %s", exc)
 
     def _still_unrenderable(self, reel: dict) -> bool:
         """The reel was found unrenderable and nothing says that has changed.
@@ -548,7 +654,7 @@ class HighlightReelProcessor(QueueProcessor):
                         "youtube_video_id": uploaded,
                     },
                 )
-                drop_render_receipt(self.storage_path, reel_id)
+                acknowledge_render_receipt(self.storage_path, reel_id)
                 return
             final_output_path = _rendered_cut(receipt)
             if final_output_path:
@@ -601,7 +707,7 @@ class HighlightReelProcessor(QueueProcessor):
                         "youtube_video_id": existing_yt_id,
                     },
                 )
-                drop_render_receipt(self.storage_path, reel_id)
+                acknowledge_render_receipt(self.storage_path, reel_id)
                 logger.info(
                     "HIGHLIGHT_REEL: reel %s ready (youtube_video_id=%s, idempotent)",
                     reel_id,
@@ -692,7 +798,7 @@ class HighlightReelProcessor(QueueProcessor):
                 work_item,
                 {"file_path": final_output_path, "youtube_video_id": youtube_video_id},
             )
-            drop_render_receipt(self.storage_path, reel_id)
+            acknowledge_render_receipt(self.storage_path, reel_id)
             logger.info(
                 "HIGHLIGHT_REEL: reel %s ready (youtube_video_id=%s)",
                 reel_id,

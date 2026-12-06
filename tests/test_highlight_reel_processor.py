@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import UTC
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -1145,7 +1146,7 @@ async def test_an_upload_ttt_never_heard_about_is_reported_not_repeated(
     assert stub_trim_video.call_count == trims
     (result,) = _only(second, "complete")
     assert result["youtube_video_id"] == "YT_FIRST"
-    assert _receipt(tmp_path) is None  # TTT has it: the receipt goes
+    assert _receipt(tmp_path)["acknowledged_at"]  # TTT has it: kept only to age out
 
 
 @pytest.mark.asyncio
@@ -1174,7 +1175,7 @@ async def test_a_cut_already_made_is_uploaded_not_cut_again(
     )
     (result,) = _only(work, "complete")
     assert result["youtube_video_id"] == "YT_REEL_123"
-    assert _receipt(tmp_path) is None
+    assert _receipt(tmp_path)["acknowledged_at"]
 
 
 @pytest.mark.asyncio
@@ -1380,3 +1381,115 @@ async def test_an_upload_youtube_discarded_is_cut_again_on_retry(
     await _drain(_make_processor(tmp_path, work=second), _resume_reel())
     assert stub_trim_video.call_count == trims + 1
     assert _only(second, "complete")[0]["youtube_video_id"] == "YT_REEL_123"
+
+
+# ---------------------------------------------------------------------------
+# Old reel cuts are pruned at startup (kept 30 days after TTT has the result)
+# ---------------------------------------------------------------------------
+
+DAY = 86400.0
+
+
+def _stage_cut(tmp_path, reel_id, *, acknowledged_days_ago=None, age_days=0.0):
+    import json
+    import os
+    import time
+    from datetime import datetime
+
+    folder = tmp_path / "highlights" / reel_id
+    folder.mkdir(parents=True)
+    (folder / "Reel.mp4").write_bytes(b"cut")
+    receipts = tmp_path / "highlights" / "receipts"
+    receipts.mkdir(parents=True, exist_ok=True)
+    data = {"clips": [], "rendered": str(folder / "Reel.mp4")}
+    if acknowledged_days_ago is not None:
+        data["acknowledged_at"] = datetime.fromtimestamp(
+            time.time() - acknowledged_days_ago * DAY, UTC
+        ).isoformat()
+    path = receipts / f"{reel_id}.json"
+    path.write_text(json.dumps(data))
+    stamp = time.time() - age_days * DAY
+    os.utime(path, (stamp, stamp))
+    os.utime(folder, (stamp, stamp))
+    return folder
+
+
+def test_an_acknowledged_old_cut_is_deleted_with_its_receipt(tmp_path):
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, "old", acknowledged_days_ago=31, age_days=31)
+    assert prune_highlight_cuts(str(tmp_path), 30, set()) == ["old"]
+    assert not folder.exists() and _receipt(tmp_path, "old") is None
+
+
+def test_an_unacknowledged_cut_of_a_live_reel_is_kept(tmp_path):
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, "live", age_days=90)
+    assert prune_highlight_cuts(str(tmp_path), 30, {"live"}) == []
+    assert folder.exists() and _receipt(tmp_path, "live") is not None
+
+
+def test_a_young_acknowledged_cut_is_kept(tmp_path):
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, "young", acknowledged_days_ago=3, age_days=3)
+    assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
+    assert folder.exists()
+
+
+def test_orphans_are_deleted(tmp_path):
+    """No live reel: an unfinished receipt left over 30 days (the reel was deleted in TTT
+    mid-render), and a cut folder with no receipt at all."""
+    import os
+    import time
+
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    _stage_cut(tmp_path, "gone", age_days=31)
+    bare = tmp_path / "highlights" / "bare"
+    bare.mkdir()
+    stamp = time.time() - 31 * DAY
+    os.utime(bare, (stamp, stamp))
+    young = _stage_cut(tmp_path, "unfinished-young", age_days=2)
+
+    assert sorted(prune_highlight_cuts(str(tmp_path), 30, set())) == ["bare", "gone"]
+    assert young.exists()
+
+
+@pytest.mark.asyncio
+async def test_the_prune_runs_once_at_startup_after_the_saved_queue(tmp_path):
+    processor = _make_processor(tmp_path)
+    processor.config.storage.highlight_cut_retention_days = 30
+    folder = _stage_cut(tmp_path, "old", acknowledged_days_ago=40, age_days=40)
+    await processor.start()
+    try:
+        assert not folder.exists()
+    finally:
+        await processor.stop()
+
+
+def test_an_acknowledged_receipt_is_never_reused(tmp_path):
+    """TTT has that result: a later render of the same clips cuts and uploads its own."""
+    import json
+
+    from video_grouper.task_processors.highlight_reel_processor import (
+        read_render_receipt,
+    )
+
+    receipts = tmp_path / "highlights" / "receipts"
+    receipts.mkdir(parents=True)
+    (receipts / "reel-r.json").write_text(
+        json.dumps(
+            {"clips": [], "youtube_video_id": "YT", "acknowledged_at": "2026-12-05"}
+        )
+    )
+    assert read_render_receipt(str(tmp_path), "reel-r", []) == {}
