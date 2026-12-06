@@ -436,15 +436,20 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
     )
     monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
     for g in selb.ALLOWLIST:
-        (tmp_path / f"cands_{g}.pkl").write_bytes(b"d")
+        (tmp_path / f"cands_{g}.pkl").write_bytes(_dump_bytes(g))
         (tmp_path / f"sel_labels_{g}_humanonly.json").write_text("{}")
         (tmp_path / f"props_{g}.inputs.json").write_text(
             json.dumps({"checkpoint_sha256": "ck"})
+        )
+        selb.record_produced(
+            g, tmp_path / f"cands_{g}.pkl", {"game_id": g, "checkpoint_sha256": "ck"}
         )
     calls = []
 
     def run(args, name, env=None, logdir=None):
         calls.append(args)
+        if args[0] == "training.cli.build_selector_labels":  # the re-derived targets
+            Path(args[args.index("--out") + 1]).write_text("{}")
         if args[0] == "training.cli.kill_test_selector":
             # the trainer's record of the bytes it trained on
             trained = [g for g in selb.ALLOWLIST if g != selb.ALLOWLIST[3]]
@@ -471,7 +476,10 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
         knockouts=["window"],
     )
     selb.train(a)
-    kt = calls[0]
+    # every training game's targets were re-derived first (Codex V5), then the trainer ran
+    built = [c for c in calls if c[0] == "training.cli.build_selector_labels"]
+    assert len(built) == 11
+    (kt,) = [c for c in calls if c[0] == "training.cli.kill_test_selector"]
     for flag in ("--require-human-only", "--size-unknown", "--allowlist"):
         assert flag in kt
     assert kt[kt.index("--exclude-game") + 1] == selb.ALLOWLIST[3]
@@ -858,3 +866,157 @@ def test_eval_detector_require_cuda_refuses_the_cpu(tmp_path, monkeypatch):
     )  # fmt: skip
     with pytest.raises(SystemExit, match="require-cuda"):
         ed.main()
+
+
+def test_train_refuses_a_swapped_dump(selb, monkeypatch, tmp_path):
+    """Codex V4: a same-game pickle from another run passed dump_problems and the checkpoint
+    check; the produced dump's bytes are now recorded and checked before training."""
+    monkeypatch.setattr(
+        selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
+    )
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    for g in selb.ALLOWLIST:
+        dump = tmp_path / f"cands_{g}.pkl"
+        dump.write_bytes(_dump_bytes(g))
+        (tmp_path / f"sel_labels_{g}_humanonly.json").write_text("{}")
+        (tmp_path / f"props_{g}.inputs.json").write_text(
+            json.dumps({"checkpoint_sha256": "ck"})
+        )
+        selb.record_produced(g, dump, {"game_id": g, "checkpoint_sha256": "ck"})
+    import pickle
+
+    g = selb.ALLOWLIST[5]
+    swapped = pickle.loads(_dump_bytes(g)) | {"ef": [0, 1], "cands": {0: [], 1: []}}
+    (tmp_path / f"cands_{g}.pkl").write_bytes(pickle.dumps(swapped))
+
+    def run(args, name, env=None, logdir=None):
+        if args[0] != "training.cli.build_selector_labels":
+            pytest.fail("trained on a swapped dump")
+        Path(args[args.index("--out") + 1]).write_text("{}")
+
+    monkeypatch.setattr(selb, "run", run)
+    a = SimpleNamespace(out=str(tmp_path / "r" / "x.npz"), exclude=None,
+                        eval_game=selb.ALLOWLIST[0], knockouts=[])  # fmt: skip
+    with pytest.raises(SystemExit):
+        selb.train(a)
+    assert "bytes are not the ones" in selb.LOG.read_text()
+
+
+def test_props_a_keeps_a_recorded_dump_and_remakes_a_swapped_one(sela, monkeypatch):
+    made = []
+    monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
+    monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
+    sela.props_a()
+    assert len(made) == 12 and all(
+        sela.produced_problems(g, sela.OUT / f"cands_{g}.pkl") == []
+        for g in sela.ALLOWLIST
+    )
+    made.clear()
+    g = sela.ALLOWLIST[2]
+    import pickle
+
+    d = pickle.loads((sela.OUT / f"cands_{g}.pkl").read_bytes()) | {"ef": [0, 9]}
+    (sela.OUT / f"cands_{g}.pkl").write_bytes(pickle.dumps(d))
+    sela.props_a()
+    assert made == [f"dump_{g}"]  # only the changed one is made again
+    assert list(sela.OUT.glob(f"cands_{g}.pkl.superseded_*"))
+
+
+def _publish_a(sela, monkeypatch):
+    monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, []))
+    monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
+    monkeypatch.setattr(
+        sela, "train", lambda a: Path(a.out).write_bytes(b"new selector")
+    )
+    monkeypatch.setattr(sela, "validate_export", lambda npz, ko: None)
+    sela.rebuild_a()
+    return json.loads(sela.a_complete().read_text())
+
+
+@pytest.mark.parametrize("field", ["selector", "selector_source"])
+def test_verify_a_refuses_a_record_naming_other_matching_files(
+    sela, monkeypatch, field
+):
+    """Codex V2: a record naming any two files with the selector's bytes passed, while 052's
+    gate_run reads the canonical path."""
+    rec = _publish_a(sela, monkeypatch)
+    assert sela.verify_a_problems() == []
+    other = sela.OUT / "elsewhere" / "runs" / rec["run_id"] / sela.A_STAGED_NAME
+    other.parent.mkdir(parents=True)
+    other.write_bytes(Path(rec[field]).read_bytes())
+    sela.a_complete().write_text(json.dumps({**rec, field: str(other)}))
+    assert sela.verify_a_problems()
+
+
+def test_train_refuses_a_label_table_its_inputs_do_not_give(
+    selb, monkeypatch, tmp_path
+):
+    """Codex V5: an edited target index (a candidate turned into a target) passed once the
+    digests matched; the targets are now re-derived and compared before training."""
+    monkeypatch.setattr(
+        selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
+    )
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    for g in selb.ALLOWLIST:
+        dump = tmp_path / f"cands_{g}.pkl"
+        dump.write_bytes(_dump_bytes(g))
+        (tmp_path / f"sel_labels_{g}_humanonly.json").write_text(
+            json.dumps({"labels": {"0": [1, 20.0]}})
+        )
+        (tmp_path / f"props_{g}.inputs.json").write_text(
+            json.dumps({"checkpoint_sha256": "ck"})
+        )
+        selb.record_produced(g, dump, {"game_id": g, "checkpoint_sha256": "ck"})
+
+    def run(args, name, env=None, logdir=None):
+        if args[0] != "training.cli.build_selector_labels":
+            pytest.fail("trained on an edited label table")
+        # the builder gives candidate 1 for every game; one label file was edited to it
+        edited = selb.ALLOWLIST[4] in args[args.index("--out") + 1]
+        Path(args[args.index("--out") + 1]).write_text(
+            json.dumps({"labels": {"0": [0 if edited else 1, 20.0]}})
+        )
+
+    monkeypatch.setattr(selb, "run", run)
+    a = SimpleNamespace(out=str(tmp_path / "r" / "x.npz"), exclude=None,
+                        eval_game=selb.ALLOWLIST[0], knockouts=[])  # fmt: skip
+    with pytest.raises(SystemExit):
+        selb.train(a)
+    assert "targets are not the ones" in selb.LOG.read_text()
+
+
+def _hn4_dump(gdir, game_dir=None, parts=("part_0000000_0000004.pkl",)):
+    import pickle
+
+    d = gdir / "cand_hn4"
+    d.mkdir(parents=True, exist_ok=True)
+    for i, name in enumerate(parts):
+        (d / name).write_bytes(pickle.dumps({4 * i: [(1.0, 2.0, 0.5)]}))
+    (d / "meta.json").write_text(
+        json.dumps(
+            {"schema": "fullgame_candidates/1", "game_dir": str(game_dir or gdir),
+             "parts": list(parts)}
+        )
+    )  # fmt: skip
+
+
+def test_hn4_frames_reads_exactly_its_own_listed_parts(arm, tmp_path):
+    """Codex #4b: hn4's part files were globbed and accepted by frame number, with no game
+    identity; they feed B_cal's score map."""
+    g = next(iter(arm.FIT))
+    _hn4_dump(arm.FIT[g])
+    assert arm.hn4_frames(arm.FIT[g]) == {0: [(1.0, 2.0, 0.5)]}
+    # a part file the meta does not list (e.g. copied in from another game's dump)
+    (arm.FIT[g] / "cand_hn4" / "part_0000008_0000012.pkl").write_bytes(b"x")
+    with pytest.raises(SystemExit):
+        arm.hn4_frames(arm.FIT[g])
+
+
+def test_hn4_frames_refuses_another_games_dump(arm, tmp_path):
+    g, other = list(arm.FIT)[:2]
+    _hn4_dump(arm.FIT[g], game_dir=arm.FIT[other])
+    with pytest.raises(SystemExit):
+        arm.hn4_frames(arm.FIT[g])
+    (arm.FIT[g] / "cand_hn4" / "meta.json").unlink()
+    with pytest.raises(SystemExit):
+        arm.hn4_frames(arm.FIT[g])

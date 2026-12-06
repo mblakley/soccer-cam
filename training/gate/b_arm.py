@@ -119,9 +119,27 @@ def run(args, name, env=None, logdir=None):
 
 
 def hn4_frames(gdir):
+    """hn4's whole-game candidates for the game in ``gdir``: exactly the part files its
+    meta.json lists, and only when that meta names this game's directory (a part file has no
+    game identity of its own). Feeds B_cal's score map, a selectable arm."""
+    d = gdir / "cand_hn4"
+    mp = d / "meta.json"
+    if not mp.exists():
+        fail(f"PRECONDITION FAILED: {mp} missing (hn4 dump with no record)", 3)
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    if meta.get("schema") != "fullgame_candidates/1":
+        fail(f"ABORT {mp}: schema {meta.get('schema')!r}")
+    if os.path.normcase(
+        os.path.normpath(str(meta.get("game_dir", "")))
+    ) != os.path.normcase(os.path.normpath(str(gdir))):
+        fail(f"ABORT {mp}: a dump of {meta.get('game_dir')!r}, not {gdir}")
+    parts = meta.get("parts") or []
+    on_disk = sorted(p.name for p in d.glob("part_*.pkl"))
+    if sorted(parts) != on_disk:
+        fail(f"ABORT {d}: its part files are not the ones its meta.json lists")
     out = {}
-    for p in sorted((gdir / "cand_hn4").glob("part_*.pkl")):
-        with open(p, "rb") as fh:
+    for name in parts:
+        with open(d / name, "rb") as fh:
             out.update(pickle.load(fh))
     return out
 
@@ -153,6 +171,8 @@ def plan():
                 "ranges": ranges,
                 "labels_in_play": n,
                 "frames_stride8": len(grid),
+                # the hn4 dump B_cal's map is fitted against, bound by content
+                "hn4_dump_sha256": sg.dump_sha256(gdir / "cand_hn4"),
             },
         )
         log(
@@ -270,6 +290,8 @@ def top1_b(gid):
             g = off[r["seg"]] + int(r["f"])
             best[g] = max(best.get(g, 0.0), float(r["conf"]))
     frames = set(best)
+    if p.get("hn4_dump_sha256") != sg.dump_sha256(FIT[gid] / "cand_hn4"):
+        fail(f"ABORT {gid}: hn4's dump changed since plan_{gid}.json was written")
     hf = hn4_frames(FIT[gid])
     # hn4's dump is stride 4 on its own grid; pair each B frame with hn4's nearest frame (<= 2 apart)
     b, h = [], []

@@ -170,6 +170,57 @@ def dump_problems(dump: Path, gid: str) -> list[str]:
     return probs
 
 
+# fields a completion record adds to the inputs it was made with
+PRODUCED = ("dump_sha256", "props_jsonl_sha256")
+
+
+def done_path(gid: str) -> Path:
+    """A game's completion record: written only after its dump was produced and checked."""
+    return OUT / f"props_{gid}.done.json"
+
+
+def produced_problems(gid: str, dump: Path, want: dict | None = None) -> list[str]:
+    """Why ``dump`` is not the dump its producer recorded (empty: it is). Binds the dump's bytes
+    (and B's proposals' bytes) to the inputs they were made with, so a swapped pickle of the
+    same game, from another checkpoint or run, is refused."""
+    dp = done_path(gid)
+    if not dump.exists():
+        return [f"{dump.name} missing"]
+    if not dp.exists():
+        return [
+            f"no completion record {dp.name} (the dump was never recorded as produced)"
+        ]
+    rec = json.loads(dp.read_text(encoding="utf-8"))
+    bound = {k: v for k, v in rec.items() if k not in PRODUCED}
+    probs = []
+    if want is not None and bound != want:
+        probs.append("its completion record names other inputs")
+    if bound.get("game_id") != gid:
+        probs.append(f"its completion record is for {bound.get('game_id')!r}")
+    if bound.get("checkpoint_sha256") != ckpt_sha():
+        probs.append("made with another checkpoint")
+    if rec.get("dump_sha256") != sg.dump_sha256(dump):
+        probs.append("its bytes are not the ones its completion record names")
+    if "props_jsonl_sha256" in rec:
+        pj = OUT / f"props_{gid}.jsonl"
+        if not pj.exists() or sg.sha256_file(pj) != rec["props_jsonl_sha256"]:
+            probs.append("the proposals it was made from changed")
+    return probs + dump_problems(dump, gid)
+
+
+def record_produced(gid: str, dump: Path, want: dict, props_jsonl: Path | None = None):
+    rec = {**want, "dump_sha256": sg.dump_sha256(dump)}
+    if props_jsonl is not None:
+        rec["props_jsonl_sha256"] = sg.sha256_file(props_jsonl)
+    sg.write_json_atomic(done_path(gid), rec)
+
+
+def supersede_dump(gid: str, dump: Path) -> None:
+    for f in (dump, done_path(gid)):
+        if f.exists():
+            supersede(f)
+
+
 def props():
     gs = games()
     ck = ckpt_sha()
@@ -193,9 +244,11 @@ def props():
             fail(f"ABORT {gid}: {p.name}/{dump.name} exist with no input record")
         else:
             sg.write_json_atomic(rec, want)
-        if dump.exists() and dump_problems(dump, gid):
-            log(f"dump {gid}: {'; '.join(dump_problems(dump, gid))}")
-            supersede(dump)
+        if dump.exists() and produced_problems(gid, dump, want):
+            log(
+                f"dump {gid}: not reusable ({'; '.join(produced_problems(gid, dump, want))})"
+            )
+            supersede_dump(gid, dump)
         if not dump.exists():
             # propose resumes from the frames it already wrote, so an interrupted run continues
             run(
@@ -248,9 +301,13 @@ def props():
                 env={"CUDA_VISIBLE_DEVICES": ""},
             )
             tmp.replace(dump)
-        probs = dump_problems(dump, gid)
+            probs = dump_problems(dump, gid)
+            if probs:
+                fail(f"ABORT {gid}: the new dump is not usable: " + "; ".join(probs))
+            record_produced(gid, dump, want, props_jsonl=p)
+        probs = produced_problems(gid, dump, want)
         if probs:
-            fail(f"ABORT {gid}: the new dump is not usable: " + "; ".join(probs))
+            fail(f"ABORT {gid}: " + "; ".join(probs))
         ensure_labels(gid, d, dump)
     log("DONE props")
 
@@ -271,18 +328,18 @@ def props_a() -> None:
             "producer": "eval_detector --ckpt",
         }
         have = json.loads(rec.read_text(encoding="utf-8")) if rec.exists() else None
-        if dump.exists() and (have != want or dump_problems(dump, gid)):
+        if dump.exists() and (have != want or produced_problems(gid, dump, want)):
             why = (
                 "no input record"
                 if have is None
                 else (
                     "made with other inputs"
                     if have != want
-                    else "; ".join(dump_problems(dump, gid))
+                    else "; ".join(produced_problems(gid, dump, want))
                 )
             )
             log(f"dump {gid}: not reusable ({why})")
-            supersede(dump)
+            supersede_dump(gid, dump)
             if rec.exists():
                 supersede(rec)
         if not dump.exists():
@@ -315,8 +372,52 @@ def props_a() -> None:
             probs = dump_problems(dump, gid)
             if probs:
                 fail(f"ABORT {gid}: the new dump is not usable: " + "; ".join(probs))
+            record_produced(gid, dump, want)
+        probs = produced_problems(gid, dump, want)
+        if probs:
+            fail(f"ABORT {gid}: " + "; ".join(probs))
         ensure_labels(gid, d, dump)
     log("DONE props A")
+
+
+def build_labels(gid, d, dump, out: Path, logdir: Path | None = None) -> None:
+    """The guarded human-only label builder, with the one recipe every label file is made by."""
+    run(
+        [
+            "training.cli.build_selector_labels",
+            "--dump",
+            str(dump),
+            "--game-dir",
+            str(d),
+            "--out",
+            str(out),
+            "--human-only",
+            "--gold-weight",
+            "20.0",
+        ],
+        f"labels_{gid}",
+        env={"CUDA_VISIBLE_DEVICES": ""},
+        **({"logdir": logdir} if logdir else {}),
+    )
+
+
+def check_labels_rederived(gid, d, dump, lab: Path, workdir: Path) -> None:
+    """Codex V5: the trainer trusts a label file's targets once its digests match. Rebuild the
+    targets from the dump and the person-made labels into ``workdir`` and require the label
+    table to be identical, so an edited target (a candidate turned into a target) is refused."""
+    again = workdir / f"rederived_{gid}.json"
+    if again.exists():
+        again.replace(
+            again.with_name(f"{again.name}.superseded_{time.strftime('%H%M%S')}")
+        )
+    build_labels(gid, d, dump, again, logdir=workdir)
+    have = json.loads(lab.read_text(encoding="utf-8")).get("labels")
+    want = json.loads(again.read_text(encoding="utf-8")).get("labels")
+    if have != want:
+        fail(
+            f"ABORT {gid}: {lab.name}'s targets are not the ones its dump and person-made "
+            f"labels give (rebuilt in {again})"
+        )
 
 
 def ensure_labels(gid, d, dump) -> None:
@@ -343,25 +444,18 @@ def ensure_labels(gid, d, dump) -> None:
             lab.replace(
                 lab.with_name(f"{lab.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
             )
-        run(
-            [
-                "training.cli.build_selector_labels",
-                "--dump",
-                str(dump),
-                "--game-dir",
-                str(d),
-                "--out",
-                str(lab),
-                "--human-only",
-                "--gold-weight",
-                "20.0",
-            ],
-            f"labels_{gid}",
-            env={"CUDA_VISIBLE_DEVICES": ""},
-        )
+        build_labels(gid, d, dump, lab)
         probs = problems()
         if probs:
             fail(f"ABORT labels {gid}: " + "; ".join(probs))
+
+
+def a_selector() -> Path:
+    """A's published selector, the file 052's gate_run reads (OUT is A's dir under --arm A)."""
+    return OUT / "selector_humanonly_A.npz"
+
+
+A_STAGED_NAME = "selector_humanonly_A_window_ko.npz"
 
 
 def a_complete() -> Path:
@@ -396,6 +490,17 @@ def verify_a_problems() -> list[str]:
     r = json.loads(a_complete().read_text(encoding="utf-8"))
     dst, staged = Path(r.get("selector", "")), Path(r.get("selector_source", ""))
     probs = []
+    # only the canonical files count: 052's gate_run reads a_selector(), and the staged export
+    # must be this run's own (a record naming any two matching files proves nothing)
+    run_id = str(r.get("run_id") or "")
+    if dst != a_selector():
+        probs.append(f"the record names {dst}, not the published {a_selector()}")
+    if not run_id or staged != OUT / "runs" / run_id / A_STAGED_NAME:
+        probs.append(
+            f"the record's staged export {staged} is not runs/{run_id}/{A_STAGED_NAME}"
+        )
+    if probs:
+        return probs
     for p in (dst, staged):
         if not p.exists():
             probs.append(f"{p} missing")
@@ -418,13 +523,13 @@ def _rebuild_a() -> None:
     run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     run_dir = OUT / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
-    staged = run_dir / "selector_humanonly_A_window_ko.npz"
+    staged = run_dir / A_STAGED_NAME
     train(
         argparse.Namespace(
             out=str(staged), exclude=None, eval_game=ALLOWLIST[0], knockouts=A_RECIPE
         )
     )
-    dst = OUT / "selector_humanonly_A.npz"
+    dst = a_selector()
     # withdraw the old record first: no record may name a file that is about to change
     if a_complete().exists():
         a_complete().replace(
@@ -490,7 +595,8 @@ def train(a):
     if a.eval_game not in ALLOWLIST or a.eval_game == a.exclude:
         fail(f"ABORT --eval-game {a.eval_game} must be a training game of this run")
     pairs = []
-    for gid, _d, _n in gs:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for gid, gdir, _n in gs:
         if gid == a.exclude:
             continue
         dump, lab = OUT / f"cands_{gid}.pkl", OUT / f"sel_labels_{gid}_humanonly.json"
@@ -502,6 +608,10 @@ def train(a):
             )
         if json.loads(rec.read_text(encoding="utf-8")).get("checkpoint_sha256") != ck:
             fail(f"ABORT {gid}: candidates were made with another checkpoint")
+        probs = produced_problems(gid, dump)
+        if probs:
+            fail(f"ABORT {gid}: {dump.name}: " + "; ".join(probs))
+        check_labels_rederived(gid, gdir, dump, lab, out.parent)
         pairs.append(f"{dump};{lab}")
     out.parent.mkdir(parents=True, exist_ok=True)
     allow = out.with_name(out.stem + ".allowlist.json")
