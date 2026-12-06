@@ -1601,3 +1601,23 @@ def test_verify_refuses_a_selector_published_under_another_exclusion_list(
     assert any("another exclusion list" in p for p in arm.verify_problems())
     assert any("another exclusion list" in p for p in sela.verify_a_problems())
     assert rec["excluded_targets_sha256"] == now.sha256
+
+
+def test_008c_checks_the_choose_task_runs_this_commits_launcher_before_the_gpu_hours():
+    """Round-7 review 1: the registered b_arm_choose action still ran the old
+    gate\b_arm_choose.ps1. 008c now requires the task's one action to be powershell -File on
+    the queue's copy of the launcher, with the repo's bytes at the pinned commit, before any
+    detection runs."""
+    src = (
+        Path(__file__).parents[1] / "training/gate/items/008c_B_dense_fit_games.ps1"
+    ).read_text(encoding="utf-8")
+    bs = chr(92)
+    launcher = f"$launcher = 'G:{bs}pipeline_work{bs}test{bs}gpuq{bs}items{bs}b_arm_choose.ps1'"
+    assert launcher in src
+    assert '[regex]::Escape("-File $launcher")' in src and "$acts.Count -eq 1" in src
+    assert (
+        f'(Get-FileHash "$repo{bs}training{bs}gate{bs}items{bs}b_arm_choose.ps1").Hash'
+        in src
+    )
+    # both checks come before the frame counts and the GPU detection
+    assert src.index("Get-FileHash $launcher") < src.index('b_arm.py" detect')

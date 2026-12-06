@@ -12,6 +12,13 @@ Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--ko
 # GPU hours (Start-ScheduledTask on a disabled task fails, and the stamp below claimed a start)
 $t = Get-ScheduledTask b_arm_choose -ErrorAction SilentlyContinue
 Precondition ($null -ne $t -and $t.State -eq 'Ready') "task b_arm_choose exists and is Ready (state: $($t.State))"
+# and it runs THIS commit's launcher, not an older copy (round-7 review 1: the registered action
+# still named gate\b_arm_choose.ps1): its one action is powershell -File on the queue's copy, whose
+# bytes are the repo's item at the pinned commit
+$launcher = 'G:\pipeline_work\test\gpuq\items\b_arm_choose.ps1'
+$acts = @($t.Actions)
+Precondition ($acts.Count -eq 1 -and $acts[0].Execute -match 'powershell(\.exe)?$' -and $acts[0].Arguments -match [regex]::Escape("-File $launcher") -and $acts[0].Arguments -notmatch '-Command') "task b_arm_choose runs $launcher (action: $($acts | % { "$($_.Execute) $($_.Arguments)" }))"
+Precondition ((Test-Path $launcher) -and (Get-FileHash $launcher).Hash -eq (Get-FileHash "$repo\training\gate\items\b_arm_choose.ps1").Hash) "$launcher is the repo's b_arm_choose.ps1 at the pinned commit"
 # every segment of the 12 games holds the frames game.json declares (fail-closed, exit 3;
 # counted by demuxing, every time)
 & $py -u "$repo\training\gate\selB_run.py" framecounts
