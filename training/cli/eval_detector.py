@@ -72,6 +72,40 @@ def _hits(errs, radii):
     } | {"n": len(errs), "median_m": round(float(np.median(errs)), 1)}
 
 
+def cands_jsonl_held_out(path) -> str | None:
+    """The held-out record a ``--cands-jsonl`` dump carries: the CURRENT list's digest only
+    when the proposals' producer record (``<jsonl>.meta.json``, written by
+    clean_label_proposals) is complete, not legacy-resumed, and names weights a published run
+    certifies (``require_published_run``: its held-out record is the current one, or the
+    weights are the one exempt pre-publication digest). Anything else: None, which the
+    selector-label builder and trainer refuse; scoring is unaffected."""
+    from training.cli.detr_arms import require_published_run  # noqa: PLC0415
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    mp = Path(str(path) + ".meta.json")
+    if not mp.is_file():
+        return None
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    prod = meta.get("producer") or {}
+    if (
+        not meta.get("complete")
+        or meta.get("legacy_resumed")
+        or not prod.get("weights")
+        or not prod.get("weights_sha256")
+    ):
+        return None
+    import hashlib  # noqa: PLC0415
+
+    # the record is this file's: the proposals' bytes are the ones it completed
+    if meta.get("jsonl_sha256") != hashlib.sha256(Path(path).read_bytes()).hexdigest():
+        return None
+    try:
+        require_published_run(prod["weights"], sha=prod["weights_sha256"])
+    except SystemExit:
+        return None
+    return dd.held_out_digest()
+
+
 def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
     """Pre-computed candidates (any detector) -> ``frames_cands`` on the eval grid, through the
     SAME in-field and size gates as the checkpoint path. Only frames the detector actually ran on
@@ -369,8 +403,10 @@ def main() -> None:
     import time
 
     t_det = time.time()
-    ckpt_held_out = None  # candidates from a jsonl carry no checkpoint record
+    ckpt_held_out = None
     if args.cands_jsonl is not None:
+        # candidates from a jsonl: certified through their producer record, else None
+        ckpt_held_out = cands_jsonl_held_out(args.cands_jsonl)
         frames_cands, stab, shifts, warp = _load_cands_jsonl(
             args, offs, eval_frames, geom, Candidate
         )

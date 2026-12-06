@@ -4264,3 +4264,47 @@ def test_selector_labels_refuse_candidates_from_a_checkpoint_of_older_ancestry(
     f.write_bytes(raw)
     with pytest.raises(dd.ExcludedTargetError, match="held-out list 'None'"):
         kts.read_training_dump(str(f), {"dump_sha256": hashlib.sha256(raw).hexdigest()})
+
+
+def test_a_jsonl_dump_is_certified_only_through_a_published_producer(
+    tmp_path, monkeypatch
+):
+    # round 12: B's selector labels come from RF-DETR proposals (eval_detector --cands-jsonl);
+    # their dump carries the current held-out digest only when the proposals' producer names
+    # published (or the one exempt) weights
+    from training.cli import detr_arms as da
+    from training.cli import eval_detector as ed
+
+    j = tmp_path / "props.jsonl"
+    j.write_text("")
+    assert ed.cands_jsonl_held_out(j) is None  # no producer record
+    import hashlib
+
+    meta = {
+        "complete": True,
+        "legacy_resumed": False,
+        "jsonl_sha256": hashlib.sha256(b"").hexdigest(),
+        "producer": {"weights": str(tmp_path / "w.pth"), "weights_sha256": "a" * 64},
+    }
+    mp = tmp_path / "props.jsonl.meta.json"
+    seen = []
+
+    def published(w, sha=None, shas=None):
+        seen.append((w, sha))
+        if sha != "a" * 64:
+            raise SystemExit("not published")
+        return sha
+
+    monkeypatch.setattr(da, "require_published_run", published)
+    mp.write_text(json.dumps(meta))
+    assert ed.cands_jsonl_held_out(j) == dd.held_out_digest()
+    assert seen == [(str(tmp_path / "w.pth"), "a" * 64)]
+    for bad in (
+        {**meta, "complete": False},
+        {**meta, "legacy_resumed": True},
+        {**meta, "jsonl_sha256": "0" * 64},
+        {**meta, "producer": {"weights": None, "weights_sha256": "a" * 64}},
+        {**meta, "producer": {"weights": "w", "weights_sha256": "b" * 64}},
+    ):
+        mp.write_text(json.dumps(bad))
+        assert ed.cands_jsonl_held_out(j) is None
