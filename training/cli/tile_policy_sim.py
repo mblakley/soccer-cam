@@ -36,9 +36,12 @@ Candidate sources (``--cands`` and ``--cheap``):
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import itertools
 import json
 import math
+import os
 import pickle
 from pathlib import Path
 
@@ -65,30 +68,57 @@ def iris_xe_seconds(cost: np.ndarray) -> float:
     return float(np.where(n4 > 0, 0.08 + 0.064 * n4, 0.13).mean())
 
 
+INPUT_SHA256: dict[
+    str, str
+] = {}  # every input file this run read -> sha256 of its bytes
+LOWRES_META: dict = {}  # the proposal dump's producer record (clean_label_proposals)
+
+
 def load_source(spec: str, seg_off: dict[str, int]) -> tuple[dict[int, list], int]:
     """``{global frame: [(x, y, score, size), ...]}`` and the stride."""
     kind, _, arg = spec.partition(":")
     out: dict[int, list] = {}
     if kind == "props":
         # a ``_frame`` marker (global frame, written after its rows) records every
-        # detected frame, including those with no candidate
-        for line in open(arg, encoding="utf-8"):
+        # detected frame, including those with no candidate. Rows with no marker are a frame
+        # cut off mid-write: that frame is NOT detected (the caller's coverage check refuses
+        # it if it is needed). Hashed from the same bytes it is parsed from.
+        blob = Path(arg).read_bytes()
+        INPUT_SHA256[arg] = hashlib.sha256(blob).hexdigest()
+        rows: dict[int, list] = {}
+        marked: set[int] = set()
+        for line in blob.decode("utf-8").splitlines():
+            if not line.strip():
+                continue
             r = json.loads(line)
             if "_frame" in r:
-                out.setdefault(int(r["_frame"]), [])
+                marked.add(int(r["_frame"]))
                 continue
             g = seg_off[r["seg"]] + int(r["f"])
-            out.setdefault(g, []).append((r["x"], r["y"], r["conf"], r.get("d")))
+            rows.setdefault(g, []).append((r["x"], r["y"], r["conf"], r.get("d")))
+        cut = sorted(set(rows) - marked)
+        if cut:
+            print(
+                f"{arg}: {len(cut)} frame(s) have rows but no _frame marker (cut off "
+                f"mid-write), not counted as detected: {cut[:5]}",
+                flush=True,
+            )
+        out = {g: rows.get(g, []) for g in marked}
     elif kind == "dump":
         d = Path(arg)
-        meta = json.loads((d / "meta.json").read_text())
+        mb = (d / "meta.json").read_bytes()
+        INPUT_SHA256[str(d / "meta.json")] = hashlib.sha256(mb).hexdigest()
+        meta = json.loads(mb)
         for p in meta["parts"]:
-            with open(d / p, "rb") as fh:
-                out.update(pickle.load(fh))
+            pb = (d / p).read_bytes()
+            INPUT_SHA256[str(d / p)] = hashlib.sha256(pb).hexdigest()
+            out.update(pickle.loads(pb))
     elif kind == "det":
         for part in arg.split(","):
             path, _, off = part.rpartition("@")
-            det = json.loads(Path(path).read_text(encoding="utf-8"))
+            db = Path(path).read_bytes()
+            INPUT_SHA256[path] = hashlib.sha256(db).hexdigest()
+            det = json.loads(db)
             for f, rows in det["frames"].items():
                 out[int(f) + int(off)] = [tuple(r) for r in rows]
     else:
@@ -536,7 +566,9 @@ def inframe(
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
     depth = depth_fn(np.asarray(gj["field_polygon"], float))
     if a.score_map:
-        sm = json.loads(Path(a.score_map).read_text(encoding="utf-8"))
+        smb = Path(a.score_map).read_bytes()
+        INPUT_SHA256[a.score_map] = hashlib.sha256(smb).hexdigest()
+        sm = json.loads(smb)
         # the gate's B_cal file ({"breakpoints": [[raw, cal], ...], ...}) or a bare list
         bp = np.asarray(sm["breakpoints"] if isinstance(sm, dict) else sm, float)
 
@@ -572,28 +604,8 @@ def inframe(
             for g, xy in in_play
         ]
     }
-    if a.truth_labels:
-        truth = json.loads(Path(a.truth_labels).read_text(encoding="utf-8"))
-        # the excluded-targets list applies to every truth set, with its own count
-        from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
-
-        ex_targets, ex_px, _rec = exclusion_list()
-        tb = {
-            int(r["frame_idx"]): (float(r["x"]), float(r["y"]))
-            for r in truth
-            if r.get("action") == "ball" and r.get("x") is not None
-        }
-        ex_t = excluded_frames(
-            gj["game_id"], dd.seg_offsets(gj["segments"]), tb, ex_targets, ex_px
-        )
-        label_sets["truth"] = [
-            r
-            for r in truth
-            if not (r.get("action") == "ball" and int(r["frame_idx"]) in ex_t)
-        ]
-        if excluded is not None:
-            excluded = {**excluded, "n_dropped_from_truth_labels": len(ex_t)}
-        print(f"excluded targets: {len(ex_t)} dropped from --truth-labels", flush=True)
+    if a.truth_parsed is not None:  # read and hashed once, in main
+        label_sets["truth"] = a.truth_parsed
     stride = int(np.median(np.diff(ef)))
     for pi, params in enumerate(policies):
         scale_srcs, scale_raw, scale_px = scales
@@ -729,7 +741,7 @@ def inframe(
                 fh.write(json.dumps(row) + "\n")
 
 
-def main() -> None:
+def _main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--game-dir", required=True)
     ap.add_argument("--cands", required=True, help="the full-detail model's dump")
@@ -855,6 +867,13 @@ def main() -> None:
         "ball_select in --inframe-policies",
     )
     a = ap.parse_args()
+    if a.out and Path(a.out).exists():
+        raise SystemExit(
+            f"{a.out} exists: rows are appended, so an old file would mix runs; "
+            "remove it or choose a new --out"
+        )
+    if (a.lr_cost is not None or a.lr_propose_only) and not a.lr_modes:
+        raise SystemExit("--lr-cost / --lr-propose-only need --lr-modes (and --lowres)")
 
     from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
     from video_grouper.inference.world_geometry import (  # noqa: PLC0415
@@ -869,10 +888,21 @@ def main() -> None:
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
     tiles = Tiles(poly, src_w, src_h, geom)
     depth = depth_fn(poly)
-    # person-made labels only (src == "human"): a model-sourced row is never truth; labels on the
-    # excluded-targets list (DECISIONS 2026-12-05) are not truth either
-    balls, _ = dd.load_human_labels(gd / "ball_labels.jsonl", seg_off, src="human")
+    # truth = a person's labels only: game files also hold model-sourced rows (Spencerport has
+    # 82 ``src: autocam`` ball rows), which must never score. Hashed from the bytes parsed.
+    lb = gd / "ball_labels.jsonl"
+    lbb = lb.read_bytes()
+    INPUT_SHA256[str(lb)] = hashlib.sha256(lbb).hexdigest()
+    balls, _ = dd.load_human_labels(
+        io.StringIO(lbb.decode("utf-8")), seg_off, src="human"
+    )
+    if not balls:
+        raise SystemExit(f"{lb}: no human ball labels")
+    # evaluation truth obeys the exclusion ruling too (DECISIONS 2026-12-05): the listed
+    # targets are dropped from every truth set, counted, and the list (one read of its bytes)
+    # is recorded in each row
     ex_targets, ex_px, ex_rec = exclusion_list()
+    INPUT_SHA256[str(dd.EXCLUDED_TARGETS_PATH)] = ex_rec["sha256"]
     ex = excluded_frames(gj["game_id"], seg_off, balls, ex_targets, ex_px)
     balls = {g: xy for g, xy in balls.items() if g not in ex}
     ex_rec = {**ex_rec, "n_dropped_from_truth": len(ex)}
@@ -1061,12 +1091,67 @@ def main() -> None:
 
     lowres, lowres_raw = {}, {}
     if a.lowres:
+        # the proposal model's dump must be complete and say what produced it
+        kind, _, lpath = a.lowres.partition(":")
+        if kind != "props":
+            raise SystemExit(
+                "--lowres must be a props: dump from clean_label_proposals"
+            )
+        lmeta = json.loads(Path(lpath + ".meta.json").read_text(encoding="utf-8"))
+        if not lmeta.get("complete"):
+            raise SystemExit(f"{lpath}: its dump never finished (no completion record)")
+        if lmeta.get("game_id") != gj["game_id"]:
+            raise SystemExit(
+                f"{lpath}: dump of {lmeta.get('game_id')}, not {gj['game_id']}"
+            )
         lraw, _ = load_source(a.lowres, seg_off)
+        if INPUT_SHA256[lpath] != lmeta["jsonl_sha256"]:
+            raise SystemExit(f"{lpath}: changed since its dump finished")
+        LOWRES_META.update(lmeta)
         missing = [f for f in ef if f not in lraw]
         if missing:
             raise SystemExit(f"{a.lowres} lacks {len(missing)} of the {len(ef)} frames")
         lowres_raw = {f: lraw[f] for f in ef}
         lowres = gate(lowres_raw, geom)
+
+    a.truth_parsed, pols = None, []
+    if a.truth_labels:
+        tb = Path(a.truth_labels).read_bytes()
+        INPUT_SHA256[a.truth_labels] = hashlib.sha256(tb).hexdigest()
+        truth = json.loads(tb)
+        tballs = {
+            int(r["frame_idx"]): (float(r["x"]), float(r["y"]))
+            for r in truth
+            if r.get("action") == "ball" and r.get("x") is not None
+        }
+        ex_t = excluded_frames(gj["game_id"], seg_off, tballs, ex_targets, ex_px)
+        a.truth_parsed = [
+            r
+            for r in truth
+            if not (r.get("action") == "ball" and int(r["frame_idx"]) in ex_t)
+        ]
+        ex_rec = {**ex_rec, "n_dropped_from_truth_labels": len(ex_t)}
+        print(f"excluded targets: {len(ex_t)} dropped from --truth-labels", flush=True)
+    if a.inframe_policies:
+        pb = Path(a.inframe_policies).read_bytes()
+        INPUT_SHA256[a.inframe_policies] = hashlib.sha256(pb).hexdigest()
+        pols = [json.loads(ln) for ln in pb.decode("utf-8").splitlines() if ln.strip()]
+        if not pols:
+            raise SystemExit(f"{a.inframe_policies}: no policies")
+
+    if a.out:
+        # what every row in --out was computed from (each input hashed from the bytes parsed)
+        Path(a.out + ".inputs.json").write_text(
+            json.dumps(
+                {
+                    "game_id": gj["game_id"],
+                    "args": {k: v for k, v in vars(a).items() if k != "truth_parsed"},
+                    "inputs_sha256": INPUT_SHA256,
+                    "lowres_producer": LOWRES_META or None,
+                },
+                indent=1,
+            )
+        )
 
     if a.recall_by_size:
         recall_by_size(
@@ -1077,10 +1162,9 @@ def main() -> None:
             depth,
             a.out,
         )
-        return
+        return a
 
     if a.inframe_policies:
-        pols = [json.loads(line) for line in open(a.inframe_policies, encoding="utf-8")]
         inframe(
             a,
             gj,
@@ -1098,7 +1182,7 @@ def main() -> None:
             lowres_raw,
             excluded=ex_rec,
         )
-        return
+        return a
     shard_i, shard_n = (int(v) for v in a.shard.split("/"))
     for route in routes if shard_i == 0 else []:
         vis, cost, sw, _, det, bf = run_policy(
@@ -1113,7 +1197,7 @@ def main() -> None:
         )
         evaluate({"policy": "full", **shown(route)}, vis, cost, sw, det, bf)
     if a.no_tracking:
-        return
+        return a
     adapt = (
         [(0, 0.0, "none", 0)]
         if a.gap_slows == [0]
@@ -1176,6 +1260,21 @@ def main() -> None:
             lowres=lowres,
         )
         evaluate({"policy": "tracked", **pol, **shown(route)}, vis, cost, sw, det, bf)
+    return a
+
+
+def main() -> None:
+    a = _main()
+    if a.out and Path(a.out).exists():
+        # completion record, written last: the rows in --out are a finished run
+        blob = Path(a.out).read_bytes()
+        tmp = Path(a.out + ".complete.json.tmp")
+        tmp.write_text(
+            json.dumps(
+                {"complete": True, "out_sha256": hashlib.sha256(blob).hexdigest()}
+            )
+        )
+        os.replace(tmp, a.out + ".complete.json")
 
 
 if __name__ == "__main__":
