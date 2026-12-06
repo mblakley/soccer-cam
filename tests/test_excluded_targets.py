@@ -516,7 +516,7 @@ def test_legacy_set_trainer_drops_copies_in_surviving_sets(tmp_path, monkeypatch
 
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
     _far_set(tmp_path, GAME + "__near", clicks=_CLICKS)
-    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    monkeypatch.setattr(tv, "_set_polygon", lambda n, read=None: [])
     games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
     assert games[0]["labels"] == {8: (400.0, 200.0)}
 
@@ -530,7 +530,7 @@ def test_a_listed_games_set_without_the_name_prefix_is_still_filtered(
 
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
     _far_set(tmp_path, "heat_0101_near_close", clicks=_CLICKS)
-    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    monkeypatch.setattr(tv, "_set_polygon", lambda n, read=None: [])
     games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
     assert games[0]["labels"] == {8: (400.0, 200.0)}
     assert ex.summary()["set_clicks_dropped_per_game"] == {GAME: 1}
@@ -549,7 +549,7 @@ def test_a_set_whose_game_cannot_be_resolved_is_left_out_and_named(
     d, m = _far_set(tmp_path, "queue_set", clicks=_CLICKS, game_json=False)
     with pytest.raises(dd.UnresolvedGameError, match="cannot be resolved"):
         ex.set_identity(d, m)
-    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    monkeypatch.setattr(tv, "_set_polygon", lambda n, read=None: [])
     # Orchestrator: only the pinned identity-less sets are left out; any other set with no
     # game.json hard-fails, so a newly added set cannot silently vanish from training
     with pytest.raises(dd.UnresolvedGameError, match="not one of the pinned"):
@@ -2635,7 +2635,7 @@ def test_held_out_games_are_dropped_by_canonical_id_in_every_builder(
         _far_set(tmp_path, f"heat_0101_near_{i}", game_id=gid, clicks=_CLICKS)
     trainable = "heat__2026.06.04_vs_Irondequoit_away"
     _far_set(tmp_path, "heat_0615_iron_named_like_the_eval", trainable, clicks=_CLICKS)
-    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    monkeypatch.setattr(tv, "_set_polygon", lambda n, read=None: [])
     games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
     assert [g["canonical_game_id"] for g in games] == [trainable]
     with pytest.raises(dd.ExcludedTargetError, match="held out"):
@@ -3488,7 +3488,9 @@ def test_a_build_parses_only_the_bytes_it_hashed(tmp_path, monkeypatch):
     (d / "labels.json").write_text(
         json.dumps([{"frame_idx": 2, "action": "ball", "x": 1, "y": 1, **_human(1)}])
     )
-    monkeypatch.setattr(tv, "_set_polygon", lambda name: [[0, 0], [9, 0], [9, 9]])
+    monkeypatch.setattr(
+        tv, "_set_polygon", lambda name, read=None: [[0, 0], [9, 0], [9, 9]]
+    )
     blobs = sv.ReadOnce()
     before = tv.far_label_inputs_by_set([d], blobs=blobs)
     blobs.seal()
@@ -4182,3 +4184,42 @@ def test_a_resumed_dump_certifies_only_the_bytes_it_wrote(tmp_path):
         '"part_sha256": {p.name: require_written_part(p, written) for p in parts}'
         in src
     )
+
+
+def test_a_recording_changing_while_hashed_is_refused(tmp_path, monkeypatch):
+    # round 12 (Codex r11 #5): the full hash is re-checked against size, mtime and sample
+    from training.data_prep import store_versions as sv
+
+    v = tmp_path / "combined.mp4"
+    v.write_bytes(b"x" * 1000)
+    real = sv._full_sha256
+
+    def hash_then_change(f):
+        h = real(f)
+        v.write_bytes(b"y" * 1001)
+        return h
+
+    monkeypatch.setattr(sv, "_full_sha256", hash_then_change)
+    with pytest.raises(SystemExit, match="changed while it was hashed"):
+        sv.video_identity(v)
+    assert not (tmp_path / sv.MEDIA_DIGESTS).exists()
+    monkeypatch.setattr(sv, "_full_sha256", real)
+    assert sv.video_identity(v)["size"] == 1001
+
+
+def test_a_set_polygon_is_parsed_from_the_hashed_bytes(tmp_path, monkeypatch):
+    # round 12 (Codex r11 #5): the polygon goes through the build's sealed reader
+    import training.train_v4_heatmap as tv
+
+    poly = tmp_path / "p.json"
+    poly.write_text(json.dumps({"polygon": [[1, 2]]}))
+    monkeypatch.setattr(tv, "SET_POLYGONS", {"zz": str(poly)})
+    seen = []
+
+    def read(p):
+        seen.append(Path(p))
+        return json.dumps({"polygon": [[9, 9]]}).encode()
+
+    assert tv._set_polygon("set_zz", read) == [[9, 9]] and seen == [poly]
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    assert '"polygon": _set_polygon(d.name, read),' in src

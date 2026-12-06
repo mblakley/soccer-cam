@@ -275,6 +275,17 @@ def video_identity(path) -> dict:
             sha = rec["sha256"]
         else:
             sha = _full_sha256(f)
+            # the bytes hashed are the bytes on disk now: a recording written to while it was
+            # hashed (size, mtime or sample moved) is refused, never recorded
+            st2 = f.stat()
+            if (st2.st_size, st2.st_mtime_ns, _sampled_sha256(f, st2.st_size)) != (
+                st.st_size,
+                st.st_mtime_ns,
+                sampled,
+            ):
+                raise SystemExit(
+                    f"{f}: the recording changed while it was hashed; refusing"
+                )
             if rec is not None and rec["sha256"] != sha:
                 raise SystemExit(
                     f"{f}: the recording changed since its full sha256 was recorded in "

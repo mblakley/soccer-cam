@@ -68,12 +68,13 @@ def _ball_labels(
     return out
 
 
-def _set_polygon(name: str) -> list:
+def _set_polygon(name: str, read=None) -> list:
+    """A set's field polygon. ``read``: the build's ReadOnce reader, so the polygon parsed is
+    the bytes the store's input record hashed (a file swapped after hashing is refused)."""
     n = name.lower()
-    for key, path in SET_POLYGONS.items():
-        if key in n:
-            return json.loads(Path(path).read_text())["polygon"]
-    return json.loads(Path(DEFAULT_POLY_0527).read_text())["polygon"]
+    path = next((p for key, p in SET_POLYGONS.items() if key in n), DEFAULT_POLY_0527)
+    raw = read(Path(path)) if read is not None else Path(path).read_bytes()
+    return json.loads(raw.decode("utf-8"))["polygon"]
 
 
 def store_record_digest(rec: dict) -> str:
@@ -259,7 +260,7 @@ def assemble_games(
                 "game_dir": str(Path(m["clip"]).parent),
                 "video": m["clip"],
                 "game_json": gjson,
-                "polygon": _set_polygon(d.name),
+                "polygon": _set_polygon(d.name, read),
                 "labels": mapped,
                 "frame_basis": basis.kind,
                 "split": "train",
