@@ -737,6 +737,21 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route, lowres=None):
     return vis_all, cost, sweeps, masks, det, bfill
 
 
+def check_clip_records(clips: list[dict], gj: dict) -> None:
+    """Each clip record must be the one game.json defines (offset, segments, frame count, play
+    range): a record that was wrong when pinned would score the wrong view."""
+    from training.cli.render_gate import half_clip_metas  # noqa: PLC0415
+
+    want = {m["half"]: m for m in half_clip_metas(gj)}
+    for c in clips:
+        w = want.get(int(c["half"]))
+        got = {k: c.get(k) for k in (w or {})}
+        if w is None or got != w:
+            raise SystemExit(
+                f"half {c['half']} clip record {got} is not game.json's {w}"
+            )
+
+
 def inframe(
     a,
     gj,
@@ -808,6 +823,7 @@ def inframe(
             raise SystemExit(f"{p}: a clip of {clips[-1].get('game_id')}")
     if sorted(int(c["half"]) for c in clips) != [1, 2]:
         raise SystemExit("--clip-meta needs exactly one clip per half (1 and 2)")
+    check_clip_records(clips, gj)
     # the selector: hashed here; _run_selection loads the same path
     sel_bytes = Path(a.selector).read_bytes()  # hashed, and the bytes ball_select reads
     INPUT_SHA256[a.selector] = hashlib.sha256(sel_bytes).hexdigest()

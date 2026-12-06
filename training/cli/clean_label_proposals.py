@@ -34,6 +34,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import logging
 import math
 import os
 import re
@@ -135,10 +136,12 @@ def model_device(obj, depth: int = 4) -> str | None:
 
 
 def require_device(lab, want: str) -> None:
-    """Refuse unless the labeler's model actually sits on ``want`` (e.g. cuda): a library that
-    silently places the model on the CPU is a fallback, not allowed in a certified run."""
+    """Refuse unless the labeler's model actually sits on ``want`` (e.g. cuda), by device
+    type (torch reports cuda:0): a library that silently places the model on the CPU is a
+    fallback, not allowed in a certified run. The labeler must already have placed its model
+    (RFDETRLabeler does so with a warm-up prediction)."""
     got = model_device(getattr(lab, "model", None))
-    if got is None or not got.startswith(want):
+    if got is None or got.split(":")[0] != want.split(":")[0]:
         raise SystemExit(
             f"--device {want}: the model is on {got or 'an unknown device'}"
         )
@@ -160,6 +163,19 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
     }
 
 
+class _LogCatch(logging.Handler):
+    """Collects log records whose message contains ``needle``."""
+
+    def __init__(self, needle: str):
+        super().__init__(logging.WARNING)
+        self.needle, self.hits = needle, []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if self.needle in msg:
+            self.hits.append(msg)
+
+
 class RFDETRLabeler:
     """COCO-pretrained RF-DETR ("sports ball" class), or a fine-tuned checkpoint
     (``weights``; every class counts as ball). ``variant`` = rfdetr class suffix."""
@@ -177,13 +193,38 @@ class RFDETRLabeler:
         cls = getattr(rfdetr, f"RFDETR{variant}")
         kw = {"device": device} if device else {}
         sha = weights_sha256(weights)
-        if weights:
-            self.model = cls(pretrain_weights=weights, **kw)
-            self.ball_ids = None
-        else:
-            self.model = cls(**kw)
-            self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
+        # rfdetr reports a checkpoint that loaded only partly (parameters left at random
+        # init) as a log warning: caught here and refused
+        partial = _LogCatch("loaded only partially")
+        rlog = logging.getLogger("rf-detr")
+        rlog.addHandler(partial)
+        try:
+            if weights:
+                self.model = cls(pretrain_weights=weights, **kw)
+                self.ball_ids = None
+            else:
+                self.model = cls(**kw)
+                self.ball_ids = {
+                    k for k, v in COCO_CLASSES.items() if v == "sports ball"
+                }
+        finally:
+            rlog.removeHandler(partial)
+        if partial.hits:
+            raise SystemExit(f"{weights}: {partial.hits[0]}")
         self.floor = floor
+        # rfdetr keeps the model on the CPU until the first predict() and moves it there: one
+        # throwaway prediction on a blank image puts it in place now, so the device checked
+        # and recorded below is the one every dump frame runs on (no dump frame is used)
+        try:
+            self.model.predict([np.zeros((64, 64, 3), np.uint8)], threshold=floor)
+        except (
+            AssertionError,
+            RuntimeError,
+        ) as e:  # torch: no such device / no CUDA build
+            raise SystemExit(
+                f"--device {device or '(library default)'}: the model could not be placed "
+                f"there ({e})"
+            ) from e
         self.provenance = library_weights_record(
             weights,
             sha,
@@ -782,6 +823,10 @@ def cmd_propose(a) -> None:
             hwaccel=not a.no_hwaccel,
             strict=True,
         ):
+            if bgr.shape[:2] != (h, w):
+                raise SystemExit(
+                    f"frame {g}: decoded {bgr.shape[1]}x{bgr.shape[0]}, the tiles are for {w}x{h}"
+                )
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             crops = []
             for x, y in tl:
@@ -796,7 +841,7 @@ def cmd_propose(a) -> None:
                 for (x, y), dets in zip(
                     tl[i : i + a.batch],
                     lab.detect(crops[i : i + a.batch]),
-                    strict=False,
+                    strict=True,  # one result per tile, or the frame is not covered
                 ):
                     rows += [
                         (
@@ -986,7 +1031,12 @@ def active_grid(
                 if int(s["global_offset"]) <= lo0
             )
             lo += (off - lo) % stride
-        out += range(lo, hi + 1, stride)
+        half = range(lo, hi + 1, stride)
+        if not half:
+            # a human-marked half with no frame (it ends inside the kickoff guard): a dump of
+            # the other half alone is not a whole-game dump
+            raise SystemExit(f"a half {lo0}..{hi} has no frame past the kickoff guard")
+        out += half
     return out
 
 

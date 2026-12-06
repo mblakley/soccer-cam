@@ -781,6 +781,14 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    --expect-weights-sha dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839`
    (`gate\B_final\checkpoint_best_ema.pth`, read 2026-12-06); propose refuses unless the
    model's parameters are on the GPU.
+   rfdetr 1.12.1 keeps the model on the CPU until its first prediction (its own
+   `_build_model_context` docstring), so the labeler makes one throwaway prediction on a blank
+   image before any dump frame, then checks the device by type (`cuda:0` is cuda) and records
+   it. It also refuses a checkpoint rfdetr reports as loaded only partly, a half with no frame
+   past the kickoff guard, a tile batch with a missing result, and a decoded frame whose size
+   is not the tiles' (amended 2026-12-06, deploy review round 2). Checked locally with the real
+   rfdetr 1.12.1 on the CPU on one Spencerport frame: `--device cuda` refused before any frame
+   with no output; `--device cpu` recorded `cpu` and wrote exactly one frame marker.
    **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
    every 4th frame of each half's clip, and the clip starts at the first frame of the segment
    holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
@@ -807,7 +815,18 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    - `--expect-cands-sha` takes B's two gate-chain files in order (`det:<h1>@0,<h2>@40900`).
      Each file's `@offset`, frame count and stride must be its half clip's (the first frame of
      the kickoff's segment; the segments up to half-time; stride 4), checked against game.json.
-     Half 1's file, read on the server: `n_frames` 40900 (segment 0), stride 4.
+     Half 1's file, read on the server: `n_frames` 40900 (its 7 segments), stride 4, frames
+     0, 4, ..., 40896.
+   - **Step-5 precondition, both halves: the decoded frame count.** Each gate-chain file's
+     `n_frames` is the count of frames the detector decoded from its clip (`ball_detector.py`,
+     `n_frames = idx + 1` per decoded frame). Every decision run refuses a file whose count is
+     not its clip's segment total in game.json (h1 and h2: 40900 each), and refuses one whose
+     in-play frames are not exactly the declared grid (`grid_check`). A clip that lost or
+     gained a frame in decoding therefore stops the replay; it is not a one-off check.
+   - Each `--clip-meta` record must equal the one game.json defines (`render_gate.
+     half_clip_metas`: play range, segments, first offset, frame count). Half 1's record on the
+     server equals it (play 3385-38398, offset 0, 40900 frames, 7 segments); half 2's expected
+     record is play 44912-79689, offset 40900, 40900 frames, 7 segments.
    - Tracker-step ties break on the setting's own values as sorted JSON, never on measured
      results.
    - The in-frame shortlist takes the 40 cheapest qualifying B-only settings and, separately,
