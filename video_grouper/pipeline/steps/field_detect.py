@@ -298,34 +298,38 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
                 cfg.field_fallback_to_best,
                 after_run,
             )
-        finally:
-            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name)
-        if result is None or len(result[0]) != 10:
-            raise RuntimeError(
-                "field_detect: the field-outline model could not produce the required "
-                "10-point field polygon. Check the recording and field model."
-            )
-        polygon, mean_score = result
+            if result is None or len(result[0]) != 10:
+                raise RuntimeError(
+                    "field_detect: the field-outline model could not produce the "
+                    "required 10-point field polygon. Check the recording and field "
+                    "model."
+                )
+            polygon, mean_score = result
 
-        polygon_path = in_path.with_name("field_polygon.json")
-        payload = {
-            "polygon": polygon,
-            "source": source,
-            "mean_score": round(mean_score, 4),
-        }
-        if status is not None:
-            payload["execution"] = status
-        with open(polygon_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f)
-        logger.info(
-            "field_detect: %d-point polygon (source=%s, mean_score=%.2f) -> %s",
-            len(polygon),
-            source,
-            mean_score,
-            polygon_path,
-        )
-        manifest.put("field_polygon_path", str(polygon_path))
-        return True
+            polygon_path = in_path.with_name("field_polygon.json")
+            payload = {
+                "polygon": polygon,
+                "source": source,
+                "mean_score": round(mean_score, 4),
+            }
+            if status is not None:
+                payload["execution"] = status
+            with open(polygon_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            logger.info(
+                "field_detect: %d-point polygon (source=%s, mean_score=%.2f) -> %s",
+                len(polygon),
+                source,
+                mean_score,
+                polygon_path,
+            )
+            manifest.put("field_polygon_path", str(polygon_path))
+            return True
+        finally:
+            # Where the model ran: reported after the polygon is written and
+            # published (an alert waits on the network, and a cancel during it
+            # must not lose a finished polygon), and also when the run raised.
+            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name)
 
     async def _fetch_public_model(self, ctx: StepContext) -> Path:
         """The public model's cached path, downloading and verifying it once."""

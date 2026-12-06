@@ -15,10 +15,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
-import onnxruntime as ort
 
 from video_grouper.inference.iso_warp import (
     BandStabilizer,
@@ -33,9 +32,16 @@ from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.providers import (
     active_providers,
     gpu_providers,
+    import_onnxruntime,
     nodes_on_cpu,
     session_providers,
 )
+
+if TYPE_CHECKING:
+    import onnxruntime as ort
+else:
+    # The installed build, or a stand-in that names the fix on first use.
+    ort = import_onnxruntime()
 
 disable_ort_telemetry(ort)
 

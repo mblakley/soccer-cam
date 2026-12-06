@@ -29,18 +29,25 @@ import os
 import sys
 import threading
 import weakref
+from typing import TYPE_CHECKING
 
 import av
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.providers import (
     active_providers,
+    import_onnxruntime,
     session_providers,
     session_status,
 )
+
+if TYPE_CHECKING:
+    import onnxruntime as ort
+else:
+    # The installed build, or a stand-in that names the fix on first use.
+    ort = import_onnxruntime()
 
 disable_ort_telemetry(ort)
 
@@ -153,7 +160,8 @@ _MODEL = "phase detect"
 # The cached session is shared by the pipeline's phase step and game-start detection,
 # which run in worker threads. DirectML allows one ``run`` at a time per session, so
 # creation and every inference on these sessions go through this lock.
-_SESS_LOCK = threading.Lock()
+# Reentrant: borrow_session makes the session (sess) under it.
+_SESS_LOCK = threading.RLock()
 
 
 @contextlib.contextmanager
@@ -212,6 +220,7 @@ def sess(model_path):
                 "available": list(available),
                 "status": status,
                 "opts": opts,
+                "borrowers": 0,
             }
         _note_run(s)
     return s
@@ -269,15 +278,32 @@ def _check_after_run(session, raised: bool = False) -> None:
     _note_run(session)
 
 
-def _release_if_never_run(session) -> None:
-    """A session made for this call that never ran (the video could not be read,
-    or was too short to sample) still holds its profiling trace folder: it is
-    ended, its folder deleted, and the session dropped from the cache, so the
-    next recording makes a fresh one that reads its placement as usual."""
+def borrow_session(model_path):
+    """:func:`sess`, counted as in use until :func:`return_session`. The cached
+    session is shared (the pipeline's phase step and game-start detection), so
+    a session that has not run yet keeps its profiling trace while anyone still
+    holds it: the first run reads it, whoever makes that run."""
+    with _SESS_LOCK:
+        s = sess(model_path)
+        info = _SESS_INFO.get(s)
+        if info is not None:
+            info["borrowers"] = info.get("borrowers", 0) + 1
+        return s
+
+
+def return_session(session) -> None:
+    """Done with a session from :func:`borrow_session`. When no one holds it
+    any more and it never ran (every borrower's video could not be read, or was
+    too short to sample), its profiling trace is ended, its folder deleted, and
+    the session dropped from the cache, so the next recording makes a fresh one
+    that reads its placement as usual."""
     with _SESS_LOCK:
         info = _SESS_INFO.get(session)
-        if info is None or info.get("opts") is None:
-            return  # ran (its trace was read) or never profiled
+        if info is None:
+            return
+        info["borrowers"] = max(0, info.get("borrowers", 0) - 1)
+        if info["borrowers"] or info.get("opts") is None:
+            return  # still in use, or it ran (its trace was read)
         from video_grouper.inference.ball_detector import discard_placement_trace
 
         try:
@@ -682,11 +708,11 @@ def compute_signals(
             "no YOLO person model available — set YOLO_PERSON_MODEL, pass person_model, "
             "or install the bundled model (an un-pulled Git LFS pointer counts as missing)"
         )
-    session = sess(model_path)
+    session = borrow_session(model_path)
     try:
         ts, cnt, dur = player_curve(video_path, polyf, rot, step, session)
     finally:
-        _release_if_never_run(session)
+        return_session(session)
     blasts, multis, sr, blast_loud = whistle_blasts(video_path)
     ball_ev, bcenter = ball_restarts(base, gj, poly_src)
     return {

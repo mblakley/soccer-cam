@@ -983,3 +983,28 @@ def test_the_placement_rule_is_a_node_count(monkeypatch):
         ]
         is False
     )
+
+
+def test_detect_reads_the_placement_before_a_failed_run_is_reported(
+    tmp_path, monkeypatch
+):
+    """CUDA stays registered, the first frame's nodes ran on the CPU, then the
+    run raised before any progress report: the trace is read, not discarded,
+    and the fallback is reported."""
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    trace = _trace(tmp_path, [(CPU, "Conv", 100)] * 3)
+    sess = _ProfiledSession([CUDA, CPU], trace)
+
+    def fail(*a, **k):
+        raise RuntimeError("decode failed")
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", fail)
+    seen: list = []
+    with pytest.raises(RuntimeError, match="decode failed"):
+        _run_detect(ball_detect, tmp_path, sess, seen.append)
+    assert [s["gpu_fallback"] for s in seen] == [True]
+    assert seen[0]["placement"]["cpu_compute_nodes"] == 3
+    assert not trace.exists()

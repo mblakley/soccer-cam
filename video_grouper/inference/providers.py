@@ -96,6 +96,40 @@ def session_providers(
     return [*gpu, CPU_PROVIDER]
 
 
+ONNX_RUNTIME_MISSING = (
+    "ONNX Runtime is not installed, so the detection models cannot run. On Windows "
+    "it is not a base dependency (its DirectML and CUDA builds cannot be installed "
+    "together): install soccer-cam[directml] (any DirectX 12 GPU) or "
+    "soccer-cam[cuda] (NVIDIA, for the training tools). With uv, `uv sync` installs "
+    "the DirectML build."
+)
+
+
+class OnnxRuntimeMissing(RuntimeError):
+    """No ONNX Runtime build is installed."""
+
+
+class _MissingOnnxRuntime:
+    """Stands in for ``onnxruntime`` when no build is installed: the app still
+    starts, and the first use (making a session, listing providers) raises
+    :class:`OnnxRuntimeMissing` naming the fix, never a silent CPU fallback."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        raise OnnxRuntimeMissing(ONNX_RUNTIME_MISSING)
+
+
+def import_onnxruntime() -> Any:
+    """``onnxruntime``, or a stand-in that raises :class:`OnnxRuntimeMissing` on
+    first use when no build is installed."""
+    try:
+        import onnxruntime  # noqa: PLC0415
+    except ImportError:
+        return _MissingOnnxRuntime()
+    return onnxruntime
+
+
 def runtime_report() -> dict:
     """What the installed ONNX Runtime offers, for the bundle check in CI (run
     inside the frozen service, ``SoccerCamService.exe --onnx-runtime-report``):
