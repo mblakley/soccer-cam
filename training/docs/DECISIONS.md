@@ -3682,6 +3682,26 @@ than the one before it, at the moment the network to TTT also fails, could still
 and an install that takes over a reel after a lapse can't see an upload the first install made to
 a different channel.
 
+**Every byte fenced; one render per request; a second channel made visible (2026-12-06, round 5).**
+The first chunk is fenced like every other: right before each request that sends video (the first
+one too, after the session opens), TTT must take a report from the claim; a stop signal set by the
+heartbeat (a refusal, or ten minutes without a confirmation) or by the run being cancelled stops
+the upload thread there, and a cancelled run waits for that thread before it returns, so nothing
+is sent once the run is gone. The render id also names the video a re-render replaces, so each
+render request has its own tag: a third render of identical clips never settles with the first
+render's video. A request keeps the files it was first cut from (a broadcast video finishing in
+between doesn't make its resume another render), and a saved upload is reported straight away only
+if the sources haven't changed since; otherwise the tag search finds it. TTT lists earlier claims
+of the request that reached the upload, and a takeover searches the channel patiently like an
+attempt with no outcome. Receipt bounds drop only settled entries (a session with no id is never
+dropped), rejected ids aren't bounded, a corrupt receipt naming an upload is never deleted, and a
+receipt recording an earlier render's upload keeps its cut. Out of YouTube quota, a reel waits for
+the quota to reset (midnight Pacific) and is never failed for it; an outcome that stays unknown is
+tried less and less often (up to hourly). **A takeover on another channel is an accepted duplicate
+path, but never a silent one:** the install sends the channel with its upload reports, TTT records
+both uploads' channels against the reel, and the reel's owner is told it may be on two channels.
+Neither video is ever deleted.
+
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a
 lapsed reel's earlier uploads (never auto-deleted).

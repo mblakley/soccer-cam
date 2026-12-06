@@ -2401,7 +2401,8 @@ async def test_a_cancelled_run_stops_its_upload_thread_before_returning(
     def endless(*_a, before_chunk=None, **_kw):
         try:
             for pct in range(0, 100):
-                before_chunk(pct)
+                if before_chunk is not None:
+                    before_chunk(pct)
                 sent.append(pct)
                 started.set()
                 time.sleep(0.02)
@@ -2415,8 +2416,11 @@ async def test_a_cancelled_run_stops_its_upload_thread_before_returning(
         tmp_path, work=_work({"reel-r": [_make_clip(0, "game-A")]}), youtube_uploader=yt
     )
     run = asyncio.create_task(_drain(processor, _resume_reel()))
-    while not started.is_set():
+    for _ in range(500):
+        if started.is_set():
+            break
         await asyncio.sleep(0.01)
+    assert started.is_set()
     run.cancel()
     with pytest.raises(asyncio.CancelledError):
         await run

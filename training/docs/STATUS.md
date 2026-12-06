@@ -42,6 +42,13 @@ lapse. On this side (updated 2026-12-06):
   chunk is in flight. A refusal, a chunk report that fails three times, or ten minutes without TTT
   confirming the claim stops the upload (the session is kept, to resume later). A check that
   failed (the claim may still be ours) means try later, not fail.
+- **Round 5 (2026-12-06):** every request that sends video, the first included, waits for TTT to
+  take a report from the claim; a cancelled run stops its upload thread before returning. Each
+  render request has its own tag (it names the video a re-render replaces); a request keeps the
+  sources it was first cut from. Upload reports carry the channel: TTT records each claim's
+  channel, a takeover searches patiently, and a takeover on another channel tells the reel's
+  owner it may be on two channels (nothing is deleted). Out of quota, a reel waits for the reset;
+  unknown outcomes back off up to hourly.
 - **Work is listed at least every 15 minutes while reels are handled**: a render that stopped on
   another computer is lapsed only when someone reads its reel.
 - **A reel whose result never got through** (its complete and fail reports both failed) is listed
@@ -49,9 +56,9 @@ lapse. On this side (updated 2026-12-06):
 - **Cuts go to `highlights/<reel id>/`** and are pruned at startup 30 days after the result is
   recorded (`[STORAGE] highlight_cut_retention_days`); only reel-id folders inside `highlights/`
   are touched, and a receipt that can't be read or holds an unrecorded upload is kept; one
-  recording an earlier render's upload (`superseded`) keeps its receipt when its cut goes. Nothing
-  is pruned through a symlink or junction; corrupt receipts set aside, superseded entries and
-  rejected ids are bounded.
+  recording an earlier render's upload (`superseded`) keeps its receipt and its cut. Nothing
+  is pruned through a symlink or junction; corrupt receipts set aside and settled superseded
+  entries are bounded (never one that may record an upload); rejected ids aren't.
 - Tests: `tests/test_highlight_reel_processor.py`, `tests/test_youtube_upload_session.py` (the
   real insert request over a scripted transport; YouTube simulated),
   `tests/test_highlight_reel_real_media.py` (real cut and concatenation on generated video),
