@@ -192,6 +192,11 @@ venues, or a softer floor with a check), then re-run this table.
 
 ## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:25, before any run)
 
+**ON HOLD (2026-12-05 ~19:30, Mark via the Orchestrator), before any run or result.** The ideas
+are being reviewed first: is this the right direction, and what is the most efficient experiment?
+Nothing below runs. The final design will be pre-declared as a dated amendment that replaces this
+plan, before its first run.
+
 **Why (Mark).** "Would it be better to train the selector to return the frame that it thinks
 contains the ball instead of the selected ball? It could take the previous frame's location and
 guess at ball position as inputs." And: "Could take player positions too, if we detect them, and
