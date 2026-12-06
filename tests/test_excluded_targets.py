@@ -2023,7 +2023,10 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         idx = json.loads((out / "index.json").read_text())
         rec = idx["human_crops_excluded_targets"][-1]
         assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
-        assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
+        assert list(rec["sets_failed"]) == [sd.name] and rec["items_added"] == 0
+        assert (
+            rec["sets_skipped"] == {}
+        )  # a failure is not a skip: the build refuses it
         assert (
             rec["verdicts_skipped_per_action"] == {}
         )  # a set that adds nothing counts nothing
@@ -2057,9 +2060,7 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
         -1
     ]
-    assert (
-        rec["items_added"] == 0 and "outside its crop" in rec["sets_skipped"][sd.name]
-    )
+    assert rec["items_added"] == 0 and "outside its crop" in rec["sets_failed"][sd.name]
     monkeypatch.setattr(hd, "_native_iso_warp", lambda *a, **k: _Warp())
     (sd / "labels.json").write_text(
         json.dumps([{**r, "source": "human", "submitted_at": t} for r in rows])
@@ -2426,3 +2427,26 @@ def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
         encoding="utf-8"
     )
     assert "sv.staging_for(args.out)" in ref and "sv.publish_store(" in ref
+    # review round 8 (own review): a build asked for human crops refuses to publish when a
+    # set failed or none were added; an existing store is used only if built as asked; a
+    # mined crop never writes through a link into the store it came from
+    assert 'if hc["sets_failed"] or not hc["items_added"]:' in src
+    assert 'rec.get("build_args") != build_args' in src
+    assert "_hardmine{kept}_{final.name}.npy" in mine
+    # a staging that fails part-way is removed
+    import os as _os
+
+    real_link = _os.link
+
+    def no_link(*a, **k):
+        raise OSError("no links")
+
+    base = tmp_path / "mined"  # published; a directory among its crops cannot be copied
+    (base / "crops" / "zz_dir").mkdir()
+    try:
+        _os.link = no_link
+        with pytest.raises(OSError):
+            sv.stage_from(base, tmp_path / "half")
+    finally:
+        _os.link = real_link
+    assert not list(tmp_path.glob("half.staging-*"))

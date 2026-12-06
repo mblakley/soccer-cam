@@ -315,7 +315,11 @@ def main() -> None:
                         for i, gr in enumerate(grays):
                             patch = gr[y0 : y0 + args.crop, x0 : x0 + args.crop]
                             cstack[i, : patch.shape[0], : patch.shape[1]] = patch
-                        fname = f"{gid}_f{idx:06d}_hardmine{kept}.npy"
+                        # named for this store: a crop linked from --from-store is never
+                        # written through (it is that store's file)
+                        fname = f"{gid}_f{idx:06d}_hardmine{kept}_{final.name}.npy"
+                        if (crops / fname).exists():
+                            raise SystemExit(f"{fname} already in {args.from_store}")
                         np.save(crops / fname, cstack)
                         index.append(
                             {
@@ -348,7 +352,6 @@ def main() -> None:
             }
         )
         save_index(out, index, wrapper)
-        print(f"\nMINED: +{total} hard-negative crops appended to {out}", flush=True)
     except BaseException:
         shutil.rmtree(out, ignore_errors=True)
         raise

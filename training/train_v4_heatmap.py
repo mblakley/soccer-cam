@@ -336,6 +336,19 @@ def main():
         "is built (build_human_crops.add_human_crops). A store is never appended to later",
     )
     ap.add_argument(
+        "--human-crops-exclude",
+        default=None,
+        help="regex of far-label set names the human crops skip (beside the gate games); "
+        "default build_human_crops.DEFAULT_EXCLUDE",
+    )
+    ap.add_argument("--human-crops-far-margin", type=float, default=400.0)
+    ap.add_argument(
+        "--human-crops-stabilize",
+        action="store_true",
+        help="wind-align each set's bands to its first decoded frame (EXP-BALL-57)",
+    )
+    ap.add_argument("--human-crops-no-hwaccel", action="store_true")
+    ap.add_argument(
         "--far-weight",
         type=float,
         default=0.0,
@@ -468,6 +481,23 @@ def main():
     from training.data_prep import store_versions as sv
 
     out = Path(args.out)
+    hc_opts = None
+    if args.human_crops_from:
+        from training.cli.build_human_crops import DEFAULT_EXCLUDE
+
+        hc_opts = {
+            "exclude": args.human_crops_exclude or DEFAULT_EXCLUDE,
+            "far_margin": args.human_crops_far_margin,
+            "stabilize": args.human_crops_stabilize,
+            "hwaccel": not args.human_crops_no_hwaccel,
+        }
+    build_args = {
+        "far_label_dir": str(args.far_label_dir),
+        "include_sets": args.include_sets,
+        "crop": args.crop,
+        "human_crops_from": args.human_crops_from,
+        "human_crops": hc_opts,
+    }
     # a store is built once, into a new directory: staged, checked, given its completion
     # record and renamed into place; never appended to or rebuilt in place (DECISIONS
     # 2026-12-05 (g), round 8). An existing --out is only ever read.
@@ -500,7 +530,15 @@ def main():
             if args.human_crops_from:
                 from training.cli.build_human_crops import add_human_crops
 
-                add_human_crops(staging, Path(args.human_crops_from), crop=args.crop)
+                hc = add_human_crops(
+                    staging, Path(args.human_crops_from), crop=args.crop, **hc_opts
+                )
+                # asked for human crops: a set that failed, or none at all, stops the build
+                if hc["sets_failed"] or not hc["items_added"]:
+                    raise SystemExit(
+                        f"human crops: {hc['items_added']} added; failed sets "
+                        f"{hc['sets_failed']}. The store is not published."
+                    )
             built = json.loads((staging / "index.json").read_text())
             dd.require_store_exclusions(built, f"crop store {out} (as built)")
             dd.require_clean(
@@ -516,13 +554,17 @@ def main():
             {
                 "lineage": dd.CLEAN,
                 "builder": "train_v4_heatmap",
-                "far_label_dir": str(args.far_label_dir),
-                "include_sets": args.include_sets,
-                "human_crops_from": args.human_crops_from,
+                "build_args": build_args,
                 "excluded_targets": excl.summary(),
             },
         )
-    sv.require_complete_store(out)
+    rec = sv.require_complete_store(out)
+    # an existing store is used only if it was built as this run asks
+    if rec.get("build_args") != build_args:
+        raise SystemExit(
+            f"{out} was built with {rec.get('build_args')}, this run asks for {build_args}; "
+            "build a new store (a new --out)"
+        )
 
     # the EXACT index this run trains on (a pinned --index-version included) must carry a record
     # of the CURRENT exclusion list for its build, every mining round and every human-crop

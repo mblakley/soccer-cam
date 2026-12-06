@@ -505,9 +505,15 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     points there. Mining (`mine_hard_negatives --from-store A --out B`) builds a new store
     from a published one; the published one is linked, never changed. `--rebuild` in place
     is gone: build into a new directory.
-  - In a human-crops set, a positive whose point falls outside its crop fails the whole set
-    and names it in `sets_skipped`. A set with no `manifest.json`/`labels.json` is named
-    there too.
+  - In a human-crops set, a positive whose point falls outside its crop fails the whole set.
+    A set that fails (decode, extract, unreadable clip, a point outside its crop) is named
+    in `sets_failed`; a build that asked for human crops refuses to publish when any set
+    failed or none were added. A set skipped by rule (gate game, no clip, no
+    `manifest.json`/`labels.json`) is named in `sets_skipped`. The human-crop options
+    (`--human-crops-exclude`, `-far-margin`, `-stabilize`, `-no-hwaccel`) are trainer flags.
+  - An existing `--out` is used only if its completion record's `build_args` are the ones
+    this run asks for; otherwise the run stops and asks for a new store. A mined crop is
+    named for its new store, so it never writes through a link into the store it came from.
   - **Published runs.** `published.json` records the exclusion list its tiles were built
     under; every loader re-checks it against the current list. An empty weights file neither
     publishes nor loads. D-FINE (`train-dfine --base-model`, the labeler, the device bench)

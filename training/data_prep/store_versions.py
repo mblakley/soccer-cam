@@ -12,9 +12,9 @@ Rules enforced here:
 - Since review round 8 (DECISIONS 2026-12-05 (g)) no store is appended to at all: every
   build is a NEW directory (``staging_for`` / ``stage_from`` -> ``publish_store``) with a
   completion record (``require_complete_store``), and its one version is ``index_v1.json``.
-- ``index.json`` stays the CURRENT alias — every existing reader keeps working —
-  but mutators MUST pin the store before and after an edit
-  (:func:`freeze_index` both sides), so both states are recoverable forever.
+- ``index.json`` stays the CURRENT alias, so every existing reader keeps working.
+  Older stores were mutated with :func:`freeze_index` on both sides of each edit; no
+  writer mutates a store any more.
 - Consumers (datasets → trainers → checkpoints) record ``(version, sha)`` so
   every artifact knows exactly which data produced it.
 - Crop ``.npy`` files are never deleted; ``index_vN.json`` files are never
@@ -124,13 +124,17 @@ def stage_from(base, final) -> Path:
     base = Path(base)
     require_complete_store(base)
     staging = staging_for(final)
-    (staging / "crops").mkdir()
-    for f in (base / "crops").iterdir():
-        try:
-            os.link(f, staging / "crops" / f.name)
-        except OSError:
-            shutil.copy2(f, staging / "crops" / f.name)
-    (staging / "index.json").write_bytes((base / "index.json").read_bytes())
+    try:
+        (staging / "crops").mkdir()
+        for f in (base / "crops").iterdir():
+            try:
+                os.link(f, staging / "crops" / f.name)
+            except OSError:
+                shutil.copy2(f, staging / "crops" / f.name)
+        (staging / "index.json").write_bytes((base / "index.json").read_bytes())
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return staging
 
 

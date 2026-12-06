@@ -234,6 +234,10 @@ def main() -> None:
         flush=True,
     )
 
+    if Path(args.out).exists():  # before the long build, not after it
+        raise SystemExit(
+            f"{args.out} exists: a store is never changed after it is built; use a new --out"
+        )
     excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
         cfgs,
@@ -271,6 +275,8 @@ def main() -> None:
             excluded_targets=excl.summary(),
             provenance=prov,
         )
+        built = json.loads((staging / "index.json").read_text())
+        dd.require_store_exclusions(built, f"crop store {args.out} (as built)")
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise

@@ -168,6 +168,8 @@ def add_human_crops(
     totals = {"pos": 0, "neg": 0}
     skipped_actions: dict[str, int] = {}
     sets_skipped: dict[str, str] = {}  # recorded in the round, never only logged
+    # a set that should have added crops and could not: the build refuses to publish
+    sets_failed: dict[str, str] = {}
     for sd in sorted(fld.iterdir()):
         if not sd.is_dir() or excl.search(sd.name):
             continue
@@ -219,7 +221,7 @@ def add_human_crops(
         try:
             want, skipped = plan_crops(labels, poly, rng)
         except SystemExit as e:  # e.g. a degenerate field polygon: the set adds nothing
-            sets_skipped[sd.name] = f"{e}"
+            sets_failed[sd.name] = f"{e}"
             print(f"  SKIP {sd.name}: {e}", flush=True)
             continue
         stem = f"human_{sd.name}_f"
@@ -245,7 +247,7 @@ def add_human_crops(
             seg = {"seg": clip_p2.stem, "global_offset": 0}
             n_frames = segment_frame_counts(game_dir, [seg]).get(clip_p2.stem)
             if n_frames is None:
-                sets_skipped[sd.name] = f"clip {clip} unreadable"
+                sets_failed[sd.name] = f"clip {clip} unreadable"
                 continue
             segments = [{**seg, "frames": n_frames}]
         vrot = resolve_video_rotation(clip, m.get("video_rotation"))
@@ -322,7 +324,7 @@ def add_human_crops(
             # the whole set or none of it: only its temporary files exist, and they go
             for it in set_items:
                 (crops / (it["file"][:-4] + part + ".npy")).unlink(missing_ok=True)
-            sets_skipped[sd.name] = f"extract error: {e!r}"
+            sets_failed[sd.name] = f"extract error: {e!r}"
             print(f"  SKIP {sd.name} (all of it): extract error: {e!r}", flush=True)
             continue
         for it in set_items:
@@ -350,6 +352,7 @@ def add_human_crops(
             "negative_needs_frames": [-2, -1, 0],
             "verdicts_skipped_per_action": skipped_actions,
             "sets_skipped": sets_skipped,
+            "sets_failed": sets_failed,
             "items_after_sha256": dd.store_items_sha256(items, "human crops"),
         }
     )
@@ -357,8 +360,8 @@ def add_human_crops(
     tmp.write_text(json.dumps(idx_obj))
     os.replace(tmp, out / "index.json")
     print(
-        f"\nHUMAN CROPS appended: +{totals['pos']} positives, +{totals['neg']} negatives "
-        f"(store now {len(items)} crops) -> {out}",
+        f"\nHUMAN CROPS added: +{totals['pos']} positives, +{totals['neg']} negatives "
+        f"(store now {len(items)} crops); {len(sets_failed)} set(s) failed",
         flush=True,
     )
     return idx_obj["human_crops_excluded_targets"][-1]
