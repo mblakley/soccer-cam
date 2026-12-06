@@ -1039,9 +1039,9 @@ def test_direct_labels_refuse_a_verdict_the_list_names(tmp_path, monkeypatch):
         dd.build_reference_label_games([cfg], direct=True, report=False)
 
 
-def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatch):
-    # a review set made before the list skipped the listed frame as "human"; with the row now
-    # excluded, re-running link --verdicts must drop that label, not stop as "never reviewed"
+def _link_case(tmp_path, monkeypatch, verdicts=None, clip_game=GAME):
+    """A one-game ``link --verdicts`` run on a review set made before the list (frame 10
+    listed); returns (args, out path). ``verdicts`` replaces the set's verdict rows."""
     from types import SimpleNamespace
 
     from training.cli import clean_label_proposals as clp
@@ -1052,12 +1052,14 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     )
     v = {"frame_idx": 20, "action": "ball", "x": 5.0, "y": 6.0, "source": "human"}
     v["submitted_at"] = "T20"
-    sd, m = _review_set(tmp_path, GAME + "__cleanlink_play", (5.0, 6.0), [v])
+    sd, m = _review_set(
+        tmp_path, GAME + "__cleanlink_play", (5.0, 6.0), verdicts or [v]
+    )
     m["frames"][0].update(frame_idx=20, f=20)
     (sd / "manifest.json").write_text(json.dumps(m))
     gdir = Path(m["clip"])
     gj = {
-        "game_id": GAME,
+        "game_id": clip_game,
         "segments": [{"seg": SEG, "global_offset": 0}],
         "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
     }
@@ -1072,16 +1074,76 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     monkeypatch.setattr(clp, "link_bursts", lambda *a, **k: (dict(linked), {}))
     monkeypatch.setattr(clp, "filter_in_play", lambda r, f, rng: (r, f, 0))
     monkeypatch.setattr(clp, "in_play_ranges", lambda *a: [])
+    monkeypatch.setattr(clp, "load_game", lambda d: gj | {"game_id": GAME})
+    props = tmp_path / "p.jsonl"
+    props.write_bytes(b"")
+    set_sha = clp.review_set_sha(
+        (sd / "manifest.json").read_bytes(), (sd / "labels.json").read_bytes()
+    )
     out = tmp_path / "linked.jsonl"
     a = SimpleNamespace(
-        game_dir=str(gdir), props="p", min_k=1, min_backed=1, static_px=1.0,
+        game_dir=str(gdir), props=str(props), min_k=1, min_backed=1, static_px=1.0,
         min_moving_frac=0.0, ko_guard_s=0.0, verdicts=[str(sd)], out=str(out),
+        expect_props_sha=hashlib.sha256(b"").hexdigest(),
+        expect_set_sha=[f"{GAME}__cleanlink_play={set_sha}"],
     )  # fmt: skip
+    return a, out
+
+
+def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatch):
+    # a review set made before the list skipped the listed frame as "human"; with the row now
+    # excluded, re-running link --verdicts must drop that label, not stop as "never reviewed"
+    from training.cli import clean_label_proposals as clp
+
+    a, out = _link_case(tmp_path, monkeypatch)
     clp.cmd_link(a)
     rows = [json.loads(ln) for ln in out.read_text().splitlines()]
     assert [(r["f"], r["src"], r["verdict"]) for r in rows] == [
         (20, "human", {"set": GAME + "__cleanlink_play", "ts": "T20"})
     ]
+    rec = json.loads(Path(str(out) + ".link.json").read_text())
+    assert (
+        rec["complete"]
+        and rec["out_sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
+    )
+
+
+def _v(f, **kw):
+    return {"frame_idx": f, "action": "ball", "x": 5.0, "y": 6.0, "source": "human",
+            "submitted_at": "T"} | kw  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "case,match",
+    [
+        ({"verdicts": [_v(20), _v(20, x=9.0)]}, "two verdicts"),
+        ({"verdicts": [_v(20), _v(30)]}, "never queued"),
+        ({"clip_game": "heat__2026.01.01_vs_Other_home"}, "its clip is of"),
+        ({"set_sha": "0" * 64}, "not the audited"),
+        ({"props_sha": "0" * 64}, "not the audited proposals"),
+        ({"no_pins": True}, "needs --expect-props-sha"),
+    ],
+)
+def test_link_refuses_unaudited_or_ambiguous_verdicts(
+    tmp_path, monkeypatch, case, match
+):
+    from training.cli import clean_label_proposals as clp
+
+    a, out = _link_case(
+        tmp_path,
+        monkeypatch,
+        verdicts=case.get("verdicts"),
+        clip_game=case.get("clip_game", GAME),
+    )
+    if "set_sha" in case:
+        a.expect_set_sha = [f"{GAME}__cleanlink_play={case['set_sha']}"]
+    if "props_sha" in case:
+        a.expect_props_sha = case["props_sha"]
+    if case.get("no_pins"):
+        a.expect_props_sha = None
+    with pytest.raises(SystemExit, match=match):
+        clp.cmd_link(a)
+    assert not out.exists() and not Path(str(out) + ".link.json").exists()
 
 
 # --- legacy candidate dumps: evaluation may opt in, training never (Orchestrator, 2026-12-05) ---

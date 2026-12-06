@@ -378,3 +378,76 @@ def test_every_frame_proposal_pass_is_paid_on_full_sweeps():
         ef, {f: [] for f in ef}, {}, tiles, geom, 19.47, pol=pol, route=None, lowres={}
     )[1]
     assert list(cost) == [tiles.n + 16, 16, 16, tiles.n + 16, 16]
+
+
+def _pins(t, **kw):
+    m = json.loads((t / da.MANIFEST).read_text())
+    return {
+        "train_sha": m["annotations_sha256"]["train"],
+        "valid_sha": m["annotations_sha256"]["valid"],
+        "train_games": GAMES,
+        "val_games": VAL,
+    } | kw
+
+
+def test_pinned_shas_and_exact_game_sets(tmp_path):
+    t = _tiles(tmp_path)
+    images: dict = {}
+    da.verify_tile_manifest(t, _pins(t), images)
+    assert images["train"] == {"a.jpg": b"jpeg"}  # the bytes hashed, kept for training
+    with pytest.raises(SystemExit, match="not the pinned"):
+        da.verify_tile_manifest(t, _pins(t, valid_sha="0" * 64))
+    with pytest.raises(SystemExit, match="differ from the declared"):
+        da.verify_tile_manifest(t, _pins(t, train_games=[*GAMES, "heat__x"]))
+
+
+def test_training_decodes_the_verified_bytes_not_the_file(tmp_path):
+    import cv2
+    import numpy as np
+
+    ok, enc = cv2.imencode(".jpg", np.zeros((da.TILE, da.TILE, 3), np.uint8))
+    im = {"id": 0, "file_name": "a.jpg", "width": da.TILE, "height": da.TILE}
+    x, _ = da._yolox_batch({"a.jpg": enc.tobytes()}, [im], {}, 640, None, False)
+    assert x.shape == (1, 3, 640, 640)
+    ok, small = cv2.imencode(".jpg", np.zeros((100, 100, 3), np.uint8))
+    with pytest.raises(SystemExit, match="not a decodable"):
+        da._yolox_batch({"a.jpg": small.tobytes()}, [im], {}, 640, None, False)
+
+
+def test_cpu_fallback_in_assignment_refused():
+    class Head:
+        def get_assignments(self, *args, mode="gpu"):
+            return mode
+
+    h = Head()
+    da._forbid_cpu_assignment(h)
+    assert h.get_assignments(1, 2) == "gpu"
+    with pytest.raises(SystemExit, match="fell back to the CPU"):
+        h.get_assignments(1, 2, "cpu")  # how YOLOX 0.3.0 retries after an OOM
+    with pytest.raises(SystemExit, match="fell back to the CPU"):
+        h.get_assignments(1, 2, mode="cpu")
+
+
+@pytest.mark.parametrize(
+    "extra,match",
+    [
+        ([], "production run needs"),
+        (
+            ["--expect-train-sha", "ab", "--expect-valid-sha", "ab"]
+            + ["--expect-train-games", "g", "--expect-val-games", "v"],
+            "full sha256",
+        ),
+    ],
+)
+def test_train_yolox_needs_full_pins(extra, match):
+    keys = (
+        "expect_train_sha",
+        "expect_valid_sha",
+        "expect_train_games",
+        "expect_val_games",
+    )
+    a = type("A", (), dict.fromkeys(keys) | {"max_images": 0})()
+    for flag, v in zip(extra[::2], extra[1::2], strict=True):
+        setattr(a, flag[2:].replace("-", "_"), v)
+    with pytest.raises(SystemExit, match=match):
+        da._yolox_pins(a)

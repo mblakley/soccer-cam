@@ -1360,13 +1360,14 @@ def cmd_aim(a) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _verified_rows(path: Path, offsets: dict[str, int], min_k: int):
+def _verified_rows(path: Path | bytes, offsets: dict[str, int], min_k: int):
     """``({g: [(x, y, score, k)]}, sorted processed frames)`` from a cascade file. Only rows the
     verifiers scored are used (score = mean over proposer + both verifiers, a silent one = 0, so
     every row is on the same scale); rows below ``min_k`` agreement are dropped."""
     rows: dict[int, list] = {}
     seen: list[int] = []
-    for ln in path.read_text().splitlines():
+    text = path.decode("utf-8") if isinstance(path, bytes) else path.read_text()
+    for ln in text.splitlines():
         if not ln.strip():
             continue
         r = json.loads(ln)
@@ -1522,21 +1523,40 @@ def apply_verdicts(
     withdrawn: set[int] = (
         set()
     )  # verdicts the exclusion list removes: no label, not unreviewed
+    set_sha: dict[str, str] = {}
     for sd in set_dirs:
-        m = json.loads((sd / "manifest.json").read_text())
+        mb = (
+            sd / "manifest.json"
+        ).read_bytes()  # each file read once: hashed and parsed
+        m = json.loads(mb)
         if m["game_id"] != gj["game_id"]:
             raise SystemExit(f"{sd.name}: verdicts are for {m['game_id']}")
         q = {int(f["frame_idx"]) for f in m["frames"]}
         lp = sd / "labels.json"
-        rows = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
+        lb = lp.read_bytes() if lp.exists() else b"[]"
+        set_sha[m.get("set", sd.name)] = review_set_sha(mb, lb)
+        rows = json.loads(lb)
         if other := [r for r in rows if r.get("source") != "human"]:
             raise SystemExit(
                 f"{sd.name}: {len(other)} verdict row(s) are not a person's (source "
                 f"{other[0].get('source')!r}, frame_idx {other[0].get('frame_idx')}); "
                 "refusing to write them as src human"
             )
+        # the set's game, resolved from its clip, must be the manifest's and this run's
+        ident = excl.set_identity(sd, m)
+        if ident[1] != gj["game_id"]:
+            raise SystemExit(
+                f"{sd.name}: its clip is of {ident[1]}, not {gj['game_id']}"
+            )
+        fr = [int(r["frame_idx"]) for r in rows]
+        if len(fr) != len(set(fr)):
+            raise SystemExit(f"{sd.name}: a frame has two verdicts")
+        if stray := sorted(set(fr) - q):
+            raise SystemExit(
+                f"{sd.name}: {len(stray)} verdicts for frames it never queued"
+            )
         # a listed verdict (by point or by time) copied into this set is not a verdict here
-        kept = excl.filter_set_clicks(*excl.set_identity(sd, m), rows)
+        kept = excl.filter_set_clicks(*ident, rows)
         withdrawn |= {int(r["frame_idx"]) for r in rows if r not in kept}
         v = {int(r["frame_idx"]): r for r in rows}
         if missing := sorted(q - set(v)):
@@ -1577,7 +1597,15 @@ def apply_verdicts(
             st["verdict_ball"] += 1
         else:
             st[f"verdict_drop_{r['action']}"] += 1
-    return out, src, dict(st)
+    return out, src, dict(st) | {"review_set_sha256": set_sha}
+
+
+def review_set_sha(manifest_bytes: bytes, labels_bytes: bytes) -> str:
+    """One sha256 for a review set: its manifest and its verdicts."""
+    h = hashlib.sha256(manifest_bytes)
+    h.update(b"\0")
+    h.update(labels_bytes)
+    return h.hexdigest()
 
 
 def cmd_link(a) -> None:
@@ -1593,7 +1621,17 @@ def cmd_link(a) -> None:
     geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
     if not geom.valid:
         raise SystemExit(f"{gj['game_id']}: invalid field geometry")
-    rows, frames = _verified_rows(Path(a.props), offs, a.min_k)
+    if a.verdicts and not (a.expect_props_sha and a.expect_set_sha):
+        raise SystemExit(
+            "--verdicts needs --expect-props-sha and --expect-set-sha (the audit's)"
+        )
+    pb = Path(a.props).read_bytes()  # read once: hashed and parsed
+    props_sha = hashlib.sha256(pb).hexdigest()
+    if a.expect_props_sha and props_sha != a.expect_props_sha:
+        raise SystemExit(
+            f"{a.props}: sha256 {props_sha[:16]} is not the audited proposals"
+        )
+    rows, frames = _verified_rows(pb, offs, a.min_k)
     kw = {
         "min_backed": a.min_backed,
         "static_px": a.static_px,
@@ -1622,10 +1660,18 @@ def cmd_link(a) -> None:
         labels, src, vst = apply_verdicts(
             labels, [Path(d) for d in a.verdicts], gj, set(balls) | novis, excl
         )
-        st = st | vst
+        want = dict(kv.split("=", 1) for kv in a.expect_set_sha)
+        if vst["review_set_sha256"] != want:
+            raise SystemExit(
+                f"review sets {vst['review_set_sha256']} are not the audited ones {want}"
+            )
+        st = st | vst | {"exclusions": excl.summary()}
     dst = Path(a.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    with dst.open("w") as fh:
+    rec_path = Path(str(dst) + ".link.json")
+    rec_path.unlink(missing_ok=True)  # no stale record may describe the new file
+    tmp_out = dst.with_name(dst.name + ".tmp")
+    with tmp_out.open("w") as fh:
         for g, (x, y, s) in sorted(labels.items()):
             i = max(k for k in range(len(inv)) if inv[k][0] <= g)
             fh.write(
@@ -1642,12 +1688,23 @@ def cmd_link(a) -> None:
                 )
                 + "\n"
             )
-    print(
-        json.dumps(
-            {"game_id": gj["game_id"], "labels": len(labels), "frames": len(frames)}
-            | st
-        )
-    )
+    os.replace(tmp_out, dst)
+    summary = {
+        "game_id": gj["game_id"],
+        "labels": len(labels),
+        "frames": len(frames),
+    } | st
+    # completion record, written last: the file, the proposals and the verdicts it came from
+    rec = summary | {
+        "complete": True,
+        "out_sha256": hashlib.sha256(dst.read_bytes()).hexdigest(),
+        "props_sha256": props_sha,
+        "args": {k: v for k, v in vars(a).items() if not callable(v)},
+    }
+    tmp = rec_path.with_name(rec_path.name + ".tmp")
+    tmp.write_text(json.dumps(rec, indent=1))
+    os.replace(tmp, rec_path)
+    print(json.dumps(summary))
 
 
 def cmd_link_score(a) -> None:
@@ -2147,6 +2204,15 @@ def main() -> None:
         nargs="+",
         default=None,
         help="reviewed review-set dirs: fold in their verdicts (every label must be reviewed)",
+    )
+    lk.add_argument(
+        "--expect-props-sha", default=None, help="the audited proposals' sha256"
+    )
+    lk.add_argument(
+        "--expect-set-sha",
+        nargs="+",
+        default=None,
+        help="SET=sha256 per review set (review_set_sha: manifest + verdicts)",
     )
     ls = sub.add_parser("link-score")
     ls.add_argument("--props", nargs="+", required=True, help="gtburst cascade files")
