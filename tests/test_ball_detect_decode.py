@@ -1,0 +1,417 @@
+"""ball_detect's decode thread: same detections as the serial loop, and its edge cases.
+
+The reference is the serial loop ``detect_video_candidates`` ran before decoding
+moved to its own thread: every frame decoded with the stream's default
+threading and converted to BGR in the detection loop.
+"""
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+import av
+import numpy as np
+import pytest
+
+from tests.test_detector_seam import FIELD, TemporalSession
+from video_grouper.inference import ball_detector
+from video_grouper.inference.ball_detector import (
+    DetectorConfig,
+    DetectorFrame,
+    HeatmapDetector,
+    create_detector,
+    decoded_frames,
+)
+from video_grouper.inference.yolo_detector import YoloBoxDetector
+
+
+@pytest.fixture
+def mock_ffmpeg():
+    """Use the real PyAV decoder."""
+
+
+def _reference_candidates(video_path, sess, polygon, **kw):
+    """The serial decode loop as it was before the decode thread (rows only)."""
+    cands = {}
+    with av.open(str(video_path)) as container:
+        vs = container.streams.video[0]
+        fps = float(vs.average_rate) if vs.average_rate else 20.0
+        config = DetectorConfig(
+            polygon, vs.codec_context.width, vs.codec_context.height, **kw
+        )
+        detector = create_detector(sess, config)
+        try:
+            for idx, frame in enumerate(container.decode(video=0)):
+                timestamp = frame.time if frame.time is not None else idx / fps
+                rows = detector.detect(
+                    DetectorFrame(frame.to_ndarray(format="bgr24"), idx, timestamp)
+                )
+                if config.sampled(idx):
+                    cands[idx] = rows
+        finally:
+            detector.close()
+    return cands
+
+
+@pytest.fixture(scope="module")
+def moving_ball_video(tmp_path_factory):
+    """17 lossless frames of a ball crossing the field, a different frame each time."""
+    path = tmp_path_factory.mktemp("decode") / "moving.mkv"
+    rng = np.random.default_rng(7)
+    with av.open(str(path), "w") as container:
+        stream = container.add_stream("ffv1", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 1920, 1200, "bgr0"
+        for i in range(17):
+            bgr = np.full((1200, 1920, 3), 20, np.uint8)
+            bgr[200:1100:7, ::5] = rng.integers(0, 40, (129, 384, 3), dtype=np.uint8)
+            x = 300 + 70 * i
+            bgr[598 + i % 3 : 604 + i % 3, x : x + 5] = [120, 200, 255]
+            for packet in stream.encode(
+                av.VideoFrame.from_ndarray(bgr, format="bgr24")
+            ):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    return path
+
+
+@pytest.mark.parametrize("stride", [1, 3, 4, 5])
+@pytest.mark.parametrize("stabilize", [False, True])
+def test_threaded_decode_matches_serial_loop(moving_ball_video, stride, stabilize):
+    """Every plane of the stack moves the scores, so a frame stacked from the
+    wrong pixels, or not read at all, changes the rows."""
+    kw = {
+        "stride": stride,
+        "tile_w": 64,
+        "overlap": 8,
+        "target_width": 480,
+        "far_margin": 8,
+        "top_k": 5,
+        "stabilize": stabilize,
+    }
+    expected = _reference_candidates(moving_ball_video, TemporalSession(), FIELD, **kw)
+    rows, info = ball_detector.detect_video_candidates(
+        moving_ball_video, TemporalSession(), FIELD, **kw
+    )
+    assert json.dumps(rows) == json.dumps(expected)
+    assert sorted(rows) == list(range(0, 17, stride))
+    assert any(rows.values())
+    assert info["n_frames"] == 17
+
+
+def test_only_frames_the_detector_reads_are_converted(moving_ball_video, monkeypatch):
+    seen = []
+
+    class Recorder:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def reads_pixels(self, index):
+            return self.inner.reads_pixels(index)
+
+        def detect(self, frame):
+            seen.append((frame.index, frame.bgr is not None))
+            return self.inner.detect(frame)
+
+        def close(self):
+            self.inner.close()
+
+    real = ball_detector.create_detector
+    monkeypatch.setattr(ball_detector, "create_detector", lambda *a: Recorder(real(*a)))
+    ball_detector.detect_video_candidates(
+        moving_ball_video, TemporalSession(), FIELD, stride=4, target_width=480
+    )
+    # A sampled frame stacks itself and the two before it; frame 1, 5, 9, 13 are
+    # never read at stride 4.
+    assert seen == [(i, i % 4 != 1) for i in range(17)]
+
+
+def test_reads_pixels_per_detector():
+    heat = HeatmapDetector(
+        TemporalSession(), DetectorConfig(FIELD, 1920, 1200, stride=4, target_width=96)
+    )
+    assert [heat.reads_pixels(i) for i in range(9)] == [
+        True,
+        False,
+        True,
+        True,
+        True,
+        False,
+        True,
+        True,
+        True,
+    ]
+    for stride in (1, 2, 3):
+        heat.cfg = DetectorConfig(FIELD, 1920, 1200, stride=stride)
+        assert all(heat.reads_pixels(i) for i in range(12))
+    stabilized = HeatmapDetector(
+        TemporalSession(),
+        DetectorConfig(FIELD, 1920, 1200, stride=8, stabilize=True, target_width=96),
+    )
+    assert all(stabilized.reads_pixels(i) for i in range(16))
+
+    yolo = object.__new__(YoloBoxDetector)
+    yolo.cfg = DetectorConfig(FIELD, 1920, 1200, stride=4)
+    assert [yolo.reads_pixels(i) for i in range(9)] == [i % 4 == 0 for i in range(9)]
+
+
+def test_heatmap_refuses_to_stack_an_unread_frame():
+    heat = HeatmapDetector(
+        TemporalSession(), DetectorConfig(FIELD, 1920, 1200, stride=4, target_width=96)
+    )
+    frame = np.zeros((1200, 1920, 3), np.uint8)
+    heat.detect(DetectorFrame(frame, 0, 0.0))
+    heat.detect(DetectorFrame(frame, 1, 0.05))
+    heat.detect(DetectorFrame(None, 2, 0.1))
+    heat.detect(DetectorFrame(frame, 3, 0.15))
+    with pytest.raises(RuntimeError, match="not read"):
+        heat.detect(DetectorFrame(frame, 4, 0.2))
+
+
+# --- decoded_frames edge cases, against a stand-in container -----------------
+
+
+class FakeFrame:
+    def __init__(self, index, fail_convert=False):
+        self.index = index
+        self.time = index / 20
+        self.fail_convert = fail_convert
+
+    def to_ndarray(self, format):
+        assert format == "bgr24"
+        if self.fail_convert:
+            raise ValueError(f"cannot convert frame {self.index}")
+        return np.full((2, 2, 3), self.index % 256, np.uint8)
+
+
+class FakeContainer:
+    """Yields ``n`` frames (``None`` = without end); ``fail_at`` raises from the
+    decoder at that index, ``bad_convert`` makes that frame's conversion fail."""
+
+    def __init__(self, n=None, fail_at=None, bad_convert=None):
+        self.n = n
+        self.fail_at = fail_at
+        self.bad_convert = bad_convert
+        self.decoded = 0
+
+    def decode(self, video=0):
+        i = 0
+        while self.n is None or i < self.n:
+            if i == self.fail_at:
+                raise av.InvalidDataError(1094995529, "Invalid data found", "x")
+            self.decoded += 1
+            yield FakeFrame(i, fail_convert=i == self.bad_convert)
+            i += 1
+
+
+def _decode_threads():
+    return [t for t in threading.enumerate() if t.name == "ball-detect-decode"]
+
+
+def test_decoded_frames_to_end_of_file():
+    frames = list(decoded_frames(FakeContainer(6), lambda i: i % 2 == 0, 20.0))
+    assert [f.index for f in frames] == list(range(6))
+    assert [f.timestamp for f in frames] == [i / 20 for i in range(6)]
+    assert [f.bgr is not None for f in frames] == [i % 2 == 0 for i in range(6)]
+    assert frames[4].bgr is not None and frames[4].bgr[0, 0, 0] == 4
+    assert not _decode_threads()
+
+
+def test_decoded_frames_empty_stream():
+    assert list(decoded_frames(FakeContainer(0), lambda i: True, 20.0)) == []
+    assert not _decode_threads()
+
+
+def test_decode_error_is_raised_after_the_frames_before_it():
+    got = []
+    with pytest.raises(av.InvalidDataError):
+        for frame in decoded_frames(FakeContainer(10, fail_at=3), lambda i: True, 20):
+            got.append(frame.index)
+    assert got == [0, 1, 2]
+    assert not _decode_threads()
+
+
+def test_conversion_error_is_raised_in_the_caller():
+    got = []
+    container = FakeContainer(10, bad_convert=2)
+    with pytest.raises(ValueError, match="cannot convert frame 2"):
+        for frame in decoded_frames(container, lambda i: True, 20):
+            got.append(frame.index)
+    assert got == [0, 1]
+    assert not _decode_threads()
+
+
+def test_unread_frame_is_never_converted():
+    # Frame 2's conversion would fail, but the detector does not read it.
+    frames = list(
+        decoded_frames(FakeContainer(4, bad_convert=2), lambda i: i != 2, 20.0)
+    )
+    assert [f.bgr is None for f in frames] == [False, False, True, False]
+
+
+def test_read_ahead_must_hold_a_frame():
+    with pytest.raises(ValueError, match="at least 1"):
+        next(decoded_frames(FakeContainer(3), lambda i: True, 20.0, queue_frames=0))
+    assert not _decode_threads()
+
+
+def test_read_ahead_is_bounded():
+    container = FakeContainer()  # endless
+    frames = decoded_frames(container, lambda i: True, 20.0, queue_frames=3)
+    assert next(frames).index == 0
+    time.sleep(0.5)  # the decoder fills the queue and waits
+    # 1 handed out + 3 queued + 1 decoded and waiting for room.
+    assert container.decoded <= 5
+    frames.close()
+    assert not _decode_threads()
+
+
+def test_closing_early_stops_the_decoder():
+    container = FakeContainer()  # endless: only a stop ends it
+    frames = decoded_frames(container, lambda i: True, 20.0)
+    for frame in frames:
+        if frame.index == 2:
+            break
+    t0 = time.monotonic()
+    frames.close()
+    assert time.monotonic() - t0 < 2
+    assert not _decode_threads()
+    stopped_at = container.decoded
+    time.sleep(0.3)
+    assert container.decoded == stopped_at
+
+
+def test_detector_failure_stops_the_decode_thread(moving_ball_video, monkeypatch):
+    class Failing:
+        def reads_pixels(self, index):
+            return True
+
+        def detect(self, frame):
+            if frame.index == 1:
+                raise ValueError("inference failure")
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ball_detector, "create_detector", lambda *a: Failing())
+    with pytest.raises(ValueError, match="inference failure"):
+        ball_detector.detect_video_candidates(
+            moving_ball_video, TemporalSession(), FIELD, stride=1
+        )
+    assert not _decode_threads()
+
+
+@pytest.fixture(scope="module")
+def h264_clip(tmp_path_factory):
+    src = tmp_path_factory.mktemp("damage") / "clip.mp4"
+    rng = np.random.default_rng(3)
+    with av.open(str(src), "w") as container:
+        stream = container.add_stream("libx264", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 640, 360, "yuv420p"
+        stream.options = {"g": "10"}
+        for i in range(40):
+            bgr = rng.integers(0, 255, (360, 640, 3), dtype=np.uint8)
+            bgr[100:140, 10 * i : 10 * i + 40] = 255
+            for packet in stream.encode(
+                av.VideoFrame.from_ndarray(bgr, format="bgr24")
+            ):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    return src
+
+
+def _decode_all(path, threaded):
+    """([(presentation time, BGR)] decoded, the FFmpeg error type that ended
+    decoding or None)."""
+    out = []
+    try:
+        with av.open(str(path)) as c:
+            if not threaded:
+                for f in c.decode(video=0):
+                    out.append((f.time, f.to_ndarray(format="bgr24")))
+                return out, None
+            c.streams.video[0].thread_type = "AUTO"
+            frames = decoded_frames(c, lambda i: True, 20.0)
+            try:
+                for f in frames:
+                    out.append((f.timestamp, f.bgr))
+            finally:
+                frames.close()
+    except av.FFmpegError as e:
+        return out, type(e)
+    return out, None
+
+
+@pytest.mark.parametrize(
+    ("offset", "length", "fails"),
+    [
+        (0.5, 4000, True),  # the decoder rejects a packet: the step fails
+        (0.3, 50, False),  # the decoder conceals the damage and carries on
+    ],
+)
+def test_damaged_file_decodes_the_same_as_the_serial_loop(
+    h264_clip, tmp_path, offset, length, fails
+):
+    """Bytes zeroed mid-stream: the threaded decode yields the same frames as
+    the serial loop and ends with the same error, if any. Every frame decoded
+    intact has the same pixels. A frame the decoder had to conceal can differ:
+    with frame threads FFmpeg fills the damaged area from different data."""
+    clean, _ = _decode_all(h264_clip, threaded=False)
+    data = bytearray(h264_clip.read_bytes())
+    at = int(len(data) * offset)
+    data[at : at + length] = bytes(length)
+    damaged = tmp_path / "damaged.mp4"
+    damaged.write_bytes(bytes(data))
+
+    serial, serial_error = _decode_all(damaged, threaded=False)
+    threaded, threaded_error = _decode_all(damaged, threaded=True)
+    assert (serial_error is not None) == fails
+    assert threaded_error == serial_error
+    # Same frames, matched by presentation time, not by position.
+    assert [t for t, _ in threaded] == [t for t, _ in serial]
+    by_time = dict(clean)
+    concealed = {
+        t for t, x in serial if t not in by_time or not np.array_equal(x, by_time[t])
+    }
+    differ = {
+        t
+        for (t, x), (_, y) in zip(serial, threaded, strict=True)
+        if not np.array_equal(x, y)
+    }
+    assert differ <= concealed
+    # The damage is real: it ends decoding early, or changes a frame.
+    assert len(serial) < len(clean) or concealed
+
+
+# --- a real clip and a real model (run on a machine that has them) -----------
+
+REAL_CLIP = os.environ.get("SOCCER_CAM_DETECT_CLIP")
+REAL_MODEL = os.environ.get("SOCCER_CAM_DETECT_MODEL")
+REAL_POLYGON = os.environ.get("SOCCER_CAM_DETECT_POLYGON")
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(
+    not (REAL_CLIP and REAL_MODEL and REAL_POLYGON),
+    reason="set SOCCER_CAM_DETECT_CLIP, _MODEL and _POLYGON (field polygon JSON)",
+)
+def test_real_clip_detections_byte_identical():
+    """A short real camera clip through a real detector: the candidates the
+    threaded path returns serialize to the same bytes as the serial loop's."""
+    assert REAL_CLIP and REAL_MODEL and REAL_POLYGON
+    polygon = np.asarray(
+        json.loads(Path(REAL_POLYGON).read_text(encoding="utf-8"))["polygon"], float
+    )
+    session = ball_detector.create_session(Path(REAL_MODEL), use_gpu=True)
+    stride = int(os.environ.get("SOCCER_CAM_DETECT_STRIDE", "4"))
+    expected = _reference_candidates(REAL_CLIP, session, polygon, stride=stride)
+    rows, _ = ball_detector.detect_video_candidates(
+        Path(REAL_CLIP), session, polygon, stride=stride
+    )
+    assert json.dumps(rows, sort_keys=True) == json.dumps(expected, sort_keys=True)
+    assert sum(len(r) for r in rows.values()) > 0

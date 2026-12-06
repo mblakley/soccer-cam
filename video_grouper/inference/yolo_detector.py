@@ -105,10 +105,16 @@ class YoloBoxDetector:
         self.tile_w = width if isinstance(width, int) else 640
         self.polygon = np.asarray(config.polygon, np.float32)
 
+    def reads_pixels(self, index: int) -> bool:
+        """Each sampled frame is detected on its own; no history is kept."""
+        return self.cfg.sampled(index)
+
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
         if not self.cfg.sampled(frame.index):
             return []
         bgr = frame.bgr
+        if bgr is None:
+            raise RuntimeError(f"detect: sampled frame {frame.index} has no pixels")
         src_h, src_w = bgr.shape[:2]
         if src_w > 4096 or src_h > 1800:
             # Match the panorama on which the original 640 px tiles were trained.
