@@ -324,13 +324,67 @@ def chain_record(inputs: dict, wd: Path) -> dict:
     return {"inputs": inputs, "outputs": {f: sha256_or_none(wd / f) for f in OUTPUTS}}
 
 
+# EXP-BALL-79 amendment 6 (declared before any comparison): a legacy chain bound by evidence +
+# resample keeps that record beside its inputs and outputs
+BIND_KEYS = ("bound_by", "evidence")
+RESAMPLE_N, RESAMPLE_SEED = 50, 20261206
+RESAMPLE_TOL = {"xy_px": 0.5, "size_px": 0.5, "score": 1e-3}
+
+
+def resample_frames(keys) -> list[int]:
+    """Amendment 6's frames: 50 of the half's sampled frame keys, numpy default_rng(20261206)."""
+    import numpy as np  # noqa: PLC0415
+
+    ks = sorted(int(k) for k in keys)
+    rng = np.random.default_rng(RESAMPLE_SEED)
+    return sorted(
+        int(g) for g in rng.choice(ks, min(RESAMPLE_N, len(ks)), replace=False)
+    )
+
+
+def compare_resample(stored, fresh, floor: float, top_k: int) -> tuple[bool, dict]:
+    """One frame's stored rows against re-detected rows ((x, y, score, size) each), amendment
+    6's tolerance: equal counts, rows paired after sorting by (score, x), each within 0.5 px
+    and 1e-3 in score. A count may differ only by rows whose score is within 1e-3 of the floor
+    or of the top-k cut. Returns (ok, max differences)."""
+    tol = RESAMPLE_TOL["score"]
+
+    def key(r):
+        return (-float(r[2]), float(r[0]))
+
+    a, b = sorted(stored, key=key), sorted(fresh, key=key)
+    if len(a) != len(b):
+        long_, short = (a, b) if len(a) > len(b) else (b, a)
+        cut = float(short[-1][2]) if len(short) >= top_k else None
+        extra = long_[len(short) :]
+        if not all(
+            abs(float(r[2]) - floor) <= tol
+            or (cut is not None and abs(float(r[2]) - cut) <= tol)
+            for r in extra
+        ):
+            return False, {"count": (len(a), len(b))}
+        a, b = a[: len(short)], b[: len(short)]
+    d = {"xy_px": 0.0, "size_px": 0.0, "score": 0.0}
+    for r, s in zip(a, b, strict=True):
+        d["xy_px"] = max(
+            d["xy_px"], abs(float(r[0]) - float(s[0])), abs(float(r[1]) - float(s[1]))
+        )
+        d["score"] = max(d["score"], abs(float(r[2]) - float(s[2])))
+        if len(r) > 3 and len(s) > 3:
+            d["size_px"] = max(d["size_px"], abs(float(r[3]) - float(s[3])))
+    return all(d[k] <= RESAMPLE_TOL[k] for k in d), d
+
+
 def check_chain(wd: Path, inputs: dict) -> tuple[str, list[str]]:
     """Verify a finished chain dir before reusing it. Returns ("ok" | "adopt" | "mismatch",
-    differing keys). "adopt" = a legacy chain without chain_inputs.json; the caller records it."""
+        differing keys). "adopt" = a chain without chain_inputs.json: the caller refuses it (exit 3);
+    only `gate_run.py bind-legacy` writes a record for one. A bound record's ``bound_by`` and
+    ``evidence`` are kept beside inputs and outputs and not compared."""
     p = wd / CHAIN_INPUTS
     if not p.exists():
         return "adopt", []
     rec = json.loads(p.read_text(encoding="utf-8"))
+    rec = {k: v for k, v in rec.items() if k not in BIND_KEYS}
     keys = diff_keys(rec, chain_record(inputs, wd))
     return ("ok" if not keys else "mismatch"), keys
 
@@ -386,6 +440,8 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
             "selector_source": ci.get("selector_source"),
             "score_map_source": ci.get("score_map_source"),
             "camera_path_sha256": sha256_file(wd / "camera_path.json"),
+            # "evidence+resample" for a legacy chain bound under amendment 6, else None
+            "bound_by": rec.get("bound_by"),
             "configs": step_configs(ci.get("zoom")),
         }
     if not halves:

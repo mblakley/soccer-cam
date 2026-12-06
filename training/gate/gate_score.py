@@ -23,7 +23,9 @@ sys.path.insert(0, r"G:\pipeline_work\test\gate\repo")
 from training.cli import gate_verdict as gv  # noqa: E402
 
 GATE = Path(r"G:\pipeline_work\test\gate")
-REPO = GATE / "repo"
+# the checkout this file is in (training/gate/<this>.py): the code that runs is the code
+# the queue item pinned, never a separate copy
+REPO = Path(__file__).resolve().parents[2]
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 LOG = GATE / "gate_score.log"
 CLIPS, CHAIN, SCORES = GATE / "clips", GATE / "chain", GATE / "scores"

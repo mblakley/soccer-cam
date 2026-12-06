@@ -501,7 +501,10 @@ def _gate_run_defs(tmp_path):
     )
     assert src.count(gate) == 1
     src = src.replace(gate, f"GATE = Path(r{str(tmp_path / 'gate')!r})")
-    ns = {"__name__": "gate_run_defs"}
+    ns = {
+        "__name__": "gate_run_defs",
+        "__file__": str(_P(__file__).parents[1] / "training" / "gate" / "gate_run.py"),
+    }
     exec(compile(src.split("\nwhich = sys.argv[1]")[0], "gate_run.py", "exec"), ns)
     ns["CHAIN"] = tmp_path / "chain"
     ns["LOG"] = tmp_path / "gate_run.log"
@@ -644,3 +647,70 @@ def test_score_refuses_a_clip_record_that_is_not_game_jsons(tmp_path, monkeypatc
     (wd / rg.CLIP_META).write_text(json.dumps(want))
     with pytest.raises(FileNotFoundError, match="manifest.json"):
         rg.cmd_score(a)  # past the clip check, to the truth set (absent here)
+
+
+def test_legacy_resample_frames_and_tolerance_are_as_declared():
+    """EXP-BALL-79 amendment 6: 50 frames by numpy default_rng(20261206) over the sorted
+    keys; rows paired by (score, x) within 0.5 px / 1e-3; a count may differ only by rows
+    at the floor or the top-k cut."""
+    import numpy as np
+
+    keys = [str(g) for g in range(0, 40900, 4)]
+    want = sorted(
+        int(g)
+        for g in np.random.default_rng(20261206).choice(sorted(int(k) for k in keys), 50, replace=False)
+    )  # fmt: skip
+    assert gv.resample_frames(keys) == want and len(want) == 50
+    assert gv.resample_frames(list(reversed(keys))) == want  # key order does not matter
+    a = [(100.0, 50.0, 0.9, 12.0), (400.0, 60.0, 0.4, 8.0)]
+    ok, d = gv.compare_resample(
+        a, [(400.2, 60.1, 0.4004, 8.3), (100.1, 50.0, 0.9, 12.0)], 0.1, 24
+    )
+    assert ok and d["xy_px"] <= 0.5
+    assert not gv.compare_resample(a, [(101.0, 50.0, 0.9, 12.0), a[1]], 0.1, 24)[
+        0
+    ]  # 1 px
+    assert not gv.compare_resample(a, [a[0], (400.0, 60.0, 0.41, 8.0)], 0.1, 24)[
+        0
+    ]  # score
+    # an extra row at the floor is kept by one run and not the other: allowed
+    assert gv.compare_resample(a + [(9.0, 9.0, 0.1004, 3.0)], a, 0.1, 24)[0]
+    # an extra row well above the floor is not
+    assert not gv.compare_resample(a + [(9.0, 9.0, 0.3, 3.0)], a, 0.1, 24)[0]
+
+
+def test_an_unbound_legacy_chain_is_refused_and_a_bound_one_is_reused(tmp_path):
+    """The silent adopt is gone: no record -> "adopt", which gate_run turns into exit 3.
+    A record written by bind-legacy (bound_by + evidence beside inputs and outputs) is
+    checked on its inputs and outputs only, and the score shows how it was bound."""
+    g = _gate_run_defs(tmp_path)
+    src = (
+        __import__("pathlib").Path(__file__).parents[1] / "training/gate/gate_run.py"
+    ).read_text(encoding="utf-8")
+    adopt = src.split('if state == "adopt":')[1].split("elif")[0]
+    assert "sys.exit(3)" in adopt and "write_chain_record" not in adopt
+    assert "bind-legacy" in src and g["bind_legacy"] and g["redetect"]
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    for f in gv.OUTPUTS:
+        (wd / f).write_text("x")
+    ins = {"model": "B", "x": 1}
+    assert gv.check_chain(wd, ins) == ("adopt", [])
+    rec = gv.chain_record(ins, wd)
+    rec["bound_by"] = "evidence+resample"
+    rec["evidence"] = {"resample": {"frames": [4]}}
+    (wd / gv.CHAIN_INPUTS).write_text(json.dumps(rec))
+    assert gv.check_chain(wd, ins) == ("ok", [])
+    assert gv.check_chain(wd, {**ins, "x": 2})[0] == "mismatch"
+
+
+def test_gate_scripts_run_the_code_of_their_own_checkout():
+    """REPO is the checkout the script sits in, so the pinned item runs the pinned code (a
+    hard-coded gate\repo copy could hold other code than the item's pin)."""
+    from pathlib import Path as _P
+
+    root = _P(__file__).parents[1]
+    for name in ("b_arm", "gate_run", "gate_score", "selB_run"):
+        src = (root / "training" / "gate" / f"{name}.py").read_text(encoding="utf-8")
+        assert "REPO = Path(__file__).resolve().parents[2]" in src, name
+        assert 'REPO = GATE / "repo"' not in src, name

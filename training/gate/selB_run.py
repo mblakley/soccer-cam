@@ -34,7 +34,9 @@ import time
 from pathlib import Path
 
 GATE = Path(r"G:\pipeline_work\test\gate")
-REPO = GATE / "repo"
+# the checkout this file is in (training/gate/<this>.py): the code that runs is the code
+# the queue item pinned, never a separate copy
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from training.cli import selector_guard as sg  # noqa: E402

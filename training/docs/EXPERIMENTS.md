@@ -1621,6 +1621,19 @@ without a chain record ("evidence+resample"); the release truth rule.**
   exclusion list removes). It scores in-frame over the frames with a ball point. The code had
   required 200 scorable rows, which a sample with any not-visible verdict can never reach.
 
+**Amendment 6 correction (2026-12-06 ~05:00, before any resample has run).**
+- **Floor and top-k.** The boundary exception's floor and top-k are the detector's own, not the
+  step config's. B's box-query detector logs "floor=0.05 top_k=20" (`detr_detector.SCORE_FLOOR` /
+  `TOP_K`; chain log 2026-12-05 11:42:52), so for B they are 0.05 and 20. The bound record
+  stores them.
+- **Chain start.** It is the `gate_run.log` line "RUN chain_<model>_<half>". The chain log's
+  step lines carry no timestamp. `field_polygon.json` is written by the chain's first step from
+  game.json, so it is exempt from the "older than the start" check. It must still match both
+  snapshots.
+- **Which halves.** 010 yielded at 04:04 after Spencerport, as pre-declared. Niagara and Chili
+  run again as item 009. If the round-5 code is deployed before 009, only Spencerport's two
+  halves are bound this way; otherwise all six are.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 

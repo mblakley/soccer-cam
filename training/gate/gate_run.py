@@ -4,8 +4,8 @@ product defaults, Spencerport first. Scoring is the separate CPU task gate_score
 PASS_<model> (JSON) when a selectable arm's pooled in-frame point estimate over exactly the three
 validated holdouts reaches 0.90. Arm A is skipped only when such a flag re-validates now (see
 training/cli/gate_verdict.py). Every chain records its inputs and outputs in chain_inputs.json; a
-finished chain is reused only if they still match (a legacy chain without the record is adopted
-once, logged), and a mismatch hard-fails. Every output stays on disk. Every step hard-fails."""
+finished chain is reused only if they still match, and a mismatch hard-fails. A chain with
+outputs and no record is exit 3 unless `bind-legacy` bound it (EXP-BALL-79 amendment 6). Every output stays on disk. Every step hard-fails."""
 
 import json
 import os
@@ -18,7 +18,9 @@ sys.path.insert(0, str(Path(r"G:/pipeline_work/test/gate/repo")))
 from training.cli import gate_verdict as gv  # noqa: E402
 
 GATE = Path(r"G:\pipeline_work\test\gate")
-REPO = GATE / "repo"
+# the checkout this file is in (training/gate/<this>.py): the code that runs is the code
+# the queue item pinned, never a separate copy
+REPO = Path(__file__).resolve().parents[2]
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 # export needs the onnx package, which the chain venv lacks (ORT-CUDA lives in the chain venv)
 PY_EXPORT = r"G:\v4bench\wt\.venv\Scripts\python.exe"
@@ -327,11 +329,13 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
                 )
                 sys.exit(1)
             if state == "adopt":
-                gv.write_chain_record(wd, ins)
+                # no silent adoption (EXP-BALL-79 amendment 6): a chain with no record is bound
+                # only by `gate_run.py bind-legacy`, or set aside and re-run
                 log(
-                    f"ADOPT legacy chain {model} {clip.stem}: no chain_inputs.json; recorded its current "
-                    "inputs and outputs once"
+                    f"PRECONDITION FAILED: {model} {clip.stem} has outputs but no chain_inputs.json; "
+                    "bind it (gate_run.py bind-legacy) or set the dir aside to re-run it"
                 )
+                sys.exit(3)
             else:
                 log(
                     f"REUSE {model} {clip.stem}: inputs and outputs match chain_inputs.json"
@@ -406,7 +410,232 @@ def run_model(
         log(f"CHAIN DONE {model} {gid}")
 
 
+def _chain_start(name: str) -> float | None:
+    """Epoch of gate_run.log's last "RUN <name>" line: when that chain was started."""
+    from datetime import datetime
+
+    start = None
+    if LOG.exists():
+        for ln in LOG.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if ln.endswith(f"] RUN {name}"):
+                start = datetime.strptime(ln[1:20], "%Y-%m-%d %H:%M:%S").timestamp()
+    return start
+
+
+def _log_steps(lf: Path) -> set[str]:
+    """The chain steps its log records as ok=True."""
+    import re
+
+    ok = set()
+    for ln in lf.read_text(encoding="utf-8", errors="ignore").splitlines():
+        m = re.match(r"=== (\w+): ok=True", ln)
+        if m:
+            ok.add(m.group(1))
+    return ok
+
+
+def redetect(
+    clip: Path, onnx: Path, polygon_json: Path, frames: list[int]
+) -> tuple[dict, float, int]:
+    """Amendment 6's resample: the product detector (default BallDetectStepConfig, the given
+    model on CUDA, refused otherwise) on exactly ``frames``, decoding the clip sequentially as
+    ball_detect does. Returns (rows by frame, the detector's score floor, its top-k): a
+    box-query detector keeps its own (detr_detector.SCORE_FLOOR / TOP_K), as it logs."""
+    import av
+
+    from video_grouper.inference import detr_detector
+    from video_grouper.inference.ball_detector import (
+        DetectorConfig,
+        DetectorFrame,
+        create_detector,
+        create_session,
+    )
+    from video_grouper.pipeline.steps.ball_detect import (
+        BallDetectStepConfig,
+        _load_polygon,
+    )
+
+    require_cuda(str(onnx))
+    sess = create_session(onnx, use_gpu=True)
+    if sess.get_providers()[0] != "CUDAExecutionProvider":
+        log(f"ABORT resample: session on {sess.get_providers()}, not CUDA")
+        sys.exit(1)
+    cfg = BallDetectStepConfig()
+    want, out = set(frames), {}
+    with av.open(str(clip)) as c:
+        vs = c.streams.video[0]
+        fps = float(vs.average_rate) if vs.average_rate else 20.0
+        det = create_detector(
+            sess,
+            DetectorConfig(
+                _load_polygon(str(polygon_json)),
+                vs.codec_context.width,
+                vs.codec_context.height,
+                stride=cfg.detect_frame_interval,
+                top_k=cfg.detect_top_k,
+                threshold=cfg.detect_confidence,
+                min_distance=cfg.detect_min_distance,
+                tile_w=cfg.detect_tile_w,
+                overlap=cfg.detect_overlap,
+                far_margin=cfg.detect_far_margin,
+                boundary_margin=cfg.detect_boundary_margin,
+                target_width=cfg.detect_target_width,
+                box_format=cfg.box_format,
+                ball_class=cfg.ball_class,
+            ),
+        )
+        try:
+            for idx, frame in enumerate(c.decode(video=0)):
+                if idx in want:
+                    ts = frame.time if frame.time is not None else idx / fps
+                    out[idx] = det.detect(
+                        DetectorFrame(frame.to_ndarray(format="bgr24"), idx, ts)
+                    )
+                    if len(out) == len(want):
+                        break
+        finally:
+            det.close()
+    if isinstance(det, detr_detector.DetrBoxDetector):
+        return out, float(detr_detector.SCORE_FLOOR), int(detr_detector.TOP_K)
+    return out, float(cfg.detect_confidence), int(cfg.detect_top_k)
+
+
+def bind_legacy(model: str, snapshots: list[Path]) -> None:
+    """EXP-BALL-79 amendment 6: bind each of ``model``'s chains that has outputs and no
+    chain_inputs.json, by evidence and a 50-frame re-detection, or refuse it (exit 3 at the
+    end; nothing is bound for a refused half). Rules as declared before any comparison."""
+    import hashlib
+
+    from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
+
+    onnx = MODELS / f"{model}.onnx"
+    snap: dict[str, dict] = {}
+    heads = {
+        json.loads(sp.read_text(encoding="utf-8-sig"))["repo_head"] for sp in snapshots
+    }
+    for head in heads:
+        # the code that made the chains must be the code that resamples and records them
+        r = subprocess.run(
+            ["git", "-C", str(REPO), "diff", "--quiet", head, "HEAD", "--",
+             "video_grouper", "training/cli/run_pipeline_chain.py"],
+        )  # fmt: skip
+        if r.returncode != 0:
+            log(
+                f"PRECONDITION FAILED: chain code differs from {head} (or git failed); not bound"
+            )
+            sys.exit(3)
+    for sp in snapshots:
+        for r in json.loads(sp.read_text(encoding="utf-8-sig"))["files"]:
+            prev = snap.setdefault(r["path"], r)
+            if (prev["sha256"], prev["size"]) != (r["sha256"], r["size"]):
+                snap[r["path"]] = {**prev, "changed_between_snapshots": True}
+    twin = MODELS / f"{model}_export" / "rfdetr-small.onnx"
+    refused = []
+    for gid, gdir in GAMES:
+        for clip in sorted(CLIPS.glob(f"{gid}__h*.mp4")):
+            wd = CHAIN / model / clip.stem
+            if (wd / gv.CHAIN_INPUTS).exists() or not (
+                wd / "camera_path.json"
+            ).exists():
+                continue
+            why: list[str] = []
+            lf = GATE / "logs" / f"chain_{model}_{clip.stem}.log"
+            start = _chain_start(f"chain_{model}_{clip.stem}")
+            ok = _log_steps(lf) if lf.exists() else set()
+            if start is None or ok != {"ball_detect", "ball_select", "plan_camera"}:
+                why.append(f"{lf.name}: RUN at {start}, ok steps {sorted(ok)}")
+            det = json.loads((wd / "detections.json").read_text(encoding="utf-8"))
+            meta = json.loads((CLIPS / f"{clip.stem}.json").read_text(encoding="utf-8"))
+            if (det.get("model") or {}).get("path") != str(onnx):
+                why.append(
+                    f"detections name {(det.get('model') or {}).get('path')}, not {onnx}"
+                )
+            if (
+                int(det.get("stride", 0))
+                != BallDetectStepConfig().detect_frame_interval
+            ):
+                why.append(f"stride {det.get('stride')}")
+            if int(det.get("n_frames", -1)) != int(meta["n_frames"]):
+                why.append(f"n_frames {det.get('n_frames')} != clip {meta['n_frames']}")
+            inputs = [onnx, clip, CLIPS / f"{clip.stem}.json", wd / "field_polygon.json",
+                      Path(gdir) / "game.json", Path(V7)]  # fmt: skip
+            facts = {}
+            for f in inputs:
+                r = snap.get(str(f))
+                st = f.stat()
+                h = gv.sha256_file(f)
+                facts[str(f)] = {"sha256": h, "size": st.st_size, "mtime": st.st_mtime}
+                if r is None or r.get("changed_between_snapshots"):
+                    why.append(f"{f}: not in the snapshots or changed between them")
+                elif (r["sha256"].lower(), int(r["size"])) != (h, st.st_size):
+                    why.append(f"{f}: differs from the snapshot")
+                # the chain writes its field polygon from game.json as its first step
+                made = f == wd / "field_polygon.json"
+                if start is not None and not made and st.st_mtime >= start:
+                    why.append(f"{f}: modified after the chain started")
+            if gv.sha256_file(twin) != gv.sha256_file(onnx):
+                why.append(f"{onnx.name} differs from the export's own copy {twin}")
+            res = {}
+            if not why:
+                frames = gv.resample_frames(det["frames"].keys())
+                fresh, floor, top_k = redetect(
+                    local := wd / clip.name, onnx, wd / "field_polygon.json", frames
+                )
+                if (
+                    local.stat().st_ino != clip.stat().st_ino
+                    and gv.sha256_file(local) != facts[str(clip)]["sha256"]
+                ):
+                    why.append(f"{local} is not the clip")
+                worst = {"xy_px": 0.0, "size_px": 0.0, "score": 0.0}
+                for g in frames:
+                    okf, d = gv.compare_resample(
+                        det["frames"][str(g)], fresh.get(g, []), floor, top_k
+                    )
+                    if not okf:
+                        why.append(f"frame {g}: {d}")
+                    for k in worst:
+                        worst[k] = max(worst[k], d.get(k, 0.0))
+                res = {
+                    "frames": frames,
+                    "max_diff": worst,
+                    "floor": floor,
+                    "top_k": top_k,
+                }
+            if why:
+                log(f"REFUSED bind {model} {clip.stem}: {'; '.join(why[:6])}")
+                refused.append(clip.stem)
+                continue
+            ins = chain_inputs(model, gid, gdir, clip, str(onnx), V7, None, None, None)
+            rec = gv.chain_record(ins, wd)
+            rec["bound_by"] = "evidence+resample"
+            rec["evidence"] = {
+                "rule": "EXP-BALL-79 amendment 6",
+                "log_start": start,
+                "inputs": facts,
+                "snapshots": {
+                    str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in snapshots
+                },
+                "resample": res,
+            }
+            tmp = wd / (gv.CHAIN_INPUTS + ".tmp")
+            tmp.write_text(json.dumps(rec, indent=1, sort_keys=True))
+            os.replace(tmp, wd / gv.CHAIN_INPUTS)
+            log(
+                f"BOUND {model} {clip.stem}: evidence+resample, max diff {res['max_diff']}"
+            )
+    if refused:
+        log(
+            f"PRECONDITION FAILED: {len(refused)} half(s) not bound: {refused}; re-run them"
+        )
+        sys.exit(3)
+
+
 which = sys.argv[1]
+if which == "bind-legacy":
+    # gate_run.py bind-legacy <model> <snapshot.json> [<snapshot.json> ...]
+    bind_legacy(sys.argv[2], [Path(p) for p in sys.argv[3:]])
+    sys.exit(0)
 if len(sys.argv) > 2:
     # optional game filter, e.g. "Spencerport": the early-warning B_selB run on one game (2026-12-05).
     # Same work dirs and files as the full run, which then skips those halves.
