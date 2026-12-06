@@ -120,21 +120,17 @@ def main() -> None:
     ap.add_argument("--no-hwaccel", action="store_true")
     args = ap.parse_args()
 
-    import av
     import cv2
 
-    from training.data_prep import game_sidecars as dd
+    from training.data_prep import label_sets as dd
     from training.data_prep.segment_decode import iter_frames_from_segments
     from training.data_prep.warped_dataset import resolve_video_rotation
 
     gd = Path(args.game_dir)
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
-    offs = dd.seg_offsets(gj["segments"])
-    balls, _ = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs)
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
+    # a person's labels, with the excluded targets removed (its record goes into the manifest)
+    excl = dd.TargetExclusions()
+    balls, _ = dd.load_game_person_labels(gd, gj, excl)
     cams, g0 = load_cams(args.cams)
     cx = np.array([c[0] for c in cams])
     fps = 20.0
@@ -204,14 +200,22 @@ def main() -> None:
     # dims from the combined video if present, else the first raw segment clip
     # (stream-copy concat — bit-identical); frames always decode from the raw
     # segment clips either way
-    probe_path = gd / "combined.mp4"
-    if not probe_path.exists():
-        probe_path = next(
-            c
-            for s in sorted(gj["segments"], key=lambda z: int(z["global_offset"]))
-            if (c := gd / f"{s['seg']}.mp4").exists()
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        game_probe_clip,
+        open_recording,
+    )
+
+    # dims from combined.mp4 when present (a stream-copy concat of the raw segments), else the
+    # first raw segment clip in offset order: the clips the frames decode from. Through the
+    # guarded resolver (round 13); game.json's combined_video may be a processed file
+    probe_path = (
+        gd / "combined.mp4"
+        if (gd / "combined.mp4").is_file()
+        else game_probe_clip(
+            gd, {"segments": gj["segments"]}, f"{gd / 'game.json'} probe"
         )
-    with av.open(str(probe_path)) as probe:
+    )
+    with open_recording(probe_path, gd, f"{gd.name} probe") as probe:
         vs = probe.streams.video[0]
         sw, sh = vs.codec_context.width, vs.codec_context.height
     vrot = resolve_video_rotation(str(probe_path), gj.get("video_rotation"))
@@ -257,6 +261,7 @@ def main() -> None:
         "priority": args.priority,
         "n_frames": len(entries),
         "frames": entries,
+        "excluded_targets": excl.summary(),
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print(

@@ -165,7 +165,13 @@ def test_load_detector_checkpoint_gray3geo_roundtrip(tmp_path):
         ck,
     )
     model, meta = load_detector_checkpoint(ck)
-    assert meta == {"encoding": "gray3geo", "base": 8, "out_ch": 1}
+    # no held-out record in this checkpoint: None (round 12 added the key)
+    assert meta == {
+        "encoding": "gray3geo",
+        "base": 8,
+        "out_ch": 1,
+        "held_out_games_sha256": None,
+    }
     x = torch.rand(1, 4, 32, 32)
     with torch.no_grad():
         assert torch.equal(model(x), net(x))  # identity prelude
@@ -188,7 +194,12 @@ def test_load_detector_checkpoint_roundtrip(tmp_path):
         ck,
     )
     model, meta = load_detector_checkpoint(ck)
-    assert meta == {"encoding": "diff3", "base": 8, "out_ch": 1}
+    assert meta == {
+        "encoding": "diff3",
+        "base": 8,
+        "out_ch": 1,
+        "held_out_games_sha256": None,
+    }
     x = torch.rand(1, 3, 32, 32)
     with torch.no_grad():
         # composed model = net(prelude(x)), on raw frames
@@ -201,6 +212,18 @@ def test_load_detector_checkpoint_roundtrip(tmp_path):
     assert meta2["encoding"] == "gray3"
     with torch.no_grad():
         assert torch.equal(model2(x), net(x))
+
+    # a checkpoint that records its held-out list hands it on (candidate dumps carry it)
+    ck3 = tmp_path / "rec.pt"
+    torch.save(
+        {
+            "model": net.state_dict(),
+            "encoding": "diff3",
+            "held_out_games_sha256": "a" * 64,
+        },
+        ck3,
+    )
+    assert load_detector_checkpoint(ck3)[1]["held_out_games_sha256"] == "a" * 64
 
     # explicit base contradicting the state dict is a hard error
     with pytest.raises(ValueError, match="base=8"):

@@ -28,13 +28,17 @@ from pathlib import Path
 
 import numpy as np
 
-from training.data_prep.segment_decode import iter_frames_from_segments
+from training.data_prep.segment_decode import (
+    decode_rotation,
+    iter_frames_from_segments,
+    own_clip_segment,
+)
 from training.data_prep.warped_dataset import (
     CropIsoWarp,  # noqa: F401  (re-export for existing callers)
     field_band_from_polygon,  # noqa: F401
-    resolve_video_rotation,
 )
 from video_grouper.inference.iso_warp import (
+    detection_mask_polygon,
     dewarp_mask_gray,
     far_margin_polygon,
     native_iso_warp,
@@ -87,6 +91,14 @@ def _dewarp_mask_gray(frame_bgr, warp, mask, stabilizer=None):
     return dewarp_mask_gray(frame_bgr, warp, mask, stabilizer)
 
 
+def _labels_digest(labels: dict) -> str:
+    """sha256 of one game's ``{frame: (x, y)}`` labels, independent of key type and order."""
+    import hashlib  # noqa: PLC0415
+
+    canon = sorted((int(k), [float(v) for v in xy]) for k, xy in labels.items())
+    return hashlib.sha256(json.dumps(canon).encode()).hexdigest()
+
+
 def build_heatmap_crops(
     games: list[dict],
     out_dir,
@@ -95,6 +107,8 @@ def build_heatmap_crops(
     sigma: float = 4.0,
     jitter: int = 48,
     far_margin: float = 400.0,
+    mask_line_margin_balls: float = 0.0,
+    mask_clip_far_wedge: bool = False,
     neg_ratio: float = 0.7,
     val_game_ids: set[str] | None = None,
     target_width: int | None = None,
@@ -104,6 +118,8 @@ def build_heatmap_crops(
     hwaccel: bool = False,
     stabilize: bool = False,
     geo_channel: bool = False,
+    excluded_targets: dict | None = None,
+    provenance: str | None = None,
 ) -> dict:
     """Pre-render 3-frame grayscale crops + ball-center targets to ``out_dir``.
 
@@ -146,7 +162,6 @@ def build_heatmap_crops(
     error — a neutral fallback would silently feed the net a constant channel.
     Recorded in the summary → a geo store gets its own index sha.
     """
-    import av
     import cv2
 
     from video_grouper.inference.ball_detector import band_geo_map_u8
@@ -156,10 +171,68 @@ def build_heatmap_crops(
     (out_dir / "crops").mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(1234)
     index: list[dict] = []
+    masked_pos: dict[
+        str, int
+    ] = {}  # per game: labelled balls outside the field mask (skipped)
     half = crop // 2
+    # incremental index: each finished game is checkpointed, and a rerun resumes after the last
+    # finished game (its crops are already on disk) instead of rebuilding a long store from zero
+    partial = out_dir / "index.partial.json"
+    done_games: list[str] = []
+    # a resume is bound to its inputs: the exclusion list the build applies and each finished
+    # game's labels (DECISIONS 2026-12-05 (g)); crops made under another list or other labels
+    # are never carried into a store that records the current list
+    excl_sha = (excluded_targets or {}).get("sha256")
+    labels_sha = {g["game_id"]: _labels_digest(g["labels"]) for g in games}
+    if partial.exists():
+        _p = json.loads(partial.read_text())
+        if _p.get("excluded_targets_sha256") != excl_sha:
+            raise SystemExit(
+                f"{partial}: checkpoint made under exclusion list "
+                f"{str(_p.get('excluded_targets_sha256'))[:16]}, this build applies "
+                f"{str(excl_sha)[:16]}; delete it (or use a new --out) and rebuild"
+            )
+        stale = [
+            gid
+            for gid in _p["games"]
+            if (_p.get("labels_sha256") or {}).get(gid) != labels_sha.get(gid)
+        ]
+        if stale:
+            raise SystemExit(
+                f"{partial}: finished game(s) {stale[:3]} were built from other labels; "
+                "delete it (or use a new --out) and rebuild"
+            )
+        index, done_games = _p["items"], _p["games"]
+        print(
+            f"resuming store: {len(done_games)} games / {len(index)} samples done",
+            flush=True,
+        )
 
+    def _checkpoint(finished: str | None) -> None:
+        if finished is not None:
+            done_games.append(finished)
+        tmp = partial.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "games": done_games,
+                    "items": index,
+                    "excluded_targets_sha256": excl_sha,
+                    "labels_sha256": {g: labels_sha[g] for g in done_games},
+                }
+            )
+        )
+        tmp.replace(partial)
+
+    prev_gid = None
     for g in games:
+        if prev_gid is not None:
+            _checkpoint(prev_gid)
+            prev_gid = None
         gid = g["game_id"]
+        if gid in done_games:
+            continue
+        prev_gid = gid
         split = (
             "val" if (val_game_ids and gid in val_game_ids) else g.get("split", "train")
         )
@@ -167,10 +240,34 @@ def build_heatmap_crops(
         labels = {int(k): v for k, v in g["labels"].items()}
         if not labels:
             continue
+        # the game's own folder (from its identity), never the video's: a video or segment
+        # resolving anywhere else is refused before anything opens it
+        from training.data_prep.segment_decode import (  # noqa: PLC0415
+            require_in_game_dir,
+        )
+
+        video_p = Path(str(g["video"]))
+        if not g.get(
+            "game_dir"
+        ):  # never the video's own parent: that check always passes
+            raise SystemExit(
+                f"{gid}: no game_dir; refusing to decode an unplaced recording"
+            )
+        game_dir = Path(str(g["game_dir"]))
+        require_in_game_dir(video_p, game_dir, f"{gid} video")
+        # the game.json the build hashed, parsed once by the assembler: never reopened here
+        # (a file changed and restored during the build is not what was hashed)
+        gjson = g.get("game_json")
+        if not isinstance(gjson, dict):
+            raise SystemExit(
+                f"{gid}: no game.json parsed at build start (game_json); refusing to read "
+                "one the inputs record does not hold"
+            )
         # PyAV ignores the container's display-rotation; resolve it (explicit else game.json).
         # Rotation is applied INSIDE iter_frames_from_segments — frames arrive corrected.
-        vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
-        with av.open(str(g["video"])) as _probe:
+        from training.data_prep.segment_decode import open_recording  # noqa: PLC0415
+
+        with open_recording(g["video"], game_dir) as _probe:
             _vs = _probe.streams.video[0]
             sw = _vs.codec_context.width
             sh = _vs.codec_context.height
@@ -178,7 +275,10 @@ def build_heatmap_crops(
         # the band top includes the far margin — airborne/very-far balls above the ground
         # far line stay in-band (cropping the band at the raw far line dropped ~1/3 of the
         # very-far GT balls, capping far recall).
-        far_poly = _far_margin_polygon(polygon, far_margin)
+        # mask_* = the EXP-MASK-1 variants; the defaults are the far-margin polygon
+        far_poly = detection_mask_polygon(
+            polygon, far_margin, mask_line_margin_balls, mask_clip_far_wedge
+        )
         # per-game target_width (for cross-camera ball-size normalization) overrides the global one
         warp = _native_iso_warp(far_poly, sw, sh, g.get("target_width") or target_width)
         bh, bw = warp.shape
@@ -204,15 +304,38 @@ def build_heatmap_crops(
         # PTS matching (frame-exact, incl. on re-encoded clips), corruption-isolated
         # per segment. A non-combined basis (corrected/trimmed single clip) becomes
         # one synthetic segment: same PTS-exact path, local index == global index.
-        video_p = Path(str(g["video"]))
-        gjp = video_p.parent / "game.json"
-        if video_p.name == "combined.mp4" and gjp.exists():
-            segments = json.loads(gjp.read_text(encoding="utf-8", errors="ignore"))[
-                "segments"
-            ]
+        # Labels are always ``game.json`` segment-basis globals (rows are mapped through the
+        # segment offsets), so decode the per-segment clips whenever they are all present,
+        # whatever file ``video`` names: a ``*-raw.mp4`` or ``combined_rotated.mp4`` fallback
+        # has its own frame basis (and the latter is already rotated, so ``vrot`` would turn
+        # it twice).
+        gsegs = gjson.get("segments")
+        if g.get("frame_basis") in ("game", "segment"):
+            # a far-label set's labels, already moved to game-wide frames (FrameBasis)
+            if not gsegs:
+                raise SystemExit(f"{gid}: game.json has no segments; refusing")
+            segments = gsegs
+        elif g.get("frame_basis") == "own_clip":
+            # its own file and frames (round 14): never <stem>.mp4, never a made-up count
+            segments = [own_clip_segment(video_p)]
+        elif gsegs and (
+            video_p.name.lower() == "combined.mp4"
+            or all((game_dir / f"{s['seg']}.mp4").exists() for s in gsegs)
+        ):
+            segments = gsegs
         else:
-            segments = [{"seg": video_p.stem, "global_offset": 0, "frames": 10**9}]
+            if gsegs and all(sg.get("frames") is not None for sg in gsegs):
+                # labels are game.json's game-wide frames: a single file stands in for the
+                # segments only when it holds exactly their frames (round 16, Codex r15 (3))
+                from training.data_prep.segment_decode import (  # noqa: PLC0415
+                    require_whole_recording,
+                )
 
+                require_whole_recording(video_p, gsegs, f"{gid}: {video_p.name}")
+            segments = [own_clip_segment(video_p)]
+
+        # explicit (0 included) else game.json; never twice for combined_rotated (round 15)
+        vrot = decode_rotation(g.get("video_rotation"), gjson, segments)
         want = set(labels)
         grays: list = []
         dbx = dby = 0.0
@@ -259,7 +382,7 @@ def build_heatmap_crops(
         stab = BandStabilizer() if stabilize else None
         shifts: dict[int, tuple[float, float]] = {}
         for idx, img in iter_frames_from_segments(
-            video_p.parent, segments, sorted(need), vrot, hwaccel=hwaccel
+            game_dir, segments, sorted(need), vrot, hwaccel=hwaccel, strict=True
         ):
             warped[idx] = _dewarp_mask_gray(img, warp, mask, stab)
             if stab is not None:
@@ -278,6 +401,13 @@ def build_heatmap_crops(
                 sdx, sdy = shifts.get(idx, (0.0, 0.0))
                 dbx, dby = float(dxy[0]) - sdx, float(dxy[1]) - sdy
                 t = idx
+                # A ball outside the field mask is zeroed in every channel: a positive there
+                # would teach the net to fire on black. (E.g. a throw-in held over the near
+                # touchline.) Counted per game and in the summary, never silently.
+                mx, my = int(round(dbx)), int(round(dby))
+                if not (0 <= mx < bw and 0 <= my < bh) or not mask[my, mx]:
+                    masked_pos[gid] = masked_pos.get(gid, 0) + 1
+                    continue
                 jx = rng.integers(-jitter, jitter + 1)
                 jy = rng.integers(-jitter, jitter + 1)
                 _emit(dbx + jx, dby + jy, True, "pos")
@@ -307,6 +437,8 @@ def build_heatmap_crops(
                     ):
                         _emit(float(hx), float(hy), False, f"hard{hi_}")
 
+    if prev_gid is not None:
+        _checkpoint(prev_gid)
     n_train = sum(1 for r in index if r["split"] == "train")
     n_val = sum(1 for r in index if r["split"] == "val")
     summary = {
@@ -317,12 +449,29 @@ def build_heatmap_crops(
         "val": n_val,
         "positives": sum(1 for r in index if r["x"] is not None),
     }
+    if masked_pos:
+        # only when any — legacy stores stay byte-identical
+        summary["masked_positives_skipped"] = dict(sorted(masked_pos.items()))
+        print(
+            f"MASKED POSITIVES SKIPPED (ball outside the field mask): {masked_pos}",
+            flush=True,
+        )
     if stabilize:
         # only when on — legacy stores stay byte-identical
         summary["stabilize"] = True
     if geo_channel:
         # only when on — legacy stores stay byte-identical
         summary["geo_channel"] = True
+    if mask_line_margin_balls or mask_clip_far_wedge:
+        summary["mask"] = {
+            "line_margin_balls": mask_line_margin_balls,
+            "clip_far_wedge": mask_clip_far_wedge,
+        }
+    if excluded_targets is not None:
+        # TargetExclusions.summary(): the exclusion list's sha256 + per-game dropped rows
+        summary["excluded_targets"] = excluded_targets
+    if provenance is not None:
+        summary["provenance"] = provenance  # CLEAN / NON_CLEAN: checked by the trainer
     (out_dir / "index.json").write_text(
         json.dumps({"summary": summary, "items": index})
     )
@@ -344,16 +493,24 @@ class HeatmapCropDataset:
         sigma: float | None = None,
         augment: bool | None = None,
         index_version: int | None = None,
+        verified: dict | None = None,
     ):
         from training.data_prep.store_versions import resolve_index
 
         self.root = Path(root)
-        # Provenance is pinned on EVERY construction (EXP-BALL-55: the store was
-        # silently mutated between runs). None = freeze + use the current index;
-        # an explicit version trains on that exact immutable snapshot.
-        data, self.index_version, self.index_sha = resolve_index(
-            self.root, index_version
-        )
+        # ``verified`` (store_versions.load_verified_store): the index and crop digests a
+        # trainer checked; nothing is read again, and every crop read is checked against its
+        # digest. Otherwise provenance is pinned on construction (EXP-BALL-55): None = freeze
+        # + use the current index; an explicit version trains on that immutable snapshot.
+        self.crop_digests = None
+        if verified is not None:
+            data = verified["index"]
+            self.index_version, self.index_sha = 1, verified["index_sha256"]
+            self.crop_digests = verified["crop_digests"]
+        else:
+            data, self.index_version, self.index_sha = resolve_index(
+                self.root, index_version
+            )
         self.crop = data.get("summary", {}).get("crop", crop)
         # σ precedence: an EXPLICIT sigma wins; None defers to the store summary
         # (the build-time σ). Targets are built at load time, so overriding σ on a
@@ -371,13 +528,22 @@ class HeatmapCropDataset:
     def __len__(self):
         return len(self.items)
 
+    def load_crop(self, name: str):
+        """A crop's array; checked against its recorded digest when the store was verified."""
+        path = self.root / "crops" / name
+        if self.crop_digests is None:
+            return np.load(path)
+        from training.data_prep.store_versions import read_checked_crop
+
+        return read_checked_crop(path, self.crop_digests[name])
+
     def __getitem__(self, i):
         import random
 
         import torch
 
         r = self.items[i]
-        stack = np.load(self.root / "crops" / r["file"]).astype(np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(np.float32) / 255.0
         if r["x"] is None:
             tgt = np.zeros((self.crop, self.crop), np.float32)
         else:

@@ -65,7 +65,7 @@ def _events(frames: list[int]) -> list[list[int]]:
 
 def _load_strata(game_dir: Path) -> dict[int, str]:
     """frame -> NORMAL/HARD/AGREE from ball_labels set provenance."""
-    from training.data_prep import game_sidecars as dd
+    from training.data_prep import label_sets as dd
 
     out: dict[int, str] = {}
     p = game_dir / "ball_labels.jsonl"
@@ -75,15 +75,25 @@ def _load_strata(game_dir: Path) -> dict[int, str]:
         (game_dir / "game.json").read_text(encoding="utf-8", errors="ignore")
     )
     offs = dd.seg_offsets(gj["segments"])
+    # nothing on a listed frame is a person's surviving verdict: it sets no stratum
+    listed = dd.TargetExclusions().listed_frames(offs)
     with open(p, encoding="utf-8", errors="ignore") as fh:
         for ln in fh:
             try:
                 r = json.loads(ln)
             except Exception:
                 continue
-            if r.get("seg") is None or r.get("f") is None:
+            # a person's rows only (EXP-PROV-3): a reference-tool row must not set a stratum;
+            # a row of an unknown segment has no frame here
+            if (
+                r.get("src") != "human"
+                or r.get("seg") not in offs
+                or r.get("f") is None
+            ):
                 continue
-            g = offs.get(r["seg"], 0) + int(r["f"])
+            g = offs[r["seg"]] + int(r["f"])
+            if g in listed:
+                continue
             s = str(r.get("set", "")).lower()
             out[g] = (
                 "AGREE"
@@ -95,7 +105,7 @@ def _load_strata(game_dir: Path) -> dict[int, str]:
     return out
 
 
-def score_dump(pkl_path: Path, rng: np.random.Generator):
+def score_dump(pkl_path: Path, rng: np.random.Generator, legacy_refilter: bool = False):
     """{metric: (point, lo, hi, n_events)} for far/near ceiling/argmax."""
     from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -106,7 +116,10 @@ def score_dump(pkl_path: Path, rng: np.random.Generator):
         return None, None
     ef = d["ef"]
     pf: dict[int, tuple[bool, bool, bool]] = {}
-    for g, gt in d["balls"].items():
+    from training.data_prep import label_sets as _dd  # noqa: PLC0415
+
+    truth = _dd.dump_truth(d, f"dump {pkl_path}", legacy_refilter=legacy_refilter)
+    for g, gt in truth.items():
         nf = min(ef, key=lambda f: abs(f - g))
         if abs(nf - g) > 4:
             continue
@@ -155,6 +168,11 @@ def main() -> None:
         default=None,
         help="arm pairs 'A:B' for decisive-or-zero calls (default: all vs first arm + geo:norm)",
     )
+    from training.data_prep.label_sets import (  # noqa: PLC0415
+        LEGACY_REFILTER_HELP,
+    )
+
+    ap.add_argument("--legacy-refilter", action="store_true", help=LEGACY_REFILTER_HELP)
     args = ap.parse_args()
     dd_ = Path(args.dump_dir)
     rng = np.random.default_rng(7)
@@ -186,7 +204,7 @@ def main() -> None:
             p = dd_ / f"cands_{inst}_{arm}.pkl"
             if not p.exists():
                 continue
-            m, pf = score_dump(p, rng)
+            m, pf = score_dump(p, rng, legacy_refilter=args.legacy_refilter)
             if m:
                 scored[(inst, arm)] = m
                 frames[(inst, arm)] = pf
@@ -234,6 +252,15 @@ def main() -> None:
                     print(
                         f"  {INSTRUMENT_NAMES[inst]:<14} {arm:<10} " + "  ".join(cells)
                     )
+
+    if args.legacy_refilter:
+        # LEGACY is diagnostic only (DECISIONS 2026-12-05 (g), overnight decisions): the table
+        # above may be read, but no verdict is composed from legacy-refiltered truth
+        print(
+            "\nLEGACY: dumps re-filtered with --legacy-refilter; diagnostic table only, "
+            "no verdict composed"
+        )
+        return
 
     # hierarchy walk: decisive-or-zero per pair
     pairs = args.pairs or []

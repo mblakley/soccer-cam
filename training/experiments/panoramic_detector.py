@@ -173,7 +173,7 @@ def run_on_frames(
         device: CUDA device or "cpu"
         min_confidence: Minimum detection confidence
     """
-    from training.train_temporal import TemporalBallNet
+    from training.models.temporal_ball_net import TemporalBallNet
 
     # Setup
     dev = torch.device(f"cuda:{device}" if device != "cpu" else "cpu")

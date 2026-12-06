@@ -63,7 +63,6 @@ def main() -> None:
     ap.add_argument("--no-hwaccel", action="store_true")
     args = ap.parse_args()
 
-    import av
     import cv2
     import torch
 
@@ -92,16 +91,25 @@ def main() -> None:
             continue
         m = json.loads(mp.read_text(encoding="utf-8"))
         clip = Path(m["clip"])
-        game_dir = clip.parent
+        game_dir = clip if clip.is_dir() else clip.parent
         gjp = game_dir / "game.json"
-        if clip.name == "combined.mp4" and gjp.exists():
-            segments = json.loads(gjp.read_text(encoding="utf-8", errors="ignore"))[
-                "segments"
-            ]
-        else:
+        from training.data_prep.segment_decode import (  # noqa: PLC0415
+            FrameBasis,
+            game_probe_clip,
+            open_recording,
+        )
+
+        gj = json.loads(gjp.read_text(encoding="utf-8")) if gjp.exists() else {}
+        # the one shared basis: the set's frame_idx are decoded where its labels were cut
+        basis = FrameBasis(clip, gj.get("segments"), m.get("frames"))
+        if basis.kind == "game":
+            segments = gj["segments"]
+        else:  # segment-local or the clip's own frames: the clip as one segment
             segments = [{"seg": clip.stem, "global_offset": 0, "frames": 10**9}]
-        vrot = resolve_video_rotation(str(clip), None)
-        with av.open(str(clip)) as probe:
+        probe_p = game_probe_clip(game_dir, gj, set_name) if clip.is_dir() else clip
+        vrot = resolve_video_rotation(str(probe_p), None)
+
+        with open_recording(probe_p, game_dir, f"{set_name} clip") as probe:
             vs = probe.streams.video[0]
             sw, sh = vs.codec_context.width, vs.codec_context.height
 

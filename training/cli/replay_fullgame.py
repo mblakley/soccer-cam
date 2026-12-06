@@ -24,14 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-# Game dirs flagged eval-only: a substring match against the lowercased game dir, so
-# "spencerport" flags EVERY Spencerport game (not only 05.31) and "2026.06.15" flags any game
-# dated 2026.06.15 (Irondequoit 06.15). Spencerport 05.31 + Irondequoit 06.15 are the held-out
-# eval games for the selector work (EXP-BALL-20 onward); before that, Irondequoit 06.15's
-# human labels were training data in the 2026-06-26 recall run (EXP-BALL-14).
-# "irondequoit" alone is NOT a held-out token — Irondequoit 06.04 is a legitimate
-# training game.
-HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
+from training.cli.kill_test_selector import game_id_of
 
 
 def main() -> None:
@@ -69,7 +62,7 @@ def main() -> None:
 
     from training.cli.dump_game_candidates import load_fullgame_candidates
     from training.cli.sweep_tracker import continuity_line, track_continuity
-    from training.data_prep import game_sidecars as dd
+    from training.data_prep import label_sets as dd
     from training.models.selector_net import load_selector, pack_frames, predict_probs
     from training.world_model.geometry import build_field_geometry
     from training.world_model.reranker import RerankConfig, kalman_smooth, rerank
@@ -77,17 +70,15 @@ def main() -> None:
     from training.world_model.tbd import Candidate
 
     gd = Path(args.game_dir)
-    ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    # the candidates are this game's (their dump's own record): never scored against
+    # another game's truth
+    ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir), gj["game_id"])
     geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
     if not geom.valid:
         raise SystemExit("field polygon does not fit a valid homography")
-    offs = dd.seg_offsets(gj["segments"])
-    hb, _hn = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs)
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
+    excl = dd.TargetExclusions()  # its record goes into --out
+    hb, _hn = dd.load_game_person_labels(gd, gj, excl)
     frames = [
         [Candidate(x=x, y=y, score=s, size_px=None) for (x, y, s, _z) in cands[g]]
         for g in ef
@@ -113,11 +104,14 @@ def main() -> None:
     def wpt(p):
         return geom.image_to_world(np.asarray([p], float))[0]
 
-    is_eval_only = any(t in str(gd).lower() for t in HELD_OUT_TOKENS)
-    print(
-        f"{gd.name}: {len(ef)} frames, {len(hb)} human labels"
-        f"{' [HELD-OUT: eval-only]' if is_eval_only else ''}"
+    # an unresolvable game (no game.json) is marked too: it cannot be shown not held out
+    gid = game_id_of(str(gd))
+    tag = (
+        " [GAME UNRESOLVED: no game.json; treat as eval-only]"
+        if gid is None
+        else (" [HELD-OUT: eval-only]" if gid in dd.HELD_OUT_GAMES else "")
     )
+    print(f"{gd.name}: {len(ef)} frames, {len(hb)} human labels{tag}")
     report = []
     base = replace(
         RerankConfig(),
@@ -183,7 +177,15 @@ def main() -> None:
             )
             print("      " + continuity_line(cont))
     if args.out:
-        Path(args.out).write_text(json.dumps(report, default=str))
+        write_report(Path(args.out), report, excl)
+
+
+def write_report(path: Path, report: list[dict], excl) -> None:
+    """The --out JSON: every parameter row, and the exclusion record the labels were read
+    under."""
+    path.write_text(
+        json.dumps({"rows": report, "excluded_targets": excl.summary()}, default=str)
+    )
 
 
 if __name__ == "__main__":

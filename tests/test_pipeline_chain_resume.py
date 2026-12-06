@@ -112,6 +112,7 @@ def _chain_args(tmp_path, **kw):
         "render_size": None,
         "render_bitrate": None,
         "accept_estimated_timing": False,
+        "plan_zoom_scale": None,
     }
     args.update(kw)
     return argparse.Namespace(**args)

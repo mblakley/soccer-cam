@@ -193,7 +193,17 @@ def load_detector_checkpoint(
     )
     net.load_state_dict(state)
     model = DetectorWithEncoding(EncodingPrelude(encoding), net).to(device).eval()
-    meta = {"encoding": encoding, "base": int(inferred_base), "out_ch": int(out_ch)}
+    meta = {
+        "encoding": encoding,
+        "base": int(inferred_base),
+        "out_ch": int(out_ch),
+        # the held-out list the checkpoint was trained under (train_v4_heatmap records it;
+        # older checkpoints carry none): candidate dumps carry it, and a training consumer of
+        # those candidates refuses anything but the current list (round 12)
+        "held_out_games_sha256": ck.get("held_out_games_sha256")
+        if isinstance(ck, dict)
+        else None,
+    }
     return model, meta
 
 

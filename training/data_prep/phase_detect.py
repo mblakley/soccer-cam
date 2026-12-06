@@ -18,7 +18,6 @@ import json
 import os
 import sys
 
-import av
 import numpy as np
 
 try:
@@ -165,11 +164,26 @@ for g in games:
     if (
         not vid
     ):  # dahua flat layout: game.json combined_video, else largest full-frame mp4
-        cv = gj.get("combined_video")
-        vid = cv if (cv and os.path.exists(cv)) else find_fullframe_video(d, gj)
+        from training.data_prep.segment_decode import game_recording  # noqa: PLC0415
+
+        # through the guarded resolver (round 13): game.json's recording, in its own folder
+        try:
+            vid = str(game_recording(d, gj, f"{gid} phase recording", within=True))
+        except SystemExit as e:
+            if "no recording" not in str(e):
+                raise
+            vid = find_fullframe_video(d, gj)
     if not vid:
         print("  [%s] no video file in %s" % (gid, d))
         continue
+    # the phases are this game's: its recording lies in its own folder (a trimmed upload in a
+    # subfolder of it included)
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        open_recording,
+        require_within_game_dir,
+    )
+
+    require_within_game_dir(vid, d, f"{gid} phase recording")
     # combined.mp4 starts at recording start (off=0, includes warm-up); trim uses match_info offset
     voff = off if vid == trim else 0.0
     vkind = "trim" if vid == trim else ("raw" if vid == raw else "combined")
@@ -183,7 +197,7 @@ for g in games:
     if poly.max() <= 1.5:
         poly = poly * np.array([W, H], np.float32)
     # scale polygon to actual frame size (trimmed uploads are downscaled/anamorphic)
-    c = av.open(vid)
+    c = open_recording(vid, d, f"{gid} phase recording", within=True)
     vs = c.streams.video[0]
     fw, fh = vs.codec_context.width, vs.codec_context.height
     c.close()
