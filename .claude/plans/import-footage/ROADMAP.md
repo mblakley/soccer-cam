@@ -19,7 +19,7 @@ comes after it.
   (from the camera's search results, not filenames), groups them into a
   `storage/<YYYY.MM.DD-HH.MM.SS>/` folder (`task_processors/camera_poller.py:60-122`), records each as a
   `RecordingFile` in `state.json`, and queues the download. `DirectoryState` only loads folders named
-  in that format (`models/directory_state.py:172-177`).
+  in that format (`models/directory_state.py:180-188`).
 - **The rest already runs without a camera.** `StateAuditor` queues the combine for any group whose
   files are all downloaded and that has no `combined.mp4` (`task_processors/state_auditor.py:273-280`),
   then drives trim and upload from the group status. Combine accepts any `.dav`/`.mp4` name
