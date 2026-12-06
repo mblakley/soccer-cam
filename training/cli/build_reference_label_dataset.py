@@ -55,6 +55,7 @@ def game_config(
     if not video:
         return None
     gc = {
+        "game_dir": str(vdir),
         "game_id": gj["game_id"],
         "video": video,
         "segments": gj["segments"],
@@ -257,6 +258,17 @@ def main() -> None:
     from training.data_prep import store_versions as sv
     from training.data_prep.heatmap_dataset import build_heatmap_crops
 
+    # every file the build reads, by identity: hashed before and after the build, and
+    # recorded so a trainer refuses the store once any of them changes
+    def inputs_of(cs):
+        paths = [dd.EXCLUDED_TARGETS_PATH]
+        for c in cs:
+            paths += [Path(c["game_dir"]) / "game.json", c["detections"], c["video"]]
+            if c.get("human_labels"):
+                paths.append(c["human_labels"])
+        return sv.file_inputs(paths)
+
+    inputs = inputs_of(cfgs)
     # a new store, built once: staged, then published; never written over (round 8)
     staging = sv.staging_for(args.out)
     prov = dd.NON_CLEAN if args.allow_reference_track else dd.CLEAN
@@ -278,6 +290,10 @@ def main() -> None:
         )
         built = json.loads((staging / "index.json").read_text())
         dd.require_store_exclusions(built, f"crop store {args.out} (as built)")
+        if inputs_of(cfgs) != inputs:
+            raise SystemExit(
+                f"{args.out}: a build input changed during the build; refusing"
+            )
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -288,6 +304,10 @@ def main() -> None:
             "lineage": dd.CLEAN,
             "provenance": prov,
             "builder": "build_reference_label_dataset",
+            "build_args": {
+                k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()
+            },
+            "inputs": inputs,
             "excluded_targets": excl.summary(),
         },
     )

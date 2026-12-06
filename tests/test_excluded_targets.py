@@ -2477,23 +2477,73 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
     (final / sv.CROP_DIGESTS).write_text("{}")
     with pytest.raises(SystemExit, match="crop digests"):
         sv.require_complete_store(final)
-    # the verdicts a store was built from: any corrected label changes the snapshot, so a
-    # store built before the correction no longer matches the run (train_v4_heatmap)
-    fld = tmp_path / "far_label" / "set1"
-    fld.mkdir(parents=True)
-    (fld / "labels.json").write_text('[{"frame_idx": 1, "action": "ball"}]')
-    (fld / "manifest.json").write_text("{}")
-    before = sv.tree_digest(fld.parent)
-    (fld / "labels.json").write_text('[{"frame_idx": 1, "action": "not_visible"}]')
-    assert sv.tree_digest(fld.parent) != before
+    # what a store was built FROM (Codex round 8 #3): every file the build reads, by
+    # identity; any change since the build refuses the store, whichever builder made it
+    import os
+
+    from training import train_v4_heatmap as tv
+
+    gdir = tmp_path / "game"
+    gdir.mkdir()
+    (gdir / "game.json").write_text('{"game_id": "g"}')
+    (gdir / "clip.mp4").write_bytes(b"video")
+    fl = tmp_path / "far_label"
+    real = tmp_path / "elsewhere" / "set1"  # a set reached through a directory link
+    real.mkdir(parents=True)
+    (real / "labels.json").write_text('[{"frame_idx": 1, "action": "ball"}]')
+    (real / "manifest.json").write_text(
+        json.dumps({"set": "set1", "clip": str(gdir / "clip.mp4")})
+    )
+    fl.mkdir()
+    try:
+        os.symlink(real, fl / "set1", target_is_directory=True)
+    except (
+        OSError
+    ):  # no symlink privilege on Windows: a junction is followed the same way
+        import _winapi
+
+        _winapi.CreateJunction(str(real), str(fl / "set1"))
+    assert (fl / "set1" / "labels.json").is_file()
+    poly = tmp_path / "poly.json"
+    poly.write_text('{"polygon": []}')
+    import unittest.mock as um
+
+    with (
+        um.patch.object(tv, "DEFAULT_POLY_0527", str(poly)),
+        um.patch.dict(tv.SET_POLYGONS, {}, clear=True),
+    ):
+        rec = tv.far_label_inputs(str(fl))
+        keys = set(rec)
+        assert str((real / "labels.json").resolve()) in keys  # through the link
+        assert str((gdir / "game.json").resolve()) in keys
+        assert str(dd.EXCLUDED_TARGETS_PATH.resolve()) in keys
+        assert rec[str((gdir / "clip.mp4").resolve())]["size"] == 5  # video by identity
+        sv.require_inputs_unchanged(rec, "store")
+        # two spellings of one directory are one set of inputs
+        assert tv.far_label_inputs(str(fl) + "/.") == rec
+        for f, new in (
+            (real / "labels.json", '[{"frame_idx": 1, "action": "not_visible"}]'),
+            (gdir / "game.json", '{"game_id": "other"}'),
+            (poly, '{"polygon": [[0, 0]]}'),
+        ):
+            with pytest.raises(SystemExit, match="changed since it was built"):
+                f.write_text(new)
+                sv.require_inputs_unchanged(rec, "store")
+            rec = tv.far_label_inputs(str(fl))
+    with pytest.raises(SystemExit, match="records no build inputs"):
+        sv.require_inputs_unchanged(None, "store")
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
     for needle in (
-        '"verdicts_sha256"',
-        '"exclusion_list_sha256": dd.default_exclusions().sha256',
+        'sv.require_inputs_unchanged(rec.get("inputs"), f"crop store {out}")',
         "verified = sv.load_verified_store(out)",
         'if rec.get("lineage") != dd.CLEAN:',
+        "a build input changed while the store was built",
     ):
         assert needle in src
+    ref = Path("training/cli/build_reference_label_dataset.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"build_args": {' in ref and '"inputs": inputs,' in ref
 
 
 class _Stop(Exception):

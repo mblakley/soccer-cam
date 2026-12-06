@@ -71,6 +71,40 @@ def _set_polygon(name: str) -> list:
     return json.loads(Path(DEFAULT_POLY_0527).read_text())["polygon"]
 
 
+def far_label_inputs(far_label_dir, human_crops_from=None) -> dict:
+    """Every file a far-label store build reads, by identity (store_versions.file_inputs):
+    each set's labels.json and manifest.json (sets reached as the build reaches them,
+    symlinked set directories included), the game.json beside its clip and the clip, the
+    field polygons and the exclusion list."""
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    paths = {
+        dd.EXCLUDED_TARGETS_PATH,
+        Path(DEFAULT_POLY_0527),
+        *map(Path, SET_POLYGONS.values()),
+    }
+    for root in (far_label_dir, human_crops_from):
+        if not root:
+            continue
+        for d in sorted(Path(root).iterdir()):
+            man, lab = d / "manifest.json", d / "labels.json"
+            if not (d.is_dir() and man.is_file()):
+                continue
+            paths.add(man)
+            if lab.is_file():
+                paths.add(lab)
+            clip = Path(
+                str(json.loads(man.read_text(encoding="utf-8")).get("clip") or "")
+            )
+            if clip.is_absolute():
+                gdir = clip if clip.is_dir() else clip.parent
+                if (gdir / "game.json").is_file():
+                    paths.add(gdir / "game.json")
+                if clip.is_file():
+                    paths.add(clip)
+    return sv.file_inputs(p for p in paths if p.is_file())
+
+
 def assemble_games(
     far_label_dir: str,
     include_sets: list[str] | None = None,
@@ -481,22 +515,21 @@ def main():
             "stabilize": args.human_crops_stabilize,
             "hwaccel": not args.human_crops_no_hwaccel,
         }
-    # everything a store is built from: an existing store whose build differs in any of
-    # these (a verdict corrected since, a new exclusion list) is not used
+    # how a store is built (resolved paths: two spellings of one directory are one);
+    # an existing store built otherwise is not used. What it was built FROM is its inputs
+    # (far_label_inputs), re-hashed whenever it is used.
     build_args = {
-        "far_label_dir": str(args.far_label_dir),
+        "far_label_dir": str(Path(args.far_label_dir).resolve()),
         "include_sets": args.include_sets,
         "crop": args.crop,
-        "human_crops_from": args.human_crops_from,
+        "human_crops_from": (
+            str(Path(args.human_crops_from).resolve())
+            if args.human_crops_from
+            else None
+        ),
         "human_crops": hc_opts,
-        "verdicts_sha256": {
-            str(d): sv.tree_digest(d)
-            for d in dict.fromkeys(
-                [Path(args.far_label_dir)]
-                + ([Path(args.human_crops_from)] if args.human_crops_from else [])
-            )
-        },
-        "exclusion_list_sha256": dd.default_exclusions().sha256,
+        "geo_channel": geo_on,
+        "record_depth": far_on or dyn_on,
     }
     # a store is built once, into a new directory: staged, checked, given its completion
     # record and renamed into place; never appended to or rebuilt in place (DECISIONS
@@ -514,6 +547,7 @@ def main():
         val_ids = {g["game_id"] for g in games if g["split"] == "val"}
         print(f"assembled {len(games)} games; val={val_ids}", flush=True)
         staging = sv.staging_for(out)
+        inputs = far_label_inputs(args.far_label_dir, args.human_crops_from)
         try:
             summary = build_heatmap_crops(
                 games,
@@ -541,6 +575,11 @@ def main():
                     )
             built = json.loads((staging / "index.json").read_text())
             dd.require_store_exclusions(built, f"crop store {out} (as built)")
+            # what was hashed before the build is what it read: refused if any changed
+            if far_label_inputs(args.far_label_dir, args.human_crops_from) != inputs:
+                raise SystemExit(
+                    f"{out}: a build input changed while the store was built; refusing"
+                )
             dd.require_clean(
                 (built.get("summary") or {}).get("provenance"),
                 f"crop store {out} (as built)",
@@ -555,6 +594,7 @@ def main():
                 "lineage": dd.CLEAN,
                 "builder": "train_v4_heatmap",
                 "build_args": build_args,
+                "inputs": inputs,
                 "excluded_targets": excl.summary(),
             },
         )
@@ -566,12 +606,20 @@ def main():
         raise SystemExit(
             f"{out}: lineage {rec.get('lineage')!r}, not {dd.CLEAN}; refusing"
         )
-    # an existing store is used only if it was built as this run asks
-    if rec.get("build_args") != build_args:
+    # an existing store is used only if it was built as this run asks, from inputs that
+    # are still the same bytes (a verdict corrected since, a new exclusion list: refused)
+    if rec.get("builder") == "train_v4_heatmap":
+        if rec.get("build_args") != build_args:
+            raise SystemExit(
+                f"{out} was built with {rec.get('build_args')}, this run asks for "
+                f"{build_args}; build a new store (a new --out)"
+            )
+    elif args.human_crops_from or args.include_sets:
         raise SystemExit(
-            f"{out} was built with {rec.get('build_args')}, this run asks for {build_args}; "
-            "build a new store (a new --out)"
+            f"{out} was built by {rec.get('builder')!r}; --human-crops-from/--include-sets "
+            "would be ignored. Build a new store with them"
         )
+    sv.require_inputs_unchanged(rec.get("inputs"), f"crop store {out}")
 
     # the EXACT index this run trains on (a pinned --index-version included) must carry a record
     # of the CURRENT exclusion list for its build, every mining round and every human-crop

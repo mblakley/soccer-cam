@@ -99,15 +99,38 @@ STORE_RECORD = "store_complete.json"
 CROP_DIGESTS = "crops_sha256.json"
 
 
-def tree_digest(root, names=("labels.json", "manifest.json")) -> str:
-    """sha256 over every file named ``names`` below ``root`` (relative path and bytes, in a
-    fixed order): the snapshot of a far-label directory's verdicts a store was built from."""
-    root = Path(root)
-    h = hashlib.sha256()
-    for f in sorted(p for n in names for p in root.rglob(n)):
-        h.update(f.relative_to(root).as_posix().encode("utf-8") + b"\0")
-        h.update(hashlib.sha256(f.read_bytes()).digest())
-    return h.hexdigest()
+# recorded by size and modification time, not hashed: recordings (GBs) a build decodes
+VIDEO_SUFFIXES = (".mp4", ".dav", ".mkv", ".avi")
+
+
+def file_inputs(paths) -> dict:
+    """The identity of every file a build reads: ``{resolved path: sha256}``, or for a video
+    ``{"size", "mtime_ns"}``. Paths are resolved, so two spellings of one file are one key."""
+    out = {}
+    for p in paths:
+        f = Path(p).resolve()
+        if not f.is_file():
+            raise SystemExit(f"{p}: a build input that is not a file; refusing")
+        if f.suffix.lower() in VIDEO_SUFFIXES:
+            st = f.stat()
+            out[str(f)] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+        else:
+            out[str(f)] = hashlib.sha256(f.read_bytes()).hexdigest()
+    return dict(sorted(out.items()))
+
+
+def require_inputs_unchanged(inputs: dict, what: str) -> None:
+    """Refuse when any recorded build input changed (a corrected verdict, a new exclusion
+    list, a moved polygon, a re-encoded video): the store was built from other data."""
+    if not isinstance(inputs, dict) or not inputs:
+        raise SystemExit(f"{what}: records no build inputs; build a new store")
+    now = file_inputs(inputs)
+    changed = sorted(k for k in inputs if now.get(k) != inputs[k])
+    if changed:
+        raise SystemExit(
+            f"{what}: {len(changed)} build input(s) changed since it was built (first: "
+            f"{changed[0]}); build a new store"
+        )
 
 
 def staging_for(final) -> Path:
