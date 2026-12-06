@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-05 19:25 — release gate: pass on the pooled point estimate, only B_selB / A_selA can pass (Mark); B's provenance traced; measured schedule; 0 of 600 truth labels.*
+*Last updated: 2026-12-05 19:20 — release gate: pass on the pooled point estimate, only B_selB / A_selA can pass (Mark); B's provenance traced; measured schedule; 0 of 600 truth labels.*
 
 ## 2026-12-05 19:20 — Release gate: Mark's two decisions are in force; B's provenance is traced
 
