@@ -713,11 +713,15 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     and every output-changing argument; each part's digest is recorded as written and checked
     on resume and completion. A set polygon is parsed from the hashed bytes. A recording that
     changes while it is hashed is refused.
-  - **A's selector (Orchestrator, 2026-12-06): no exemption.** A's checkpoint
-    (`cleanlab/arms/A_heatmap/best.pt`) has no held-out record, so its candidates can no
-    longer build selector labels. The existing `selector_humanonly_A.npz` is used as is (gate
-    item 052). If A's selector ever has to be rebuilt, A is first retrained under the current
-    held-out list.
+  - **A_selA is information-only; B_selB is the only release arm (Orchestrator, 2026-12-06,
+    option (b)).** A's checkpoint (`cleanlab/arms/A_heatmap/best.pt`) has no held-out record,
+    so its candidates can no longer build selector labels, and there is no exemption for it.
+    The server's `selector_humanonly_A.npz` (c2c962f6…) has no publication record naming the
+    current exclusion list, and the job that would write one (051a) needs A's candidate dumps,
+    which this round refuses. So A_selA cannot earn a release PASS until A is retrained under
+    the current held-out list. 051a is dropped. Gate item 052 runs for information only, if it
+    can. This amends 2026-12-05 (b) ("Only B_selB and A_selA can pass the gate"): until A is
+    retrained, only B_selB can. The gate-code change is the steward's round-8 commit.
   - **Prior-frame negatives plan parked (Orchestrator, 2026-12-06).** Rev 5 got a Codex NO-GO
     (round 3). It is parked as it stands. Mark labels nothing for it. After round 12 ships,
     the only next step is a zero-label value check: existing eligible human windows against
