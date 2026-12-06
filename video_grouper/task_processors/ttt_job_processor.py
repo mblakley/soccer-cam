@@ -16,6 +16,19 @@ from .tasks.ttt.ttt_job_task import TTTJobTask
 
 logger = logging.getLogger(__name__)
 
+_VIDEO_SUFFIXES = (".dav", ".mp4")
+
+
+def _has_footage(path: str) -> bool:
+    """A recording folder of this install's pipeline that still holds video."""
+    if not os.path.isfile(os.path.join(path, "state.json")):
+        return False
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return False
+    return any(name.lower().endswith(_VIDEO_SUFFIXES) for name in names)
+
 
 class TTTJobProcessor(QueueProcessor):
     """Drains the processing-job queue.
@@ -155,9 +168,10 @@ class TTTJobProcessor(QueueProcessor):
         """The job's recording folder, when its footage is on this install.
 
         A folder counts only if this install's pipeline made it (it holds the
-        recording's ``state.json``): an empty or stray folder of the same name
-        is not footage, and claiming on it would take the job from the install
-        that has it.
+        recording's ``state.json``) and its video is still there (a ``.dav`` or
+        ``.mp4``): an empty, stray or cleaned-up folder of the same name is not
+        footage, and claiming on it would take the job from the install that
+        has it.
         """
         recording_dir = config.get("recording_group_dir")
         if recording_dir:
@@ -165,7 +179,7 @@ class TTTJobProcessor(QueueProcessor):
             if os.path.isabs(recording_dir):
                 candidates.append(recording_dir)
             for path in candidates:
-                if os.path.isfile(os.path.join(path, "state.json")):
+                if _has_footage(path):
                     return path
 
         logger.warning("TTT_JOBS: No recording group dir found for job %s", job["id"])

@@ -147,10 +147,12 @@ async def test_add_work_dedups_on_ttt_id(processor):
 
 
 def _recording_folder(path: str) -> str:
-    """A recording folder this install's pipeline made: it holds ``state.json``."""
+    """A recording folder this install's pipeline made (``state.json``) with its video."""
     os.makedirs(path, exist_ok=True)
     with open(os.path.join(path, "state.json"), "w") as f:
-        f.write('{"status": "combined", "files": {}}')
+        f.write('{"status": "downloaded", "files": {}}')
+    with open(os.path.join(path, "18.00.00-18.15.00[F][0@0][0].dav"), "wb") as f:
+        f.write(b"\x00")
     return path
 
 
@@ -305,6 +307,21 @@ class TestResolveGroup:
         """A folder of the right name without the recording's state.json (stray
         or emptied) must not let this install take the job."""
         os.makedirs(os.path.join(ttt_storage, "2025-01-01_game"))
+        result = await processor._resolve_or_create_group(
+            {"id": "job-1"}, {"recording_group_dir": "2025-01-01_game"}
+        )
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_folder_whose_video_is_gone_is_not_footage(
+        self, processor, ttt_storage
+    ):
+        """state.json survives a clean-up of the video files: that install no
+        longer has the footage."""
+        group = _recording_folder(os.path.join(ttt_storage, "2025-01-01_game"))
+        for name in os.listdir(group):
+            if name.endswith(".dav"):
+                os.remove(os.path.join(group, name))
         result = await processor._resolve_or_create_group(
             {"id": "job-1"}, {"recording_group_dir": "2025-01-01_game"}
         )
