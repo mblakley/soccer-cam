@@ -368,7 +368,7 @@ def test_a_caller_that_lost_the_work_stops_the_upload_between_chunks(cut):
 
 
 # ---------------------------------------------------------------------------
-# Round 4: a scan answers only once it reached its floor; unknown is never "present"
+# A scan answers only once it reached its floor; unknown is never "present"
 # ---------------------------------------------------------------------------
 
 
@@ -388,8 +388,7 @@ def _pages(count, marker_on_last=None, published="2026-12-06T09:00:00Z"):
 
 
 def test_without_a_floor_the_scan_reads_the_whole_uploads_playlist(cut):
-    """No time to stop at: it reads to the end, however long, rather than stop at a page cap
-    and call the upload absent."""
+    """No time to stop at: it reads to the end (within its share of the day's quota)."""
     log: list = []
     up = _uploader([_channel(), *_pages(6, marker_on_last=MARK)], log)
     assert _upload(up, cut, marker=MARK) == "YTMINE"
@@ -521,35 +520,99 @@ def test_chunks_are_sized_to_the_measured_rate_in_256k_units():
     assert mid % CHUNK_UNIT == 0 and mid <= 20_000 * 120
 
 
-def test_an_adaptive_upload_starts_small_and_grows_with_the_line(cut, tmp_path):
+def _put_sizes(log) -> list[int]:
+    sizes = []
+    for method, _uri, headers in log:
+        if method == "PUT" and "Content-Range" in headers:
+            span = headers["Content-Range"].split()[1].split("/")[0]
+            if span != "*":
+                first, last = span.split("-")
+                sizes.append(int(last) - int(first) + 1)
+    return sizes
+
+
+def test_every_chunk_of_a_session_is_one_size_but_the_last(cut, tmp_path):
+    """The resumable protocol expects every chunk but the last to be the same size: the rate
+    measured on one session sizes the next session's chunks, never this one's."""
     from video_grouper.utils.youtube_upload import CHUNK_UNIT
 
     big = tmp_path / "big.mp4"
-    big.write_bytes(b"\x00" * (6 * CHUNK_UNIT))
+    big.write_bytes(b"\x00" * (10 * CHUNK_UNIT))
     log: list = []
-    sizes: list[int] = []
+    chunk_sizes: list[int] = []
     up = _uploader(
         [
             ({"status": "200", "location": SESSION}, b""),
             ({"status": "308", "range": f"bytes=0-{4 * CHUNK_UNIT - 1}"}, b""),
-            ({"status": "200"}, b'{"id": "YTGROW01"}'),
+            ({"status": "308", "range": f"bytes=0-{8 * CHUNK_UNIT - 1}"}, b""),
+            ({"status": "200"}, b'{"id": "YTEVEN01"}'),
         ],
         log,
     )
     assert (
-        _upload(up, str(big), chunk_size=8 * CHUNK_UNIT, chunk_seconds=120.0)
-        == "YTGROW01"
+        _upload(
+            up,
+            str(big),
+            chunk_size=8 * CHUNK_UNIT,
+            chunk_seconds=120.0,
+            on_chunk_size=chunk_sizes.append,
+        )
+        == "YTEVEN01"
     )
-    for method, _uri, headers in log:
-        if method == "PUT":
-            first, last = headers["Content-Range"].split()[1].split("/")[0].split("-")
-            sizes.append(int(last) - int(first) + 1)
-    assert sizes[0] == 4 * CHUNK_UNIT  # 1 MiB first, before the rate is known
-    assert sizes[1] == 2 * CHUNK_UNIT  # then the rest, in one bigger chunk
+    assert _put_sizes(log) == [4 * CHUNK_UNIT, 4 * CHUNK_UNIT, 2 * CHUNK_UNIT]
+    assert chunk_sizes == [4 * CHUNK_UNIT]  # kept with the session by the caller
+
+    # The next session on this uploader is sized from the measured rate (fast here: the
+    # ceiling), and stays that size throughout.
+    log.clear()
+    up.youtube = _uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "200"}, b'{"id": "YTEVEN02"}'),
+        ],
+        log,
+    ).youtube
+    assert (
+        _upload(up, str(big), chunk_size=8 * CHUNK_UNIT, chunk_seconds=120.0)
+        == "YTEVEN02"
+    )
+    assert _put_sizes(log)[0] == 8 * CHUNK_UNIT
+
+
+def test_a_resumed_session_keeps_the_chunk_size_it_was_opened_with(tmp_path):
+    from video_grouper.utils.youtube_upload import CHUNK_UNIT
+
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"\x00" * (10 * CHUNK_UNIT))
+    log: list = []
+    up = _uploader(
+        [
+            ({"status": "308", "range": f"bytes=0-{2 * CHUNK_UNIT - 1}"}, b""),
+            ({"status": "308", "range": f"bytes=0-{4 * CHUNK_UNIT - 1}"}, b""),
+            ({"status": "308", "range": f"bytes=0-{6 * CHUNK_UNIT - 1}"}, b""),
+            ({"status": "308", "range": f"bytes=0-{8 * CHUNK_UNIT - 1}"}, b""),
+            ({"status": "200"}, b'{"id": "YTKEPT01"}'),
+        ],
+        log,
+    )
+    up._measured_bps = 1e9  # a fast line now: a new session would use the ceiling
+    assert (
+        _upload(
+            up,
+            str(big),
+            session_uri=SESSION,
+            session_resumable=True,
+            session_chunk=2 * CHUNK_UNIT,
+            chunk_size=8 * CHUNK_UNIT,
+            chunk_seconds=120.0,
+        )
+        == "YTKEPT01"
+    )
+    assert _put_sizes(log) == [2 * CHUNK_UNIT] * 4
 
 
 # ---------------------------------------------------------------------------
-# Round 5: every PUT is fenced; quota and answers without a video are unknown
+# Every request on a session is fenced; quota and answers without a video are unknown
 # ---------------------------------------------------------------------------
 
 
@@ -617,7 +680,8 @@ def test_every_later_chunk_and_a_resumed_one_is_fenced_too(cut, tmp_path):
         )
         == "YTFENCED2"
     )
-    assert resumed == [50]
+    # The status query on the saved session is a request on it too: fenced first.
+    assert resumed == [0, 50]
 
 
 def test_a_strict_upload_answered_without_a_video_is_unknown(cut):
@@ -698,3 +762,264 @@ def test_the_quota_reset_across_the_end_of_daylight_saving():
     # 2026-11-01 01:30 PDT; midnight is 00:00 PST on 2026-11-02, 23.5 hours later.
     now = datetime(2026, 11, 1, 8, 30, tzinfo=UTC)
     assert seconds_to_quota_reset(now) == 23.5 * 3600 + 60
+
+
+# ---------------------------------------------------------------------------
+# What the transport may do beneath the fence; live 308 answers
+# ---------------------------------------------------------------------------
+
+
+def _authorized_uploader(responses, log, *, expiry=None, refreshed=None):
+    """An uploader on google-auth's AuthorizedHttp (as signed in for real), whose token
+    refresh is recorded in ``log`` and needs no network."""
+    import google_auth_httplib2
+    from google.oauth2.credentials import Credentials
+
+    creds = Credentials(
+        token="old",
+        refresh_token="r",
+        token_uri="https://oauth2.example/token",
+        client_id="c",
+        client_secret="s",
+        expiry=expiry,
+    )
+
+    def refresh(_request):
+        log.append(("REFRESH", "", {}))
+        creds.token = "new"
+        creds.expiry = None
+
+    creds.refresh = refresh
+    up = _uploader([], log)
+    up.youtube = build(
+        "youtube",
+        "v3",
+        http=google_auth_httplib2.AuthorizedHttp(
+            creds, http=_Transport(responses, log)
+        ),
+        static_discovery=True,
+        cache_discovery=False,
+    )
+    return up
+
+
+def test_a_401_on_a_chunk_is_not_sent_again_beneath_the_fence(cut):
+    """google-auth answers a 401 by refreshing the token and sending the same PUT again, with
+    no report in between. On the upload session a 401 is an unknown outcome instead: the
+    session is probed again later, through the fence."""
+    log: list = []
+    fenced: list[int] = []
+    up = _authorized_uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "401"}, b'{"error": {"code": 401}}'),
+            ({"status": "200"}, b'{"id": "YTREPLAYED1"}'),
+        ],
+        log,
+    )
+    with pytest.raises(UploadSessionUnknownError):
+        _upload(
+            up,
+            cut,
+            on_session=lambda _u: None,
+            before_chunk=fenced.append,
+            strict=True,
+        )
+    assert _methods(log).count("PUT") == 1
+    assert fenced == [0]
+
+
+def test_a_token_about_to_expire_is_refreshed_before_the_fence(cut):
+    from datetime import datetime, timedelta
+
+    log: list = []
+    up = _authorized_uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "200"}, b'{"id": "YTFRESH0001"}'),
+        ],
+        log,
+        # Inside the refresh margin, outside google-auth's own (3m45s): only a refresh made
+        # before the request would catch it.
+        expiry=datetime.utcnow() + timedelta(minutes=4, seconds=30),
+    )
+    assert (
+        _upload(
+            up,
+            cut,
+            on_session=lambda _u: None,
+            before_chunk=lambda _p: log.append(("FENCE", "", {})),
+        )
+        == "YTFRESH0001"
+    )
+    order = _methods(log)
+    assert order.index("REFRESH") < order.index("FENCE") < order.index("PUT")
+
+
+def test_the_status_query_on_a_saved_session_waits_for_the_fence(cut):
+    """The resume's status query is a PUT on the session: a refused report sends nothing."""
+    log: list = []
+
+    def refuse(_pct):
+        raise UploadAbortedError("refused", conflict=True)
+
+    up = _uploader([({"status": "308", "range": "bytes=0-99"}, b"")], log)
+    with pytest.raises(UploadAbortedError):
+        _upload(
+            up, cut, session_uri=SESSION, session_resumable=True, before_chunk=refuse
+        )
+    assert _methods(log) == []
+
+
+def test_a_live_308_asking_to_wait_is_waited_out(cut, tmp_path):
+    from video_grouper.utils.youtube_upload import CHUNK_UNIT
+
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"\x00" * (3 * CHUNK_UNIT))
+    log: list = []
+    up = _uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            (
+                {
+                    "status": "308",
+                    "range": f"bytes=0-{CHUNK_UNIT - 1}",
+                    "retry-after": "7",
+                },
+                b"",
+            ),
+            ({"status": "200"}, b'{"id": "YTWAITED001"}'),
+        ],
+        log,
+    )
+    slept: list[float] = []
+    with patch("video_grouper.utils.youtube_upload.time.sleep", slept.append):
+        assert _upload(up, str(big), chunk_size=CHUNK_UNIT) == "YTWAITED001"
+    assert slept == [7.0]
+
+
+def test_a_live_308_asking_for_a_long_wait_stops_until_then(cut, tmp_path):
+    from video_grouper.utils.youtube_upload import CHUNK_UNIT
+
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"\x00" * (3 * CHUNK_UNIT))
+    log: list = []
+    up = _uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            (
+                {
+                    "status": "308",
+                    "range": f"bytes=0-{CHUNK_UNIT - 1}",
+                    "retry-after": "600",
+                },
+                b"",
+            ),
+        ],
+        log,
+    )
+    with pytest.raises(UploadSessionUnknownError) as err:
+        _upload(up, str(big), chunk_size=CHUNK_UNIT, strict=True)
+    assert err.value.retry_after == 600.0
+    assert _methods(log) == ["POST", "PUT"]
+
+
+def test_a_live_308_claiming_the_whole_file_sends_nothing_more(cut, tmp_path):
+    """Every byte received but no video: not a state to continue from (the next request
+    would carry a reversed range). The session is probed later."""
+    from video_grouper.utils.youtube_upload import CHUNK_UNIT
+
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"\x00" * (3 * CHUNK_UNIT))
+    log: list = []
+    up = _uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "308", "range": f"bytes=0-{3 * CHUNK_UNIT - 1}"}, b""),
+            ({"status": "200"}, b'{"id": "YTNEVER0001"}'),
+        ],
+        log,
+    )
+    with pytest.raises(UploadSessionUnknownError):
+        _upload(up, str(big), chunk_size=CHUNK_UNIT, strict=True)
+    assert _methods(log) == ["POST", "PUT"]
+
+
+# ---------------------------------------------------------------------------
+# Quota on every phase; a bounded scan; smoke mode
+# ---------------------------------------------------------------------------
+
+
+def test_quota_spent_when_reading_the_channel_is_quota():
+    from video_grouper.utils.youtube_upload import YouTubeQuotaError
+
+    quota = b'{"error": {"errors": [{"reason": "quotaExceeded"}]}}'
+    up = _uploader([({"status": "403"}, quota)], [])
+    with pytest.raises(YouTubeQuotaError):
+        up.channel_id()
+
+
+def test_a_search_never_reads_more_than_its_share_of_the_quota(cut, monkeypatch):
+    """A channel with more uploads since the reel was made than a search covers: it stops at
+    its page budget (split across its scans) instead of spending the day's quota and starting
+    over every day."""
+    from datetime import UTC, datetime
+
+    from video_grouper.utils import youtube_upload as yu
+
+    monkeypatch.setattr(yu, "SCAN_PAGE_BUDGET", 6)
+    log: list = []
+    responses = [_channel(), *_pages(3), _channel(), *_pages(3)]
+    up = _uploader(responses, log)
+    since = datetime(2026, 12, 1, tzinfo=UTC)  # every page is newer: no floor reached
+    with patch("video_grouper.utils.youtube_upload.time.sleep"):
+        assert up.adopt_marked_upload(MARK, set(), since, waits=(1.0,)) is None
+    lists = [uri for method, uri, _ in log if "playlistItems" in uri]
+    assert len(lists) == 6  # 3 pages per scan, 2 scans
+
+
+def test_smoke_mode_never_asks_youtube_for_the_channel():
+    up = YouTubeUploader.__new__(YouTubeUploader)
+    up.skip_upload = True
+    up.youtube = None
+    up.authenticate = lambda: (_ for _ in ()).throw(AssertionError("signed in"))
+    assert up.channel_id() == "smoke-channel"
+    assert up.find_marked_uploads(MARK, None) == []
+
+
+# ---------------------------------------------------------------------------
+# A request's other cuts: their sessions and tags
+# ---------------------------------------------------------------------------
+
+
+def test_a_finished_session_of_another_cut_of_the_request_is_used(cut):
+    log: list = []
+    fenced: list[int] = []
+    up = _uploader([({"status": "200"}, b'{"id": "YTOTHERCUT1"}')], log)
+    assert (
+        _upload(
+            up,
+            cut,
+            marker=MARK,
+            other_sessions=(("https://upload.example/session-0", 300),),
+            before_chunk=fenced.append,
+        )
+        == "YTOTHERCUT1"
+    )
+    assert _methods(log) == ["PUT"]  # the status query; no scan, no new upload
+    assert fenced == [0]
+
+
+def test_an_upload_tagged_for_another_cut_of_the_request_is_used(cut):
+    other = MARK[:-1] + "0"
+    log: list = []
+    up = _uploader(
+        [
+            _channel(),
+            _uploads("YTOTHER0001"),
+            _videos(("YTOTHER0001", [other], "processed")),
+        ],
+        log,
+    )
+    assert _upload(up, cut, marker=MARK, other_markers=(other,)) == "YTOTHER0001"
+    assert "POST" not in _methods(log)

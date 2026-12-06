@@ -42,13 +42,17 @@ lapse. On this side (updated 2026-12-06):
   chunk is in flight. A refusal, a chunk report that fails three times, or ten minutes without TTT
   confirming the claim stops the upload (the session is kept, to resume later). A check that
   failed (the claim may still be ours) means try later, not fail.
-- **Round 5 (2026-12-06):** every request that sends video, the first included, waits for TTT to
-  take a report from the claim; a cancelled run stops its upload thread before returning. Each
-  render request has its own tag (it names the video a re-render replaces); a request keeps the
-  sources it was first cut from. Upload reports carry the channel: TTT records each claim's
-  channel, a takeover searches patiently, and a takeover on another channel tells the reel's
-  owner it may be on two channels (nothing is deleted). Out of quota, a reel waits for the reset;
-  unknown outcomes back off up to hourly.
+- **Fence and takeovers (2026-12-06):** every request on an upload session (each chunk, the
+  status query, a resend) waits for TTT to take a report from the claim, and the stop is checked
+  again after the report; the transport never re-sends beneath the fence (token refreshed first, a
+  401 is unknown). Chunk size is fixed per session; a live 308 is waited out or, claiming the whole
+  file, probed later. Each render request has its own tag; a request keeps the sources it was
+  first cut from, and a resume cut from other sources asks the earlier cut's session and searches
+  its tag first. Receipts never drop an upload TTT didn't take. Upload reports carry the channel:
+  TTT records each claim's channel, a takeover searches patiently, and a takeover on another
+  channel tells the reel's owner (nothing is deleted). Quota at any step waits for the reset; a
+  search fits in a fifth of the daily quota. The remaining duplicate windows are listed in
+  DECISIONS ("What can still upload a reel twice").
 - **Work is listed at least every 15 minutes while reels are handled**: a render that stopped on
   another computer is lapsed only when someone reads its reel.
 - **A reel whose result never got through** (its complete and fail reports both failed) is listed

@@ -2289,30 +2289,51 @@ def test_the_prune_never_deletes_through_a_junctioned_cut_folder(tmp_path):
 
 
 def test_what_a_receipt_keeps_across_renders_drops_only_settled_entries(tmp_path):
-    """Superseded entries are bounded by dropping the oldest settled ones (an id, found again on
-    the channel by its tag); one with a session and no id is never dropped. Rejected ids aren't
-    bounded: each keeps a rejection out of every later render."""
+    """Superseded entries are bounded by dropping the oldest ones TTT has taken. One TTT never
+    took, with an id or a session, may be the only record of an upload, and is never dropped.
+    Rejected ids aren't bounded: each keeps a rejection out of every later render."""
     from video_grouper.task_processors import highlight_reel_processor as hrp
 
     unresolved = [
         {"render": f"open{i}", "upload_session": f"https://s/{i}"} for i in range(3)
     ]
-    settled = [
-        {"render": f"r{i}", "youtube_video_id": f"YTS{i}"}
+    untaken = [
+        {"render": f"u{i}", "youtube_video_id": f"YTU{i}", "acknowledged_at": None}
+        for i in range(3)
+    ]
+    taken = [
+        {
+            "render": f"r{i}",
+            "youtube_video_id": f"YTS{i}",
+            "acknowledged_at": "2026-12-01T00:00:00+00:00",
+        }
         for i in range(hrp.KEEP_SUPERSEDED + 5)
     ]
     saved = {
         "render": "r-old",
         "youtube_video_id": "YT-unrecorded",
-        "superseded": [*unresolved, *settled],
+        "superseded": [*unresolved, *untaken, *taken],
         "rejected": [f"YT{i}" for i in range(500)],
     }
     fresh = hrp.receipt_for_render(saved, "r-new")
     kept = fresh["superseded"]
     assert len(kept) == hrp.KEEP_SUPERSEDED
     assert all(e in kept for e in unresolved)  # never dropped
-    assert kept[-1]["youtube_video_id"] == "YT-unrecorded"  # newest kept
+    assert all(e in kept for e in untaken)  # an id TTT never took: never dropped
+    archived = kept[-1]
+    assert archived["youtube_video_id"] == "YT-unrecorded"  # newest kept
+    assert archived["acknowledged_at"] is None  # its state goes with it
     assert len(fresh["rejected"]) == 500
+
+    # Rollover after rollover: the unacknowledged id is never evicted.
+    receipt = fresh
+    for n in range(hrp.KEEP_SUPERSEDED * 2):
+        receipt = hrp.receipt_for_render(
+            {**receipt, "youtube_video_id": f"YTN{n}"}, f"r-next{n}"
+        )
+    assert any(
+        e.get("youtube_video_id") == "YT-unrecorded" for e in receipt["superseded"]
+    )
 
     only_open = [
         {"render": f"o{i}", "upload_session": f"https://s/{i}"}
@@ -2350,7 +2371,7 @@ def test_a_corrupt_receipt_that_may_record_an_upload_is_never_deleted(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Round 5
+# The fence on every chunk; takeovers; quota
 # ---------------------------------------------------------------------------
 
 
@@ -2386,11 +2407,11 @@ async def test_a_claim_lost_while_the_channel_was_scanned_sends_nothing(
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_run_stops_its_upload_thread_before_returning(
+async def test_a_cancelled_run_stops_its_upload_thread_at_its_next_request(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Cancelling the run must stop the upload itself, not only the heartbeat: no chunk is
-    sent once the run is gone."""
+    """Cancelling the run must stop the upload itself, not only the heartbeat: the thread stops
+    at its next request, and the run waits for it (up to five minutes)."""
     import threading
 
     _stage_recording(tmp_path, "game-A")
@@ -2604,3 +2625,181 @@ async def test_no_run_uploads_while_an_earlier_runs_upload_thread_is_still_stopp
     await _drain(processor, _resume_reel())
     processor.youtube_uploader.upload_video.assert_called_once()
     assert processor._uploading == set()  # the thread's own entry is gone when it ends
+
+
+# ---------------------------------------------------------------------------
+# Stops seen while a fence report is in flight; a request's other cuts; retention
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_claim_lost_while_the_fence_report_was_in_flight_sends_nothing(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """TTT accepted the fence's report, but the heartbeat saw the claim end meanwhile: the
+    chunk is not sent."""
+    _stage_recording(tmp_path, "game-A")
+    sent: list[int] = []
+    processor = None
+
+    class _LostDuringTheReport(FakeWorkSource):
+        async def progress(self, item, step, pct=None, detail=None):
+            await super().progress(item, step, pct, detail)
+            if step == "uploading" and detail:
+                processor._claim_lost.add("reel-r")  # seen while this report was out
+
+    def send(*_a, before_chunk=None, **_kw):
+        before_chunk(0)
+        sent.append(0)
+        return "YT_SHOULDNT"
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=send)
+    work = _LostDuringTheReport(
+        details={"reel-r": {"clips": [_make_clip(0, "game-A")]}}
+    )
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    await _drain(processor, _resume_reel())
+    assert sent == []
+    assert work.called("complete") == []
+
+
+@pytest.mark.asyncio
+async def test_a_run_cancelled_while_the_fence_report_was_in_flight_sends_nothing(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The run is cancelled while a fence report is out; the report then succeeds. The chunk
+    is not sent, not then and not after the run returned."""
+    import threading
+
+    _stage_recording(tmp_path, "game-A")
+    sent: list[int] = []
+    reporting = threading.Event()
+
+    class _SlowReport(FakeWorkSource):
+        async def progress(self, item, step, pct=None, detail=None):
+            if step == "uploading" and detail:
+                reporting.set()
+                await asyncio.sleep(0.3)
+            await super().progress(item, step, pct, detail)
+
+    def send(*_a, before_chunk=None, **_kw):
+        before_chunk(0)
+        sent.append(0)
+        return "YT_SHOULDNT"
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=send)
+    processor = _make_processor(
+        tmp_path,
+        work=_SlowReport(details={"reel-r": {"clips": [_make_clip(0, "game-A")]}}),
+        youtube_uploader=yt,
+    )
+    run = asyncio.create_task(_drain(processor, _resume_reel()))
+    for _ in range(500):
+        if reporting.is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert reporting.is_set()
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    await asyncio.sleep(0.5)
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_resume_cut_from_another_source_asks_the_first_cuts_session_and_tag(
+    tmp_path, stub_trim_video, stub_combine_videos, monkeypatch
+):
+    """The first cut's upload was in flight when the service stopped; its source is gone by
+    the resume, so the reel is cut again from another one (another render). The first cut's
+    session is asked how it ended and its tag is searched, before anything is uploaded."""
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    _stage_recording(tmp_path, "game-A")
+    first_source = tmp_path / "first.mp4"
+    first_source.write_bytes(b"a" * 4000)
+    later_source = tmp_path / "later.mp4"
+    later_source.write_bytes(b"b" * 4000)
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+    monkeypatch.setattr(hrp, "reel_source_for", lambda *_a: str(first_source))
+
+    def opens_then_stops(*_a, on_session=None, on_chunk_size=None, **_kw):
+        on_chunk_size(1024 * 1024)
+        on_session("https://upload.example/first-cut")
+        raise asyncio.CancelledError()
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=opens_then_stops)
+    await _stopped_run(tmp_path, clips, yt)
+    first = yt.upload_video.call_args.kwargs
+    saved = hrp.load_render_receipt(str(tmp_path), "reel-r")
+    assert saved["upload_chunk"] == 1024 * 1024  # kept with its session
+
+    first_source.unlink()
+    monkeypatch.setattr(hrp, "reel_source_for", lambda *_a: str(later_source))
+    processor = _make_processor(tmp_path, work=_work(clips))
+    await _drain(processor, _resume_reel())
+    kw = processor.youtube_uploader.upload_video.call_args.kwargs
+    assert kw["marker"] != first["marker"]  # another render
+    assert [uri for uri, _size in kw["other_sessions"]] == [
+        "https://upload.example/first-cut"
+    ]
+    assert kw["other_markers"] == (first["marker"],)
+    assert kw["scan_waits"]  # searched patiently
+
+
+def test_the_request_carries_over_until_ttt_takes_a_result():
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    first = hrp.receipt_for_render({}, "r1", "cuts")
+    second = hrp.receipt_for_render(
+        {**first, "upload_session": "https://s/1"}, "r2", "cuts"
+    )
+    assert second["request"] == first["request"]
+    assert second["superseded"][-1]["request"] == first["request"]
+    taken = hrp.receipt_for_render(
+        {**second, "acknowledged_at": "2026-12-06T00:00:00+00:00"}, "r2", "cuts"
+    )
+    assert taken["request"] != first["request"]
+
+
+def test_a_receipt_moved_aside_as_unreadable_keeps_its_cut(tmp_path):
+    """The process moved a corrupt receipt aside and stopped before writing another: the reel
+    folder doesn't become an orphan."""
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    reel = "00000000-0000-4000-8000-0000000000aa"
+    folder = tmp_path / "highlights" / reel
+    folder.mkdir(parents=True)
+    (folder / "cut.mp4").write_bytes(b"x")
+    receipts = tmp_path / "highlights" / "receipts"
+    receipts.mkdir()
+    (receipts / f"{reel}.json").write_text('{"upload_session": "https://s/1", "yo')
+    assert hrp.load_render_receipt(str(tmp_path), reel) == {"unreadable": True}
+    assert not (receipts / f"{reel}.json").exists()
+    old = 10 * 86400
+    os.utime(folder, (time.time() - old, time.time() - old))
+    assert hrp.prune_highlight_cuts(str(tmp_path), 1, set()) == []
+    assert (folder / "cut.mp4").exists()
+
+
+@pytest.mark.asyncio
+async def test_quota_spent_reading_the_channel_waits_for_the_reset(
+    tmp_path, stub_trim_video, stub_combine_videos, monkeypatch
+):
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+    from video_grouper.utils.youtube_upload import YouTubeQuotaError
+
+    monkeypatch.setattr(hrp, "seconds_to_quota_reset", lambda *_a: 50_000.0)
+
+    _stage_recording(tmp_path, "game-A")
+    yt = MagicMock()
+    yt.channel_id = MagicMock(side_effect=YouTubeQuotaError("quotaExceeded"))
+    work = _work({"reel-r": [_make_clip(0, "game-A")]})
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    await _drain(processor, _resume_reel())
+    yt.upload_video.assert_not_called()
+    assert work.called("fail") == []
+    assert processor._not_before["reel-r"] - time.monotonic() > 49_000  # the reset
