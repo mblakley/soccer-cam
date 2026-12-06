@@ -799,6 +799,27 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     the raw clip's own frame (127462 frames against 162180). Its five verdicts stay.
   - **The torch tests run.** The suite runs in the environment with torch (the `ml` extra);
     without it 26 tests skipped and hid two stale checkpoint round-trip expectations (fixed).
+- **Review gate round 16 (2026-12-06): the rotation belongs to the pixels decoded; the frame
+  basis checked on the real sets.**
+  - **Rotation.** game.json's segments always take game.json's rotation, whatever the set's
+    manifest says (its clip may be an upright `combined_rotated.mp4` recorded at 0); only a
+    set's own clip takes its manifest's value (round 15 had applied the manifest's to segments).
+  - **Polygon.** The base build uses the set's own polygon from its manifest, as the
+    human-crop build does; the name map only when a manifest records none (the Chili Dahua set
+    had been given another camera's mask).
+  - **Empirical frame-basis check, instead of more synthetic cases.** Every trainable far-label
+    set (not held out, with game.json and a person's verdicts) was decoded through the builders'
+    own path (`FrameBasis`, `require_known_basis`, `decode_segments`, `decode_rotation`,
+    `iter_frames_from_segments`) at up to 3 sampled verdict frames and their neighbours, and
+    compared with the strip the labeller saw. Rule: fail below correlation 0.95 or on a frame
+    that does not decode; ambiguous when a neighbour matches at least as well. Result: 82 of 82
+    pass (71 game, 11 segment; 2 at -180), 231 of 231 samples decoded, every correlation
+    >= 0.999. Five sets have a neighbour within 1e-4, each a near-duplicate of the labelled
+    frame (mean abs difference <= 0.13), so the pixels are the same either way. 15 sets have no
+    game.json and are not trainable. So round 15's remaining synthetic gaps (a start-trimmed
+    `combined.mp4` labelled clip-local; the reference-label fallback over a trimmed `*-raw.mp4`)
+    hit no real set; `require_known_basis` refuses the first. Results: per-set file in the
+    review hand-off (`r16_basis_check.jsonl`, sha256 cc9aff96...97644).
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
