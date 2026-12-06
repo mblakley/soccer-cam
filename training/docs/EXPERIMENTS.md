@@ -1165,9 +1165,13 @@ scales and a near-band model.**
   at B-at-1120 accuracy. If the bound saves less than 0.1 s per frame on the tracked pick, the
   near-band model is not pursued for speed.
 - **Near-band model (EXP-BALL-76's family, if the bound is worth it).** A small heatmap model or
-  detector at reduced resolution, run only on the near tiles. It is trained on B's outputs plus
-  human labels and owned by EXP-BALL-76. It replaces B at 1120 on those tiles if it costs less
-  and loses no more than 1 point of near R15 and none of all R15 in the replay.
+  detector at reduced resolution, run only on the near tiles, owned by EXP-BALL-76. It replaces B
+  at 1120 on those tiles if it costs less and loses no more than 1 point of near R15 and none of
+  all R15 in the replay. **Amended 2026-12-05 (wording only; nothing was trained):** this entry
+  first said the model was trained on B's outputs plus human labels. Under the clean-label rule,
+  any near- or far-band model is trained on human labels only. Other models may propose hints
+  that a person confirms, as in the 2026-12-04 review, but no model is trained on B's outputs as
+  targets.
 - **Bound result (window, stride 8):** making the near tiles free takes the tracked pick from 0.824
   to 0.729 s per frame (3.0 to 2.7 h at stride 8), a 0.095 s saving. That is under the 0.1 s bar, so
   **a near-band model is not pursued for speed on the tracked path.** Most tracked frames run a
