@@ -57,8 +57,9 @@ gets almost no penalty.
 re-acquisition cap (`reacq_cap_max_m = 0`) on non-gate dev chains. It tests the lock-in
 mechanism before any code is written. The dev benchmark is 1,000 time-uniform truth labels
 on five non-gate games (about 880 scored). At 80% power and α = .05 it detects a paired
-improvement of about +0.04. The first decision, on the two fit games alone (about 340 scored),
-detects about +0.07. The release-bar arithmetic (§6.3) says the design should reach about
+improvement of about +0.04. The first decision, on the first two labelled dev games (about
+340 scored), detects about +0.07. BU15 06.07 shares the Chili gate venue, so it is reported
+apart from the decision pool (§6.1). The release-bar arithmetic (§6.3) says the design should reach about
 0.93 on dev before a gate attempt.
 
 ---
@@ -513,8 +514,21 @@ These are tried only after the standard stages, each with its own pre-declared s
 ## 6. Dev benchmark (no gate game, no Irondequoit 06.15)
 
 ### 6.1 Games
-- **Primary:** `heat__2026.05.30_vs_Fairport_away` and `heat__2026.06.07_vs_BU15_-_Flaitz_away`.
-  Each is scored with a selector trained without it.
+- **Venue check (2026-12-06, after design A flagged it).** I decoded one frame per game on
+  the server (streamed, nothing written there) and compared them by eye.
+  - BU15 06.07, Lakefront SC home 06.07 and Pittsford 06.01 are on the **same field as the
+    Chili Vortex 07.06 gate game**: the same tree line, the same white houses beyond the right
+    goal, the same goal positions.
+  - Fairport 05.30, Fairport 05.28 (a park with a green-roofed pavilion), Cleveland 05.09 (a
+    turf stadium with a track) and Lakefront SC Sullivan 06.06 (a complex with a long
+    building and fences) are each a different venue. None matches Spencerport gold 2 05.31 or
+    Niagara Falls 07.12 either, which I checked the same way.
+  - Rule: no game at a gate venue enters a dev decision.
+- **Primary:** `heat__2026.05.30_vs_Fairport_away`, scored with a selector trained without it
+  (EXP-BALL-79 fold).
+  - `heat__2026.06.07_vs_BU15_-_Flaitz_away` keeps its EXP-BALL-80 labels and its fold, but
+    it shares the Chili gate venue. **Its rows are reported separately and never enter an
+    adopt decision.**
   - **Corrected 2026-12-06** (server, read-only): B's dense fit-game dumps do **not** exist
     yet. They are queue item 008c's output. `G:\pipeline_work\test\gate\b_arm` holds only
     the hn4 (heatmap) chains for these two games, written 2026-12-05.
@@ -528,11 +542,14 @@ These are tried only after the standard stages, each with its own pre-declared s
   - not at a gate venue.
   Verified on the server 2026-12-06 (read-only): those dumps exist for 16 games, including
   both fit games.
-  - Candidates with a dump: `heat__2026.05.28_vs_Fairport_away`,
-    `flash__2026.05.09_vs_Cleveland_Force_SC_White_home`, `heat__2026.06.07_vs_Lakefront_SC_home`.
-  - Spares with a dump: `flash__2026.05.10_vs_Upper_90_FC_home`,
-    `heat__2026.05.30_vs_Western_NY_Flash_away`, `heat__2026.06.01_vs_Pittsford_Mustangs_away`,
-    `heat__2026.06.06_vs_Fairport_away`, `heat__2026.06.06_vs_Lakefront_SC_Sullivan_away`.
+  - **Chosen (dump present, venue checked):** `heat__2026.05.28_vs_Fairport_away`,
+    `flash__2026.05.09_vs_Cleveland_Force_SC_White_home`,
+    `heat__2026.06.06_vs_Lakefront_SC_Sullivan_away`.
+  - **Fifth game:** one of `flash__2026.05.10_vs_Upper_90_FC_home`,
+    `heat__2026.05.30_vs_Western_NY_Flash_away` or `heat__2026.06.06_vs_Fairport_away`
+    (design A places Fairport 06.06 at the Sullivan complex), after the same venue check.
+  - **Dropped for a shared gate venue:** `heat__2026.06.07_vs_Lakefront_SC_home` and
+    `heat__2026.06.01_vs_Pittsford_Mustangs_away`.
   - The draft's `heat__2026.06.10_vs_Lakefront_SC_away` and
     `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` have no dump there and are dropped.
   - The Reolink and human-halves checks are still to be done in B-E0(d).
@@ -549,10 +566,11 @@ These are tried only after the standard stages, each with its own pre-declared s
   active play, labelled ball / not visible / out of play in the far-ball labeller (full frame,
   no hint).
 - The two fit games' 400 labels are the ones EXP-BALL-80 step 2 already plans: one labelling
-  pass, two uses.
-- 600 more on the secondary games, at the documented rate of about 400 frames in 25-30 min,
-  is about 40 min of Mark's time.
-- At Spencerport's 88% scored, about 880 frames are scored in total.
+  pass, two uses. Only Fairport 05.30's 200 count toward a decision; BU15's are reported.
+- 800 more on the four other dev games, at the documented rate of about 400 frames in
+  25-30 min, is about 55 min of Mark's time.
+- At Spencerport's 88% scored, about 880 frames are scored in the decision pool (5 games ×
+  200).
 - The existing hard-frame labels (284 on the fit games) are a **screen only**: they are not a
   share of time.
 
@@ -565,13 +583,14 @@ These are tried only after the standard stages, each with its own pre-declared s
 
 | scored frames n | ψ = .10 | ψ = .20 | ψ = .30 |
 |---|---|---|---|
-| 340 (fit games only) | .048 | .068 | .083 |
+| 340 (the first two labelled dev games) | .048 | .068 | .083 |
 | 680 | .034 | .048 | .059 |
 | 880-1,000 (all five) | ≈ .03 | ≈ .04-.045 | ≈ .05 |
 
 - **Effect sizes in play are larger.** Spencerport's selection misses are 49% of scored
   frames, and the fit games' are 25% (71/284 on the screen). Fixing a third of them is
-  +0.08 to +0.16. So the first decisions run on the fit games alone, and the five-game set
+  +0.08 to +0.16. So the first decisions run on the first two labelled dev games, and the
+  five-game set
   measures the smaller later levers (zoom, players).
 - **Independence.** Time-uniform labels average about 24 s apart (2 halves × 40 min × 60 s × 20
   fps / 200 = 480 frames). Declared check: the lag-1 correlation of the miss indicator between
@@ -600,7 +619,8 @@ Rules for every step:
 | step | what (cost) | decides |
 |---|---|---|
 | **B-E0** | CPU, read-only, about 1-2 h, existing dumps, no new labels. On dev chains (B folds plus secondary dumps): (a) classify each selection miss: **cap-blocked** (the true candidate is more than 60 m from the path's miss exit), short-dwell distractor (local dwell > 0.5 in ±10 s, whole-game < 0.05), off-field, or other; (b) the share of labels outside the polygon, split into out of bounds (beyond a line, reached continuously from play; Mark's reading of the gate game) and aerial (above the field's image region with no line crossing), by image band; (c) the current product's S1-S7 and black share; (d) secondary-game eligibility | Order of work. B-E1 is run first if cap-blocked ≥ 1/3 of selection misses; otherwise B-E1b. If the aerial part of (b) ≥ 10% of labels, B-E4 moves up |
-| **B-E1** | **One flag, no code.** `reacq_cap_max_m = 0` (and a second arm with `reacq_dist_w = 0` too), replayed through ball_select + plan_camera + render maps on dev; screen on the 284 labels, decide on the 400 fit-game truth labels | Tests F1 on real data. Adopting it alone is allowed under the rule above, but B-E1b is the real fix |
+| **B-E1** | **One flag, no code.** `reacq_cap_max_m = 0` (and a second arm with `reacq_dist_w = 0` too), replayed through ball_select + plan_camera + render maps on dev; screen on the 284 labels, decide on the dev truth labels (Fairport 05.30 first, then the
+others as they are labelled; BU15 reported, not decided on) | Tests F1 on real data. Adopting it alone is allowed under the rule above, but B-E1b is the real fix |
 | **B-E1b** | The per-hypothesis beam filter (§3.4) with modes G/O/D (no A/U yet), local dwell, the 36 m/s cap. Code plus CPU | The structural fix against the better of base and B-E1 |
 | **B-E2** | The constrained planner (§3.7): inclusion, limits, posterior containment, stoppage hold; on B-E1b's output against the EMA planner | Non-inferiority on O1; S1-S7 must pass (as amended by Mark's answer in §3.8); black within the declared cap |
 | **B-E3** | Player context (§3.6) as a prior plus a fallback. GPU person pass at 1-2 Hz on the dev games (≤ 0.25 h per game on Iris Xe, measured first) | Adopt rule. Runs only after its cost check passes |
