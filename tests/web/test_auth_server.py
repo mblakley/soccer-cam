@@ -1568,3 +1568,141 @@ def test_updates_panel_on_docker_says_to_update_the_image(storage):
     assert "docker pull" in page
     assert "downloads once no work is running" not in page
     assert "is downloaded and ready" not in page
+
+
+# ---------------------------------------------------------------------------
+# Cameras card: every configured camera, turned off ones included, with a
+# button to turn each on or off (Mark, 2026-12-06: "A user needs to be able to
+# change this setting!").
+# ---------------------------------------------------------------------------
+
+
+def _camera_config(tmp_path, *, enabled: bool, name: str = "reolink"):
+    from video_grouper.utils.config import (
+        CameraConfig,
+        create_default_config,
+        load_config,
+        save_config,
+    )
+
+    config_path = tmp_path / "config.ini"
+    create_default_config(config_path, str(tmp_path))
+    cfg = load_config(config_path)
+    cfg.setup.onboarding_completed = True
+    cfg.cameras = [
+        CameraConfig(
+            name=name,
+            type="reolink",
+            device_ip="192.168.86.22",
+            username="admin",
+            password="s3cret-pass",
+            serial="00326417514496",
+            enabled=enabled,
+        )
+    ]
+    save_config(cfg, config_path)
+    return config_path
+
+
+def test_a_turned_off_camera_is_listed_with_a_turn_on_button(tmp_path):
+    config_path = _camera_config(tmp_path, enabled=False)
+    # The service doesn't run a camera that is off, so live status omits it.
+    app = create_app(
+        _ttt_config(),
+        str(tmp_path),
+        config_path=config_path,
+        status_provider=lambda: {"queue_sizes": {}, "cameras": []},
+    )
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        body = c.get("/").text
+    assert "No cameras configured yet" not in body
+    assert "reolink" in body and "192.168.86.22" in body
+    assert ">Off<" in body.replace('<span class="status-dot off"></span>', ">")
+    assert 'action="/cameras/reolink/enable"' in body
+    assert "Turn on" in body
+    assert 'href="/setup/camera?add=1"' in body  # adding a new camera stays
+    assert "s3cret-pass" not in body
+
+
+def test_turning_a_camera_on_flips_only_enabled_and_keeps_its_sign_in(tmp_path):
+    from video_grouper.utils.config import load_config
+
+    config_path = _camera_config(tmp_path, enabled=False)
+    before = load_config(config_path).cameras[0]
+    app = create_app(_ttt_config(), str(tmp_path), config_path=config_path)
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        resp = c.post(
+            "/cameras/reolink/enable",
+            headers={"Origin": "http://localhost:8765"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert resp.headers["location"].startswith("/?flash=")
+        assert resp.headers["location"].endswith("#cameras")
+        page = c.get(resp.headers["location"]).text
+    after = load_config(config_path).cameras[0]
+    assert after.enabled is True
+    assert after.model_dump(exclude={"enabled"}) == before.model_dump(
+        exclude={"enabled"}
+    )
+    assert "Camera reolink is on" in page
+
+
+def test_turning_a_camera_off_and_on_again(tmp_path):
+    from video_grouper.utils.config import load_config
+
+    config_path = _camera_config(tmp_path, enabled=True)
+    app = create_app(_ttt_config(), str(tmp_path), config_path=config_path)
+    origin = {"Origin": "http://localhost:8765"}
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        assert 'action="/cameras/reolink/disable"' in c.get("/").text
+        c.post("/cameras/reolink/disable", headers=origin, follow_redirects=False)
+        assert load_config(config_path).cameras[0].enabled is False
+        c.post("/cameras/reolink/enable", headers=origin, follow_redirects=False)
+        assert load_config(config_path).cameras[0].enabled is True
+
+
+def test_camera_toggle_refuses_unknown_cameras_actions_and_cross_site_posts(tmp_path):
+    from video_grouper.utils.config import load_config
+
+    config_path = _camera_config(tmp_path, enabled=False)
+    app = create_app(_ttt_config(), str(tmp_path), config_path=config_path)
+    origin = {"Origin": "http://localhost:8765"}
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        assert c.post("/cameras/nope/enable", headers=origin).status_code == 404
+        assert c.post("/cameras/reolink/delete", headers=origin).status_code == 404
+        evil = c.post(
+            "/cameras/reolink/enable", headers={"Origin": "http://evil.example"}
+        )
+        assert evil.status_code == 403
+    assert load_config(config_path).cameras[0].enabled is False
+
+
+def test_camera_toggle_without_a_config_path_is_not_found(storage):
+    app = create_app(_ttt_config(), str(storage))
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        resp = c.post(
+            "/cameras/reolink/enable", headers={"Origin": "http://localhost:8765"}
+        )
+    assert resp.status_code == 404
+
+
+def test_a_camera_whose_name_has_a_hash_and_a_slash_can_be_turned_on(tmp_path):
+    """The setup wizard takes any name: the button's address must still reach the
+    camera ("#" would start a fragment, "/" a new path segment)."""
+    import re
+
+    from video_grouper.utils.config import load_config
+
+    name = "Field #2/north?"
+    config_path = _camera_config(tmp_path, enabled=False, name=name)
+    app = create_app(_ttt_config(), str(tmp_path), config_path=config_path)
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        body = c.get("/").text
+        action = re.search(r'action="(/cameras/[^"]+/enable)"', body).group(1)
+        assert "#" not in action and "?" not in action
+        resp = c.post(
+            action, headers={"Origin": "http://localhost:8765"}, follow_redirects=False
+        )
+        assert resp.status_code == 303, resp.text
+    assert load_config(config_path).cameras[0].enabled is True
