@@ -8,11 +8,24 @@ Need-File "$gate\B_final\checkpoint_best_ema.pth"
 Need-File "$repo\training\gate\b_arm.py"
 Need-File "$repo\training\cli\selector_guard.py"
 Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--ko-guard-s','--stride')
+# the CPU choice runs as its own task: it must be startable now, not found disabled after the
+# GPU hours (Start-ScheduledTask on a disabled task fails, and the stamp below claimed a start)
+$t = Get-ScheduledTask b_arm_choose -ErrorAction SilentlyContinue
+Precondition ($null -ne $t -and $t.State -eq 'Ready') "task b_arm_choose exists and is Ready (state: $($t.State))"
 # every segment of the 12 games holds the frames game.json declares (fail-closed, exit 3;
 # counted by demuxing, every time)
 & $py -u "$repo\training\gate\selB_run.py" framecounts
 if ($LASTEXITCODE -ne 0) { Stamp "PRECONDITION FAILED: segment frame counts (selB_run.py framecounts)"; exit 3 }
 & $py -u "$repo\training\gate\b_arm.py" detect
 Must 'b_arm detect'
-Start-ScheduledTask b_arm_choose
-Stamp 'started b_arm_choose (CPU)'
+$before = (Get-ScheduledTaskInfo b_arm_choose).LastRunTime
+Start-ScheduledTask b_arm_choose -ErrorAction SilentlyContinue
+$started = $?
+Start-Sleep 15
+$info = Get-ScheduledTaskInfo b_arm_choose
+# started means a new run of the task, seen by the scheduler; the choice itself refuses a second
+# run (b_arm.py choose: an exclusive lock, and no run once a selector is published)
+if (-not $started -or $info.LastRunTime -le $before) {
+  Stamp "PRECONDITION FAILED: b_arm_choose did not start (last run $($info.LastRunTime))"; exit 3
+}
+Stamp "started b_arm_choose (CPU) at $($info.LastRunTime)"
