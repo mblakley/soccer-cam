@@ -109,10 +109,12 @@ def require_product_loads(a, run: Path, cks) -> None:
     from training.cli import clean_label_proposals as clp  # noqa: PLC0415
 
     weights = [run / k for k in cks if Path(k).suffix in WEIGHT_SUFFIXES]
+    checked: set[Path] = set()
     if a.cmd == "train-yolox":
         for f in weights:
-            if f.suffix == ".pth":
+            if f.suffix in (".pth", ".pt"):
                 clp.build_yolox(f.read_bytes(), trained=True, name=str(f))
+                checked.add(f)
     elif a.cmd == "train-rfdetr":
         import rfdetr  # noqa: PLC0415
 
@@ -120,13 +122,19 @@ def require_product_loads(a, run: Path, cks) -> None:
         # built as the run was trained and as its consumers build it (its resolution)
         kw = {"resolution": a.resolution} if getattr(a, "resolution", None) else {}
         for f in weights:
-            if f.suffix == ".pth":
+            if f.suffix in (".pth", ".pt"):
                 lab = clp.RFDETRLabeler.__new__(clp.RFDETRLabeler)
                 lab._load(cls, kw, str(f), str(f), 0.0, None)
+                checked.add(f)
     elif a.cmd == "train-dfine":
-        from transformers import AutoModelForObjectDetection  # noqa: PLC0415
+        from transformers import (  # noqa: PLC0415
+            AutoImageProcessor,
+            AutoModelForObjectDetection,
+        )
 
-        # every save_pretrained directory of the run (train-dfine writes best/)
+        # every save_pretrained directory of the run (train-dfine writes best/): the model
+        # with no missing, unexpected or mismatched key, and its image processor, as the
+        # labeler loads both (clean_label_proposals.DFINELabeler)
         dirs = sorted({(run / k).parent for k in cks if Path(k).name == "config.json"})
         if not dirs:
             raise ValueError(f"{run.name}: no save_pretrained directory (config.json)")
@@ -137,8 +145,17 @@ def require_product_loads(a, run: Path, cks) -> None:
             bad = {k: v for k, v in info.items() if v}
             if bad:
                 raise ValueError(f"{d}: D-FINE loads only partly: {bad}")
+            AutoImageProcessor.from_pretrained(str(d))
+            checked.update(f for f in weights if f.parent == d)
     else:
         raise ValueError(f"{a.cmd}: no product loader to validate its checkpoints")
+    # every weights file the publication certifies was loaded by its consumer's loader
+    unchecked = sorted(str(f.relative_to(run)) for f in weights if f not in checked)
+    if unchecked:
+        raise ValueError(
+            f"{run.name}: weights no consumer of {a.cmd} loads: {unchecked}; refusing to "
+            "publish what was not loaded"
+        )
 
 
 def checkpoint_digests(run: Path) -> dict[str, str]:

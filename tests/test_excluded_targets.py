@@ -3178,6 +3178,7 @@ def test_publication_loads_each_checkpoint_into_its_model(tmp_path, monkeypatch)
             }
 
     tr.AutoModelForObjectDetection = AM
+    tr.AutoImageProcessor = types.SimpleNamespace(from_pretrained=lambda p: None)
     monkeypatch.setitem(sys.modules, "transformers", tr)
     with pytest.raises(ValueError, match="loads only partly"):
         da.require_product_loads(NS(cmd="train-dfine"), tmp_path, cks)
@@ -3194,11 +3195,45 @@ def test_publication_loads_each_checkpoint_into_its_model(tmp_path, monkeypatch)
                 "mismatched_keys": [],
             }
 
+    procs = []
+
+    class AP:
+        @staticmethod
+        def from_pretrained(p):
+            procs.append(p)
+            if "badproc" in p:
+                raise ValueError("malformed preprocessor_config.json")
+
     tr.AutoModelForObjectDetection = AMok
-    da.require_product_loads(NS(cmd="train-dfine"), tmp_path, cks)
+    tr.AutoImageProcessor = AP
+    dck = {"best/config.json": "z", "best/model.safetensors": "m"}
+    da.require_product_loads(NS(cmd="train-dfine"), tmp_path, dck)
     assert seen == [str(tmp_path / "best")]
+    # round 11 (Codex r10 #6): the image processor the labeler loads is loaded too
+    assert procs == [str(tmp_path / "best")]
+    with pytest.raises(ValueError, match="malformed preprocessor"):
+        da.require_product_loads(
+            NS(cmd="train-dfine"), tmp_path, {"badproc/config.json": "z"}
+        )
     with pytest.raises(ValueError, match="no save_pretrained directory"):
         da.require_product_loads(NS(cmd="train-dfine"), tmp_path, {"best.pth": "x"})
+    # a weights file outside the save_pretrained directory: loaded by nothing, refused
+    with pytest.raises(ValueError, match="weights no consumer"):
+        da.require_product_loads(NS(cmd="train-dfine"), tmp_path, cks)
+    # round 11: a YOLOX .pt is loaded like a .pth; a .safetensors no YOLOX consumer reads
+    calls.clear()
+    (tmp_path / "last.pt").write_bytes(b"p")
+    monkeypatch.setattr(
+        clp, "build_yolox", lambda b, trained, name: calls.append((b, trained))
+    )
+    da.require_product_loads(
+        NS(cmd="train-yolox"), tmp_path, {"best.pth": "x", "last.pt": "y"}
+    )
+    assert calls == [(b"w", True), (b"p", True)]
+    with pytest.raises(ValueError, match="weights no consumer"):
+        da.require_product_loads(
+            NS(cmd="train-yolox"), tmp_path, {"best.pth": "x", "w.safetensors": "s"}
+        )
     # and RF-DETR is built at the run's --resolution
     loads.clear()
     monkeypatch.setattr(
