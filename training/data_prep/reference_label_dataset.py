@@ -171,13 +171,22 @@ def load_confirmed_labels(
                 raise ExcludedTargetError(
                     f"{jsonl_path}: line {n} is not a JSON row"
                 ) from e
+            if not isinstance(o, dict):
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n} is not a JSON object"
+                )
             if not meta_seen:
-                m = o.get("_meta") if isinstance(o, dict) else None
+                m = o.get("_meta")
                 if (
-                    not isinstance(m, dict)
-                    or m.get("schema") != LINKED_SCHEMA
-                    or m.get("verdict_source_checked") is not True
+                    isinstance(m, dict)
+                    and m.get("schema") == LINKED_SCHEMA
+                    and m.get("verdict_source_checked") is not True
                 ):
+                    raise ExcludedTargetError(
+                        f"{jsonl_path}: linked WITHOUT --verdicts (no person's verdict applied: "
+                        "its labels are for a review set, not training); re-run link --verdicts"
+                    )
+                if not isinstance(m, dict) or m.get("schema") != LINKED_SCHEMA:
                     raise ExcludedTargetError(
                         f"{jsonl_path}: no {LINKED_SCHEMA} producer record with "
                         "verdict_source_checked (made before the linker checked each verdict's "
@@ -194,6 +203,10 @@ def load_confirmed_labels(
                     f"{jsonl_path}: line {n}: a second _meta line"
                 )
             v = o.get("verdict")
+            if isinstance(v, dict) and not _is_iso_time(v.get("ts")):
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n}: verdict time {v.get('ts')!r} is not an ISO time"
+                )
             if (
                 o.get("src") != "human"
                 or not isinstance(v, dict)

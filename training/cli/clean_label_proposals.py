@@ -1585,7 +1585,7 @@ def apply_verdicts(
             st["verdict_excluded"] += 1
             continue
         if r["action"] == "ball" and r.get("x") is not None:
-            if not r.get("submitted_at"):
+            if not dd._is_iso_time(r.get("submitted_at")):
                 raise SystemExit(
                     f"{set_of[g]} frame {g}: the ball verdict has no submitted_at; "
                     "refusing a label with no recorded verdict"

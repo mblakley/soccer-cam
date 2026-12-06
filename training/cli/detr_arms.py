@@ -960,11 +960,22 @@ def train_on_unchanged_tiles(train, a) -> None:
     be what they were before training, or the run fails and its checkpoint is not to be used."""
     before, _ = verify_tile_manifest(Path(a.tiles))
     train(a)
-    after, _ = verify_tile_manifest(Path(a.tiles))
-    if after != before:
+    try:
+        after, _ = verify_tile_manifest(Path(a.tiles))
+        why = None if after == before else "its manifest changed"
+    except SystemExit as e:
+        why = str(e)
+    if why:
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "REJECTED.txt").write_text(
+            f"the tile set {a.tiles} changed during training ({why}); do not use any "
+            "checkpoint in this directory\n",
+            encoding="utf-8",
+        )
         raise SystemExit(
-            f"{a.tiles}: the tile set changed during training; the checkpoint in {a.out} "
-            "must not be used"
+            f"{a.tiles}: the tile set changed during training ({why}); the checkpoint in "
+            f"{a.out} must not be used (REJECTED.txt written)"
         )
 
 

@@ -59,8 +59,8 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
     lp = truth / "labels.json"  # written by the labeler on the first label
     lb = lp.read_bytes() if lp.exists() else b"[]"
     rows = json.loads(lb)
-    if not isinstance(rows, list):
-        raise SystemExit(f"{lp}: not a list of label rows")
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise SystemExit(f"{lp}: not a list of label rows (objects)")
     other = [r for r in rows if r.get("source") != "human"]
     if other:
         raise SystemExit(

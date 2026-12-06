@@ -390,8 +390,12 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - Round records' `items_added` must be non-negative integers.
   - `replay_fullgame --benchmark` refuses a missing file; `plan_camera_path` checks the
     benchmark before writing anything.
-  - A human-only selector build snaps a label onto its own frame only (`gold_tol` 0), the same
-    line the steward ships.
+  - A human-only selector build snaps a label onto its own frame only (`gold_tol` 0, recorded in
+    `params.gold_tol`). It refuses when fewer than half of the game's person labels sit on the
+    dump's frame grid: with no reference track, a grid that misses them would ship a
+    near-empty CLEAN set.
+  - A `detr_arms` run whose tiles changed during training writes `REJECTED.txt` beside the
+    checkpoint and exits non-zero.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the

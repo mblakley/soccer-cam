@@ -434,7 +434,7 @@ def test_a_linked_label_on_a_listed_frame_is_dropped(tmp_path):
                     "y": 60.0,
                     "conf": 1.0,
                     "src": "human",
-                    "verdict": {"set": SET, "ts": f"T{f}"},
+                    "verdict": {"set": SET, "ts": f"2026-08-01T09:00:{f:02d}+00:00"},
                 }
             )  # fmt: skip
             + "\n"
@@ -973,13 +973,13 @@ def test_link_records_each_verdict_and_refuses_one_without_a_time(tmp_path):
         "x": 101.0,
         "y": 200.0,
         "source": "human",
-        "submitted_at": "T1",
+        "submitted_at": "2026-07-02T10:00:01+00:00",
     }
     d, _m = _review_set(tmp_path, "s1", (100.0, 200.0), [v])
     labels = {10: (100.0, 200.0, 0.8)}
     out, src, _st = clp.apply_verdicts(labels, [d], {"game_id": GAME}, set())
     assert out == {10: (101.0, 200.0, 1.0)}
-    assert src == {10: {"set": "s1", "ts": "T1"}}
+    assert src == {10: {"set": "s1", "ts": "2026-07-02T10:00:01+00:00"}}
     d2, _m = _review_set(tmp_path, "s2", (100.0, 200.0), [{**v, "submitted_at": None}])
     with pytest.raises(SystemExit, match="no submitted_at"):
         clp.apply_verdicts(labels, [d2], {"game_id": GAME}, set())
@@ -993,7 +993,7 @@ def test_a_verdict_carries_only_onto_the_same_hint(tmp_path):
             "frame_idx": 10,
             "action": "not_visible",
             "source": "human",
-            "submitted_at": "T1",
+            "submitted_at": "2026-07-02T10:00:01+00:00",
         }
     ]
     old, m = _review_set(tmp_path, "old", (100.0, 200.0), v)
@@ -1415,7 +1415,7 @@ def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypa
     unchecked.write_text(
         json.dumps(dd.linked_meta(GAME, False)) + "\n" + json.dumps(ok)
     )
-    with pytest.raises(dd.ExcludedTargetError, match="producer record"):
+    with pytest.raises(dd.ExcludedTargetError, match="WITHOUT --verdicts"):
         dd.load_confirmed_labels(unchecked, {SEG: 0}, game_id=GAME)
 
 
@@ -1498,4 +1498,69 @@ def test_a_human_only_selector_build_puts_each_label_on_its_own_frame():
 
     from training.cli import build_selector_labels as bsl
 
-    assert "gold_tol=0 if human_only else 4" in inspect.getsource(bsl.main)
+    assert "gold_tol = 0 if human_only else GOLD_TOL" in inspect.getsource(bsl.main)
+
+
+def test_review_round_4_nits(tmp_path, monkeypatch):
+    # a non-object row, a non-ISO linked verdict time, an unlabelled truth set
+    from training.cli.render_gate import load_truth_set
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    with pytest.raises(SystemExit, match="objects"):
+        load_truth_set(_truth_set(tmp_path / "a", [None]), GAME)
+    bad = tmp_path / "bad.jsonl"
+    row = {**_AUTO, "src": "human", "verdict": {"set": SET, "ts": 1733450000}}
+    bad.write_text(
+        json.dumps(dd.linked_meta(GAME, True)) + "\n" + json.dumps(row) + "\n"
+    )
+    with pytest.raises(dd.ExcludedTargetError, match="not an ISO time"):
+        dd.load_confirmed_labels(bad, {SEG: 0}, game_id=GAME)
+    bad.write_text(json.dumps(dd.linked_meta(GAME, True)) + "\n[1, 2]\n")
+    with pytest.raises(dd.ExcludedTargetError, match="not a JSON object"):
+        dd.load_confirmed_labels(bad, {SEG: 0}, game_id=GAME)
+
+
+def test_rejected_tiles_mark_the_checkpoint_dir(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from training.cli import detr_arms as da
+
+    calls = iter([({"m": 1}, {})])
+
+    def verify(p):
+        try:
+            return next(calls)
+        except StopIteration:
+            raise SystemExit("tile images changed since the build") from None
+
+    monkeypatch.setattr(da, "verify_tile_manifest", verify)
+    a = SimpleNamespace(tiles=str(tmp_path), out=str(tmp_path / "run"))
+    with pytest.raises(SystemExit, match="images changed.*must not be used"):
+        da.train_on_unchanged_tiles(lambda a: None, a)
+    assert (tmp_path / "run" / "REJECTED.txt").exists()
+
+
+def test_human_only_selector_refuses_a_grid_that_misses_the_labels(
+    tmp_path, monkeypatch
+):
+    import numpy as np
+
+    from training.cli import build_selector_labels as bsl
+
+    class _Geom:
+        valid = True
+
+        def image_to_world(self, pts):
+            return np.asarray(pts, float)
+
+    # labels all 4 mod 8 on a stride-8 grid: none anchor at gold_tol 0
+    human = dict.fromkeys((4, 12, 20), (100.0, 200.0))
+    ef = [0, 8, 16, 24]
+    cands = {g: [(100.0, 200.0, 0.9, None)] for g in ef}
+    _, st = bsl.snap_reference_model_to_candidates(
+        ef, cands, {}, human, set(), _Geom(), [], gold_tol=0
+    )
+    assert (st["human_labels"], st["human_labels_anchored"]) == (3, 0)
+    assert bsl.MIN_ANCHORED_FRAC > 0
