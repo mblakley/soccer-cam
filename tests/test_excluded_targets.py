@@ -4515,3 +4515,12 @@ def test_a_fresh_base_build_runs_the_real_hash_seal_read_path(tmp_path, monkeypa
     ]  # the model's frame-9 row is not a positive
     # and with no exclusion object at all, still only a person's clicks
     assert sorted(tv._ball_labels(d / "labels.json")) == [7, 8]
+
+
+def test_pre_round_12_clean_artifacts_are_refused():
+    # round 13 (Codex #3): a store or label file from 572d6bd7..round 11 carries CLEAN:prov6
+    # and may hold wrong-frame positives; the lineage moved, so it is rebuilt, not trusted
+    assert dd.CLEAN == "CLEAN:prov7"
+    with pytest.raises(dd.ProvenanceError, match="before lineage"):
+        dd.require_clean("CLEAN:prov6", "store x")
+    dd.require_clean(dd.CLEAN, "store y")

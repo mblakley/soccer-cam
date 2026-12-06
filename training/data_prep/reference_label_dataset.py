@@ -1412,8 +1412,11 @@ def reference_model_track(
 # producer record, selector gold snaps to its own frame (gold_tol 0), set verdicts need an
 # integer frame and an aware UTC time. prov6: human-crop negatives come only from not_visible
 # verdicts on all three frames of the crop, never centred on a hint (prov5 stores may hold
-# hint-centred negatives: EXP-PROV-4).
-CLEAN = "CLEAN:prov6"
+# hint-centred negatives: EXP-PROV-4). prov7 (round 13): far-label frames on the one shared
+# FrameBasis; from 572d6bd7 to round 11 the heatmap base build could cut a segment set's labels
+# from another segment's frames, so prov6 stores and labels are rebuilt, never trusted on
+# "none were built".
+CLEAN = "CLEAN:prov7"
 
 # The games no training or validation split may contain, by canonical game ID (the
 # registry's), never by a token in a set, clip or directory name: a name can be anything.
@@ -1500,7 +1503,7 @@ def require_not_held_out(game_id: str, what: str) -> None:
 
 
 NON_CLEAN = "NON_CLEAN"
-_OLDER_CLEAN = ("CLEAN", "CLEAN:prov5")
+_OLDER_CLEAN = ("CLEAN", "CLEAN:prov5", "CLEAN:prov6")
 ALLOW_REFERENCE_TRACK_HELP = (
     "supervise from the reference tool's track (positions no person confirmed). The output is "
     "marked provenance NON_CLEAN and every trainer on a selectable path refuses it "
