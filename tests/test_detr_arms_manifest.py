@@ -144,10 +144,10 @@ def test_unfinished_proposals_get_no_completion_record(tmp_path):
     out = tmp_path / "p.jsonl"
     out.write_text(json.dumps({"_frame": 10, "n": 0}) + "\n")
     meta = tmp_path / "p.jsonl.meta.json"
-    with pytest.raises(SystemExit, match="no marker"):
-        clp._finish_proposals(out, meta, {"complete": False}, [10, 14])
+    with pytest.raises(SystemExit, match="missing 1"):
+        clp._finish_proposals(out, meta, {"complete": False}, [10, 14], {"s": 0})
     assert not meta.exists()
-    clp._finish_proposals(out, meta, {"complete": False}, [10])
+    clp._finish_proposals(out, meta, {"complete": False}, [10], {"s": 0})
     assert json.loads(meta.read_text())["complete"] is True
 
 
@@ -256,3 +256,124 @@ def test_fresh_dump_can_be_resumed():
     assert clp.resume_matches(legacy, fresh | {"producer": None})
     assert not clp.resume_matches(fresh, fresh | {"labeler": "rfdetr"})
     assert not clp.resume_matches(fresh, fresh | {"args": {"tile": 640}})
+
+
+def _rows(*objs):
+    return "".join(json.dumps(o) + chr(10) for o in objs).encode()
+
+
+ROW = {"seg": "s", "f": 4, "x": 1, "y": 2, "conf": 0.9}
+
+
+@pytest.mark.parametrize(
+    "blob,match",
+    [
+        (_rows({"_frame": 104, "n": 0}, {"_frame": 104, "n": 0}), "marked twice"),
+        (_rows(ROW, {"_frame": 104, "n": 0}), "says 0 rows, 1 precede"),
+        (_rows(ROW, {"_frame": 108, "n": 1}), "another frame"),
+        (_rows({"_frame": 104, "n": 0}, ROW), "trailing"),
+        (_rows(ROW | {"seg": "z"}, {"_frame": 104, "n": 1}), "not in this game"),
+        (_rows({"_frame": 104, "n": 0}, {"_frame": 108, "n": 0}), "extra 1"),
+    ],
+)
+def test_proposal_rows_must_be_exact(blob, match):
+    with pytest.raises(SystemExit, match=match):
+        clp.check_proposal_rows(blob, [104], {"s": 100})
+
+
+def test_proposal_rows_exact_pass():
+    clp.check_proposal_rows(_rows(ROW, {"_frame": 104, "n": 1}), [104], {"s": 100})
+
+
+@pytest.mark.parametrize(
+    "extra,match",
+    [
+        (["--lowres", "props:l", "--expect-lowres-weights-sha", "ab"], "expect-grid"),
+        (["--expect-grid", "4"], "expect-cands-sha"),
+        (
+            ["--expect-grid", "4", "--expect-cands-sha", "a", "--range", "1", "2"],
+            "no --range",
+        ),
+        (["--lr-modes", "every_frame"], "explicit --lr-cost"),
+        (["--inframe-policies", "p.jsonl"], "--selector"),
+    ],
+)
+def test_replay_decision_flags_refused(monkeypatch, extra, match):
+    monkeypatch.setattr(
+        sys, "argv", ["x", "--game-dir", "g", "--cands", "props:c", *extra]
+    )
+    with pytest.raises(SystemExit, match=match):
+        tps.main()
+
+
+def test_grid_check_det_source_must_cover_the_declared_grid(monkeypatch):
+    a = type("A", (), {"expect_grid": 4, "ko_guard_s": 1.0})()
+    gj = {"game_id": "g"}
+    monkeypatch.setattr(clp, "in_play_ranges", lambda g, k: [(120, 140), (320, 340)])
+    grid = clp.active_grid(gj, 4, 1.0)
+    assert grid[:2] == [120, 124] and grid[-1] == 340
+    raw = {f: [] for f in [0, 4, *grid]}  # warm-up frames are dropped
+    assert set(tps.grid_check("det:x@0", raw, gj, {"s": 0}, a)) == set(grid)
+    with pytest.raises(SystemExit, match="missing 1"):
+        tps.grid_check("det:x@0", {f: [] for f in grid[1:]}, gj, {"s": 0}, a)
+    tps.INPUT_SHA256["x"] = "aa"
+    with pytest.raises(SystemExit, match="not the expected"):
+        tps.grid_check("det:x@0", raw, gj, {"s": 0}, a, "bb")
+
+
+def _grid_row(policy, h10, h15, n=100, far=(80, 90, 100), iris=1.0, **kw):
+    r = {"game": "g", "policy": policy, "iris_s_raw": iris, "tiles_raw": iris}
+    r |= {"all_track_h10": h10, "all_track_h15": h15, "all_track_n": n}
+    r |= {"far_track_h10": far[0], "far_track_h15": far[1], "far_track_n": far[2]}
+    return r | kw
+
+
+def test_tracker_step_uses_integer_counts_inclusive():
+    full = _grid_row("full", 90, 95)
+    at = _grid_row("tracked", 87, 92, far=(77, 87, 100), iris=0.5, conf=0.1)  # 3 pts
+    below = _grid_row("tracked", 86, 92, iris=0.2, conf=0.2)  # 4 pts down on R10
+    f, ok = tps.tracker_qualifying([full, below, at, dict(full)], 10)
+    assert f == full and ok == [at]
+    with pytest.raises(SystemExit, match="empty band"):
+        tps.tracker_qualifying([full, _grid_row("tracked", 0, 0, n=0)], 10)
+    with pytest.raises(SystemExit, match="full-frame rows"):
+        tps.tracker_qualifying([full, _grid_row("full", 1, 1)], 10)
+
+
+def test_policy_rows_need_a_finished_run_of_this_game(tmp_path):
+    import hashlib
+
+    p = tmp_path / "grid.jsonl"
+    p.write_text(json.dumps({"game": "g", "policy": "full"}) + chr(10))
+    with pytest.raises(FileNotFoundError):
+        tps.read_policy_rows([str(p)], "g")
+    sha = hashlib.sha256(p.read_bytes()).hexdigest()
+    (tmp_path / "grid.jsonl.complete.json").write_text(
+        json.dumps({"complete": True, "out_sha256": sha})
+    )
+    assert len(tps.read_policy_rows([str(p)], "g")) == 1
+    with pytest.raises(SystemExit, match="not g2"):
+        tps.read_policy_rows([str(p)], "g2")
+    p.write_text(p.read_text() + chr(10))
+    with pytest.raises(SystemExit, match="not a finished"):
+        tps.read_policy_rows([str(p)], "g")
+
+
+def test_every_frame_proposal_pass_is_paid_on_full_sweeps():
+    import numpy as np
+
+    from video_grouper.inference.world_geometry import build_field_geometry
+
+    poly = np.asarray([[400, 600], [3600, 600], [4400, 1700], [-400, 1700]], float)
+    geom = build_field_geometry(poly)
+    tiles = tps.Tiles(poly, 4096, 1800, geom)
+    pol = {
+        "conf": 0.25, "r0": 3, "v": 10, "t_sweep": 1, "p_sweep": 5, "backoff": 2,
+        "k": 1, "switch_margin": 0, "lr_mode": "every_frame", "lr_P": 3,
+        "lr_conf": 0.1, "lr_pfull": 10.0, "lr_cost": 16, "lr_propose_only": True,
+    }  # fmt: skip
+    ef = [0, 4, 8, 1000, 1004]  # 1000: after a gap, a full sweep again
+    cost = tps.run_policy(
+        ef, {f: [] for f in ef}, {}, tiles, geom, 19.47, pol=pol, route=None, lowres={}
+    )[1]
+    assert list(cost) == [tiles.n + 16, 16, 16, tiles.n + 16, 16]

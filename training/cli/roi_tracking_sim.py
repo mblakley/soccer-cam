@@ -194,11 +194,17 @@ def score(ef, vis, stride, gaps, geom, balls, depth=None):
             key=lambda f: abs(f - g),
             default=None,
         )
-        if near is None or abs(near - g) > stride or fidx[int(near)] not in track:
+        if near is None or abs(near - g) > stride:
             continue
         i = fidx[int(near)]
         gw = geom.image_to_world(np.asarray([gt], float))[0]
-        tw = geom.image_to_world(np.asarray([track[i]], float))[0]
+        # a frame the tracker gives no estimate for is a miss, not a dropped truth point: the
+        # denominator is the same for every arm on the same frames
+        tw = (
+            geom.image_to_world(np.asarray([track[i]], float))[0]
+            if i in track
+            else np.asarray([np.inf, np.inf])
+        )
         size = float(geom.expected_ball_diameter_px(np.asarray([gt], float))[0])
         ce = None
         if vis[i]:
@@ -208,12 +214,17 @@ def score(ef, vis, stride, gaps, geom, balls, depth=None):
         rows.append((size, float(np.linalg.norm(tw - gw)), ce, dep))
 
     def hits(errs):
+        """Shares for display; integer hit counts (``h<r>``) and ``n`` for every decision."""
         if not errs:
-            return {f"R{r}": None for r in RADII} | {"n": 0}
+            return (
+                {f"R{r}": None for r in RADII} | {f"h{r}": 0 for r in RADII} | {"n": 0}
+            )
         e = np.asarray(errs)
-        return {f"R{r}": round(float((e <= r).mean()), 3) for r in RADII} | {
-            "n": len(e)
-        }
+        return (
+            {f"R{r}": round(float((e <= r).mean()), 3) for r in RADII}
+            | {f"h{r}": int((e <= r).sum()) for r in RADII}
+            | {"n": len(e)}
+        )
 
     bands = [
         ("all", rows),
@@ -277,10 +288,19 @@ def main() -> None:
     geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
     if not geom.valid:
         raise SystemExit("game geometry has no valid homography")
-    # truth = a person's labels only (game files also hold model-sourced rows)
+    # truth = a person's labels only (game files also hold model-sourced rows), through the
+    # exclusion list like every other truth path (DECISIONS 2026-12-05 (g))
+    ex = dd.TargetExclusions()
+    offs = dd.seg_offsets(gj["segments"])
     balls, _ = dd.load_human_labels(
-        gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
+        gd / "ball_labels.jsonl",
+        offs,
+        src="human",
+        exclusions=ex,
+        game_id=gj["game_id"],
     )
+    balls = ex.drop_final_labels(gj["game_id"], offs, balls)
+    print(json.dumps({"exclusions": ex.summary()}), flush=True)
     if not balls:
         raise SystemExit("no human ball labels")
     raw, stride = load_dump(Path(a.dump_dir))

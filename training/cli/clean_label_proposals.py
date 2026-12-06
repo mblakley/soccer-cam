@@ -584,7 +584,7 @@ def cmd_propose(a) -> None:
             ]
             print(f"bursts: {len(frames)} frames, period {period}", flush=True)
         else:
-            frames = [g for lo, hi in ranges for g in range(lo, hi + 1, a.stride)]
+            frames = active_grid(gj, a.stride, a.ko_guard_s)
         if a.max_frames:
             frames = frames[: a.max_frames]
     out = Path(a.out)
@@ -610,6 +610,14 @@ def cmd_propose(a) -> None:
         "producer": getattr(lab, "provenance", None),
         "args": {k: v for k, v in vars(a).items() if k not in ("out",)},
         "n_frames": len(frames),
+        # the exact frames requested and the game they belong to
+        "frames_sha256": hashlib.sha256(
+            json.dumps(sorted(frames)).encode()
+        ).hexdigest(),
+        "game_json_sha256": hashlib.sha256(
+            (game_dir / "game.json").read_bytes()
+        ).hexdigest(),
+        "legacy_resumed": False,
         "complete": False,
     }
     done: set[int] = set()
@@ -639,7 +647,7 @@ def cmd_propose(a) -> None:
         flush=True,
     )
     if not todo:
-        _finish_proposals(out, meta_path, meta, frames)
+        _finish_proposals(out, meta_path, meta, frames, offs)
         return
     verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
@@ -711,7 +719,7 @@ def cmd_propose(a) -> None:
         f"done {n} frames in {time.time() - t0:.0f}s ({len(tl)} tiles/frame)",
         flush=True,
     )
-    _finish_proposals(out, meta_path, meta, frames)
+    _finish_proposals(out, meta_path, meta, frames, offs)
 
 
 def _resume_key(m: dict) -> dict:
@@ -752,22 +760,68 @@ def _resume_whole_frames(out: Path) -> set[int]:
     return {int(r["_frame"]) for r in parsed[: last + 1] if r and "_frame" in r}
 
 
-def _finish_proposals(out: Path, meta_path: Path, meta: dict, frames) -> None:
-    """Completion record: every requested frame has its marker; the file's sha256 (hashed from
-    the bytes checked). Written last, atomically; consumers require ``complete``."""
+def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
+    """Hard-fail unless the dump holds exactly the requested ``frames``: each frame's rows
+    (``seg``/``f`` resolving to that frame) followed by ONE ``_frame`` marker whose ``n`` equals
+    the rows before it, every requested frame marked once, no other frame, no trailing rows."""
+    pending: list[int] = []
+    seen: set[int] = set()
+    for k, ln in enumerate(blob.decode("utf-8").splitlines(), 1):
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        if "_frame" in r:
+            g = int(r["_frame"])
+            if g in seen:
+                raise SystemExit(f"line {k}: frame {g} marked twice")
+            if int(r.get("n", -1)) != len(pending):
+                raise SystemExit(
+                    f"line {k}: frame {g} marker says {r.get('n')} rows, {len(pending)} precede it"
+                )
+            if any(p != g for p in pending):
+                raise SystemExit(
+                    f"line {k}: rows of another frame precede frame {g}'s marker"
+                )
+            seen.add(g)
+            pending = []
+            continue
+        if r.get("seg") not in offsets:
+            raise SystemExit(f"line {k}: segment {r.get('seg')!r} is not in this game")
+        pending.append(offsets[r["seg"]] + int(r["f"]))
+    if pending:
+        raise SystemExit(f"{len(pending)} trailing rows with no marker")
+    want = set(frames)
+    if seen != want:
+        raise SystemExit(
+            f"markers {len(seen)} != requested {len(want)} "
+            f"(missing {len(want - seen)}, extra {len(seen - want)})"
+        )
+
+
+def _finish_proposals(
+    out: Path, meta_path: Path, meta: dict, frames, offsets: dict[str, int]
+) -> None:
+    """Completion record, written last and atomically; consumers require ``complete``. Checks
+    the dump row by row (``check_proposal_rows``) on the same bytes it hashes."""
     blob = out.read_bytes()
-    marked = {
-        int(json.loads(ln)["_frame"])
-        for ln in blob.decode("utf-8").splitlines()
-        if ln.strip() and "_frame" in ln
-    }
-    lacking = set(frames) - marked
-    if lacking:
-        raise SystemExit(f"{out}: {len(lacking)} requested frames have no marker")
+    try:
+        check_proposal_rows(blob, frames, offsets)
+    except SystemExit as e:
+        raise SystemExit(f"{out}: {e}") from None
     meta |= {"complete": True, "jsonl_sha256": hashlib.sha256(blob).hexdigest()}
     tmp = meta_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(meta, indent=1))
     os.replace(tmp, meta_path)
+
+
+def active_grid(gj: dict, stride: int, ko_guard_s: float) -> list[int]:
+    """``propose --frames active --stride N`` frames (no bursts, no cap): every Nth frame of
+    the in-play halves, past each kickoff guard. The replay checks dumps against this."""
+    return [
+        g
+        for lo, hi in in_play_ranges(gj, ko_guard_s)
+        for g in range(lo, hi + 1, stride)
+    ]
 
 
 def load_props(path: Path, offsets: dict[str, int], field: str = "conf"):
