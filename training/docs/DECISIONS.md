@@ -53,8 +53,16 @@ orchestrating session, so they are recorded here as relayed. No code changes wit
    renderer does not change until a planner that keeps to the limit is adopted.
 3. Mark agreed to label the 800 development-benchmark truth frames (200 on each of four
    non-gate games) after the Niagara Falls and Chili Vortex gate sets. A venue check made
-   later the same day moved one of the four to reported-only and named a fifth game, so 200
-   further labels are wanted. Those are not covered by this agreement.
+   later the same day moved one of the four (BU15 06.07) to reported-only and named a fifth
+   game, `heat__2026.05.28_vs_Fairport_away`. Mark then agreed to label 200 frames on it as
+   well: 1,000 in all.
+
+**The gate after the venue check (orchestrating session, 2026-12-06).** The check found that
+BU15 06.07, a fit game, looks to be at the same park as the Chili Vortex 07.06 gate game. The
+gate stays as written. Its rule is about truth, not venue; detector training already includes
+that park; and a home park filmed again and again is the real deployment. The Chili Vortex
+score carries the caveat "venue seen in training, labels not". In the design's own
+development benchmark, BU15 is reported and decides nothing.
 
 **How to apply.** The design document carries the limits, the benchmark and the experiment
 order. Nothing in it changes a running gate arm: a chain that comes out of it is recorded as a

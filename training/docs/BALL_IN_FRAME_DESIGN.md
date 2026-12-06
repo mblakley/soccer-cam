@@ -714,7 +714,7 @@ Every design experiment runs here first. Only finalists reach the gate.
   | `heat__2026.05.30_vs_Fairport_away` | Decides | Fit game of EXP-BALL-79; its 200 labels are EXP-BALL-80's |
   | `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` | Decides | Most recent qualifying game |
   | `heat__2026.06.06_vs_Lakefront_SC_Sullivan_away` | Decides | Second most recent qualifying game |
-  | `heat__2026.05.28_vs_Fairport_away` | Decides, once labelled | Third most recent qualifying game |
+  | `heat__2026.05.28_vs_Fairport_away` | Decides | Third most recent qualifying game |
   | `heat__2026.06.07_vs_BU15_-_Flaitz_away` | Reported only | Fit game of EXP-BALL-79, at a gate game's venue (below) |
 
   - **Decides** means the game's frames enter the pooled difference that adopts or rejects an
@@ -756,7 +756,7 @@ Every design experiment runs here first. Only finalists reach the gate.
     shared, so the gate rule as written holds. But an arm chosen partly on BU15 would be
     chosen partly on that gate game's venue, and the gate would then say less about a field
     the chain has not seen. Its labels are still collected, for EXP-BALL-80, and its row is
-    printed. Whether its use as a fit game matters to the gate is for the gate's owners.
+    printed. The gate itself stays as written (section 8).
   - Limits of the check: one frame per game, judged by eye. It separates venues that look
     different. It cannot tell two pitches of one park apart, so a doubtful case is treated as
     the same venue.
@@ -776,9 +776,10 @@ Every design experiment runs here first. Only finalists reach the gate.
   - Agreed: Mark agreed to label 800 frames after the Niagara Falls and Chili Vortex gate
     sets (relayed 2026-12-06). That covers the two fit games, Hilton 06.08 and Lakefront SC
     Sullivan 06.06: about 800 clicks, 50 to 60 minutes at the rate EXP-BALL-80 assumed.
-  - New, and not yet agreed: 200 more on Fairport 05.28, about 15 minutes. It replaces BU15
-    in the deciding pool. Until it is labelled the pool is three games, about 525 scored
-    frames, and the smallest detectable difference is the three-game row below.
+  - Added after the venue check, and agreed: 200 more on Fairport 05.28, about 15 minutes
+    (Mark, relayed 2026-12-06). It replaces BU15 in the deciding pool. 1,000 frames in all,
+    of which 400 are EXP-BALL-80's. If a decision is ever taken before all four are
+    labelled, it uses the row below for the games it has.
 - **Score.** End to end through the product chain and the renderer's own per-frame view, by
   the gate scorer's code: in-frame share per game and pooled, plus S1 to S8.
 - **Comparing arms.** Paired on the same frames, exact sign test on the discordant frames.
@@ -895,6 +896,10 @@ model's chain, never to the running gate.
   game (section 6, found 2026-12-06 after section 3.2 was written). Section 3.2 read miss
   shares and distances there; it fitted nothing. From here on BU15 is reported only and
   enters no decision.
+- The gate itself stays as written (Orchestrator, 2026-12-06; DECISIONS 2026-12-06). Its rule
+  is about truth, not venue; detector training already includes that park; and a home park
+  filmed again and again is the real deployment. The Chili Vortex score carries the caveat
+  "venue seen in training, labels not".
 - Training targets: human labels only. Candidates, tracks, person boxes, whistles and physics
   are inputs. No stage is trained on another model's output.
 - Motion-model constants come from published measurements and from human-labelled sequences on
@@ -913,12 +918,11 @@ model's chain, never to the running gate.
 
 Still open:
 1. Whether 5% is the right size for "a little black". It is a proposal until Mark sees it.
-2. 200 more truth labels, on Fairport 05.28, so that four games decide after BU15 moved to
-   reported only (section 6). Not yet asked of Mark.
-3. Dense candidates on Hilton 06.08, Lakefront SC Sullivan 06.06 and Fairport 05.28, once GPU
-   time is free.
-4. Whether BU15's use as a fit game matters to the gate, given its venue. For the gate's
-   owners.
+2. Dense candidates on Hilton 06.08, Lakefront SC Sullivan 06.06 and Fairport 05.28, once GPU
+   time is free. Until then E0 and E0b are a screen only.
+
+Answered after the venue check (2026-12-06): Mark agreed to the 200 labels on Fairport 05.28,
+and the Orchestrator ruled that the gate stays as written (section 8).
 
 Done since draft 1: the venue check (section 6), and the DECISIONS entry of 2026-12-06 for
 the relayed quotes and answers.
@@ -966,7 +970,7 @@ now describe one design. The table records where the drafts differed.
 | Tightness guard | S7: the view may not simply stay wide | None | S7 kept | Without it, widening buys in-frame share |
 | Black | At most 5% of the frame | None at all | 5% | Mark: "Allow a little black" |
 | Vertical framing | Left in the renderer | Moved into the planner | The second design's | The planned view should be the scored and rendered view |
-| Benchmark size | 4 games, 800 labels | 5 games, 1,000 labels | 4 deciding games, 800 labels | Mark agreed to 800. The detectable difference moves from about 0.045 to about 0.04, which changes no decision here. After the venue check both designs report BU15 without letting it decide (section 6); 200 of this design's 800 are then new and not yet agreed |
+| Benchmark size | 4 games, 800 labels | 5 games, 1,000 labels | 4 deciding games, 800 labels | Mark agreed to 800. The detectable difference moves from about 0.045 to about 0.04, which changes no decision here. After the venue check both designs report BU15 without letting it decide (section 6), and Mark agreed to 200 more on the game that replaces it |
 | Benchmark guards | Venue rule | Also excludes same-opponent siblings of gate and held-out games; an independence check; a 0.93 target before a gate attempt | The second design's, added | Each closes a gap this design had |
 | Adoption rule | +0.05 | +0.03 with p < .05, no game lower by more than 0.05; non-inferiority for framing | The second design's | It matches EXP-BALL-80's rule and states the framing case properly |
 | Candidate quota per region | Yes | Not addressed | Kept | It is EXP-BALL-38's mechanism, and B's rectangle band needs it |
