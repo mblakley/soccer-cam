@@ -7,6 +7,136 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06 (b): Ball-in-frame design: how its experiments decide, after an independent review
+
+**Context.** The entry below records Mark's goal and answers, and in its item 4 a first
+labelling rule. An independent review of the design's second draft found that rule and
+several others unsound. The orchestrating session asked for all findings to be fixed, with
+this guidance: no influence from held-out games; name selector v7 for what it is; size
+decisions for the large steps the chain needs (+0.08 to +0.10), report "inconclusive" apart
+from "failed", do not spend Mark's time to resolve +0.03; and make the readiness check pass
+a chain truly at 0.93 with high probability. This entry records what the design now says
+(`BALL_IN_FRAME_DESIGN.md`, draft 3). It replaces item 4's second half; Mark's words in that
+item stand. No code changes with this entry.
+
+**Decisions.**
+1. **Clean chain only.** Design decisions are made on a detector and selector trained on a
+   person's labels (the arms the release gate allows to pass, DECISIONS 2026-12-05 (b)).
+   Selector v7 was trained on a reference model's track snapped to candidates, so a result
+   on a v7 chain is a screen and adopts nothing.
+2. **No held-out influence.** No prior, constant or rule of the design comes from a
+   measurement on a gate or held-out game. Restart places come from the Laws of the Game,
+   motion limits from published measurements, and fitted values from human labels on
+   non-gate games. A tile recipe is chosen on development games and frozen before the gate.
+   The shipped search keeps its constants, some tuned on held-out games, only as the fixed
+   base that new arms are compared with.
+3. **Labelling.** A frame is skipped in a comparison only when the two arms' views are
+   identical to the scorer. Every other frame is unresolved until a person labels it;
+   nothing is imputed. Early stops are defined on the least and most favourable completion
+   of the unlabelled frames, game by game.
+4. **Two sets.** Each deciding game's 200 list frames are split into a working set (100)
+   for all arm comparisons and a confirmation set (100) that stays unlabelled until one
+   finalist chain is frozen, and is read once.
+5. **Three outcomes, sized for large steps.** Adopted: at least +0.03 pooled, p < .05 by a
+   block test fixed in advance, no deciding game lower by more than 0.08, smoothness guards
+   met. Dropped: the interval's upper end is below +0.03, or a guard fails. Otherwise
+   inconclusive. About 350 scored working frames find a true +0.08 in 76% to 97% of
+   runs and a true +0.03 in 15% to 26%; that is accepted. Framing and cost changes adopt on
+   non-inferiority at −0.05. The per-game guard was −0.05 and the framing margin −0.02 in
+   the second draft; neither was Mark's number, and each change carries its arithmetic in
+   the design.
+6. **Readiness before a gate attempt.** The finalist is ready at 166 of 175 scored
+   confirmation frames, or 319 of 350 after the second batch. A chain truly at 0.93 is
+   declared ready 92% of the time, one truly at 0.90 27% of the time. The gate remains the
+   release test.
+7. **Tilt.** A ninth smoothness guard, S9, binds tilt: at most 15°/s, with tilt rate,
+   acceleration and reversals not above the frozen baseline. It is new and Mark has not seen
+   it; like the 5% black cap, it is a proposal until he does. Baselines are frozen per game
+   before any challenger, and a missing or violated guard stops a deciding run.
+8. **A reported-only game steers nothing.** BU15 06.07 cannot satisfy a prerequisite, set a
+   value or veto an arm.
+
+**Rulings on these (orchestrating session, 2026-12-06, after reading draft 3).** S9 is
+accepted as a proposal, like the 5% black cap, and Mark is being told. The per-game guard of
+−0.08 and the framing margin of −0.05 are accepted, with one condition: an arm adopted on
+non-inferiority must also deliver what it is for by a margin declared before it runs, so it
+cannot give up in-frame share for nothing. The design declares hunting halved for the
+offline planner and detection time a quarter lower for a tile recipe. The two asks outside
+the 1,000 list frames go to the orchestrating session when their trigger fires.
+
+**Mark's time.** The lists cost at most 57 minutes: nothing before the screen, at most 29
+minutes for all comparisons together, then 14 minutes, and 14 more only if the first
+confirmation batch is undecided. Two asks are outside the 1,000 list frames he agreed to and
+are put to him only if their trigger fires: 300 consecutive frames (about 21 minutes) to
+tell detection from planning, and at most 180 (about 13 minutes) for labelled flights.
+
+## 2026-12-06: Ball-in-frame design: Mark's goal, the constraints that serve it, and three answers
+
+**Context.** A design for keeping the ball in the rendered frame was written on 2026-12-06
+(`BALL_IN_FRAME_DESIGN.md`). While it was written, Mark stated the goal and its constraints,
+and answered questions the design raised. His words reached the designing session through the
+orchestrating session, so they are recorded here as relayed. No code changes with this entry.
+
+**The goal and constraints (Mark, 2026-12-06, relayed).**
+- "The goal is to be able to have broadcast style footage that smoothly follows the ball
+  continuously".
+- "I want you to evaluate the full design, with the constraints I have outlined and
+  documented - physics based, continuity, keeping the ball basically in frame."
+- "I prefer a standard, best practice design, but if you come up with something novel to try,
+  go ahead!"
+- "the ball can't teleport, it follows physics, it is probably close to the cluster of
+  players".
+- "It's important to have continuity over time - each new frame is preceded by the ball
+  location(and framing) of the previous frame".
+- "Physics plays a big part in this - the ball can be kicked hard and travel quickly, but
+  there's probably a max speed. The geometry of the field determines how quickly the ball can
+  move across a 2D space. Gravity determines how the ball falls out of the air."
+- "The other constraints (physics, field outline, rules of soccer affecting what happens when
+  the ball goes out of bounds) and documented experiments are to provide the best chance of
+  reaching the goal and not being distracted by things that are actively detracting from it".
+- On ball labels that lie outside the field outline: "Those balls are outside of the field
+  outline because the ball was kicked out of bounds", and "So it's the game ball, it is just
+  coming out of bounds, or coming back in (throw in or corner kick or goal kick)".
+
+**What follows from them.**
+- In-frame share stays the one release metric. Smooth, continuous camera motion is a required
+  co-metric with limits declared before use.
+- The field outline is evidence, never a hard filter on the ball. The game ball leaves it at
+  every throw-in, corner and goal kick, and the camera must keep it in frame there.
+- Physics, the outline and the rules of soccer are priors that serve the goal. None is an
+  objective of its own.
+
+**Three answers (Mark, 2026-12-06, relayed).**
+1. Smoothness limits S1 to S8 as the design proposes them: "Use the proposed numbers".
+2. Black outside the panorama: "Allow a little black", in place of none. The size is not
+   Mark's: at most 5% of the output frame on any frame is the orchestrating session's
+   proposed number for "a little", and it stands until Mark sees it. This tightens the
+   2026-07-10 choice (STATUS, 2026-07-10 evening), where the camera stops at the source edge
+   and the extreme corner shows the black beyond it, and the renderer's 8° top cap. The
+   renderer does not change until a planner that keeps to the limit is adopted.
+3. Mark agreed to label the 800 development-benchmark truth frames (200 on each of four
+   non-gate games) after the Niagara Falls and Chili Vortex gate sets. A venue check made
+   later the same day moved one of the four (BU15 06.07) to reported-only and named a fifth
+   game, `heat__2026.05.28_vs_Fairport_away`. Mark then agreed to label 200 frames on it as
+   well: 1,000 in all.
+4. How that time is spent: "Just make sure you are asking me for labels that are valuable to
+   you - my time is valuable!" So the 1,000 is a ceiling, not a plan. No new label is asked
+   for until the existing labels have shown which stage loses the frames. A comparison of
+   two arms labels only frames where their views differ. A level is read in batches of 50 a
+   game with a stopping rule fixed beforehand. Every ask states its frame count and minutes
+   first.
+
+**The gate after the venue check (orchestrating session, 2026-12-06).** The check found that
+BU15 06.07, a fit game, looks to be at the same park as the Chili Vortex 07.06 gate game. The
+gate stays as written. Its rule is about truth, not venue; detector training already includes
+that park; and a home park filmed again and again is the real deployment. The Chili Vortex
+score carries the caveat "venue seen in training, labels not". In the design's own
+development benchmark, BU15 is reported and decides nothing.
+
+**How to apply.** The design document carries the limits, the benchmark and the experiment
+order. Nothing in it changes a running gate arm: a chain that comes out of it is recorded as a
+new arm before it is scored on any gate game.
+
 ## 2026-12-05: ball_detect processes camera files with missing timing, and records how much was estimated
 
 **Context.** Damaged camera recordings are normal in this product: a frame can arrive with no
