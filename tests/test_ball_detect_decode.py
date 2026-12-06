@@ -902,6 +902,33 @@ def test_a_pc_asleep_does_not_count_toward_the_no_progress_bound(monkeypatch):
     assert container.closed_by == ["ball-detect-decode"]
 
 
+def test_a_decode_error_reaches_the_caller_even_if_it_cannot_be_queued(
+    monkeypatch,
+):
+    """If queueing the error itself fails, the thread still ends, and the
+    caller gets the decode error itself, so corruption handling still sees
+    it."""
+
+    class CannotQueueTheError(queue.Queue):
+        def put(self, item, block=True, timeout=None):
+            if isinstance(item, ball_detector._DecodeFailed):
+                raise RuntimeError("the queue broke")
+            super().put(item, block, timeout)
+
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=CannotQueueTheError, Full=queue.Full, Empty=queue.Empty),
+    )
+    container = FakeContainer(3, fail_at=2)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0)
+    assert [next(frames).index for _ in range(2)] == [0, 1]
+    with pytest.raises(av.InvalidDataError):
+        next(frames)
+    assert container.closed_by == ["ball-detect-decode"]
+    assert not _decode_threads()
+
+
 def test_close_drops_a_kept_failure():
     frames = decoded_frames(lambda: FakeContainer(1, fail_at=0), lambda i: True, 20.0)
     with pytest.raises(av.InvalidDataError):
