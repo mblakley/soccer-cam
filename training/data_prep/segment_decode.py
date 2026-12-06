@@ -105,6 +105,23 @@ def iter_frames_from_segments(
             )
 
 
+def segment_frame_counts(game_dir, segments) -> dict[str, int | None]:
+    """``{seg: frames}``: each raw clip's presentation-order frame count (packets with a PTS,
+    the count strict decoding compares), by demuxing only -- no decode. None: clip missing."""
+    import av  # noqa: PLC0415
+
+    out: dict[str, int | None] = {}
+    for s in segments:
+        clip = Path(game_dir) / f"{s['seg']}.mp4"
+        if not clip.exists():
+            out[s["seg"]] = None
+            continue
+        with av.open(str(clip)) as c:
+            v = c.streams.video[0]
+            out[s["seg"]] = sum(1 for p in c.demux(v) if p.pts is not None)
+    return out
+
+
 class FrameCountMismatch(RuntimeError):
     """A clip holds another number of frames than its segment declares (strict decoding)."""
 

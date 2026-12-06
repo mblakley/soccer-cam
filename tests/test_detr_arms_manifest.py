@@ -530,6 +530,8 @@ def _fake_rfdetr(monkeypatch):
             RFDETRSmall.predicted.append(len(imgs))
             return []
 
+    # the load check reads the checkpoint with torch; it has its own test
+    monkeypatch.setattr(clp, "check_loaded_state", lambda model, weights: None)
     mod = types.ModuleType("rfdetr")
     mod.RFDETRSmall = RFDETRSmall
     assets = types.ModuleType("rfdetr.assets")
@@ -919,3 +921,49 @@ def test_two_first_halves_are_refused():
                          h | {"phase": "first_half", "start": ["s", 500], "end": ["s", 900]}]}  # fmt: skip
     with pytest.raises(SystemExit, match="halves not human-set"):
         clp.in_play_ranges(gj, 0.0)
+
+
+def test_loaded_state_must_be_the_checkpoints(tmp_path):
+    torch = pytest.importorskip("torch")
+
+    net = torch.nn.Linear(3, 2)
+    w = tmp_path / "ck.pth"
+    torch.save({"model": net.state_dict()}, w)
+    wrapper = type("W", (), {"model": type("C", (), {"model": net})()})()
+    clp.check_loaded_state(wrapper, str(w))  # found under wrapper.model.model
+    torch.save({"model": {"weight": net.weight.detach().clone()}}, w)  # no bias
+    with pytest.raises(SystemExit, match="loaded only partly"):
+        clp.check_loaded_state(wrapper, str(w))
+    other = {k: v.detach().clone() + 1 for k, v in net.state_dict().items()}
+    torch.save({"model": other}, w)  # a parameter left at another value
+    with pytest.raises(SystemExit, match="2 tensors differ"):
+        clp.check_loaded_state(wrapper, str(w))
+
+
+def _frames(monkeypatch, shape):
+    from training.data_prep import segment_decode
+
+    def fake(game_dir, segs, todo, rot, **k):
+        import numpy as np
+
+        for g in sorted(todo):
+            yield g, np.zeros(shape, np.uint8)
+
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", fake)
+
+
+def test_propose_refuses_a_frame_of_another_size(tmp_path, monkeypatch):
+    _frames(monkeypatch, (32, 64, 3))  # game.json says 64x64
+    lab = _Lab()
+    lab.detect = lambda imgs: [[] for _ in imgs]
+    with pytest.raises(SystemExit, match="decoded 64x32, the tiles are for 64x64"):
+        _propose(tmp_path, monkeypatch, lab, "--tile", "32", "--overlap", "0")
+    assert not (tmp_path / "B.jsonl.meta.json").read_text().count('"complete": true')
+
+
+def test_propose_refuses_a_missing_tile_result(tmp_path, monkeypatch):
+    _frames(monkeypatch, (64, 64, 3))
+    lab = _Lab()
+    lab.detect = lambda imgs: [[] for _ in imgs][:-1]  # one tile's result missing
+    with pytest.raises(ValueError, match="zip"):
+        _propose(tmp_path, monkeypatch, lab, "--tile", "32", "--overlap", "0")

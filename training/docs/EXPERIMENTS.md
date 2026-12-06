@@ -781,7 +781,13 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    Cleveland gets an empty `<game>.jsonl` (its validation targets are its human GT only, as in B's
    chain). The label counts are reported against the old directory for information; the guards
    above, not that comparison, decide.
-2. **Rebuild the tiles (CPU, about 1 h).**
+2. **Frame-count pre-step, then rebuild the tiles (CPU, about 1 h).** First, the same command
+   with `--frame-counts-only` (added 2026-12-06, review round 3): it demuxes every segment of
+   every game the build uses (no decode, no GPU) and refuses, naming every mismatch, unless each
+   clip's frame count is game.json's. Its output, `$C\tiles_link_verdicts.frame_counts.json`,
+   is part of the record. Strict decoding refuses a mismatched segment anyway; this finds it
+   before the build. The build repeats the check and stores the counts in its manifest
+   (`segment_frame_counts`).
 
    ```
    $py -m training.cli.detr_arms tiles --roots F:/Heat_2012s F:/Flash_2013s
@@ -834,6 +840,12 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    is not the tiles' (amended 2026-12-06, deploy review round 2). Checked locally with the real
    rfdetr 1.12.1 on the CPU on one Spencerport frame: `--device cuda` refused before any frame
    with no output; `--device cpu` recorded `cpu` and wrote exactly one frame marker.
+   With weights given, the loaded network must also hold exactly the checkpoint's `model` state
+   (same keys, every tensor equal; `check_loaded_state`), which does not depend on logging; the
+   log check stays as a second guard, with the rf-detr logger's level, `disabled` flag and any
+   global `logging.disable` lifted for the load. B's checkpoint passes (488 keys, all equal; read
+   locally with rfdetr 1.12.1, 2026-12-06). Two human-marked first halves are refused, and
+   strict decoding refuses a clip whose frame count is not game.json's (round 3).
    **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
    every 4th frame of each half's clip, and the clip starts at the first frame of the segment
    holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the

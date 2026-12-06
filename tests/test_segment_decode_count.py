@@ -54,3 +54,22 @@ def test_strict_decode_refuses_a_frame_count_mismatch(tmp_path):
     assert [
         g for g, _ in sd.iter_frames_from_segments(tmp_path, bad, [1], 0, hwaccel=False)
     ] == [1]
+
+
+def test_frame_counts_are_checked_for_every_game_before_refusing(tmp_path):
+    from training.cli import detr_arms as da
+
+    for g, n in (("a", 5), ("b", 4)):
+        (tmp_path / g).mkdir()
+        _clip(tmp_path / g / "s0.mp4", n)
+    cfg = [
+        {"game_id": g, "video": str(tmp_path / g / "x.mp4"),
+         "segments": [{"seg": "s0", "global_offset": 0, "frames": 5}]}
+        for g in ("a", "b")
+    ]  # fmt: skip
+    assert sd.segment_frame_counts(tmp_path / "a", cfg[0]["segments"]) == {"s0": 5}
+    assert da.check_frame_counts(cfg[:1]) == {"a": {"s0": 5}}
+    with pytest.raises(
+        SystemExit, match="1 segments differ.*b/s0: clip 4, game.json 5"
+    ):
+        da.check_frame_counts(cfg)

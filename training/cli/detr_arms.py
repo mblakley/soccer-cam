@@ -175,6 +175,27 @@ def verify_tile_manifest(
     return m, data
 
 
+def check_frame_counts(cfgs: list[dict]) -> dict[str, dict[str, int | None]]:
+    """Every segment of every game: its clip's frame count (demux only) must be game.json's.
+    All games are counted before refusing, so one run names every mismatch."""
+    from training.data_prep.segment_decode import segment_frame_counts  # noqa: PLC0415
+
+    counts, bad = {}, []
+    for c in cfgs:
+        got = segment_frame_counts(Path(c["video"]).parent, c["segments"])
+        counts[c["game_id"]] = got
+        bad += [
+            f"{c['game_id']}/{s['seg']}: clip {got[s['seg']]}, game.json {s['frames']}"
+            for s in c["segments"]
+            if got[s["seg"]] != int(s["frames"])
+        ]
+    if bad:
+        raise SystemExit(
+            f"{len(bad)} segments differ from game.json: " + "; ".join(bad)
+        )
+    return counts
+
+
 LINK_RECIPE_KEYS = ("min_k", "min_backed", "static_px", "min_moving_frac", "ko_guard_s")
 
 
@@ -247,6 +268,16 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
+    # before any decoding: every segment's frame count must be game.json's (strict decoding
+    # refuses a mismatch; finding one here costs a demux, not a partial build)
+    frame_counts = check_frame_counts(cfgs)
+    if a.frame_counts_only:
+        rec = Path(str(a.out) + ".frame_counts.json")
+        rec.write_text(json.dumps({"games": frame_counts, "ok": True}, indent=1))
+        print(
+            f"{len(frame_counts)} games: every segment's frame count is game.json's -> {rec}"
+        )
+        return
     excl = dd.TargetExclusions()  # the list's bytes, read once: hashed and parsed
     sources = {
         c["game_id"]: {
@@ -422,6 +453,7 @@ def cmd_tiles(a) -> None:
                 "excluded_targets": _exclusion_record(excl),
                 "provenance": dd.NON_CLEAN if a.allow_reference_track else dd.CLEAN,
                 "link_records": link_records,
+                "segment_frame_counts": frame_counts,
                 "label_sources_sha256": sources,
                 "images_sha256": {
                     s: _images_digest(out, s, d["images"]) for s, d in coco.items()
@@ -1095,6 +1127,12 @@ def main() -> None:
     t.add_argument("--neg-per-frame", type=int, default=1)
     t.add_argument("--min-box", type=float, default=8.0)
     t.add_argument("--out", required=True)
+    t.add_argument(
+        "--frame-counts-only",
+        action="store_true",
+        help="only check every segment's frame count against game.json (demux, no decode); "
+        "writes <out>.frame_counts.json",
+    )
     t.add_argument(
         "--expect-link-pins",
         default=None,
