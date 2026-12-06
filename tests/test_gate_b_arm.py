@@ -104,6 +104,8 @@ COUNTS = {
 
 
 def test_choose_stages_publishes_and_verifies(arm, monkeypatch):
+    # the score-map path, for the round that re-dumps hn4 under the fixed decoder/device
+    monkeypatch.setattr(arm, "HN4_ARMS", True)
     _stub_choose(arm, monkeypatch, COUNTS)
     arm.choose()
     runs = list((arm.OUT / "runs").iterdir())
@@ -200,6 +202,7 @@ def test_verify_refuses_changed_or_missing_outputs(arm, monkeypatch):
 
 
 def test_verify_refuses_changed_score_map(arm, monkeypatch):
+    monkeypatch.setattr(arm, "HN4_ARMS", True)
     _stub_choose(arm, monkeypatch, COUNTS)
     arm.choose()
     arm.MAP_GATE.write_text("{}")
@@ -608,7 +611,14 @@ def test_props_b_supersedes_a_dump_from_before_the_list(selb, monkeypatch, tmp_p
     g = selb.ALLOWLIST[0]
     (selb.OUT / f"props_{g}.inputs.json").write_text(
         json.dumps(
-            {"game_id": g, "checkpoint_sha256": "ck", "tile": 560, "floor": 0.05}
+            {
+                "game_id": g,
+                "checkpoint_sha256": "ck",
+                "tile": 560,
+                "floor": 0.05,
+                "decoder": "software",
+                "device": "cuda",
+            }
         )
     )
     (selb.OUT / f"props_{g}.jsonl").write_text("{}")
@@ -702,6 +712,7 @@ def test_score_map_problems(arm, tmp_path):
 
 def test_choose_publishes_nothing_when_a_staged_output_is_invalid(arm, monkeypatch):
     """Old code published first and validated only the selector, after the completion record."""
+    monkeypatch.setattr(arm, "HN4_ARMS", True)
     _stub_choose(arm, monkeypatch, COUNTS)
     monkeypatch.setattr(
         arm, "fit_map", lambda gids: {"breakpoints": [[0, 0.5], [1, 1]]}
@@ -985,7 +996,13 @@ def test_train_refuses_a_label_table_its_inputs_do_not_give(
     assert "targets are not the ones" in selb.LOG.read_text()
 
 
-def _hn4_dump(gdir, game_dir=None, parts=("part_0000000_0000004.pkl",)):
+def _hn4_dump(
+    gdir,
+    game_dir=None,
+    parts=("part_0000000_0000004.pkl",),
+    decoder="software",
+    device="cuda",
+):
     import pickle
 
     d = gdir / "cand_hn4"
@@ -995,7 +1012,7 @@ def _hn4_dump(gdir, game_dir=None, parts=("part_0000000_0000004.pkl",)):
     (d / "meta.json").write_text(
         json.dumps(
             {"schema": "fullgame_candidates/1", "game_dir": str(game_dir or gdir),
-             "parts": list(parts)}
+             "parts": list(parts), "decoder": decoder, "device": device}
         )
     )  # fmt: skip
 
@@ -1020,3 +1037,112 @@ def test_hn4_frames_refuses_another_games_dump(arm, tmp_path):
     (arm.FIT[g] / "cand_hn4" / "meta.json").unlink()
     with pytest.raises(SystemExit):
         arm.hn4_frames(arm.FIT[g])
+
+
+@pytest.mark.parametrize(
+    "decoder,device", [(None, None), ("nvdec", "cuda"), ("software", "cpu")]
+)
+def test_hn4_frames_refuses_a_dump_with_another_or_no_decoder_device(
+    arm, decoder, device
+):
+    """Review 2026-12-06: decode pixels and precision paths can flip detections near the floor,
+    so hn4's candidates count only when made with the fixed software decoder on cuda and say so
+    (the existing dumps record neither)."""
+    g = next(iter(arm.FIT))
+    _hn4_dump(arm.FIT[g], decoder=decoder, device=device)
+    with pytest.raises(SystemExit) as e:
+        arm.hn4_frames(arm.FIT[g])
+    assert e.value.code == 3
+
+
+def _flag(args, name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def test_props_and_detect_fix_and_bind_decoder_device_and_weights(
+    selb, arm, monkeypatch, tmp_path
+):
+    """Review 2026-12-06: both proposal producers run with the software decoder on cuda and the
+    checkpoint pinned by content, and each production record names the decoder and device."""
+    g = selb.ALLOWLIST[0]
+    monkeypatch.setattr(selb, "games", lambda: [(g, tmp_path, 1)])
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    calls = []
+
+    def run(args, name, env=None, logdir=None):
+        calls.append(list(args))
+        if args[0] == "training.cli.clean_label_proposals":
+            Path(args[args.index("--out") + 1]).write_text("{}")
+        if args[0] == "training.cli.eval_detector":
+            Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "ensure_labels", lambda *a: None)
+    selb.props()
+    prop = next(c for c in calls if c[0] == "training.cli.clean_label_proposals")
+    assert _flag(prop, "--device") == "cuda" and "--no-hwaccel" in prop
+    assert _flag(prop, "--expect-weights-sha") == "ck"
+    rec = json.loads((selb.OUT / f"props_{g}.inputs.json").read_text())
+    assert rec["decoder"] == "software" and rec["device"] == "cuda"
+
+    monkeypatch.setattr(arm, "plan", lambda: None)
+    seen = []
+    monkeypatch.setattr(
+        arm, "run", lambda args, name, env=None: seen.append(list(args))
+    )
+    for gid in arm.FIT:
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
+    monkeypatch.setattr(arm.sg, "write_json_atomic", lambda p, o: None)
+    try:
+        arm.detect()
+    except (SystemExit, FileNotFoundError):
+        pass
+    d = seen[0]
+    assert _flag(d, "--device") == "cuda" and "--no-hwaccel" in d
+    assert _flag(d, "--expect-weights-sha") == arm.sg.sha256_file(arm.CKPT)
+    assert arm.detect_record("g", "ck", "p")["decoder"] == "software"
+
+
+def test_choose_without_the_hn4_arms_reads_no_hn4_dump_and_publishes_no_map(
+    arm, monkeypatch
+):
+    """Amendment 4 (2026-12-06): B_cal and hn4_v7 dropped (hn4 dumps record no decoder/device).
+    choose scores only B's arms, fits and publishes no score map, and its record verifies."""
+    assert arm.HN4_ARMS is False
+    _stub_choose(arm, monkeypatch, COUNTS)
+    monkeypatch.setattr(
+        arm, "fit_map", lambda gids: pytest.fail("fit_map read hn4's dumps")
+    )
+    monkeypatch.setattr(
+        arm, "hn4_frames", lambda gdir: pytest.fail("an hn4 dump was read")
+    )
+    arm.choose()
+    choice = json.loads(arm.CHOICE.read_text())
+    assert set(choice["pooled"]) == {"B_selB", "B_selB_window_ko", "B_raw_v7"}
+    assert choice["primary"] == "B_selB" and choice["score_map"] is None
+    assert choice["original_rule_pick"] is None
+    rec = json.loads(arm.COMPLETE.read_text())
+    assert rec["score_map"] is None and rec["score_map_sha256"] is None
+    assert not arm.MAP_GATE.exists()
+    assert arm.verify_problems() == []
+    # a record with a map, while B_cal is out of the round, does not verify
+    rec["score_map"] = str(arm.MAP_GATE)
+    arm.COMPLETE.write_text(json.dumps(rec))
+    assert any("amendment 4" in p for p in arm.verify_problems())
+
+
+def test_plan_without_the_hn4_arms_reads_no_hn4_dump(arm, monkeypatch):
+    monkeypatch.setattr(
+        arm, "hn4_frames", lambda gdir: pytest.fail("an hn4 dump was read")
+    )
+    monkeypatch.setattr(arm, "check_fit_games", lambda: None)
+    from training.cli import clean_label_proposals as clp
+
+    monkeypatch.setattr(clp, "in_play_ranges", lambda gj, ko: [(0, 800)])
+    for gid, gdir in arm.FIT.items():
+        (gdir / "game.json").write_text(json.dumps({"game_id": gid, "segments": []}))
+        (gdir / "ball_labels.jsonl").write_text("")
+    arm.plan()
+    for gid in arm.FIT:
+        p = json.loads((arm.OUT / f"plan_{gid}.json").read_text())
+        assert p["hn4_dump_sha256"] is None and p["frames_stride8"] > 0

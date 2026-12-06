@@ -47,6 +47,11 @@ ARMS = {
     ),
 }
 CKPT, OUT = ARMS["B"]
+# Every arm's proposals come from one fixed decoder and device, recorded in its production record:
+# NVDEC vs software decode differ in pixels and CUDA vs CPU in precision paths, so detections near
+# the floor can flip between them (review 2026-12-06). Software decode has no fallback to slip into.
+DEVICE = "cuda"
+DECODER = "software"
 LOG = OUT / "selB.log"
 A_RECIPE = [
     "window"
@@ -232,7 +237,14 @@ def props():
         p = OUT / f"props_{gid}.jsonl"
         dump = OUT / f"cands_{gid}.pkl"
         rec = OUT / f"props_{gid}.inputs.json"
-        want = {"game_id": gid, "checkpoint_sha256": ck, "tile": 560, "floor": 0.05}
+        want = {
+            "game_id": gid,
+            "checkpoint_sha256": ck,
+            "tile": 560,
+            "floor": 0.05,
+            "decoder": DECODER,
+            "device": DEVICE,
+        }
         if rec.exists():
             have = json.loads(rec.read_text(encoding="utf-8"))
             if have != want:
@@ -261,6 +273,11 @@ def props():
                     "Small",
                     "--weights",
                     str(CKPT),
+                    "--expect-weights-sha",
+                    ck,
+                    "--device",
+                    DEVICE,
+                    "--no-hwaccel",
                     "--game-dir",
                     str(d),
                     "--frames",
@@ -326,6 +343,8 @@ def props_a() -> None:
             "game_id": gid,
             "checkpoint_sha256": ck,
             "producer": "eval_detector --ckpt",
+            "decoder": DECODER,
+            "device": DEVICE,
         }
         have = json.loads(rec.read_text(encoding="utf-8")) if rec.exists() else None
         if dump.exists() and (have != want or produced_problems(gid, dump, want)):
@@ -350,7 +369,8 @@ def props_a() -> None:
                     "training.cli.eval_detector",
                     "--ckpt",
                     str(CKPT),
-                    "--require-cuda",
+                    *(["--require-cuda"] if DEVICE == "cuda" else []),
+                    "--no-hwaccel",
                     "--game-dir",
                     str(d),
                     "--gt-frames-only",

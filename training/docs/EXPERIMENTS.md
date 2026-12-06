@@ -1286,6 +1286,27 @@ inputs. These are parity and integrity fixes, not tuning choices.**
   writes a completion record. Publication is one-shot. The gate items run `b_arm.py verify` before
   they read anything.
 
+**Amendment 4 (2026-12-06 ~01:20, before any choose result exists): one fixed decoder and device;
+B_cal and hn4_v7 dropped from this round.**
+- **Why.** Hardware (NVDEC) and software decoding can differ in pixels, and CUDA and CPU
+  inference differ in precision paths. Either can flip detections near the 0.05 floor, so arms
+  are comparable only when made with the same decoder and device (review, 2026-12-06).
+- **Fixed and recorded.** Every proposal dump the arms are compared on is made with the software
+  decoder on cuda: `propose --no-hwaccel --device cuda --expect-weights-sha <B ckpt>` (B) and
+  `eval_detector --ckpt --require-cuda --no-hwaccel` (A). The decoder and device are in each dump's
+  production record, and a dump whose record differs is not reused. Each queue item checks its
+  checkpoint's sha256.
+- **hn4's whole-game dumps.** They were made with `dump_game_candidates`' defaults (NVDEC with a
+  software fallback, cuda when available) and record neither the decoder nor the device. They
+  feed only B_cal's score map and the hn4_v7 row, both information only (the pick is B_selB by
+  the 2026-12-05 amendment). This round therefore drops B_cal and hn4_v7: `b_arm.py` reads no
+  hn4 dump, fits and publishes no score map, and scores B_selB, its window knockout and B+v7.
+  A later round re-dumps hn4 on the two fit games with the fixed decoder and device recorded;
+  `hn4_frames` refuses any other dump.
+- **B's gate chains.** The product's detection step decodes in software (PyAV), and each chain
+  logged the CUDA provider in its own process. h1's 10,225 inferences took 8 h, a CUDA rate (CPU
+  measured 8.7 s per frame). These chains stand.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 
