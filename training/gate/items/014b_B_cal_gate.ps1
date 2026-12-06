@@ -2,7 +2,7 @@
 # (ball_select + plan_camera only). Scored by gate_score as B_cal.
 . G:\pipeline_work\test\gpuq\items\_env.ps1
 Need-Commit $NEED_SHA
-Need-Commit '4cb49fd8'  # the selector arm guards (fix/selector-arm-guards)
+Need-Commit 'eae6a3b2'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$gate\B_cal\score_map.json"
 Need-File "$gate\b_arm\choice.json"
 Need-File "$gate\gate_run.py"
