@@ -1857,7 +1857,9 @@ Orchestrator; review round 7).**
   - **Import.** `b_arm.py import-detect <dir> <gpu name>` adopts the finished dumps only when
     each is a complete propose run with detect's arguments (`DETECT_ARGS`), on the server's
     game.json (`game_json_sha256`) and the server plan's grid (`frames_sha256`), from B's
-    pinned checkpoint, on cuda. It then writes the same inputs and completion records detect
+    pinned checkpoint, on cuda, from the same recordings by content (each segment's
+    `store_versions.video_identity` sha256, recorded by propose and compared with the server's).
+    It then writes the same inputs and completion records detect
     writes, plus `B_<gid>.produced_on.json` naming the GPU. Then 008c's `detect` keeps them and
     `choose` runs as declared.
 - **Known mismatches that remain, disclosed rather than corrected:**

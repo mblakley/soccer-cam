@@ -410,7 +410,10 @@ def import_detect(src_dir: str, device_name: str):
     B's pinned checkpoint, on a cuda device. They are then copied in and recorded exactly as a
     detect run here records them (inputs, completion record), plus the producing GPU, so detect
     keeps them and choose reads them unchanged."""
-    from training.cli.clean_label_proposals import active_grid  # noqa: PLC0415
+    from training.cli.clean_label_proposals import (  # noqa: PLC0415
+        active_grid,
+        segment_identities,
+    )
 
     if not device_name.strip():
         fail("import-detect needs the producing GPU's name")
@@ -448,6 +451,15 @@ def import_detect(src_dir: str, device_name: str):
             != hashlib.sha256(json.dumps(grid).encode()).hexdigest()
         ):
             probs.append("made on other frames than this plan's grid")
+        # the recordings it decoded are this machine's, by content (round-9 review 3: a stale
+        # or re-encoded copy with the same names, sizes and frame counts would otherwise pass)
+        here = segment_identities(gdir, gj["segments"])
+        theirs = meta.get("segments") or {}
+        if theirs != here:
+            diff = sorted(
+                k for k in set(here) | set(theirs) if theirs.get(k) != here.get(k)
+            )
+            probs.append(f"made from other recordings of segments {diff[:5]}")
         if meta.get("legacy_resumed"):
             probs.append("a legacy resume")
         _, bad = sg.proposals_production(jl, DEVICE, DECODER, ck)

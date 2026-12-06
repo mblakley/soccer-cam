@@ -1737,10 +1737,21 @@ def test_import_detect_adopts_a_complete_propose_run_made_elsewhere(
     src = tmp_path / "from_fop"
     src.mkdir()
 
-    def make(gid, **over):
+    from training.data_prep import store_versions as sv
+
+    # recordings by content (the ledger itself is store_versions' own, tested there)
+    monkeypatch.setattr(
+        sv,
+        "video_identity",
+        lambda p: {"sha256": hashlib.sha256(Path(p).read_bytes()).hexdigest()},
+    )
+
+    def make(gid, seg_shas=None, **over):
         gdir = arm.FIT[gid]
         (gdir / "game.json").write_text(json.dumps({"game_id": gid, "segments": segs}))
         (gdir / "ball_labels.jsonl").write_text("")
+        for s in segs:
+            (gdir / f"{s['seg']}.mp4").write_bytes(f"{gid} {s['seg']}".encode())
         jl = src / f"B_{gid}.jsonl"
         jl.write_text("".join(json.dumps({"_frame": g}) + chr(10) for g in grid))
         meta = {
@@ -1757,6 +1768,11 @@ def test_import_detect_adopts_a_complete_propose_run_made_elsewhere(
                 (gdir / "game.json").read_bytes()
             ).hexdigest(),
             "frames_sha256": hashlib.sha256(json.dumps(grid).encode()).hexdigest(),
+            "segments": seg_shas
+            or {
+                s["seg"]: hashlib.sha256(f"{gid} {s['seg']}".encode()).hexdigest()
+                for s in segs
+            },
             "legacy_resumed": False,
             "complete": True,
             "jsonl_sha256": hashlib.sha256(jl.read_bytes()).hexdigest(),
@@ -1782,6 +1798,12 @@ def test_import_detect_adopts_a_complete_propose_run_made_elsewhere(
         with pytest.raises(SystemExit) as e:
             arm.import_detect(str(src), "RTX 3060 Ti")
         assert e.value.code == 3, over
+    # round-9 review 3: made from other copies of the recordings (same names, other bytes)
+    make(g, seg_shas={"s0": "0" * 64, "s1": "1" * 64})
+    with pytest.raises(SystemExit) as e:
+        arm.import_detect(str(src), "RTX 3060 Ti")
+    assert e.value.code == 3
+    assert "made from other recordings of segments ['s0', 's1']" in arm.LOG.read_text()
     make(g)
     m = json.loads((src / f"B_{g}.jsonl.meta.json").read_text())
     m["frames_sha256"] = "0" * 64

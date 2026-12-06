@@ -919,6 +919,9 @@ def cmd_propose(a) -> None:
         "game_json_sha256": hashlib.sha256(
             (game_dir / "game.json").read_bytes()
         ).hexdigest(),
+        # each segment recording by content (store_versions.video_identity), so a dump made
+        # from other copies of the recordings is told apart from one made from these
+        "segments": segment_identities(game_dir, gj["segments"]),
         "legacy_resumed": False,
         "complete": False,
     }
@@ -1058,6 +1061,21 @@ def cmd_propose(a) -> None:
 def _resume_key(m: dict) -> dict:
     """The fields a resumed dump's producer record must match."""
     return {k: v for k, v in m.items() if k not in ("complete", "jsonl_sha256")}
+
+
+def segment_identities(game_dir, segments) -> dict:
+    """``{seg: sha256}`` of each segment recording in ``game_dir`` by content
+    (store_versions.video_identity: a full sha256 once, kept in the game dir's ledger; sampled
+    on reuse), None for a segment whose recording is not there."""
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    gd = Path(game_dir)
+    return {
+        s["seg"]: sv.video_identity(gd / f"{s['seg']}.mp4")["sha256"]
+        if (gd / f"{s['seg']}.mp4").is_file()
+        else None
+        for s in segments
+    }
 
 
 def check_resumable(out: Path, old: dict, meta: dict) -> None:
