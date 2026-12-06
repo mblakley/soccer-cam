@@ -28,9 +28,14 @@ dependencies = [
     "pillow>=11.3.0",
     "numpy>=2.2.0",
     "opencv-python-headless>=4.13.0",
+    # One ONNX Runtime build per environment (the builds share the onnxruntime folder
+    # and cannot be installed together), from the default `ort` group below:
+    # Windows: DirectML (any DirectX 12 GPU: NVIDIA, AMD, Intel, Qualcomm).
+    # Linux: the CPU build (the default Docker image).
+    # The `cuda` extra swaps in the CUDA build: the Docker `-cuda` image, and the
+    # training tools on an NVIDIA GPU. uv refuses to install two builds together.
     # <1.25: 1.24.4 is verified on a GTX 1060 (Pascal). 1.32's CUDA extras bring CUDA 13,
     # which does not run there; 1.25-1.31 are untested (training/docs/DECISIONS.md, 2026-12-04).
-    "onnxruntime-gpu>=1.24.4,<1.25",
     "uvicorn>=0.42.0",
     "fastapi>=0.135.2",
     "python-multipart>=0.0.9",
@@ -38,6 +43,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# ONNX Runtime for an install without uv, which has no default group: one of
+# these (pip install ".[cpu]" on Linux, ".[directml]" on Windows, or ".[cuda]"),
+# since package metadata cannot say "this build unless that one was asked for".
+cpu = [
+    "onnxruntime>=1.24.4,<1.25; sys_platform == 'linux'",
+]
+directml = [
+    "onnxruntime-directml>=1.24.4,<1.25; sys_platform == 'win32'",
+]
+# The CUDA build for NVIDIA GPUs: the Docker `-cuda` image on Linux, the training
+# tools on Windows (they refuse to run without it). With uv it replaces the default
+# `ort` group: uv sync --no-default-groups --group dev --extra cuda
+cuda = [
+    "onnxruntime-gpu>=1.24.4,<1.25",
+]
 metrics = [
     "psutil>=5.9.0",
 ]
@@ -70,7 +90,7 @@ render-gpu = [
     "pyopencl>=2024.1",
 ]
 # Training-only extras. The core `[project] dependencies` already covers
-# the inference path (onnxruntime-gpu + opencv-python-headless + numpy +
+# the inference path (onnxruntime + opencv-python-headless + numpy +
 # av + pillow), so end-user installs don't need this.
 ml = [
     "torch>=2.7.0",
@@ -358,6 +378,14 @@ asyncio_mode = "strict"
 
 [tool.uv]
 index-strategy = "unsafe-best-match"
+# A bare `uv sync` installs the test tooling and the default ONNX Runtime.
+default-groups = ["dev", "ort"]
+# uv refuses to install two ONNX Runtime builds into one environment.
+conflicts = [
+    [{ group = "ort" }, { extra = "cuda" }],
+    [{ extra = "cpu" }, { extra = "cuda" }],
+    [{ extra = "directml" }, { extra = "cuda" }],
+]
 environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
 
 [[tool.uv.index]]
@@ -370,6 +398,12 @@ torch = { index = "pytorch-cu126" }
 torchvision = { index = "pytorch-cu126" }
 
 [dependency-groups]
+# The default ONNX Runtime: DirectML on Windows, the CPU build on Linux. The
+# `cuda` extra replaces it.
+ort = [
+    "onnxruntime-directml>=1.24.4,<1.25; sys_platform == 'win32'",
+    "onnxruntime>=1.24.4,<1.25; sys_platform == 'linux'",
+]
 # Installed by a bare `uv sync`. Everything needed to lint, format and run the
 # test suite lives here, so a fresh clone can verify itself with no extra
 # flags. Previously `ruff` sat only in the `dev` *extra*, so `uv sync` gave you

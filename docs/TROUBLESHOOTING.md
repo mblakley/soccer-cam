@@ -110,6 +110,27 @@ Video processing involves two main steps, both of which are generally fast:
 - **Very large files** (2+ hours of 4K panoramic video): processing can take 10-30 minutes. This is normal.
 - If processing appears completely stalled, check that FFmpeg is installed and accessible. The app requires FFmpeg for all video operations.
 
+### Ball detection says it is running on the CPU
+
+Ball detection is the slow step. On Windows it runs on the graphics card through DirectML, which
+works on any DirectX 12 GPU (NVIDIA, AMD, Intel or Qualcomm). When the GPU can't be used, the
+dashboard shows a banner and you get one notification naming the reason. Detection still
+finishes, but several times slower.
+- Update the graphics driver from the GPU maker's site, then restart the Soccer Cam service.
+- A PC whose only graphics adapter lacks DirectX 12 (very old GPUs, some remote-desktop sessions)
+  runs on the CPU.
+- In Docker, only an NVIDIA GPU can be used, with the `-cuda` image and the GPU passed to the
+  container (`--gpus all`). The default image runs on the CPU. The `-cuda` image is not yet
+  confirmed on an NVIDIA GPU; if it shows the CPU banner, please report it with the log.
+- After pulling a new image, recreate the container (`docker compose up -d --force-recreate`);
+  restarting it keeps the old image.
+- **"An NVIDIA GPU is available, but this is the CPU-only build"**: `latest` is now the CPU image.
+  With an NVIDIA GPU, change the image to `mblakley/soccer-cam:latest-cuda` and recreate the container.
+  Until `latest-cuda` is on Docker Hub (it is published once a run on an NVIDIA GPU has
+  accepted a CUDA image), build the CUDA variant yourself (`VARIANT: cuda` in
+  `docker-compose.yaml`) or keep running `latest` on the CPU; `cuda-candidate` is for
+  acceptance testing only.
+
 
 ## NTFY Notifications Not Arriving
 

@@ -23,11 +23,38 @@ on:
       - 'Dockerfile'
       - 'build_native_loader.py'
       - '.github/workflows/build-docker.yml'
+  # A manual run builds any branch and pushes only its dev-<sha> tags (no
+  # release tag moves): the image a GPU acceptance run tests before merging,
+  # and that promote-cuda-image later tags by digest.
+  workflow_dispatch:
+
+# bash -eo pipefail for every step: a failing command inside a pipeline (as
+# `docker push | tee`) fails the step.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    
+    outputs:
+      version: ${{ steps.get_version.outputs.version || steps.get_version_commit.outputs.version }}
+      build_number: ${{ steps.get_version.outputs.build_number || steps.get_version_commit.outputs.build_number }}
+    # Two variants from one Dockerfile (VARIANT build arg): the default tags are
+    # the small CPU image; the -cuda tags carry onnxruntime-gpu and the CUDA
+    # libraries for NVIDIA hosts. Each has its own size cap, so a change that
+    # grows an image fails here on purpose: raise the cap in the same PR, saying why.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cpu
+            suffix: ""
+            max_bytes: 300000000
+          - variant: cuda
+            suffix: "-cuda"
+            max_bytes: 2100000000
+
     steps:
     - uses: actions/checkout@v7
       with:
@@ -43,6 +70,8 @@ jobs:
         version=${GITHUB_REF#refs/tags/v}
         echo "VERSION=$version" >> $GITHUB_ENV
         echo "BUILD_NUMBER=0" >> $GITHUB_ENV
+        echo "version=$version" >> $GITHUB_OUTPUT
+        echo "build_number=0" >> $GITHUB_OUTPUT
         
     - name: Get version from commit
       id: get_version_commit
@@ -51,6 +80,8 @@ jobs:
         sha=$(git rev-parse --short HEAD)
         echo "VERSION=0.0.0" >> $GITHUB_ENV
         echo "BUILD_NUMBER=$sha" >> $GITHUB_ENV
+        echo "version=0.0.0" >> $GITHUB_OUTPUT
+        echo "build_number=$sha" >> $GITHUB_OUTPUT
     
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v4
@@ -64,33 +95,46 @@ jobs:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
         
-    - name: Build image (push except on pull requests)
+    # Every build is loaded and checked here first. This job pushes only the
+    # build's own dev-<sha> tag, once every check has passed; the publish job
+    # below moves the release tags, and only when both variants passed.
+    - name: Build image
       uses: docker/build-push-action@v7
       with:
         context: .
         file: ./video_grouper/Dockerfile
-        push: ${{ github.event_name != 'pull_request' }}
-        # An image that is not pushed has to be loaded into the local daemon
-        # for the check below to run it.
-        load: ${{ github.event_name == 'pull_request' }}
+        push: false
+        load: true
         tags: |
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:latest
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:${{ env.VERSION }}
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}
-        cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:buildcache
-        cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref={0}/soccer-cam:buildcache,mode=max', secrets.DOCKERHUB_USERNAME) || '' }}
+          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}
+        # The commit the image was built from: the publish job never moves a
+        # tag that holds an image of a later commit back to this one.
+        labels: |
+          org.opencontainers.image.revision=${{ github.sha }}
+        cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:buildcache${{ matrix.suffix }}
+        cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref={0}/soccer-cam:buildcache{1},mode=max', secrets.DOCKERHUB_USERNAME, matrix.suffix) || '' }}
         build-args: |
+          VARIANT=${{ matrix.variant }}
           VERSION=${{ env.VERSION }}
           BUILD_NUMBER=${{ env.BUILD_NUMBER }}
+
+    # The image build itself fails if its ONNX Runtime is not the variant's, and
+    # in the cuda variant if the CUDA provider cannot load (Dockerfile).
+    - name: Check the image size
+      run: |
+        size=$(docker image inspect -f '{{.Size}}' "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}")
+        case "$size" in ''|*[!0-9]*) echo "::error::could not read the image size: '$size'"; exit 1;; esac
+        echo "${{ matrix.variant }} image size: $(awk -v s="$size" 'BEGIN {printf "%.2f", s/1e9}') GB (cap $(awk 'BEGIN {printf "%.2f", ${{ matrix.max_bytes }}/1e9}') GB)"
+        if [ "$size" -gt ${{ matrix.max_bytes }} ]; then echo "::error::the ${{ matrix.variant }} image is over its size cap"; exit 1; fi
 
     # The seam-calibration page (/stitch) imports its toolkit by name. Loading it
     # in the image we just built proves numpy / cv2 are installed and that the
     # camera add-on is not in the image; it does not start a camera or the app.
     - name: Check the image carries the seam-calibration toolkit
       run: |
-        docker run --rm --entrypoint python           "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"           -c "from video_grouper.web import stitch_calibration as s; t = s.load_toolkit(); assert not t['errors'], t['errors']; assert t['calibration'] is None; print('toolkit ok')"
+        docker run --rm --entrypoint python           "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}"           -c "from video_grouper.web import stitch_calibration as s; t = s.load_toolkit(); assert not t['errors'], t['errors']; assert t['calibration'] is None; print('toolkit ok')"
         # And none of the add-on's files are anywhere in the image.
-        found=$(docker run --rm --entrypoint sh "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}" -c "find / -xdev \( -name stitch_apply.py -o -name seam_capture.py -o -name camsh.py \) 2>/dev/null")
+        found=$(docker run --rm --entrypoint sh "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}" -c "find / -xdev \( -name stitch_apply.py -o -name seam_capture.py -o -name camsh.py \) 2>/dev/null")
         if [ -n "$found" ]; then echo "camera add-on files in the image: $found"; exit 1; fi
 
     # Start the image with its own command, as a first boot with no config and
@@ -98,7 +142,7 @@ jobs:
     # startup failure fails the job.
     - name: Smoke-test the image's startup
       run: |
-        image="${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"
+        image="${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}"
         docker run -d --name smoke --network none "$image"
         trap 'docker logs smoke; docker rm -f smoke > /dev/null' EXIT
         for attempt in $(seq 1 60); do
@@ -114,3 +158,83 @@ jobs:
         done
         echo "::error::the dashboard did not answer within the startup window"
         exit 1
+
+    # The dev tag is the build's name in the registry, but it is not unique (every
+    # version-tag build is dev-0), so the publish job takes this run's pushed
+    # digest, never the tag.
+    - name: Push the build's dev tag
+      if: github.event_name != 'pull_request'
+      env:
+        IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+      run: |
+        # The digest the registry reported for this push, not a local lookup.
+        docker push "$IMAGE" | tee push.log
+        digest=$(grep -oE 'digest: sha256:[0-9a-f]{64}' push.log | tail -1 | cut -d' ' -f2)
+        if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::no pushed digest for $IMAGE: '$digest'"; exit 1; fi
+        mkdir -p digest
+        echo "$digest" > "digest/${{ matrix.variant }}"
+        echo "${{ matrix.variant }}: $IMAGE = $REPO@$digest" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Keep the pushed digest for the publish job
+      if: github.event_name != 'pull_request'
+      uses: actions/upload-artifact@v7
+      with:
+        name: digest-${{ matrix.variant }}
+        path: digest/${{ matrix.variant }}
+        if-no-files-found: error
+        retention-days: 1
+
+  # Release tags move after both variants built and passed their checks, so
+  # `latest` never moves while the CUDA image failed. Each ref writes only tags
+  # no other ref writes, so publishes of different refs never race:
+  #   main:       latest (CPU) and cuda-candidate (the CUDA image to accept)
+  #   v<version>: <version> (CPU)
+  # `latest-cuda` and `<version>-cuda` are set only by the promote-cuda-image
+  # workflow, once a run on an NVIDIA GPU has accepted an image (DECISIONS).
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # One publish at a time per ref, in the order GitHub starts them; a run of
+    # an older commit that publishes after a newer one moves nothing
+    # (scripts/move_image_tags.sh reads each tag's image revision first).
+    concurrency:
+      group: docker-publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0  # commit ancestry, for the newer-commit check
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Login to DockerHub
+      uses: docker/login-action@v4
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+    - name: Get the digests this run pushed
+      uses: actions/download-artifact@v8
+      with:
+        pattern: digest-*
+        path: digest
+        merge-multiple: true
+
+    # By digest: a dev tag can be overwritten by another run (every version-tag
+    # build is dev-0). Each tag is written and read back on its own; on any
+    # failure the tags already moved go back to what they held.
+    - name: Move this ref's tags
+      env:
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+        VERSION: ${{ needs.build.outputs.version }}
+      run: |
+        cpu=$(cat digest/cpu); cuda=$(cat digest/cuda)
+        case "$GITHUB_REF" in
+          refs/heads/main) tags=("cuda-candidate=$cuda" "latest=$cpu") ;;
+          refs/tags/v*) tags=("$VERSION=$cpu") ;;
+          *) echo "::error::no tags to publish for $GITHUB_REF"; exit 1 ;;
+        esac
+        bash scripts/move_image_tags.sh "$REPO" "$GITHUB_SHA" "${tags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

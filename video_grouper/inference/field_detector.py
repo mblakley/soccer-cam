@@ -29,6 +29,7 @@ import numpy as np
 import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.inference.providers import session_providers, session_status
 
 disable_ort_telemetry(ort)
 
@@ -42,11 +43,27 @@ def create_field_session(
     model_path: Path, use_gpu: bool = True
 ) -> ort.InferenceSession:
     """Create an ONNX inference session for the field keypoint model."""
-    providers: list[str] = []
-    if use_gpu:
-        providers.append("CUDAExecutionProvider")
-    providers.append("CPUExecutionProvider")
-    return ort.InferenceSession(str(model_path), providers=providers)
+    available = ort.get_available_providers()
+    providers = session_providers(available, use_gpu)
+    sess = ort.InferenceSession(str(model_path), providers=providers)
+    logger.info("field detect: ONNX session using %s", sess.get_providers())
+    status = field_session_status(sess, use_gpu)
+    if status["gpu_fallback"]:
+        logger.warning("%s", status["warning"])
+    return sess
+
+
+def field_session_status(
+    sess: ort.InferenceSession, use_gpu: bool = True, reset_during_run: bool = False
+) -> dict:
+    """Where the field session runs (``providers.session_status``)."""
+    return session_status(
+        "field detect",
+        sess,
+        ort.get_available_providers(),
+        use_gpu,
+        reset_during_run=reset_during_run,
+    )
 
 
 def _infer_keypoints(

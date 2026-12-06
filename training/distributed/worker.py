@@ -6,10 +6,10 @@ lock files on the shared filesystem. No single point of failure.
 Supports: labeling (GPU), tiling (CPU), or both.
 
 Usage:
-    uv run python -m training.distributed.worker
-    uv run python -m training.distributed.worker --label-only
-    uv run python -m training.distributed.worker --tile-only
-    uv run python -m training.distributed.worker --idle-threshold 300
+    uv run --no-sync python -m training.distributed.worker
+    uv run --no-sync python -m training.distributed.worker --label-only
+    uv run --no-sync python -m training.distributed.worker --tile-only
+    uv run --no-sync python -m training.distributed.worker --idle-threshold 300
 """
 
 import argparse
@@ -17,6 +17,7 @@ import glob as glob_mod
 import logging
 import os
 import socket
+import sys
 import time
 from pathlib import Path
 
@@ -211,24 +212,19 @@ def find_untiled_segments() -> list[tuple[str, str, Path]]:
 def do_label(game_id: str, video_path: Path):
     """Label one segment."""
     try:
-        from training.distributed.label_job import process_segment
+        from training.distributed.label_job import (
+            open_labeling_session,
+            process_segment,
+        )
     except ImportError:
-        from label_job import process_segment
-
-    import onnxruntime as ort
+        from label_job import open_labeling_session, process_segment
 
     model = Path(MODEL_PATH)
     if not model.exists():
         logger.error("Model not found: %s", MODEL_PATH)
         return
 
-    providers = [
-        "CUDAExecutionProvider",
-        "DmlExecutionProvider",
-        "CPUExecutionProvider",
-    ]
-    sess = ort.InferenceSession(str(model), providers=providers)
-    logger.info("ONNX providers: %s", sess.get_providers())
+    sess = open_labeling_session(model)
 
     output_dir = Path(LABELS_DIR) / game_id
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -356,8 +352,10 @@ def do_train(job: dict):
 
     config = job.get("config_path", "")
     logger.info("Training with config: %s", config)
+    # This interpreter, not ``uv run``: a plain ``uv run`` syncs the default groups,
+    # which would swap the server's CUDA ONNX Runtime for DirectML.
     result = subprocess.run(
-        ["uv", "run", "python", "-m", "training.train", "--config", config],
+        [sys.executable, "-m", "training.train", "--config", config],
         capture_output=True,
         text=True,
     )

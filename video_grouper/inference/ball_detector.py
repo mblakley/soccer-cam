@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -30,6 +31,11 @@ from video_grouper.inference.iso_warp import (
     native_iso_warp,
 )
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.inference.providers import (
+    gpu_providers,
+    nvidia_gpu_visible,
+    session_providers,
+)
 
 disable_ort_telemetry(ort)
 
@@ -85,19 +91,13 @@ def create_session(
 ) -> ort.InferenceSession:
     """Create an ONNX inference session.
 
-    Provider order when ``use_gpu`` is True: CUDA (onnxruntime-gpu wheel), then
-    DirectML (onnxruntime-directml wheel), then CPU. Only providers the installed
-    wheel actually offers are requested. ``sess_options`` from
+    Provider order when ``use_gpu`` is True: CUDA, then DirectML, then CPU
+    (:mod:`video_grouper.inference.providers`). Only providers the installed
+    runtime actually offers are requested. ``sess_options`` from
     :func:`placement_session_options` turns on the profiling that
     :func:`node_placement` reads after the first inference.
     """
-    available = set(ort.get_available_providers())
-    providers: list[str] = []
-    if use_gpu:
-        for p in GPU_PROVIDERS:
-            if p in available:
-                providers.append(p)
-    providers.append("CPUExecutionProvider")
+    providers = session_providers(ort.get_available_providers(), use_gpu)
 
     extra = {"sess_options": sess_options} if sess_options is not None else {}
     sess = ort.InferenceSession(str(model_path), providers=providers, **extra)
@@ -108,7 +108,6 @@ def create_session(
     return sess
 
 
-GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
 PROFILE_DIR_PREFIX = "soccer-cam-ort-placement-"
 # Operators that carry a detector's compute. Shape and copy nodes on the CPU are
 # normal on a GPU run; these on the CPU are not.
@@ -228,18 +227,25 @@ def execution_status(
     while the nodes run on the CPU; ``placement`` (from :func:`node_placement`)
     catches that: no node on a GPU provider, or most compute nodes on the CPU.
 
+    On Windows, a GPU wanted from a runtime that offers no GPU provider at all is
+    a fallback too: the Windows build always ships DirectML, so a CPU-only
+    onnxruntime there is a broken install. On Linux the CPU build is a choice (the
+    default Docker image), not a fallback, unless an NVIDIA GPU is exposed to it:
+    that is a GPU host running the CPU image, which needs the ``-cuda`` image.
+
     Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"placement"``
     when given and ``"warning"`` (a human-readable reason) when ``gpu_fallback``.
     """
-    requested = (
-        [p for p in GPU_PROVIDERS if p in set(ort.get_available_providers())]
-        if use_gpu
-        else []
-    )
+    available = list(ort.get_available_providers())
+    requested = gpu_providers(available) if use_gpu else []
     get_providers = getattr(session, "get_providers", None)
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
     active = list(get_providers())
+    cpu_build_on_nvidia = (
+        use_gpu and not requested and sys.platform == "linux" and nvidia_gpu_visible()
+    )
+    no_gpu_runtime = use_gpu and not requested and sys.platform == "win32"
     dropped = bool(requested) and not any(p in active for p in requested)
     on_cpu = (
         bool(requested)
@@ -253,11 +259,27 @@ def execution_status(
     status: dict = {
         "providers": active,
         "requested_gpu": requested,
-        "gpu_fallback": dropped or on_cpu,
+        "gpu_fallback": dropped or on_cpu or no_gpu_runtime or cpu_build_on_nvidia,
     }
     if placement is not None:
         status["placement"] = placement
-    if dropped:
+    if cpu_build_on_nvidia:
+        status["warning"] = (
+            "An NVIDIA GPU is available, but this is the CPU-only build of soccer-cam "
+            "(the default Docker image), so ball detection runs on the CPU. Switch to "
+            "the CUDA image (mblakley/soccer-cam:latest-cuda) and recreate the container "
+            "(until that tag is on Docker Hub, build the CUDA variant yourself, "
+            "VARIANT: cuda, or keep this image on the CPU). "
+            "Detection still works but is many times slower on the CPU."
+        )
+    elif no_gpu_runtime:
+        status["warning"] = (
+            "Ball detection wanted a GPU, but the installed ONNX Runtime build has no "
+            f"GPU provider (it offers {', '.join(available)}), so it is running on "
+            f"{', '.join(active)}. Reinstall soccer-cam to get the build with GPU "
+            "support. Detection still works but is many times slower on the CPU."
+        )
+    elif dropped:
         cuda = "CUDAExecutionProvider" in requested
         gpu = _gpu_name() if cuda else None
         cause = (

@@ -74,7 +74,7 @@ docker compose build
 docker compose up -d
 ```
 
-The image is GPU-capable: ball detection auto-detects an available CUDA GPU and otherwise falls back to CPU — the same image runs on either host. To expose a host GPU to the container, use `docker run --gpus all soccer-cam` or add the standard NVIDIA `deploy.resources.reservations.devices` block to your compose file. See [video_grouper/docs/docker/README.md](video_grouper/docs/docker/README.md) for prerequisites and verification.
+The image comes in two variants. The default (`mblakley/soccer-cam:latest` on Docker Hub, or `VARIANT: cpu` when you build it) is small and runs models on the CPU. **With an NVIDIA GPU, use the `-cuda` variant** (`mblakley/soccer-cam:latest-cuda`, or `VARIANT: cuda` in `docker-compose.yaml`) and expose the GPU with `docker run --gpus all` or the standard NVIDIA `deploy.resources.reservations.devices` block. If you already run `latest` with an NVIDIA GPU, switch to `latest-cuda`: `latest` is now the CPU image. Until `latest-cuda` is on Docker Hub (it is published once a run on an NVIDIA GPU has accepted a CUDA image), build the CUDA variant yourself (`VARIANT: cuda`) or run `latest` on the CPU; `cuda-candidate` is for acceptance testing only. See [video_grouper/docs/docker/README.md](video_grouper/docs/docker/README.md) for prerequisites and verification.
 
 ## Configuration
 

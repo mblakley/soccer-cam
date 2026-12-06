@@ -1,9 +1,9 @@
 """Show pipeline completion status for every game through all sequential stages.
 
 Usage:
-    uv run python -m training.pipeline.progress
-    uv run python -m training.pipeline.progress --team flash
-    uv run python -m training.pipeline.progress --game flash__2024.06.30_vs_IYSA_away
+    uv run --no-sync python -m training.pipeline.progress
+    uv run --no-sync python -m training.pipeline.progress --team flash
+    uv run --no-sync python -m training.pipeline.progress --game flash__2024.06.30_vs_IYSA_away
 """
 
 import argparse

@@ -6,8 +6,8 @@ with per-label verdicts. Labels marked as false positives can then be excluded
 or downweighted in the next training run.
 
 Usage:
-    uv run python -m training.data_prep.qa_verdict_ingester
-    uv run python -m training.data_prep.qa_verdict_ingester --games heat__05.31.2024_vs_Fairport_home
+    uv run --no-sync python -m training.data_prep.qa_verdict_ingester
+    uv run --no-sync python -m training.data_prep.qa_verdict_ingester --games heat__05.31.2024_vs_Fairport_home
 """
 
 import argparse

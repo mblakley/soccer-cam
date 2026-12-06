@@ -7,6 +7,174 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-05: Windows ships ONNX Runtime with DirectML; CUDA for NVIDIA becomes an add-on
+
+Closes the pending entry "2026-12-04 (pending): A GPU runtime for the Windows installer" with
+option B, as a first step.
+
+**Context.** The installer bundled onnxruntime-gpu: the CUDA provider without the CUDA libraries it
+loads, and no DirectML. Every customer PC ran every model on the CPU, NVIDIA included. On this
+laptop the installed service logged `field_outline ... provider=CPUExecutionProvider` (2026-12-03),
+from the same loader ball detection uses. Two model paths also hard-coded one provider: the field
+outline asked only for CUDA and the phase model only for DirectML.
+
+**Decision.**
+- **Windows depends on onnxruntime-directml 1.24.4** (`sys_platform == 'win32'`); Linux and Docker
+  keep onnxruntime-gpu. The `<1.25` ceiling from 2026-12-04 stays on both. The two builds cannot be
+  installed together.
+- **One provider list for every model session** (`video_grouper/inference/providers.py`): one GPU
+  provider (CUDA if offered, else DirectML), then the CPU. Never two GPU providers: ONNX Runtime
+  1.24.4 refuses DirectML combined with another GPU provider ("DML EP can only be used with CPU
+  EPs") and then retries on the CPU alone. DirectML is asked for the high-performance hardware GPU
+  (`performance_preference=high_performance`, `device_filter=gpu`); by default it takes adapter 0,
+  which on a laptop with both an integrated and a discrete GPU is usually the integrated one.
+- **Any `device` but `cpu` asks for the GPU** in the ball and field steps. Before, only values
+  starting with `cuda` or `gpu` did, so `device = dml` silently meant the CPU. `device = cpu` now
+  holds for licensed models too (they always asked for the GPU before).
+- **A CPU fallback of the field outline or phase model is reported, not fatal.** On a customer's
+  PC the recording must still be processed, only slower, but a log line is not enough. Each
+  session's providers are checked at creation and after every run, including one that raises:
+  ONNX Runtime's Python `run` moves a session whose GPU provider failed to the CPU and retries
+  without raising, on any run. The status is kept per recording, not per model: the cached phase
+  session is shared with game-start detection, so each call records what its own runs saw.
+  Game-start detection (the phase detector run to find kickoff, and its re-runs for a late start
+  or early end) records its runs in the same phase dashboard record, so its fallback shows the
+  same banner. It sends no alert: it runs outside the pipeline steps and has no notifier. The
+  dashboard record holds one model's latest run on the install, so a later run on the GPU clears
+  the banner; each recording keeps its own copy with its phases (`execution` in `phases.json` and
+  `state.json` for the step, `state.json` for game-start detection). The result goes into the step's output (`field_polygon.json`,
+  `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
+  detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
+  so the next recording gets a fresh one.
+- **Phase-model inference is serialized.** The cached person-model session is shared by the
+  pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
+  at a time per session (the CPU provider did not care).
+- **The installer build fails** if the bundle has no `DirectML.dll`, carries the CUDA provider, or
+  its frozen service does not report DirectML as available with `DirectML.dll` loading
+  (`SoccerCamService.exe --onnx-runtime-report`). An upgrade removes the retired CUDA and TensorRT
+  provider DLLs (313 MB), all or nothing: both are renamed aside, then deleted. If either cannot be
+  moved, both are kept, the upgrade goes on and leaves a note; the DirectML build neither lists
+  nor loads them (checked with both in its folder), so they only cost disk space, while aborting
+  would leave the service down.
+- **Training keeps CUDA, on purpose and loudly.** On Windows the DirectML build now comes from a
+  default dependency group, and the CUDA build from the `cuda` extra, which uv refuses to install
+  with it. The GPU server's training checkouts sync with
+  `uv sync --no-default-groups --group dev --extra cuda`. A plain `uv sync`, or a plain `uv run`
+  (which syncs first), would swap CUDA for DirectML there (checked with `--dry-run` on a CUDA
+  environment), so the server's scheduled tasks start with `uv run --no-sync`, the training worker
+  starts training with its own interpreter, and every command the training tools print or document
+  (repair commands, usage lines) says `uv run --no-sync`; a repository test keeps it that way. Labeling
+  (`label_job`, the distributed worker, the `label` task) refuses to run unless CUDA is offered and
+  active, and stops if a run moves its session off CUDA, so a swap stops labeling instead of
+  quietly moving it to DirectML or the CPU. An environment with two ONNX Runtime builds (for
+  example `pip install ".[cuda,directml]"`) is refused before the first session, labeling
+  included. The eval and dump tools run
+  PyTorch, and the field-outline export/eval tools ask for the CPU, so the switch does not touch
+  them. The release gate's chains go through the product step and its runner already refuses a
+  provider other than CUDA.
+- The CPU-fallback reporting (2026-12-04) covers DirectML too, and now also reports a runtime
+  that offers no GPU provider at all when a GPU was wanted (before, a CPU-only onnxruntime build
+  ran on the CPU without a banner; no reason for that was recorded). A PC whose only
+  adapter is the Microsoft Basic Render Driver (software) is reported as CPU: the DirectML provider
+  rejects that adapter ("Specified display adapter handle is invalid", tried on this laptop) and
+  ONNX Runtime falls back to the CPU at session creation.
+- **Docker on Linux, fixed in a follow-up.** The onnxruntime-gpu Linux wheel has no cuDNN, cuFFT
+  or cuRAND (its CUDA provider links all three), and the image installed none, so its CUDA path
+  fell back to the CPU too. The `-cuda` image now copies in only the shared libraries: all of
+  cuDNN 9.5.1 (the version verified on Pascal) and NVRTC, which its runtime-compiled engines open,
+  plus cuFFT and cuRAND, as one pinned CUDA 12.6 set matching the base image's own runtime. When a
+  library an engine needs is missing, the first run fails and ONNX Runtime retries the session on
+  the CPU (reported, but slow), so nothing is dropped until a GPU run shows what is unused. The
+  image build loads the provider first in a fresh process, then each library by soname, all with
+  every symbol bound (RTLD_NOW): a missing library or symbol fails the build. That proves loading,
+  not execution: the image is accepted only after a run on an NVIDIA GPU (Pascal) shows every
+  shipped model's nodes on CUDA. The verified Pascal run used CUDA 12.9; this run is the proof for
+  12.6.
+- **The CUDA image is published as a candidate, and promoted by hand** (2026-12-06), so that rule
+  holds in the release itself. A build publishes the CUDA image only as `cuda-candidate` (and its
+  `dev-<sha>-cuda` tag). `latest-cuda` (and `<version>-cuda`) is set by the manual
+  `promote-cuda-image` workflow, which takes the accepting experiment's id. Acceptances are
+  recorded in `training/docs/gpu_acceptance.json`, not parsed out of EXPERIMENTS.md prose (a
+  Markdown parser kept missing fence and heading forms): each entry has exactly the keys
+  experiment id, date, digest, PASS or FAIL, provider, and the models seen with all nodes on
+  CUDA, and the EXPERIMENTS.md entry describes the run. The workflow refuses unless the file
+  is valid as a whole and has exactly one entry for that id and the image's full digest, a
+  PASS on `CUDAExecutionProvider` covering every shipped model (`scripts/check_gpu_acceptance.py`,
+  tested); then it tags that digest, not a tag name, since a tag can move after the GPU run.
+  Promoting is a public release, so it is the maintainer's call; it refuses an image older
+  than the one `latest-cuda` holds unless a rollback is asked for. Both variants also publish
+  together: each build job pushes only its `dev-<sha>` tag, and a final job moves the release
+  tags only once both variants built and passed their checks, so the CPU tags never move while
+  the CUDA build failed. It moves them to the digests that run pushed,
+  not to the dev tags, which another run can overwrite (every version-tag build is `dev-0`), and
+  keeps each image's own manifest, so a release tag has the digest that was built and checked.
+  The CPU image's build fails if any CUDA or NVIDIA software is in it, checked at the
+  sources (no CUDA or NVIDIA Python distribution, no such Debian package; a list of library
+  names would always lag behind) and then by broad library families on the whole file system,
+  each matcher first proven on known names; a check that errors fails the build too. Both
+  images' builds check that exactly their ONNX Runtime build is installed.
+  GitHub runs a manually started workflow only once its file is on the default branch, so the
+  promotion workflow, and a manual build of another branch, work only after this change is on
+  main. Until the first promotion `latest-cuda` does not exist: the docs and the banner say to
+  build the CUDA variant locally or run `latest` on the CPU meanwhile; `cuda-candidate` is for
+  acceptance testing only. A manual Docker build of a branch pushes only its `dev-<sha>` images
+  (no release tag moves). Each ref writes only tags no other ref writes, so publishes of
+  different refs never race: main moves `latest` and `cuda-candidate`; a version tag moves only
+  `<version>` (main stops writing `0.0.0`, which named no release). Publishes of one ref run one
+  at a time (one group for all refs would let a later main push cancel a pending version-tag
+  publish), and a run of an older commit that publishes after a newer one moves nothing: every
+  image carries its commit (`org.opencontainers.image.revision`), and a tag holding an image of
+  a later commit is left alone (`scripts/move_image_tags.sh`, tested against a stand-in
+  registry). Each tag is written on its own and read back; if a write or a read-back fails, the
+  tags already moved are put back on the digests they held before, and the job fails. Every
+  workflow step runs under `bash -eo pipefail`, so `docker push | tee` fails with the push.
+- **Two Docker images, so CPU users don't carry CUDA** (2026-12-05, starting from the most
+  aggressive size option). The default tags are a CPU
+  image: ONNX Runtime's CPU build on plain Ubuntu, 0.24 GB (the old image was 0.94 GB), capped at
+  0.30 GB. The `-cuda` tags carry onnxruntime-gpu and the CUDA set above, 1.79 GB, capped at 2.10 GB.
+  In pyproject, Linux gets the CPU build from the default `ort` group (with DirectML on Windows),
+  and the `cuda` extra swaps in onnxruntime-gpu; uv refuses to install both. A dependency group is
+  not package metadata, so an install without uv names its build with the `cpu`, `directml` or
+  `cuda` extra (a bare `pip install` gets no ONNX Runtime); every install path in this repository
+  uses uv.
+  On Linux a CPU-only runtime is therefore a choice, not a fallback, except when an NVIDIA GPU is
+  exposed to it: that is a GPU host on the CPU image (for example `latest` with `--gpus all`, which
+  carried the CUDA build before the split), and the banner tells it to switch to `latest-cuda`.
+
+**Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
+one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).
+Measured on the shipped heatmap model (EXP-DEV-2):
+
+| machine | as installed (CPU) | DirectML | CUDA |
+|---|---|---|---|
+| Iris Xe laptop (i7-1270P), s per detected frame | 26.2 | 4.9 | n/a |
+| GTX 1060, s per tile (product tile) | 2.44 (i5-7600K CPU) | 0.49 | 0.29 |
+
+Under sustained load (EXP-DEV-6, Iris Xe, 180 s per runtime) DirectML ran 5.5x the CPU provider
+with CPU use at 23% against 59%, and the PC stayed responsive: 0.8% of 60 Hz CPU-side ticks were
+late, against 17% on the CPU provider. OpenVINO was 1.35x DirectML there, but compiled for 18 s
+first and delayed other GPU work more, so it stays a later add-on.
+
+DirectML takes about 1.6-1.7x CUDA's time for inference on the 1060 (hn4 above; B: 2,860 against
+1,755 ms per 60-tile frame, EXP-BALL-74). End to end the gap is smaller, because decode and tiling
+are the same either way. Customers never had the CUDA speed: the bundle could not load it.
+
+**Next (not in this change).**
+- **CUDA on NVIDIA PCs as an add-on.** The DirectML build loads the CUDA provider DLL as a plugin
+  execution provider: `register_execution_provider_library` succeeded on this laptop with CUDA 12 /
+  cuDNN 9 DLLs on the path. The NVIDIA device itself is untested. Needs one GTX 1060 run once the
+  GPU server is free. Then an NVIDIA PC downloads the provider plus CUDA 12.9 / cuDNN 9.5.1 (option
+  D) and prefers it.
+- **OpenVINO on Intel GPUs** stays a later add-on (EXP-DEV-6: 1.35x DirectML on Iris Xe, 18 s
+  first compile). It needs openvino
+  2025.4.x exactly with onnxruntime-openvino 1.24.1, adds about 236 MB, and helps Intel only.
+- Plan per vendor and device: `.claude/plans/hardware-acceleration/PLAN.md`.
+
+**Rejected for now.**
+- Bundling the CUDA libraries for everyone (A): +1.3 GB per install, NVIDIA only.
+- Two installers: one bundle with the plugin route covers it.
+- Install-time selection between ONNX Runtime builds: the same, with more ways to fail.
+
 ## 2026-12-05: Signing keys and worker capabilities come from the release
 
 **Context.** `save_config` writes every default to `config.ini`. That froze `[TTT]

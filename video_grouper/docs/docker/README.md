@@ -5,7 +5,7 @@ This document explains how to run Soccer-Cam in Docker on Linux (or Windows via 
 - [Quick start](#quick-start) — get the pipeline running, no ball detection
 - [Volume mounts](#volume-mounts) — where data goes in and out
 - [Ball detection (homegrown ONNX, GPU-capable)](#ball-detection-homegrown-onnx-gpu-capable) — the licensed inference path
-- [GPU acceleration](#gpu-acceleration) — when the container should use a CUDA GPU
+- [GPU acceleration](#gpu-acceleration) — the `-cuda` image for NVIDIA GPUs
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -183,12 +183,13 @@ CPU mode (works everywhere):
 docker compose up -d
 ```
 
-GPU mode (requires NVIDIA Container Toolkit on the host; Docker Desktop on Windows ships it):
+GPU mode, with the `-cuda` image (requires an NVIDIA GPU and the NVIDIA Container Toolkit on the
+host; Docker Desktop on Windows ships it):
 
 ```bash
 docker run --rm --gpus all \
   -v $(pwd)/shared_data:/app/shared_data \
-  soccer-cam
+  mblakley/soccer-cam:latest-cuda
 ```
 
 Or, to keep using `docker compose` with GPU, append a `deploy.resources.reservations.devices` block to your local `docker-compose.yaml` (it's intentionally not in the default — see [GPU acceleration](#gpu-acceleration)).
@@ -255,7 +256,31 @@ This bypasses `SecureLoader` entirely — useful for inference tuning or running
 
 ## GPU acceleration
 
-The image is GPU-capable. When CUDA is available inside the container, ball detection runs on the GPU. Otherwise it falls back to `CPUExecutionProvider`. **Same image either way** — no `:gpu`/`:cpu` tag split.
+The image comes in two variants built from the same Dockerfile (`VARIANT` build argument):
+
+| Tags | `VARIANT` | ONNX Runtime | Pick it when |
+|---|---|---|---|
+| `latest`, `<version>` | `cpu` (default) | CPU build; the small image | No NVIDIA GPU (models run on the CPU) |
+| `latest-cuda`, `<version>-cuda` | `cuda` | onnxruntime-gpu plus CUDA 12.6, cuBLAS, cuDNN 9.5.1, NVRTC, cuFFT, cuRAND | An NVIDIA GPU, GTX 10-series (Pascal) or newer |
+
+The published images are `mblakley/soccer-cam` on Docker Hub. Each build publishes the CUDA
+image as `cuda-candidate` first. `latest-cuda` moves to it only after a run on an NVIDIA GPU has
+shown the models running on CUDA, so `latest-cuda` is always an image that was checked on a GPU.
+`cuda-candidate` is for acceptance testing only; use `latest-cuda`. Until the first
+`latest-cuda` is on Docker Hub, build the CUDA variant yourself (`VARIANT: cuda` under
+`build.args` in `docker-compose.yaml`) or run `latest` on the CPU.
+
+The `-cuda` image runs ball detection on the GPU when the container can see it (`--gpus all`), and
+otherwise falls back to the CPU and shows the CPU banner. The default image never looks for a GPU.
+The container needs the GPU's `compute` capability: `--gpus all` and the compose block below
+give it (the image asks for `compute,utility`), but a runtime set to `utility` only does not.
+After pulling a new image, recreate the container (`docker compose up -d --force-recreate`).
+
+**Upgrading with an NVIDIA GPU:** `latest` used to carry the CUDA build; it is now the CPU image.
+If you run `latest` with `--gpus all`, switch the image to `latest-cuda` and recreate the
+container. Until you do, detection runs on the CPU and the dashboard shows a banner saying so.
+To build the CUDA variant with compose, set `VARIANT: cuda` under `build.args` in
+`docker-compose.yaml`.
 
 ### Prerequisites for GPU
 
@@ -286,13 +311,13 @@ services:
               capabilities: [gpu]
 ```
 
-Or pass `--gpus all` to `docker run` directly (works on every host with the toolkit installed).
+Or pass `--gpus all` to `docker run` directly (works on every host with the toolkit installed). Either way, use the `-cuda` image: the default image has no CUDA support.
 
 ### Forcing CPU on a GPU host
 
 Two ways:
 
-- Drop `--gpus all` (or remove the `deploy.resources` block) — the container won't see the GPU.
+- Use the default image instead of `-cuda`, or drop `--gpus all` (or remove the `deploy.resources` block) so the container won't see the GPU.
 - Set `device = cpu` in `[PIPELINE.detect]` — the inference session is built with CPU-only providers regardless of host.
 
 ---

@@ -186,6 +186,12 @@ person channel in the detector, person centroids as framing fallback). Planned e
   per-tile phase-correlate alignment of the 3-frame window (not the full stabilize-step port).
   Wind blur (intra-exposure) still unmeasured.
 
+## On-device processing on phones and tablets (Future — Mark, 2026-12-05)
+
+- [ ] 2026-12-05: evaluate on-device processing on newer phones/tablets (future). Feasibility and
+      the first experiment (one Snapdragon phone, 8K decode + B's tiles on the NPU for an hour):
+      `.claude/plans/hardware-acceleration/PLAN.md`, section 1.
+
 ## Video Inventory System (Future)
 
 Build `training/data_prep/video_inventory.py`:

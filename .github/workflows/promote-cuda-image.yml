@@ -1,0 +1,97 @@
+name: Promote the CUDA Docker image
+
+# The CUDA image is published as `cuda-candidate` (build-docker.yml). Loading its
+# libraries is checked at build time, but running on a GPU is not: an image is
+# accepted only after a run on an NVIDIA GPU shows every shipped model's nodes on
+# CUDA, recorded in training/docs/EXPERIMENTS.md (DECISIONS). This workflow points
+# `latest-cuda` (and, for a release, `<version>-cuda`) at an accepted image. It
+# is run by hand: promoting is a public release.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Image to promote: cuda-candidate, a dev-<sha>-cuda tag, or its sha256 digest"
+        required: true
+        default: cuda-candidate
+      evidence:
+        description: "The recorded GPU run that accepted it: its exp id in training/docs/gpu_acceptance.json (EXP-...)"
+        required: true
+      version:
+        description: "Release version to tag as <version>-cuda as well (optional, e.g. 0.6.0)"
+        required: false
+        default: ""
+      rollback:
+        description: "Allow pointing latest-cuda at an image older than the one it holds"
+        type: boolean
+        required: false
+        default: false
+
+defaults:
+  run:
+    shell: bash
+
+# One promotion at a time; a second waits instead of interleaving its writes.
+concurrency:
+  group: promote-cuda-image
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0  # commit ancestry, for the newer-image check
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Login to DockerHub
+      uses: docker/login-action@v4
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+    # Resolve the tag to its digest first: a tag can move after the GPU run, so
+    # what was accepted is identified, and moved, by digest.
+    - name: Resolve the image
+      id: image
+      env:
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+        SOURCE: ${{ inputs.source }}
+      run: |
+        if ! [[ "$SOURCE" =~ ^(cuda-candidate|dev-[0-9a-f]+-cuda|sha256:[0-9a-f]{64})$ ]]; then echo "::error::source must be cuda-candidate, a dev-<sha>-cuda tag or a sha256 digest"; exit 1; fi
+        if [[ "$SOURCE" == sha256:* ]]; then ref="$REPO@$SOURCE"; else ref="$REPO:$SOURCE"; fi
+        digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' | tr -d '"')
+        if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::could not resolve $ref"; exit 1; fi
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+    # The evidence must be an entry of training/docs/gpu_acceptance.json, a
+    # validated JSON file, that records this exact digest as a PASS on CUDA for
+    # every shipped model under the given experiment id
+    # (scripts/check_gpu_acceptance.py; tests/test_check_gpu_acceptance.py).
+    - name: Check the evidence
+      env:
+        EVIDENCE: ${{ inputs.evidence }}
+        DIGEST: ${{ steps.image.outputs.digest }}
+      run: |
+        python3 scripts/check_gpu_acceptance.py "$EVIDENCE" "$DIGEST" training/docs/gpu_acceptance.json
+        echo "evidence: $EVIDENCE accepts $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Point latest-cuda at the accepted image
+      env:
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+        SOURCE: ${{ inputs.source }}
+        DIGEST: ${{ steps.image.outputs.digest }}
+        VERSION: ${{ inputs.version }}
+        ROLLBACK: ${{ inputs.rollback }}
+      run: |
+        if [ -n "$VERSION" ] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::version must be like 0.6.0"; exit 1; fi
+        # The commit the accepted image was built from (its revision label).
+        revision=$(docker buildx imagetools inspect "$REPO@$DIGEST" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' | tr -d '"[:space:]')
+        if ! [[ "$revision" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::$DIGEST carries no revision label: '$revision'"; exit 1; fi
+        tags=("latest-cuda=$DIGEST")
+        if [ -n "$VERSION" ]; then tags+=("$VERSION-cuda=$DIGEST"); fi
+        if [ "$ROLLBACK" = true ]; then older=allow; else older=fail; fi
+        bash scripts/move_image_tags.sh --older="$older" "$REPO" "$revision" "${tags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+        echo "($REPO:$SOURCE, built from $revision)" >> "$GITHUB_STEP_SUMMARY"

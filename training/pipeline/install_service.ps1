@@ -1,6 +1,9 @@
 # Install pipeline services as Windows Scheduled Tasks.
 # Three separate processes: API server, orchestrator, server worker.
 # All run as jared (Interactive) for access to claude CLI and user PATH.
+# Every task uses `uv run --no-sync`: a plain `uv run` syncs the default groups,
+# which on Windows would replace the server's CUDA ONNX Runtime with DirectML.
+# Sync the checkout yourself with: uv sync --no-default-groups --group dev --extra cuda
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File training\pipeline\install_service.ps1
@@ -33,7 +36,7 @@ Unregister-ScheduledTask -TaskName "PipelineAPI" -Confirm:$false -ErrorAction Si
 
 Register-ScheduledTask `
     -TaskName "PipelineAPI" `
-    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run python -m training.pipeline serve" -WorkingDirectory $ProjectDir) `
+    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run --no-sync python -m training.pipeline serve" -WorkingDirectory $ProjectDir) `
     -Trigger $Trigger `
     -Settings $CommonSettings `
     -Principal $Principal `
@@ -46,7 +49,7 @@ Unregister-ScheduledTask -TaskName "PipelineOrchestrator" -Confirm:$false -Error
 
 Register-ScheduledTask `
     -TaskName "PipelineOrchestrator" `
-    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run python -m training.pipeline run" -WorkingDirectory $ProjectDir) `
+    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run --no-sync python -m training.pipeline run" -WorkingDirectory $ProjectDir) `
     -Trigger $Trigger `
     -Settings $CommonSettings `
     -Principal $Principal `
@@ -59,7 +62,7 @@ Unregister-ScheduledTask -TaskName "PipelineWorker" -Confirm:$false -ErrorAction
 
 Register-ScheduledTask `
     -TaskName "PipelineWorker" `
-    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run python -m training.worker run --config training\worker\server_worker_config.toml" -WorkingDirectory $ProjectDir) `
+    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run --no-sync python -m training.worker run --config training\worker\server_worker_config.toml" -WorkingDirectory $ProjectDir) `
     -Trigger $Trigger `
     -Settings $CommonSettings `
     -Principal $Principal `
@@ -72,7 +75,7 @@ Unregister-ScheduledTask -TaskName "PipelineQAWorker" -Confirm:$false -ErrorActi
 
 Register-ScheduledTask `
     -TaskName "PipelineQAWorker" `
-    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run python -u -m training.worker run --config training\worker\server_qa_config.toml" -WorkingDirectory $ProjectDir) `
+    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run --no-sync python -u -m training.worker run --config training\worker\server_qa_config.toml" -WorkingDirectory $ProjectDir) `
     -Trigger $Trigger `
     -Settings $CommonSettings `
     -Principal $Principal `
@@ -85,7 +88,7 @@ Unregister-ScheduledTask -TaskName "AnnotationServer" -Confirm:$false -ErrorActi
 
 Register-ScheduledTask `
     -TaskName "AnnotationServer" `
-    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run uvicorn training.annotation_server:app --host 0.0.0.0 --port 8642" -WorkingDirectory $ProjectDir) `
+    -Action (New-ScheduledTaskAction -Execute $UvPath -Argument "run --no-sync uvicorn training.annotation_server:app --host 0.0.0.0 --port 8642" -WorkingDirectory $ProjectDir) `
     -Trigger $Trigger `
     -Settings $CommonSettings `
     -Principal $Principal `

@@ -241,7 +241,7 @@ async def test_field_detect_explicit_model_key_is_licensed(tmp_path, monkeypatch
     not consulted, and a licensing failure is not hidden by it."""
     calls = []
 
-    def fake_licensed(step_name, key, channel, pipeline_version, ctx):
+    def fake_licensed(step_name, key, channel, pipeline_version, ctx, use_gpu=True):
         calls.append((step_name, key, channel))
         return object()
 
@@ -311,6 +311,7 @@ async def test_field_detect_writes_polygon_and_manifest(tmp_path, monkeypatch):
         sample_frames,
         min_confident_frames=1,
         fallback_to_best=True,
+        after_run=None,
     ):
         captured["video_path"] = video_path
         captured["score_threshold"] = score_threshold
@@ -398,3 +399,193 @@ async def test_field_detect_model_key_requires_a_signed_in_entitlements_provider
     step = create_step("field_detect", {"model_key": "some-key"})
     with pytest.raises(RuntimeError, match="licensed model.*model_path"):
         await step.run(manifest, _ctx(tmp_path))  # ctx has no entitlements
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("device", "use_gpu"),
+    [
+        ("cuda:0", True),
+        ("dml", True),
+        ("DirectML", True),
+        ("gpu", True),
+        ("cpu", False),
+        (" CPU ", False),
+    ],
+)
+async def test_any_device_but_cpu_asks_for_the_gpu(
+    tmp_path, monkeypatch, device, use_gpu
+):
+    """Windows runs DirectML: ``device = dml`` must not silently mean the CPU."""
+    captured = {}
+
+    def fake_create_session(model_path, use_gpu=False):
+        captured["use_gpu"] = use_gpu
+        return object()
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        fake_create_session,
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
+        lambda *_a, **_k: ([[float(i), float(i % 3)] for i in range(10)], 0.9),
+    )
+    step = create_step("field_detect", {"model_path": "f.onnx", "device": device})
+    await step.run(_manifest(tmp_path), _ctx(tmp_path))
+    assert captured["use_gpu"] is use_gpu
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reset", [False, True])
+async def test_field_detect_reports_a_cpu_fallback_without_failing(
+    tmp_path, monkeypatch, reset
+):
+    """DirectML dropped at session creation, or reset to the CPU by ONNX Runtime
+    during the first run: the step still writes the polygon, and the fallback goes
+    into the polygon file, the dashboard record and one alert."""
+    from video_grouper.inference import execution_report, field_detector
+
+    providers = {
+        "now": ["CPUExecutionProvider"]
+        if not reset
+        else ["DmlExecutionProvider", "CPUExecutionProvider"]
+    }
+
+    class _Session:
+        def get_providers(self):
+            return list(providers["now"])
+
+    monkeypatch.setattr(
+        field_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        lambda *_a, **_k: _Session(),
+    )
+    polygon = [[float(i * 100), float(100 + (i % 5))] for i in range(10)]
+
+    def fake_detect(*args):
+        providers["now"] = ["CPUExecutionProvider"]  # the run's reset, if any
+        args[-1]()  # after_run
+        return polygon, 0.8
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon", fake_detect
+    )
+    alerts: list[tuple[str, str]] = []
+
+    async def notify(title, message):
+        alerts.append((title, message))
+        return True
+
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    manifest = _manifest(tmp_path)
+    step = create_step("field_detect", {"model_path": "f.onnx"})
+    assert await step.run(manifest, ctx) is True
+
+    written = json.loads((tmp_path / "field_polygon.json").read_text())
+    assert written["execution"]["gpu_fallback"] is True
+    assert written["execution"]["providers"] == ["CPUExecutionProvider"]
+    expected = "failed during inference" if reset else "could not start"
+    assert expected in written["execution"]["warning"]
+    record = execution_report.read(tmp_path, "field")
+    assert record["gpu_fallback"] is True and record["recording"] == tmp_path.name
+    assert len(alerts) == 1 and alerts[0][0] == "Field outline is running on the CPU"
+
+
+@pytest.mark.asyncio
+async def test_field_detect_on_the_gpu_records_no_fallback(tmp_path, monkeypatch):
+    from video_grouper.inference import execution_report, field_detector
+
+    class _Session:
+        def get_providers(self):
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+    monkeypatch.setattr(
+        field_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        lambda *_a, **_k: _Session(),
+    )
+    _fake_polygon(monkeypatch)
+    manifest = _manifest(tmp_path)
+    step = create_step("field_detect", {"model_path": "f.onnx"})
+    assert await step.run(manifest, _ctx(tmp_path)) is True
+    written = json.loads((tmp_path / "field_polygon.json").read_text())
+    assert written["execution"]["gpu_fallback"] is False
+    assert execution_report.read(tmp_path, "field")["gpu_fallback"] is False
+
+
+@pytest.mark.asyncio
+async def test_licensed_field_model_honours_device_cpu(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_build(step, key, channel, version, ctx, use_gpu=True):
+        seen["use_gpu"] = use_gpu
+        return object()
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.build_secure_loader_session",
+        fake_build,
+    )
+    _fake_polygon(monkeypatch)
+    step = create_step("field_detect", {"model_key": "field-v1", "device": "cpu"})
+    assert await step.run(_manifest(tmp_path), _ctx(tmp_path)) is True
+    assert seen["use_gpu"] is False
+
+
+def test_field_polygon_checks_the_providers_after_every_frame(monkeypatch):
+    """ONNX Runtime can move the session to the CPU on any run, not just the first:
+    the provider check follows every sampled frame."""
+    import sys
+    import types
+
+    import numpy as np
+
+    from video_grouper.pipeline.steps import field_detect
+
+    class _Frame:
+        def to_ndarray(self, format):
+            return np.zeros((4, 4, 3), dtype=np.uint8)
+
+    class _Container:
+        duration = None
+        streams = types.SimpleNamespace(
+            video=[types.SimpleNamespace(duration=100, time_base=1, thread_type="")]
+        )
+
+        def seek(self, *_a, **_k):
+            pass
+
+        def decode(self, _stream):
+            return iter([_Frame()])
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(
+        sys.modules,
+        "av",
+        types.SimpleNamespace(open=lambda _p: _Container(), time_base=1_000_000),
+    )
+    runs: list[str] = []
+    monkeypatch.setattr(
+        field_detect,
+        "_infer_keypoints",
+        lambda _img, _s: (runs.append("run"), (np.zeros((10, 2)), np.zeros(10)))[1],
+    )
+    field_detect._detect_field_polygon(
+        "v.mp4", object(), 0.5, 4, 5, after_run=lambda: runs.append("check")
+    )
+    assert runs == ["run", "check"] * 5

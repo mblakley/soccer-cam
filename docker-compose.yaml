@@ -4,6 +4,10 @@ services:
       context: .
       dockerfile: ./video_grouper/Dockerfile
       args:
+        # cpu: the small default image. cuda: onnxruntime-gpu and the CUDA
+        # libraries, for NVIDIA GPUs (also add the GPU reservation; see
+        # video_grouper/docs/docker/README.md, "GPU acceleration").
+        VARIANT: cpu
         VERSION: "1.0.0"
         BUILD_NUMBER: "1"
     volumes:

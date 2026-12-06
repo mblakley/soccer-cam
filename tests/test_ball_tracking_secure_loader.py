@@ -188,6 +188,32 @@ class TestAcquireHappyPath:
         args, kwargs = fake_session_class.call_args
         assert args[0] == plaintext
 
+    def test_directml_build_opens_the_session_on_directml(self, monkeypatch):
+        """The Windows build offers DirectML only; the session must ask for it."""
+        priv, pub_hex = _gen_keypair()
+        content_key = b"\x24" * 32
+        artifact = _build_artifact(b"x", content_key)
+        license_response = _build_license_response(priv, artifact, content_key)
+        fake_session_class = _fake_session_factory(
+            monkeypatch, providers=("DmlExecutionProvider", "CPUExecutionProvider")
+        )
+        loader = SecureLoader(
+            _make_ttt_client(license_response),
+            [pub_hex],
+            http_client=_make_http_client(artifact),
+        )
+
+        loaded = loader.acquire(MODEL_KEY)
+
+        assert fake_session_class.call_args.kwargs["providers"] == [
+            (
+                "DmlExecutionProvider",
+                {"performance_preference": "high_performance", "device_filter": "gpu"},
+            ),
+            "CPUExecutionProvider",
+        ]
+        assert loaded.provider == "DmlExecutionProvider"
+
     def test_passes_session_options_to_onnxruntime(self, monkeypatch):
         priv, pub_hex = _gen_keypair()
         content_key = b"$" * 32
@@ -439,7 +465,7 @@ class TestProviderSelection:
 
     def test_falls_back_to_directml_when_no_cuda(self, monkeypatch):
         _patch_providers(monkeypatch, ["DmlExecutionProvider", "CPUExecutionProvider"])
-        assert sl._select_providers()[0] == "DmlExecutionProvider"
+        assert sl._select_providers()[0][0] == "DmlExecutionProvider"
 
     def test_falls_back_to_cpu_when_nothing_else(self, monkeypatch):
         _patch_providers(monkeypatch, ["CPUExecutionProvider"])

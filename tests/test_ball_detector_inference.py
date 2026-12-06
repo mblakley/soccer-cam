@@ -424,10 +424,13 @@ def test_execution_status_cpu_requested_is_not_a_fallback(monkeypatch):
     assert st["gpu_fallback"] is False and st["requested_gpu"] == []
 
 
-def test_execution_status_cpu_only_build_is_not_a_fallback(monkeypatch):
+def test_execution_status_cpu_only_build_is_reported(monkeypatch):
+    """On Windows a runtime with no GPU provider is a broken install: say so."""
     bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
+    monkeypatch.setattr(bd.sys, "platform", "win32")
     st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
-    assert st["gpu_fallback"] is False
+    assert st["gpu_fallback"] is True and st["requested_gpu"] == []
+    assert "no GPU provider" in st["warning"]
 
 
 def test_execution_status_directml_dropped_has_no_nvidia_name(monkeypatch):
@@ -763,7 +766,7 @@ def test_detect_ends_profiling_when_detection_fails(tmp_path, monkeypatch):
 def _step_setup(tmp_path, monkeypatch, ball_detect, fake_run, fake_open=None):
     import json
 
-    async def default_open(self, ctx, opts=None):
+    async def default_open(self, ctx, opts=None, use_gpu=True):
         return object(), {"source": "path", "path": "m.onnx"}
 
     monkeypatch.setattr(ball_detect, "_alerted", set())
@@ -877,7 +880,7 @@ async def test_step_removes_the_trace_folder_when_the_model_fails_to_load(
     (tmp_path / "tmp").mkdir()
     folders = []
 
-    async def failing_open(self, ctx, opts=None):
+    async def failing_open(self, ctx, opts=None, use_gpu=True):
         folders.append(Path(opts.profile_file_prefix).parent)
         raise RuntimeError("licence denied")
 
@@ -893,7 +896,7 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
 
     seen = []
 
-    async def open_model(self, ctx, opts=None):
+    async def open_model(self, ctx, opts=None, use_gpu=True):
         seen.append(opts)
         return object(), {"source": "path", "path": "m.onnx"}
 
@@ -914,3 +917,46 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
     )
     assert await step.run(m, StepContext(group, None, tmp_path))
     assert seen == [None, False]
+
+
+def test_execution_status_linux_cpu_build_is_not_a_fallback(monkeypatch):
+    """On Linux the CPU build is a chosen variant (the default Docker image)."""
+    bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
+    monkeypatch.setattr(bd.sys, "platform", "linux")
+    monkeypatch.setattr(bd, "nvidia_gpu_visible", lambda: False)
+    st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
+    assert st["gpu_fallback"] is False and "warning" not in st
+
+
+def test_execution_status_linux_cpu_build_with_an_nvidia_gpu_says_use_cuda(
+    monkeypatch,
+):
+    """The default (CPU) Docker image run with ``--gpus all``: an NVIDIA user on the
+    old ``latest`` tag lands here after the image split, and must be told to switch."""
+    bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
+    monkeypatch.setattr(bd.sys, "platform", "linux")
+    monkeypatch.setattr(bd, "nvidia_gpu_visible", lambda: True)
+    st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
+    assert st["gpu_fallback"] is True
+    assert "latest-cuda" in st["warning"]
+    # Asked for the CPU, nothing to report.
+    off = bd.execution_status(
+        _ProvidersSession(["CPUExecutionProvider"]), use_gpu=False
+    )
+    assert off["gpu_fallback"] is False
+
+
+def test_nvidia_gpu_visible_reads_the_driver_nodes(monkeypatch, tmp_path):
+    from video_grouper.inference import providers as bd
+
+    real = bd.Path
+
+    def fake(p):
+        return real(tmp_path / str(p).lstrip("/"))
+
+    monkeypatch.setattr(bd, "Path", fake)
+    assert bd.nvidia_gpu_visible() is False
+    (tmp_path / "proc/driver/nvidia/gpus").mkdir(parents=True)
+    assert bd.nvidia_gpu_visible() is False
+    (tmp_path / "proc/driver/nvidia/gpus/gpu0").mkdir()
+    assert bd.nvidia_gpu_visible() is True

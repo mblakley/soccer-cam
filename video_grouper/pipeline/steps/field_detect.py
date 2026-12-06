@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -43,10 +44,12 @@ from video_grouper.inference.field_detector import (
     aggregate_keypoints,
     build_field_polygon,
     create_field_session,
+    field_session_status,
 )
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps import gpu_fallback
 from video_grouper.pipeline.steps.licensed_model import build_secure_loader_session
 
 logger = logging.getLogger(__name__)
@@ -109,6 +112,7 @@ def _detect_field_polygon(
     sample_frames: int,
     min_confident_frames: int = 1,
     fallback_to_best: bool = True,
+    after_run: Callable[[], None] | None = None,
 ) -> tuple[list[list[float]], float] | None:
     """Sample frames, aggregate keypoints per index, return (polygon, mean_score).
 
@@ -146,9 +150,14 @@ def _detect_field_polygon(
                 continue
             if frame is None:
                 continue
-            per_frame.append(
-                _infer_keypoints(frame.to_ndarray(format="bgr24"), session)
-            )
+            try:
+                kp = _infer_keypoints(frame.to_ndarray(format="bgr24"), session)
+            finally:
+                # ONNX Runtime moves a session whose GPU provider failed to the
+                # CPU and retries without raising, on any run: check after each.
+                if after_run is not None:
+                    after_run()
+            per_frame.append(kp)
     finally:
         container.close()
 
@@ -180,6 +189,15 @@ def _detect_field_polygon(
     return ([[float(x), float(y)] for x, y in polygon], mean_score)
 
 
+def _session_status(
+    session: Any, use_gpu: bool, reset_during_run: bool = False
+) -> dict | None:
+    """Where the field session runs, or ``None`` for a stand-in without providers."""
+    if not callable(getattr(session, "get_providers", None)):
+        return None
+    return field_session_status(session, use_gpu, reset_during_run)
+
+
 class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
     name = "field_detect"
     config_model = FieldDetectStepConfig
@@ -193,7 +211,7 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
         cfg = self.config
         in_path = Path(cast(str, manifest.get("input_path")))
 
-        use_gpu = cfg.device.startswith(("cuda", "gpu"))
+        use_gpu = cfg.device.strip().lower() != "cpu"
         if cfg.model_path:
             session = await asyncio.to_thread(
                 create_field_session, Path(cfg.model_path), use_gpu
@@ -207,6 +225,7 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
                 cfg.field_detect_channel,
                 cfg.field_detect_pipeline_version,
                 ctx,
+                use_gpu,
             )
             source = "model_key"
         else:
@@ -214,16 +233,29 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
             session = await asyncio.to_thread(create_field_session, path, use_gpu)
             source = "public"
 
-        result = await asyncio.to_thread(
-            _detect_field_polygon,
-            str(in_path),
-            session,
-            cfg.field_score_threshold,
-            cfg.field_min_keypoints,
-            cfg.field_sample_frames,
-            cfg.field_min_confident_frames,
-            cfg.field_fallback_to_best,
-        )
+        status = _session_status(session, use_gpu)
+
+        def after_run() -> None:
+            nonlocal status
+            now = _session_status(session, use_gpu, reset_during_run=True)
+            if status is not None and now is not None:
+                if now["providers"] != status["providers"]:
+                    status = now
+
+        try:
+            result = await asyncio.to_thread(
+                _detect_field_polygon,
+                str(in_path),
+                session,
+                cfg.field_score_threshold,
+                cfg.field_min_keypoints,
+                cfg.field_sample_frames,
+                cfg.field_min_confident_frames,
+                cfg.field_fallback_to_best,
+                after_run,
+            )
+        finally:
+            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name)
         if result is None or len(result[0]) != 10:
             raise RuntimeError(
                 "field_detect: the field-outline model could not produce the required "
@@ -237,6 +269,8 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
             "source": source,
             "mean_score": round(mean_score, 4),
         }
+        if status is not None:
+            payload["execution"] = status
         with open(polygon_path, "w", encoding="utf-8") as f:
             json.dump(payload, f)
         logger.info(

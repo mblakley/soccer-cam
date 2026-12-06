@@ -216,3 +216,59 @@ async def test_phase_detect_missing_person_model_degrades(tmp_path, monkeypatch)
     assert payload["ok"] is False
     assert payload["times"] == {}
     assert payload["reasons"] == ["no_person_model"]
+
+
+@pytest.mark.asyncio
+async def test_phase_detect_reports_a_cpu_reset_without_failing(tmp_path, monkeypatch):
+    """The person model's session is moved to the CPU by ONNX Runtime during a run:
+    the step still writes its phases, and the fallback goes into phases.json, the
+    dashboard record and one alert."""
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    from video_grouper.inference import execution_report, phase_detector
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    dml = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    state = {"providers": list(dml)}
+    session = MagicMock()
+    session.get_providers.side_effect = lambda: list(state["providers"])
+    session.get_inputs.return_value = [MagicMock(name="input")]
+
+    def run(_outputs, _feeds):
+        state["providers"] = ["CPUExecutionProvider"]
+        return [np.zeros((1, 0, 6), np.float32)]
+
+    session.run.side_effect = run
+    monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+
+    def fake_detect_phases(video_path, polygon, *, step=12.0, person_model=None):
+        s = phase_detector.sess(person_model)
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+        return {"ok": True, "times": {"kickoff": 1.0}, "reasons": [], "used": "player"}
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.phase_detect.detect_phases", fake_detect_phases
+    )
+    alerts = []
+
+    async def notify(title, message):
+        alerts.append(title)
+        return True
+
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    step = create_step("phase_detect", {"model_path": str(tmp_path / "person.onnx")})
+    assert await step.run(_manifest_with_polygon(tmp_path), ctx) is True
+
+    written = json.loads((tmp_path / "phases.json").read_text())
+    assert written["ok"] is True
+    assert written["execution"]["gpu_fallback"] is True
+    assert "failed during inference" in written["execution"]["warning"]
+    assert execution_report.read(tmp_path, "phase")["gpu_fallback"] is True
+    assert alerts == ["Phase detection is running on the CPU"]
