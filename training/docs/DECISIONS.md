@@ -487,7 +487,7 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
       RF-DETR bases (EXP-PROV-1's hash table).
     - `train-rfdetr --init-weights`, `tile_runtime_bench export` and `device_bench` (RF-DETR
       and D-FINE) go through the same guard. A library reads weights from their path, so the
-      digest is checked again after it loaded; YOLOX reads its bytes once.
+      digest is checked again after it loaded; the one-class tile detector reads its bytes once.
   - **Truth frames follow game.json.** Every sampled frame's `seg`/`f` must agree with the
     game's own segment offsets, and listed frames are found through those offsets.
   - **Should-fixes.** `test/` is copied from `valid/` (no longer hard-linked) and verified
@@ -681,6 +681,50 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     in the dev environment); staging cleanup is best effort (the deployment is Windows,
     where the POSIX rename race does not apply); gate A's pinned exception is the
     steward's.
+- **Review gate round 12 (2026-12-06): round 11 NO-GO fixed (Orchestrator's scope ruling).**
+  - **Every other trainer or label producer refuses.** Only `train_v4_heatmap`, `detr_arms`
+    and `kill_test_selector` train. The flywheel (it merged auto-filled labels into training),
+    the distributed relay, shard, remote and go trainers, and the field-outline trainer and
+    label generator (they train on reference-model outlines; DECISIONS 2522 predates the
+    rule) are refusal stubs or refuse in `main`. A test enumerates every entry point, so a new
+    one fails CI unless it is guarded or listed.
+  - **One recording resolver.** Every recording opened for training, evaluation or selector
+    data is found and opened through `segment_decode` (`game_recording`, `game_probe_clip`,
+    `open_recording`, `require_within_game_dir`); `eval_detector` and the miners included. A
+    lint test fails any direct open elsewhere. A drive letter and the UNC share it maps to
+    are one folder (file identity).
+  - **One frame basis** (`segment_decode.FrameBasis`) for the exclusion filter, the heatmap
+    base build and the human-crop build: a `combined.mp4` (any case) or recording directory is
+    game-wide, a game.json segment clip is local to that segment, any other clip has no place
+    on the segments (refused for a listed game). A manifest's recorded `seg`/`f` must agree.
+    The render_gate marker is that reader's alone. Found on the way, and verified on the
+    server: from 2026-12-04 the heatmap base build cut segment-clip labels from the wrong
+    segment. No store was built from far-label sets since, so no checkpoint is affected
+    (EXPERIMENTS, EXP-PROV-4 correction).
+  - **Publications certify only current ancestry.** Tile sets carry `tile_lineage: tiles:r12`
+    and the held-out digest (older sets are rebuilt). `train-yolox` starts only from the
+    pinned COCO weights. Candidate dumps carry their checkpoint's held-out record (a jsonl
+    dump: through its proposals' producer record, its own bytes and published or exempt
+    weights); `build_selector_labels` and `kill_test_selector` refuse any other. Selector
+    labels record their game.json digest and train only against it; an npz export keeps its
+    training pairs' provenance. A D-FINE publication credits only the one weights file its
+    loader reads.
+  - **Resumes and hashes.** A candidate dump's resume identity holds the checkpoint's sha256
+    and every output-changing argument; each part's digest is recorded as written and checked
+    on resume and completion. A set polygon is parsed from the hashed bytes. A recording that
+    changes while it is hashed is refused.
+  - **A's selector (Orchestrator, 2026-12-06): no exemption.** A's checkpoint
+    (`cleanlab/arms/A_heatmap/best.pt`) has no held-out record, so its candidates can no
+    longer build selector labels. The existing `selector_humanonly_A.npz` is used as is (gate
+    item 052). If A's selector ever has to be rebuilt, A is first retrained under the current
+    held-out list.
+  - **Prior-frame negatives plan parked (Orchestrator, 2026-12-06).** Rev 5 got a Codex NO-GO
+    (round 3). It is parked as it stands. Mark labels nothing for it. After round 12 ships,
+    the only next step is a zero-label value check: existing eligible human windows against
+    the detector's distractor positions, or a replay with false peaks removed.
+  - Relative far-label clips are refused (no game.json can be found for them). On the server
+    only two of 133 sets have one (`spc_divergence`, `spc_gt_reconfirm`), both Spencerport,
+    which is held out.
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
@@ -2923,8 +2967,8 @@ shorts. This pass abandoned object detection for class-agnostic echo estimation:
 inside the blend `s(x) = a·b(x) + (1−a)·b(x−d)` for *whatever* `b` is, so only
 horizontal gradient and position in the corridor matter, never identity.
 
-**What was established** (evidence in `reolink-firmware-patching/docs/STITCH_CALIBRATION.md`
-§15). Grey-level echo estimation fails its null: it recovers a synthetic `a`=0.5,
+**What was established** (evidence in the stitch-calibration notes, kept in the research
+archive on F:, outside this repo). Grey-level echo estimation fails its null: it recovers a synthetic `a`=0.5,
 `d`=18 ghost injected into the same real grass at 0.23–0.57, but the real
 corridor reads 0.03–0.06, and across 40 archived frames **seam median ÷ control
 p90 = 0.68**. Chroma changes that — excluding L (mown grass *is* a luminance

@@ -1050,7 +1050,7 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    memory at batch 16 (an out-of-memory error exits non-zero, nothing is published); 40
    epochs (the 240-min cap marks the run partial, which the labeler refuses); hardware decode
    (strict decoding refuses a short result); real data volume and time.
-   Found and fixed: the YOLOX labeler had no `--device` (step 4 now passes `--device cuda`).
+   Found and fixed: the one-class tile detector's labeler had no `--device` (step 4 now passes `--device cuda`).
 
    **Amended 2026-12-06 (review round 2), before any run.**
    - `--expect-cands-sha` takes B's two gate-chain files in order (`det:<h1>@0,<h2>@40900`).
