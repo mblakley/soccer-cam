@@ -41,6 +41,7 @@ import io
 import itertools
 import json
 import math
+import os
 import pickle
 from pathlib import Path
 
@@ -724,7 +725,7 @@ def inframe(
                 fh.write(json.dumps(row) + "\n")
 
 
-def main() -> None:
+def _main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--game-dir", required=True)
     ap.add_argument("--cands", required=True, help="the full-detail model's dump")
@@ -881,6 +882,18 @@ def main() -> None:
     )
     if not balls:
         raise SystemExit(f"{lb}: no human ball labels")
+    # evaluation truth obeys the exclusion ruling too (DECISIONS 2026-12-05); the list is
+    # hashed and parsed from the same bytes
+    ex = dd.EXCLUDED_TARGETS_PATH.read_bytes()
+    INPUT_SHA256[str(dd.EXCLUDED_TARGETS_PATH)] = hashlib.sha256(ex).hexdigest()
+    exd = json.loads(ex)
+    dd.assert_no_excluded_targets(
+        gj["game_id"],
+        seg_off,
+        balls,
+        where="tile_policy_sim truth",
+        excluded=(exd["targets"], float(exd["_meta"]["match_px"])),
+    )
 
     raw, stride = load_source(a.cands, seg_off)
     if a.range:
@@ -1119,7 +1132,7 @@ def main() -> None:
             depth,
             a.out,
         )
-        return
+        return a
 
     if a.inframe_policies:
         inframe(
@@ -1138,7 +1151,7 @@ def main() -> None:
             lowres,
             lowres_raw,
         )
-        return
+        return a
     shard_i, shard_n = (int(v) for v in a.shard.split("/"))
     for route in routes if shard_i == 0 else []:
         vis, cost, sw, _, det, bf = run_policy(
@@ -1153,7 +1166,7 @@ def main() -> None:
         )
         evaluate({"policy": "full", **shown(route)}, vis, cost, sw, det, bf)
     if a.no_tracking:
-        return
+        return a
     adapt = (
         [(0, 0.0, "none", 0)]
         if a.gap_slows == [0]
@@ -1216,6 +1229,21 @@ def main() -> None:
             lowres=lowres,
         )
         evaluate({"policy": "tracked", **pol, **shown(route)}, vis, cost, sw, det, bf)
+    return a
+
+
+def main() -> None:
+    a = _main()
+    if a.out and Path(a.out).exists():
+        # completion record, written last: the rows in --out are a finished run
+        blob = Path(a.out).read_bytes()
+        tmp = Path(a.out + ".complete.json.tmp")
+        tmp.write_text(
+            json.dumps(
+                {"complete": True, "out_sha256": hashlib.sha256(blob).hexdigest()}
+            )
+        )
+        os.replace(tmp, a.out + ".complete.json")
 
 
 if __name__ == "__main__":
