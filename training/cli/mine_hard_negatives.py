@@ -154,6 +154,11 @@ def main() -> None:
     out = Path(args.out)
     crops = out / "crops"
     index, wrapper = load_index(out)
+    if wrapper is None:
+        raise dd.ExcludedTargetError(
+            f"{out}: a bare-list index cannot record the exclusion list this round applies "
+            "(DECISIONS 2026-12-05 (g)); rebuild the store"
+        )
     if not (
         out / "index.orig.json"
     ).exists():  # one-time backup so mining is revertible
@@ -304,14 +309,12 @@ def main() -> None:
         total += nadd
         print(f"{gid}: +{nadd} hard-neg crops", flush=True)
 
-    # the exclusion list this mining round applied (DECISIONS 2026-12-05 (g)); a bare-list
-    # index has no place for it, so it goes beside the index
-    if wrapper is not None:
-        wrapper["mining_excluded_targets"] = excl.summary()
-    else:
-        (out / "mining_excluded_targets.json").write_text(
-            json.dumps(excl.summary(), indent=1)
-        )
+    # one record per mining round of the exclusion list it applied (DECISIONS 2026-12-05 (g));
+    # the trainer checks every round (require_store_exclusions)
+    assert (
+        wrapper is not None
+    )  # refused above: a bare-list index cannot hold the record
+    wrapper.setdefault("mining_excluded_targets", []).append(excl.summary())
     save_index(out, index, wrapper)
     print(f"\nMINED: +{total} hard-negative crops appended to {out}", flush=True)
 

@@ -21,6 +21,10 @@
 - **Correction:** the first version matched on the set name and let 19 excluded points through as
   their twins (DECISIONS 2026-12-05 (g), correction). It was pushed only to
   `exp/b-provenance-audit` (61f45c7c) and never merged into `experiment/clean-ball-labels`.
+- Builders also drop every final label on a listed frame (linked or reference-track picks), and
+  far-label set clicks at a listed point (21 on the copied sets).
+- The list's sha256 is now `1e571e05…`. **Every heatmap store, tile set and selector-label file
+  built before it is refused until rebuilt.** EXP-BALL-81's tiles included.
 - `ball_labels.jsonl` on F: is never edited (DECISIONS 2026-12-05 (g) addendum).
 - The gate's repo copy on the server is not updated by this commit.
 

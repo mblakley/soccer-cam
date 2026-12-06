@@ -445,10 +445,16 @@ class TargetExclusions:
         self.excluded: dict[str, int] = {}  # targets (entries) applied, per game
         self.rows_dropped: dict[str, int] = {}  # rows dropped, duplicates included
         self.duplicates: dict[str, int] = {}  # extra copies of one target
+        self.final_dropped: dict[
+            str, int
+        ] = {}  # final labels on listed frames, dropped
+        self.set_clicks_dropped: dict[str, int] = {}  # far-label set copies, dropped
+        self.applied = False  # True once any data went through it
 
     def start_game(self, offsets: dict[str, int], game_id: str | None = None) -> None:
         """Before reading one game's rows: its entries are those on its segments. Also every
         entry filed under ``game_id`` must be on one of them (else the data drifted)."""
+        self.applied = True
         segs = set(offsets)
         self._active = [(i, r) for i, r in self._entries if r["seg"] in segs]
         if game_id is not None:
@@ -540,12 +546,82 @@ class TargetExclusions:
 
     def require_no_entries(self, game_id: str) -> None:
         """A game loaded without its ``ball_labels.jsonl``: its listed rows cannot be found."""
+        self.applied = True
         n = sum(r["game_id"] == game_id for _i, r in self._entries)
         if n:
             raise ExcludedTargetError(
                 f"{game_id}: {n} exclusion entr(ies) but no ball_labels.jsonl was loaded "
                 "(data drift); refusing"
             )
+
+    def listed_frames(self, offsets: dict[str, int]) -> set[int]:
+        """Global frames (under ``offsets``) of every entry on these segments. A builder drops
+        ANY final label there: with the listed verdict gone, a linked or reference-track pick on
+        that frame (or one a listed ``not_visible`` used to suppress) must not become a target."""
+        self.applied = True
+        return {
+            offsets[r["seg"]] + int(r["f"])
+            for _i, r in self._entries
+            if r["seg"] in offsets
+        }
+
+    def drop_final_labels(
+        self, game_id: str, offsets: dict[str, int], labels: dict
+    ) -> dict:
+        """``labels`` ({global_frame: ...}) without the listed frames; logged and counted."""
+        listed = self.listed_frames(offsets)
+        gone = sorted(f for f in labels if f in listed)
+        for f in gone:
+            print(f"EXCLUDED FRAME {game_id} g{f} (final label dropped)", flush=True)
+        self.final_dropped[game_id] = len(gone)
+        return {f: v for f, v in labels.items() if f not in listed}
+
+    def filter_set_clicks(self, set_name: str, clicks: list[dict]) -> list[dict]:
+        """For a reader of far-label review sets (``labels.json``, which bypass
+        ``load_human_labels``): a set on the list hard-fails; in a surviving set of a listed
+        game, a ``ball`` click within ``match_px`` of a listed point is the same click saved
+        twice, so it is dropped (logged, counted). Set frames are not matched: their indices
+        do not reliably map to ``seg``/``f``."""
+        self.applied = True
+        if set_name in self.sets:
+            raise ExcludedTargetError(
+                f"review set {set_name} is on the exclusion list; refusing to read it"
+            )
+        game = next(
+            (
+                g
+                for g in {r["game_id"] for _i, r in self._entries}
+                if set_name.startswith(g + "__")
+            ),
+            None,
+        )
+        if game is None:
+            return list(clicks)
+        pts = [
+            (r["x"], r["y"])
+            for _i, r in self._entries
+            if r["game_id"] == game and r["a"] == "ball"
+        ]
+        kept, n = [], 0
+        for c in clicks:
+            if (
+                c.get("action") == "ball"
+                and c.get("x") is not None
+                and any(
+                    math.hypot(float(c["x"]) - x, float(c["y"]) - y) <= self.match_px
+                    for x, y in pts
+                )
+            ):
+                n += 1
+                print(
+                    f"EXCLUDED TARGET DUPLICATE {game} set {set_name} "
+                    f"frame_idx {c.get('frame_idx')} ({self.path.name} {self.sha256[:16]})",
+                    flush=True,
+                )
+                continue
+            kept.append(c)
+        self.set_clicks_dropped[game] = self.set_clicks_dropped.get(game, 0) + n
+        return kept
 
     @property
     def sets(self) -> set[str]:
@@ -565,6 +641,14 @@ class TargetExclusions:
             "duplicate_rows_per_game": {
                 g: n for g, n in sorted(self.duplicates.items()) if n
             },
+            "final_labels_dropped_per_game": {
+                g: n for g, n in sorted(self.final_dropped.items()) if n
+            },
+            "set_clicks_dropped_per_game": {
+                g: n for g, n in sorted(self.set_clicks_dropped.items()) if n
+            },
+            # False = the list was loaded but no data went through it: consumers refuse that
+            "applied": self.applied,
         }
 
 
@@ -595,6 +679,47 @@ def require_exclusion_record(record: dict | None, what: str) -> None:
             f"({record.get('n_targets')} entries), current is {now.sha256[:16]} "
             f"({now.n_targets}). Rebuild it."
         )
+    if record.get("applied") is not True:
+        raise ExcludedTargetError(
+            f"{what}: its exclusion record names the current list but says no data went "
+            "through it. Rebuild it."
+        )
+
+
+def require_store_exclusions(index, what: str) -> None:
+    """For the heatmap trainer, on the EXACT index it trains on (a pinned ``index_vN.json``
+    included): the build, every mining round and every human-crop append must each carry a
+    record of the current list. Items those steps added without a record are refused."""
+    if not isinstance(index, dict):
+        raise ExcludedTargetError(
+            f"{what}: a bare-list index has no exclusion record. Rebuild it."
+        )
+    require_exclusion_record(
+        (index.get("summary") or {}).get("excluded_targets"), f"{what} (build)"
+    )
+    items = index.get("items") or []
+    for key, added, step in (
+        ("mining_excluded_targets", any("mine_x" in r for r in items), "mining"),
+        (
+            "human_crops_excluded_targets",
+            any(str(r.get("file", "")).startswith("human_") for r in items),
+            "human crops",
+        ),
+    ):
+        rounds = index.get(key)
+        if rounds is None:
+            if added:
+                raise ExcludedTargetError(
+                    f"{what}: has {step} items but no record of the exclusion list for them. "
+                    "Rebuild it."
+                )
+            continue
+        if not isinstance(rounds, list) or not rounds:
+            raise ExcludedTargetError(
+                f"{what}: {key} must be a non-empty list of records"
+            )
+        for n, rec in enumerate(rounds):
+            require_exclusion_record(rec, f"{what} ({step} round {n + 1})")
 
 
 # ---------------------------------------------------------------------------
@@ -797,6 +922,8 @@ def build_reference_label_games(
             kept = {f: xy for f, xy in kept.items() if f in picks}
         labels = dict(kept)
         labels.update({f: track[f] for f in human_frames if f in track})
+        # whatever the label's source, nothing is a target on a listed frame
+        labels = exclusions.drop_final_labels(gid, offsets, labels)
 
         _assert_no_eval_leak(labels, gid, exclude)
         if not labels:

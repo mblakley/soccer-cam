@@ -68,6 +68,11 @@ def main() -> None:
     if not (out / "index.orig_prehuman.json").exists():
         (out / "index.orig_prehuman.json").write_text(json.dumps(idx_obj))
 
+    from training.data_prep import reference_label_dataset as dd
+
+    # the exclusion list applies to these clicks too (they bypass load_human_labels);
+    # its record is appended to the index and checked by the trainer (DECISIONS 2026-12-05 (g))
+    targets = dd.TargetExclusions()
     excl = re.compile(args.exclude)
     half = args.crop // 2
     fld = Path(args.far_label_dir)
@@ -80,6 +85,7 @@ def main() -> None:
             continue
         m = json.loads(man.read_text())
         labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
+        labels = targets.filter_set_clicks(sd.name, labels)
         if not labels:
             continue
         clip = m["clip"]
@@ -209,6 +215,7 @@ def main() -> None:
     idx_obj["summary"]["samples"] = len(items)
     idx_obj["summary"]["human_pos"] = totals["pos"]
     idx_obj["summary"]["human_neg"] = totals["neg"]
+    idx_obj.setdefault("human_crops_excluded_targets", []).append(targets.summary())
     (out / "index.json").write_text(json.dumps(idx_obj))
     v1, s1 = freeze_index(out)
     print(f"STORE VERSIONED: pre=v{v0}({s0}) -> post=v{v1}({s1})", flush=True)

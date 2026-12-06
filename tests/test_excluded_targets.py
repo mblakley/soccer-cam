@@ -341,7 +341,11 @@ def test_consumer_refuses_missing_or_stale_record(tmp_path, monkeypatch):
         "EXCLUDED_TARGETS_PATH",
         _write_list(tmp_path / "excl.json", [_ball_entry()]),
     )
-    now = dd.default_exclusions().summary()
+    ex = dd.default_exclusions()
+    ex.require_no_entries(
+        "flash__2026.01.02_vs_Other_home"
+    )  # some data went through it
+    now = ex.summary()
     dd.require_exclusion_record(now, "store")  # current: fine
     with pytest.raises(dd.ExcludedTargetError, match="no exclusion record"):
         dd.require_exclusion_record(None, "store")
@@ -391,3 +395,110 @@ def test_clean_label_gt_applies_the_list(tmp_path, monkeypatch):
     monkeypatch.setattr(clp, "load_game", lambda p: {"game_id": GAME})
     balls, _ = clp.human_gt(gd, {SEG: 0})
     assert balls == {12: (7.0, 200.0)}
+
+
+# --- code-review findings: every route a listed point could take -------------------------------
+
+
+def test_a_linked_label_on_a_listed_frame_is_dropped(tmp_path):
+    # direct (linked) labels: with the human row gone, the linked pick on that frame must not
+    # become the target; nor may one on a frame a listed not_visible used to suppress
+    nv = {**_ball_entry(f=11), "a": "not_visible"}
+    nv.pop("x"), nv.pop("y")
+    ex = dd.TargetExclusions(
+        _write_list(tmp_path / "excl.json", [_ball_entry(f=10), nv])
+    )
+    cfg = _cfg(tmp_path, [_row(f=10), _row(f=11, a="not_visible")])
+    (tmp_path / "dets.jsonl").write_text(
+        "".join(
+            json.dumps({"seg": SEG, "f": f, "x": 50.0 + f, "y": 60.0, "conf": 0.9})
+            + "\n"
+            for f in (10, 11, 12)
+        )
+    )
+    games = dd.build_reference_label_games(
+        [cfg], report=False, direct=True, exclusions=ex
+    )
+    assert set(games[0]["labels"]) == {12}
+    assert ex.summary()["final_labels_dropped_per_game"] == {GAME: 2}
+
+
+def test_far_label_set_copies_are_dropped_and_listed_sets_refused(tmp_path):
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
+    clicks = [
+        {"frame_idx": 7, "action": "ball", "x": 100.3, "y": 200.0, "source": "human"},
+        {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0, "source": "human"},
+        {"frame_idx": 9, "action": "not_visible", "x": None, "y": None},
+    ]
+    kept = ex.filter_set_clicks(GAME + "__near", clicks)
+    assert [c["frame_idx"] for c in kept] == [8, 9]
+    assert ex.summary()["set_clicks_dropped_per_game"] == {GAME: 1}
+    assert ex.filter_set_clicks("heat_0527_b", clicks) == clicks  # not a listed game
+    with pytest.raises(dd.ExcludedTargetError, match="on the exclusion list"):
+        ex.filter_set_clicks(SET, clicks)
+
+
+def test_legacy_set_trainer_drops_copies_in_surviving_sets(tmp_path, monkeypatch):
+    from training import train_v4_heatmap as tv
+
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
+    d = tmp_path / "far" / (GAME + "__near")
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"clip": "c.mp4"}))
+    (d / "labels.json").write_text(
+        json.dumps(
+            [
+                {"frame_idx": 7, "action": "ball", "x": 100.0, "y": 200.0},
+                {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0},
+            ]
+        )
+    )
+    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
+    assert games[0]["labels"] == {8: (400.0, 200.0)}
+
+
+def _store(record, items=(), **extra):
+    return {"summary": {"excluded_targets": record}, "items": list(items), **extra}
+
+
+def _applied_now(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "excl.json", [_ball_entry()]),
+    )
+    ex = dd.default_exclusions()
+    ex.require_no_entries("flash__2026.01.02_vs_Other_home")
+    return ex.summary()
+
+
+def test_store_check_covers_every_step(tmp_path, monkeypatch):
+    ok = _applied_now(tmp_path, monkeypatch)
+    stale = {**ok, "sha256": "0" * 64}
+    dd.require_store_exclusions(_store(ok), "s")
+    with pytest.raises(dd.ExcludedTargetError, match="bare-list"):
+        dd.require_store_exclusions([{"file": "a"}], "s")
+    with pytest.raises(dd.ExcludedTargetError, match="mining items"):
+        dd.require_store_exclusions(_store(ok, [{"file": "m", "mine_x": 1}]), "s")
+    with pytest.raises(dd.ExcludedTargetError, match="human crops items"):
+        dd.require_store_exclusions(_store(ok, [{"file": "human_x.npy"}]), "s")
+    # an earlier mining round under an older list is not hidden by a later current one
+    with pytest.raises(dd.ExcludedTargetError, match="mining round 1"):
+        dd.require_store_exclusions(
+            _store(ok, mining_excluded_targets=[stale, ok]), "s"
+        )
+
+
+def test_the_pinned_index_is_the_one_checked(tmp_path, monkeypatch):
+    # --index-version N trains on index_vN.json: that snapshot, not index.json, is checked
+    from training.data_prep.store_versions import resolve_index
+
+    ok = _applied_now(tmp_path, monkeypatch)
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "index.json").write_text(json.dumps(_store(ok)))
+    (store / "index_v1.json").write_text(json.dumps(_store(None)))  # pre-exclusion
+    dd.require_store_exclusions(resolve_index(store, None)[0], "current")
+    with pytest.raises(dd.ExcludedTargetError, match="no exclusion record"):
+        dd.require_store_exclusions(resolve_index(store, 1)[0], "v1")

@@ -4,8 +4,8 @@
   "decided": "2026-12-05",
   "ruling": "Mark: 'Compliant; drop 22 later' (DECISIONS 2026-12-05 (g), EXP-PROV-1)",
   "why": "every ball_labels.jsonl row whose review set no longer exists: no surviving record of the person's verdict, so none may become a training target",
-  "rows": "22 ball rows B trained on + 18 ball rows overridden on their frame by a surviving set's row at the same point + 2 not_visible rows",
-  "match": "game_id + set + seg + f + a + src; a ball row's point within match_px of (x, y)",
+  "rows": "22 ball rows B trained on + 18 ball rows that share a frame with a surviving set's row at the same point + 2 not_visible rows",
+  "match": "game (by its segments) + seg + f + a + src; a ball row's point within match_px of (x, y). NOT the set name: one click saved under two set names is one target, every copy dropped (DECISIONS 2026-12-05 (g) correction). Builders also drop any final label on a listed frame, and far-label set clicks within match_px of a listed point",
   "match_px": 1.0,
   "enforced_by": "training/data_prep/reference_label_dataset.py TargetExclusions"
  },

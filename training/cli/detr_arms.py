@@ -37,13 +37,10 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _exclusion_record(excl=None) -> dict:
-    """The exclusion list a build applied (DECISIONS 2026-12-05 (g)): file sha256, entry count and,
-    for a build, the rows it dropped per game (``TargetExclusions.summary``)."""
-    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
-
-    ex = excl if excl is not None else dd.TargetExclusions()
-    return {"path": ex.path.name, **ex.summary()}
+def _exclusion_record(excl) -> dict:
+    """The exclusion list a build applied (DECISIONS 2026-12-05 (g)): file sha256, entry count
+    and the rows it dropped per game (``TargetExclusions.summary``)."""
+    return {"path": excl.path.name, **excl.summary()}
 
 
 def verify_tile_manifest(tiles: Path) -> dict:
@@ -55,15 +52,10 @@ def verify_tile_manifest(tiles: Path) -> dict:
             f"{tiles}: no {MANIFEST}; train only on a tile set built by `detr_arms tiles`, "
             "which applies the exclusion list (DECISIONS 2026-12-05)"
         )
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
     m = json.loads(mf.read_text(encoding="utf-8"))
-    now = _exclusion_record()
-    got = m.get("excluded_targets") or {}
-    if got.get("sha256") != now["sha256"] or got.get("n_targets") != now["n_targets"]:
-        raise SystemExit(
-            f"{tiles}: built against exclusion list {str(got.get('sha256'))[:16]} "
-            f"({got.get('n_targets')} targets), current is {now['sha256'][:16]} "
-            f"({now['n_targets']}); rebuild the tiles"
-        )
+    dd.require_exclusion_record(m.get("excluded_targets"), f"tiles {tiles}")
     for split, want in m["annotations_sha256"].items():
         have = _sha256(tiles / split / "_annotations.coco.json")
         if have != want:

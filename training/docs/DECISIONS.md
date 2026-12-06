@@ -178,6 +178,29 @@ saved twice is one target, and the set name is no longer part of the match.**
   - Consumers refuse an output with no record of the current list, or a record of an older one:
     the heatmap trainer (store and mined store), `kill_test_selector` (selector labels) and all
     three `detr_arms` trainers (tiles).
+- A `/code-review` pass on that change found four more routes, now closed:
+  - **Final labels.** Without its listed row, a frame could still take a linked pick or a
+    reference-track pick. A frame that a listed `not_visible` used to suppress could too.
+    `build_reference_label_games` and `build_selector_labels` now drop every final label on a
+    listed frame, whatever its source (`final_labels_dropped_per_game`).
+  - **Far-label sets.** `train_v4_heatmap` and `build_human_crops` read `labels.json` directly.
+    A ball click in a listed game's surviving set, within `match_px` of a listed point, is now
+    dropped; a listed set hard-fails (`set_clicks_dropped_per_game`). Set frames are not
+    matched, because their indices do not reliably map to `seg`/`f`.
+    - On the copied sets this drops 21 clicks: Cleveland 13, Fairport 05.30 7, Pittsford 1.
+    - 20 of them have a listed click's timestamp.
+    - One (Cleveland `__disagree` frame_idx 30308, 07-09) is a later click at a listed point
+      (f664/666, 07-06). It is traceable but dropped anyway: over-exclusion is the safe side
+      (Orchestrator delegated; flagged).
+  - **Pinned stores.** The heatmap trainer checks the index it actually trains on, a pinned
+    `index_vN.json` included. Each mining round and human-crop append now adds its own record,
+    and every one must name the current list. Mined or human-crop items without a record are
+    refused, and so is a bare-list index.
+  - **Unapplied records.** A record must say `applied: true`: a list that was loaded, with no
+    data run through it, is refused.
+- `_meta.match` in the list now states this rule. That changed the list's sha256 (now
+  `1e571e05…`), so every store, tile set and selector-label file built before it is refused
+  until rebuilt.
 
 ---
 

@@ -266,6 +266,8 @@ def main() -> None:
             human_novis=hn,
             conf_floor=args.conf_floor,
         )
+        # with a listed verdict gone, the reference track must not supply that frame's label
+        reference_model = excl.drop_final_labels(gj["game_id"], offs, reference_model)
     labels, stats = snap_reference_model_to_candidates(
         d["ef"],
         d["cands"],
