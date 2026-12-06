@@ -909,3 +909,13 @@ def test_a_half_with_no_frame_past_the_guard_is_refused(monkeypatch):
     )
     with pytest.raises(SystemExit, match="no frame past the kickoff guard"):
         clp.active_grid(gj, 4, 1.0)
+
+
+def test_two_first_halves_are_refused():
+    seg = [{"seg": "s", "global_offset": 0, "frames": 1000}]
+    h = {"source": "human", "start": ["s", 10], "end": ["s", 400]}
+    gj = {"game_id": "g", "fps": 20.0, "segments": seg,
+          "game_state": [h | {"phase": "first_half"},
+                         h | {"phase": "first_half", "start": ["s", 500], "end": ["s", 900]}]}  # fmt: skip
+    with pytest.raises(SystemExit, match="halves not human-set"):
+        clp.in_play_ranges(gj, 0.0)

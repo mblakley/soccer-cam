@@ -1618,7 +1618,9 @@ def in_play_ranges(gj: dict, ko_guard_s: float) -> list[tuple[int, int]]:
         for p in gj.get("game_state") or []
         if p.get("phase") in ("first_half", "second_half")
     ]
-    if len(halves) != 2 or any(p.get("source") != "human" for p in halves):
+    if sorted(p.get("phase") for p in halves) != ["first_half", "second_half"] or any(
+        p.get("source") != "human" for p in halves
+    ):  # exactly one of each: two first_half records would collapse to one half
         raise SystemExit(
             f"{gj['game_id']}: halves not human-set "
             f"({[(p.get('phase'), p.get('source')) for p in halves]}); refusing"
