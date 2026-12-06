@@ -135,7 +135,12 @@ def load_human_labels(
     exclusions.start_game(offsets, game_id)
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
-    with open(jsonl_path, encoding="utf-8", errors="ignore") as fh:
+    # a path, or an already-open text stream (so a caller can hash the bytes it parses)
+    with (
+        open(jsonl_path, encoding="utf-8", errors="ignore")
+        if isinstance(jsonl_path, str | Path)
+        else jsonl_path
+    ) as fh:
         for line in fh:
             line = line.strip()
             if not line:

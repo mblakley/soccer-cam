@@ -387,12 +387,96 @@ because it was trained before the ruling; YOLOX must not. So:
   Chili 2024.06.20, Fairport 05.28 and 05.30, Western NY Flash 05.30, Irondequoit 06.04, BU15
   Flaitz 06.07, Lakefront 06.07 and 06.10, Hilton 06.08, RNYFC 2024.05.01, NY Rush 2024.05.10,
   Cuyahoga 03.21 and Upper 90 05.10).
-- **Gate games:** Spencerport 05.31, Niagara 07.12 and Chili Vortex 07.06 stay held out (the
-  `--holdout` argument, recorded in the manifest).
-- **Not known yet:** B's exact `tiles` command line is not recorded beside `tiles_link`. The
-  rebuild's arguments are B's as far as STATUS records them (labels directory, `--direct-labels`,
-  games); the rest are the builder's defaults. Any difference shows in the counts against B's
-  5,170 / 832.
+- **Gate games, by canonical ID** (`detr_arms.GATE_GAMES`):
+  - `tiles` refuses unless each of the three is in `--holdout` exactly once and none is in
+    `--games` or `--val`.
+  - Every image record carries its `game_id` and frame; identity is never read from the file
+    name.
+  - The trainers re-check both the manifest's hold-outs and every image's `game_id`.
+- **What the manifest binds:**
+  - the exclusion record, read once before the build and re-checked after it (the build refuses
+    if the list changed while it ran);
+  - the sha256 of each game's label-source files;
+  - a digest over each split's image files;
+  - the annotation sha256s;
+  - the tile size;
+  - the built game set, which must equal the requested set (a game that yields no labels
+    refuses the build instead of vanishing).
+- **All three trainers check it.** `train-yolox`, `train-rfdetr` and `train-dfine` all call
+  `verify_tile_manifest`. So no future arm can train on a set built before the ruling, including
+  `tiles_link`.
+- **Pending (the Orchestrator, 2026-12-05):** the exclusion becomes explicit. The builders will
+  drop the listed targets, log each one, and record per-game excluded counts in the build output;
+  the rows stay in F:'s append-only `ball_labels.jsonl`. The provenance audit is making that
+  change in `reference_label_dataset`. When it lands:
+  - this plan's row-dropping precondition above is replaced;
+  - the manifest carries the builder's per-game record;
+  - `verify_tile_manifest` checks that record.
+
+**Train/serve parity.**
+- The checkpoint records its input size (640) and the manifest's tile size (560).
+- `YOLOXLabeler` refuses a checkpoint trained at another input. `propose --labeler yolox` refuses
+  unless `--tile` equals the trained tile size and `--scale` is 1.
+- The labeler refuses crops that are not square and of one size.
+- Training and serving both resize 560 to 640 with bilinear interpolation, and both feed BGR
+  0-255.
+- One difference remains: training reads JPEG (quality 95) tiles, while serving gets decoded
+  frames. B was trained the same way.
+- The ONNX / OpenVINO export for the Iris Xe and the phone NPUs is a later, separate step, with
+  its own parity check before any device-hour figure is final.
+
+**Outputs bound to their inputs.**
+- `train-yolox`:
+  - refuses a non-empty `--out`;
+  - writes `best.pth` atomically, as a temp file then `os.replace`;
+  - finishes with a completion record (`train_log.json`: `complete`, `best_sha256`,
+    `stopped_by_time_cap`, and every input hash).
+- `YOLOXLabeler` loads only a checkpoint whose bytes hash to that record.
+  - It refuses a `partial` run (a `--max-images` smoke subset or one stopped by the time cap,
+    i.e. an unfinished schedule) unless `--allow-partial-checkpoint` is given.
+  - That choice is written into the dump's producer record, and the replay refuses such a dump
+    for any decision.
+- `propose` writes a producer record beside its dump (`.meta.json`: labeler, weights sha256,
+  arguments).
+  - It refuses to resume under a different producer.
+  - It truncates a frame cut off mid-write before resuming, including a final line cut off
+    mid-JSON. A corrupt line among finished frames refuses.
+  - A dump with no record (an older gate dump) can still be resumed, but it is marked
+    `legacy_resumed` with no producer. It is never certified as this run's.
+  - It marks the dump complete only when every requested frame is present, with the file's
+    sha256.
+- `tile_policy_sim --lowres` needs `--expect-lowres-weights-sha` (the trained checkpoint's
+  sha256, set here once training finishes). It refuses a proposal dump that:
+  - has no completion record;
+  - is `legacy_resumed`, or has no producer;
+  - was not made by `yolox` with that checkpoint, or was made by a partial checkpoint;
+  - is of another game, or has changed since.
+- `tile_policy_sim` also:
+  - refuses if `--out`, `<out>.complete.json` or `<out>.inputs.json` already exists;
+  - writes `<out>.inputs.json` with the sha256 of every input, each hashed from the bytes it
+    parsed;
+  - writes `<out>.complete.json` last.
+- Scoring truth is `src: human` rows only. Spencerport's file also holds 82 `src: autocam` ball
+  rows; see the EXP-BALL-75 amendment.
+
+**Limitations.**
+- B's exact `tiles` command line is not recorded beside `tiles_link`. The rebuild's arguments
+  are B's as far as STATUS records them (labels directory, `--direct-labels`, games); the rest are
+  the builder's defaults. Any difference shows in the counts against B's 5,170 / 832. The
+  rebuild records its own arguments in the manifest.
+- `train-rfdetr` hands the tile directory to the rfdetr library, which reads the files itself.
+  The manifest is verified first, but not on the same read.
+- B's own candidate dumps (gate items 008d and 008e, running now on the older code) have no
+  producer record. They are checked by frame coverage only.
+- Other tools load `ball_labels.jsonl` without a source filter (the review gate's list):
+  - `clean_label_proposals --frames grid` (frame choice);
+  - `gt_near_far`;
+  - `validate_tracker`;
+  - `replay_fullgame`.
+
+  No number in this experiment comes from them: the dumps use the in-play stride frames, and
+  scoring is `tile_policy_sim`, which now filters. The gate scores from its truth set's own
+  labels, not from this file.
 
 **Model and training (`detr_arms train-yolox`).**
 - Init: the official COCO `yolox_tiny.pth` (YOLOX release 0.1.1rc0, sha256 `9de513de589ac98b...`).
@@ -401,8 +485,20 @@ because it was trained before the ruling; YOLOX must not. So:
 - Augmentation: HSV jitter and horizontal flip. Mosaic and mixup are off, because they shrink or
   blend a 4-8 px ball.
 - Optimiser, as YOLOX's recipe: SGD (lr 0.01 per 64 images), quadratic warm-up over 5 epochs (at
-  least 1,000 steps), cosine decay, EMA. 40 epochs, batch 16, capped at 240 min. The best EMA
-  checkpoint by validation recall (score >= 0.3 within 8 px) is kept.
+  least 1,000 steps), cosine decay, EMA. 40 epochs, batch 16, capped at 240 min.
+- **Checkpoint criterion** (amended 2026-12-05 ~23:55, before any run, on the review gate's
+  finding that recall at 0.3 over positives alone rewards a model that fires everywhere).
+  The best EMA epoch is the one with the highest validation recall at a fixed false-fire
+  budget, computed as follows:
+  - Take each negative validation tile's top score.
+  - The threshold `t` is the lowest at which at most 10% of the negative tiles have any
+    detection >= `t`.
+  - Recall is then the share of validation balls with a detection >= `t` within 8 px. That is
+    Euclidean distance in tile pixels from the ball's centre; it was a square window before this
+    amendment.
+
+  Recall at 0.3 and `t` are logged alongside, for information only (`val_recall_at_budget`,
+  `val_recall_at_0.3`, `budget_threshold` in `train_log.json`).
 - Input: BGR 0-255 with no mean or std, as the COCO weights expect. Checked on real tiles: the
   untouched COCO model's median top score is 0.87 this way and 0.02 with the legacy
   normalisation.
@@ -1774,6 +1870,16 @@ are at stride 8 (13,143 detected frames), because the window was dumped at strid
 - **Tracking and near-tile routing combine.** The tracked-only pick runs at 10.2 tiles instead of
   14.2 with the same accuracy. Across the grid the medians rise too: R15 .67-.68 at 8-16 tiles,
   against .48-.56 for tracking alone.
+
+**Amendment 2026-12-05 ~23:30: the replay's truth included 82 AutoCam rows.**
+- Spencerport's `ball_labels.jsonl` holds 1,312 `src: human` ball rows and 82 `src: autocam`
+  ball rows (checked on the server).
+- `tile_policy_sim` and `roi_tracking_sim` loaded every ball row as truth. So the window results
+  above (in-frame, tracker R*, recall by size) scored some frames against an AutoCam row. Both
+  tools now load `src: human` rows only and refuse a game with none.
+- The window numbers above are recomputed before they are used. Until then they stay
+  "directional only", as already marked.
+- The whole-game decision runs have not run yet, so they use only human rows.
 
 **Result:** pending.
 
