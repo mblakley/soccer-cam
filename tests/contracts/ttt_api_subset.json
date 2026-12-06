@@ -142,7 +142,7 @@
     ],
     "PATCH /api/processing-jobs/{}/progress": [
       "progress",
-      "status"
+      "step"
     ],
     "PATCH /api/sync-anchors/{}": [
       "computed_offset_ms",

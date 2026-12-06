@@ -358,7 +358,9 @@ class TestProcessingJobWorkflow:
         result = ttt_client.update_job_progress(
             job_id, "downloading", {"percent": 0, "message": "Starting download"}
         )
-        assert result is None or isinstance(result, dict)
+        # The step travels apart from the status: the job is running, on "downloading".
+        assert result["status"] == "processing"
+        assert result["current_step"] == "downloading"
 
     def test_04_progress_combining(self, ttt_client):
         """Update job progress: combining stage."""
@@ -374,7 +376,9 @@ class TestProcessingJobWorkflow:
         result = ttt_client.update_job_progress(
             job_id, "uploading", {"percent": 70, "message": "Uploading to YouTube"}
         )
-        assert result is None or isinstance(result, dict)
+        assert (result["status"], result["current_step"]) == ("processing", "uploading")
+        dashboard = ttt_client._request("GET", f"{TTT_API_URL}/api/service-dashboard")
+        assert job_id in [j["id"] for j in dashboard["active_jobs"]]
 
     def test_06_complete_job(self, ttt_client):
         """Complete the job with a result."""

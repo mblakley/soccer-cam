@@ -493,7 +493,7 @@ async def test_claim_job_and_reprocess():
 
     assert await source.claim(_item(PROCESS_RECORDING)) == {}
     assert await source.claim(_item(REPROCESS)) == {"id": "w-1", "kind": "restart"}
-    client.claim_job.assert_called_once_with("w-1")
+    client.claim_job.assert_called_once_with("w-1", None)
     client.claim_reprocess_request.assert_called_once_with("w-1", None)
 
 
@@ -568,7 +568,7 @@ async def test_progress_per_kind():
         _item(PROCESS_RECORDING), "downloading", 0, {"message": "Starting download"}
     )
     client.update_job_progress.assert_called_once_with(
-        "w-1", "downloading", {"percent": 0, "message": "Starting download"}
+        "w-1", "downloading", {"percent": 0, "message": "Starting download"}, None
     )
 
     await source.progress(_item(REPROCESS, status="claimed"), "stabilize")
@@ -606,7 +606,9 @@ async def test_complete_per_kind():
     )
 
     await source.complete(_item(PROCESS_RECORDING), {"youtube_url": "https://y"})
-    client.complete_job.assert_called_once_with("w-1", {"youtube_url": "https://y"})
+    client.complete_job.assert_called_once_with(
+        "w-1", {"youtube_url": "https://y"}, None
+    )
 
     await source.complete(_item(REPROCESS, status="running"), {})
     client.update_reprocess_status.assert_called_once_with(
@@ -622,7 +624,7 @@ async def test_fail_per_kind():
     client.fail_highlight.assert_called_once_with("w-1", "x" * 500)
 
     await source.fail(_item(PROCESS_RECORDING), "Combined video not found")
-    client.fail_job.assert_called_once_with("w-1", "Combined video not found")
+    client.fail_job.assert_called_once_with("w-1", "Combined video not found", None)
 
     await source.fail(_item(REPROCESS, status="running"), "no local dir")
     client.update_reprocess_status.assert_called_once_with(
@@ -895,3 +897,26 @@ def test_the_installs_id_is_read_once_from_storage(tmp_path, monkeypatch):
     assert calls == [str(tmp_path)]
     # Nowhere to keep an id: none is sent, and the server treats the install as before.
     assert TTTWorkSource(_client(), None)._machine() is None
+
+
+@pytest.mark.asyncio
+async def test_processing_jobs_name_this_install():
+    """A job is for one install: the queue, the claim and every report carry
+    this install's id, and a refused claim (409) is None."""
+    client = _client()
+    source = TTTWorkSource(client, machine_id="install")
+    client.claim_job.side_effect = TTTApiError("for another install", status_code=409)
+
+    await source.pending([PROCESS_RECORDING])
+    client.get_pending_jobs.assert_called_once_with("install")
+    assert await source.claim(_item(PROCESS_RECORDING)) is None
+    client.claim_job.assert_called_once_with("w-1", "install")
+
+    await source.progress(_item(PROCESS_RECORDING), "combining", 30)
+    client.update_job_progress.assert_called_once_with(
+        "w-1", "combining", {"percent": 30}, "install"
+    )
+    await source.complete(_item(PROCESS_RECORDING), {})
+    client.complete_job.assert_called_once_with("w-1", {}, "install")
+    await source.fail(_item(PROCESS_RECORDING), "x")
+    client.fail_job.assert_called_once_with("w-1", "x", "install")
