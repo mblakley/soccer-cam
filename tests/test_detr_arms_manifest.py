@@ -487,7 +487,7 @@ def test_rfdetr_labeler_records_its_producer(tmp_path, monkeypatch):
     p = lab.provenance
     assert p["labeler"] == "rfdetr" and p["variant"] == "Small" and p["floor"] == 0.05
     assert p["weights_sha256"] == hashlib.sha256(b"weights").hexdigest()
-    assert p["weights"] == str(w) and p["device"] == "cpu"
+    assert p["weights"] == str(w) and p["device_requested"] is None
     assert clp.RFDETRLabeler(0.05, None, "Small").provenance["pretrained_default"]
 
 
@@ -627,3 +627,49 @@ def test_segment_anchored_grid_is_the_gate_chain_grid():
     h2 = [g for g in seg if g >= 40900]
     assert all(g % 4 == 0 for g in h1) and all((g - 40900) % 4 == 0 for g in h2)
     assert h2[0] == 45212 and seg[-1] <= 40900 + 38789
+
+
+class _Lab:
+    def __init__(self, dev="cpu", sha="ab" * 32):
+        from types import SimpleNamespace
+
+        p = SimpleNamespace(device=dev)
+        self.model = SimpleNamespace(
+            model=SimpleNamespace(parameters=lambda: iter([p]))
+        )
+        self.provenance = {"labeler": "rfdetr", "weights_sha256": sha}
+
+
+def _propose(tmp_path, monkeypatch, lab, *extra):
+    gd = tmp_path / "game"
+    gd.mkdir(exist_ok=True)
+    gj = {"game_id": "g", "segments": [{"seg": "s", "global_offset": 0, "w": 64, "h": 64}],
+          "field_polygon": [[0, 0], [60, 0], [60, 60], [0, 60]]}  # fmt: skip
+    (gd / "game.json").write_text(json.dumps(gj))
+    monkeypatch.setattr(clp, "active_grid", lambda *a, **k: [4, 8])
+    monkeypatch.setattr(clp, "in_play_ranges", lambda *a, **k: [(4, 8)])
+    monkeypatch.setitem(clp.LABELERS, "rfdetr", lambda *a, **k: lab)
+    out = tmp_path / "B.jsonl"
+    argv = ["x", "propose", "--labeler", "rfdetr", "--game-dir", str(gd), "--frames",
+            "active", "--stride", "4", "--out", str(out), *extra]  # fmt: skip
+    monkeypatch.setattr(sys, "argv", argv)
+    clp.main()
+
+
+def test_propose_device_must_be_the_models_device(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="the model is on cpu"):
+        _propose(tmp_path, monkeypatch, _Lab("cpu"), "--device", "cuda")
+    assert clp.model_device(_Lab("cuda:0").model) == "cuda:0"
+
+
+def test_propose_weights_must_match_the_pin(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="not the expected weights"):
+        _propose(tmp_path, monkeypatch, _Lab(), "--expect-weights-sha", "cd" * 32)
+
+
+def test_a_dump_without_producer_record_is_not_resumed_by_default(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "B.jsonl").write_text(json.dumps({"_frame": 4, "n": 0}) + chr(10))
+    with pytest.raises(SystemExit, match="refusing to resume"):
+        _propose(tmp_path, monkeypatch, _Lab())
