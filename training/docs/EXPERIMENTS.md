@@ -386,7 +386,7 @@ pick the original rule would have made go into `choice.json` (`original_rule_pic
 information only. B_cal's gate rows are scored for information only and cannot pass. `b_arm.py
 choose` writes `"primary": "B_selB"`. Recorded in DECISIONS 2026-12-05.
 
-**Amendment 2 (2026-12-05 ~19:40, before any result of this experiment exists; Orchestrator,
+**Amendment 2 (2026-12-05 ~19:53, before any result of this experiment exists; Orchestrator,
 applying Mark's "I want something that will work"): the selector recipe.**
 - **The problem.** The human-only selector recipe (EXP-BALL-73, EXP-BALL-78) trains on candidate
   dumps of labelled frames only. Its four window features (`cont_p1`, `cont_m1`, `cont_p2`,
@@ -407,7 +407,7 @@ applying Mark's "I want something that will work"): the selector recipe.**
   `selB/selector_humanonly_B.npz`, and records `selB_recipe` in `choice.json`.
 - **Arm A.** A has no candidates on the fit games, so it has no folds and gets the knockout.
   `selA/selector_humanonly_A.npz` was rebuilt as the knockout on the same dumps and labels at
-  19:36 on 12-05. It drops exactly the four features, and the export parity is 2.4e-07. The
+  19:52 on 12-05. It drops exactly the four features, and the export parity is 2.4e-07. The
   previous file is kept as `selector_humanonly_A_current.npz`. A plumbing run through `ball_select`
   + `plan_camera` on a fit game completed.
 
