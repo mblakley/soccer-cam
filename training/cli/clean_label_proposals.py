@@ -34,6 +34,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import logging
 import math
 import os
 import re
@@ -118,6 +119,34 @@ def weights_sha256(weights: str | None) -> str | None:
     return h.hexdigest()
 
 
+def model_device(obj, depth: int = 4) -> str | None:
+    """The device of a model's first parameter, found on ``obj`` or its nested ``.model``
+    attributes (libraries wrap the torch module); None if no parameter is found."""
+    for _ in range(depth + 1):
+        params = getattr(obj, "parameters", None)
+        if callable(params):
+            try:
+                return str(next(iter(params())).device)
+            except (StopIteration, TypeError):
+                pass
+        obj = getattr(obj, "model", None)
+        if obj is None:
+            return None
+    return None
+
+
+def require_device(lab, want: str) -> None:
+    """Refuse unless the labeler's model actually sits on ``want`` (e.g. cuda), by device
+    type (torch reports cuda:0): a library that silently places the model on the CPU is a
+    fallback, not allowed in a certified run. The labeler must already have placed its model
+    (RFDETRLabeler does so with a warm-up prediction)."""
+    got = model_device(getattr(lab, "model", None))
+    if got is None or got.split(":")[0] != want.split(":")[0]:
+        raise SystemExit(
+            f"--device {want}: the model is on {got or 'an unknown device'}"
+        )
+
+
 def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
     """Producer record for a labeler whose library loads ``weights`` itself: hashed before and
     after the load (the bytes cannot be hashed on the library's own read), refused if they
@@ -132,6 +161,19 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
         "pretrained_default": not weights,
         **kw,
     }
+
+
+class _LogCatch(logging.Handler):
+    """Collects log records whose message contains ``needle``."""
+
+    def __init__(self, needle: str):
+        super().__init__(logging.WARNING)
+        self.needle, self.hits = needle, []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if self.needle in msg:
+            self.hits.append(msg)
 
 
 class RFDETRLabeler:
@@ -151,20 +193,54 @@ class RFDETRLabeler:
         cls = getattr(rfdetr, f"RFDETR{variant}")
         kw = {"device": device} if device else {}
         sha = weights_sha256(weights)
-        if weights:
-            self.model = cls(pretrain_weights=weights, **kw)
-            self.ball_ids = None
-        else:
-            self.model = cls(**kw)
-            self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
+        # rfdetr reports a checkpoint that loaded only partly (parameters left at random
+        # init) as a log warning: caught here and refused
+        partial = _LogCatch("loaded only partially")
+        rlog = logging.getLogger("rf-detr")
+        # rfdetr's logger level comes from LOG_LEVEL; a level above WARNING (or a global
+        # logging.disable) would hide the warning, so both are lifted for the load
+        level, disabled = rlog.level, logging.root.manager.disable
+        rlog.setLevel(logging.WARNING)
+        logging.disable(logging.NOTSET)
+        rlog.addHandler(partial)
+        try:
+            if weights:
+                self.model = cls(pretrain_weights=weights, **kw)
+                self.ball_ids = None
+            else:
+                self.model = cls(**kw)
+                self.ball_ids = {
+                    k for k, v in COCO_CLASSES.items() if v == "sports ball"
+                }
+        finally:
+            rlog.removeHandler(partial)
+            rlog.setLevel(level)
+            logging.disable(disabled)
+        if partial.hits:
+            raise SystemExit(f"{weights}: {partial.hits[0]}")
         self.floor = floor
+        # rfdetr keeps the model on the CPU until the first predict() and moves it there: one
+        # throwaway prediction on a blank image puts it in place now, so the device checked
+        # and recorded below is the one every dump frame runs on (no dump frame is used)
+        try:
+            self.model.predict([np.zeros((64, 64, 3), np.uint8)], threshold=floor)
+        except (
+            AssertionError,
+            RuntimeError,
+        ) as e:  # torch: no such device / no CUDA build
+            raise SystemExit(
+                f"--device {device or '(library default)'}: the model could not be placed "
+                f"there ({e})"
+            ) from e
         self.provenance = library_weights_record(
             weights,
             sha,
             "rfdetr",
             variant=variant,
             floor=floor,
-            device=str(getattr(self.model, "device", device)),
+            # the device the model's parameters are on (None if not found), not the request
+            device=model_device(self.model),
+            device_requested=device,
             library_version=getattr(rfdetr, "__version__", None),
         )
 
@@ -496,8 +572,10 @@ class GDINOLabeler(_HFTextLabeler):
 
 # factories take (floor, weights, variant); weights = a fine-tuned checkpoint (detector arms)
 LABELERS = {
-    "rfdetr": lambda floor, w=None, v="Base": RFDETRLabeler(floor, w, v),
-    "dfine": lambda floor, w=None, v=None: DFINELabeler(floor, w),
+    "rfdetr": lambda floor, w=None, v="Base", device=None: RFDETRLabeler(
+        floor, w, v, device
+    ),
+    "dfine": lambda floor, w=None, v=None, device=None: DFINELabeler(floor, w, device),
     "yolox": lambda floor, w=None, v=None, allow_partial=False: YOLOXLabeler(
         floor, w, allow_partial=allow_partial
     ),
@@ -640,12 +718,23 @@ def cmd_propose(a) -> None:
             frames = frames[: a.max_frames]
     out = Path(a.out)
     meta_path = Path(str(out) + ".meta.json")
+    if a.device and a.labeler not in ("rfdetr", "dfine"):
+        raise SystemExit(f"--device is for rfdetr / dfine, not {a.labeler}")
     lab = LABELERS[a.labeler](
         a.floor,
         a.weights,
         a.variant,
         **({"allow_partial": True} if a.allow_partial_checkpoint else {}),
+        **({"device": a.device} if a.device else {}),
     )
+    if a.device:
+        require_device(lab, a.device)
+    if a.expect_weights_sha:
+        got = (getattr(lab, "provenance", None) or {}).get("weights_sha256")
+        if got != a.expect_weights_sha.lower():
+            raise SystemExit(
+                f"{a.weights}: sha256 {str(got)[:16]} is not the expected weights"
+            )
     if getattr(lab, "tile_px", None) and (a.tile != lab.tile_px or a.scale != 1.0):
         # train/serve parity: cut the tiles the model was trained on, at scale 1
         raise SystemExit(
@@ -688,7 +777,12 @@ def cmd_propose(a) -> None:
             if a.labeler == "yolox":
                 raise SystemExit(f"{out} has no {meta_path.name}; it cannot be resumed")
             # an older dump with no producer record (e.g. a gate item started before records
-            # existed): resumable, but never certified as produced by this run
+            # existed): resumable only when asked, and never certified as produced by this run
+            if not a.allow_legacy_resume:
+                raise SystemExit(
+                    f"{out} exists with no {meta_path.name}; refusing to resume it "
+                    "(--allow-legacy-resume resumes it uncertified)"
+                )
             meta |= {"legacy_resumed": True, "producer": None}
         else:
             try:
@@ -708,9 +802,20 @@ def cmd_propose(a) -> None:
         flush=True,
     )
     if not todo:
-        _finish_proposals(out, meta_path, meta, frames, offs)
+        _finish_proposals(out, meta_path, meta, frames, offs, seg_lengths(segs))
         return
-    verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
+    placed = ("rfdetr", "dfine")  # the labelers --device applies to
+    verifiers = {
+        name: LABELERS[name](
+            a.floor, **({"device": a.device} if a.device and name in placed else {})
+        )
+        for name in a.verify_with
+    }
+    if a.device and any(name not in placed for name in a.verify_with):
+        raise SystemExit("--device with --verify-with: only rfdetr / dfine verifiers")
+    for name, v in verifiers.items():
+        if a.device:
+            require_device(v, a.device)
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
     rect = field_band_rect(gj["field_polygon"], w, h)
     tl = tiles(rect, a.tile, a.overlap)
@@ -725,6 +830,10 @@ def cmd_propose(a) -> None:
             hwaccel=not a.no_hwaccel,
             strict=True,
         ):
+            if bgr.shape[:2] != (h, w):
+                raise SystemExit(
+                    f"frame {g}: decoded {bgr.shape[1]}x{bgr.shape[0]}, the tiles are for {w}x{h}"
+                )
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             crops = []
             for x, y in tl:
@@ -739,7 +848,7 @@ def cmd_propose(a) -> None:
                 for (x, y), dets in zip(
                     tl[i : i + a.batch],
                     lab.detect(crops[i : i + a.batch]),
-                    strict=False,
+                    strict=True,  # one result per tile, or the frame is not covered
                 ):
                     rows += [
                         (
@@ -780,7 +889,7 @@ def cmd_propose(a) -> None:
         f"done {n} frames in {time.time() - t0:.0f}s ({len(tl)} tiles/frame)",
         flush=True,
     )
-    _finish_proposals(out, meta_path, meta, frames, offs)
+    _finish_proposals(out, meta_path, meta, frames, offs, seg_lengths(segs))
 
 
 def _resume_key(m: dict) -> dict:
@@ -834,7 +943,14 @@ def _resume_whole_frames(out: Path) -> set[int]:
     return {int(r["_frame"]) for r in parsed[: last + 1] if r and "_frame" in r}
 
 
-def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
+def seg_lengths(segs: list[dict]) -> dict[str, int]:
+    """``{seg: frame count}`` from game.json's segments."""
+    return {s["seg"]: int(s["frames"]) for s in segs}
+
+
+def check_proposal_rows(
+    blob: bytes, frames, offsets: dict[str, int], lengths: dict[str, int] | None = None
+) -> None:
     """Hard-fail unless the dump holds exactly the requested ``frames``: each frame's rows
     (``seg``/``f`` resolving to that frame) followed by ONE ``_frame`` marker whose ``n`` equals
     the rows before it, every requested frame marked once, no other frame, no trailing rows."""
@@ -859,6 +975,13 @@ def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
             seen.add(g)
             pending = []
             continue
+        if lengths is not None and not 0 <= int(r.get("f", -1)) < lengths.get(
+            r.get("seg"), 0
+        ):
+            # a local index past its segment would alias a frame of the next one
+            raise SystemExit(
+                f"line {k}: frame {r.get('f')} is outside segment {r.get('seg')}"
+            )
         if r.get("seg") not in offsets:
             raise SystemExit(f"line {k}: segment {r.get('seg')!r} is not in this game")
         pending.append(offsets[r["seg"]] + int(r["f"]))
@@ -873,13 +996,18 @@ def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
 
 
 def _finish_proposals(
-    out: Path, meta_path: Path, meta: dict, frames, offsets: dict[str, int]
+    out: Path,
+    meta_path: Path,
+    meta: dict,
+    frames,
+    offsets: dict[str, int],
+    lengths: dict[str, int] | None = None,
 ) -> None:
     """Completion record, written last and atomically; consumers require ``complete``. Checks
     the dump row by row (``check_proposal_rows``) on the same bytes it hashes."""
     blob = out.read_bytes()
     try:
-        check_proposal_rows(blob, frames, offsets)
+        check_proposal_rows(blob, frames, offsets, lengths)
     except SystemExit as e:
         raise SystemExit(f"{out}: {e}") from None
     meta |= {"complete": True, "jsonl_sha256": hashlib.sha256(blob).hexdigest()}
@@ -910,7 +1038,12 @@ def active_grid(
                 if int(s["global_offset"]) <= lo0
             )
             lo += (off - lo) % stride
-        out += range(lo, hi + 1, stride)
+        half = range(lo, hi + 1, stride)
+        if not half:
+            # a human-marked half with no frame (it ends inside the kickoff guard): a dump of
+            # the other half alone is not a whole-game dump
+            raise SystemExit(f"a half {lo0}..{hi} has no frame past the kickoff guard")
+        out += half
     return out
 
 
@@ -1644,7 +1777,7 @@ def apply_verdicts(
             raise SystemExit(
                 f"{sd.name}: its clip is of {ident[1]}, not {gj['game_id']}"
             )
-        fr = [int(r["frame_idx"]) for r in rows]
+        fr = [dd.frame_of(r, sd.name) for r in rows]
         if len(fr) != len(set(fr)):
             raise SystemExit(f"{sd.name}: a frame has two verdicts")
         if stray := sorted(set(fr) - q):
@@ -2259,6 +2392,22 @@ def main() -> None:
     p.add_argument("--floor", type=float, default=0.05)
     p.add_argument("--top-k", type=int, default=20)
     p.add_argument("--no-hwaccel", action="store_true")
+    p.add_argument(
+        "--device",
+        default=None,
+        help="rfdetr / dfine: put the model here and refuse unless it is (e.g. cuda); "
+        "default: the library's choice, recorded",
+    )
+    p.add_argument(
+        "--expect-weights-sha",
+        default=None,
+        help="refuse unless --weights hashes to this",
+    )
+    p.add_argument(
+        "--allow-legacy-resume",
+        action="store_true",
+        help="resume a dump with no producer record (marked legacy_resumed, never certified)",
+    )
     p.add_argument(
         "--verify-with",
         nargs="*",

@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -82,17 +83,7 @@ def meta_path(bench: Path) -> Path:
 def _person_labels(gd: Path, gj: dict, excl) -> tuple[dict, set]:
     from training.data_prep import reference_label_dataset as dd
 
-    offs = dd.seg_offsets(gj["segments"])
-    if (gd / "ball_labels.jsonl").exists():
-        return dd.load_human_labels(
-            gd / "ball_labels.jsonl",
-            offs,
-            src="human",
-            exclusions=excl,
-            game_id=gj["game_id"],
-        )
-    excl.require_no_entries(gj["game_id"])
-    return {}, set()
+    return dd.load_game_person_labels(gd, gj, excl)
 
 
 def read_benchmark(bench: Path, game_dir: Path) -> list[dict]:
@@ -169,6 +160,8 @@ def main() -> None:
         min_frac=args.min_frac,
     )
 
+    # the AutoCam tier never scores a listed frame (its verdict was withdrawn)
+    tier_b = excl.drop_final_labels(gj["game_id"], offs, tier_b)
     rows: dict[int, dict] = {}
     for g, xy in tier_b.items():
         rows[g] = {
@@ -187,14 +180,19 @@ def main() -> None:
             "tier": "human",
         }
     ordered = [rows[g] for g in sorted(rows)]
-    with open(out, "w", encoding="utf-8") as fh:
-        for r in ordered:
-            fh.write(json.dumps(r) + "\n")
-    meta_path(out).write_text(
+    # the record certifies the bytes written here, hashed from memory: the old record goes
+    # first, the rows and then the record are each replaced in one step
+    data = "".join(json.dumps(r) + "\n" for r in ordered).encode("utf-8")
+    meta_path(out).unlink(missing_ok=True)
+    tmp = out.with_name(out.name + f".tmp{os.getpid()}")
+    tmp.write_bytes(data)
+    tmp.replace(out)
+    mtmp = meta_path(out).with_name(meta_path(out).name + f".tmp{os.getpid()}")
+    mtmp.write_text(
         json.dumps(
             {
                 "game_id": gj["game_id"],
-                "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+                "sha256": hashlib.sha256(data).hexdigest(),
                 "human_labels_sha256": dd.human_labels_digest(hb, hn),
                 "excluded_targets": excl.summary(),
             },
@@ -202,6 +200,7 @@ def main() -> None:
         ),
         encoding="utf-8",
     )
+    mtmp.replace(meta_path(out))
     n_h = sum(1 for r in ordered if r["tier"] == "human")
     n_a = sum(1 for r in ordered if r["tier"] == "autocam")
     n_n = sum(1 for r in ordered if r["tier"] == "none")

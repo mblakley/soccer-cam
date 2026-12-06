@@ -81,9 +81,15 @@ def _load_strata(game_dir: Path) -> dict[int, str]:
                 r = json.loads(ln)
             except Exception:
                 continue
-            if r.get("seg") is None or r.get("f") is None:
+            # a person's rows only (EXP-PROV-3): a reference-tool row must not set a stratum;
+            # a row of an unknown segment has no frame here
+            if (
+                r.get("src") != "human"
+                or r.get("seg") not in offs
+                or r.get("f") is None
+            ):
                 continue
-            g = offs.get(r["seg"], 0) + int(r["f"])
+            g = offs[r["seg"]] + int(r["f"])
             s = str(r.get("set", "")).lower()
             out[g] = (
                 "AGREE"

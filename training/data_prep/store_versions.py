@@ -76,7 +76,12 @@ def resolve_index(store, version: int | None = None) -> tuple[dict | list, int, 
     store = Path(store)
     if version is None:
         n, sha = freeze_index(store)
-        return json.loads((store / "index.json").read_text()), n, sha
+        if n == 0:  # unwritable store: one read of the current index, hashed as parsed
+            data = json.loads((store / "index.json").read_text())
+            return data, 0, canonical_sha(data)
+        # the pinned snapshot, never index.json again: index.json may have been replaced
+        # since freeze_index read it, and the data must be the bytes the version names
+        version = n
     p = store / f"index_v{version}.json"
     data = json.loads(p.read_text())
     return data, version, canonical_sha(data)

@@ -161,11 +161,8 @@ def main() -> None:
         if len(pts):
             det_world[g] = geom.image_to_world(pts)
 
-    hb, _hn = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs)
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
+    excl = dd.TargetExclusions()
+    hb, _hn = dd.load_game_person_labels(gd, gj, excl)
     ball_world = (
         geom.image_to_world(np.asarray(list(hb.values()), float))
         if hb
@@ -194,6 +191,7 @@ def main() -> None:
         "game_dir": str(gd),
         "provenance": "NON_CLEAN",
         "provenance_note": PROVENANCE_NOTE,
+        "excluded_targets": excl.summary(),
         "params": {
             "cell_m": args.cell_m,
             "min_occ": args.min_occ,

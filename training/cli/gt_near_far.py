@@ -57,6 +57,10 @@ def _dist(a, b) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+# per game: the exclusion record its truth was read under (written into --out)
+EXCLUSIONS: dict[str, dict] = {}
+
+
 def collect(game_dir: Path) -> list[dict]:
     from training.world_model.geometry import build_field_geometry
 
@@ -71,7 +75,9 @@ def collect(game_dir: Path) -> list[dict]:
     geom = build_field_geometry(np.asarray(poly, float))
     dets = dd.load_detections(game_dir / "autocam_detections.jsonl", offsets)
     vps = dd.load_viewport(game_dir / "autocam_viewport.jsonl", offsets)
-    balls, _novis = dd.load_human_labels(game_dir / "ball_labels.jsonl", offsets)
+    excl = dd.TargetExclusions()
+    balls, _novis = dd.load_game_person_labels(game_dir, gj, excl)
+    EXCLUSIONS[gj["game_id"]] = excl.summary()  # written with the rows
 
     rows: list[dict] = []
     for g, gt in balls.items():
@@ -194,7 +200,9 @@ def main() -> None:
         )
 
     if args.out:
-        Path(args.out).write_text(json.dumps(rows, indent=2))
+        Path(args.out).write_text(
+            json.dumps({"excluded_targets": EXCLUSIONS, "rows": rows}, indent=2)
+        )
         print(f"\nwrote {args.out}  ({len(rows)} rows)")
 
 

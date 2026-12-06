@@ -50,6 +50,16 @@ PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 CKPT = GATE / "B_final" / "checkpoint_best_ema.pth"
 V7 = r"G:\ballresearch\selector\selector_v7.npz"
 OUT = GATE / "b_arm"
+# one fixed decoder and device for every dump an arm is compared on, recorded with the dump (decode
+# pixels and precision paths can flip detections near the floor; review 2026-12-06)
+DEVICE = "cuda"
+DECODER = "software"
+# EXP-BALL-79 amendment 4 (2026-12-06, before any choose result): B_cal and hn4_v7 are information
+# only (the pick is B_selB by amendment 2026-12-05) and both read hn4's whole-game dumps, which
+# record no decoder or device, so they are not comparable with B's fixed software decode on cuda.
+# Dropped from this round: no hn4 dump is read, no score map is fitted or published. Re-run with
+# hn4 re-dumped under the fixed decoder/device (hn4_frames refuses anything else).
+HN4_ARMS = False
 LOG = OUT / "b_arm.log"
 SELB_RUN = REPO / "training" / "gate" / "selB_run.py"
 SEL_GATE = GATE / "selB" / "selector_humanonly_B.npz"
@@ -133,6 +143,13 @@ def hn4_frames(gdir):
         os.path.normpath(str(meta.get("game_dir", "")))
     ) != os.path.normcase(os.path.normpath(str(gdir))):
         fail(f"ABORT {mp}: a dump of {meta.get('game_dir')!r}, not {gdir}")
+    got = {"decoder": meta.get("decoder"), "device": meta.get("device")}
+    if got != {"decoder": DECODER, "device": DEVICE}:
+        fail(
+            f"PRECONDITION FAILED: {mp} records decoder/device {got}, not {DECODER}/{DEVICE}; "
+            "its candidates are not comparable with B's (re-dump it with both fixed and recorded)",
+            3,
+        )
     parts = meta.get("parts") or []
     on_disk = sorted(p.name for p in d.glob("part_*.pkl"))
     if sorted(parts) != on_disk:
@@ -160,10 +177,15 @@ def plan():
             gdir / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
         )
         n = sum(1 for g in balls if any(lo <= g <= hi for lo, hi in ranges))
-        hs = set(hn4_frames(gdir))
         grid = [g for lo, hi in ranges for g in range(lo, hi + 1, 8)]
-        near = sum(1 for g in grid if any(g + d in hs for d in (0, -1, 1, -2, 2)))
-        cover = near >= 0.98 * len(grid)
+        if HN4_ARMS:
+            hs = set(hn4_frames(gdir))
+            near = sum(1 for g in grid if any(g + d in hs for d in (0, -1, 1, -2, 2)))
+            cover = (
+                f"hn4 frame within 2 of {near}/{len(grid)} ({near >= 0.98 * len(grid)})"
+            )
+        else:
+            cover = "hn4 not read (amendment 4)"
         sg.write_json_atomic(
             OUT / f"plan_{gid}.json",
             {
@@ -172,12 +194,14 @@ def plan():
                 "labels_in_play": n,
                 "frames_stride8": len(grid),
                 # the hn4 dump B_cal's map is fitted against, bound by content
-                "hn4_dump_sha256": sg.dump_sha256(gdir / "cand_hn4"),
+                "hn4_dump_sha256": (
+                    sg.dump_sha256(gdir / "cand_hn4") if HN4_ARMS else None
+                ),
             },
         )
         log(
             f"PLAN {gid}: active play {ranges}, {len(grid)} frames at stride 8, {n} human ball "
-            f"labels in play, hn4 frame within 2 of {near}/{len(grid)} ({cover})"
+            f"labels in play, {cover}"
         )
         if not cover:
             fail(
@@ -194,6 +218,8 @@ def detect_record(gid, ck, plan_sha):
         "stride": 8,
         "ko_guard_s": 15,
         "tile": 560,
+        "decoder": DECODER,
+        "device": DEVICE,
     }
 
 
@@ -240,6 +266,9 @@ def detect():
                 "Small",
                 "--weights",
                 str(CKPT),
+                "--expect-weights-sha",
+                ck,
+                "--no-hwaccel",
                 "--game-dir",
                 str(gdir),
                 "--frames",
@@ -504,27 +533,33 @@ def _choose():
     run_dir = OUT / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
     log(f"CHOOSE run {run_id} -> {run_dir}")
-    arms = ("B_cal", "B_selB", "B_selB_window_ko", "B_raw_v7", "hn4_v7")
+    arms = ("B_selB", "B_selB_window_ko", "B_raw_v7") + (
+        ("B_cal", "hn4_v7") if HN4_ARMS else ()
+    )
     res = {a: [0, 0] for a in arms}
     folds = {}
     for k in FIT:
         rest = [g for g in FIT if g != k]
-        m = fit_map(rest)
-        sg.write_json_atomic(run_dir / f"map_fold_{k}.json", m)
-        cal = run_dir / f"Bcal_fold_{k}.jsonl"
-        apply_map(OUT / f"B_{k}.jsonl", cal, m)
+        if HN4_ARMS:
+            m = fit_map(rest)
+            sg.write_json_atomic(run_dir / f"map_fold_{k}.json", m)
+            cal = run_dir / f"Bcal_fold_{k}.jsonl"
+            apply_map(OUT / f"B_{k}.jsonl", cal, m)
         npz = run_dir / f"selB_fold_{k}.npz"
         selb(k, npz, rest[0])
         npz_ko = run_dir / f"selB_window_ko_fold_{k}.npz"
         selb(k, npz_ko, rest[0], KO)
         b = f"props:{OUT / f'B_{k}.jsonl'}"
         rows = {
-            "B_cal": inframe(run_dir, k, f"props:{cal}", V7, "Bcal"),
             "B_selB": inframe(run_dir, k, b, str(npz), "selB"),
             "B_selB_window_ko": inframe(run_dir, k, b, str(npz_ko), "selBko"),
             "B_raw_v7": inframe(run_dir, k, b, V7, "Braw"),
-            "hn4_v7": inframe(run_dir, k, f"dump:{FIT[k] / 'cand_hn4'}", V7, "hn4"),
         }
+        if HN4_ARMS:
+            rows["B_cal"] = inframe(run_dir, k, f"props:{cal}", V7, "Bcal")
+            rows["hn4_v7"] = inframe(
+                run_dir, k, f"dump:{FIT[k] / 'cand_hn4'}", V7, "hn4"
+            )
         # the recipe rule compares the two recipes on the SAME frames (same candidates, same labels)
         if rows["B_selB"][1:] != rows["B_selB_window_ko"][1:]:
             fail(
@@ -550,14 +585,19 @@ def _choose():
         log(
             f"POOLED {a}: {v['k']}/{v['n']} = {v['in_frame']} (Wilson 95% {v['wilson95']})"
         )
-    s, c, w = pooled["B_selB"], pooled["B_cal"], pooled["B_selB_window_ko"]
-    rule_sel = sg.strictly_better(s["k"], s["n"], c["k"], c["n"])
-    rule_pick = "B_selB" if rule_sel else "B_cal"
-    rule_why = f"B_selB {s['k']}/{s['n']} vs B_cal {c['k']}/{c['n']}: " + (
-        "B_selB ahead by more than 0.03"
-        if rule_sel
-        else "not ahead by more than 0.03, B_cal"
-    )
+    s, w = pooled["B_selB"], pooled["B_selB_window_ko"]
+    if HN4_ARMS:
+        c = pooled["B_cal"]
+        rule_sel = sg.strictly_better(s["k"], s["n"], c["k"], c["n"])
+        rule_pick = "B_selB" if rule_sel else "B_cal"
+        rule_why = f"B_selB {s['k']}/{s['n']} vs B_cal {c['k']}/{c['n']}: " + (
+            "B_selB ahead by more than 0.03"
+            if rule_sel
+            else "not ahead by more than 0.03, B_cal"
+        )
+    else:
+        rule_pick = None
+        rule_why = "not scored: B_cal dropped by amendment 4 (hn4 dumps record no decoder/device)"
     # Amendment (Mark 2026-12-05, before any result): clean end to end for signing -> B_selB
     pick = "B_selB"
     why = (
@@ -577,8 +617,8 @@ def _choose():
         )
     )
     log(f"B_selB RECIPE: {recipe}. {recipe_why}")
-    full = fit_map(list(FIT))
-    sg.write_json_atomic(run_dir / "score_map.json", full)
+    if HN4_ARMS:
+        sg.write_json_atomic(run_dir / "score_map.json", fit_map(list(FIT)))
     first = list(FIT)[0]
     selb(None, run_dir / "selector_humanonly_B_current.npz", first)
     selb(None, run_dir / "selector_humanonly_B_window_ko.npz", first, KO)
@@ -599,13 +639,13 @@ def _choose():
         "checkpoint_sha256": ck,
         "pooled": pooled,
         "folds": folds,
-        "score_map": str(MAP_GATE),
+        "score_map": str(MAP_GATE) if HN4_ARMS else None,
         "selector": str(SEL_GATE),
         "selector_source": str(src),
     }
     sg.write_json_atomic(run_dir / "choice.json", choice)
     # validate the staged files the way their consumers load them, before anything is published
-    staged_probs = score_map_problems(run_dir / "score_map.json")
+    staged_probs = score_map_problems(run_dir / "score_map.json") if HN4_ARMS else []
     if not staged_probs:
         try:
             from video_grouper.inference.ball_selector import load_selector
@@ -619,10 +659,11 @@ def _choose():
             + "; ".join(staged_probs)
         )
     # publish: every staged file first, the completion record last
-    MAP_GATE.parent.mkdir(exist_ok=True)
     SEL_GATE.parent.mkdir(exist_ok=True)
     publish(src, SEL_GATE, run_id)
-    publish(run_dir / "score_map.json", MAP_GATE, run_id)
+    if HN4_ARMS:
+        MAP_GATE.parent.mkdir(exist_ok=True)
+        publish(run_dir / "score_map.json", MAP_GATE, run_id)
     publish(run_dir / "choice.json", CHOICE, run_id)
     record = {
         "run_id": run_id,
@@ -630,8 +671,8 @@ def _choose():
         "selector": str(SEL_GATE),
         "selector_sha256": sg.sha256_file(SEL_GATE),
         "selector_source": str(src),
-        "score_map": str(MAP_GATE),
-        "score_map_sha256": sg.sha256_file(MAP_GATE),
+        "score_map": str(MAP_GATE) if HN4_ARMS else None,
+        "score_map_sha256": sg.sha256_file(MAP_GATE) if HN4_ARMS else None,
         "choice": str(CHOICE),
         "choice_sha256": sg.sha256_file(CHOICE),
         "recipe": recipe,
@@ -646,7 +687,8 @@ def _choose():
         COMPLETE.replace(COMPLETE.with_name(f"{COMPLETE.name}.failed_{run_id}"))
         fail("ABORT published files do not verify: " + "; ".join(problems))
     log(
-        f"B GATE ARM: {pick} (frozen, run {run_id}). {why} hn4+v7 {pooled['hn4_v7']['in_frame']}, "
+        f"B GATE ARM: {pick} (frozen, run {run_id}). {why} hn4+v7 "
+        f"{pooled['hn4_v7']['in_frame'] if HN4_ARMS else 'not scored'}, "
         f"B raw+v7 {pooled['B_raw_v7']['in_frame']}"
     )
 
@@ -692,9 +734,15 @@ def verify_problems() -> list[str]:
         probs.append(
             f"selector source {staged['selector']} is not in run {r.get('run_id')}"
         )
+    has_map = r.get("score_map") is not None
+    if has_map != HN4_ARMS:
+        probs.append(
+            f"the record {'names' if has_map else 'names no'} score map, but B_cal is "
+            f"{'in' if HN4_ARMS else 'out of'} this round (amendment 4)"
+        )
     for key, path in (
         ("selector", SEL_GATE),
-        ("score_map", MAP_GATE),
+        *((("score_map", MAP_GATE),) if has_map else ()),
         ("choice", CHOICE),
     ):
         want = r.get(f"{key}_sha256")
@@ -717,7 +765,7 @@ def verify_problems() -> list[str]:
         probs.append(f"{CKPT} missing")
     elif sg.sha256_file(CKPT) != r.get("checkpoint_sha256"):
         probs.append("B's checkpoint changed since the run")
-    if not probs:
+    if not probs and has_map:
         probs += score_map_problems(MAP_GATE)
     if not probs:
         try:

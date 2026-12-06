@@ -70,6 +70,7 @@ INPUT_SHA256: dict[
 LOWRES_META: dict = {}  # the proposal dump's producer record (clean_label_proposals)
 PROPS_BLOB: dict[str, bytes] = {}  # props dumps' bytes, held until their grid check
 KEEP_PROPS = False  # set for decision runs (--expect-grid)
+DET_META: dict[str, dict] = {}  # det: parts' offset, frame count, stride, model
 SCHEMA = "tile_policy_sim/2"  # integer counts; untracked truth frames count as misses
 RUN_RECORD: dict = {}  # what this run read, written beside --out when the run finishes
 # the setting columns of a grid row (all others are measurements)
@@ -131,6 +132,13 @@ def load_source(spec: str, seg_off: dict[str, int]) -> tuple[dict[int, list], in
             db = Path(path).read_bytes()
             INPUT_SHA256[path] = hashlib.sha256(db).hexdigest()
             det = json.loads(db)
+            # what produced it and what it covers, checked in decision runs (grid_check)
+            DET_META[path] = {
+                "offset": int(off),
+                "n_frames": det.get("n_frames"),
+                "stride": det.get("stride"),
+                "model": det.get("model"),
+            }
             for f, rows in det["frames"].items():
                 out[int(f) + int(off)] = [tuple(r) for r in rows]
     else:
@@ -279,10 +287,36 @@ def grid_check(spec, raw, gj, seg_off, a, shas=None) -> dict:
     kind, _, path = spec.partition(":")
     if kind == "props":
         try:
-            check_proposal_rows(PROPS_BLOB[path], grid, seg_off)
+            check_proposal_rows(
+                PROPS_BLOB[path],
+                grid,
+                seg_off,
+                {s["seg"]: int(s["frames"]) for s in gj["segments"]},
+            )
         except SystemExit as e:
             raise SystemExit(f"{path}: not the declared frame grid: {e}") from None
         return raw
+    if kind == "det":
+        # each part is one half's gate clip: its @offset, decoded frame count and stride must
+        # be that clip's (the first frame of the kickoff's segment; the segments to half-time)
+        from training.cli.render_gate import segments_for  # noqa: PLC0415
+
+        clips = {}
+        for lo0, hi in in_play_ranges(gj, 0.0):
+            segs = segments_for(gj["segments"], lo0, hi)
+            clips[int(segs[0]["global_offset"])] = sum(int(s["frames"]) for s in segs)
+        parts = [DET_META[p] for p in _spec_paths(spec)]
+        if sorted(m["offset"] for m in parts) != sorted(clips):
+            raise SystemExit(
+                f"{spec}: offsets {[m['offset'] for m in parts]} != clips {sorted(clips)}"
+            )
+        for m in parts:
+            if m["n_frames"] != clips[m["offset"]] or m["stride"] != a.expect_grid:
+                raise SystemExit(
+                    f"{spec}: part @{m['offset']} has {m['n_frames']} frames at stride "
+                    f"{m['stride']}, the clip {clips[m['offset']]} at {a.expect_grid}"
+                )
+        RUN_RECORD.setdefault("det_parts", {})[spec] = parts
     rng = in_play_ranges(gj, a.ko_guard_s)
     inside = {f: v for f, v in raw.items() if any(lo <= f <= hi for lo, hi in rng)}
     if set(inside) != set(grid):
@@ -359,14 +393,18 @@ def tracker_qualifying(rows: list[dict], n_max: int) -> tuple[dict, list[dict]]:
             for k in (10, 15)
         )
     ]
-    ok.sort(
-        key=lambda r: (r["iris_s_raw"], r["tiles_raw"], json.dumps(r, sort_keys=True))
-    )
+
+    def settings(r: dict) -> str:
+        return json.dumps(
+            {k: v for k, v in r.items() if k in SETTING_KEYS}, sort_keys=True
+        )
+
+    # ties: tiles, then the setting itself as sorted JSON (never the measured values)
+    ok.sort(key=lambda r: (r["iris_s_raw"], r["tiles_raw"], settings(r)))
     # one entry per setting: the same setting from two runs is one candidate
     uniq: dict[str, dict] = {}
     for r in ok:
-        key = {k: v for k, v in r.items() if k in SETTING_KEYS}
-        uniq.setdefault(json.dumps(key, sort_keys=True), r)
+        uniq.setdefault(settings(r), r)
     return f, list(uniq.values())[:n_max]
 
 
@@ -699,6 +737,21 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route, lowres=None):
     return vis_all, cost, sweeps, masks, det, bfill
 
 
+def check_clip_records(clips: list[dict], gj: dict) -> None:
+    """Each clip record must be the one game.json defines (offset, segments, frame count, play
+    range): a record that was wrong when pinned would score the wrong view."""
+    from training.cli.render_gate import half_clip_metas  # noqa: PLC0415
+
+    want = {m["half"]: m for m in half_clip_metas(gj)}
+    for c in clips:
+        w = want.get(int(c["half"]))
+        got = {k: c.get(k) for k in (w or {})}
+        if w is None or got != w:
+            raise SystemExit(
+                f"half {c['half']} clip record {got} is not game.json's {w}"
+            )
+
+
 def inframe(
     a,
     gj,
@@ -770,8 +823,10 @@ def inframe(
             raise SystemExit(f"{p}: a clip of {clips[-1].get('game_id')}")
     if sorted(int(c["half"]) for c in clips) != [1, 2]:
         raise SystemExit("--clip-meta needs exactly one clip per half (1 and 2)")
+    check_clip_records(clips, gj)
     # the selector: hashed here; _run_selection loads the same path
-    INPUT_SHA256[a.selector] = hashlib.sha256(Path(a.selector).read_bytes()).hexdigest()
+    sel_bytes = Path(a.selector).read_bytes()  # hashed, and the bytes ball_select reads
+    INPUT_SHA256[a.selector] = hashlib.sha256(sel_bytes).hexdigest()
     cfg = RenderStepConfig()
     out_w, out_h = cfg.render_output_width, cfg.render_output_height
     polygon = np.asarray(gj["field_polygon"], dtype=np.float32)
@@ -873,7 +928,11 @@ def inframe(
             }
             traj, cam = d / "trajectory.json", d / "camera_path.json"
             _run_selection(
-                art, str(poly_path), str(traj), BallSelectStepConfig(), a.selector
+                art,
+                str(poly_path),
+                str(traj),
+                BallSelectStepConfig(),
+                io.BytesIO(sel_bytes),
             )
             _plan(
                 str(traj),
@@ -1447,9 +1506,19 @@ def _main():
     if a.inframe_policies:
         # the full-frame row plus the --inframe-n cheapest tracker-qualifying settings, chosen
         # here by the rule (EXP-BALL-75), never hand-picked
+        # B-only settings and proposal settings are shortlisted separately, --inframe-n each,
+        # so K3 always has its B-only reference among the scored settings
+        rows_ = read_policy_rows(a.inframe_policies, gj["game_id"])
         full_row, qual = tracker_qualifying(
-            read_policy_rows(a.inframe_policies, gj["game_id"]), a.inframe_n
+            [r for r in rows_ if not r.get("lr_mode")], a.inframe_n
         )
+        _, qual_lr = tracker_qualifying(
+            [r for r in rows_ if r.get("lr_mode") or r["policy"] == "full"], a.inframe_n
+        )
+        RUN_RECORD["inframe_shortlist_lr_n"] = len(qual_lr)
+        if a.lowres and not qual_lr:
+            raise SystemExit("no proposal setting passes the tracker step")
+        qual = qual + qual_lr
         pols = [
             {k: v for k, v in r.items() if k in SETTING_KEYS} for r in [full_row, *qual]
         ]

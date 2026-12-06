@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from training.cli import selector_guard as sg
+from training.data_prep import reference_label_dataset as dd
 
 ALLOW = [
     "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
@@ -153,7 +154,8 @@ def _payload(dump, **kw):
         "dump_sha256": sg.dump_sha256(dump),
         "params": {
             "human_only": True,
-            "provenance": "CLEAN",
+            "provenance": dd.CLEAN,
+            "gold_tol": 0,
             "excluded_targets": _ex_record(),
         },
         "labels": {"0": [0, 20.0]},
@@ -346,7 +348,8 @@ def test_kill_test_refuses_a_label_file_built_against_another_exclusion_list(
         {
             "params": {
                 "human_only": True,
-                "provenance": "CLEAN",
+                "provenance": dd.CLEAN,
+                "gold_tol": 0,
                 "excluded_targets": {**_ex_record(), "sha256": "old"},
             }
         },
@@ -388,7 +391,8 @@ def test_kill_test_refuses_non_human_labels(tmp_path, monkeypatch):
         {
             "params": {
                 "human_only": False,
-                "provenance": "CLEAN",
+                "provenance": dd.CLEAN,
+                "gold_tol": 0,
                 "excluded_targets": _ex_record(),
             }
         },
