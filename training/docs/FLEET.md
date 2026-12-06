@@ -11,7 +11,7 @@ machines on first contact — this doc describes roles and patterns, not live st
 |---|---|---|---|---|
 | **Server** (GPU training server) | GTX 1060 6GB; **slow/low-spec CPU** | Always-on anchor: orchestration + chain ownership, instrument evals/dumps, data home | 24/7 (the reliable box) | F:\ game archives + eval-game video; G:\ballresearch analysis outputs; F:\archive\ |
 | **4070 laptop** (jared-laptop) | RTX 4070 8GB; **fast CPU** | Fastest trainer (~4–5× the 1060); big-dump node when clips are staged; **CPU-heavy batch analysis node** (amendment, Mark 2026-07-24) | **Opportunistic** — it's a laptop; may leave the network | Local staging dir (~12 GB/game for dumps); pulls stores/code from the share |
-| **FORTNITE-OP** | RTX 3060 Ti 8GB | Guarded overflow trainer: queue-fed, yields to gaming | Interruptible (gaming, heat shutdowns at night) | Stores must be STAGED to local disk before jobs run |
+| **FORTNITE-OP** | RTX 3060 Ti 8GB | Guarded overflow trainer: queue-fed, yields to gaming | **Weekdays 07:00-14:30 only**; weekends: single jobs of at most ~60 min (Mark 2026-12-06, see §8). Interruptible (gaming, off at night) | Stores must be STAGED to local disk before jobs run |
 | **Host laptop** | i7-1270P, Iris Xe 96EU | **The product-target machine.** DirectML eval path certified to-the-digit vs server | Mark's machine | — |
 
 ## 2. Job placement (decision table)
@@ -131,3 +131,78 @@ machines on first contact — this doc describes roles and patterns, not live st
   (benchmark-set games, iron 06.15 holdout) at hn4s4 + mgctrl provenance on F-OP + 1060
   in parallel with the CPU reads — widens composite coverage, W5 fit base, generality
   claims. Stage-then-run; one dump per GPU; server owns the chain.
+
+## 8. Amendments (2026-12-06): FORTNITE-OP's window, and the guard as it really is
+
+- **Availability (Mark 2026-12-06):** the 3060 Ti may be used **weekdays 07:00-14:30**.
+  On weekends it "gets used a lot": only **single short jobs (a few minutes, at most about an
+  hour)**, started only when the estimate fits. Gaming always wins inside the window too.
+- **Only window-sized jobs (Mark 2026-12-06):** "this computer would be good for smaller runs
+  that can fit into the time window." A job must start and finish inside one window, allowing
+  for gaming pauses. Long work qualifies only if it splits into independent window-sized
+  chunks, each written and verified on its own, so nothing straddles 14:30. Good fits:
+  per-segment detector runs, single-segment candidate dumps, small evals, short training or
+  fine-tune jobs, CPU-heavy analysis. Multi-day runs do not belong here.
+- **Enforcing the window is the job's job.** The guard has no clock. A job's wrapper refuses
+  to start outside the window (or when its estimate would end after 14:30, or after 60 min on
+  a weekend), and kills itself at the deadline. A killed chunk leaves no result and is redone
+  from scratch, never resumed into. The first such wrapper is `guardjob_bseg.ps1` (B per
+  segment, below); it estimates from a measured rate with a 1.3 margin and hard-fails on the
+  window, the D: floor, the ONNX provider (CUDA must load) and the decoded frame count.
+- **The task system (checked 2026-12-06):** `D:\ph1\game_guard.ps1`, scheduled task
+  `Ph1GameGuard`, starts at the console user's logon (with `Ph1PresenceBeacon`). It is
+  both the yield guard and the dispatcher:
+  - Queue: `\\<server>\training\deploy\queue\{pending,running,done,failed}` (server
+    `D:\training_data\deploy\queue`). Jobs are JSON `{desc, cmd, resume_cmd}`, taken FIFO by
+    name. `cmd` runs in the console user's session (that user's SMB access, not the training
+    account's).
+  - Yield: a game process on the GPU (nvidia-smi) kills every process whose command line
+    matches `ph1_train_launcher|train_v4_heatmap|guardjob_` and returns the job to
+    pending as `resume_cmd`. **A job must carry `guardjob_` in its command lines** (wrapper
+    name, and a work-dir path for the python child) or the guard cannot stop it.
+  - Dispatch waits 5 game-free minutes. A job counts as finished when its processes are gone;
+    the guard does not read exit codes, so the wrapper writes its own status file.
+  - The box is off overnight and boots about 06:50-07:00 (guard.log), so the window starts
+    when the guard does.
+- **Guard fix (2026-12-06, Mark approved):** the guard counted Epic's overlay
+  (`EOSOverlayRenderer-Win64-Shipping`, started with the launcher at logon, resident on the
+  GPU, installed under `\Epic Games\`) as a game. From 2026-10-14 to 2026-12-04 it read
+  "game running" on nearly 100% of weekday 07:00-14:30 polls, so it never dispatched. One
+  day was the same for `CrosshairX`, a crosshair overlay. Both are now in `$GAME_EXCLUDE`;
+  nothing else changed (`game_guard.ps1.bak_20261206` kept). Real play is still caught by
+  the game's own process (`FortniteClient-Win64-Shipping`, the game list, the path rule).
+  Verified live: after the restart the guard reads "game-free cooldown" with the overlay up,
+  and still catches Roblox.
+- **Machine state (2026-12-06):** C: 16 GB free (stay lean), D: 200 GB (keep >= 100 GB),
+  F: 255 GB (bulk video staging, `F:\opclips\<game>`). `C:\Python313` has torch 2.11+cu126
+  and **both** onnxruntime-gpu 1.24.4 and onnxruntime-directml 1.24.4; the import resolves
+  to the GPU build (TensorRT, CUDA, CPU providers). cuDNN comes from torch's `lib` folder,
+  which jobs put on PATH. **uv 0.11.6 is installed** (the 07-26 "uv missing" note is stale).
+  The July checkouts (`D:\opstage\repo`, `D:\ph1\repo`) are single-branch clones and are
+  not used; `D:\opstage\repo_bif` is a clone pinned by SHA.
+- **Staging that works from a remoting session:** `net use \\<server>\video` with the server
+  account's credentials passed into the session, `robocopy`, then sha256 on both ends.
+  Files that live on the server's G: are first copied to `F:\test\opstage\...` on the server
+  (the video share is its F:).
+- **B per segment (ball-in-frame development benchmark, design PR #282 §6):** B's
+  four development-game runs (about 71 GPU-h estimated on the 1060) run here as per-segment
+  chunks: each recording segment (about 5,900 frames, 5 min) through the product
+  `ball_detect` step at one frame in four, from `experiment/clean-ball-labels` pinned at
+  e6373245. Every segment's frame count is a multiple of 4, so per-segment grids are the
+  whole-game grid (global frame id = segment offset + local index). Each segment writes
+  `detections.json` plus a provenance sidecar (game and game.json hash; segment, offset,
+  frames and input hash; B.onnx and checkpoint hashes; the training-record digest and
+  whether the game was in B's training; commit; full step config; the session's actual
+  providers and onnxruntime version; held-out digest; detections hash; `complete` last).
+  Results go to the server's `G:\ballresearch\bif\b_dev\<game_id>\` with a sha check.
+  These are candidates, never training targets.
+  - **Follow-up, owned by the design:** per-segment files must be merged into one global
+    candidate set per half before `ball_select` / `plan_camera` read them; that merge step
+    does not exist yet.
+- **Calibration (2026-12-06, timing only): not measured yet.** The first attempt (a 2-minute
+  stream-copied clip of a Lakefront SC Sullivan 06.06 segment, 595 detected frames, estimated
+  37 min so within the weekend limit) started at 14:09 on a Sunday with CUDA loaded and B
+  tiling the band into 45 tiles of 512 px. Roblox became active 40 s later and the guard
+  killed and requeued it, as designed. The job was then held off the queue so it would not
+  restart into the same game session; it reruns in the next weekday window. The s/frame
+  figure goes here when measured.
