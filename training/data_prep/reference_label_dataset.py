@@ -552,6 +552,9 @@ class TargetExclusions:
         self.applied = False  # True once any data went through it
         self._in_game = False  # one game's rows at a time (not for use across threads)
         self.time_copies: dict[str, int] = {}  # rows dropped by a listed verdict's time
+        self.non_human_dropped: dict[
+            str, int
+        ] = {}  # set rows that are not a person's verdict
         self._copy_frames: set[tuple] = set()  # (seg, f) of those rows
 
     def start_game(self, offsets: dict[str, int], game_id: str | None = None) -> None:
@@ -750,12 +753,46 @@ class TargetExclusions:
         on the list hard-fails; in any other set of a listed game, a ``ball`` click within
         ``match_px`` of a listed point is the same click saved again, so it is dropped (logged,
         counted). Set frames are not matched: their indices do not reliably map to
-        ``seg``/``f``."""
+        ``seg``/``f``.
+
+        Only a person's verdicts are clicks: a row whose ``source`` is not ``human`` (a hint the
+        labeller pre-filled from the reference tool, never confirmed) is dropped, logged and
+        counted. Two verdicts on one frame hard-fail. In a set of a listed game every person's
+        click must carry its ``submitted_at``: without it, a copy of a listed verdict could not
+        be told apart, so the set is refused."""
         self.applied = True
         if set_name in self.sets:
             raise ExcludedTargetError(
                 f"review set {set_name} is on the exclusion list; refusing to read it"
             )
+        human = [c for c in clicks if c.get("source") == "human"]
+        if len(human) != len(clicks):
+            n_other = len(clicks) - len(human)
+            self.non_human_dropped[game_id] = (
+                self.non_human_dropped.get(game_id, 0) + n_other
+            )
+            print(
+                f"NOT A PERSON'S VERDICT {game_id} set {set_name}: {n_other} row(s) with "
+                "source other than human dropped",
+                flush=True,
+            )
+        clicks = human
+        # a reference row beside a person's verdict on one frame is just dropped above
+        frames = [c.get("frame_idx") for c in clicks]
+        if len(set(frames)) != len(frames):
+            dup = sorted({f for f in frames if frames.count(f) > 1}, key=str)
+            raise ExcludedTargetError(
+                f"review set {set_name}: {len(dup)} frame(s) carry two verdicts "
+                f"(e.g. frame_idx {dup[0]}); refusing an ambiguous set"
+            )
+        if any(r["game_id"] == game_id for _i, r in self._entries):
+            untimed = [c for c in clicks if not isinstance(c.get("submitted_at"), str)]
+            if untimed:
+                raise ExcludedTargetError(
+                    f"review set {set_name} of listed game {game_id}: {len(untimed)} click(s) "
+                    f"have no submitted_at (e.g. frame_idx {untimed[0].get('frame_idx')}); a "
+                    "copy of a listed verdict could not be recognised, refusing"
+                )
         game = game_id
         pts = [
             (r["x"], r["y"])
@@ -819,6 +856,9 @@ class TargetExclusions:
             "rows_dropped_per_game": dict(sorted(self.rows_dropped.items())),
             "duplicate_rows_per_game": {
                 g: n for g, n in sorted(self.duplicates.items()) if n
+            },
+            "non_human_set_rows_dropped_per_game": {
+                g: n for g, n in sorted(self.non_human_dropped.items()) if n
             },
             "time_copies_per_game": {
                 g: n for g, n in sorted(self.time_copies.items()) if n
@@ -934,7 +974,10 @@ def dump_truth(dump: dict, what: str, legacy_refilter: bool = False) -> dict:
 def require_store_exclusions(index, what: str) -> None:
     """For the heatmap trainer, on the EXACT index it trains on (a pinned ``index_vN.json``
     included): the build, every mining round and every human-crop append must each carry a
-    record of the current list. Items those steps added without a record are refused."""
+    record of the current list. Items those steps added without a record are refused. Each
+    round's record names the count of items it added (``items_added``), and those counts must
+    sum to the store's items of that kind: a round appended without its own record cannot hide
+    behind an earlier one."""
     if not isinstance(index, dict):
         raise ExcludedTargetError(
             f"{what}: a bare-list index has no exclusion record. Rebuild it."
@@ -944,10 +987,10 @@ def require_store_exclusions(index, what: str) -> None:
     )
     items = index.get("items") or []
     for key, added, step in (
-        ("mining_excluded_targets", any("mine_x" in r for r in items), "mining"),
+        ("mining_excluded_targets", sum("mine_x" in r for r in items), "mining"),
         (
             "human_crops_excluded_targets",
-            any(str(r.get("file", "")).startswith("human_") for r in items),
+            sum(str(r.get("file", "")).startswith("human_") for r in items),
             "human crops",
         ),
     ):
@@ -965,6 +1008,16 @@ def require_store_exclusions(index, what: str) -> None:
             )
         for n, rec in enumerate(rounds):
             require_exclusion_record(rec, f"{what} ({step} round {n + 1})")
+        counts = [rec.get("items_added") for rec in rounds]
+        if not all(isinstance(c, int) and not isinstance(c, bool) for c in counts):
+            raise ExcludedTargetError(
+                f"{what}: a {step} round's record has no items_added count. Rebuild it."
+            )
+        if sum(counts) != added:
+            raise ExcludedTargetError(
+                f"{what}: the {step} rounds' records account for {sum(counts)} items, the "
+                f"store holds {added}; a round was appended without its record. Rebuild it."
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1058,6 +1111,34 @@ def reference_model_track(
 # ---------------------------------------------------------------------------
 
 
+# Provenance of built supervision (DECISIONS 2026-12-05 (g), overnight decisions). CLEAN = every
+# target is a person's label (human rows, or linked labels each carrying a person's verdict).
+# NON_CLEAN = the reference tool's track supplied targets; only an explicit flag builds it, and
+# every trainer on a selectable path refuses it.
+CLEAN = "CLEAN"
+NON_CLEAN = "NON_CLEAN"
+ALLOW_REFERENCE_TRACK_HELP = (
+    "supervise from the reference tool's track (positions no person confirmed). The output is "
+    "marked provenance NON_CLEAN and every trainer on a selectable path refuses it "
+    "(DECISIONS 2026-12-05 (g))"
+)
+
+
+class ProvenanceError(RuntimeError):
+    """Built supervision that is not a person's labels reached a selectable path."""
+
+
+def require_clean(prov, what: str) -> None:
+    """For a trainer on a selectable path: refuse anything but CLEAN supervision (a missing
+    record is refused too: it was built before provenance was recorded)."""
+    if prov != CLEAN:
+        raise ProvenanceError(
+            f"{what}: provenance {prov!r}; a selectable model trains only on CLEAN "
+            "supervision (human labels only, DECISIONS 2026-12-05). Rebuild without "
+            "--allow-reference-track"
+        )
+
+
 def build_reference_label_games(
     game_configs: list[dict],
     *,
@@ -1068,8 +1149,9 @@ def build_reference_label_games(
     backing_px: float = 45.0,
     max_per_game: int | None = None,
     report: bool = True,
-    direct: bool = False,
+    direct: bool | None = None,
     exclusions: TargetExclusions | None = None,
+    allow_reference_track: bool = False,
 ) -> list[dict]:
     """Turn per-game configs into the ``games`` list consumed by ``build_heatmap_crops``.
 
@@ -1082,7 +1164,20 @@ def build_reference_label_games(
     The committed exclusion list is always applied to the human labels (``exclusions``, or the
     default list); pass your own :class:`TargetExclusions` to record its :meth:`summary` in the
     build's output manifest.
+
+    By default only a person's labels supervise (``direct``: linked labels that each carry a
+    person's verdict, plus ``src == "human"`` rows); every game is marked provenance CLEAN.
+    The reference tool's track (``direct=False``) needs ``allow_reference_track=True`` and
+    marks every game NON_CLEAN.
     """
+    if direct is None:
+        direct = not allow_reference_track
+    if not direct and not allow_reference_track:
+        raise ProvenanceError(
+            "reference-track supervision needs allow_reference_track=True "
+            "(--allow-reference-track); its output is NON_CLEAN"
+        )
+    prov = CLEAN if direct else NON_CLEAN
     exclusions = exclusions if exclusions is not None else TargetExclusions()
     exclude = exclude or {"game_ids": set(), "frame_ranges": {}}
     games: list[dict] = []
@@ -1102,11 +1197,19 @@ def build_reference_label_games(
         )
         human_balls: dict[int, tuple[float, float]] = {}
         human_novis: set[int] = set()
+        human_src = gc.get("human_src")
+        if prov == CLEAN:
+            if human_src not in (None, "human"):
+                raise ProvenanceError(
+                    f"{gid}: human_src {human_src!r} in a CLEAN build; only src human rows "
+                    "are a person's labels"
+                )
+            human_src = "human"
         if gc.get("human_labels"):
             human_balls, human_novis = load_human_labels(
                 gc["human_labels"],
                 offsets,
-                src=gc.get("human_src"),
+                src=human_src,
                 exclusions=exclusions,
                 game_id=gid,
             )
@@ -1182,6 +1285,7 @@ def build_reference_label_games(
 
         out = {
             "game_id": gid,
+            "provenance": prov,
             "video": gc["video"],
             "polygon": polygon,
             "labels": labels,

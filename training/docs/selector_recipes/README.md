@@ -15,6 +15,10 @@ committed CLIs they call (`build_selector_labels`, `kill_test_selector`, `export
 | `overnight_selector_v7.py` | **v7 (current champion)** | as v6 **plus `__mid` consolidation**; STEP 0 folds near_close+mid human labels into per-game `ball_labels.jsonl` (backing up `.bak_v7`), STEP 1 rebuilds `sel_labels_*_v7.json` from the augmented labels with `--gold-weight 20.0`, STEP 2 `kill_test_selector --save-net`, STEP 3 export |
 | `band_diag.py` | — | per-depth-band held-out diagnostic (near/mid/far) used to score v6/v7 |
 
+## Disabled: the overnight recipes' STEP 0 (2026-12-05)
+
+`overnight_selector.py` and `overnight_selector_v7.py` now stop before STEP 0. That step appended far-label clicks to the canonical `ball_labels.jsonl` as `src: "human"` with a fresh integer `ts`: with no exclusion list, no check of each row's `source` (the sets also hold the reference tool's positions, never confirmed by a person) and the game taken from the set's directory name. The canonical store is never edited by a recipe (DECISIONS 2026-12-05 (g)). They are kept as a record of how v6 and v7 were made.
+
 ## Why v8 (EXP-BALL-64) did NOT reproduce v7
 
 v8 reused the frozen `sel_labels_*_v7.json` files directly instead of re-running STEP 0+1.

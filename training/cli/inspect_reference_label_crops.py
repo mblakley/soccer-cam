@@ -209,7 +209,10 @@ def main() -> None:
             continue
 
         # full build (prints the filter report line)
-        dd.build_reference_label_games([gc], far_frac=args.far_frac, report=True)
+        # a diagnostic of the reference track itself: never a trainer's input
+        dd.build_reference_label_games(
+            [gc], far_frac=args.far_frac, report=True, allow_reference_track=True
+        )
 
         # reconstruct intermediates for sampling / far visualisation
         offsets = dd.seg_offsets(gc["segments"])

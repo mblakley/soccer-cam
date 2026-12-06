@@ -192,6 +192,12 @@ def main() -> None:
         raise SystemExit("--allowlist / --exclude-game need --require-human-only")
     if args.exclude_game and not args.allowlist:
         raise SystemExit("--exclude-game needs --allowlist")
+    if args.legacy_refilter and args.save_net:
+        # LEGACY is diagnostic only (DECISIONS 2026-12-05 (g), overnight decisions): a net
+        # chosen on legacy-refiltered truth is a selectable output, so it is never written
+        raise SystemExit(
+            "--legacy-refilter is diagnostic only; refusing --save-net on a LEGACY run"
+        )
 
     from training.cli.sweep_tracker import (
         _ceiling,
@@ -245,6 +251,11 @@ def main() -> None:
             (payload.get("params") or {}).get("excluded_targets"),
             f"selector labels {labels_path}",
         )
+        # only a person's labels train a selectable selector (DECISIONS 2026-12-05 (g))
+        dd.require_clean(
+            (payload.get("params") or {}).get("provenance"),
+            f"selector labels {labels_path}",
+        )
         pre = None
         if args.require_human_only:
             # one read of the dump: the hash checked is the hash of the candidates trained on
@@ -285,10 +296,16 @@ def main() -> None:
             + (f" minus {args.exclude_game}" if args.exclude_game else "")
             + f": {len(train_ids)} games"
         )
+    # every held-out dump's truth is checked (exclusion record, or the opt-in legacy
+    # re-filter) BEFORE any training or --save-net: a refused dump must not leave a net behind
     evals = []
     for p in args.eval:
         if not args.require_human_only:
-            evals.append((p, *_load_dump(p, size_unknown=args.size_unknown)))
+            d, frames, geom = _load_dump(p, size_unknown=args.size_unknown)
+            balls = dd.dump_truth(
+                d, f"eval dump {p}", legacy_refilter=args.legacy_refilter
+            )
+            evals.append((p, d, frames, geom, balls))
             continue
         # a diagnostic eval is one of this run's own training dumps, checked by content on the
         # same bytes it is evaluated on (a renamed dump of any other game is refused); its GT
@@ -310,7 +327,8 @@ def main() -> None:
             "balls": {g: xy for g, xy in pre["balls"].items() if g not in listed},
         }
         print(f"eval {p}: {len(ex)} listed (excluded) frame(s) dropped from its GT")
-        evals.append((p, *_load_dump(p, pre, args.size_unknown)))
+        d, frames, geom = _load_dump(p, pre, args.size_unknown)
+        evals.append((p, d, frames, geom, pre["balls"]))
 
     def line(name, det, near, far):
         a, nr, fr = _hits(det), _hits(near), _hits(far)
@@ -424,15 +442,8 @@ def main() -> None:
                 )
             print(f"saved net -> {args.save_net}")
 
-        for path, d, frames, geom in evals:
-            from training.data_prep import (
-                reference_label_dataset as _dd,  # noqa: PLC0415
-            )
-
+        for path, d, frames, geom, balls in evals:
             ef, gaps = d["ef"], d["gaps"]
-            balls = _dd.dump_truth(
-                d, f"eval dump {path}", legacy_refilter=args.legacy_refilter
-            )
             far_px, stride = d["far_size_px"], d["stride"]
             print(f"\n--- held-out {path} ---")
             cd, cn, cf = _ceiling(frames, ef, balls, geom, far_px, stride)

@@ -151,7 +151,11 @@ def _payload(dump, **kw):
         "game_dir": r"F:\Heat_2012s\2026.05.07 - vs Pittsford Mustangs (away)",
         "dump": str(dump),
         "dump_sha256": sg.dump_sha256(dump),
-        "params": {"human_only": True, "excluded_targets": _ex_record()},
+        "params": {
+            "human_only": True,
+            "provenance": "CLEAN",
+            "excluded_targets": _ex_record(),
+        },
         "labels": {"0": [0, 20.0]},
         "human_labels_sha256": LABELS,
     }
@@ -342,6 +346,7 @@ def test_kill_test_refuses_a_label_file_built_against_another_exclusion_list(
         {
             "params": {
                 "human_only": True,
+                "provenance": "CLEAN",
                 "excluded_targets": {**_ex_record(), "sha256": "old"},
             }
         },
@@ -379,7 +384,14 @@ def test_kill_test_refuses_non_human_labels(tmp_path, monkeypatch):
     pair = _write_pair(
         tmp_path,
         ALLOW[0],
-        {"params": {"human_only": False, "excluded_targets": _ex_record()}},
+        # says CLEAN but is not human-only: the arm guard still refuses it
+        {
+            "params": {
+                "human_only": False,
+                "provenance": "CLEAN",
+                "excluded_targets": _ex_record(),
+            }
+        },
     )
     with pytest.raises(SystemExit, match="REFUSED.*human_only"):
         _run_kill_test(

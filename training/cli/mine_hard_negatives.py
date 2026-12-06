@@ -132,6 +132,11 @@ def main() -> None:
         "coords corrected by the per-frame shift (EXP-BALL-57). Use iff the store "
         "being mined into was built with --stabilize.",
     )
+    ap.add_argument(
+        "--allow-reference-track",
+        action="store_true",
+        help=dd.ALLOW_REFERENCE_TRACK_HELP,
+    )
     args = ap.parse_args()
 
     import av
@@ -171,8 +176,19 @@ def main() -> None:
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in val else "train"
     excl = dd.TargetExclusions()
+    # mining places negatives away from the reference tool's track: model output, so the
+    # store it appends to becomes NON_CLEAN (DECISIONS 2026-12-05 (g), overnight decisions)
+    if not args.allow_reference_track:
+        raise SystemExit(
+            "hard-negative mining reads the reference tool's track; pass "
+            "--allow-reference-track (the store is then NON_CLEAN)"
+        )
     games = dd.build_reference_label_games(
-        cfgs, base_stride=args.base_stride, report=False, exclusions=excl
+        cfgs,
+        base_stride=args.base_stride,
+        report=False,
+        exclusions=excl,
+        allow_reference_track=True,
     )
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -314,7 +330,10 @@ def main() -> None:
     assert (
         wrapper is not None
     )  # refused above: a bare-list index cannot hold the record
-    wrapper.setdefault("mining_excluded_targets", []).append(excl.summary())
+    wrapper.setdefault("summary", {})["provenance"] = dd.NON_CLEAN
+    wrapper.setdefault("mining_excluded_targets", []).append(
+        {**excl.summary(), "items_added": total}
+    )
     save_index(out, index, wrapper)
     print(f"\nMINED: +{total} hard-negative crops appended to {out}", flush=True)
 

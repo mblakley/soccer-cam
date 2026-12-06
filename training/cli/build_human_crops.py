@@ -219,7 +219,9 @@ def main() -> None:
     idx_obj["summary"]["samples"] = len(items)
     idx_obj["summary"]["human_pos"] = totals["pos"]
     idx_obj["summary"]["human_neg"] = totals["neg"]
-    idx_obj.setdefault("human_crops_excluded_targets", []).append(targets.summary())
+    idx_obj.setdefault("human_crops_excluded_targets", []).append(
+        {**targets.summary(), "items_added": totals["pos"] + totals["neg"]}
+    )
     (out / "index.json").write_text(json.dumps(idx_obj))
     v1, s1 = freeze_index(out)
     print(f"STORE VERSIONED: pre=v{v0}({s0}) -> post=v{v1}({s1})", flush=True)
