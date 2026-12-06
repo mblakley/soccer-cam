@@ -81,6 +81,20 @@ detects about +0.07. The release-bar arithmetic (§6.3) says the design should r
   a near-static distractor a median 87 m from the ball, off-field in 65/87. Only 3/87 involved
   a physically impossible jump. 80/176 ball clicks lie outside the ground polygon. The black
   area is a median 16-17% of the output.
+- **Update (2026-12-06, after the draft; EXP-GATE-SPC-CHECK on `fix/gate-verdict-binding`,
+  relayed by design A once this design was written).** The polygon is aligned. The 80
+  off-outline clicks are the game ball *out of bounds*. Mark: "Those balls are outside of the
+  field outline because the ball was kicked out of bounds" and "So it's the game ball, it is
+  just coming out of bounds, or coming back in (throw in or corner kick or goal kick)". He
+  labelled them "ball", so they are scored and must be in frame.
+  - Off-outline alone does not separate the ball from a distractor: the selected point was off
+    the outline on 65/87 selection misses but also on 23/61 in-frame frames.
+  - Design A's read-only count on the two fit games (hard-frame labels; I did not re-count it)
+    found the same pattern: 42/141 and 63/143 human ball labels off the outline, mostly 20-90 px
+    beyond the far touchline and end lines.
+  - The same entry adds two facts that bear on F1 below: "no re-acquisition jumps more than
+    60 m", and the distractor is a median 86.6 m from the ball (p25 68.9 m), so at least
+    three quarters of these misses sit beyond the 60 m cap.
 - Fit games, non-gate (EXP-BALL-80, the review's measurement on the current detector + v7):
   182/284 in frame. Misses were selection 71, detector 30 and planning 1. The same shape:
   **selection dominates on both gate and non-gate games.**
@@ -118,8 +132,10 @@ world (5, 30) m with p = .30, and a ball about 80 m away, detected with p = .60 
 On a real track the miss run is upsampled as a blank gap, so the planner holds its bearing.
 Whether the path sits on the distractor or in the miss state depends on the cost balance;
 either way the ball is unreachable. The shipped behaviour matches the Spencerport signature:
-a distractor median 87 m away (beyond 60 m), static for seconds, and almost no impossible
-jumps. **This is a hypothesis about the real misses until B-E0 counts it on dev games.**
+a distractor median 87 m away (p25 68.9 m, so at least three quarters lie beyond 60 m),
+static for seconds, almost no impossible jumps, and no re-acquisition over 60 m
+(EXP-GATE-SPC-CHECK). **This is a hypothesis about the real misses until B-E0 counts it on
+dev games.**
 
 **F2: static persistence is a whole-game share.**
 - `static_persistence` divides each 2 m cell's occupancy by the number of frames in the whole
@@ -198,7 +214,9 @@ smoothness is the objective.
 - **Ground points.** A ground ray meets the field plane at one point, which equals the
   existing homography inside the polygon. An **aerial** ray does not: its ground intersection
   lies beyond the ball. That is why aerial balls read as fast, far or off-field in metres
-  (EXP-BALL-30; 80/176 Spencerport clicks outside the polygon).
+  (EXP-BALL-30). Most off-outline *labelled* balls are not aerial, though: they are out of
+  bounds (§1.2 update), which mode O handles. A ball off the outline is therefore never a
+  reason on its own to drop it.
 - **Constants.** Each is used as a bound plus a noise allowance, never as a point estimate:
 
 | constant | value | source |
@@ -250,7 +268,7 @@ et al., adapted to the panorama:
 | **A: air** | (X, Y, Z, vx, vy, vz) | ballistic: gravity plus drag; one bounce with restitution e (a bound in [0.4, 0.8], to be measured) back to A or G | landing → G; above the panorama top → U; out of play → O |
 | **U: above view** | the A state at exit, plus the exit time | ballistic coast with no detections expected. The time out of view bounds vz, and the landing is the exit point plus v_xy·T. Coasting here is correct, not a miss | re-entry near the predicted spot and time |
 | **H: held or contested** | a position tied to a person box (foot point) | no ball physics (Maksai: "we require the presence of someone nearby"); speed bounded by player speed (~8 m/s) | release → W/G/A |
-| **O: out of play** | the crossing point and its line type | rules (§3.5): touchline → throw-in at the crossing; goal line → goal kick or corner; goal → centre spot. Carrying the ball back is not followed | restart: the ball static at a restart spot, then a kick |
+| **O: out of play** | the crossing point and its line type | rules (§3.5): touchline → throw-in at the crossing; goal line → goal kick or corner; goal → centre spot. The game ball stays a hypothesis while out: it is continuous from the exit point and stays inside a bounded out-of-play region beyond the line (the exit, the fetch area and the restart spots). The camera keeps it in frame but holds wider and steadier | restart: the ball static at a restart spot, then a kick |
 | **D: dead ball in play** | a fixed position | static, for free kicks, kickoffs and keeper holds; players gather (§3.6) | a kick |
 
 - **Why modes matter for O1.** A *wrong* mode makes the tracker wrong and confident: the
@@ -299,9 +317,13 @@ et al., adapted to the panorama:
   - a **local dwell** penalty, replacing F2: the share of frames in ±10 s where a candidate
     occupies the same 2 m cell. The game ball dwells only in mode D, and D requires players
     near it.
-  - an off-field term that is mode-aware: free in O and A (a projected aerial ball), and
-    penalised for a fresh ground candidate in G, which is the crowd behind a line (EXP-BALL-38's
-    lesson, now state-gated by modes rather than a margin);
+  - an off-field term that is mode-aware, never a hard outline filter:
+    - free in O when the candidate continues a path that physically reached the line from
+      play, or re-enters near a restart spot;
+    - free in A (a projected aerial ball);
+    - penalised only for a *fresh* off-field candidate with no continuous path from the
+      in-play ball. That is the crowd, a spare ball or a warm-up ball behind a line
+      (EXP-BALL-38's lesson, now gated by state rather than by a margin);
   - player context (§3.6).
 - **Continuity.** Every frame's estimate is a function of the previous frame's hypotheses plus
   physics. That is Mark's "each new frame is preceded by the ball location of the previous
@@ -316,8 +338,13 @@ et al., adapted to the panorama:
     walking to their halves: the restart is the **centre spot**. Kickoff anchors from the game
     phases are already supported (`rerank(anchors=...)`) and are used for every half start
     and every goal.
-  - **Ball carried back** in O. A ball moving outside the lines during O, with a person
-    beside it, is followed by no hypothesis; the camera holds (§3.7).
+  - **Ball fetched or carried back** in O (corrected 2026-12-06 after Mark's reading of the
+    off-outline balls). The game ball is still followed while out of play, because Mark
+    labels it "ball" and it is scored. Its hypothesis is confined to the out-of-play region:
+    the exit point, the area beyond the line where it is fetched, and the restart spots. The
+    camera frames that region wider and steadier (§3.7) rather than chasing every step of
+    the carry. A spare or warm-up ball has no continuous path from the in-play ball, which
+    is what separates it from the game ball.
   - **Free kicks.** D mode. A static ball with players gathering at 9 m is the restart point.
     The ball's position before the whistle is the prior, within about 10 m.
   - **Truth labels** marked "out of play" are not scored. The framing must still be sensible
@@ -547,7 +574,7 @@ Rules for every step:
 
 | step | what (cost) | decides |
 |---|---|---|
-| **B-E0** | CPU, read-only, about 1-2 h, existing dumps, no new labels. On dev chains (B folds plus secondary dumps): (a) classify each selection miss: **cap-blocked** (the true candidate is more than 60 m from the path's miss exit), short-dwell distractor (local dwell > 0.5 in ±10 s, whole-game < 0.05), off-field, or other; (b) the share of labels outside the polygon, by image band, and how many of those sit in the top 15% of the field's image height (an aerial proxy); (c) the current product's S1-S7 and black share; (d) secondary-game eligibility | Order of work. B-E1 is run first if cap-blocked ≥ 1/3 of selection misses; otherwise B-E1b. If (b) ≥ 20% of labels, B-E4 moves up |
+| **B-E0** | CPU, read-only, about 1-2 h, existing dumps, no new labels. On dev chains (B folds plus secondary dumps): (a) classify each selection miss: **cap-blocked** (the true candidate is more than 60 m from the path's miss exit), short-dwell distractor (local dwell > 0.5 in ±10 s, whole-game < 0.05), off-field, or other; (b) the share of labels outside the polygon, split into out of bounds (beyond a line, reached continuously from play; Mark's reading of the gate game) and aerial (above the field's image region with no line crossing), by image band; (c) the current product's S1-S7 and black share; (d) secondary-game eligibility | Order of work. B-E1 is run first if cap-blocked ≥ 1/3 of selection misses; otherwise B-E1b. If the aerial part of (b) ≥ 10% of labels, B-E4 moves up |
 | **B-E1** | **One flag, no code.** `reacq_cap_max_m = 0` (and a second arm with `reacq_dist_w = 0` too), replayed through ball_select + plan_camera + render maps on dev; screen on the 284 labels, decide on the 400 fit-game truth labels | Tests F1 on real data. Adopting it alone is allowed under the rule above, but B-E1b is the real fix |
 | **B-E1b** | The per-hypothesis beam filter (§3.4) with modes G/O/D (no A/U yet), local dwell, the 30 m/s cap. Code plus CPU | The structural fix against the better of base and B-E1 |
 | **B-E2** | The constrained planner (§3.7): inclusion, limits, posterior containment, stoppage hold; on B-E1b's output against the EMA planner | Non-inferiority on O1; S1-S7 must pass; black must be 0 |
@@ -569,9 +596,10 @@ exist (B-E1 screens on the existing 284 labels even earlier). No GPU before B-E3
 - **Removing the cap could bring back the far swings it was added for** (the 2024 Spencerport
   0:28 grab, EXP-BALL-39). B-E1 measures it on O1 and S5. The per-hypothesis gates in B-E1b
   are the principled answer.
-- **The 80/176 outside-polygon clicks are still being checked.** If they are near-line balls
-  rather than aerial ones, the O mode and the polygon accuracy matter more than A mode.
-  B-E0(b) tells which.
+- **Resolved (2026-12-06): the 80/176 outside-polygon clicks are out-of-bounds balls**
+  (Mark; EXP-GATE-SPC-CHECK). So mode O, with its continuity rule and its in-frame framing,
+  matters more than mode A. B-E0(b) now separates out-of-bounds labels from aerial ones on
+  dev, so B-E4's priority rests on the aerial share only.
 - **The field-width scale (60 m assumed)** biases h and d₀, and with them every metric
   threshold. The bounds are deliberately loose and carry a noise term. Measure on dev.
 - **Rolling deceleration and bounce restitution are not measured** on our fields. They are
