@@ -85,7 +85,6 @@ def main() -> None:
             continue
         m = json.loads(man.read_text())
         labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
-        labels = targets.filter_set_clicks(targets.set_identity(sd, m), labels)
         if not labels:
             continue
         clip = m["clip"]
@@ -108,6 +107,11 @@ def main() -> None:
                 f"  SKIP {sd.name}: clip {mb}MB < 200MB — stub/non-game footage: {clip}",
                 flush=True,
             )
+            continue
+        # every set that contributes crops: its game from inside its files, its clicks checked
+        # against the exclusion list (unresolvable game = hard fail)
+        labels = targets.filter_set_clicks(*targets.set_identity(sd, m), labels)
+        if not labels:
             continue
         poly = m["polygon"]
         hint = {

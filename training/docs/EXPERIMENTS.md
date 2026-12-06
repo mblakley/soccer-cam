@@ -364,8 +364,10 @@ because it was trained before the ruling; YOLOX must not. So:
     count with the rows dropped per game, the per-split annotation sha256s and the counts.
 - **The trainer checks the manifest.** `train-yolox` refuses a tile set unless:
   - its manifest exists;
-  - the manifest's exclusion record matches the repository's current list (so a set built
-    before a revision of the list is refused);
+  - the manifest's exclusion record (`TargetExclusions.summary`, checked by
+    `require_exclusion_record`) names the repository's current list and says rows went through
+    it (`applied`). So a set built before a revision of the list, including any set built before
+    7bfee491, is refused;
   - the annotation files still hash as the build wrote them.
 
   `tests/test_detr_arms_manifest.py` covers each refusal. The manifest goes into the checkpoint's
@@ -373,16 +375,19 @@ because it was trained before the ruling; YOLOX must not. So:
 - **The pins are set at the build.** The rebuild runs on the server after the review's GO, before
   training. Its train and valid sha256s are then written here and passed as
   `--expect-train-sha`; they replace B's hashes as this experiment's pins.
-- **The list is at commit 7a02e712:** 22 ball targets. The provenance audit is revising it to add
-  the 20 untraceable non-ball rows. The build uses the list current when it runs, and the
-  manifest check refuses anything older.
-  - In this builder, a non-ball (`not_visible`) human row only suppresses a linked label on its
-    frame. So dropping one can let a linked label onto that frame.
-- **So the B comparison is on a dataset up to 42 targets smaller than B's:** the 22 excluded ball
-  targets, plus up to 20 frames that change with the non-ball rows. The exact difference is
-  reported from the two builds' counts. In particular, Cleveland's validation loses its 12, so
-  validation recall is not comparable number-for-number with B's. The decision instrument (whole
-  Spencerport, Mark's labels) is unaffected.
+- **The list, as of 7bfee491:**
+  - It has 42 entries: the 22 ball targets plus the 20 untraceable non-ball rows. Its sha256 is
+    `1e571e05...`.
+  - Builders drop every listed row, and every final label on a listed frame; a linked pick no
+    longer stands in for a dropped verdict. Each drop is logged.
+  - The manifest records the per-game counts (rows dropped, final labels dropped, duplicates).
+- **So the B comparison is on a smaller dataset than B's.** At most the listed frames' labels are
+  missing, and the exact difference is the rebuild's per-game record against B's counts.
+  - Cleveland's validation loses its 12, so validation numbers are not comparable
+    number-for-number with B's.
+  - The decision instrument (whole Spencerport, Mark's labels) is not on the list. The replay
+    still runs its truth through the same loader and records the per-game record in
+    `<out>.inputs.json`.
 - **Train games:** the same 16 as B (Pittsford 05.07 and 06.01, Chili Vortex 05.27,
   Chili 2024.06.20, Fairport 05.28 and 05.30, Western NY Flash 05.30, Irondequoit 06.04, BU15
   Flaitz 06.07, Lakefront 06.07 and 06.10, Hilton 06.08, RNYFC 2024.05.01, NY Rush 2024.05.10,
@@ -405,13 +410,10 @@ because it was trained before the ruling; YOLOX must not. So:
 - **All three trainers check it.** `train-yolox`, `train-rfdetr` and `train-dfine` all call
   `verify_tile_manifest`. So no future arm can train on a set built before the ruling, including
   `tiles_link`.
-- **Pending (the Orchestrator, 2026-12-05):** the exclusion becomes explicit. The builders will
-  drop the listed targets, log each one, and record per-game excluded counts in the build output;
-  the rows stay in F:'s append-only `ball_labels.jsonl`. The provenance audit is making that
-  change in `reference_label_dataset`. When it lands:
-  - this plan's row-dropping precondition above is replaced;
-  - the manifest carries the builder's per-game record;
-  - `verify_tile_manifest` checks that record.
+- **Done (7bfee491, the provenance audit):** the exclusion is explicit.
+  - The listed rows stay in F:'s append-only `ball_labels.jsonl`; the loader drops them for every
+    caller.
+  - The tile manifest carries the builder's per-game record, and `verify_tile_manifest` checks it.
 
 **Train/serve parity.**
 - The checkpoint records its input size (640) and the manifest's tile size (560).
