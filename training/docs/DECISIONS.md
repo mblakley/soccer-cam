@@ -785,6 +785,20 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     exemption, phase detection's signal helpers reopening held-out video, the runtime
     bench's `--dump`, the trainer enumeration's patterns, post-seal list reads, re-attestation
     stability, and `--human-crops-from`'s labels-only skip.
+- **Review gate round 15 (2026-12-06): round 14's two data bugs fixed.**
+  - **An explicit rotation of 0 is kept.** Both crop builders take the set's own
+    `video_rotation` when its manifest records one, 0 included; only a missing value falls
+    back to game.json's, and an already upright `combined_rotated.mp4` is never turned again
+    (`segment_decode.decode_rotation`). Before, an upright corrected clip inherited game.json's
+    -180 in the human-crop build, and the base assembler dropped the manifest's rotation.
+  - **A frame basis the clip's name cannot settle is refused.** (a) An own clip that is the
+    game's configured whole recording; (b) a `*-raw.mp4` whose frame count is not the
+    segments' total, unless verified and pinned (`require_known_basis`). Server count over the
+    trainable sets (2026-12-06): no (a); one (b), `chili_dahua_spans`, pinned as verified
+    game-wide: its strip f054368 correlates 1.000 with the segments' frame 54368 and 0.852 with
+    the raw clip's own frame (127462 frames against 162180). Its five verdicts stay.
+  - **The torch tests run.** The suite runs in the environment with torch (the `ml` extra);
+    without it 26 tests skipped and hid two stale checkpoint round-trip expectations (fixed).
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.

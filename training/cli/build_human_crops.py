@@ -137,6 +137,7 @@ def add_human_crops(
         _native_iso_warp,
     )
     from training.data_prep.segment_decode import (
+        decode_rotation,
         iter_frames_from_segments,
         own_clip_segment,
     )
@@ -276,10 +277,14 @@ def add_human_crops(
         gjp = game_dir / "game.json"
         gjson = json.loads(read(gjp).decode("utf-8")) if gjp.exists() else {}
         # the one shared basis (FrameBasis); a manifest seg/f that disagrees is refused
-        from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
+        from training.data_prep.segment_decode import (  # noqa: PLC0415
+            FrameBasis,
+            require_known_basis,
+        )
 
         try:
             basis = FrameBasis(clip_p2, gjson.get("segments"), m.get("frames"))
+            require_known_basis(sd.name, clip_p2, gjson, basis)
         except SystemExit as e:
             sets_failed[sd.name] = str(e)
             continue
@@ -303,7 +308,8 @@ def add_human_crops(
                 )
                 continue
         # explicit, else the game.json read above (never reopened)
-        vrot = int(m.get("video_rotation") or gjson.get("video_rotation") or 0)
+        # explicit (0 included) else game.json; never twice for combined_rotated (round 15)
+        vrot = decode_rotation(m.get("video_rotation"), gjson, segments)
         band_globals: set[int] = set()
         for f in want:
             band_globals.update(off + b for b in (max(0, f - 2), max(0, f - 1), f))

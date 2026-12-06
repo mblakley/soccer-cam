@@ -235,6 +235,55 @@ class FrameBasis:
         return self.segments
 
 
+# Far-label sets whose clip is a start-trimmed or partial ``*-raw.mp4`` and whose frames were
+# verified game-wide (round 15): their queue showed game.json's segment frames. Checked on the
+# server 2026-12-06: chili_dahua_spans' strip f054368.png correlates 1.000 with the segments'
+# game-wide frame 54368 and 0.852 with the raw clip's own frame 54368 (127462 frames against
+# the segments' 162180).
+VERIFIED_GAME_WIDE_RAW_SETS = {"chili_dahua_spans"}
+
+
+def require_known_basis(set_name: str, clip, gjson: dict, basis: FrameBasis) -> None:
+    """Refuse a set whose frame basis the clip's name cannot settle (round 15, Codex r14 (2)):
+    (a) an own clip that is the game's configured whole recording (its frames could be the
+    queue's game-wide ones); (b) a ``*-raw.mp4`` read as game-wide whose frame count is not
+    the segments' total (a trimmed or partial file whose labels could be its own), unless the
+    set is in :data:`VERIFIED_GAME_WIDE_RAW_SETS`."""
+    c = Path(str(clip))
+    cv = (gjson or {}).get("combined_video")
+    if basis.kind == "own_clip" and cv and Path(str(cv)).name.lower() == c.name.lower():
+        raise SystemExit(
+            f"{set_name}: its clip {c.name} is the game's configured whole recording, read as "
+            "its own clip; its frames may be the game-wide ones. Refusing to guess"
+        )
+    if c.is_dir() or not c.name.lower().endswith("-raw.mp4"):
+        return
+    if set_name in VERIFIED_GAME_WIDE_RAW_SETS:
+        return
+    total = sum(int(s.get("frames") or 0) for s in basis.segments)
+    with open_recording(c, c.parent, f"{set_name} clip") as rc:
+        v = rc.streams.video[0]
+        n = sum(1 for p in rc.demux(v) if p.pts is not None)
+    if n != total:
+        raise SystemExit(
+            f"{set_name}: its clip {c.name} holds {n} frames but the game's segments total "
+            f"{total}; its labels may be on the clip's own frames. Refusing to guess (verify "
+            "the strips and pin it in VERIFIED_GAME_WIDE_RAW_SETS)"
+        )
+
+
+def decode_rotation(explicit, gjson: dict, segments: list[dict]) -> int:
+    """The display rotation to apply to the frames of ``segments`` (round 15). An explicit
+    value wins, 0 included (an upright correction is upright): only a missing one (None)
+    falls back to game.json's. A file named ``combined_rotated.mp4`` is already upright and is
+    never turned again."""
+    if any(str(s.get("file", "")).lower() == "combined_rotated.mp4" for s in segments):
+        return 0
+    if explicit is not None:
+        return int(explicit)
+    return int((gjson or {}).get("video_rotation") or 0)
+
+
 def own_clip_segment(clip) -> dict:
     """A single clip (a trim, a corrected copy, any container) as one synthetic segment: its
     own file (``file``, never ``<stem>.mp4`` rebuilt from the name) and its own local frames.
