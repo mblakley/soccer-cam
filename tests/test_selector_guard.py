@@ -908,3 +908,46 @@ def test_selector_grids_hold_no_out_of_play_frame_ball_or_cached():
     assert gt_eval_frames(balls, set(), 100, 300, None, None, False) == [100, 300]
     assert sg.out_of_play_grid([100, 150, 300, 450], play) == [300]
     assert sg.out_of_play_grid([100, 450], play) == []
+
+
+def test_a_checkpoint_loads_from_the_bytes_that_were_hashed(tmp_path, monkeypatch):
+    """A's dump step hashed the checkpoint, then eval_detector loaded the path again: a file
+    replaced in between was loaded unchecked. --expect-ckpt-sha reads it once, checks it, and
+    loads a private copy of those bytes, removed after (also on refusal)."""
+    import hashlib
+    import sys
+    import types
+    from pathlib import Path
+
+    from training.cli import eval_detector as ed
+
+    heatmap_net = types.ModuleType("training.models.heatmap_net")  # torch-free stand-in
+    monkeypatch.setitem(sys.modules, "training.models.heatmap_net", heatmap_net)
+
+    ck = tmp_path / "best.pt"
+    ck.write_bytes(b"checkpoint-bytes")
+    good = hashlib.sha256(b"checkpoint-bytes").hexdigest()
+    seen = []
+
+    def fake_load(path, base=None, device="cpu"):
+        seen.append((Path(path).parent.name, Path(path).read_bytes()))
+        ck.write_bytes(
+            b"replaced after the check"
+        )  # the source changes mid-load: harmless
+        return "model", {}
+
+    heatmap_net.load_detector_checkpoint = fake_load
+    assert ed.load_checked_checkpoint(ck, good) == ("model", {})
+    assert (
+        seen[0][0].startswith("best.pt.checked-") and seen[0][1] == b"checkpoint-bytes"
+    )
+    with pytest.raises(SystemExit, match="not the expected"):
+        ed.load_checked_checkpoint(
+            ck, good
+        )  # now the replaced bytes: refused, not loaded
+    assert len(seen) == 1
+    assert not list(tmp_path.glob("best.pt.checked-*"))  # no private copy left
+    src = (Path(ed.__file__).parents[1] / "gate" / "selB_run.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"--expect-ckpt-sha",\n                    ck,' in src
