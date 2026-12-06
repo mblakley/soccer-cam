@@ -192,6 +192,74 @@ def cmd_half_clips(a) -> None:
 
 
 SCORED_ACTIONS = ("ball", "obscured")
+# every class the far-label tool stores (annotation_server: ball, obscured, not_visible,
+# out_of_play; none = only distractors marked, the ball unjudged)
+KNOWN_ACTIONS = (*SCORED_ACTIONS, "not_visible", "out_of_play", "none")
+
+
+def validate_truth_rows(labels: list[dict], manifest: dict) -> tuple[list[dict], dict]:
+    """The truth rows a score may count: exactly one verdict per manifest frame. Identical
+    repeats of a row are counted once; anything else is refused (SystemExit): two different
+    verdicts on one frame, a frame not in the manifest, an unknown label class, a scored class
+    with no point, or a row a person did not make. Returns ``(rows, summary)``."""
+    in_manifest = {int(r["frame_idx"]) for r in manifest.get("frames", [])}
+    by_frame: dict[int, dict] = {}
+    problems: list[str] = []
+    repeats = 0
+
+    def verdict(r: dict) -> tuple:
+        return (r.get("action"), r.get("x"), r.get("y"))
+
+    for r in labels:
+        try:
+            g = int(r["frame_idx"])
+        except (KeyError, TypeError, ValueError):
+            problems.append(f"a row with no frame_idx: {r!r}"[:200])
+            continue
+        a = r.get("action")
+        if g not in in_manifest:
+            problems.append(f"frame {g} is not one of the manifest's frames")
+        if a not in KNOWN_ACTIONS:
+            problems.append(f"frame {g}: unknown label class {a!r}")
+        elif a in SCORED_ACTIONS and (r.get("x") is None or r.get("y") is None):
+            problems.append(f"frame {g}: {a} with no point")
+        if r.get("source", "human") != "human":
+            problems.append(
+                f"frame {g}: source {r.get('source')!r}, not a person's verdict"
+            )
+        if g in by_frame:
+            if verdict(by_frame[g]) != verdict(r):
+                problems.append(
+                    f"frame {g}: two different verdicts {verdict(by_frame[g])} and {verdict(r)}"
+                )
+            else:
+                repeats += 1
+            continue
+        by_frame[g] = r
+    if problems:
+        raise SystemExit(
+            f"truth rows refused ({len(problems)} problem(s)): "
+            + "; ".join(problems[:10])
+        )
+    rows = [by_frame[g] for g in sorted(by_frame)]
+    return rows, {
+        "rows_read": len(labels),
+        "frames": len(rows),
+        "repeats_dropped": repeats,
+    }
+
+
+def labelled_frames(truth_dir: Path) -> int:
+    """Labelled frames of a truth set, counted as ``score`` counts them (one verdict per
+    manifest frame); 0 before the first label. Refused rows raise SystemExit."""
+    lp = truth_dir / "labels.json"
+    if not lp.exists():
+        return 0
+    rows, _s = validate_truth_rows(
+        json.loads(lp.read_text(encoding="utf-8")),
+        json.loads((truth_dir / "manifest.json").read_text(encoding="utf-8")),
+    )
+    return len(rows)
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -286,10 +354,11 @@ def cmd_score(a) -> None:
         raise SystemExit(
             f"truth set is for {manifest.get('game_id')}, not {gj['game_id']}"
         )
+    labels, truth_summary = validate_truth_rows(labels, manifest)
     if len(labels) < a.min_labels:
         raise SystemExit(
-            f"{truth.name}: {len(labels)} labels < --min-labels {a.min_labels}; not scoring "
-            "a partly labelled set"
+            f"{truth.name}: {len(labels)} labelled frames < --min-labels {a.min_labels}; not "
+            "scoring a partly labelled set"
         )
     cfg = RenderStepConfig()
     out_w, out_h = cfg.render_output_width, cfg.render_output_height
@@ -323,7 +392,12 @@ def cmd_score(a) -> None:
         return _project_maps(geom, cfg, params, yaw)
 
     res = score_rows(labels, view_for)
-    res |= {"game_id": gj["game_id"], "model": a.model, "truth_set": truth.name}
+    res |= {
+        "game_id": gj["game_id"],
+        "model": a.model,
+        "truth_set": truth.name,
+        "truth_rows": truth_summary,
+    }
     Path(a.out).write_text(json.dumps(res, indent=1))
     c = res["counts"]
     lo, hi = res["wilson95"]

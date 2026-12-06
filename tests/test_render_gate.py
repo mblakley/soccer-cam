@@ -158,3 +158,62 @@ def test_remux_concat_decodes_every_frame_in_order(tmp_path):
         frames = [f.to_ndarray(format="rgb24")[0, 0, 0] for f in c.decode(video=0)]
     assert len(frames) == 40
     assert int(frames[22]) == 22 and abs(int(frames[23]) - 100) <= 2
+
+
+def _manifest(frames):
+    return {"frames": [{"frame_idx": g} for g in frames]}
+
+
+def _r(g, action="ball", x=10.0, y=20.0, **kw):
+    return {"frame_idx": g, "action": action, "x": x, "y": y, **kw}
+
+
+def test_truth_rows_a_repeated_row_counts_once():
+    """Codex reproduced it: a row repeated in labels.json was scored twice (old code)."""
+    rows, s = rg.validate_truth_rows(
+        [_r(1), _r(1), _r(2, "not_visible", None, None)], _manifest([1, 2, 3])
+    )
+    assert [r["frame_idx"] for r in rows] == [1, 2]
+    assert s == {"rows_read": 3, "frames": 2, "repeats_dropped": 1}
+    mx, my = np.meshgrid(np.arange(100.0), np.arange(100.0))
+    assert rg.score_rows(rows, lambda g: (mx, my))["scored"] == 1
+
+
+@pytest.mark.parametrize(
+    "rows, why",
+    [
+        ([_r(1), _r(1, x=11.0)], "two different verdicts"),
+        ([_r(1), _r(1, "not_visible", None, None)], "two different verdicts"),
+        ([_r(9)], "not one of the manifest"),
+        ([_r(1, "maybe")], "unknown label class"),
+        ([_r(1, "ball", None, None)], "with no point"),
+        ([_r(1, source="model")], "not a person"),
+        ([{"action": "ball"}], "no frame_idx"),
+    ],
+)
+def test_truth_rows_refused(rows, why):
+    with pytest.raises(SystemExit, match=why):
+        rg.validate_truth_rows(rows, _manifest([1, 2]))
+
+
+def test_truth_rows_every_known_class_is_accepted():
+    rows = [_r(1), _r(2, "obscured"), _r(3, "not_visible", None, None),
+            _r(4, "out_of_play", None, None), _r(5, "none", None, None)]  # fmt: skip
+    out, _s = rg.validate_truth_rows(rows, _manifest([1, 2, 3, 4, 5]))
+    assert len(out) == 5
+
+
+def test_labelled_frames_counts_frames_not_rows(tmp_path):
+    """gate_score waits for 200 labels (n_labels -> labelled_frames): old code counted
+    labels.json rows, so a repeated row counted twice and a refused set was scored."""
+    import json
+
+    d = tmp_path / "g__render_gate_truth"
+    d.mkdir()
+    assert rg.labelled_frames(d) == 0
+    (d / "manifest.json").write_text(json.dumps(_manifest([1, 2])))
+    (d / "labels.json").write_text(json.dumps([_r(1), _r(1), _r(2)]))
+    assert rg.labelled_frames(d) == 2
+    (d / "labels.json").write_text(json.dumps([_r(1), _r(1, x=99.0)]))
+    with pytest.raises(SystemExit, match="two different verdicts"):
+        rg.labelled_frames(d)

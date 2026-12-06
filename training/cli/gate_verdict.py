@@ -139,8 +139,17 @@ def select_scores(
             bad = n <= 0 or k < 0 or k > n or k + int(counts["out"]) != n
         except (KeyError, TypeError, ValueError):
             bad = True
+        if not bad:
+            # the score's counts cover exactly the validated truth frames, each once
+            tr = rec.get("truth_rows") or {}
+            try:
+                bad = sum(int(v) for v in counts.values()) != int(tr["frames"])
+            except (KeyError, TypeError, ValueError):
+                bad = True
         if bad:
-            sel.problems.append(f"{name}: malformed counts")
+            sel.problems.append(
+                f"{name}: malformed counts (or counts that are not one per truth frame)"
+            )
             continue
         cur = current_inputs.get(gid)
         if cur is None:
@@ -353,6 +362,9 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
         "truth_set": truth_dir.name,
         "truth_manifest_sha256": sha256_file(truth_dir / "manifest.json"),
         "labels_sha256": sha256_or_none(truth_dir / "labels.json"),
+        # the code that turns labels into counts: a score from an older render_gate (which
+        # counted a repeated truth row twice) is stale, set aside and re-scored
+        "render_gate_sha256": sha256_file(Path(__file__).with_name("render_gate.py")),
         "halves": halves,
     }
 

@@ -17,6 +17,7 @@ def inputs(gid: str, **over) -> dict:
         "truth_set": gv.truth_set_name(gid),
         "truth_manifest_sha256": f"man-{gid}",
         "labels_sha256": f"lab-{gid}",
+        "render_gate_sha256": "rg",
         "halves": {
             f"{gid}__h1": {
                 "chain_inputs_sha256": "ci",
@@ -49,6 +50,7 @@ def score(
         },
         "scored": n,
         "in_frame": k / n,
+        "truth_rows": {"rows_read": n, "frames": n, "repeats_dropped": 0},
         "inputs": inputs(gid) if inp is None else inp,
     }
     rec.update(over)
@@ -442,3 +444,42 @@ def test_gate_inputs_for_needs_every_half_bound(tmp_path):
     got = f(ARM, CHI)
     assert set(got["halves"]) == {f"{CHI}__h1", f"{CHI}__h2"}
     assert f(ARM, SPC) is None  # no clips for that game here
+
+
+def test_a_score_that_counted_a_repeated_row_twice_blocks():
+    """Old render_gate scored a repeated truth row twice (counts over more than the truth
+    frames); such a score, or one with no truth-row record, is refused."""
+    twice = score(ARM, SPC, 191, 201, truth_rows={"rows_read": 201, "frames": 200})
+    none = score(ARM, NIA, 190, 200)
+    del none["truth_rows"]
+    sel, v = run([(gv.score_filename(ARM, SPC), twice), (gv.score_filename(ARM, NIA), none),
+                  rec(ARM, CHI, 190, 200)])  # fmt: skip
+    assert not v["passes"]
+    assert sum("one per truth frame" in p for p in sel.problems) == 2
+
+
+def test_score_inputs_bind_the_render_gate_code(tmp_path, monkeypatch):
+    """A score made by another render_gate.py (old code counted a repeated truth row twice) is
+    stale: the scoring code is part of the fingerprint."""
+    truth = tmp_path / gv.truth_set_name(CHI)
+    truth.mkdir()
+    (truth / "manifest.json").write_text("{}")
+    sel = tmp_path / "sel.npz"
+    sel.write_bytes(b"s1")
+    wd = _chain(tmp_path, f"{CHI}__h1")
+    gv.write_chain_record(
+        wd,
+        {"selector_path": str(sel), "selector_sha256": gv.sha256_file(sel), "zoom": None,
+         "detector_onnx_sha256": "o"},
+    )  # fmt: skip
+    a = gv.score_inputs(truth, [wd])
+    assert a["render_gate_sha256"] == gv.sha256_file(
+        Path(gv.__file__).with_name("render_gate.py")
+    )
+    real = gv.sha256_file
+    monkeypatch.setattr(
+        gv,
+        "sha256_file",
+        lambda p: "other" if Path(p).name == "render_gate.py" else real(p),
+    )
+    assert gv.score_inputs(truth, [wd]) != a

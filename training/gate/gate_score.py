@@ -87,8 +87,15 @@ def log(m):
 
 
 def n_labels(gid):
-    p = FL / f"{gid}__render_gate_truth" / "labels.json"
-    return len(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else 0
+    """Labelled frames of the game's truth set, counted as render_gate score counts them (one
+    verdict per manifest frame). A set render_gate would refuse counts as None: never scored."""
+    from training.cli.render_gate import labelled_frames  # noqa: PLC0415
+
+    try:
+        return labelled_frames(FL / f"{gid}__render_gate_truth")
+    except SystemExit as e:
+        once(("badtruth", gid, str(e)), f"HOLD truth {gid}: {e}")
+        return None
 
 
 def chain_wds(model, gid):
@@ -213,6 +220,8 @@ while True:
                 )
                 continue
             nl = n_labels(gid)
+            if nl is None:
+                continue  # refused truth rows: logged (HOLD), never scored
             if nl < 200:
                 once(
                     ("wait", model, gid, nl),
