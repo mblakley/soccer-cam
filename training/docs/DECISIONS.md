@@ -514,6 +514,15 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - An existing `--out` is used only if its completion record's `build_args` are the ones
     this run asks for; otherwise the run stops and asks for a new store. A mined crop is
     named for its new store, so it never writes through a link into the store it came from.
+  - A store is bound to its crop bytes and its verdicts (Review gate). `publish_store`
+    records every crop's sha256 (`crops_sha256.json`, itself hashed in the completion
+    record). Before training, the trainer re-hashes every crop its index names, so a crop
+    changed in place, here or through a store that links it, is refused. `build_args`
+    includes a digest of every far-label `labels.json`/`manifest.json` it was built from and
+    the exclusion list's sha256, so a store built before a verdict was corrected is not
+    reused; the record's lineage must be `CLEAN`. Crops are not made read-only: on Windows
+    that attribute is shared by hard links, so removing a failed staging copy would have to
+    unset it on the published store's files too.
   - **Published runs.** `published.json` records the exclusion list its tiles were built
     under; every loader re-checks it against the current list. An empty weights file neither
     publishes nor loads. D-FINE (`train-dfine --base-model`, the labeler, the device bench)

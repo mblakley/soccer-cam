@@ -491,12 +491,22 @@ def main():
             "stabilize": args.human_crops_stabilize,
             "hwaccel": not args.human_crops_no_hwaccel,
         }
+    # everything a store is built from: an existing store whose build differs in any of
+    # these (a verdict corrected since, a new exclusion list) is not used
     build_args = {
         "far_label_dir": str(args.far_label_dir),
         "include_sets": args.include_sets,
         "crop": args.crop,
         "human_crops_from": args.human_crops_from,
         "human_crops": hc_opts,
+        "verdicts_sha256": {
+            str(d): sv.tree_digest(d)
+            for d in dict.fromkeys(
+                [Path(args.far_label_dir)]
+                + ([Path(args.human_crops_from)] if args.human_crops_from else [])
+            )
+        },
+        "exclusion_list_sha256": dd.default_exclusions().sha256,
     }
     # a store is built once, into a new directory: staged, checked, given its completion
     # record and renamed into place; never appended to or rebuilt in place (DECISIONS
@@ -558,7 +568,11 @@ def main():
                 "excluded_targets": excl.summary(),
             },
         )
-    rec = sv.require_complete_store(out)
+    rec = sv.require_complete_store(out, verify_crops=True)
+    if rec.get("lineage") != dd.CLEAN:
+        raise SystemExit(
+            f"{out}: lineage {rec.get('lineage')!r}, not {dd.CLEAN}; refusing"
+        )
     # an existing store is used only if it was built as this run asks
     if rec.get("build_args") != build_args:
         raise SystemExit(

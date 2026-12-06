@@ -96,6 +96,18 @@ def resolve_index(store, version: int | None = None) -> tuple[dict | list, int, 
 # completion record and renamed into place. A published store is never changed.
 
 STORE_RECORD = "store_complete.json"
+CROP_DIGESTS = "crops_sha256.json"
+
+
+def tree_digest(root, names=("labels.json", "manifest.json")) -> str:
+    """sha256 over every file named ``names`` below ``root`` (relative path and bytes, in a
+    fixed order): the snapshot of a far-label directory's verdicts a store was built from."""
+    root = Path(root)
+    h = hashlib.sha256()
+    for f in sorted(p for n in names for p in root.rglob(n)):
+        h.update(f.relative_to(root).as_posix().encode("utf-8") + b"\0")
+        h.update(hashlib.sha256(f.read_bytes()).digest())
+    return h.hexdigest()
 
 
 def staging_for(final) -> Path:
@@ -139,9 +151,12 @@ def stage_from(base, final) -> Path:
 
 
 def publish_store(staging, final, record: dict) -> None:
-    """Give a validated staging store its completion record (the sha256 of its index.json,
-    plus ``record``) and its one version (``index_v1.json``), then rename it to ``final``. A
-    failure removes the staging directory: nothing half-built is left to be read."""
+    """Give a validated staging store its completion record (the sha256 of its index.json and
+    of its crop digests, plus ``record``), the sha256 of every crop (``crops_sha256.json``)
+    and its one version (``index_v1.json``), then rename it to ``final``. A crop changed
+    after publication (here, or through a store that links it) fails
+    ``require_complete_store(verify_crops=True)``. A failure removes the
+    staging directory: nothing half-built is left to be read."""
     import os  # noqa: PLC0415
     import shutil  # noqa: PLC0415
 
@@ -149,7 +164,22 @@ def publish_store(staging, final, record: dict) -> None:
     try:
         blob = (staging / "index.json").read_bytes()
         (staging / "index_v1.json").write_bytes(blob)
-        rec = {**record, "index_sha256": hashlib.sha256(blob).hexdigest()}
+        crops = staging / "crops"
+        digests = (
+            {
+                f.name: hashlib.sha256(f.read_bytes()).hexdigest()
+                for f in sorted(crops.iterdir())
+            }
+            if crops.is_dir()
+            else {}
+        )
+        dblob = json.dumps(digests, sort_keys=True).encode("utf-8")
+        (staging / CROP_DIGESTS).write_bytes(dblob)
+        rec = {
+            **record,
+            "index_sha256": hashlib.sha256(blob).hexdigest(),
+            "crops_sha256": hashlib.sha256(dblob).hexdigest(),
+        }
         (staging / STORE_RECORD).write_text(json.dumps(rec, indent=1))
         if final.exists():
             raise SystemExit(f"{final} appeared while the store was built; refusing")
@@ -159,10 +189,11 @@ def publish_store(staging, final, record: dict) -> None:
         raise
 
 
-def require_complete_store(store) -> dict:
+def require_complete_store(store, verify_crops: bool = False) -> dict:
     """A store's completion record, refused unless it exists and names the bytes of its
-    index.json: a store built before stores were immutable, or never finished, or changed
-    after it was built is never read."""
+    index.json and of its crop digests: a store built before stores were immutable, or never
+    finished, or changed after it was built is never read. ``verify_crops``: also re-hash
+    every crop its index names against those digests (the trainer does, before training)."""
     store = Path(store)
     rp = store / STORE_RECORD
     if not rp.is_file():
@@ -176,4 +207,28 @@ def require_complete_store(store) -> dict:
         raise SystemExit(
             f"{store}: index.json changed after the store was built; refusing"
         )
+    dp = store / CROP_DIGESTS
+    dblob = dp.read_bytes() if dp.is_file() else b""
+    if (
+        not rec.get("crops_sha256")
+        or hashlib.sha256(dblob).hexdigest() != rec["crops_sha256"]
+    ):
+        raise SystemExit(f"{store}: its crop digests are missing or changed; refusing")
+    if verify_crops:
+        digests = json.loads(dblob)
+        raw = json.loads((store / "index.json").read_text(encoding="utf-8"))
+        items = raw["items"] if isinstance(raw, dict) else raw
+        bad = [
+            it["file"]
+            for it in items
+            if digests.get(it["file"]) is None
+            or not (store / "crops" / it["file"]).is_file()
+            or hashlib.sha256((store / "crops" / it["file"]).read_bytes()).hexdigest()
+            != digests[it["file"]]
+        ]
+        if bad:
+            raise SystemExit(
+                f"{store}: {len(bad)} crop(s) missing or changed since the store was built "
+                f"(first: {bad[0]}); refusing"
+            )
     return rec
