@@ -124,11 +124,16 @@ def game_probe_clip(game_dir, gj: dict, what: str = "") -> Path:
     return p
 
 
-def open_recording(path, game_dir, what: str = ""):
-    """``av.open`` of a recording, after checking it sits in the game's own folder."""
+def open_recording(path, game_dir, what: str = "", within: bool = False):
+    """``av.open`` of a recording, after checking it sits in the game's own folder
+    (``within``: anywhere inside it, for an archive that keeps a trimmed upload in a
+    subfolder)."""
     import av  # noqa: PLC0415
 
-    require_in_game_dir(path, game_dir, what)
+    if within:
+        require_within_game_dir(path, game_dir, what)
+    else:
+        require_in_game_dir(path, game_dir, what)
     return av.open(str(path))
 
 

@@ -4040,8 +4040,8 @@ _LIBRARIES = {
     "models/selector_net.py": "train_selector, called by kill_test_selector",
     "data_prep/manifest_dataset.py": "a trainer class; its one caller, tasks/train.py, refuses",
 }
-# trains a throwaway net to time I/O and saves no weights
-_NO_OUTPUT = {"experiments/io_benchmark.py"}
+# none: io_benchmark (real SGD on game frames) refuses since round 13
+_NO_OUTPUT: set[str] = set()
 
 
 def test_every_training_entry_point_is_guarded_or_refuses():
@@ -4090,24 +4090,23 @@ _OPEN_MARKERS = re.compile(
     r"\bav\.open\(|VideoCapture\(|get\(\s*[\"']combined_video[\"']|\[\s*[\"']combined_video[\"']\s*\]"
 )
 # data producers that open recordings only after their own folder check (the guard named)
-_GUARDED_OPENERS = {
-    "data_prep/phase_detect.py": "require_within_game_dir(",  # trimmed uploads in subfolders
-}
+_GUARDED_OPENERS: dict[str, str] = {}
 # not training, evaluation or selector data (the reason each is outside the rule)
 _NOT_DATA = {
-    "cli/build_viewport_label_queue.py": "viewport benchmark queue; benchmark parked until next use",
     "cli/concat_video_parts.py": "joins camera parts into the product video",
     "cli/generate_field_outline_labels.py": "refused (round 12)",
     "cli/inspect_reference_label_crops.py": "inspection images for a person; writes no data",
     "cli/render_camera_path.py": "renders the product video",
-    "cli/render_gate.py": "the gate steward's file: its truth sets are checked by their own reader",
+    "cli/render_gate.py": "the gate's scorer: held-out footage is what it scores, never written "
+    "as training data; the steward's file (routing its half-clips through open_recording is "
+    "theirs)",
     "cli/tile_runtime_bench.py": "timing benchmark; writes no data",
     "data_prep/extract_frames.py": "legacy pipeline tiling; its output feeds only refused trainers",
     "data_prep/frame_diff_detector.py": "legacy pipeline tiling; output feeds only refused trainers",
     "data_prep/game_manifest.py": "segment frame counts for game.json, from the game's own clips",
     "data_prep/tile_laptop.py": "legacy pipeline tiling; output feeds only refused trainers",
     "data_prep/warped_dataset.py": "library: opens the path its caller resolved and checked",
-    "data_prep/warped_pack.py": "legacy pack writer; output feeds only refused trainers",
+    "data_prep/warped_pack.py": "library: its one caller, experiments/io_benchmark, refuses",
     "distributed/dask_coordinator.py": "legacy distributed tiling; output feeds only refused trainers",
     "distributed/label_job.py": "legacy distributed labelling; output feeds only refused trainers",
     "distributed/worker.py": "legacy distributed worker; its trainer refuses",
@@ -4153,6 +4152,8 @@ def test_recordings_are_found_and_opened_only_through_the_guarded_resolver(tmp_p
         "cli/build_far_label_queue.py",
         "cli/build_reference_label_dataset.py",
         "data_prep/heatmap_dataset.py",
+        "cli/build_viewport_label_queue.py",
+        "data_prep/phase_detect.py",
     ):
         assert rel not in flagged, rel
 

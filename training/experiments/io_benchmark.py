@@ -45,6 +45,14 @@ from training.data_prep.warped_pack import (
     read_shard_info,
 )
 
+# Round 13 (Orchestrator): this benchmark runs real SGD steps on game frames, so it counts as
+# training. It refuses; only train_v4_heatmap, detr_arms and kill_test_selector train.
+REFUSAL = (
+    "training.experiments.io_benchmark is refused: it runs optimizer steps on game frames, "
+    "which is training outside the guarded trainers (train_v4_heatmap, detr_arms, "
+    "kill_test_selector)"
+)
+
 # Validated Reolink 05-27 ball-size gradient (EXPERIMENTS v2): far ~8.5px ->
 # near ~33px across the field band. Drives the warp's size(row) curve.
 REOLINK_SRC = (7680, 2160)
@@ -329,6 +337,10 @@ def build_reolink_shard(
 
 
 def main():
+    raise SystemExit(REFUSAL)
+
+
+def _main_refused_code():
     ap = argparse.ArgumentParser(description="v4 warped-frame I/O benchmark gate")
     ap.add_argument("--reolink-video", type=Path, required=True)
     ap.add_argument("--dahua-video", type=Path, default=None)
