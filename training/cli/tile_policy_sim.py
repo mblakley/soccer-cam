@@ -45,7 +45,7 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.roi_tracking_sim import RADII, gate, score
-from training.cli.selector_guard import frames_digest
+from training.cli.selector_guard import label_rows_digest
 
 BALL_M = 0.22  # ball diameter in meters, turns expected ball px into px per meter
 GAME_FRAMES = 105_138  # a 90-minute game at 19.47 fps
@@ -681,7 +681,12 @@ def inframe(
             # integer counts and the exact scored frames, so arms compare on counts over an
             # identical frame set (training.cli.selector_guard)
             row[f"k_{name}"] = res["counts"]["in"]
-            row[f"frames_sha256_{name}"] = frames_digest(f["g"] for f in res["frames"])
+            scored = {int(f["g"]) for f in res["frames"]}
+            row[f"frames_sha256_{name}"] = label_rows_digest(
+                (int(r["frame_idx"]), float(r["x"]), float(r["y"]))
+                for r in rows
+                if int(r["frame_idx"]) in scored
+            )
             for b, lo, hi in DEPTH_BANDS:
                 sub = [
                     r

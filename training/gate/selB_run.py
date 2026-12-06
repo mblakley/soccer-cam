@@ -88,7 +88,7 @@ def run(args, name, env=None, logdir=None):
         )
     log(f"EXIT {r.returncode} {name} after {int(time.time() - t0)}s")
     if r.returncode != 0:
-        fail(f"ABORT {name}")
+        fail(f"ABORT {name}", 3 if r.returncode == 3 else 1)
 
 
 def games():
@@ -301,6 +301,9 @@ def train(a):
             "--save-net",
             str(pt),
             "--require-human-only",
+            # the product's ball_select passes no blob size to the selector by default
+            # (select_use_blob_size=False): train on what it will see
+            "--size-unknown",
             "--allowlist",
             str(allow),
             *fold,

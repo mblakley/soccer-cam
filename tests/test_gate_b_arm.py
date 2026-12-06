@@ -39,6 +39,13 @@ def arm(tmp_path, monkeypatch):
         "COMPLETE": gate / "selB" / "selector_humanonly_B.complete.json",
     }.items():
         monkeypatch.setattr(m, k, v)
+    fit = {}
+    for gid in m.FIT:
+        d = tmp_path / "games" / gid
+        d.mkdir(parents=True)
+        (d / "game.json").write_text(json.dumps({"game_id": gid}))
+        fit[gid] = d
+    monkeypatch.setattr(m, "FIT", fit)
     (gate / "B_final").mkdir(parents=True)
     (gate / "B_final" / "ckpt.pth").write_bytes(b"ckpt")
     (gate / "b_arm").mkdir(parents=True)
@@ -205,19 +212,121 @@ def test_verify_refuses_what_the_product_loader_rejects(arm, monkeypatch):
     assert any("product loader" in p for p in arm.verify_problems())
 
 
-def test_second_run_gets_its_own_directory(arm, monkeypatch):
+def test_published_run_is_one_shot(arm, monkeypatch):
     _stub_choose(arm, monkeypatch, COUNTS)
     arm.choose()
     first = json.loads(arm.COMPLETE.read_text())["run_id"]
+    with pytest.raises(SystemExit) as e:
+        arm.choose()  # a second choose cannot replace a published run
+    assert e.value.code == 3
+    assert json.loads(arm.COMPLETE.read_text())["run_id"] == first
+    assert not (arm.OUT / "choose.lock").exists()
+    # an operator moves the record aside deliberately; the rerun gets its own directory
+    arm.COMPLETE.rename(arm.COMPLETE.with_name("moved_aside.json"))
     monkeypatch.setattr(
         arm.time,
         "strftime",
         lambda fmt, *a: "29991231_235959" if "%Y%m%d" in fmt else "t",
     )
     arm.choose()
-    assert json.loads(arm.COMPLETE.read_text())["run_id"] == "29991231_235959" != first
-    with pytest.raises(FileExistsError):
-        arm.choose()  # the same run id again: never reuse a run directory
+    second = json.loads(arm.COMPLETE.read_text())["run_id"]
+    assert second.startswith("29991231_235959_") and second != first
+    assert arm.verify_problems() == []
+
+
+def test_concurrent_choose_refused_by_the_lock(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    (arm.OUT / "choose.lock").write_text("other")
+    with pytest.raises(SystemExit) as e:
+        arm.choose()
+    assert e.value.code == 3
+    assert (arm.OUT / "choose.lock").read_text() == "other"  # not ours: left alone
+    assert not arm.COMPLETE.exists() and not (arm.OUT / "runs").exists()
+
+
+def test_failed_run_releases_the_lock(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    monkeypatch.setattr(
+        arm, "selb", lambda *a, **k: (_ for _ in ()).throw(SystemExit(1))
+    )
+    with pytest.raises(SystemExit):
+        arm.choose()
+    assert not (arm.OUT / "choose.lock").exists()
+
+
+def test_verify_refuses_a_mixed_publication(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    rec = json.loads(arm.COMPLETE.read_text())
+    run = Path(rec["run_dir"])
+    # another run's choice.json published over this run's, with the record rewritten to match it
+    other = json.loads(arm.CHOICE.read_text())
+    other["run_id"] = "20000101_000000_1"
+    arm.CHOICE.write_text(json.dumps(other))
+    rec["choice_sha256"] = arm.sg.sha256_file(arm.CHOICE)
+    arm.COMPLETE.write_text(json.dumps(rec))
+    probs = arm.verify_problems()
+    assert any("choice.json is run" in p for p in probs)
+    assert any(str(run / "choice.json") in p for p in probs)  # the staged copy differs
+
+
+def test_verify_refuses_a_missing_checkpoint(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    arm.CKPT.unlink()
+    assert any("missing" in p for p in arm.verify_problems())
+
+
+def test_choose_needs_a_finished_detect(arm, monkeypatch):
+    ck = arm.sg.sha256_file(arm.CKPT)
+    g = next(iter(arm.FIT))
+    for gid in arm.FIT:
+        (arm.OUT / f"B_{gid}.jsonl").write_text("{}" + chr(10))
+        arm.sg.write_json_atomic(
+            arm.OUT / f"B_{gid}.done.json",
+            {
+                **arm.detect_record(gid, ck),
+                "jsonl_sha256": arm.sg.sha256_file(arm.OUT / f"B_{gid}.jsonl"),
+            },
+        )
+    arm.check_detect_inputs(ck)  # complete and bound
+    (arm.OUT / f"B_{g}.jsonl").write_text(
+        ("{}" + chr(10)) * 2
+    )  # changed after detect finished
+    with pytest.raises(SystemExit) as e:
+        arm.check_detect_inputs(ck)
+    assert e.value.code == 3
+    (arm.OUT / f"B_{g}.done.json").unlink()  # interrupted detect: no completion record
+    with pytest.raises(SystemExit):
+        arm.check_detect_inputs(ck)
+    with pytest.raises(SystemExit):
+        arm.check_detect_inputs("another checkpoint")
+
+
+def test_fit_game_directory_must_hold_its_game(arm):
+    g, d = next(iter(arm.FIT.items()))
+    arm.check_fit_games()
+    (d / "game.json").write_text(
+        json.dumps({"game_id": "heat__2026.07.06_vs_Chili_Vortex_away"})
+    )
+    with pytest.raises(SystemExit):
+        arm.check_fit_games()
+
+
+def test_inframe_refuses_a_row_for_another_game(arm, monkeypatch, tmp_path):
+    g = next(iter(arm.FIT))
+    (arm.OUT / f"plan_{g}.json").write_text(json.dumps({"ranges": [[0, 10]]}))
+    row = {
+        "game": "heat__2026.07.06_vs_Chili_Vortex_away",
+        "k_human": 1,
+        "n_human": 2,
+        "frames_sha256_human": "x",
+    }
+    monkeypatch.setattr(arm, "run", lambda *a, **k: json.dumps(row))
+    with pytest.raises(SystemExit):
+        arm.inframe(tmp_path, g, "props:x", "sel", "selB")
+    row["game"] = g
+    assert arm.inframe(tmp_path, g, "props:x", "sel", "selB") == (1, 2, "x")
 
 
 # ---- selB_run ----------------------------------------------------------------------------------
@@ -280,6 +389,44 @@ def test_train_refuses_to_overwrite_or_bad_fold(selb, monkeypatch, tmp_path):
     )
     with pytest.raises(SystemExit):
         selb.train(a)  # the diagnostic eval game cannot be the fold's hold-out
+
+
+def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
+    )
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    for g in selb.ALLOWLIST:
+        (tmp_path / f"cands_{g}.pkl").write_bytes(b"d")
+        (tmp_path / f"sel_labels_{g}_humanonly.json").write_text("{}")
+        (tmp_path / f"props_{g}.inputs.json").write_text(
+            json.dumps({"checkpoint_sha256": "ck"})
+        )
+    calls = []
+
+    def run(args, name, env=None, logdir=None):
+        calls.append(args)
+        if args[0] == "training.cli.export_ball_selector":
+            Path(args[args.index("--out") + 1]).write_bytes(b"npz")
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "validate_export", lambda npz, ko: None)
+    out = tmp_path / "run" / "fold.npz"
+    a = SimpleNamespace(
+        out=str(out),
+        exclude=selb.ALLOWLIST[3],
+        eval_game=selb.ALLOWLIST[0],
+        knockouts=["window"],
+    )
+    selb.train(a)
+    kt = calls[0]
+    for flag in ("--require-human-only", "--size-unknown", "--allowlist"):
+        assert flag in kt
+    assert kt[kt.index("--exclude-game") + 1] == selb.ALLOWLIST[3]
+    assert sum(1 for x in kt if x.endswith("_humanonly.json")) == 11
+    rec = json.loads((tmp_path / "run" / "fold.record.json").read_text())
+    assert rec["excluded"] == selb.ALLOWLIST[3] and len(rec["games"]) == 11
+    assert out.read_bytes() == b"npz" and not list(out.parent.glob("*.tmp.npz"))
 
 
 def test_train_refuses_candidates_from_another_checkpoint(selb, monkeypatch, tmp_path):
