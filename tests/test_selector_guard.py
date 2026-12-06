@@ -6,6 +6,7 @@ real hole."""
 
 import json
 import pickle
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -160,6 +161,9 @@ def _payload(dump, **kw):
         },
         "labels": {"0": [0, 20.0]},
         "human_labels_sha256": LABELS,
+        # the clean-labels layer's record of the human truth (its check is stood in for in
+        # _run_kill_test; the trainer records it)
+        "human_truth": {"sha256": "t"},
     }
     p.update(kw)
     return p
@@ -299,6 +303,18 @@ def _run_kill_test(monkeypatch, argv, labels=LABELS):
 
     # the games' current person-made labels (their digest; the label files record LABELS)
     monkeypatch.setattr(sg, "current_human_labels_digest", lambda game_dir: labels)
+    # the clean-labels layer's own pair checks (game.json identity, human truth, dump digest
+    # and held-out record; tested in test_excluded_targets) are stood in for here, so these
+    # tests reach the gate's human-only checks they are about. The fixtures' game dirs are
+    # F:/x/<game id>.
+    monkeypatch.setattr(kill_test_selector, "game_id_of", lambda gd: Path(gd).name)
+    monkeypatch.setattr(kill_test_selector, "require_same_human_truth", lambda *a: None)
+    monkeypatch.setattr(kill_test_selector, "require_same_game_json", lambda *a: None)
+    monkeypatch.setattr(
+        kill_test_selector,
+        "read_training_dump",
+        lambda path, payload: sg.read_dump(path),
+    )
     monkeypatch.setattr("sys.argv", ["kill_test_selector", *argv])
     kill_test_selector.main()
 
@@ -316,7 +332,11 @@ def test_kill_test_refuses_stale_label_file(tmp_path, monkeypatch):
 
 def test_kill_test_refuses_mismatched_game_or_empty_labels(tmp_path, monkeypatch):
     pair = _write_pair(tmp_path, ALLOW[0], {"game_id": ALLOW[1]})
-    with pytest.raises(SystemExit, match="REFUSED.*its dump is"):
+    # labels recording another game than their dump's and game dir's: refused (the clean-labels
+    # layer's game.json identity check now fires first, before the gate's own dump check)
+    with pytest.raises(
+        SystemExit, match="REFUSED.*its dump is|game.json is not the recorded game"
+    ):
         _run_kill_test(
             monkeypatch,
             ["--train", pair, "--eval", pair.split(";")[0], "--require-human-only"],
@@ -788,8 +808,14 @@ def test_builder_fullgame_default_names_the_way_past(tmp_path, monkeypatch):
     gd, _dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 16])
     fg = tmp_path / "fullgame"
     fg.mkdir()
+    (fg / "meta.json").write_text("{}")
+    # a current dump of this game (the clean-labels layer's checks), so the build reaches the
+    # reference-track rule this test is about
+    meta = {"ckpt_held_out_games_sha256": dd.held_out_digest(), "game_dir": str(gd)}
     monkeypatch.setattr(
-        bsl, "load_fullgame_candidates", lambda p: ([8, 16], {8: [], 16: []}, {})
+        bsl,
+        "load_fullgame_candidates",
+        lambda p, gid=None: ([8, 16], {8: [], 16: []}, meta),
     )
     monkeypatch.setattr(
         "sys.argv",

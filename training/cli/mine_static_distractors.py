@@ -220,8 +220,10 @@ def main() -> None:
         crops_dir = out_path.parent / "static_distractor_crops"
         crops_dir.mkdir(exist_ok=True)
         mid = sorted(det_world)[len(det_world) // 2]
+        from training.data_prep.segment_decode import game_probe_clip  # noqa: PLC0415
+
         vrot = resolve_video_rotation(
-            str(gd / (gj.get("combined_video") or "combined.mp4")),
+            str(game_probe_clip(gd, gj, f"{gd / 'game.json'} recording")),
             gj.get("video_rotation"),
         )
         for g, img in iter_frames_from_segments(

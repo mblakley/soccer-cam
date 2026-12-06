@@ -73,6 +73,24 @@ def active_play_ranges(segments, game_state) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------------------
 
 
+def _text(src, encoding: str | None = None):
+    """``src`` opened as text: a path, or an already-open text stream (a build parsing the
+    bytes it hashed passes ``io.StringIO`` of them)."""
+    if isinstance(src, str | Path):
+        return open(src, encoding=encoding)
+    return src
+
+
+def _read_text(read, path):
+    """``path`` as a text stream: through ``read`` (a build's store_versions.ReadOnce reader,
+    the bytes it hashed) when given, else the path itself."""
+    import io  # noqa: PLC0415
+
+    if read is None:
+        return path
+    return io.StringIO(read(path).decode("utf-8"), newline=None)
+
+
 def load_detections(jsonl_path, offsets: dict[str, int]) -> dict[int, list[tuple]]:
     """Parse ``autocam_detections.jsonl`` into ``{global_frame: [(x, y, conf), ...]}``.
 
@@ -80,7 +98,7 @@ def load_detections(jsonl_path, offsets: dict[str, int]) -> dict[int, list[tuple
     global decode index. Lines without ``x/y`` or with an unknown ``seg`` are skipped.
     """
     out: dict[int, list[tuple]] = defaultdict(list)
-    with open(jsonl_path) as fh:
+    with _text(jsonl_path) as fh:
         for line in fh:
             line = line.strip()
             if not line or line.startswith('{"_meta') or '"_meta"' in line[:12]:
@@ -161,7 +179,7 @@ def load_confirmed_labels(
     linker checked each verdict's ``source`` has none and must be re-linked."""
     out: dict[int, list[tuple]] = {}
     meta_seen = False
-    with open(jsonl_path, encoding="utf-8") as fh:
+    with _text(jsonl_path, "utf-8") as fh:
         for n, line in enumerate(fh, 1):
             line = line.strip()
             if not line:
@@ -620,6 +638,32 @@ def _assert_no_eval_leak(labels: dict, game_id: str, exclude: dict) -> None:
 # ---------------------------------------------------------------------------
 
 EXCLUDED_TARGETS_PATH = Path(__file__).with_name("excluded_targets.json")
+# the far-label sets known to have no resolvable game (DECISIONS round 9): left out whole
+IDENTITY_LESS_SETS_PATH = Path(__file__).with_name("identity_less_sets.json")
+
+
+def identity_less_sets(path=None) -> dict:
+    """``{"sets": [names], "sha256": file digest}`` of the pinned identity-less far-label sets.
+    A builder leaves exactly these out when their game cannot be resolved; any other such set
+    fails the build (a new set cannot silently vanish from training)."""
+    import hashlib  # noqa: PLC0415
+
+    blob = Path(path or IDENTITY_LESS_SETS_PATH).read_bytes()
+    return {
+        "sets": sorted(json.loads(blob)["sets"]),
+        "sha256": hashlib.sha256(blob).hexdigest(),
+    }
+
+
+def leave_out_unresolved(set_name: str, err: Exception, pinned: dict) -> str:
+    """The reason a set whose game cannot be resolved is left out, if it is a pinned
+    identity-less set; otherwise re-raise ``err`` (hard fail)."""
+    if set_name not in pinned["sets"]:
+        raise UnresolvedGameError(
+            f"{err} It is not one of the pinned identity-less sets "
+            f"({IDENTITY_LESS_SETS_PATH.name}); give its clip a game.json or pin it."
+        ) from err
+    return "game unresolvable (a pinned identity-less set)"
 
 
 _ENTRY_KEYS = ("game_id", "set", "seg", "f", "a", "src", "ts")
@@ -643,6 +687,12 @@ def _same_time(click_ts, entry_ts) -> bool:
 class ExcludedTargetError(SystemExit):
     """The exclusion could not be applied exactly. A ``SystemExit`` so every CLI that builds
     training targets exits non-zero."""
+
+
+class UnresolvedGameError(ExcludedTargetError):
+    """A far-label set whose game cannot be resolved (no game.json with a game_id beside its
+    clip). Its clicks cannot be checked against the exclusion list or the held-out games: a
+    builder either leaves the whole set out, recording that it did, or fails."""
 
 
 class TargetExclusions:
@@ -870,12 +920,13 @@ class TargetExclusions:
         self.final_dropped[game_id] = len(gone)
         return {f: v for f, v in labels.items() if f not in listed}
 
-    def set_identity(self, set_dir: Path, manifest: dict) -> tuple[str, str]:
+    def set_identity(self, set_dir: Path, manifest: dict, read=None) -> tuple[str, str]:
         """A far-label set's ``(name, game_id)``, both read from inside its files, never from
         the directory name: the name is the manifest's ``set``; the game is the ``game_id`` of
         the ``game.json`` beside the manifest's ``clip`` (in the clip's directory, or in the
         clip itself when it is a recording directory). Hard-fails if the manifest names another
-        set, or the game cannot be resolved, so no set's clicks pass through unchecked."""
+        set, or the game cannot be resolved, so no set's clicks pass through unchecked.
+        ``read``: reads the game.json (a build's store_versions.ReadOnce: the bytes it hashed)."""
         name = manifest.get("set")
         if not name or name != Path(set_dir).name:
             raise ExcludedTargetError(
@@ -883,20 +934,16 @@ class TargetExclusions:
                 "read its clicks without a verified identity"
             )
         clip = str(manifest.get("clip") or "")
-        cp = Path(clip)
-        gj = (
-            (cp if cp.is_dir() else cp.parent) / "game.json"
-            if cp.is_absolute()
-            else None
-        )
+        gj = set_game_json_path(manifest)
         game_id = None
         if gj is not None and gj.is_file():
             try:
-                game_id = json.loads(gj.read_text(encoding="utf-8")).get("game_id")
+                raw = read(gj) if read is not None else gj.read_bytes()
+                game_id = json.loads(raw.decode("utf-8")).get("game_id")
             except (OSError, ValueError) as e:
                 raise ExcludedTargetError(f"{set_dir}: {gj} unreadable ({e})") from e
         if not game_id:
-            raise ExcludedTargetError(
+            raise UnresolvedGameError(
                 f"{set_dir}: its game cannot be resolved (clip {clip!r} has no game.json with "
                 "a game_id); refusing to read its clicks unchecked against the exclusion list. "
                 "Leave the set out of this build."
@@ -904,14 +951,17 @@ class TargetExclusions:
         return str(name), str(game_id)
 
     def filter_set_clicks(
-        self, set_name: str, game_id: str, clicks: list[dict]
+        self, set_name: str, game_id: str, clicks: list[dict], frame_map=None
     ) -> list[dict]:
         """For a reader of far-label review sets (``labels.json``, which bypass
         ``load_human_labels``), with ``(set_name, game_id)`` from :meth:`set_identity`: a set
         on the list hard-fails; in any other set of a listed game, a ``ball`` click within
         ``match_px`` of a listed point is the same click saved again, so it is dropped (logged,
-        counted). Set frames are not matched: their indices do not reliably map to
-        ``seg``/``f``.
+        counted). A verdict of any action on a listed frame is dropped too: ``frame_map``
+        (:func:`set_frame_map`) maps the set's ``frame_idx`` to ``seg``/``f``, required for a
+        set of a listed game. The mapping is not the only rule, because some listed rows name
+        another segment than the set's clip (2026-12-06: two Cleveland ``__seg12`` copies
+        are caught only by point and time); every rule drops, none keeps.
 
         Only a person's verdicts are clicks: a row whose ``source`` is not ``human`` (a hint the
         labeller pre-filled from the reference tool, never confirmed) is dropped, logged and
@@ -953,6 +1003,28 @@ class TargetExclusions:
                     "copy of a listed verdict could not be recognised, refusing"
                 )
         game = game_id
+        listed_frames = {
+            (r["seg"], int(r["f"])) for _i, r in self._entries if r["game_id"] == game
+        }
+        if frame_map is CALLER_APPLIES_FRAME_RULE:
+            import sys  # noqa: PLC0415
+
+            g = sys._getframe(1).f_globals
+            spec = g.get("__spec__")
+            # by its import name: run as ``python -m``, render_gate's __name__ is __main__
+            caller = spec.name if spec is not None else g.get("__name__")
+            if caller != "training.cli.render_gate":
+                raise ExcludedTargetError(
+                    f"review set {set_name}: CALLER_APPLIES_FRAME_RULE is render_gate's "
+                    f"truth reader's alone (it applies the frame rule itself); {caller} "
+                    "must pass set_frame_map"
+                )
+        if listed_frames and frame_map is None:
+            raise ExcludedTargetError(
+                f"review set {set_name} of listed game {game_id}: read without its frame "
+                "mapping (set_frame_map); its verdicts cannot be checked against listed "
+                "frames, refusing"
+            )
         pts = [
             (r["x"], r["y"])
             for _i, r in self._entries
@@ -993,7 +1065,19 @@ class TargetExclusions:
             )
             # a listed verdict of any action (not_visible has no point) copied here: same time
             at_time = any(_same_time(c.get("submitted_at"), t) for t in times)
-            if at_point or at_time:
+            # any verdict on a listed frame, whatever its action, point or time
+            at_frame = False
+            if listed_frames and frame_map is not CALLER_APPLIES_FRAME_RULE:
+                sf = frame_map(int(c["frame_idx"]))
+                if sf is None:  # a frame with no place on the game's segments
+                    raise ExcludedTargetError(
+                        f"review set {set_name} of listed game {game_id}: frame_idx "
+                        f"{c['frame_idx']} has no place on the game's segments (clip of "
+                        "no known kind, or past its segment); it cannot be checked against "
+                        "listed frames, refusing"
+                    )
+                at_frame = sf in listed_frames
+            if at_point or at_time or at_frame:
                 n += 1
                 print(
                     f"EXCLUDED TARGET DUPLICATE {game} set {set_name} "
@@ -1328,10 +1412,98 @@ def reference_model_track(
 # producer record, selector gold snaps to its own frame (gold_tol 0), set verdicts need an
 # integer frame and an aware UTC time. prov6: human-crop negatives come only from not_visible
 # verdicts on all three frames of the crop, never centred on a hint (prov5 stores may hold
-# hint-centred negatives: EXP-PROV-4).
-CLEAN = "CLEAN:prov6"
+# hint-centred negatives: EXP-PROV-4). prov7 (round 13): far-label frames on the one shared
+# FrameBasis; from 572d6bd7 to round 11 the heatmap base build could cut a segment set's labels
+# from another segment's frames, so prov6 stores and labels are rebuilt, never trusted on
+# "none were built".
+CLEAN = "CLEAN:prov7"
+
+# The games no training or validation split may contain, by canonical game ID (the
+# registry's), never by a token in a set, clip or directory name: a name can be anything.
+# The ball gate's three games (EXP-BALL-75/-79), and Irondequoit 06.15, the other eval-only
+# game (held out by name tokens until review round 9).
+GATE_GAMES = (
+    "heat__2026.05.31_vs_Spencerport_gold_2_away",
+    "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
+    "heat__2026.07.06_vs_Chili_Vortex_away",
+)
+HELD_OUT_GAMES = (*GATE_GAMES, "heat__2026.06.15_vs_Irondequoit_away")
+
+
+def held_out_digest() -> str:
+    """sha256 of the sorted :data:`HELD_OUT_GAMES`: recorded by every store and published
+    run, so one built while a game now held out was still trainable is refused."""
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(json.dumps(sorted(HELD_OUT_GAMES)).encode()).hexdigest()
+
+
+def require_held_out_record(value, what: str) -> None:
+    """Hard-fail unless ``value`` is :func:`held_out_digest` of the CURRENT list: weights,
+    checkpoints and stores built under an older held-out list (before Irondequoit 06.15 was
+    held out) are never trained from or seeded from (Review gate round 10)."""
+    if value != held_out_digest():
+        raise ExcludedTargetError(
+            f"{what}: built under held-out list {str(value)[:16]!r}, not the current "
+            f"{held_out_digest()[:16]} ({', '.join(HELD_OUT_GAMES)}); rebuild it"
+        )
+
+
+def set_game_json_path(manifest: dict) -> Path | None:
+    """The game.json that names a far-label set's game: beside its manifest's absolute
+    ``clip`` (or inside the clip when that is a recording directory)."""
+    cp = Path(str(manifest.get("clip") or ""))
+    if not cp.is_absolute():
+        return None
+    return (cp if cp.is_dir() else cp.parent) / "game.json"
+
+
+# ``filter_set_clicks(..., frame_map=CALLER_APPLIES_FRAME_RULE)``: the caller drops verdicts on
+# listed frames itself, after this call, from its own verified seg/f mapping (render_gate's
+# truth sets: game.json offsets checked row by row, a frame-less manifest refused). The filter
+# then applies only the name, point and time rules, so what it drops is a copy.
+CALLER_APPLIES_FRAME_RULE = object()
+
+
+def set_frame_map(manifest: dict, read=None):
+    """``frame_idx -> (seg, f)`` for a far-label set, through the one shared basis
+    (:class:`training.data_prep.segment_decode.FrameBasis`: the clip's kind, game.json's
+    segments, the manifest's own seg/f checked against both). ``read``: a build's ReadOnce
+    reader. game.json is loaded on first use (only a set of a listed game is mapped); a
+    clip of no known kind maps every frame to None, which the filter refuses."""
+    from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
+
+    clip = str(manifest.get("clip") or "")
+    if not clip:
+        raise ExcludedTargetError("a far-label set with no clip has no frame mapping")
+    basis: list = []
+
+    def to_segf(fi: int):
+        if not basis:
+            gjp = set_game_json_path(manifest)
+            if gjp is None:
+                raise ExcludedTargetError(f"{clip}: no game.json, so no frame mapping")
+            raw = read(gjp) if read is not None else gjp.read_bytes()
+            segs = json.loads(raw.decode("utf-8")).get("segments")
+            try:
+                basis.append(FrameBasis(clip, segs, manifest.get("frames")))
+            except SystemExit as e:
+                raise ExcludedTargetError(str(e)) from e
+        return basis[0].to_segf(fi)
+
+    return to_segf
+
+
+def require_not_held_out(game_id: str, what: str) -> None:
+    """Hard-fail if ``game_id`` is one of :data:`HELD_OUT_GAMES`."""
+    if game_id in HELD_OUT_GAMES:
+        raise ExcludedTargetError(
+            f"{what}: game {game_id} is held out of all training (HELD_OUT_GAMES); refusing"
+        )
+
+
 NON_CLEAN = "NON_CLEAN"
-_OLDER_CLEAN = ("CLEAN", "CLEAN:prov5")
+_OLDER_CLEAN = ("CLEAN", "CLEAN:prov5", "CLEAN:prov6")
 ALLOW_REFERENCE_TRACK_HELP = (
     "supervise from the reference tool's track (positions no person confirmed). The output is "
     "marked provenance NON_CLEAN and every trainer on a selectable path refuses it "
@@ -1373,8 +1545,12 @@ def build_reference_label_games(
     direct: bool | None = None,
     exclusions: TargetExclusions | None = None,
     allow_reference_track: bool = False,
+    blobs=None,
 ) -> list[dict]:
     """Turn per-game configs into the ``games`` list consumed by ``build_heatmap_crops``.
+
+    ``blobs``: the build's sealed store_versions.ReadOnce: each game's detections and human
+    labels are parsed from the bytes hashed before the build, never reopened.
 
     Each ``game_config``: ``{game_id, video, segments, polygon, detections, human_labels?, split?,
     camera?, team?, target_width?, video_rotation?}`` (``detections``/``human_labels`` are sidecar
@@ -1399,6 +1575,8 @@ def build_reference_label_games(
             "(--allow-reference-track); its output is NON_CLEAN"
         )
     prov = CLEAN if direct else NON_CLEAN
+    # each large source is parsed once and its bytes dropped (not held for the whole build)
+    read = blobs.take if blobs is not None else None
     exclusions = exclusions if exclusions is not None else TargetExclusions()
     exclude = exclude or {"game_ids": set(), "frame_ranges": {}}
     games: list[dict] = []
@@ -1413,14 +1591,14 @@ def build_reference_label_games(
         polygon = gc.get("polygon")
         detections = (
             load_confirmed_labels(
-                gc["detections"],
+                _read_text(read, gc["detections"]),
                 offsets,
                 exclusions,
                 gid,
                 empty_ok=bool(gc.get("linked_empty_ok")),
             )
             if direct
-            else load_detections(gc["detections"], offsets)
+            else load_detections(_read_text(read, gc["detections"]), offsets)
         )
         human_balls: dict[int, tuple[float, float]] = {}
         human_novis: set[int] = set()
@@ -1434,7 +1612,7 @@ def build_reference_label_games(
             human_src = "human"
         if gc.get("human_labels"):
             human_balls, human_novis = load_human_labels(
-                gc["human_labels"],
+                _read_text(read, gc["human_labels"]),
                 offsets,
                 src=human_src,
                 exclusions=exclusions,
@@ -1514,6 +1692,9 @@ def build_reference_label_games(
             "game_id": gid,
             "provenance": prov,
             "video": gc["video"],
+            "game_dir": gc.get("game_dir"),
+            # the game.json parsed from the bytes the build hashed (the decoder's segments)
+            "game_json": gc.get("game_json"),
             "polygon": polygon,
             "labels": labels,
             "split": gc.get("split", "train"),

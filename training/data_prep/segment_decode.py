@@ -29,6 +29,225 @@ from pathlib import Path
 import numpy as np
 
 
+def _same_dir(a: Path, b: Path) -> bool:
+    """One folder, whatever path names it: equal resolved paths, or (a drive letter and the
+    UNC share it maps to resolve differently) the same file identity (round 12)."""
+    import os  # noqa: PLC0415
+
+    if a == b:
+        return True
+    try:
+        return a.is_dir() and b.is_dir() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def require_in_game_dir(path, game_dir, what: str = "") -> None:
+    """Refuse a recording that is not in the game's OWN folder: its real path (links and
+    junctions resolved) must sit directly in the game folder's real path. A game.json whose
+    video, or a segment, resolves into another game's folder would train that game's frames
+    under this game's id (Review gate round 10)."""
+    import os  # noqa: PLC0415
+
+    real = Path(os.path.realpath(path))
+    home = Path(os.path.realpath(game_dir))
+    if not _same_dir(real.parent, home):
+        raise SystemExit(
+            f"{what or path}: resolves to {real}, outside its game folder {home}; refusing"
+        )
+
+
+def require_within_game_dir(path, game_dir, what: str = "") -> None:
+    """Like :func:`require_in_game_dir`, for a recording the archive keeps in a subfolder of
+    the game's folder (a trimmed upload): its real path must lie inside the game folder."""
+    import os  # noqa: PLC0415
+
+    real = Path(os.path.realpath(path))
+    home = Path(os.path.realpath(game_dir))
+    if not any(_same_dir(d, home) for d in (real, *real.parents)):
+        raise SystemExit(
+            f"{what or path}: resolves to {real}, outside its game folder {home}; refusing"
+        )
+
+
+# ---------------------------------------------------------------------------------------------
+# The one guarded resolver: every recording a training, evaluation or selector-data producer
+# opens is found and opened here (tests/test_excluded_targets.py lints the rest of training/)
+# ---------------------------------------------------------------------------------------------
+
+
+GAME_RECORDING_NAMES = ("combined.mp4", "combined_rotated.mp4")
+
+
+def is_game_recording_name(clip) -> bool:
+    """Whether ``clip`` names one of a game's whole recordings (game-wide frames): its
+    directory, ``combined.mp4``, ``combined_rotated.mp4`` or a ``*-raw.mp4``, any case."""
+    c = Path(str(clip))
+    n = c.name.lower()
+    return c.is_dir() or n in GAME_RECORDING_NAMES or n.endswith("-raw.mp4")
+
+
+def game_recording(game_dir, gj: dict, what: str = "", within: bool = False) -> Path:
+    """The game's combined recording: game.json's ``combined_video`` (relative to the game
+    folder when relative), else ``combined.mp4``, ``combined_rotated.mp4``, then the first
+    ``*-raw.mp4`` in the folder.
+    Refused unless it sits directly in the game's own folder (``within``: anywhere inside
+    it); refused when there is none."""
+    gd = Path(game_dir)
+    cv = gj.get("combined_video")
+    p = None
+    if cv:
+        p = Path(cv) if Path(cv).is_absolute() else gd / cv
+        if not p.exists():
+            p = None
+    if p is None:
+        # the fixed order the builders always used; a stray copy ("combined - Copy.mp4")
+        # never wins
+        named = [gd / n for n in GAME_RECORDING_NAMES if (gd / n).is_file()]
+        p = (named or sorted(gd.glob("*-raw.mp4")) or [None])[0]
+    if p is None:
+        raise SystemExit(f"{what or gd}: no recording in {gd}; refusing")
+    (require_within_game_dir if within else require_in_game_dir)(
+        p, gd, what or f"{gd / 'game.json'} recording"
+    )
+    return p
+
+
+def game_probe_clip(game_dir, gj: dict, what: str = "") -> Path:
+    """A clip of this game to probe for dimensions: its combined recording when there is one,
+    else its first segment's clip (both checked to be in its own folder)."""
+    gd = Path(game_dir)
+    try:
+        return game_recording(gd, gj, what)
+    except SystemExit as e:
+        if "no recording" not in str(e):
+            raise
+    segs = sorted(
+        gj.get("segments") or [], key=lambda s: int(s.get("global_offset", 0))
+    )
+    p = next((c for s in segs if (c := gd / f"{s['seg']}.mp4").is_file()), None)
+    if p is None:
+        raise SystemExit(
+            f"{what or gd}: no recording and no segment clip in {gd}; refusing"
+        )
+    require_in_game_dir(p, gd, what or f"{gd / 'game.json'} first segment")
+    return p
+
+
+def open_recording(path, game_dir, what: str = "", within: bool = False):
+    """``av.open`` of a recording, after checking it sits in the game's own folder
+    (``within``: anywhere inside it, for an archive that keeps a trimmed upload in a
+    subfolder)."""
+    import av  # noqa: PLC0415
+
+    if within:
+        require_within_game_dir(path, game_dir, what)
+    else:
+        require_in_game_dir(path, game_dir, what)
+    return av.open(str(path))
+
+
+class FrameBasis:
+    """How a far-label set's ``frame_idx`` maps onto its game's recordings. The ONE mapping
+    used by the exclusion filter, the heatmap base build and the human-crop build.
+
+    ``kind``:
+      * ``"game"``: the clip is one of the game's whole recordings as :func:`game_recording`
+        finds them (``combined.mp4``, ``combined_rotated.mp4``, ``*-raw.mp4``, any letter case)
+        or its recording directory, so ``frame_idx`` is game-wide (game.json segment offsets;
+        the far-label queue builder cuts its strips that way whichever file it records);
+      * ``"segment"``: the clip is one of game.json's segment clips, so ``frame_idx`` is local
+        to that segment (verified on the server 2026-12-06: a ``__seg12`` set's strips match
+        its own local frames, not the game-wide ones);
+      * ``"own_clip"``: any other clip (a trim, a corrected copy). Its frames are
+        its own; they cannot be placed on game.json's segments, so :meth:`to_segf` is None.
+
+    A manifest that records per-frame ``seg``/``f`` must agree with the clip's basis on every
+    frame, or it is refused."""
+
+    def __init__(self, clip, segments, manifest_frames=None):
+        self.clip = Path(str(clip))
+        self.segments = sorted(
+            segments or [], key=lambda s: int(s.get("global_offset", 0))
+        )
+        self.offs = {s["seg"]: int(s["global_offset"]) for s in self.segments}
+        if is_game_recording_name(self.clip):
+            self.kind = "game"
+        elif self.clip.suffix.lower() == ".mp4" and self.clip.stem.lower() in {
+            k.lower() for k in self.offs
+        }:
+            self.kind = "segment"
+            # game.json's own id for it (S1.MP4 is segment s1)
+            self.seg_id = next(
+                k for k in self.offs if k.lower() == self.clip.stem.lower()
+            )
+        else:
+            self.kind = "own_clip"
+        if self.kind != "own_clip" and not self.segments:
+            raise SystemExit(f"{self.clip}: game.json has no segments; refusing")
+        rec = [
+            fr
+            for fr in (manifest_frames or [])
+            if fr.get("seg") or fr.get("f") is not None
+        ]
+        for fr in rec:
+            if not fr.get("seg") or not isinstance(fr.get("f"), int):
+                raise SystemExit(
+                    f"{self.clip}: manifest frame {fr.get('frame_idx')} records seg "
+                    f"{fr.get('seg')!r} / f {fr.get('f')!r}, not both; refusing"
+                )
+            fi = int(fr["frame_idx"])
+            if self.to_segf(fi) != (str(fr.get("seg")), int(fr["f"])):
+                raise SystemExit(
+                    f"{self.clip}: the manifest records frame_idx {fi} as "
+                    f"{fr.get('seg')}/{fr.get('f')}, which its clip's {self.kind} basis "
+                    f"places at {self.to_segf(fi)}; refusing"
+                )
+
+    def to_segf(self, fi: int):
+        """``(seg, f)`` of ``frame_idx`` on game.json's segments, or None (an ``own_clip``
+        set, or a frame past its segment)."""
+        fi = int(fi)
+        if fi < 0 or self.kind == "own_clip":
+            return None
+        if self.kind == "segment":
+            seg = next(s for s in self.segments if s["seg"] == self.seg_id)
+            n = seg.get("frames")
+            return (seg["seg"], fi) if n is None or fi < int(n) else None
+        for s in reversed(self.segments):
+            off = int(s["global_offset"])
+            if fi >= off:
+                n = s.get("frames")
+                return (s["seg"], fi - off) if n is None or fi - off < int(n) else None
+        return None
+
+    def to_global(self, fi: int):
+        """The game-wide frame of ``frame_idx`` (None when it has no place on the segments)."""
+        sf = self.to_segf(fi)
+        return None if sf is None else self.offs[sf[0]] + sf[1]
+
+    def decode_segments(self) -> list[dict]:
+        """The segment list a decoder takes for this set's (game-wide, for ``game`` and
+        ``segment`` sets after :meth:`to_global`) frames: game.json's segments, or for an
+        ``own_clip`` set its clip as one synthetic segment (its own local frames)."""
+        if self.kind == "own_clip":
+            return [own_clip_segment(self.clip)]
+        return self.segments
+
+
+def own_clip_segment(clip) -> dict:
+    """A single clip (a trim, a corrected copy, any container) as one synthetic segment: its
+    own file (``file``, never ``<stem>.mp4`` rebuilt from the name) and its own local frames.
+    ``frames`` None: no declared count to check; strict decoding still refuses any wanted
+    frame the clip does not hold (round 14)."""
+    return {
+        "seg": Path(str(clip)).stem,
+        "file": Path(str(clip)).name,
+        "global_offset": 0,
+        "frames": None,
+    }
+
+
 def iter_frames_from_segments(
     game_dir,
     segments: list[dict],
@@ -75,11 +294,15 @@ def iter_frames_from_segments(
         return
     for s in sorted(segments, key=lambda z: int(z["global_offset"])):
         lo = int(s["global_offset"])
-        hi = lo + int(s["frames"])
+        n_decl = s.get("frames")
+        hi = lo + int(n_decl) if n_decl is not None else float("inf")
         local = {g - lo: g for g in wanted if lo <= g < hi}
         if not local:
             continue
-        clip = game_dir / f"{s['seg']}.mp4"
+        # the segment's own file when it names one (an own clip), else <seg>.mp4
+        clip = game_dir / s.get("file", f"{s['seg']}.mp4")
+        if clip.exists():
+            require_in_game_dir(clip, game_dir, f"segment {s['seg']}")
         if not clip.exists():
             print(
                 f"  segment {s['seg']}: raw clip missing, skipping {len(local)} frames",
@@ -94,7 +317,7 @@ def iter_frames_from_segments(
                 vrot,
                 hwaccel,
                 cluster_gap,
-                int(s["frames"]) if _check_count else None,
+                int(n_decl) if _check_count and n_decl is not None else None,
             )
         except FrameCountMismatch:
             raise
@@ -116,6 +339,7 @@ def segment_frame_counts(game_dir, segments) -> dict[str, int | None]:
         if not clip.exists():
             out[s["seg"]] = None
             continue
+        require_in_game_dir(clip, game_dir, f"segment {s['seg']}")
         with av.open(str(clip)) as c:
             v = c.streams.video[0]
             out[s["seg"]] = sum(1 for p in c.demux(v) if p.pts is not None)

@@ -131,7 +131,14 @@ def _run_epoch(model, loader, device, optimizer=None, score_weight=0.25):
     }
 
 
+REFUSAL = "train_field_outline is REFUSED: it trains the field-outline model on a reference model's labels (its own docstring), which the rule forbids for every model (DECISIONS 2026-12-06, round 12: no model is trained on another model's outputs). The published field-outline model still runs. Train the heatmap detector with training/train_v4_heatmap.py, the box detectors with training/cli/detr_arms.py, or the selector with training/cli/kill_test_selector.py."
+
+
 def main() -> None:
+    raise SystemExit(REFUSAL)
+
+
+def _main_refused_code() -> None:  # the former main, kept for reference; never called
     parser = argparse.ArgumentParser(description="Train field-outline trained_model")
     parser.add_argument("--dataset-root", type=Path, required=True)
     parser.add_argument(

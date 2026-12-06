@@ -23,6 +23,7 @@ Noise handling (reference_model errors cluster at its track-loss events):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pickle
 from pathlib import Path
@@ -31,6 +32,24 @@ import numpy as np
 
 # a person's label anchors the nearest grid frame within this many source frames
 GOLD_TOL = 4
+
+
+TRUTH_FILE = "ball_labels.jsonl"
+
+
+def human_truth_record(game_dir) -> dict:
+    """``{"file", "sha256"}`` of a game's human truth (its ``ball_labels.jsonl``; sha256 None
+    when it has none), plus ``_bytes``, the bytes hashed, for the caller to parse. What
+    selector labels record, and their consumers re-check."""
+    p = Path(game_dir) / TRUTH_FILE
+    if not p.is_file():
+        return {"file": TRUTH_FILE, "sha256": None}
+    raw = p.read_bytes()
+    return {
+        "file": TRUTH_FILE,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "_bytes": raw,
+    }
 
 
 def human_frames_off_grid(ef, balls, novis, play_ranges) -> list[int]:
@@ -197,7 +216,19 @@ def snap_reference_model_to_candidates(
     return out, stats
 
 
-def load_fullgame_candidates(fullgame_dir: Path) -> tuple[list[int], dict, dict]:
+def _dir_dump_sha256(p: Path) -> str:
+    """A ``dump_game_candidates`` directory's fingerprint: sha256 over its meta.json and part
+    files (name + content hash, sorted)."""
+    rows = [
+        f"{q.name}:{hashlib.sha256(q.read_bytes()).hexdigest()}"
+        for q in [p / "meta.json", *sorted(p.glob("part_*.pkl"))]
+    ]
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
+def load_fullgame_candidates(
+    fullgame_dir: Path, game_id: str | None = None
+) -> tuple[list[int], dict, dict]:
     """Load a `dump_game_candidates` artifact -> (ef, cands, meta). Candidate rows are
     padded to the 4-tuple shape the snapper expects (size_px unknown -> None).
 
@@ -206,15 +237,37 @@ def load_fullgame_candidates(fullgame_dir: Path) -> tuple[list[int], dict, dict]
     diameter (candidates/2 schema). The 3-only unpack silently skipped
     heat__2026.05.07 in every multi-game eval and aborted the Pittsford
     camera-path plan (2026-07-23) before this fix.
+
+    ``game_id`` (a consumer that trains or scores against a game's truth): the dump must be
+    that game's by its own record (meta ``game_id``), and its parts exactly the parts it
+    recorded, each by digest (read once, unpickled only after it matches), so another game's
+    parts can never pass under a matching ``game_dir``. Dumps from before round 11 carry
+    neither and are refused for such a consumer.
     """
     meta = json.loads((fullgame_dir / "meta.json").read_text(encoding="utf-8"))
+    digests = meta.get("part_sha256")
+    if game_id is not None:
+        if meta.get("game_id") != game_id or not isinstance(digests, dict):
+            raise SystemExit(
+                f"{fullgame_dir}: a dump of game {meta.get('game_id')!r} (part digests "
+                f"{'recorded' if isinstance(digests, dict) else 'not recorded'}), not "
+                f"{game_id!r}; refusing (dumps from before round 11: re-dump)"
+            )
+        names = sorted(p.name for p in fullgame_dir.glob("part_*.pkl"))
+        if names != sorted(digests):
+            raise SystemExit(
+                f"{fullgame_dir}: its parts {names} are not the ones it recorded "
+                f"{sorted(digests)}; refusing"
+            )
     cands: dict[int, list[tuple]] = {}
     for p in sorted(fullgame_dir.glob("part_*.pkl")):
-        with open(p, "rb") as fh:
-            for g, rows in pickle.load(fh).items():
-                cands[int(g)] = [
-                    (r[0], r[1], r[2], r[3] if len(r) > 3 else None) for r in rows
-                ]
+        raw = p.read_bytes()
+        if game_id is not None and hashlib.sha256(raw).hexdigest() != digests[p.name]:
+            raise SystemExit(f"{p}: not the part its dump recorded (digest); refusing")
+        for g, rows in pickle.loads(raw).items():
+            cands[int(g)] = [
+                (r[0], r[1], r[2], r[3] if len(r) > 3 else None) for r in rows
+            ]
     return sorted(cands), cands, meta
 
 
@@ -254,7 +307,8 @@ def main() -> None:
     from training.world_model.geometry import build_field_geometry
 
     gd = Path(args.game_dir)
-    gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    gj_bytes = (gd / "game.json").read_bytes()  # one read: hashed and parsed
+    gj = json.loads(gj_bytes.decode("utf-8", errors="ignore"))
     offs = dd.seg_offsets(gj["segments"])
     if human_only:
         # the strict resolver: both halves human-set and resolved, or refuse (the lenient one
@@ -266,7 +320,32 @@ def main() -> None:
         play = dd.active_play_ranges(gj["segments"], gj.get("game_state"))
 
     if args.fullgame_dir:
-        ef, cands_by_g, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
+        # hashed before and after the load: the digest is of the candidates used
+        dump_hash = _dir_dump_sha256(Path(args.fullgame_dir))
+        ef, cands_by_g, meta = load_fullgame_candidates(
+            Path(args.fullgame_dir), gj["game_id"]
+        )
+        if _dir_dump_sha256(Path(args.fullgame_dir)) != dump_hash:
+            raise SystemExit(
+                f"{args.fullgame_dir}: changed while it was read; refusing"
+            )
+        # the candidates' checkpoint was trained under the CURRENT held-out list (round 12):
+        # labels built from them train the selector
+        dd.require_held_out_record(
+            meta.get("ckpt_held_out_games_sha256"),
+            f"dump {args.fullgame_dir}'s checkpoint",
+        )
+        dgj = Path(str(meta.get("game_dir") or "")) / "game.json"
+        dgid = (
+            json.loads(dgj.read_text(encoding="utf-8")).get("game_id")
+            if dgj.is_file()
+            else None
+        )
+        if dgid != gj["game_id"]:
+            raise SystemExit(
+                f"{args.fullgame_dir}: the dump is game {dgid!r}, --game-dir is "
+                f"{gj['game_id']!r}; refusing"
+            )
         d = {"ef": ef, "cands": cands_by_g, "polygon": gj["field_polygon"]}
         src_name = args.fullgame_dir
     elif human_only:
@@ -278,10 +357,20 @@ def main() -> None:
         dd.dump_truth(d, f"dump {args.dump}")
         src_name = args.dump
     else:
-        with open(args.dump, "rb") as fh:
-            d = pickle.load(fh)
+        # one read: the recorded digest is of the candidates these labels are built from
+        raw = Path(args.dump).read_bytes()
+        dump_hash = hashlib.sha256(raw).hexdigest()
+        d = pickle.loads(raw)
         # a training builder: a dump must carry the current exclusion record (no legacy path)
         dd.dump_truth(d, f"dump {args.dump}")
+        dd.require_held_out_record(
+            d.get("ckpt_held_out_games_sha256"), f"dump {args.dump}'s checkpoint"
+        )
+        if d.get("game_id") != gj["game_id"]:
+            raise SystemExit(
+                f"{args.dump}: the dump is game {d.get('game_id')!r}, --game-dir is "
+                f"{gj['game_id']!r}; refusing"
+            )
         src_name = args.dump
     geom = build_field_geometry(np.asarray(d["polygon"], float))
     if not geom.valid:
@@ -289,9 +378,14 @@ def main() -> None:
 
     # the committed exclusion list (DECISIONS 2026-12-05 (g)): dropped explicitly, recorded below
     excl = dd.TargetExclusions()
-    if (gd / "ball_labels.jsonl").exists():
+    # the human truth, read once: the digest recorded is of the bytes parsed (a consumer
+    # refuses the labels once a verdict in it is corrected)
+    truth = human_truth_record(gd)
+    if truth["sha256"] is not None:
+        import io  # noqa: PLC0415
+
         hb, hn = dd.load_human_labels(
-            gd / "ball_labels.jsonl",
+            io.StringIO(truth.pop("_bytes").decode("utf-8"), newline=None),
             offs,
             src="human" if human_only else None,
             exclusions=excl,
@@ -417,18 +511,21 @@ def main() -> None:
             "human-only build needs a dump detected on the labelled frames. Refusing."
         )
 
-    from training.cli.selector_guard import dump_sha256
-
-    if not human_only:
-        src_hash = dump_sha256(src_name)
     payload = {
         "schema": "selector_labels/1",
-        "game_id": gj.get("game_id"),
+        "game_id": gj["game_id"],
         "dump": str(src_name),
-        "dump_sha256": src_hash,
+        # the digest of the candidates read (one read): read_dump's for a human-only build,
+        # the bytes (or the directory, before and after the load) otherwise
+        "dump_sha256": src_hash if human_only else dump_hash,
         "dump_balls_sha256": sg.balls_digest(d["balls"]) if human_only else None,
         "human_labels_sha256": labels_digest if human_only else None,
         "game_dir": str(gd),
+        # the game.json the labels were built against (segment offsets, active play): a
+        # changed game.json refuses them in kill_test_selector (round 12)
+        "game_json_sha256": hashlib.sha256(gj_bytes).hexdigest(),
+        # the human truth rows they came from (kill_test_selector re-checks it)
+        "human_truth": truth,
         "params": {
             "snap_m": args.snap_m,
             "stability_k": args.stability_k,

@@ -86,7 +86,9 @@ def read_truth_set(
         )
     sampled = {int(r["frame_idx"]) for r in manifest.get("frames", [])}
     excl = dd.TargetExclusions()
-    kept = excl.filter_set_clicks(manifest["set"], game_id, rows)  # dedupe + the list
+    kept = excl.filter_set_clicks(  # copies only: listed frames are dropped below
+        manifest["set"], game_id, rows, dd.CALLER_APPLIES_FRAME_RULE
+    )
     if len(kept) != len(rows):
         raise SystemExit(
             f"{truth.name}: {len(rows) - len(kept)} row(s) copy an excluded verdict; refusing"

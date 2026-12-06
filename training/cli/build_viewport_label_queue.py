@@ -155,7 +155,6 @@ def main() -> None:
     ap.add_argument("--no-hwaccel", action="store_true")
     args = ap.parse_args()
 
-    import av
     import cv2
 
     from training.data_prep import reference_label_dataset as dd
@@ -252,14 +251,22 @@ def main() -> None:
     # dims from the combined video if present, else the first raw segment clip
     # (stream-copy concat — bit-identical); frames always decode from the raw
     # segment clips either way
-    probe_path = gd / "combined.mp4"
-    if not probe_path.exists():
-        probe_path = next(
-            c
-            for s in sorted(gj["segments"], key=lambda z: int(z["global_offset"]))
-            if (c := gd / f"{s['seg']}.mp4").exists()
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        game_probe_clip,
+        open_recording,
+    )
+
+    # dims from combined.mp4 when present (a stream-copy concat of the raw segments), else the
+    # first raw segment clip in offset order: the clips the frames decode from. Through the
+    # guarded resolver (round 13); game.json's combined_video may be a processed file
+    probe_path = (
+        gd / "combined.mp4"
+        if (gd / "combined.mp4").is_file()
+        else game_probe_clip(
+            gd, {"segments": gj["segments"]}, f"{gd / 'game.json'} probe"
         )
-    with av.open(str(probe_path)) as probe:
+    )
+    with open_recording(probe_path, gd, f"{gd.name} probe") as probe:
         vs = probe.streams.video[0]
         sw, sh = vs.codec_context.width, vs.codec_context.height
     vrot = resolve_video_rotation(str(probe_path), gj.get("video_rotation"))

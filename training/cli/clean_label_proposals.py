@@ -46,10 +46,13 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.detr_arms import (  # the writer's guard
+    DFINE_HUB_BASE,
     PRETRAINED_HUB_MODELS,
+    checked_default_weights,
     checked_model_source,
     checked_weights,
     require_published_run,
+    rfdetr_default_weights,
 )
 from training.data_prep import reference_label_dataset as dd
 
@@ -153,13 +156,15 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
     """Producer record for a labeler whose library loads ``weights`` itself: hashed before and
     after the load (the bytes cannot be hashed on the library's own read), refused if they
     differ."""
-    if weights_sha256(weights) != sha_before:
+    # (no weights: a pinned default, loaded from a private copy of its checked bytes)
+    if weights and weights_sha256(weights) != sha_before:
         raise SystemExit(f"{weights}: changed while the model loaded")
     return {
         "labeler": labeler,
         "weights": str(weights) if weights else None,
         "weights_sha256": sha_before,
-        # no weights: the library's own COCO-pretrained default
+        # no weights: the library's own COCO-pretrained default (a caller that loaded the
+        # default from a checked path says so in ``kw``)
         "pretrained_default": not weights,
         **kw,
     }
@@ -253,13 +258,18 @@ class RFDETRLabeler:
 
         cls = getattr(rfdetr, f"RFDETR{variant}")
         kw = {"device": device} if device else {}
-        # the library opens a path itself: it gets a private copy of the checked bytes
+        # the library opens a path itself: it gets a private copy of the checked bytes; no
+        # weights = the variant's default from rfdetr's cache, through the same check
+        src = weights or rfdetr_default_weights(variant)
         stack = ExitStack()
-        path, sha, checked = (
-            stack.enter_context(checked_weights(weights, keep_bytes=True))
-            if weights
-            else (None, None, None)
-        )
+        if weights:
+            # the checked bytes are kept to compare the loaded network with (check_loaded_state)
+            path, sha, checked = stack.enter_context(
+                checked_weights(weights, keep_bytes=True)
+            )
+        else:
+            path, sha = stack.enter_context(checked_default_weights(variant))
+            checked = None
         try:
             self._load(cls, kw, weights, path, floor, device, checked)
         finally:
@@ -269,6 +279,8 @@ class RFDETRLabeler:
             weights,
             sha,
             "rfdetr",
+            default_weights=None if weights else src,
+            pretrained_default=not weights,
             variant=variant,
             floor=floor,
             # the device the model's parameters are on (None if not found), not the request
@@ -298,7 +310,7 @@ class RFDETRLabeler:
                 self.model = cls(pretrain_weights=path, **kw)
                 self.ball_ids = None
             else:
-                self.model = cls(**kw)
+                self.model = cls(pretrain_weights=path, **kw)
                 self.ball_ids = {
                     k for k, v in COCO_CLASSES.items() if v == "sports ball"
                 }
@@ -364,8 +376,10 @@ class DFINELabeler:
             AutoModelForObjectDetection,
         )
 
-        src = weights or PRETRAINED_HUB_MODELS[0]
-        sha = weights_sha256(weights)
+        src = weights or DFINE_HUB_BASE
+        # the pinned hub base: its weights' digest and commit, as checked_model_source checks
+        pin = None if weights else PRETRAINED_HUB_MODELS[DFINE_HUB_BASE]
+        sha = weights_sha256(weights) if weights else pin["sha256"]["model.safetensors"]
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
         # a published run loads from a private copy of its checked bytes (config included)
@@ -384,6 +398,7 @@ class DFINELabeler:
             sha,
             "dfine",
             source=src,
+            revision=pin["revision"] if pin else None,
             floor=floor,
             device=self.dev,
         )
@@ -447,6 +462,48 @@ def build_yolox(blob: bytes | None = None, *, trained: bool, name: str = ""):
         if trained:
             info["meta"] = ck.get("meta")
     return model, info
+
+
+def proposals_held_out_record(path, game_id: str, blob: bytes) -> str | None:
+    """The held-out record a ``--cands-jsonl`` dump carries: the CURRENT list's digest only
+    when the proposals' producer record (``<jsonl>.meta.json``, written by
+    clean_label_proposals) is complete, not legacy-resumed, and names weights a published run
+    certifies (``require_published_run``: its held-out record is the current one, or the
+    weights are the one exempt pre-publication digest). Anything else: None, which the
+    selector-label builder and trainer refuse; scoring is unaffected. ``blob``: the jsonl
+    bytes the caller parses (one read); ``game_id``: the game they are loaded under. A
+    producer record naming another game is refused outright (round 13): another game's rows,
+    with overlapping segment names and frame numbers, would load under this game's id."""
+    from training.cli import detr_arms  # noqa: PLC0415
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    mp = Path(str(path) + ".meta.json")
+    if not mp.is_file():
+        return None
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    if meta.get("game_id") != game_id:
+        raise SystemExit(
+            f"{path}: proposals of game {meta.get('game_id')!r}, loaded for {game_id!r}; "
+            "refusing"
+        )
+    prod = meta.get("producer") or {}
+    if (
+        not meta.get("complete")
+        or meta.get("legacy_resumed")
+        or not prod.get("weights")
+        or not prod.get("weights_sha256")
+    ):
+        return None
+    import hashlib  # noqa: PLC0415
+
+    # the record is this file's: the proposals' bytes are the ones it completed
+    if meta.get("jsonl_sha256") != hashlib.sha256(blob).hexdigest():
+        return None
+    try:
+        detr_arms.require_published_run(prod["weights"], sha=prod["weights_sha256"])
+    except SystemExit:
+        return None
+    return dd.held_out_digest()
 
 
 def yolox_checkpoint(
@@ -1918,7 +1975,7 @@ def apply_verdicts(
                 f"{sd.name}: {len(stray)} verdicts for frames it never queued"
             )
         # a listed verdict (by point or by time) copied into this set is not a verdict here
-        kept = excl.filter_set_clicks(*ident, rows)
+        kept = excl.filter_set_clicks(*ident, rows, dd.set_frame_map(m))
         withdrawn |= {int(r["frame_idx"]) for r in rows if r not in kept}
         v = {int(r["frame_idx"]): r for r in rows}
         if missing := sorted(q - set(v)):
@@ -2223,7 +2280,9 @@ def carry_verdicts(old_dir: Path, manifest: dict) -> list[dict]:
     old_m = json.loads((old_dir / "manifest.json").read_text(encoding="utf-8"))
     rows = json.loads((old_dir / "labels.json").read_text(encoding="utf-8"))
     ex = dd.default_exclusions()
-    rows = ex.filter_set_clicks(*ex.set_identity(old_dir, old_m), rows)
+    rows = ex.filter_set_clicks(
+        *ex.set_identity(old_dir, old_m), rows, dd.set_frame_map(old_m)
+    )
     if old_m.get("game_id") != manifest["game_id"] or old_m.get(
         "hint_source"
     ) != manifest.get("hint_source"):

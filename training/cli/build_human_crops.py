@@ -16,7 +16,7 @@ store being built, from the whole of the current verdicts, and the build publish
 directory. A set adds all of its crops or none: its frames are decoded strictly, its crops are
 written under temporary names and renamed only when every planned crop exists. A set that adds
 nothing is named in the round's ``sets_skipped``. The three gate games are held out by their
-canonical game IDs (``detr_arms.GATE_GAMES``), beside the ``exclude`` regex of set names.
+canonical game IDs (``reference_label_dataset.HELD_OUT_GAMES``), never by name.
 
     python -m training.train_v4_heatmap --out <new store> --human-crops-from <far-label dir> ...
 """
@@ -98,7 +98,9 @@ def plan_crops(labels, poly, rng) -> tuple[dict[int, tuple[float, float, bool]],
     return want, skipped
 
 
-DEFAULT_EXCLUDE = r"spc|0615|irondequoit|Spencerport|2026\.05\.31|2026\.06\.15"
+# held-out games go by canonical ID (dd.HELD_OUT_GAMES); this only narrows a build by set
+# name, and holds nothing out
+DEFAULT_EXCLUDE = None
 
 
 def main() -> None:
@@ -115,9 +117,10 @@ def add_human_crops(
     *,
     crop: int = 256,
     far_margin: float = 400.0,
-    exclude: str = DEFAULT_EXCLUDE,
+    exclude: str | None = DEFAULT_EXCLUDE,
     hwaccel: bool = True,
     stabilize: bool = False,
+    blobs=None,
 ) -> dict:
     """Add every far-label set's human crops to ``store``, a store being BUILT (its staging
     directory, never a published one): the whole of the current verdicts, once. ``exclude``:
@@ -126,7 +129,6 @@ def add_human_crops(
     the round record written into the index."""
     import cv2
 
-    from training.cli.detr_arms import GATE_GAMES
     from training.data_prep import reference_label_dataset as dd
     from training.data_prep import store_versions as sv
     from training.data_prep.heatmap_dataset import (
@@ -136,9 +138,8 @@ def add_human_crops(
     )
     from training.data_prep.segment_decode import (
         iter_frames_from_segments,
-        segment_frame_counts,
+        own_clip_segment,
     )
-    from training.data_prep.warped_dataset import resolve_video_rotation
     from video_grouper.inference.iso_warp import BandStabilizer
 
     out = Path(store)
@@ -162,7 +163,7 @@ def add_human_crops(
     # the exclusion list applies to these clicks too (they bypass load_human_labels);
     # its record goes into the index and is checked by the trainer (DECISIONS 2026-12-05 (g))
     targets = dd.TargetExclusions()
-    excl = re.compile(exclude)
+    excl = re.compile(exclude) if exclude else None
     half = crop // 2
     fld = Path(far_label_dir)
     totals = {"pos": 0, "neg": 0}
@@ -170,33 +171,59 @@ def add_human_crops(
     sets_skipped: dict[str, str] = {}  # recorded in the round, never only logged
     # a set that should have added crops and could not: the build refuses to publish
     sets_failed: dict[str, str] = {}
+    sets_used: list[str] = []  # the sets whose crops were committed: the build's inputs
+    skipped_per_set: dict[str, dict] = {}  # per set, its verdicts that made no crop
+    pinned = dd.identity_less_sets()
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    # a store build's sealed ReadOnce: every manifest, labels.json and game.json parsed here
+    # is the bytes it hashed before the build
+    read = sv.reader(blobs)
     for sd in sorted(fld.iterdir()):
-        if not sd.is_dir() or excl.search(sd.name):
-            continue
         man, lab = sd / "manifest.json", sd / "labels.json"
-        if not (man.exists() and lab.exists()):
-            sets_skipped[sd.name] = "no manifest.json or labels.json"
+        if not sd.is_dir():
             continue
-        m = json.loads(man.read_text())
-        labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
+        if not man.exists():
+            if lab.exists():  # a person's labels with no manifest: named, not ignored
+                sets_skipped[sd.name] = "no manifest.json"
+            continue  # otherwise not a set
+        m = json.loads(read(man).decode("utf-8"))
+        # its game from inside its files, before anything else (the name regex, its labels):
+        # a held-out game is skipped by canonical ID whatever the set is called (even with
+        # its clip gone), and a set whose game is unresolvable is left out whole only when
+        # pinned (any other fails here, whatever else would have skipped it)
+        try:
+            set_name, game_id = targets.set_identity(sd, m, read)
+        except dd.UnresolvedGameError as e:
+            sets_skipped[sd.name] = dd.leave_out_unresolved(sd.name, e, pinned)
+            continue
+        if game_id in dd.HELD_OUT_GAMES:
+            sets_skipped[sd.name] = f"held-out game {game_id}"
+            continue
+        if excl is not None and excl.search(sd.name):
+            sets_skipped[sd.name] = f"excluded by name ({excl.pattern})"
+            continue
+        if not lab.exists():
+            sets_skipped[sd.name] = "no labels.json"
+            continue
+        labels = [
+            r
+            for r in json.loads(read(lab).decode("utf-8"))
+            if r.get("source") == "human"
+        ]
         if not labels:
+            sets_skipped[sd.name] = "no human verdicts"
             continue
         clip = m["clip"]
         clip_p = Path(clip)
-        if not clip_p.exists():
-            sets_skipped[sd.name] = f"clip missing: {clip}"
+        if not clip_p.exists():  # it has verdicts and should add crops: a failure
+            sets_failed[sd.name] = f"clip missing: {clip}"
             print(f"  SKIP {sd.name}: clip missing", flush=True)
             continue
         # Never train on stubs: house/camera-test recordings are tiny (~50MB) vs real game
-        # clips (0.7GB+ per segment). Directory clips are raw .dav recordings, not decodable here.
-        if clip_p.is_dir():
-            sets_skipped[sd.name] = f"clip is a directory (raw recording): {clip}"
-            print(
-                f"  SKIP {sd.name}: clip is a directory (raw recording): {clip}",
-                flush=True,
-            )
-            continue
-        if clip_p.stat().st_size < MIN_CLIP_BYTES:
+        # clips (0.7GB+ per segment). A folder clip is the game folder itself: its frames are
+        # game-wide and decode from its segments through the shared map (round 14)
+        if not clip_p.is_dir() and clip_p.stat().st_size < MIN_CLIP_BYTES:
             mb = clip_p.stat().st_size // (1024 * 1024)
             sets_skipped[sd.name] = f"clip {mb}MB < 200MB (stub or non-game footage)"
             print(
@@ -204,16 +231,12 @@ def add_human_crops(
                 flush=True,
             )
             continue
-        # every set that contributes crops: its game from inside its files, its clicks checked
-        # against the exclusion list (unresolvable game = hard fail)
-        set_name, game_id = targets.set_identity(sd, m)
-        if (
-            game_id in GATE_GAMES
-        ):  # held out by its canonical ID, whatever the set is named
-            sets_skipped[sd.name] = f"gate game {game_id} (held out)"
-            continue
-        labels = targets.filter_set_clicks(set_name, game_id, labels)
+        # its clicks checked against the exclusion list
+        labels = targets.filter_set_clicks(
+            set_name, game_id, labels, dd.set_frame_map(m, read)
+        )
         if not labels:
+            sets_skipped[sd.name] = "every human verdict is on the exclusion list"
             continue
         poly = m["polygon"]
         # the set's own seed: a rebuild places its random negatives identically
@@ -232,6 +255,8 @@ def add_human_crops(
         if not want:  # judged, and nothing makes a crop by rule: its verdicts count
             for k, v in skipped.items():
                 skipped_actions[k] = skipped_actions.get(k, 0) + v
+            skipped_per_set[sd.name] = dict(skipped)
+            sets_skipped[sd.name] = "no verdict makes a crop by rule"
             continue
 
         # Pull the 3-frame band ({f-2, f-1, f}) for each label from the RAW per-segment clips instead
@@ -239,21 +264,49 @@ def add_human_crops(
         # frame indices (mapped via game.json segments); a single-clip set's frame_idx is local to
         # that one clip. Corruption-isolated per segment; a missing frame just drops that one label.
         clip_p2 = Path(clip)
-        game_dir = clip_p2.parent
+        # a folder clip is the game folder itself (clean_label_proposals, render_gate sets)
+        game_dir = clip_p2 if clip_p2.is_dir() else clip_p2.parent
+        from training.data_prep.segment_decode import (
+            require_in_game_dir,  # noqa: PLC0415
+        )
+
+        # the clip is in the folder whose game.json named its game (links resolved)
+        if not clip_p2.is_dir():
+            require_in_game_dir(clip_p2, game_dir, f"{sd.name} clip")
         gjp = game_dir / "game.json"
-        if clip_p2.name == "combined.mp4" and gjp.exists():
-            segments = json.loads(gjp.read_text())["segments"]
+        gjson = json.loads(read(gjp).decode("utf-8")) if gjp.exists() else {}
+        # the one shared basis (FrameBasis); a manifest seg/f that disagrees is refused
+        from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
+
+        try:
+            basis = FrameBasis(clip_p2, gjson.get("segments"), m.get("frames"))
+        except SystemExit as e:
+            sets_failed[sd.name] = str(e)
+            continue
+        # decoded through the shared map (round 14): a game or segment set from game.json's
+        # segments at its game-wide frames (strict counts), an own clip from its own file
+        if basis.kind == "own_clip":
+            segments = [own_clip_segment(clip_p2)]
+            off = 0
         else:
-            seg = {"seg": clip_p2.stem, "global_offset": 0}
-            n_frames = segment_frame_counts(game_dir, [seg]).get(clip_p2.stem)
-            if n_frames is None:
-                sets_failed[sd.name] = f"clip {clip} unreadable"
+            segments = gjson["segments"]
+            off = basis.offs[basis.seg_id] if basis.kind == "segment" else 0
+            off_seg = [
+                f
+                for f in want
+                for b in (f, max(0, f - 2))
+                if basis.to_global(b) is None
+            ]
+            if off_seg:
+                sets_failed[sd.name] = (
+                    f"frame_idx {sorted(off_seg)[:3]} has no place on {game_id}'s segments"
+                )
                 continue
-            segments = [{**seg, "frames": n_frames}]
-        vrot = resolve_video_rotation(clip, m.get("video_rotation"))
+        # explicit, else the game.json read above (never reopened)
+        vrot = int(m.get("video_rotation") or gjson.get("video_rotation") or 0)
         band_globals: set[int] = set()
         for f in want:
-            band_globals.update((max(0, f - 2), max(0, f - 1), f))
+            band_globals.update(off + b for b in (max(0, f - 2), max(0, f - 1), f))
         # STREAM the band frames (ascending): warp each as it arrives, emit a label's
         # crop once its window [f-2, f] is in hand, evict older band frames. Never
         # holds the full-res frame set (a dense far-label set OOMs the 16 GB box).
@@ -268,7 +321,7 @@ def add_human_crops(
         part = f".part{os.getpid()}"
         try:
             # strict: a frame that is not decoded fails the whole set, never shortens it
-            for f, img in iter_frames_from_segments(
+            for g_, img in iter_frames_from_segments(
                 game_dir,
                 segments,
                 band_globals,
@@ -276,6 +329,7 @@ def add_human_crops(
                 hwaccel=hwaccel,
                 strict=True,
             ):
+                f = g_ - off  # the set's own frame_idx
                 if warp is None:
                     sh_, sw_ = img.shape[:2]
                     warp = _native_iso_warp(far_poly, sw_, sh_, None)
@@ -330,11 +384,13 @@ def add_human_crops(
         for it in set_items:
             os.replace(crops / (it["file"][:-4] + part + ".npy"), crops / it["file"])
         items.extend(set_items)
+        sets_used.append(str(sd))
         for k in totals:
             totals[k] += set_totals[k]
         # verdicts that made no crop, counted once, for the set whose crops are committed
         for k, v in skipped.items():
             skipped_actions[k] = skipped_actions.get(k, 0) + v
+        skipped_per_set[sd.name] = dict(skipped)
         print(f"  {sd.name}: +{n} crops (raw-segment)", flush=True)
 
     idx_obj["items"] = items
@@ -351,8 +407,11 @@ def add_human_crops(
             "negative_actions": list(NEGATIVE_ACTIONS),
             "negative_needs_frames": [-2, -1, 0],
             "verdicts_skipped_per_action": skipped_actions,
+            "verdicts_skipped_per_set": skipped_per_set,
             "sets_skipped": sets_skipped,
             "sets_failed": sets_failed,
+            "sets_used": sets_used,
+            "identity_less_sets_sha256": pinned["sha256"],
             "items_after_sha256": dd.store_items_sha256(items, "human crops"),
         }
     )

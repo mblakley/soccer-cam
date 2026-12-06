@@ -736,7 +736,9 @@ def main() -> None:
         from training.cli.build_selector_labels import load_fullgame_candidates
         from training.world_model.geometry import build_field_geometry
 
-        ef, near_cands, fg_meta = load_fullgame_candidates(Path(args.fullgame_dir))
+        ef, near_cands, fg_meta = load_fullgame_candidates(
+            Path(args.fullgame_dir), gj["game_id"]
+        )
         geom = build_field_geometry(np.asarray(poly, float))
         if not geom.valid:
             raise SystemExit("field polygon does not fit a valid homography")
@@ -905,12 +907,9 @@ def main() -> None:
         return
 
     # --- resolve the combined video (same axis as the detections/global frames) ---
-    video = gj.get("combined_video")
-    if not video or not Path(video).exists():
-        cands = list(vdir.glob("combined*.mp4")) or list(vdir.glob("*-raw.mp4"))
-        if not cands:
-            raise SystemExit(f"no video in {vdir}")
-        video = str(cands[0])
+    from training.data_prep.segment_decode import game_recording  # noqa: PLC0415
+
+    video = str(game_recording(vdir, gj, f"{vdir / 'game.json'} combined_video"))
 
     # Skip stub folders: a real game's combined video is multiple GB, but each game day tends to
     # have a tiny "house / camera-test" recording in a sibling folder (tens of MB) that otherwise

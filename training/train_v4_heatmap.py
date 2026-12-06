@@ -29,64 +29,160 @@ from training.data_prep.heatmap_dataset import HeatmapCropDataset
 DEFAULT_POLY_0527 = "D:/detect_work/field_polygon_autocam.json"
 DEFAULT_POLY_IRON = "D:/detect_work/v4_test_clips/irondequoit_field_polygon.json"
 
-# The held-out eval set — NEVER allowed into training. Any far-label set whose
-# name/clip is Spencerport is the evaluation ground truth (spc_normal* = NORMAL
-# split, spc_clip*/spc_diverge = HARD far split); training on it would leak the
-# eval and silently inflate every recall number. Enforced by assert below.
-# Iron 06.15 is ALSO held-out: `heat_0615_*` and `iron_ourloss_spans` are both the
-# 2026.06.15-vs-Irondequoit game — the clip token `2026.06.15` catches them via the
-# manifest clip path (06.04 Irondequoit stays trainable), `0615` catches the set names.
-HELD_OUT_TOKENS = ("spc", "spencerport", "2026.06.15", "0615")
+# The held-out games (the gate's three, Irondequoit 06.15) are NEVER allowed into training:
+# assemble_games skips them by the canonical ID in the game.json beside each set's clip
+# (reference_label_dataset.HELD_OUT_GAMES), never by a token in a set or clip name.
 
 # Per-far-label-set field polygons keyed by a token in the set's dir name. A set
 # whose name contains one of these keys uses the mapped human-verified polygon;
 # anything else falls back to DEFAULT_POLY_0527. This is the generic "wire a new
 # game in as a training set" hook — add a (token, polygon_path) pair to onboard a
-# game. (``heat_0615_*`` was mapped here, but 6/15 Irondequoit is HELD-OUT eval —
-# see HELD_OUT_TOKENS — so those sets are excluded before this map is consulted.)
+# game. (6/15 Irondequoit is held out by its game ID before this map is consulted.)
 SET_POLYGONS = {
     "irondequoit": DEFAULT_POLY_IRON,
 }
-
-
-def _is_held_out(name: str, clip: str = "") -> bool:
-    n = name.lower()
-    c = (clip or "").lower()
-    return any(t in n or t in c for t in HELD_OUT_TOKENS)
 
 
 def _ball_labels(
     labels_path: Path,
     excl: dd.TargetExclusions | None = None,
     manifest: dict | None = None,
+    read=None,
 ) -> dict[int, tuple[float, float]]:
+    """``read``: a build's store_versions.ReadOnce reader (the bytes it hashed)."""
     if not labels_path.exists():
         return {}
     out = {}
-    clicks = json.loads(labels_path.read_text())
+    raw = read(labels_path) if read is not None else labels_path.read_bytes()
+    clicks = json.loads(raw.decode("utf-8"))
     if excl is not None:
         # a set's clicks bypass load_human_labels: drop listed clicks saved here too; the set's
         # identity comes from its manifest
-        name, game_id = excl.set_identity(labels_path.parent, manifest or {})
-        clicks = excl.filter_set_clicks(name, game_id, clicks)
+        name, game_id = excl.set_identity(labels_path.parent, manifest or {}, read)
+        clicks = excl.filter_set_clicks(
+            name, game_id, clicks, dd.set_frame_map(manifest or {}, read)
+        )
     for label in clicks:
+        # only a person's click is a positive (round 13): a model's or reference tool's
+        # positioned row never becomes a CLEAN target, whoever calls this
+        if label.get("source") != "human":
+            continue
         if label.get("action") == "ball" and label.get("x") is not None:
             out[int(label["frame_idx"])] = (float(label["x"]), float(label["y"]))
     return out
 
 
-def _set_polygon(name: str) -> list:
+def _set_polygon(name: str, read=None) -> list:
+    """A set's field polygon. ``read``: the build's ReadOnce reader, so the polygon parsed is
+    the bytes the store's input record hashed (a file swapped after hashing is refused)."""
     n = name.lower()
-    for key, path in SET_POLYGONS.items():
-        if key in n:
-            return json.loads(Path(path).read_text())["polygon"]
-    return json.loads(Path(DEFAULT_POLY_0527).read_text())["polygon"]
+    path = next((p for key, p in SET_POLYGONS.items() if key in n), DEFAULT_POLY_0527)
+    raw = read(Path(path)) if read is not None else Path(path).read_bytes()
+    return json.loads(raw.decode("utf-8"))["polygon"]
+
+
+def store_record_digest(rec: dict) -> str:
+    """A verified store's identity: sha256 of its completion record (index and crop digests,
+    build inputs, exclusion record), canonical JSON."""
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(json.dumps(rec, sort_keys=True).encode()).hexdigest()
+
+
+def require_resumable(ck, what, store_digest: str) -> None:
+    """A warm start only from this trainer's own CLEAN checkpoint, trained under the current
+    exclusion list ON THE STORE THIS RUN TRAINS ON (``store_digest``: the verified store's
+    record, whose inputs this run has just re-checked): a checkpoint from other data, or from
+    this store before a verdict was corrected (a new store), is refused."""
+    if not isinstance(ck, dict) or ck.get("lineage") != dd.CLEAN:
+        raise SystemExit(
+            f"--resume {what}: not a {dd.CLEAN} checkpoint of this trainer (lineage "
+            f"{ck.get('lineage') if isinstance(ck, dict) else None!r}); refusing to "
+            "warm-start from it"
+        )
+    dd.require_exclusion_record(
+        ck.get("excluded_targets"), f"--resume checkpoint {what}"
+    )
+    dd.require_held_out_record(
+        ck.get("held_out_games_sha256"), f"--resume checkpoint {what}"
+    )
+    if ck.get("store_record_sha256") != store_digest:
+        raise SystemExit(
+            f"--resume {what}: trained on store record {ck.get('store_record_sha256')!r}, "
+            f"not this run's ({store_digest}); refusing to warm-start from other data"
+        )
+
+
+def far_label_inputs_by_set(set_dirs, required: bool = False, blobs=None) -> dict:
+    """Every file a far-label store build reads, by identity (store_versions.file_inputs),
+    grouped: ``""`` the field polygons and the two committed lists, and per set directory its
+    labels.json and manifest.json (the manifest read once: the bytes hashed are the bytes
+    parsed for its clip), its clip, the game.json beside it and the per-segment clips that
+    lists (store_versions.clip_input_paths). ``required``: a set without its manifest or labels
+    is an error (a set the build used cannot drop out of the comparison). ``blobs``: a
+    store_versions.ReadOnce that keeps the bytes hashed, for the build to parse (sealed
+    after this, it is all the build may read)."""
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    common = [
+        dd.EXCLUDED_TARGETS_PATH,
+        dd.IDENTITY_LESS_SETS_PATH,
+        Path(DEFAULT_POLY_0527),
+        *map(Path, SET_POLYGONS.values()),
+    ]
+    blobs = blobs if blobs is not None else sv.ReadOnce()
+    # through the build's reader: the polygons are parsed from these hashed bytes after the
+    # seal (_set_polygon), so they must be in it (round 13)
+    present = [p for p in common if p.is_file()]
+    for p in present:
+        blobs.read(p)
+    out = {"": sv.file_inputs(present, blobs=blobs)}
+    for d in map(Path, set_dirs):
+        man, lab = d / "manifest.json", d / "labels.json"
+        if not (man.is_file() and lab.is_file()):
+            if required:
+                raise SystemExit(
+                    f"{d}: a set the build used has no manifest.json or labels.json"
+                )
+            if not man.is_file():
+                continue
+        mb = blobs.read(man)
+        paths = [man]
+        if lab.is_file():
+            blobs.read(lab)
+            paths.append(lab)
+        paths += sv.clip_input_paths(json.loads(mb).get("clip"), blobs)
+        out[str(d)] = sv.file_inputs(paths, blobs=blobs)
+    return out
+
+
+def far_label_inputs(set_dirs) -> dict:
+    """:func:`far_label_inputs_by_set`, flattened: the inputs record a store keeps."""
+    flat: dict = {}
+    for group in far_label_inputs_by_set(set_dirs).values():
+        flat.update(group)
+    return dict(sorted(flat.items()))
+
+
+def far_label_set_dirs(root, include_sets=None) -> list[Path]:
+    """The set directories a build may read under ``root`` (``include_sets``: by name)."""
+    if not root:
+        return []
+    want = set(include_sets) if include_sets else None
+    return [
+        d
+        for d in sorted(Path(root).iterdir())
+        if (d / "manifest.json").is_file() and (want is None or d.name in want)
+    ]
 
 
 def assemble_games(
     far_label_dir: str,
     include_sets: list[str] | None = None,
     excl: dd.TargetExclusions | None = None,
+    left_out: dict | None = None,
+    identity_less: dict | None = None,
+    blobs=None,
 ) -> list[dict]:
     """Build game specs from the far-label sets.
 
@@ -96,17 +192,39 @@ def assemble_games(
     names) restricts to those sets; ``None`` = every set with labels. The held-out
     Spencerport eval is ALWAYS excluded from training (hard assert) — it is the GT.
     The exclusion list applies to every set's clicks (``excl``; pass one to record it).
+    A set whose game cannot be resolved (no game.json beside its clip) is left out whole and
+    named in ``left_out`` when it is one of the pinned identity-less sets (``identity_less``,
+    dd.identity_less_sets()); any other such set hard-fails. ``blobs``: the sealed
+    store_versions.ReadOnce of the pre-build hash: every manifest, labels.json and game.json
+    is parsed from the bytes hashed (a file not hashed before refuses).
     """
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    read = sv.reader(blobs)
     excl = excl if excl is not None else dd.TargetExclusions()
+    pinned = identity_less if identity_less is not None else dd.identity_less_sets()
     root = Path(far_label_dir)
     want = set(include_sets) if include_sets else None
     listed = excl.sets
     games = []
     for d in sorted(root.iterdir()):
         man = d / "manifest.json"
-        if not man.exists():
-            continue
         if want is not None and d.name not in want:
+            continue
+        if not man.exists():
+            if (d / "labels.json").is_file():
+                # a person's labels with no manifest: their game and clip are unknown. Only a
+                # pinned identity-less set may be left out; any other fails (round 13)
+                why = dd.leave_out_unresolved(
+                    d.name,
+                    dd.UnresolvedGameError(
+                        f"{d}: labels.json with no manifest.json, so its game is unknown."
+                    ),
+                    pinned,
+                )
+                if left_out is not None:
+                    left_out[d.name] = why
+                print(f"  LEFT OUT {d.name}: {why}", flush=True)
             continue
         if d.name in listed:
             # these sets read clicks straight from labels.json, past load_human_labels: a set
@@ -114,26 +232,84 @@ def assemble_games(
             raise dd.ExcludedTargetError(
                 f"{d}: review set is on the exclusion list; refusing to train on it"
             )
-        m = json.loads(man.read_text())
-        if _is_held_out(d.name, m.get("clip", "")):
-            # CRITICAL eval-leak guard: spc_normal1 (+ any Spencerport set) is the
-            # held-out evaluation GT and must never be trained on.
+        m = json.loads(read(man).decode("utf-8"))
+        # CRITICAL eval-leak guard: a held-out game (the gate games, Irondequoit 06.15) is
+        # skipped by its canonical ID, read from the game.json beside its clip, whatever the
+        # set or clip is called; a set whose game is unresolvable is left out whole
+        try:
+            _name, game_id = excl.set_identity(d, m, read)
+        except dd.UnresolvedGameError as e:
+            why = dd.leave_out_unresolved(d.name, e, pinned)  # unpinned: hard fail
+            if left_out is not None:
+                left_out[d.name] = why
+            print(f"  LEFT OUT {d.name}: {why}", flush=True)
             continue
-        labels = _ball_labels(d / "labels.json", excl, m)
+        # every set the build sees gets a disposition in the store record (round 13)
+        if game_id in dd.HELD_OUT_GAMES:
+            if left_out is not None:
+                left_out[d.name] = "held out (" + game_id + ")"
+            continue
+        # identity first, then the rest: a set without labels is skipped only once its game
+        # is known (an unpinned unresolvable set fails above whatever else it lacks)
+        if not (d / "labels.json").is_file():
+            if left_out is not None:
+                left_out[d.name] = "no labels.json"
+            continue
+        labels = _ball_labels(d / "labels.json", excl, m, read)
         if not labels:
+            if left_out is not None:
+                left_out[d.name] = "no ball click by a person"
             continue
+        gjp = dd.set_game_json_path(m)
+        gjson = json.loads(read(gjp).decode("utf-8"))
+        # the set's frames on the one shared basis: a segment clip's labels are local to that
+        # segment and move to game-wide frames here, so the decoder cuts the frame the person
+        # labelled (it used to read them as game-wide: the wrong segment's frame, round 12)
+        from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
+
+        basis = FrameBasis(m["clip"], gjson.get("segments"), m.get("frames"))
+        clip_p = Path(m["clip"])
+        set_game_dir = clip_p if clip_p.is_dir() else clip_p.parent
+        if clip_p.is_dir():
+            from training.data_prep.segment_decode import (
+                game_probe_clip,  # noqa: PLC0415
+            )
+
+            set_video = game_probe_clip(set_game_dir, gjson, f"{d.name} clip")
+        else:
+            set_video = clip_p
+        if basis.kind == "own_clip":
+            # a trim or corrected copy: its labels are its own local frames, decoded from the
+            # clip itself (strict: a label past its end refuses the build)
+            mapped = dict(labels)
+        else:
+            mapped = {}
+            for fi, xy in labels.items():
+                g = basis.to_global(fi)
+                if g is None:
+                    raise SystemExit(
+                        f"{d.name}: frame_idx {fi} has no place on {game_id}'s segments; "
+                        "refusing"
+                    )
+                mapped[g] = xy
         games.append(
             {
+                "canonical_game_id": game_id,
                 "game_id": d.name,
-                "video": m["clip"],
-                "polygon": _set_polygon(d.name),
-                "labels": labels,
+                "set_dir": str(d),
+                # the folder whose game.json named the game: the clip must be in it
+                "game_dir": str(set_game_dir),
+                # a folder clip: probed through one of its recordings (frames: the segments)
+                "video": str(set_video),
+                "game_json": gjson,
+                "polygon": _set_polygon(d.name, read),
+                "labels": mapped,
+                "frame_basis": basis.kind,
                 "split": "train",
             }
         )
-    assert not any(_is_held_out(g["game_id"], g["video"]) for g in games), (
-        "held-out set leaked into training games (Spencerport 05.31 / Iron 06.15)"
-    )
+    for g in games:
+        dd.require_not_held_out(g["canonical_game_id"], f"far-label set {g['game_id']}")
     return games
 
 
@@ -175,7 +351,7 @@ class _DepthDataset(HeatmapCropDataset):
         from training.data_prep.heatmap_dataset import gaussian_heatmap
 
         r = self.items[i]
-        stack = _np.load(self.root / "crops" / r["file"]).astype(_np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(_np.float32) / 255.0
         if r["x"] is None:
             tgt = _np.zeros((self.crop, self.crop), _np.float32)
             far = 0.0
@@ -211,7 +387,7 @@ class _DynSigmaDataset(HeatmapCropDataset):
         from training.data_prep.heatmap_dataset import gaussian_heatmap
 
         r = self.items[i]
-        stack = _np.load(self.root / "crops" / r["file"]).astype(_np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(_np.float32) / 255.0
         if r["x"] is None:
             tgt = _np.zeros((self.crop, self.crop), _np.float32)
         else:
@@ -249,7 +425,7 @@ class _PersonDataset(HeatmapCropDataset):
         )
 
         r = self.items[i]
-        stack = _np.load(self.root / "crops" / r["file"]).astype(_np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(_np.float32) / 255.0
         if r["x"] is None:
             tgt = _np.zeros((self.crop, self.crop), _np.float32)
         else:
@@ -440,7 +616,10 @@ def main():
     ap.add_argument(
         "--person-sidecar",
         default=None,
-        help="ph1: JSON sidecar {crop_file: [[x1,y1,x2,y2,conf], ...]} of yolo26n "
+        help="REFUSED (round 9): a detector's person boxes as loss targets, no person "
+        "confirming them (DECISIONS 2026-12-05 (g)); the person-head code below the refusal "
+        "is kept for a future person-confirmed sidecar. Was: "
+        "ph1: JSON sidecar {crop_file: [[x1,y1,x2,y2,conf], ...]} of yolo26n "
         "person boxes on the stored crops (no store rebuild). Enables the out_ch=2 "
         "ball+person multi-task head: channel 1 learns person centers so shared "
         "features separate a 22cm ball from a 22cm head (EXP-BALL-47). Crops "
@@ -482,6 +661,13 @@ def main():
 
     out = Path(args.out)
     hc_opts = None
+    if args.human_crops_from and (geo_on or far_on or dyn_on):
+        # human crops are 3-channel and record no depth: they cannot join a geo-channel or
+        # depth-recording store
+        raise SystemExit(
+            "--human-crops-from builds 3-channel crops without depth; it cannot join a "
+            "gray3geo, --far-weight or --dynamic-sigma store"
+        )
     if args.human_crops_from:
         from training.cli.build_human_crops import DEFAULT_EXCLUDE
 
@@ -491,29 +677,46 @@ def main():
             "stabilize": args.human_crops_stabilize,
             "hwaccel": not args.human_crops_no_hwaccel,
         }
-    # everything a store is built from: an existing store whose build differs in any of
-    # these (a verdict corrected since, a new exclusion list) is not used
+    # how a store is built (resolved paths: two spellings of one directory are one);
+    # an existing store built otherwise is not used. What it was built FROM is its inputs
+    # (far_label_inputs), re-hashed whenever it is used.
     build_args = {
-        "far_label_dir": str(args.far_label_dir),
+        "far_label_dir": str(Path(args.far_label_dir).resolve()),
         "include_sets": args.include_sets,
         "crop": args.crop,
-        "human_crops_from": args.human_crops_from,
+        "human_crops_from": (
+            str(Path(args.human_crops_from).resolve())
+            if args.human_crops_from
+            else None
+        ),
         "human_crops": hc_opts,
-        "verdicts_sha256": {
-            str(d): sv.tree_digest(d)
-            for d in dict.fromkeys(
-                [Path(args.far_label_dir)]
-                + ([Path(args.human_crops_from)] if args.human_crops_from else [])
-            )
-        },
-        "exclusion_list_sha256": dd.default_exclusions().sha256,
+        "geo_channel": geo_on,
+        "record_depth": far_on or dyn_on,
     }
     # a store is built once, into a new directory: staged, checked, given its completion
     # record and renamed into place; never appended to or rebuilt in place (DECISIONS
     # 2026-12-05 (g), round 8). An existing --out is only ever read.
     if not out.exists():
         excl = dd.TargetExclusions()
-        games = assemble_games(args.far_label_dir, args.include_sets, excl=excl)
+        # every file the build may read, hashed BEFORE any is read; what the build used is
+        # hashed again after it and must match (store_versions.require_same_inputs)
+        blobs = sv.ReadOnce()
+        before = far_label_inputs_by_set(
+            far_label_set_dirs(args.far_label_dir, args.include_sets)
+            + far_label_set_dirs(args.human_crops_from),
+            blobs=blobs,
+        )
+        blobs.seal()  # the build parses only what was hashed
+        left_out: dict[str, str] = {}
+        identity_less = dd.identity_less_sets()
+        games = assemble_games(
+            args.far_label_dir,
+            args.include_sets,
+            excl=excl,
+            left_out=left_out,
+            identity_less=identity_less,
+            blobs=blobs,
+        )
         if args.include_sets:
             got = {g["game_id"] for g in games}
             gone = sorted(set(args.include_sets) - got)
@@ -524,6 +727,7 @@ def main():
         val_ids = {g["game_id"] for g in games if g["split"] == "val"}
         print(f"assembled {len(games)} games; val={val_ids}", flush=True)
         staging = sv.staging_for(out)
+        used = [g["set_dir"] for g in games]
         try:
             summary = build_heatmap_crops(
                 games,
@@ -541,7 +745,11 @@ def main():
                 from training.cli.build_human_crops import add_human_crops
 
                 hc = add_human_crops(
-                    staging, Path(args.human_crops_from), crop=args.crop, **hc_opts
+                    staging,
+                    Path(args.human_crops_from),
+                    crop=args.crop,
+                    blobs=blobs,
+                    **hc_opts,
                 )
                 # asked for human crops: a set that failed, or none at all, stops the build
                 if hc["sets_failed"] or not hc["items_added"]:
@@ -549,8 +757,18 @@ def main():
                         f"human crops: {hc['items_added']} added; failed sets "
                         f"{hc['sets_failed']}. The store is not published."
                     )
+                used += hc["sets_used"]
             built = json.loads((staging / "index.json").read_text())
             dd.require_store_exclusions(built, f"crop store {out} (as built)")
+            sv.require_uniform_crops(staging)
+            # what the build used, hashed again: per set, exactly what was hashed before it
+            # read them (no member gone, none new, none changed)
+            after = far_label_inputs_by_set(used, required=True)
+            for k, group in after.items():
+                sv.require_same_inputs(
+                    before.get(k, {}), group, f"crop store {out} ({k or 'lists'})"
+                )
+            inputs = {f: v for group in after.values() for f, v in group.items()}
             dd.require_clean(
                 (built.get("summary") or {}).get("provenance"),
                 f"crop store {out} (as built)",
@@ -565,27 +783,43 @@ def main():
                 "lineage": dd.CLEAN,
                 "builder": "train_v4_heatmap",
                 "build_args": build_args,
+                "inputs": inputs,
+                "sets_left_out": left_out,
+                "identity_less_sets_sha256": identity_less["sha256"],
                 "excluded_targets": excl.summary(),
             },
         )
-    rec = sv.require_complete_store(out, verify_crops=True)
+    # every file read once and checked against the completion record; the run trains from
+    # these parsed bytes and checks each crop it reads (never a re-read index file)
+    verified = sv.load_verified_store(out)
+    rec = verified["record"]
     if rec.get("lineage") != dd.CLEAN:
         raise SystemExit(
             f"{out}: lineage {rec.get('lineage')!r}, not {dd.CLEAN}; refusing"
         )
-    # an existing store is used only if it was built as this run asks
-    if rec.get("build_args") != build_args:
+    # an existing store is used only if it was built as this run asks, from inputs that
+    # are still the same bytes (a verdict corrected since, a new exclusion list: refused)
+    if rec.get("builder") == "train_v4_heatmap":
+        if rec.get("build_args") != build_args:
+            raise SystemExit(
+                f"{out} was built with {rec.get('build_args')}, this run asks for "
+                f"{build_args}; build a new store (a new --out)"
+            )
+    elif args.human_crops_from or args.include_sets:
         raise SystemExit(
-            f"{out} was built with {rec.get('build_args')}, this run asks for {build_args}; "
-            "build a new store (a new --out)"
+            f"{out} was built by {rec.get('builder')!r}; --human-crops-from/--include-sets "
+            "would be ignored. Build a new store with them"
         )
+    sv.require_inputs_unchanged(rec.get("inputs"), f"crop store {out}")
 
     # the EXACT index this run trains on (a pinned --index-version included) must carry a record
     # of the CURRENT exclusion list for its build, every mining round and every human-crop
     # append (DECISIONS 2026-12-05 (g)); anything older is refused, never reused
-    from training.data_prep.store_versions import resolve_index
-
-    trained_index, _v, _s = resolve_index(out, args.index_version)
+    if args.index_version not in (None, 1):
+        raise SystemExit(
+            "--index-version: a store has one version (v1) since stores are immutable"
+        )
+    trained_index, _v, _s = verified["index"], 1, verified["index_sha256"]
     dd.require_store_exclusions(
         trained_index, f"crop store {out} (index v{_v or 'current'})"
     )
@@ -610,6 +844,14 @@ def main():
         )
 
     person_on = args.person_sidecar is not None
+    if person_on:
+        # the sidecar's boxes are a detector's (YOLO person) outputs used as loss targets,
+        # with no person confirming them: no model trains on another model's outputs
+        # (DECISIONS 2026-12-05 (g)), and this trainer reads only CLEAN stores
+        raise SystemExit(
+            "--person-sidecar trains on a detector's person boxes no person confirmed; "
+            "refused (DECISIONS 2026-12-05 (g))"
+        )
     if person_on and (dyn_on or far_on):
         raise SystemExit(
             "--person-sidecar cannot combine with --dynamic-sigma/--far-weight yet "
@@ -624,8 +866,7 @@ def main():
     else:
         ds_cls = HeatmapCropDataset
     # train on exactly the index checked above: its pinned snapshot, and the same bytes (sha)
-    pin = _v if _v else None
-    tr = ds_cls(out, "train", args.crop, args.sigma, index_version=pin)
+    tr = ds_cls(out, "train", args.crop, args.sigma, verified=verified)
     if dyn_on or far_on:
         require_positive_depth(
             tr.items, out, "--dynamic-sigma" if dyn_on else "--far-weight"
@@ -642,7 +883,7 @@ def main():
             f"({n_annot}/{len(tr.items)} of train; rest masked)",
             flush=True,
         )
-    va = HeatmapCropDataset(out, "val", args.crop, args.sigma, index_version=pin)
+    va = HeatmapCropDataset(out, "val", args.crop, args.sigma, verified=verified)
     if tr.index_sha != _s or va.index_sha != _s:
         raise SystemExit(
             f"crop store {out}: the index changed between its check (sha {_s}) and loading "
@@ -687,8 +928,22 @@ def main():
     # pre-encoding trainer (guarded by test). The prelude runs in front of the net
     # here AND inside the exported ONNX graph — one module, no train/infer skew.
     eval_model = DetectorWithEncoding(prelude, model)
+    warm_start = None
     if args.resume:
-        rck = torch.load(args.resume, map_location=dev)
+        # read once; the checkpoint must be this trainer's CLEAN output under the current
+        # exclusion list (an arbitrary checkpoint could carry excluded or model targets),
+        # and its identity goes into this run's checkpoint
+        import hashlib as _hashlib  # noqa: PLC0415
+        import io as _io  # noqa: PLC0415
+
+        rblob = Path(args.resume).read_bytes()
+        warm_start = {
+            "path": str(Path(args.resume).resolve()),
+            "sha256": _hashlib.sha256(rblob).hexdigest(),
+        }
+        rck = torch.load(_io.BytesIO(rblob), map_location=dev)
+        del rblob
+        require_resumable(rck, args.resume, store_record_digest(rec))
         rck_enc = rck.get("encoding", "gray3") if "model" in rck else "gray3"
         if rck_enc != args.input_encoding:
             raise SystemExit(
@@ -765,6 +1020,12 @@ def main():
                     "index_version": tr.index_version,
                     "index_sha": tr.index_sha,
                     "seed": args.seed,
+                    # what it was trained on and from (a later --resume checks these)
+                    "lineage": dd.CLEAN,
+                    "excluded_targets": store_summary.get("excluded_targets"),
+                    "held_out_games_sha256": dd.held_out_digest(),
+                    "store_record_sha256": store_record_digest(rec),
+                    "warm_start": warm_start,
                 },
                 runs / "best.pt",
             )

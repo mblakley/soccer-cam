@@ -504,7 +504,7 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
       RF-DETR bases (EXP-PROV-1's hash table).
     - `train-rfdetr --init-weights`, `tile_runtime_bench export` and `device_bench` (RF-DETR
       and D-FINE) go through the same guard. A library reads weights from their path, so the
-      digest is checked again after it loaded; YOLOX reads its bytes once.
+      digest is checked again after it loaded; the one-class tile detector reads its bytes once.
   - **Truth frames follow game.json.** Every sampled frame's `seg`/`f` must agree with the
     game's own segment offsets, and listed frames are found through those offsets.
   - **Should-fixes.** `test/` is copied from `valid/` (no longer hard-linked) and verified
@@ -548,6 +548,272 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     its own cache.
   - Not covered by a test here: the transformers D-FINE loader, because transformers is not
     in the dev environment. The real RF-DETR 1.12.1 path runs in the steward's e2e.
+- **Review gate round 9 (2026-12-06): held-out games by canonical ID only.** The base
+  heatmap build held out the eval games by name tokens (`spc`, `0615`...), so a Niagara or
+  Chili set under any other name was trained on. One list now: `reference_label_dataset.
+  GATE_GAMES` (the gate's three; `detr_arms` imports it) and `HELD_OUT_GAMES` (those plus
+  Irondequoit 06.15, the other eval-only game: EXPERIMENTS.md EXP-BALL-73, "Held out, never
+  trained on: Spencerport 05.31, Irondequoit 06.15"; and EXP-BALL-49's correction note). Every builder skips them by the `game_id` in
+  the game.json beside the data (far-label sets via `set_identity`, `find_configs` games,
+  selector training pairs via their game dir), whatever `--holdout` or a name says; an
+  unresolvable game is refused. Name-token and regex holdouts are gone.
+  - **The trainer trains from what it checked.** `load_verified_store` reads `index.json`
+    and the crop digests once, checks both against the completion record and every crop the
+    index names; the datasets train from those parsed bytes and check each crop read against
+    its digest (a write through a hard link mid-run is refused at that read). `--index-version`
+    beyond v1 is refused; mining checks its base's crop bytes before linking them. A store
+    read under another name than its record's (a staging directory a killed publish left) is
+    refused.
+  - **A store records what it was built from.** `inputs`: every file a build reads by
+    identity (sha256; videos by size and mtime): each set's labels and manifest, symlinked or
+    junctioned set directories as the build reaches them, the game.json beside each clip, the
+    clips, polygons and the exclusion list; the reference-label builder records its games'
+    game.json, detections, labels and video. Hashed before and after the build (a change
+    during it refuses publication) and again whenever the store is used. `build_args` hold
+    resolved paths. The reference builder writes `build_args` too.
+  - **No model targets.** `--person-sidecar` (a detector's person boxes as loss targets, no
+    person confirming them) is refused. `--resume` reads the checkpoint once and warm-starts
+    only from this trainer's CLEAN checkpoint under the current exclusion list; `best.pt`
+    records its lineage, exclusion record and warm start.
+  - **Default initializers pinned.** The D-FINE hub base loads at a fixed commit with its
+    weights' sha256 checked, from a private copy; a local directory with its name is refused.
+    RF-DETR built without weights loads its cache default (rfdetr's `get_model_cache_dir`)
+    through `checked_weights`: only the Base and Small digests in `PRE_PUBLICATION_WEIGHTS`.
+  - **Should-fixes.** Publication loads every weights file (no tensors: rejected). A set with
+    no human verdicts is named in `sets_skipped`; a set with verdicts whose clip is missing
+    fails the build. Human crops (3-channel, no depth) cannot join a geo or depth store, and a
+    store with crops of more than one shape is refused before publication.
+  - **Own review of round 9.** A far-label set whose game cannot be resolved (no game.json
+    beside its clip) is left out whole and named in the store record (`sets_left_out`; the
+    human-crop builder: `sets_skipped`), not a build abort: its clicks can be checked against
+    neither the exclusion list nor the held-out games, so they are never trained on. On the
+    server (read 2026-12-06) 16 of 133 sets are such: every `spc_*` (Spencerport, held out),
+    `heat_0615_*` (Irondequoit 06.15, held out), `irondequoit` (an Irondequoit test clip) and one legacy 05.07 queue
+    set without a clip. A held-out set is skipped before its clip is looked for. Build inputs
+    are hashed before any label is read, include the per-segment clips game.json lists, and
+    are recorded only for the sets the build used. **Tightened (Orchestrator, 2026-12-06):**
+    only the 16 sets pinned in `training/data_prep/identity_less_sets.json` (one more than
+    first counted: `spc_tracker_uncertain1`) are left out; the file's sha256 is in the store
+    record and the file is a build input. Any other set without a resolvable game fails the
+    build, so a newly added set cannot silently vanish from training. The D-FINE pin covers its two config
+    files. Recorded paths are resolved absolute paths: a store is used on the machine (and
+    drive spelling) it was built on.
+- **Review gate round 10 (2026-12-06): round 9 NO-GO fixed.**
+  - **Box-detector splits** hold out every `HELD_OUT_GAMES` game (Irondequoit 06.15 too) in
+    `--games`/`--val` and in the tile verifier; `--holdout` still names exactly the three gate
+    games.
+  - **Selector training binds each dump to its labels.** The dump is read once; its own
+    recorded `game_id` must be the labels' `game_id` (which must be their game_dir's), not
+    held out, and its sha256 must be the labels' `dump_sha256`; a directory dump is refused
+    for training. `build_selector_labels` records `game_id` and `dump_sha256` (field names as
+    the gate branch's) and refuses a dump of another game.
+  - **Inputs bind the bytes used.** Keys are paths as discovered, each with its resolved
+    target (a retargeted link is a change); a manifest or game.json is read once and the
+    hashed bytes are the parsed bytes (reference discovery is re-derived from the hashed
+    game.json bytes and must match); after the build, each used set's inputs must be
+    exactly the before-set (a vanished or new member is a change).
+  - **Recordings by full sha256, computed once (Orchestrator's decision).** Kept per game
+    directory in the append-only `media_sha256.jsonl` beside the segments; each check reads
+    size, mtime and a sampled hash (first, middle, last 4 MiB); any mismatch forces a full
+    re-hash and a changed full hash is refused; the full sha is in the store's inputs.
+    Stated limit: a change confined to unsampled bytes with size and mtime restored passes
+    until the next full hash. Linked recordings are refused. A deliberate change (re-combined,
+    re-trimmed) is accepted only by an operator's re-attestation with a reason
+    (`store_versions.reattest_recording`, appended to the same file); stores built from the
+    old bytes stay refused. A half-written row (killed append) is skipped (a full re-hash).
+  - **Default initializers.** A box arm's cached library default is accepted only as its
+    pinned bytes (not by the publication rule); a hub base's private copy holds only the
+    pinned files.
+  - **Resume** only from a checkpoint trained on the store this run trains on
+    (`store_record_sha256`, the verified store's record digest). Field copies cannot be
+    excluded cryptographically; binding them to a store that re-verifies is the check.
+  - **Publication** loads every checkpoint into its arm's model with the consumers' strict
+    loaders (exact tensors; no partial load and equal tensors; no missing, unexpected or
+    mismatched key), per arm of `detr_arms`.
+  - **Mining** refuses an inherited crop whose bytes changed after its base was checked, and
+    inherits only the crops its base's record names.
+  - Own review: the hub-format arm's publication loads the run's `best/` save directory; an
+    arm built at a `--resolution` is checked at it; a dump is unpickled only after its digest
+    matches; an inputs record from before round 10 is refused as such, not as "changed".
+- **Review gate round 11 (2026-12-06): round 10 NO-GO fixed (Orchestrator's order).**
+  - **A game decodes only its own recordings.** The video and every segment must resolve
+    (links and junctions followed) directly inside the game's own folder, wherever they are
+    opened (reference discovery, the crop builder, the segment decoder, box tiling, human
+    crops); otherwise refused. A trainable game.json pointing into a gate game's folder
+    trained that game's frames under the trainable id.
+  - **The held-out list is part of every artifact's lineage.** Stores, published box runs and
+    heatmap checkpoints record `held_out_games_sha256` (sorted `HELD_OUT_GAMES`); loading a
+    store, seeding from a published run (`--init-weights`, labelers) and `--resume` require
+    the current one. Runs published before Irondequoit 06.15 was held out are refused as
+    seeds.
+  - **A build parses only the bytes it hashed.** game.json, set manifests and labels.json,
+    reference detections and person labels are read once into a `ReadOnce` at the pre-build
+    hash, which is then sealed: the build parses those bytes (the crop decoder takes its
+    segments and rotation from the parsed game.json and never reopens it), and a file not
+    hashed first refuses. A relative clip is resolved from the working directory, as the
+    decoder opens it. A set's identity is checked before any other skip (name regex,
+    missing labels), so an unpinned unresolvable set always fails.
+  - **The recording digest sidecar** is scanned, hashed and appended under an exclusive
+    `media_sha256.jsonl.lock` (waits up to 30 min, then refuses naming the lock; never
+    broken automatically). Rows are schema-checked; a digest that changes without a
+    re-attestation, or a digest paired with another size or sample than it was first
+    recorded with, is refused (no "latest wins").
+  - **Selector labels** record the digest of the human truth (`ball_labels.jsonl`) they were
+    parsed from (read once); training refuses them once it changes (a corrected verdict).
+    The saved selector carries, per training pair, its labels, dump, game, truth digest and
+    exclusion record. Full-game dumps record their `game_id` and each part's digest; label
+    generation, replay and the far-label queue bind a dump to the game they work on (older
+    dumps are refused there: re-dump). The gate's selector path uses pickle dumps, which
+    were already bound.
+  - **Unguarded trainers are refusal stubs (Orchestrator's scope decision).**
+    `train_temporal`, `train_v4`, `create_temporal_dataset`, `train` and `train_v3` exit
+    non-zero (run or imported), naming `train_v4_heatmap` and `detr_arms`; their code is in
+    git history. The temporal net's model class moved to `training/models/temporal_ball_net.py`
+    for inference on old weights. The pipeline's `train` task (tasks/train.py) refuses at
+    entry: it trains on tile packs that no verified store covers, so it runs again only
+    once it trains from a verified CLEAN store. It raises a RuntimeError so the worker
+    records the reason as the task's failure (a SystemExit would end the worker).
+    **Auto-enqueue today:** the orchestrator calls `_maybe_enqueue_training` every pass;
+    the committed `config.toml` disables it (`min_new_games_for_retrain = 999`), and the
+    code default (was 2) is now 999 too, so a missing config cannot enqueue it.
+    `distributed/worker.py`'s `python -m training.train` now fails loudly (intended).
+  - **Publication** also loads each `.pt` (as `.pth`) and the hub arm's image processor, and
+    refuses any weights file no consumer loaded. Human crops give every set a disposition
+    (name-excluded, no crop by rule) and record skipped verdicts per set.
+  - Own review of round 11: the held-out decision in far-label assembly is made on the
+    hashed game.json too; a full-game dump resumes only into its own run's `--out` (same
+    game, checkpoint, parameters) and records only its spans' parts; the digest sidecar is
+    read without the lock when nothing is appended (a read-only share verifies), and an
+    access-denied lock (Windows, pending delete) is waited for; one game's out-of-folder
+    video refuses only a run that uses that game; large label sources are dropped once
+    parsed (`ReadOnce.take`); box tiling parses its label sources from the bytes hashed;
+    a set folder with labels but no manifest is named; the saved selector's labels digest
+    is of the bytes parsed.
+  - **B's pinned pre-publication checkpoint (dd4b2c01) keeps its exemption from the
+    held-out record.** Checked read-only on the server (2026-12-06): B's
+    `cleanlab/tiles_link` train and valid COCO files name no `2026.06.15` game; the only
+    Irondequoit images are 06.04 (trainable). The three gate games were already shown absent
+    (EXP-PROV-1).
+  - Still open, stated: the product loaders are stubbed in tests (their libraries are not
+    in the dev environment); staging cleanup is best effort (the deployment is Windows,
+    where the POSIX rename race does not apply); gate A's pinned exception is the
+    steward's.
+- **Review gate round 12 (2026-12-06): round 11 NO-GO fixed (Orchestrator's scope ruling).**
+  - **Every other trainer or label producer refuses.** Only `train_v4_heatmap`, `detr_arms`
+    and `kill_test_selector` train. The flywheel (it merged auto-filled labels into training),
+    the distributed relay, shard, remote and go trainers, and the field-outline trainer and
+    label generator (they train on reference-model outlines; the 2026-06-11 decision predates the
+    rule) are refusal stubs or refuse in `main`. A test enumerates every entry point, so a new
+    one fails CI unless it is guarded or listed.
+  - **One recording resolver.** Every recording opened for training, evaluation or selector
+    data is found and opened through `segment_decode` (`game_recording`, `game_probe_clip`,
+    `open_recording`, `require_within_game_dir`); `eval_detector` and the miners included. A
+    lint test fails any direct open elsewhere. A drive letter and the UNC share it maps to
+    are one folder (file identity).
+  - **One frame basis** (`segment_decode.FrameBasis`) for the exclusion filter, the heatmap
+    base build and the human-crop build: the game's whole recordings (`combined.mp4`,
+    `combined_rotated.mp4`, `*-raw.mp4`, any case) and its folder are game-wide, a game.json segment clip is local to that segment, any other clip has no place
+    on the segments (refused for a listed game). A manifest's recorded `seg`/`f` must agree.
+    The render_gate marker is that reader's alone. Found on the way, and verified on the
+    server: from 2026-12-04 the heatmap base build cut segment-clip labels from the wrong
+    segment. No store was built from far-label sets since, so no checkpoint is affected
+    (EXPERIMENTS, EXP-PROV-4 correction).
+  - **Publications certify only current ancestry.** Tile sets carry `tile_lineage: tiles:r12`
+    and the held-out digest (older sets are rebuilt). `train-yolox` starts only from the
+    pinned COCO weights. Candidate dumps carry their checkpoint's held-out record (a jsonl
+    dump: through its proposals' producer record, its own bytes and published or exempt
+    weights); `build_selector_labels` and `kill_test_selector` refuse any other. Selector
+    labels record their game.json digest and train only against it; an npz export keeps its
+    training pairs' provenance. A hub-format box arm's publication credits only the one
+    weights file its loader reads.
+  - **Resumes and hashes.** A candidate dump's resume identity holds the checkpoint's sha256
+    and every output-changing argument; each part's digest is recorded as written and checked
+    on resume and completion. A set polygon is parsed from the hashed bytes. A recording that
+    changes while it is hashed is refused.
+  - **A_selA is information-only; B_selB is the only release arm (Orchestrator, 2026-12-06,
+    option (b)).** A's checkpoint (`cleanlab/arms/A_heatmap/best.pt`) has no held-out record,
+    so its candidates can no longer build selector labels, and there is no exemption for it.
+    The server's `selector_humanonly_A.npz` (c2c962f6…) has no publication record naming the
+    current exclusion list, and the job that would write one (051a) needs A's candidate dumps,
+    which this round refuses. So A_selA cannot earn a release PASS until A is retrained under
+    the current held-out list. 051a is dropped from the order (it stays held). Gate item 052
+    runs for information only, on the existing npz pinned by digest (`SEL_A_SHA256`
+    c2c962f6d604e408178c9499932afaf8005f4951249d6ed903b4251244374590); any other bytes exit
+    3. This amends 2026-12-05 (b) ("Only B_selB and A_selA can pass the gate"): until A is
+    retrained, only B_selB can. The gate-code change is the steward's round-8 commit.
+  - **Prior-frame negatives plan parked (Orchestrator, 2026-12-06).** Rev 5 got a Codex NO-GO
+    (round 3). It is parked as it stands. Mark labels nothing for it. After round 12 ships,
+    the only next step is a zero-label value check: existing eligible human windows against
+    the detector's distractor positions, or a replay with false peaks removed.
+  - Relative far-label clips are refused (no game.json can be found for them). On the server
+    only two of 133 sets have one (`spc_divergence`, `spc_gt_reconfirm`), both Spencerport,
+    which is held out.
+- **Review gate round 13 (2026-12-06): round 12 NO-GO fixed (Orchestrator's orders).**
+  - **Only a person's click is a heatmap positive.** `_ball_labels` keeps rows with
+    `source == "human"` whoever calls it, so a model's positioned row never becomes a CLEAN
+    target.
+  - **Polygons are sealed.** The field polygons go through the build's one reader before the
+    seal, so a fresh base build parses the hashed bytes (r12 refused every fresh build). A
+    folder clip's whole recordings are recorded inputs. A test runs the real hash, seal and
+    assemble path on a fixture.
+  - **Proposals bind to their game.** A proposals jsonl whose producer record names another
+    game is refused; the bytes certified are the bytes parsed (one read).
+  - **Lineage `CLEAN:prov7`.** prov6 stores and label files (572d6bd7 to round 11, exposed to
+    the wrong frame basis) are refused and rebuilt. A read-only server check found none: every
+    artifact there predates lineage tagging. 008b, its selector training and 014 run on one
+    side of the deploy; scores written before it are re-scored (render_gate refuses an older
+    truth lineage).
+  - **Exempt openers.** `io_benchmark` runs optimizer steps on game frames, so it refuses.
+    The viewport queue and `phase_detect` open recordings through the resolver
+    (`open_recording(..., within=True)` for a trimmed upload in a subfolder). `warped_pack`'s
+    open is reachable only from the refused benchmark. render_gate's half-clips move to
+    `open_recording` in the steward's post-merge commit.
+  - **Dump resume.** The resume identity includes game.json's digest (polygon, offsets,
+    phases) and each segment recording's size and mtime, kept in the finished record too;
+    decoding is strict, so a missing segment stops the run and never yields a short part.
+  - **Base-build dispositions.** A segment clip is `<seg>.mp4`, matched without regard to case
+    (`s1.mov` is not one). A trim or corrected copy trains from its own clip on its own
+    frames, decoded strictly (a label past its end refuses the build). An unpinned
+    labels-only folder fails like any unresolvable set. Held-out, label-less and click-less
+    sets are recorded in the store's `sets_left_out`.
+  - **051 stays held (Orchestrator).** Its stores were built from linked, reviewed
+    detections. They are rebuilt as CLEAN only if the records show a person confirmed each
+    detection; otherwise that input is not CLEAN.
+- **Scope of the training safeguards (Mark, 2026-12-06, relayed by the Orchestrator).** Mark:
+  "I'm not going to do anything nefarious - you don't need to go crazy with all these
+  protections!" The safeguards cover two things only: (1) correctness of training and
+  evaluation data (the right frames, pixels, labels and scores), and (2) plausible accidental
+  paths for held-out labels or pixels into training or selection. Deliberate tampering on our
+  own machines, lint and exemption precision, defence in depth, and read-only uses of held-out
+  video are out of scope, and reviews judge GO once neither (1) nor (2) remains.
+- **Review gate round 14 (2026-12-06): round 13's one in-scope blocker fixed.**
+  - **A correction decodes its own pixels.** An own clip (a trim or a corrected `s1.mov` beside
+    `s1.mp4`) is one synthetic segment naming its own file, with no made-up frame count
+    (`segment_decode.own_clip_segment`). Before, the decoder rebuilt `<stem>.mp4`, so the
+    correction's verdicts were paired with the original's pixels. Strict decoding still
+    refuses any wanted frame the clip lacks.
+  - **Human crops use the shared map.** A folder clip now reaches it (it was skipped), a
+    segment set decodes game.json's segments at its game-wide frames (counts checked), and an
+    own clip decodes its own file.
+  - **Dump resume binds content (Orchestrator's ruling).** Each segment and the probe
+    recording (it sets the warp size) enter the resume identity through
+    `store_versions.video_identity` (full sha256 once, sampled on reuse), like every builder.
+  - Out of scope under the rule above, left as they are: the lint's file-wide render_gate
+    exemption, phase detection's signal helpers reopening held-out video, the runtime
+    bench's `--dump`, the trainer enumeration's patterns, post-seal list reads, re-attestation
+    stability, and `--human-crops-from`'s labels-only skip.
+- **Mark's decisions relayed by the Orchestrator (2026-12-06):**
+  - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
+    f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
+    A plan (tool, presentation, storage as person verdicts, builder counting) goes to review
+    before any code.
+  - Human-negative attention checks: "Drop the checks" (Mark, 2026-12-06). The prior-frame
+    labelling shows frames neutrally and in shuffled order, but mixes in no known-ball frames
+    and refuses no batch on a check score. The plan (`_handoff`, rev 3) costs about 1,204
+    keypresses for the 602 anchors that can become negatives.
+  - Viewport benchmark: "Only when next used": the flagged numbers stay flagged; whoever
+    next relies on the benchmark recomputes it on human-only truth first.
+  - The chain-2 eval games stay per-experiment holdouts ("really per-experiment").
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
@@ -2778,8 +3044,7 @@ shorts. This pass abandoned object detection for class-agnostic echo estimation:
 inside the blend `s(x) = a·b(x) + (1−a)·b(x−d)` for *whatever* `b` is, so only
 horizontal gradient and position in the corridor matter, never identity.
 
-**What was established** (evidence in `reolink-firmware-patching/docs/STITCH_CALIBRATION.md`
-§15). Grey-level echo estimation fails its null: it recovers a synthetic `a`=0.5,
+**What was established** (evidence kept outside this repo). Grey-level echo estimation fails its null: it recovers a synthetic `a`=0.5,
 `d`=18 ghost injected into the same real grass at 0.23–0.57, but the real
 corridor reads 0.03–0.06, and across 40 archived frames **seam median ÷ control
 p90 = 0.68**. Chroma changes that — excluding L (mown grass *is* a luminance

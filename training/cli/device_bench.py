@@ -64,13 +64,28 @@ def cmd_export(a) -> None:
     # RF-DETR and D-FINE weights come from detr_arms runs: only a published run's (or a
     # pretrained base) load, from a private copy of the checked bytes. Heatmap checkpoints
     # come from train_v4_heatmap, whose store checks guard their training.
-    if a.weights and a.arm != "heatmap":
-        from training.cli.detr_arms import checked_weights  # noqa: PLC0415
+    if a.arm.startswith("rfdetr"):
+        from training.cli.detr_arms import (  # noqa: PLC0415
+            checked_default_weights,
+            checked_weights,
+        )
 
-        with checked_weights(a.weights) as (path, _digest):
-            _export(argparse.Namespace(**{**vars(a), "weights": path}), out)
+        variant = {"rfdetr-small": "Small", "rfdetr-base": "Base"}[a.arm]
+        # never an unchecked default: the pinned default bytes, or a published run
+        cm = (
+            checked_weights(a.weights)
+            if a.weights
+            else checked_default_weights(variant)
+        )
+        with cm as (path, _digest):
+            _export(
+                argparse.Namespace(
+                    **{**vars(a), "weights": path, "pretrained_default": not a.weights}
+                ),
+                out,
+            )
         return
-    _export(a, out)
+    _export(a, out)  # D-FINE checks its source in _export; heatmap: see above
 
 
 def _export(a, out: Path) -> None:
@@ -94,7 +109,7 @@ def _export(a, out: Path) -> None:
 
         variant = {"rfdetr-small": "Small", "rfdetr-base": "Base"}[a.arm]
         cls = getattr(rfdetr, f"RFDETR{variant}")
-        kw = {"pretrain_weights": a.weights} if a.weights else {}
+        kw = {"pretrain_weights": a.weights}  # the checked private copy (cmd_export)
         # RF-DETR Small (patch 16 x 2 windows) only exports at multiples of 32, so 560 is refused;
         # --size 576 is the nearest exportable input (the tile is resized to it).
         size = a.size or BOX_TILE
@@ -106,9 +121,9 @@ def _export(a, out: Path) -> None:
         onnx_path.replace(dst)
         shutil.rmtree(tmp, ignore_errors=True)
         ball = (
-            None
-            if a.weights
-            else [k for k, v in COCO_CLASSES.items() if v == "sports ball"]
+            [k for k, v in COCO_CLASSES.items() if v == "sports ball"]
+            if getattr(a, "pretrained_default", False)
+            else None
         )
         _stamp(
             dst,
@@ -126,11 +141,15 @@ def _export(a, out: Path) -> None:
             AutoModelForObjectDetection,
         )
 
-        from training.cli.detr_arms import PRETRAINED_HUB_MODELS  # noqa: PLC0415
+        from training.cli.detr_arms import (  # noqa: PLC0415
+            DFINE_HUB_BASE,
+            checked_model_source,
+        )
 
-        src = a.weights or PRETRAINED_HUB_MODELS[0]
-        proc = AutoImageProcessor.from_pretrained(src)
-        model = AutoModelForObjectDetection.from_pretrained(src).eval()
+        # the pinned hub base or a published run, as a private copy of checked bytes
+        with checked_model_source(a.weights or DFINE_HUB_BASE) as src:
+            proc = AutoImageProcessor.from_pretrained(src)
+            model = AutoModelForObjectDetection.from_pretrained(src).eval()
 
         class _Wrap(torch.nn.Module):
             def __init__(self, m):

@@ -39,6 +39,14 @@ from pathlib import Path
 
 import numpy as np
 
+# the ball gate's three games (EXP-BALL-75/-79): never in any training or validation
+# split; one list, defined beside the other held-out game
+from training.data_prep.reference_label_dataset import (
+    GATE_GAMES,
+    HELD_OUT_GAMES,
+    held_out_digest,
+)
+
 TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
 MANIFEST = "build_manifest.json"
 # what ``train_on_unchanged_tiles`` leaves behind a run it did not publish: its staging
@@ -59,12 +67,116 @@ PRE_PUBLICATION_WEIGHTS = {
 }
 
 
+# The lineage a tile set is built under: round 12 opens every recording through the guarded
+# resolver (segment_decode.game_recording / open_recording). Older sets are refused.
+TILE_LINEAGE = "tiles:r12"
+# The one init train-yolox starts from: the official COCO yolox_tiny.pth (YOLOX release
+# 0.1.1rc0). --expect-init-sha may only restate it; a project checkpoint is never an init here.
+COCO_INIT_SHA256 = "9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0"
+
+
 def file_sha256(p) -> str:
     h = hashlib.sha256()
     with open(p, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 22), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def require_loadable_weights(path, loader=None) -> int:
+    """Refuse a weights file that does not load as tensors: ``.safetensors`` through
+    safetensors, anything else through ``torch.load`` (a run's own checkpoint, just written by
+    its trainer). Returns how many tensors it holds (at least one). ``loader``: for tests."""
+    path = Path(path)
+    if loader is None:
+        if path.suffix == ".safetensors":
+            from safetensors.torch import load_file as loader  # noqa: PLC0415
+        else:
+            import torch  # noqa: PLC0415
+
+            def loader(p):
+                return torch.load(p, map_location="cpu", weights_only=False)
+
+    obj = loader(str(path))
+    state = obj.get("model", obj) if isinstance(obj, dict) else None
+    n = (
+        sum(1 for v in state.values() if hasattr(v, "shape"))
+        if isinstance(state, dict)
+        else 0
+    )
+    if n == 0:
+        raise ValueError(f"{path.name}: holds no tensors")
+    return n
+
+
+def require_product_loads(a, run: Path, cks) -> None:
+    """Every checkpoint of a run loads into the model its consumers build, with the strict
+    loaders they use (not just "holds tensors": a state dict of unrelated tensors fails):
+    YOLOX-Tiny/1 (``build_yolox(trained=True)``: every tensor, exact shapes), RF-DETR
+    ``a.variant`` (the labeler's load: no partial load, every tensor equal to the file's),
+    D-FINE (``from_pretrained`` with no missing, unexpected or mismatched key)."""
+    from training.cli import clean_label_proposals as clp  # noqa: PLC0415
+
+    weights = [run / k for k in cks if Path(k).suffix in WEIGHT_SUFFIXES]
+    checked: set[Path] = set()
+    if a.cmd == "train-yolox":
+        for f in weights:
+            if f.suffix in (".pth", ".pt"):
+                clp.build_yolox(f.read_bytes(), trained=True, name=str(f))
+                checked.add(f)
+    elif a.cmd == "train-rfdetr":
+        import rfdetr  # noqa: PLC0415
+
+        cls = getattr(rfdetr, f"RFDETR{a.variant}")
+        # built as the run was trained and as its consumers build it (its resolution)
+        kw = {"resolution": a.resolution} if getattr(a, "resolution", None) else {}
+        for f in weights:
+            if f.suffix in (".pth", ".pt"):
+                lab = clp.RFDETRLabeler.__new__(clp.RFDETRLabeler)
+                lab._load(cls, kw, str(f), str(f), 0.0, None)
+                checked.add(f)
+    elif a.cmd == "train-dfine":
+        from transformers import (  # noqa: PLC0415
+            AutoImageProcessor,
+            AutoModelForObjectDetection,
+        )
+
+        # every save_pretrained directory of the run (train-dfine writes best/): the model
+        # with no missing, unexpected or mismatched key, and its image processor, as the
+        # labeler loads both (clean_label_proposals.DFINELabeler)
+        dirs = sorted({(run / k).parent for k in cks if Path(k).name == "config.json"})
+        if not dirs:
+            raise ValueError(f"{run.name}: no save_pretrained directory (config.json)")
+        for d in dirs:
+            _m, info = AutoModelForObjectDetection.from_pretrained(
+                str(d), output_loading_info=True
+            )
+            bad = {k: v for k, v in info.items() if v}
+            if bad:
+                raise ValueError(f"{d}: D-FINE loads only partly: {bad}")
+            AutoImageProcessor.from_pretrained(str(d))
+            # from_pretrained loads ONE weights file per directory: only that file is
+            # credited, and a second weights file beside it (never loaded) is refused
+            ws = sorted(f for f in weights if f.parent == d)
+            if [f.name for f in ws] not in (
+                ["model.safetensors"],
+                ["pytorch_model.bin"],
+            ):
+                raise ValueError(
+                    f"{d}: holds weights {[f.name for f in ws]}; from_pretrained loads one "
+                    "file (model.safetensors, else pytorch_model.bin), so the directory must "
+                    "hold exactly that one"
+                )
+            checked.add(ws[0])
+    else:
+        raise ValueError(f"{a.cmd}: no product loader to validate its checkpoints")
+    # every weights file the publication certifies was loaded by its consumer's loader
+    unchecked = sorted(str(f.relative_to(run)) for f in weights if f not in checked)
+    if unchecked:
+        raise ValueError(
+            f"{run.name}: weights no consumer of {a.cmd} loads: {unchecked}; refusing to "
+            "publish what was not loaded"
+        )
 
 
 def checkpoint_digests(run: Path) -> dict[str, str]:
@@ -151,6 +263,11 @@ def require_published_run(
     dd.require_exclusion_record(
         rec.get("excluded_targets"), f"published run {run} (weights {weights})"
     )
+    # and under the CURRENT held-out list: a run published before Irondequoit 06.15 was
+    # held out may have trained on it, so it is no seed and no labeler
+    dd.require_held_out_record(
+        rec.get("held_out_games_sha256"), f"published run {run} (weights {weights})"
+    )
     for f, digest in got.items():
         rel = f.relative_to(run).as_posix()
         if cks.get(rel) != digest:
@@ -224,18 +341,122 @@ def checked_weights(weights, *, keep_bytes: bool = False) -> Iterator[tuple]:
 
 
 # transformers models that load by hub id: the library's pretrained bases (never trained on our
-# data). Any other source is a published run's ``save_pretrained`` directory.
-PRETRAINED_HUB_MODELS = ("ustc-community/dfine-small-coco",)
+# data), pinned to one Hub commit (content-addressed) and their weights' sha256. Any other
+# source is a published run's ``save_pretrained`` directory.
+DFINE_HUB_BASE = "ustc-community/dfine-small-coco"
+PRETRAINED_HUB_MODELS = {
+    DFINE_HUB_BASE: {
+        "revision": "f79e65b5fbb33ceb9d3ebba042955d7410c608f8",  # 2025-05-05
+        # every file the loader reads: the weights, and the configs that set id2label
+        # (how the labeler finds "sports ball") and the preprocessing
+        "sha256": {
+            "model.safetensors": "a144baff3a27bfd538fe37b11fa8d4fca5744b8c054b5301e7c699a1379cd18f",
+            "config.json": "9f206c4c935c67c957af2f15c3333b4ff224e72b1881bc7bbde9f873edf4448e",
+            "preprocessor_config.json": "7e9e2245806aa3ef068a5321f5eebee3116fa4cec560173231954ffaca930eca",
+        },
+    },
+}
+
+# RF-DETR's default initial weights (a variant built without pretrain_weights): file name in its
+# cache and the only sha256 accepted there (never a published run's checkpoint by that name)
+RFDETR_DEFAULT_WEIGHTS = {
+    "Base": (
+        "rf-detr-base.pth",
+        "d8f70210e425a4a4234d547737f57500bcc4ac24a333b99e33d9d5a371e0b80f",
+    ),
+    "Small": (
+        "rf-detr-small.pth",
+        "d81979a9213a2109345158ce9232668df4c1ae52e9b8db3f2ec0a8cbad959b33",
+    ),
+}
+
+
+def rfdetr_default_weights(variant: str) -> str:
+    """The absolute path of RF-DETR ``variant``'s default weights in rfdetr's own cache
+    (``get_model_cache_dir``: RF_HOME, ROBOFLOW_HOME or ~/.roboflow/models), to load through
+    :func:`checked_weights` instead of letting the library open (or fetch) it unchecked."""
+    from rfdetr.assets.model_weights import get_model_cache_dir  # noqa: PLC0415
+
+    name = (RFDETR_DEFAULT_WEIGHTS.get(variant) or (None,))[0]
+    if name is None:
+        raise SystemExit(
+            f"RF-DETR {variant}: no pinned default weights (only "
+            f"{', '.join(RFDETR_DEFAULT_WEIGHTS)}); pass the weights' path"
+        )
+    p = Path(get_model_cache_dir()).expanduser() / name
+    if not p.is_file():
+        raise SystemExit(
+            f"{p}: RF-DETR {variant}'s default weights are not in its cache; put the pinned "
+            "file there (its sha256 is in PRE_PUBLICATION_WEIGHTS)"
+        )
+    return str(p)
+
+
+@contextmanager
+def checked_default_weights(variant: str) -> Iterator[tuple[str, str]]:
+    """RF-DETR ``variant``'s default weights from its cache, read once, accepted only when
+    they are the pinned bytes (RFDETR_DEFAULT_WEIGHTS: not the publication rule, which would
+    take any published checkpoint copied under the default's name), as a private copy:
+    ``(private path, sha256)``."""
+    name, want = RFDETR_DEFAULT_WEIGHTS.get(variant) or (None, None)
+    src = Path(rfdetr_default_weights(variant))
+    blob = src.read_bytes()
+    got = hashlib.sha256(blob).hexdigest()
+    if got != want:
+        raise SystemExit(
+            f"{src}: not RF-DETR {variant}'s pinned default weights (sha256 {got}); refusing"
+        )
+    tmp = Path(tempfile.mkdtemp(prefix="rfdetr-default.checked-"))
+    try:
+        dst = tmp / name
+        dst.write_bytes(blob)
+        del blob
+        yield str(dst), got
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _hub_snapshot(src: str) -> Path:
+    from huggingface_hub import snapshot_download  # noqa: PLC0415
+
+    return Path(snapshot_download(src, revision=PRETRAINED_HUB_MODELS[src]["revision"]))
 
 
 @contextmanager
 def checked_model_source(src: str) -> Iterator[str]:
-    """What a transformers ``from_pretrained`` may read: a hub id in
-    ``PRETRAINED_HUB_MODELS``, or a published run's directory as a private copy of its checked
-    bytes (:func:`checked_weights`; the processor config included, so nothing read between
-    the check and the load can differ)."""
+    """What a transformers ``from_pretrained`` may read, always as a private copy of checked
+    bytes: a hub base in ``PRETRAINED_HUB_MODELS`` at its pinned commit with its weights'
+    sha256 checked (a local directory of the same name is refused: it would shadow the hub),
+    or a published run's directory (:func:`checked_weights`; the processor config included,
+    so nothing read between the check and the load can differ)."""
     if src in PRETRAINED_HUB_MODELS:
-        yield src
+        if Path(src).exists():
+            raise SystemExit(
+                f"{src}: a local path with the name of a pinned hub model would be loaded in "
+                "its place; refusing"
+            )
+        snap = _hub_snapshot(src)
+        # only the pinned files are copied: nothing unpinned in the cache (another processor
+        # config, say) can be read by the loader in their place
+        blobs = {}
+        for name, want in PRETRAINED_HUB_MODELS[src]["sha256"].items():
+            f = snap / name
+            got = f.read_bytes() if f.is_file() else None
+            if got is None or hashlib.sha256(got).hexdigest() != want:
+                raise SystemExit(
+                    f"{src}@{snap.name}: {name} is not the pinned bytes; refusing"
+                )
+            blobs[f] = got
+        tmp = Path(tempfile.mkdtemp(prefix="hub.checked-"))
+        try:
+            for f, b in blobs.items():
+                out = tmp / f.relative_to(snap)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(b)
+            del blobs
+            yield str(tmp)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
         return
     if not Path(src).exists():
         raise SystemExit(
@@ -246,21 +467,15 @@ def checked_model_source(src: str) -> Iterator[str]:
         yield path
 
 
-# the ball gate's three games (EXP-BALL-75/-79): never in any training or validation split
-GATE_GAMES = (
-    "heat__2026.05.31_vs_Spencerport_gold_2_away",
-    "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
-    "heat__2026.07.06_vs_Chili_Vortex_away",
-)
-
-
 def _check_gate_holdout(games, val, holdout) -> None:
-    """Every gate game is held out exactly once, and none is a train or validation game."""
+    """Every gate game is held out exactly once, and no held-out game (the gate games and
+    Irondequoit 06.15: HELD_OUT_GAMES) is a train or validation game."""
     for g in GATE_GAMES:
         if list(holdout).count(g) != 1:
             raise SystemExit(f"--holdout must name {g} exactly once")
-        if g in set(games) | set(val):
-            raise SystemExit(f"gate game {g} is in --games/--val")
+    bad = sorted(set(HELD_OUT_GAMES) & (set(games) | set(val)))
+    if bad:
+        raise SystemExit(f"held-out game(s) {bad} in --games/--val")
 
 
 def _sha256(path: Path) -> str:
@@ -333,6 +548,14 @@ def verify_tile_manifest(
     m = json.loads(mf.read_text(encoding="utf-8"))
     dd.require_exclusion_record(m.get("excluded_targets"), f"tiles {tiles}")
     dd.require_clean(m.get("provenance"), f"tiles {tiles}")
+    # a set built before round 12 may hold out-of-folder footage, and a set built under an
+    # older held-out list may hold a game now held out: a new publication would certify it
+    if m.get("tile_lineage") != TILE_LINEAGE:
+        raise SystemExit(
+            f"tiles {tiles}: built under lineage {m.get('tile_lineage')!r}, not "
+            f"{TILE_LINEAGE!r} (round 12's guarded recording resolver); rebuild it"
+        )
+    dd.require_held_out_record(m.get("held_out_games_sha256"), f"tiles {tiles}")
     require_link_records(m, tiles)
     _check_gate_holdout(
         m["args"].get("games", []), m["args"].get("val", []), m["args"]["holdout"]
@@ -365,10 +588,10 @@ def verify_tile_manifest(
                     f"{tiles}/{split}: games {sorted(set(ids) ^ want_games)} differ from "
                     "the declared set"
                 )
-        bad = set(ids) & set(GATE_GAMES)
+        bad = set(ids) & set(HELD_OUT_GAMES)  # the gate games and Irondequoit 06.15
         if bad:
             raise SystemExit(
-                f"{tiles}/{split}: gate game(s) {sorted(bad)} in the tiles"
+                f"{tiles}/{split}: held-out game(s) {sorted(bad)} in the tiles"
             )
         if not any(True for _ in d["annotations"]):
             raise SystemExit(f"{tiles}/{split}: no ball annotations")
@@ -490,9 +713,7 @@ def cmd_tiles(a) -> None:
     from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
-    )
-    from training.data_prep.warped_dataset import (  # noqa: PLC0415
-        resolve_video_rotation,
+        require_in_game_dir,
     )
     from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
 
@@ -510,6 +731,11 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
+    from training.cli.build_reference_label_dataset import (  # noqa: PLC0415
+        require_own_videos,
+    )
+
+    require_own_videos(cfgs)
     # before any decoding: every segment's frame count must be game.json's (strict decoding
     # refuses a mismatch; finding one here costs a demux, not a partial build)
     frame_counts = check_frame_counts(cfgs)
@@ -521,14 +747,19 @@ def cmd_tiles(a) -> None:
         )
         return
     excl = dd.TargetExclusions()  # the list's bytes, read once: hashed and parsed
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    # the label sources, read once: hashed here, parsed by the builder from these bytes
+    blobs = sv.ReadOnce()
     sources = {
         c["game_id"]: {
-            k: _sha256(Path(c[k]))
+            k: hashlib.sha256(blobs.read(c[k])).hexdigest()
             for k in ("detections", "human_labels")
             if c.get(k) and Path(c[k]).is_file()
         }
         for c in cfgs
     }
+    blobs.seal()
     # each linked label file must be a finished `link --verdicts` run: its completion record
     # names these bytes and the audited review sets it took verdicts from
     pins = read_link_pins(a.expect_link_pins) if a.expect_link_pins else None
@@ -575,6 +806,7 @@ def cmd_tiles(a) -> None:
         report=True,
         exclusions=excl,
         allow_reference_track=a.allow_reference_track,
+        blobs=blobs,
     )
     # the label sources were hashed before the builder read them; they must be unchanged after
     after = {
@@ -616,11 +848,12 @@ def cmd_tiles(a) -> None:
         poly = np.asarray(gm["polygon"], float)
         y_lo, y_hi = int(poly[:, 1].min()) - 160, int(poly[:, 1].max()) + 60
         print(f"{gm['game_id']} [{split}]: {len(frames)} labelled frames", flush=True)
+        require_in_game_dir(gm["video"], cfg["game_dir"], f"{gm['game_id']} video")
         for g, bgr in iter_frames_from_segments(
-            Path(gm["video"]).parent,
+            Path(cfg["game_dir"]),
             cfg["segments"],
             frames,
-            resolve_video_rotation(gm["video"], cfg.get("video_rotation")),
+            int(cfg.get("video_rotation") or 0),  # from the game.json read once
             strict=True,
         ):
             h, w = bgr.shape[:2]
@@ -694,6 +927,9 @@ def cmd_tiles(a) -> None:
                 "tile": TILE,
                 "excluded_targets": _exclusion_record(excl),
                 "provenance": dd.NON_CLEAN if a.allow_reference_track else dd.CLEAN,
+                # built with round 12's guarded recording resolver, under this held-out list
+                "tile_lineage": TILE_LINEAGE,
+                "held_out_games_sha256": held_out_digest(),
                 "link_records": link_records,
                 "segment_frame_counts": frame_counts,
                 "label_sources_sha256": sources,
@@ -748,11 +984,15 @@ def cmd_train_rfdetr(a) -> None:
     # same class without a resolution, so training and inference agree
     kw: dict = {"resolution": a.resolution} if a.resolution else {}
     with ExitStack() as stack:
-        if a.init_weights:
-            # a pretrained base or a published run, from its private checked copy: train()
-            # reads the initial weights again, and must read the checked bytes
-            path, _digest = stack.enter_context(checked_weights(a.init_weights))
-            kw["pretrain_weights"] = path
+        # a pretrained base or a published run, from its private checked copy: train() reads
+        # the initial weights again, and must read the checked bytes. Omitted: the variant's
+        # default from rfdetr's cache, through the same check (never opened unchecked)
+        path, _digest = stack.enter_context(
+            checked_weights(a.init_weights)
+            if a.init_weights
+            else checked_default_weights(a.variant)
+        )
+        kw["pretrain_weights"] = path
         _train_rfdetr(rfdetr, a, kw)
 
 
@@ -1094,7 +1334,13 @@ def cmd_train_yolox(a) -> None:
         "input": a.input,
         "args": vars(a),
     }
-    if meta["coco_init_sha256"] != a.expect_init_sha:
+    if a.expect_init_sha != COCO_INIT_SHA256:
+        raise SystemExit(
+            f"--expect-init-sha {a.expect_init_sha}: train-yolox starts only from the "
+            f"official COCO weights ({COCO_INIT_SHA256}); a legacy checkpoint's ancestry "
+            "is not certified (round 12)"
+        )
+    if meta["coco_init_sha256"] != COCO_INIT_SHA256:
         raise SystemExit(
             f"{a.coco_init}: not the pinned COCO weights (sha256 mismatch)"
         )
@@ -1442,7 +1688,7 @@ def main() -> None:
     y.add_argument("--coco-init", required=True, help="official COCO yolox_tiny.pth")
     y.add_argument(
         "--expect-init-sha",
-        default="9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0",
+        default=COCO_INIT_SHA256,
         help="sha256 of the official COCO yolox_tiny.pth (YOLOX release 0.1.1rc0)",
     )
     y.add_argument("--input", type=int, default=640)
@@ -1556,6 +1802,17 @@ def train_on_unchanged_tiles(train, a) -> None:
             for k in cks
         ):
             why, err = "the trainer wrote no checkpoint", None
+        else:
+            # every weights file must load (checklist 10: validate with the loader before
+            # publishing): non-empty bytes that hold no tensors reject the run
+            try:
+                for k in cks:
+                    if Path(k).suffix in WEIGHT_SUFFIXES:
+                        require_loadable_weights(staging / k)
+                # and into the model its consumers build, with their strict loaders
+                require_product_loads(a, staging, cks)
+            except (Exception, SystemExit) as e:  # noqa: BLE001 (loaders refuse via SystemExit)
+                why, err = f"a checkpoint does not load: {e}", e
     if why:
         shutil.rmtree(copy, ignore_errors=True)
         _reject_run(staging, final, why, err, tiles, copy)
@@ -1575,6 +1832,8 @@ def train_on_unchanged_tiles(train, a) -> None:
                     "checkpoints": cks,
                     # the list its tiles were built under (the reader re-checks it)
                     "excluded_targets": before.get("excluded_targets"),
+                    # its tiles passed the current held-out check (_check_gate_holdout)
+                    "held_out_games_sha256": held_out_digest(),
                     "private_paths": {"tiles": str(copy), "out": str(staging)},
                 },
                 indent=1,

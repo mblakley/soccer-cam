@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.cli.kill_test_selector import HELD_OUT_TOKENS
+from training.cli.kill_test_selector import game_id_of
 
 
 def load_viewport(game_dir: Path, offs: dict) -> dict[int, tuple[float, float]]:
@@ -149,8 +149,10 @@ def main() -> None:
     from training.world_model.tbd import Candidate
 
     gd = Path(args.game_dir)
-    ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    # the candidates are this game's (their dump's own record): never scored against
+    # another game's truth
+    ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir), gj["game_id"])
     geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
     if not geom.valid:
         raise SystemExit("field polygon does not fit a valid homography")
@@ -198,10 +200,19 @@ def main() -> None:
     def wpt(p):
         return geom.image_to_world(np.asarray([p], float))[0]
 
-    is_eval_only = any(t in str(gd).lower() for t in HELD_OUT_TOKENS)
+    from training.data_prep.reference_label_dataset import (
+        HELD_OUT_GAMES,  # noqa: PLC0415
+    )
+
+    # an unresolvable game (no game.json) is marked too: it cannot be shown not held out
+    gid = game_id_of(str(gd))
+    tag = (
+        " [GAME UNRESOLVED: no game.json; treat as eval-only]"
+        if gid is None
+        else (" [HELD-OUT: eval-only]" if gid in HELD_OUT_GAMES else "")
+    )
     print(
-        f"{gd.name}: {len(ef)} frames, {len(hb)} human labels"
-        f"{' [HELD-OUT: eval-only]' if is_eval_only else ''}, "
+        f"{gd.name}: {len(ef)} frames, {len(hb)} human labels{tag}, "
         f"viewport rows {len(vp)}"
     )
     report = []

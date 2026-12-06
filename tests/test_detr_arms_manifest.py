@@ -5,8 +5,10 @@ import io
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from training.cli import clean_label_proposals as clp
@@ -39,6 +41,8 @@ def _tiles(tmp_path, record=None, holdout=da.GATE_GAMES, image_game=None):
         "args": {"games": GAMES, "val": VAL, "holdout": list(holdout)},
         "excluded_targets": record or _applied(),
         "provenance": dd.CLEAN,
+        "tile_lineage": da.TILE_LINEAGE,
+        "held_out_games_sha256": dd.held_out_digest(),
         # one training game's linked file, with the record of the finished link run
         "label_sources_sha256": {GAMES[0]: {"detections": "d" * 64}},
         "link_records": {
@@ -112,7 +116,7 @@ def test_missing_split_refused(tmp_path):
 
 
 def test_gate_game_image_refused(tmp_path):
-    with pytest.raises(SystemExit, match="gate game"):
+    with pytest.raises(SystemExit, match="held-out game"):
         da.verify_tile_manifest(_tiles(tmp_path, image_game=da.GATE_GAMES[0]))
 
 
@@ -133,12 +137,28 @@ def test_gate_holdout_exact(games, holdout):
         da._check_gate_holdout(games, [], holdout)
 
 
+def _loadable(monkeypatch):
+    """Publication loads every weights file (require_loadable_weights); here any non-empty
+    file stands for one tensor, since torch and safetensors are not in the dev env."""
+    real = da.require_loadable_weights
+    # the product loaders (rfdetr, transformers, yolox) are not in the dev env either
+    monkeypatch.setattr(da, "require_product_loads", lambda a, run, cks: None)
+    monkeypatch.setattr(
+        da,
+        "require_loadable_weights",
+        lambda p: real(
+            p, loader=lambda f: {"w": np.zeros(1)} if Path(f).read_bytes() else {}
+        ),
+    )
+
+
 def _publish(run):
     """Publish ``run`` as ``train_on_unchanged_tiles`` does: its checkpoints' digests."""
     rec = {
         "out": str(run),
         "checkpoints": da.checkpoint_digests(run),
         "excluded_targets": _applied(),
+        "held_out_games_sha256": dd.held_out_digest(),
     }
     (run / "published.json").write_text(json.dumps(rec))
 
@@ -555,10 +575,21 @@ def _fake_rfdetr(monkeypatch):
     assets = types.ModuleType("rfdetr.assets")
     coco = types.ModuleType("rfdetr.assets.coco_classes")
     coco.COCO_CLASSES = {37: "sports ball"}
+    # rfdetr's cache, holding the default Small weights (pinned by digest for the test)
+    cache = Path(tempfile.mkdtemp())
+    (cache / "rf-detr-small.pth").write_bytes(b"default small")
+    monkeypatch.setitem(
+        da.RFDETR_DEFAULT_WEIGHTS,
+        "Small",
+        ("rf-detr-small.pth", hashlib.sha256(b"default small").hexdigest()),
+    )
+    mw = types.ModuleType("rfdetr.assets.model_weights")
+    mw.get_model_cache_dir = lambda: str(cache)
     for name, m in (
         ("rfdetr", mod),
         ("rfdetr.assets", assets),
         ("rfdetr.assets.coco_classes", coco),
+        ("rfdetr.assets.model_weights", mw),
     ):
         monkeypatch.setitem(sys.modules, name, m)
 
@@ -575,7 +606,9 @@ def test_rfdetr_labeler_records_its_producer(tmp_path, monkeypatch):
     assert p["labeler"] == "rfdetr" and p["variant"] == "Small" and p["floor"] == 0.05
     assert p["weights_sha256"] == hashlib.sha256(b"weights").hexdigest()
     assert p["weights"] == str(w) and p["device_requested"] is None
-    assert clp.RFDETRLabeler(0.05, None, "Small").provenance["pretrained_default"]
+    d = clp.RFDETRLabeler(0.05, None, "Small").provenance
+    assert d["pretrained_default"]  # the default, loaded from its checked cache file
+    assert d["weights_sha256"] == hashlib.sha256(b"default small").hexdigest()
 
 
 def test_library_weights_changed_during_load_refused(tmp_path):
@@ -636,6 +669,7 @@ def test_a_finished_dump_whose_bytes_changed_is_not_resumed(tmp_path):
 def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
     # trainers read a private verified copy; the requested --out appears only after the final
     # check, and any failure (a changed copy, a missing file, an error) publishes nothing
+    _loadable(monkeypatch)  # torch/safetensors are not in the dev env
     from types import SimpleNamespace
 
     monkeypatch.setattr(os, "makedirs", _REAL_MAKEDIRS)  # copytree needs the real ones
@@ -740,6 +774,7 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path, monkeypatch):
             "out": out or str(d),
             "checkpoints": da.checkpoint_digests(d),
             "excluded_targets": _applied(),
+            "held_out_games_sha256": dd.held_out_digest(),
             **extra,
         }
         (d / "published.json").write_text(json.dumps(rec))
@@ -1257,6 +1292,7 @@ def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
 def test_a_save_pretrained_run_publishes_and_loads_by_every_file(tmp_path, monkeypatch):
     # self-review round 7: D-FINE saves model.safetensors + configs; counting only .pth/.pt
     # rejected every D-FINE run and refused its directory at load
+    _loadable(monkeypatch)  # torch/safetensors are not in the dev env
     from types import SimpleNamespace
 
     from training.cli import clean_label_proposals as clp
@@ -1420,6 +1456,17 @@ def test_a_published_run_loads_only_under_the_current_exclusion_list(tmp_path):
         )
         with pytest.raises(dd.ExcludedTargetError):
             da.require_published_run(run / "best.pth")
+    # round 11: a run published under an older held-out list (before Irondequoit 06.15 was
+    # held out, so it may have trained on it), or recording none, is no seed and no labeler
+    import hashlib as _h
+
+    old_list = _h.sha256(json.dumps(sorted(dd.GATE_GAMES)).encode()).hexdigest()
+    for bad in (None, old_list):
+        (run / "published.json").write_text(
+            json.dumps({**rec, "held_out_games_sha256": bad})
+        )
+        with pytest.raises(dd.ExcludedTargetError, match="held-out list"):
+            da.require_published_run(run / "best.pth")
     (run / "best.pth").write_bytes(b"")
     _publish(run)
     with pytest.raises(SystemExit, match="empty weights"):
@@ -1432,8 +1479,7 @@ def test_a_published_run_loads_only_under_the_current_exclusion_list(tmp_path):
 def test_dfine_base_models_load_only_a_hub_base_or_checked_bytes(tmp_path, monkeypatch):
     # review round 8: train-dfine --base-model and the D-FINE labeler go through the same
     # guard as RF-DETR: a pretrained hub id, or a private copy of a published run
-    with da.checked_model_source(da.PRETRAINED_HUB_MODELS[0]) as got:
-        assert got == da.PRETRAINED_HUB_MODELS[0]
+    # (round 9: the hub base is pinned too; see test_default_initializers_are_pinned)
     with pytest.raises(SystemExit, match="not a known pretrained"):
         with da.checked_model_source("someone/other-model"):
             pass
@@ -1522,3 +1568,163 @@ def test_checked_weights_refuse_a_python_without_private_temp_dirs(
     with detr_arms.checked_weights(w) as (path, digest):
         assert open(path, "rb").read() == b"w" and digest == "d"
     assert not list(tmp_path.glob("*.checked-*"))  # removed after
+
+
+def test_default_initializers_are_pinned_by_digest(tmp_path, monkeypatch):
+    # Codex round 8 #6: a local directory named like the D-FINE hub id shadowed it, the hub
+    # revision floated, and RF-DETR built without weights opened its cache unchecked
+    import types
+
+    hub = da.DFINE_HUB_BASE
+    pin = da.PRETRAINED_HUB_MODELS[hub]
+    assert len(pin["revision"]) == 40 and "model.safetensors" in pin["sha256"]
+    snap = tmp_path / "snap" / pin["revision"]
+    snap.mkdir(parents=True)
+    (snap / "config.json").write_text("{}")
+    (snap / "model.safetensors").write_bytes(b"dfine")
+    asked = []
+
+    def fake_snapshot(src):
+        asked.append(src)
+        return snap
+
+    monkeypatch.setattr(da, "_hub_snapshot", fake_snapshot)
+    with pytest.raises(SystemExit, match="not the pinned bytes"):
+        with da.checked_model_source(hub):
+            pass
+    for name, data in (
+        ("model.safetensors", b"dfine"),
+        ("config.json", b"{}"),
+        ("preprocessor_config.json", None),
+    ):
+        if data is None:  # a pinned file the snapshot lacks is refused
+            with pytest.raises(
+                SystemExit, match="preprocessor_config.json is not the pinned"
+            ):
+                with da.checked_model_source(hub):
+                    pass
+            data = b"{}"
+            (snap / name).write_bytes(data)
+        monkeypatch.setitem(pin["sha256"], name, hashlib.sha256(data).hexdigest())
+    assert set(pin["sha256"]) == {
+        "model.safetensors",
+        "config.json",
+        "preprocessor_config.json",
+    }
+    with da.checked_model_source(hub) as got:
+        assert (
+            Path(got) != snap
+            and (Path(got) / "model.safetensors").read_bytes() == b"dfine"
+        )
+        (snap / "model.safetensors").write_bytes(b"swapped")  # after the check
+        assert (Path(got) / "model.safetensors").read_bytes() == b"dfine"
+    assert not Path(got).exists() and asked == [hub, hub, hub]
+    # a local directory with the hub id's name is refused, never loaded in its place
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / hub).mkdir(parents=True)
+    with pytest.raises(SystemExit, match="loaded in its place"):
+        with da.checked_model_source(hub):
+            pass
+
+    # RF-DETR's default weights come from rfdetr's own cache dir, through checked_weights
+    cache = tmp_path / "rfcache"
+    cache.mkdir()
+    mw = types.ModuleType("rfdetr.assets.model_weights")
+    mw.get_model_cache_dir = lambda: str(cache)
+    for name, mod in (
+        ("rfdetr", types.ModuleType("rfdetr")),
+        ("rfdetr.assets", types.ModuleType("rfdetr.assets")),
+        ("rfdetr.assets.model_weights", mw),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+    with pytest.raises(SystemExit, match="not in its cache"):
+        da.rfdetr_default_weights("Small")
+    with pytest.raises(SystemExit, match="no pinned default"):
+        da.rfdetr_default_weights("Nano")
+    (cache / "rf-detr-small.pth").write_bytes(b"not the pinned small")
+    path = da.rfdetr_default_weights("Small")
+    assert path == str(cache / "rf-detr-small.pth")
+    with pytest.raises(SystemExit, match="not RF-DETR Small's pinned default"):
+        with da.checked_default_weights("Small"):
+            pass
+    # Codex round 9 #4: a PUBLISHED checkpoint copied into the cache under the default's name
+    # passed the publication rule; the default path takes only the pinned bytes
+    run = tmp_path / "pubrun"
+    run.mkdir()
+    (run / "rf-detr-small.pth").write_bytes(b"published, not the default")
+    (cache / "rf-detr-small.pth").write_bytes(b"published, not the default")
+    with pytest.raises(SystemExit, match="pinned default"):
+        with da.checked_default_weights("Small"):
+            pass
+    monkeypatch.setitem(
+        da.RFDETR_DEFAULT_WEIGHTS,
+        "Small",
+        (
+            "rf-detr-small.pth",
+            hashlib.sha256(b"published, not the default").hexdigest(),
+        ),
+    )
+    with da.checked_default_weights("Small") as (p, digest):
+        assert Path(p).read_bytes() == b"published, not the default"
+        assert Path(p) != cache / "rf-detr-small.pth"  # a private copy
+    assert not Path(p).exists()
+    for f, needle in (
+        (
+            "training/cli/detr_arms.py",
+            "else checked_default_weights(a.variant)",
+        ),
+        (
+            "training/cli/clean_label_proposals.py",
+            "path, sha = stack.enter_context(checked_default_weights(variant))",
+        ),
+        (
+            "training/cli/device_bench.py",
+            "else checked_default_weights(variant)\n        )\n        with cm as",
+        ),
+        (
+            "training/cli/device_bench.py",
+            "checked_model_source(a.weights or DFINE_HUB_BASE)",
+        ),
+    ):
+        assert needle in (Path(__file__).parent.parent / f).read_text(encoding="utf-8")
+
+
+def test_a_checkpoint_that_holds_no_tensors_is_never_published(tmp_path):
+    # Codex round 8 #8: empty weights were refused, but non-empty bytes that are no
+    # checkpoint still published. Publication now loads every weights file first.
+    f = tmp_path / "best.pth"
+    f.write_bytes(b"x")
+    ok = {"model": {"a": np.zeros(2), "b": np.zeros(1)}, "args": object()}
+    assert da.require_loadable_weights(f, loader=lambda p: ok) == 2
+    for bad in ({}, {"model": {}}, {"model": {"a": "not a tensor"}}, ["junk"], None):
+        with pytest.raises(ValueError, match="holds no tensors"):
+            da.require_loadable_weights(f, loader=lambda p, b=bad: b)
+
+    def unreadable(p):
+        raise RuntimeError("invalid load key")
+
+    with pytest.raises(RuntimeError):
+        da.require_loadable_weights(f, loader=unreadable)
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "require_loadable_weights(staging / k)" in src
+    assert 'why, err = f"a checkpoint does not load: {e}", e' in src
+
+
+def test_tiles_of_older_lineage_and_a_non_coco_init_are_refused(tmp_path):
+    # round 12 (Codex r11 #4): a tile set built before round 12's guarded resolver, or under
+    # an older held-out list, is refused; train-yolox starts only from the COCO weights
+    t = _tiles(tmp_path)
+    m = json.loads((t / da.MANIFEST).read_text())
+    for bad, msg in (
+        (
+            {k: v for k, v in m.items() if k != "tile_lineage"},
+            "built under lineage None",
+        ),
+        ({**m, "held_out_games_sha256": "0" * 64}, "held-out list"),
+    ):
+        (t / da.MANIFEST).write_text(json.dumps(bad))
+        with pytest.raises((SystemExit, dd.ExcludedTargetError), match=msg):
+            da.verify_tile_manifest(t)
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "if a.expect_init_sha != COCO_INIT_SHA256:" in src
+    assert '"tile_lineage": TILE_LINEAGE,' in src

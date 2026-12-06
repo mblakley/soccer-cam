@@ -138,7 +138,6 @@ def main() -> None:
     )
     args = ap.parse_args()
 
-    import av
     import cv2
     import torch
 
@@ -173,12 +172,20 @@ def main() -> None:
         # the store mined on top of must pass the trainer's check
         dd.require_store_exclusions(wrapper, f"store {args.from_store} (before mining)")
 
-        holdout, val = set(args.holdout), set(args.val)
+        # the held-out games always, by canonical ID, whatever --holdout names
+        holdout, val = set(args.holdout) | set(dd.HELD_OUT_GAMES), set(args.val)
         cfgs = [c for c in find_configs(args.roots) if c["game_id"] not in holdout]
+        from training.cli.build_reference_label_dataset import (  # noqa: PLC0415
+            require_own_videos,
+        )
+
         if args.camera:
             cfgs = [c for c in cfgs if c.get("camera") == args.camera]
         for c in cfgs:
             c["split"] = "val" if c["game_id"] in val else "train"
+        require_own_videos(
+            cfgs
+        )  # discovery's recorded refusal applies to every game mined
         excl = dd.TargetExclusions()
         # mining places negatives away from the reference tool's track: model output, so the
         # store it appends to becomes NON_CLEAN (DECISIONS 2026-12-05 (g), overnight decisions)
@@ -237,7 +244,11 @@ def main() -> None:
                 continue
             # Rotation is applied inside iter_frames_from_segments; probe only for dims.
             vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
-            with av.open(str(g["video"])) as _probe:
+            from training.data_prep.segment_decode import (  # noqa: PLC0415
+                open_recording,
+            )
+
+            with open_recording(g["video"], g["game_dir"]) as _probe:
                 _vs = _probe.streams.video[0]
                 sw, sh = _vs.codec_context.width, _vs.codec_context.height
             far_poly = _far_margin_polygon(g["polygon"], 400.0)
@@ -259,7 +270,13 @@ def main() -> None:
             # Non-combined bases (corrected/trimmed single clip) = one synthetic segment.
             video_p = Path(str(g["video"]))
             gjp = video_p.parent / "game.json"
-            if video_p.name == "combined.mp4" and gjp.exists():
+            from training.data_prep.segment_decode import (  # noqa: PLC0415
+                is_game_recording_name,
+            )
+
+            # the game's whole recording (any case, rotated or raw): game-wide frames,
+            # decoded from its segments (the shared FrameBasis rule)
+            if is_game_recording_name(video_p) and gjp.exists():
                 segments = json.loads(gjp.read_text(encoding="utf-8", errors="ignore"))[
                     "segments"
                 ]

@@ -30,27 +30,121 @@ from pathlib import Path
 
 import numpy as np
 
-# Spencerport 05.31 + Irondequoit 06.15 are EVAL-ONLY, never trained (plan §6).
-# Matched against the label file's game_dir (lowercased). "irondequoit" alone is NOT
-# a held-out token — Irondequoit 06.04 is a legitimate training game.
-HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
+
+def game_id_of(game_dir: str) -> str | None:
+    """The canonical game ID in ``game_dir``'s game.json, or None."""
+    gj = Path(game_dir) / "game.json" if game_dir else None
+    if gj is None or not gj.is_file():
+        return None
+    try:
+        return json.loads(gj.read_text(encoding="utf-8")).get("game_id") or None
+    except (OSError, ValueError):
+        return None
 
 
 def check_not_held_out(dump_path: str, game_dir: str, game_id: str = "") -> None:
-    """Refuse a training pair whose dump/game matches a held-out token or a release-gate game."""
-    from training.cli.selector_guard import is_gate_game
+    """Refuse a training pair whose game is held out (the gate games, Irondequoit 06.15:
+    ``reference_label_dataset.HELD_OUT_GAMES``), by the canonical ID in its game dir's
+    game.json, never by a token in a path. A game that cannot be resolved is refused too, and
+    so is a pair whose recorded game id or paths name a release-gate game."""
+    from training.cli.selector_guard import is_gate_game  # noqa: PLC0415
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
 
     if is_gate_game(dump_path, game_dir, game_id):
         raise SystemExit(
             f"RELEASE-GATE game in training set: {game_id or game_dir or dump_path}"
         )
-    for hay in (dump_path.lower(), game_dir.lower()):
-        for t in HELD_OUT_TOKENS:
-            if t in hay:
-                raise SystemExit(
-                    f"HELD-OUT game in training set ({t!r}): {dump_path} — "
-                    "Spencerport 05.31 / Irondequoit 06.15 are eval-only"
-                )
+
+    gid = game_id_of(game_dir)
+    if gid is None:
+        raise SystemExit(
+            f"{dump_path}: its game cannot be resolved (no game.json with a game_id in "
+            f"{game_dir!r}); refusing it as training data"
+        )
+    if gid in dd.HELD_OUT_GAMES:
+        raise SystemExit(
+            f"HELD-OUT game in training set ({gid}): {dump_path}; it is eval-only"
+        )
+
+
+def require_same_game_json(payload: dict, labels_path) -> None:
+    """Selector labels train only against the game.json they were built from: its segment
+    offsets place the human frames and its game state the active play. A changed (or
+    unrecorded) game.json refuses them: rebuild the labels (round 12)."""
+    import hashlib  # noqa: PLC0415
+
+    rec = payload.get("game_json_sha256")
+    gjp = Path(str(payload.get("game_dir") or "")) / "game.json"
+    now = hashlib.sha256(gjp.read_bytes()).hexdigest() if gjp.is_file() else None
+    if not rec or rec != now:
+        raise SystemExit(
+            f"selector labels {labels_path}: built against game.json {str(rec)[:16]!r}, "
+            f"which is now {str(now)[:16]!r} (offsets or active play changed, or built "
+            "before round 12); rebuild them"
+        )
+
+
+def require_same_human_truth(payload: dict, labels_path) -> None:
+    """Selector labels train only while the human truth they came from is unchanged: the
+    digest they recorded (build_selector_labels.human_truth_record) must be that of the
+    game's truth now. After a verdict correction the old labels are refused (rebuild them)."""
+    from training.cli.build_selector_labels import human_truth_record  # noqa: PLC0415
+
+    rec = payload.get("human_truth")
+    if not isinstance(rec, dict) or "sha256" not in rec:
+        raise SystemExit(
+            f"selector labels {labels_path}: no human_truth record (built before round 11); "
+            "rebuild them"
+        )
+    now = human_truth_record(payload.get("game_dir", ""))
+    if now["sha256"] != rec["sha256"]:
+        raise SystemExit(
+            f"selector labels {labels_path}: the game's human truth changed since they were "
+            f"built ({str(rec['sha256'])[:16]} -> {str(now['sha256'])[:16]}; a verdict "
+            "corrected?); rebuild them"
+        )
+
+
+def read_training_dump(dump_path: str, payload: dict) -> tuple[dict, str]:
+    """A training pair's dump, from ONE read of its bytes, checked against its label file:
+    the dump's own recorded ``game_id`` (never a path) is the label file's game, is not held
+    out, and the dump's sha256 is the ``dump_sha256`` the label file was built from. A dump
+    directory is refused (it cannot be bound by one read). Returns (dump, sha256)."""
+    import hashlib  # noqa: PLC0415
+
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    p = Path(dump_path)
+    if p.is_dir():
+        raise SystemExit(
+            f"{dump_path}: a directory dump cannot be bound to its labels; train from a "
+            "--dump-cands pickle"
+        )
+    raw = p.read_bytes()
+    h = hashlib.sha256(raw).hexdigest()
+    # the digest first: a file that is not the labels' dump is never unpickled
+    if payload.get("dump_sha256") != h:
+        raise SystemExit(
+            f"{dump_path}: not the dump its labels were built from (dump_sha256 "
+            f"{payload.get('dump_sha256')!r}, the dump is {h}); rebuild the labels"
+        )
+    d = pickle.loads(raw)
+    gid = d.get("game_id") if isinstance(d, dict) else None
+    if not gid:
+        raise SystemExit(f"{dump_path}: the dump records no game_id; refusing it")
+    if gid in dd.HELD_OUT_GAMES:
+        raise SystemExit(f"HELD-OUT game dump ({gid}): {dump_path}; it is eval-only")
+    # its candidates came from a checkpoint trained under the CURRENT held-out list (round
+    # 12): labels built before the builder checked this are refused here too
+    dd.require_held_out_record(
+        d.get("ckpt_held_out_games_sha256"), f"training dump {dump_path}'s checkpoint"
+    )
+    if payload.get("game_id") != gid:
+        raise SystemExit(
+            f"{dump_path}: the dump is game {gid!r}, its labels are "
+            f"{payload.get('game_id')!r}; refusing the pair"
+        )
+    return d, h
 
 
 def split_train_pair(pair: str) -> tuple[str, str]:
@@ -62,18 +156,18 @@ def split_train_pair(pair: str) -> tuple[str, str]:
     return a, b
 
 
-def _load_dump(path, preloaded=None, size_unknown=False):
+def _load_dump(path, pre=None, size_unknown=False):
     """Load an ``eval_detector --dump-cands`` pickle OR a ``dump_game_candidates``
     output DIRECTORY (marathon artifact; polygon comes from the game.json its
-    meta.json points at). ``preloaded`` = the pickle's dict, already read (and hashed).
+    meta.json points at). ``pre``: the dump already read (and checked) from its bytes.
     ``size_unknown`` drops each candidate's blob size, as the product's ball_select does
     by default (select_use_blob_size=False): the selector then trains on what it sees."""
     from training.world_model.geometry import build_field_geometry
     from training.world_model.tbd import Candidate
 
     p = Path(path)
-    if preloaded is not None:
-        d = preloaded
+    if pre is not None:
+        d = pre
     elif p.is_dir():
         from training.cli.build_selector_labels import load_fullgame_candidates
 
@@ -235,11 +329,14 @@ def main() -> None:
     eval_ctx: dict[
         str, tuple[dict, dict]
     ] = {}  # training dump hash -> (dump, label payload)
+    trained_from: list[
+        dict
+    ] = []  # carried into --save-net: what the net was trained on
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
         # one read of the label file: the bytes checked, trained on and recorded are the same
-        lab_bytes = open(labels_path, "rb").read()
-        payload = json.loads(lab_bytes)
+        labels_raw = Path(labels_path).read_bytes()
+        payload = json.loads(labels_raw.decode("utf-8"))
         check_not_held_out(
             dump_path,
             str(payload.get("game_dir", "")),
@@ -262,10 +359,17 @@ def main() -> None:
                 f"selector labels {labels_path}: gold_tol "
                 f"{(payload.get('params') or {}).get('gold_tol')!r}, not 0; rebuild them"
             )
-        pre = None
+        # the labels' game (from its game.json) is the one they record, and the dump's own
+        if game_id_of(str(payload.get("game_dir", ""))) != payload.get("game_id"):
+            raise SystemExit(
+                f"selector labels {labels_path}: game_dir's game.json is not the recorded "
+                f"game {payload.get('game_id')!r}; rebuild them"
+            )
+        require_same_human_truth(payload, labels_path)
+        require_same_game_json(payload, labels_path)
+        # one read of the dump: the hash checked is the hash of the candidates trained on
+        pre, _dump_sha = read_training_dump(dump_path, payload)
         if args.require_human_only:
-            # one read of the dump: the hash checked is the hash of the candidates trained on
-            pre, h = sg.read_dump(dump_path)
             # a candidate dump made before the current exclusion list is never trained on
             dd.require_exclusion_record(
                 pre.get("excluded_targets"), f"training dump {dump_path}"
@@ -274,23 +378,33 @@ def main() -> None:
                 payload,
                 dump_path,
                 human_only=True,
-                dump_hash=h,
+                dump_hash=_dump_sha,
                 dump_game_id=sg.dump_identity(pre, payload),
                 labels_digest=sg.current_human_labels_digest(payload["game_dir"]),
             )
-            eval_ctx[h] = (pre, payload)
+            eval_ctx[_dump_sha] = (pre, payload)
             if probs:
                 raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))
             train_ids.append(payload["game_id"])
             trained_on[payload["game_id"]] = {
                 "dump": str(dump_path),
-                "dump_sha256": h,
+                "dump_sha256": _dump_sha,
                 "labels": str(labels_path),
-                "labels_sha256": hashlib.sha256(lab_bytes).hexdigest(),
+                "labels_sha256": hashlib.sha256(labels_raw).hexdigest(),
             }
         d, frames, geom = _load_dump(dump_path, pre, args.size_unknown)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
+        trained_from.append(
+            {
+                "labels": str(labels_path),
+                "labels_sha256": hashlib.sha256(labels_raw).hexdigest(),
+                "dump_sha256": payload.get("dump_sha256"),
+                "game_id": payload.get("game_id"),
+                "human_truth": payload["human_truth"],
+                "excluded_targets": payload["params"]["excluded_targets"],
+            }
+        )
         print(f"train {dump_path}: {len(lab)} labeled frames")
     if args.allowlist:
         allow = json.loads(open(args.allowlist, encoding="utf-8").read())["games"]
@@ -434,7 +548,7 @@ def main() -> None:
         if args.save_net and knock == runs[0]:
             from training.models.selector_net import save_selector
 
-            save_selector(net, keep, args.save_net)
+            save_selector(net, keep, args.save_net, provenance=trained_from)
             if args.require_human_only:
                 # what this net was trained on, hashed from the bytes read (the runner's record)
                 sg.write_json_atomic(

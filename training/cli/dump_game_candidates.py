@@ -31,6 +31,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import store_versions as sv
+
 
 def sample_grid(
     ranges: list[tuple[int, int]], stride: int, total_frames: int
@@ -53,6 +55,48 @@ def chunk_spans(grid: list[int], chunk: int) -> list[tuple[int, int, list[int]]]
         for part in (grid[i : i + chunk] for i in range(0, len(grid), chunk))
         if part
     ]
+
+
+def require_resumable_out(out: Path, run_id: dict) -> None:
+    """Resume into ``out`` only a run of this game, checkpoint and parameters (its meta.json):
+    parts another run left there are never skipped as done and recorded as this game's."""
+    if not any(out.glob("part_*.pkl")):
+        return
+    mp = out / "meta.json"
+    prev = json.loads(mp.read_text(encoding="utf-8")) if mp.is_file() else {}
+    if {k: prev.get(k) for k in run_id} != run_id:
+        raise SystemExit(
+            f"{out}: holds parts of another run (game, checkpoint or parameters differ, "
+            "or no meta.json); use a new --out"
+        )
+
+
+def part_digest(part: Path) -> str:
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(part.read_bytes()).hexdigest()
+
+
+def require_written_part(part: Path, written: dict) -> str:
+    """A part on disk is this run's only if its digest is the one recorded when this run wrote
+    it (``meta.json`` ``written``): a part copied in from another game or run, even with the
+    right name, is refused, never skipped as done and certified."""
+    got = part_digest(part)
+    if written.get(part.name) != got:
+        raise SystemExit(
+            f"{part}: not the bytes this run wrote (recorded "
+            f"{written.get(part.name)!r}, found {got}); use a new --out"
+        )
+    return got
+
+
+def require_own_parts(out: Path, own: set[str]) -> list[Path]:
+    """The parts this run's spans name, refusing any other part in ``out``."""
+    parts = sorted(out.glob("part_*.pkl"))
+    extra = sorted(p.name for p in parts if p.name not in own)
+    if extra:
+        raise SystemExit(f"{out}: parts outside this run's spans {extra}; refusing")
+    return parts
 
 
 def main() -> None:
@@ -108,7 +152,6 @@ def main() -> None:
     )
     args = ap.parse_args()
 
-    import av
     import cv2
     import torch
 
@@ -129,7 +172,8 @@ def main() -> None:
     gd = Path(args.game_dir)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    gj_bytes = (gd / "game.json").read_bytes()  # one read: hashed and parsed
+    gj = json.loads(gj_bytes.decode("utf-8", errors="ignore"))
     if not gj.get("field_polygon"):
         raise SystemExit(f"{gd.name}: no field polygon — cannot dewarp")
     ranges = dd.active_play_ranges(gj["segments"], gj.get("game_state"))
@@ -150,14 +194,22 @@ def main() -> None:
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
     # encoding from its metadata — an explicit --base mismatch is a hard error.
-    model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
+    import io  # noqa: PLC0415
 
-    clip = gj.get("combined_video") or "combined.mp4"
-    vrot = resolve_video_rotation(str(gd / clip), gj.get("video_rotation"))
-    probe_path = gd / clip
-    if not probe_path.exists():
-        probe_path = gd / f"{gj['segments'][0]['seg']}.mp4"
-    with av.open(str(probe_path)) as probe:
+    # one read: the bytes hashed into the resume identity are the bytes loaded
+    ckpt_blob = Path(args.ckpt).read_bytes()
+    model, _meta = load_detector_checkpoint(
+        io.BytesIO(ckpt_blob), base=args.base, device=dev
+    )
+
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        game_probe_clip,
+        open_recording,
+    )
+
+    probe_path = game_probe_clip(gd, gj, f"{gd / 'game.json'} recording")
+    vrot = resolve_video_rotation(str(probe_path), gj.get("video_rotation"))
+    with open_recording(probe_path, gd) as probe:
         vs = probe.streams.video[0]
         sw, sh = vs.codec_context.width, vs.codec_context.height
     far_poly = expand_polygon(
@@ -176,10 +228,56 @@ def main() -> None:
 
         geo_plane = band_geo_plane(np.asarray(gj["field_polygon"], float), warp)
 
+    # resuming into --out: only a run of this game, checkpoint and parameters (its meta.json),
+    # never parts another run left there; at the end only this run's spans are recorded
+    # the checkpoint by its bytes (a file replaced at the same path is another run), and
+    # every argument that changes what is dumped
+    run_id = {
+        "game_id": gj["game_id"],
+        "ckpt": str(args.ckpt),
+        "ckpt_sha256": __import__("hashlib").sha256(ckpt_blob).hexdigest(),
+        # the game as dumped: game.json (offsets, field polygon, phases) by digest, and each
+        # segment recording and the probe recording (it sets the warp size) by content, through
+        # the store ledger (store_versions.video_identity: full sha256 once, sampled on reuse;
+        # round 14). A change between runs refuses the resume, so parts cut under one polygon
+        # or recording never mix with another's
+        "game_json_sha256": __import__("hashlib").sha256(gj_bytes).hexdigest(),
+        "segments": {
+            s["seg"]: sv.video_identity(gd / f"{s['seg']}.mp4")["sha256"]
+            if (gd / f"{s['seg']}.mp4").is_file()
+            else None
+            for s in gj["segments"]
+        },
+        "probe": [probe_path.name, sv.video_identity(probe_path)["sha256"]],
+        "params": {
+            k: v
+            for k, v in sorted(vars(args).items())
+            if k not in ("out", "no_hwaccel", "ckpt")
+        },
+    }
+    require_resumable_out(out, run_id)
+    own = {f"part_{s:07d}_{e:07d}.pkl" for s, e, _w in spans}
+    mp = out / "meta.json"
+    written = (
+        dict(json.loads(mp.read_text(encoding="utf-8")).get("written") or {})
+        if any(out.glob("part_*.pkl"))
+        else {}
+    )
+
+    def save_progress() -> None:
+        # this run's identity and each part's digest as written: a resumed run checks both
+        mp.write_text(
+            json.dumps({**run_id, "complete": False, "written": written}, indent=2)
+        )
+
+    save_progress()
     for start, end, frames_want in spans:
         part = out / f"part_{start:07d}_{end:07d}.pkl"
         if part.exists():
-            print(f"  chunk {start}-{end}: exists, skipping", flush=True)
+            require_written_part(part, written)
+            print(
+                f"  chunk {start}-{end}: exists (digest checked), skipping", flush=True
+            )
             continue
         need: set[int] = set()
         for g in frames_want:
@@ -188,8 +286,14 @@ def main() -> None:
         cands: dict[int, list[tuple[float, float, float]]] = {}
         wanted = set(frames_want)
         stab = BandStabilizer() if args.stabilize else None
+        # strict (round 13): a missing or short segment stops the run, never a short part
         for idx, img in iter_frames_from_segments(
-            gd, gj["segments"], sorted(need), vrot, hwaccel=not args.no_hwaccel
+            gd,
+            gj["segments"],
+            sorted(need),
+            vrot,
+            hwaccel=not args.no_hwaccel,
+            strict=True,
         ):
             warped[idx] = _dewarp_mask_gray(img, warp, mask, stab)
             if idx in wanted:
@@ -228,22 +332,38 @@ def main() -> None:
             for _k in [k for k in warped if k < idx - 2]:
                 del warped[_k]
         tmp = part.with_suffix(".tmp")
+        blob = pickle.dumps(cands)
         with open(tmp, "wb") as fh:
-            pickle.dump(cands, fh)
+            fh.write(blob)
+        import hashlib  # noqa: PLC0415
+
+        # recorded before the part appears: an interrupt between the two leaves a .tmp and a
+        # recorded digest (the chunk is redone), never an unrecorded part
+        written[part.name] = hashlib.sha256(blob).hexdigest()
+        save_progress()
         tmp.rename(part)
         print(f"  chunk {start}-{end}: {len(cands)} frames dumped", flush=True)
 
+    parts = require_own_parts(out, own)
+    # meta.json is written before the chunks too (resume identity), then completed here
     meta = {
         "schema": "fullgame_candidates/1",
+        # the dump's own game, and each part's digest: a consumer binds parts to this game
+        # (build_selector_labels.load_fullgame_candidates)
+        "game_id": gj["game_id"],
+        # each part's digest as this run wrote it, checked against the bytes on disk now
+        "part_sha256": {p.name: require_written_part(p, written) for p in parts},
         "game_dir": str(gd),
         "ckpt": str(args.ckpt),
-        "params": {
-            "stride": args.stride,
-            "top_k": args.top_k,
-            "thr": args.thr,
-            "min_distance": args.min_distance,
-            "stabilize": bool(args.stabilize),
-        },
+        "ckpt_sha256": run_id["ckpt_sha256"],
+        # the checkpoint's held-out record (build_selector_labels checks it)
+        "ckpt_held_out_games_sha256": _meta.get("held_out_games_sha256"),
+        "params": run_id["params"],
+        # the rest of the resume identity (round 13): a re-run into this --out matches it
+        "game_json_sha256": run_id["game_json_sha256"],
+        "segments": run_id["segments"],
+        "probe": run_id["probe"],
+        "written": written,
         "ranges": ranges,
         "n_frames": len(grid),
         "parts": sorted(p.name for p in out.glob("part_*.pkl")),

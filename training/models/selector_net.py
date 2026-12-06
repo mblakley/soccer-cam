@@ -12,6 +12,9 @@ torch is imported lazily so dump-only tooling can run in torch-less environments
 
 from __future__ import annotations
 
+import io
+from pathlib import Path
+
 import numpy as np
 
 
@@ -153,15 +156,18 @@ def predict_probs(net, feats: np.ndarray, mask: np.ndarray) -> np.ndarray:
         return torch.softmax(logits, dim=1).numpy()
 
 
-def save_selector(net, keep: np.ndarray, path) -> None:
+def save_selector(net, keep: np.ndarray, path, provenance: list | None = None) -> None:
     """Persist a trained selector + its feature keep-mask (full-game replay needs
-    BOTH — the mask defines which FEATURE_NAMES columns the net was trained on)."""
+    BOTH — the mask defines which FEATURE_NAMES columns the net was trained on).
+    ``provenance``: per training pair, its labels, dump, game, human-truth digest and
+    exclusion record (kill_test_selector)."""
     torch, _nn = _torch()
     torch.save(
         {
             "schema": "selector_net/1",
             "state": net.state_dict(),
             "keep": np.asarray(keep, bool),
+            "trained_from": provenance,
         },
         path,
     )
@@ -182,6 +188,9 @@ def export_selector_npz(pt_path, npz_path) -> None:
     (``selector_net_npz/1``, consumed by ``video_grouper.inference.ball_selector``)
     and PARITY-CHECK the two forwards on random inputs before writing.
     """
+    import hashlib  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
     import numpy as np  # noqa: PLC0415
 
     from video_grouper.inference.ball_selector import (
@@ -194,7 +203,10 @@ def export_selector_npz(pt_path, npz_path) -> None:
         predict_probs as np_predict_probs,
     )
 
-    net, keep = load_selector(pt_path)
+    torch, _nn = _torch()
+    pt_bytes = Path(pt_path).read_bytes()  # one read: hashed, and its record exported
+    rec = torch.load(io.BytesIO(pt_bytes), map_location="cpu", weights_only=False)
+    net, keep = load_selector(io.BytesIO(pt_bytes))
     sd = {k: v.detach().cpu().numpy() for k, v in net.state_dict().items()}
     arrays = {
         "schema": "selector_net_npz/1",
@@ -213,6 +225,10 @@ def export_selector_npz(pt_path, npz_path) -> None:
         # Embed the feature schema so load_selector can reject a same-length
         # FEATURE_NAMES reorder that would silently misalign the keep mask.
         "feature_names": np.asarray(FEATURE_NAMES),
+        # where it came from (round 12): the training pairs' provenance and the .pt's digest,
+        # so a deployed npz is traceable to the human-only labels it was trained on
+        "trained_from": np.asarray(json.dumps(rec.get("trained_from"), sort_keys=True)),
+        "source_pt_sha256": np.asarray(hashlib.sha256(pt_bytes).hexdigest()),
     }
     np_net = NpSelectorNet(
         w0=arrays["w0"],

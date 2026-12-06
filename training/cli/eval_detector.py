@@ -94,15 +94,25 @@ def proposals_problems(path, blob: bytes, game_id) -> list[str]:
     return probs
 
 
-def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
+def cands_jsonl_held_out(path, game_id: str, blob: bytes) -> str | None:
+    """The held-out record a ``--cands-jsonl`` dump carries: certified by its proposals'
+    producer (``clean_label_proposals.proposals_held_out_record``); this evaluator's own
+    checkpoint loading is unchanged."""
+    from training.cli.clean_label_proposals import (  # noqa: PLC0415
+        proposals_held_out_record,
+    )
+
+    return proposals_held_out_record(path, game_id, blob)
+
+
+def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate, blob: bytes):
     """Pre-computed candidates (any detector) -> ``frames_cands`` on the eval grid, through the
     SAME in-field and size gates as the checkpoint path. Only frames the detector actually ran on
     (``_frame`` rows) enter the grid. Returns ``(frames_cands, stab, shifts, warp)``."""
     rows: dict[int, list] = {}
     ran: set[int] = set()
     # the proposals' own completion record: finished, made by a named producer (not a resumed
-    # legacy file), of this game, and exactly these bytes (read once, hashed, then parsed)
-    blob = Path(args.cands_jsonl).read_bytes()
+    # legacy file), of this game, and exactly these bytes (read once by main, then parsed here)
     for prob in proposals_problems(
         args.cands_jsonl,
         blob,
@@ -421,12 +431,11 @@ def main() -> None:
         balls = {f: xy for f, xy in balls.items() if slo <= f <= shi}
         if not balls:
             raise SystemExit("no GT in the requested --span-lo/--span-hi window")
-    video = gj.get("combined_video")
-    if not video or not Path(video).exists():
-        cands = list(vdir.glob("combined*.mp4")) or list(vdir.glob("*-raw.mp4"))
-        if not cands:
-            raise SystemExit(f"no video found in {vdir}")
-        video = str(cands[0])
+    from training.data_prep.segment_decode import game_recording  # noqa: PLC0415
+
+    # this game's own recording (game.json's combined_video refused outside its folder): the
+    # pickles it feeds are stamped with this game's id
+    video = str(game_recording(vdir, gj, f"{vdir / 'game.json'} combined_video"))
 
     # eval span = around the GT (contiguous, capped) so the tracker has continuity
     total_gt = len(balls)
@@ -480,9 +489,17 @@ def main() -> None:
     import time
 
     t_det = time.time()
+    ckpt_held_out = None
     if args.cands_jsonl is not None:
+        # candidates from a jsonl: certified through their producer record, else None
+        jsonl_blob = Path(
+            args.cands_jsonl
+        ).read_bytes()  # one read: certified and parsed
+        ckpt_held_out = cands_jsonl_held_out(
+            args.cands_jsonl, gj["game_id"], jsonl_blob
+        )
         frames_cands, stab, shifts, warp = _load_cands_jsonl(
-            args, offs, eval_frames, geom, Candidate
+            args, offs, eval_frames, geom, Candidate, jsonl_blob
         )
     else:
         dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -491,13 +508,14 @@ def main() -> None:
         model, _meta = load_checked_checkpoint(
             args.ckpt, args.expect_ckpt_sha, base=args.base, device=dev
         )
+        ckpt_held_out = _meta.get("held_out_games_sha256")
 
         vrot = resolve_video_rotation(video, gj.get("video_rotation"))
         from training.data_prep.segment_decode import iter_frames_from_segments
 
-        # the raw clips of the game directory itself: the one the frame-count pre-step counted
-        # (gj's combined_video may sit elsewhere; Codex round 4 should-fix)
-        game_dir = Path(vdir)
+        game_dir = Path(
+            vdir
+        )  # the segments are this game's own (never the video's parent)
         segments = gj["segments"]
         want = set(eval_frames)
         # Stream the 3-frame band ({f-2,f-1,f}) for each eval frame from the RAW per-segment clips instead
@@ -620,6 +638,8 @@ def main() -> None:
             # (dd.dump_truth)
             "game_id": gj["game_id"],
             "excluded_targets": excl.summary(),
+            # the producing checkpoint's held-out record (build_selector_labels checks it)
+            "ckpt_held_out_games_sha256": ckpt_held_out,
         }
         if stab is not None:
             dump["stabilize"] = True

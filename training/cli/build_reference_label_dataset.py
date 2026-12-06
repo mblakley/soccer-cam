@@ -22,7 +22,10 @@ from training.data_prep import reference_label_dataset as dd
 
 
 def game_config(
-    vdir: Path, detections_dir: Path | None = None, human_src: str | None = None
+    vdir: Path,
+    detections_dir: Path | None = None,
+    human_src: str | None = None,
+    gj_bytes: bytes | None = None,
 ) -> dict | None:
     """Build a ``build_reference_label_games`` config from a game's F: video dir, or None if unusable.
 
@@ -30,9 +33,8 @@ def game_config(
     (same ``{seg,f,x,y,conf}`` schema) instead of the video's ``autocam_detections.jsonl``.
     ``human_src`` keeps only ball labels with that provenance."""
     try:
-        gj = json.loads(
-            (vdir / "game.json").read_text(encoding="utf-8", errors="ignore")
-        )
+        raw = gj_bytes if gj_bytes is not None else (vdir / "game.json").read_bytes()
+        gj = json.loads(raw.decode("utf-8", errors="ignore"))
     except Exception:  # noqa: BLE001
         return None
     dets = (
@@ -42,19 +44,21 @@ def game_config(
     )
     if not gj.get("field_polygon") or not dets.exists():
         return None
-    video = gj.get("combined_video")
-    if not video or not Path(video).exists():
-        video = None
-        for cand in ("combined.mp4", "combined_rotated.mp4"):
-            if (vdir / cand).exists():
-                video = str(vdir / cand)
-                break
-        if not video:
-            raws = sorted(vdir.glob("*-raw.mp4"))
-            video = str(raws[0]) if raws else None
-    if not video:
-        return None
+    # the video must be this game's own (a combined_video pointing into another game's
+    # folder would train that game's frames under this id): recorded here, refused for any
+    # game a run uses (require_own_videos); one unselected game does not stop discovery
+    from training.data_prep.segment_decode import game_recording  # noqa: PLC0415
+
+    try:
+        video = str(game_recording(vdir, gj, f"{vdir / 'game.json'} video"))
+        outside = None
+    except SystemExit as e:
+        if "no recording" in str(e):
+            return None
+        outside = str(e)
+        video = None  # never opened: a run using this game refuses (require_own_videos)
     gc = {
+        "game_dir": str(vdir),
         "game_id": gj["game_id"],
         "video": video,
         "segments": gj["segments"],
@@ -65,10 +69,19 @@ def game_config(
         "video_rotation": gj.get("video_rotation", 0),
         "game_state": gj.get("game_state"),
         "human_src": human_src,
+        "game_json": gj,
+        "video_outside": outside,
     }
     if (vdir / "ball_labels.jsonl").exists():
         gc["human_labels"] = str(vdir / "ball_labels.jsonl")
     return gc
+
+
+def require_own_videos(cfgs) -> None:
+    """Refuse when any game a run uses has a video outside its own folder (all named)."""
+    bad = [c["video_outside"] for c in cfgs if c.get("video_outside")]
+    if bad:
+        raise SystemExit("; ".join(bad))
 
 
 def find_configs(
@@ -206,7 +219,8 @@ def main() -> None:
             "which needs --allow-reference-track (output NON_CLEAN)"
         )
 
-    holdout, val = set(args.holdout), set(args.val)
+    # the held-out games always, by canonical ID, whatever --holdout names
+    holdout, val = set(args.holdout) | set(dd.HELD_OUT_GAMES), set(args.val)
     det_dir = Path(args.detections_dir) if args.detections_dir else None
     cfgs = [
         c
@@ -229,6 +243,9 @@ def main() -> None:
         cfgs = balance(cfgs, args.max_games)
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in val else "train"
+    require_own_videos(
+        cfgs
+    )  # the games this run uses: each decodes only its own folder
     print(
         f"{len(cfgs)} games (holdout {len(holdout)}, val {len(val & {c['game_id'] for c in cfgs})}):",
         flush=True,
@@ -238,6 +255,40 @@ def main() -> None:
         raise SystemExit(
             f"{args.out} exists: a store is never changed after it is built; use a new --out"
         )
+    import shutil  # noqa: PLC0415
+
+    from training.data_prep import store_versions as sv
+    from training.data_prep.heatmap_dataset import build_heatmap_crops
+
+    # every file the build reads, by identity: hashed BEFORE any is read and again after the
+    # build, and recorded so a trainer refuses the store once any of them changes
+    def inputs_of(cs, blobs=None):
+        """``blobs``: keeps the bytes hashed (game.json, detections, human labels), for the
+        build to parse (sealed after this, it is all the build may read of them)."""
+        paths = [dd.EXCLUDED_TARGETS_PATH]
+        blobs = blobs if blobs is not None else sv.ReadOnce()
+        for c in cs:
+            gjp = Path(c["game_dir"]) / "game.json"
+            # game.json read once: the bytes hashed must give the config discovery made
+            # (the config carries the parsed game.json: the decoder never reopens it)
+            gb = blobs.read(gjp)
+            again = game_config(Path(c["game_dir"]), det_dir, args.human_src, gb)
+            if again is None or any(c.get(k) != v for k, v in again.items()):
+                raise SystemExit(
+                    f"{gjp}: changed since the game was discovered; refusing the build"
+                )
+            blobs.read(c["detections"])
+            paths += [gjp, c["detections"], c["video"]]
+            # the per-segment clips it decodes (a game.json beside the video: parsed bytes kept)
+            paths += sv.clip_input_paths(c["video"], blobs)
+            if c.get("human_labels"):
+                blobs.read(c["human_labels"])
+                paths.append(c["human_labels"])
+        return sv.file_inputs(paths, blobs=blobs)
+
+    blobs = sv.ReadOnce()
+    inputs = inputs_of(cfgs, blobs)
+    blobs.seal()  # the build parses only what was hashed
     excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
         cfgs,
@@ -246,16 +297,11 @@ def main() -> None:
         report=True,
         exclusions=excl,
         allow_reference_track=args.allow_reference_track,
+        blobs=blobs,
     )
     if not games:
         raise SystemExit("no games produced labels")
     val_ids = {g["game_id"] for g in games if g.get("split") == "val"}
-
-    import shutil  # noqa: PLC0415
-
-    from training.data_prep import store_versions as sv
-    from training.data_prep.heatmap_dataset import build_heatmap_crops
-
     # a new store, built once: staged, then published; never written over (round 8)
     staging = sv.staging_for(args.out)
     prov = dd.NON_CLEAN if args.allow_reference_track else dd.CLEAN
@@ -277,6 +323,7 @@ def main() -> None:
         )
         built = json.loads((staging / "index.json").read_text())
         dd.require_store_exclusions(built, f"crop store {args.out} (as built)")
+        sv.require_same_inputs(inputs, inputs_of(cfgs), f"crop store {args.out}")
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -287,6 +334,10 @@ def main() -> None:
             "lineage": dd.CLEAN,
             "provenance": prov,
             "builder": "build_reference_label_dataset",
+            "build_args": {
+                k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()
+            },
+            "inputs": inputs,
             "excluded_targets": excl.summary(),
         },
     )
