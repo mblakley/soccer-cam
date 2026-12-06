@@ -255,8 +255,11 @@ def main() -> None:
 
     # every file the build reads, by identity: hashed BEFORE any is read and again after the
     # build, and recorded so a trainer refuses the store once any of them changes
-    def inputs_of(cs):
-        paths, blobs = [dd.EXCLUDED_TARGETS_PATH], sv.ReadOnce()
+    def inputs_of(cs, blobs=None):
+        """``blobs``: keeps the bytes hashed (game.json, detections, human labels), for the
+        build to parse (sealed after this, it is all the build may read of them)."""
+        paths = [dd.EXCLUDED_TARGETS_PATH]
+        blobs = blobs if blobs is not None else sv.ReadOnce()
         for c in cs:
             gjp = Path(c["game_dir"]) / "game.json"
             # game.json read once: the bytes hashed must give the config discovery made
@@ -267,14 +270,18 @@ def main() -> None:
                 raise SystemExit(
                     f"{gjp}: changed since the game was discovered; refusing the build"
                 )
+            blobs.read(c["detections"])
             paths += [gjp, c["detections"], c["video"]]
             # the per-segment clips it decodes (a game.json beside the video: parsed bytes kept)
             paths += sv.clip_input_paths(c["video"], blobs)
             if c.get("human_labels"):
+                blobs.read(c["human_labels"])
                 paths.append(c["human_labels"])
         return sv.file_inputs(paths, blobs=blobs)
 
-    inputs = inputs_of(cfgs)
+    blobs = sv.ReadOnce()
+    inputs = inputs_of(cfgs, blobs)
+    blobs.seal()  # the build parses only what was hashed
     excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
         cfgs,
@@ -283,6 +290,7 @@ def main() -> None:
         report=True,
         exclusions=excl,
         allow_reference_track=args.allow_reference_track,
+        blobs=blobs,
     )
     if not games:
         raise SystemExit("no games produced labels")

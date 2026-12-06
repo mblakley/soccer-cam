@@ -73,6 +73,24 @@ def active_play_ranges(segments, game_state) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------------------
 
 
+def _text(src, encoding: str | None = None):
+    """``src`` opened as text: a path, or an already-open text stream (a build parsing the
+    bytes it hashed passes ``io.StringIO`` of them)."""
+    if isinstance(src, str | Path):
+        return open(src, encoding=encoding)
+    return src
+
+
+def _read_text(read, path):
+    """``path`` as a text stream: through ``read`` (a build's store_versions.ReadOnce reader,
+    the bytes it hashed) when given, else the path itself."""
+    import io  # noqa: PLC0415
+
+    if read is None:
+        return path
+    return io.StringIO(read(path).decode("utf-8"), newline=None)
+
+
 def load_detections(jsonl_path, offsets: dict[str, int]) -> dict[int, list[tuple]]:
     """Parse ``autocam_detections.jsonl`` into ``{global_frame: [(x, y, conf), ...]}``.
 
@@ -80,7 +98,7 @@ def load_detections(jsonl_path, offsets: dict[str, int]) -> dict[int, list[tuple
     global decode index. Lines without ``x/y`` or with an unknown ``seg`` are skipped.
     """
     out: dict[int, list[tuple]] = defaultdict(list)
-    with open(jsonl_path) as fh:
+    with _text(jsonl_path) as fh:
         for line in fh:
             line = line.strip()
             if not line or line.startswith('{"_meta') or '"_meta"' in line[:12]:
@@ -161,7 +179,7 @@ def load_confirmed_labels(
     linker checked each verdict's ``source`` has none and must be re-linked."""
     out: dict[int, list[tuple]] = {}
     meta_seen = False
-    with open(jsonl_path, encoding="utf-8") as fh:
+    with _text(jsonl_path, "utf-8") as fh:
         for n, line in enumerate(fh, 1):
             line = line.strip()
             if not line:
@@ -1451,8 +1469,12 @@ def build_reference_label_games(
     direct: bool | None = None,
     exclusions: TargetExclusions | None = None,
     allow_reference_track: bool = False,
+    blobs=None,
 ) -> list[dict]:
     """Turn per-game configs into the ``games`` list consumed by ``build_heatmap_crops``.
+
+    ``blobs``: the build's sealed store_versions.ReadOnce: each game's detections and human
+    labels are parsed from the bytes hashed before the build, never reopened.
 
     Each ``game_config``: ``{game_id, video, segments, polygon, detections, human_labels?, split?,
     camera?, team?, target_width?, video_rotation?}`` (``detections``/``human_labels`` are sidecar
@@ -1477,6 +1499,7 @@ def build_reference_label_games(
             "(--allow-reference-track); its output is NON_CLEAN"
         )
     prov = CLEAN if direct else NON_CLEAN
+    read = blobs.read if blobs is not None else None
     exclusions = exclusions if exclusions is not None else TargetExclusions()
     exclude = exclude or {"game_ids": set(), "frame_ranges": {}}
     games: list[dict] = []
@@ -1491,14 +1514,14 @@ def build_reference_label_games(
         polygon = gc.get("polygon")
         detections = (
             load_confirmed_labels(
-                gc["detections"],
+                _read_text(read, gc["detections"]),
                 offsets,
                 exclusions,
                 gid,
                 empty_ok=bool(gc.get("linked_empty_ok")),
             )
             if direct
-            else load_detections(gc["detections"], offsets)
+            else load_detections(_read_text(read, gc["detections"]), offsets)
         )
         human_balls: dict[int, tuple[float, float]] = {}
         human_novis: set[int] = set()
@@ -1512,7 +1535,7 @@ def build_reference_label_games(
             human_src = "human"
         if gc.get("human_labels"):
             human_balls, human_novis = load_human_labels(
-                gc["human_labels"],
+                _read_text(read, gc["human_labels"]),
                 offsets,
                 src=human_src,
                 exclusions=exclusions,

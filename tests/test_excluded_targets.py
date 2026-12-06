@@ -2166,7 +2166,9 @@ def test_far_queue_near_selection_runs_with_the_list_applied(
     _labels(gd / "ball_labels.jsonl", [_row(f=20, x=40.0)])
     sel = tmp_path / "sel.json"
     sel.write_text(json.dumps({"labels": {"30": [0, 1.0]}}))
-    monkeypatch.setattr(bsl, "load_fullgame_candidates", lambda p: ([30], {}, {}))
+    monkeypatch.setattr(
+        bsl, "load_fullgame_candidates", lambda p, gid=None: ([30], {}, {})
+    )
     monkeypatch.setattr(
         geo, "build_field_geometry", lambda p: SimpleNamespace(valid=True)
     )
@@ -2881,7 +2883,7 @@ def test_build_inputs_are_hashed_before_reading_and_name_the_segments_decoded(tm
     ref = Path("training/cli/build_reference_label_dataset.py").read_text(
         encoding="utf-8"
     )
-    assert ref.index("inputs = inputs_of(cfgs)") < ref.index(
+    assert ref.index("inputs = inputs_of(cfgs, blobs)") < ref.index(
         "games = dd.build_reference_label_games("
     )
     assert 'paths += sv.clip_input_paths(c["video"], blobs)' in ref
@@ -3704,3 +3706,42 @@ def test_human_crops_account_for_every_set(tmp_path, monkeypatch):
     src = Path("training/cli/build_human_crops.py").read_text(encoding="utf-8")
     assert 'sets_skipped[sd.name] = "no verdict makes a crop by rule"' in src
     assert '"verdicts_skipped_per_set": skipped_per_set,' in src
+
+
+def test_reference_labels_are_parsed_from_the_bytes_hashed(tmp_path):
+    # Codex r10 (r8 #3 open): the reference builder hashed detections and person labels,
+    # then its parsers reopened them; a change made and undone in between was trained on
+    from training.data_prep import store_versions as sv
+
+    lab = tmp_path / "ball_labels.jsonl"
+    lab.write_bytes(
+        b'{"seg": "s1", "f": 3, "a": "ball", "p": [5, 6], "src": "human"}\n'
+    )
+    blobs = sv.ReadOnce()
+    blobs.read(lab)
+    blobs.seal()
+    lab.write_bytes(
+        b'{"seg": "s1", "f": 3, "a": "ball", "p": [99, 99], "src": "human"}\n'
+    )
+    balls, _nv = dd.load_human_labels(
+        dd._read_text(blobs.read, lab), {"s1": 0}, exclusions=dd.TargetExclusions()
+    )
+    assert balls == {3: (5.0, 6.0)}
+    with pytest.raises(SystemExit, match="not hashed before"):
+        dd._read_text(blobs.read, tmp_path / "det.jsonl")
+    src = Path("training/data_prep/reference_label_dataset.py").read_text(
+        encoding="utf-8"
+    )
+    for call in (
+        'load_detections(_read_text(read, gc["detections"]), offsets)',
+        '_read_text(read, gc["detections"]),',
+        '_read_text(read, gc["human_labels"]),',
+    ):
+        assert call in src
+    ref = Path("training/cli/build_reference_label_dataset.py").read_text(
+        encoding="utf-8"
+    )
+    assert ref.index("blobs.seal()") < ref.index(
+        "games = dd.build_reference_label_games("
+    )
+    assert "        blobs=blobs,\n    )" in ref
