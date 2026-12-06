@@ -50,7 +50,14 @@ outline asked only for CUDA and the phase model only for DirectML.
   back, so none is dropped until a GPU run shows which are unused), cuFFT and cuRAND, about
   1.1 GB unpacked. Every CUDA package is pinned. The image build loads the provider and each
   library with every symbol bound (RTLD_NOW), so a missing library or a symbol the CUDA 12.6
-  runtime lacks fails the build; the image size is capped in CI.
+  runtime lacks fails the build.
+- **Two Docker images, so CPU users don't carry CUDA** (overnight decision, 2026-12-05, following
+  Mark's rule to start with the most aggressive size optimisation). The default tags are a CPU
+  image: ONNX Runtime's CPU build on plain Ubuntu, capped at 0.94 GB (the old image's size). The
+  `-cuda` tags carry onnxruntime-gpu and the CUDA set above, capped at 2.10 GB (1.77 GB measured).
+  In pyproject, Linux gets the CPU build from the default `ort-cpu` group, and the `cuda` extra
+  swaps in onnxruntime-gpu; uv refuses to install both. On Linux a CPU-only runtime is therefore a
+  choice, not a fallback: only Windows reports a runtime with no GPU provider.
 
 **Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
 one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).

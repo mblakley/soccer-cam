@@ -138,8 +138,9 @@ choice is untested here (this laptop has one GPU), and the report does not yet n
 **Docker on Linux (fixed 2026-12-05):** the onnxruntime-gpu 1.24.4 Linux wheel contains no cuDNN,
 cuFFT or cuRAND (its zip listing: the CUDA provider, the core library and the Python module), and
 the image installed only the CUDA runtime and cuBLAS, so the CUDA provider could not load. The image
-now copies in the shared libraries the provider needs (pinned), and its build fails if the provider
-cannot be loaded with every symbol bound. Still to do: a run on an NVIDIA host confirming the detection nodes are placed on CUDA.
+now comes in two variants: the default CPU image and a `-cuda` image that copies in the shared
+libraries the provider needs (pinned); its build fails if the provider cannot be loaded with every
+symbol bound. Still to do: a run on an NVIDIA host confirming the detection nodes are placed on CUDA.
 
 **Next, in order:**
 

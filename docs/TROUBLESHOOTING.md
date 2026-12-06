@@ -119,8 +119,8 @@ finishes, but several times slower.
 - Update the graphics driver from the GPU maker's site, then restart the Soccer Cam service.
 - A PC whose only graphics adapter lacks DirectX 12 (very old GPUs, some remote-desktop sessions)
   runs on the CPU.
-- In Docker on Linux, only an NVIDIA GPU passed to the container (`--gpus all`) can be used; any
-  other GPU runs on the CPU.
+- In Docker, only an NVIDIA GPU can be used, with the `-cuda` image and the GPU passed to the
+  container (`--gpus all`). The default image runs on the CPU.
 
 
 ## NTFY Notifications Not Arriving

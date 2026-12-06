@@ -425,8 +425,9 @@ def test_execution_status_cpu_requested_is_not_a_fallback(monkeypatch):
 
 
 def test_execution_status_cpu_only_build_is_reported(monkeypatch):
-    """A GPU wanted from a runtime with no GPU provider runs on the CPU: say so."""
+    """On Windows a runtime with no GPU provider is a broken install: say so."""
     bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
+    monkeypatch.setattr(bd.sys, "platform", "win32")
     st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
     assert st["gpu_fallback"] is True and st["requested_gpu"] == []
     assert "no GPU provider" in st["warning"]
@@ -916,3 +917,11 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
     )
     assert await step.run(m, StepContext(group, None, tmp_path))
     assert seen == [None, False]
+
+
+def test_execution_status_linux_cpu_build_is_not_a_fallback(monkeypatch):
+    """On Linux the CPU build is a chosen variant (the default Docker image)."""
+    bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
+    monkeypatch.setattr(bd.sys, "platform", "linux")
+    st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
+    assert st["gpu_fallback"] is False and "warning" not in st

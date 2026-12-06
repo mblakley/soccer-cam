@@ -145,26 +145,35 @@ def test_directml_build_reports_honest_cpu_fallback(monkeypatch):
     assert "running on CPUExecutionProvider" in st["warning"]
 
 
-def _runtime_requirements() -> dict[str, str]:
-    """onnxruntime requirement name -> its environment marker, from pyproject."""
-    root = Path(__file__).resolve().parents[1]
-    deps = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+def _onnxruntime_reqs(reqs: list[str]) -> dict[str, str]:
+    """onnxruntime requirement name -> its environment marker."""
     out = {}
-    for dep in deps["project"]["dependencies"]:
+    for dep in reqs:
         name = dep.split(";")[0].split(">")[0].split("=")[0].split("<")[0].strip()
         if name.startswith("onnxruntime"):
             out[name] = dep.split(";", 1)[1].strip() if ";" in dep else ""
     return out
 
 
-def test_windows_ships_directml_and_linux_ships_cuda():
-    """The installer bundles whatever Windows resolves; a CUDA-only build there
-    leaves every customer GPU idle (it ships no CUDA libraries)."""
-    reqs = _runtime_requirements()
-    assert reqs == {
-        "onnxruntime-directml": "sys_platform == 'win32'",
-        "onnxruntime-gpu": "sys_platform == 'linux'",
+def test_one_onnxruntime_build_per_environment():
+    """Windows ships DirectML (any GPU; a CUDA-only build there leaves every customer
+    GPU idle). Linux gets the CPU build by default and the CUDA build only through
+    the `cuda` extra, which uv refuses to combine with the CPU build (the builds
+    share the onnxruntime folder)."""
+    root = Path(__file__).resolve().parents[1]
+    py = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert _onnxruntime_reqs(py["project"]["dependencies"]) == {
+        "onnxruntime-directml": "sys_platform == 'win32'"
     }
+    assert _onnxruntime_reqs(py["dependency-groups"]["ort-cpu"]) == {
+        "onnxruntime": "sys_platform == 'linux'"
+    }
+    assert _onnxruntime_reqs(py["project"]["optional-dependencies"]["cuda"]) == {
+        "onnxruntime-gpu": "sys_platform == 'linux'"
+    }
+    uv = py["tool"]["uv"]
+    assert "ort-cpu" in uv["default-groups"]
+    assert [{"group": "ort-cpu"}, {"extra": "cuda"}] in uv["conflicts"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows runtime")

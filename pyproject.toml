@@ -28,13 +28,14 @@ dependencies = [
     "pillow>=11.3.0",
     "numpy>=2.2.0",
     "opencv-python-headless>=4.13.0",
-    # One ONNX Runtime build per platform (the builds cannot be installed together).
+    # One ONNX Runtime build per environment (the builds share the onnxruntime folder
+    # and cannot be installed together).
     # Windows: DirectML runs on any DirectX 12 GPU (NVIDIA, AMD, Intel, Qualcomm).
-    # Linux/Docker: CUDA on an NVIDIA GPU, else the CPU.
+    # Linux: the CPU build by default (the `ort-cpu` group below); the `cuda` extra
+    # swaps in the CUDA build for NVIDIA GPUs (the Docker `-cuda` image).
     # <1.25: 1.24.4 is verified on a GTX 1060 (Pascal). 1.32's CUDA extras bring CUDA 13,
     # which does not run there; 1.25-1.31 are untested (training/docs/DECISIONS.md, 2026-12-04).
     "onnxruntime-directml>=1.24.4,<1.25; sys_platform == 'win32'",
-    "onnxruntime-gpu>=1.24.4,<1.25; sys_platform == 'linux'",
     "uvicorn>=0.42.0",
     "fastapi>=0.135.2",
     "python-multipart>=0.0.9",
@@ -42,6 +43,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# ONNX Runtime with CUDA for NVIDIA GPUs on Linux. Use with --no-default-groups (it
+# replaces the default CPU build): uv sync --no-default-groups --extra cuda
+cuda = [
+    "onnxruntime-gpu>=1.24.4,<1.25; sys_platform == 'linux'",
+]
 metrics = [
     "psutil>=5.9.0",
 ]
@@ -363,6 +369,9 @@ asyncio_mode = "strict"
 [tool.uv]
 index-strategy = "unsafe-best-match"
 environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+# A bare `uv sync` installs the test tooling and, on Linux, the CPU ONNX Runtime.
+default-groups = ["dev", "ort-cpu"]
+conflicts = [[{ group = "ort-cpu" }, { extra = "cuda" }]]
 
 [[tool.uv.index]]
 name = "pytorch-cu126"
@@ -374,6 +383,10 @@ torch = { index = "pytorch-cu126" }
 torchvision = { index = "pytorch-cu126" }
 
 [dependency-groups]
+# The default ONNX Runtime on Linux: the CPU build. The `cuda` extra replaces it.
+ort-cpu = [
+    "onnxruntime>=1.24.4,<1.25; sys_platform == 'linux'",
+]
 # Installed by a bare `uv sync`. Everything needed to lint, format and run the
 # test suite lives here, so a fresh clone can verify itself with no extra
 # flags. Previously `ruff` sat only in the `dev` *extra*, so `uv sync` gave you

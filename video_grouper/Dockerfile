@@ -1,23 +1,27 @@
 # syntax=docker/dockerfile:1
-# Multi-stage GPU-capable image. Single tag works on hosts with or
-# without an NVIDIA GPU — onnxruntime falls back to CPUExecutionProvider
-# when CUDA isn't available. To actually use the GPU on a capable host,
-# pass `--gpus all` (docker run) or set deploy.resources.reservations.devices
-# (docker compose).
+# Multi-stage image in two variants, chosen with --build-arg VARIANT:
 #
-# Sized down by basing on the `:base` CUDA image (driver stub + apt repo
-# config only, no actual CUDA libs) and apt-installing only the specific
-# runtime libraries onnxruntime-gpu needs: cudart and cublas from apt, and
-# cuDNN, cuFFT and cuRAND copied file by file from the `cudalibs` stage below
-# (the ORT wheel bundles none of them; its CUDA provider links all of them).
+#   cpu  (default; tags latest, <version>)  ONNX Runtime's CPU build on plain
+#        Ubuntu. Runs anywhere; models run on the CPU.
+#   cuda (tags *-cuda)  onnxruntime-gpu plus the CUDA libraries its CUDA
+#        provider links, on the `:base` CUDA image. For hosts with an NVIDIA
+#        GPU: pass `--gpus all` (docker run) or set
+#        deploy.resources.reservations.devices (docker compose). Without a GPU
+#        it falls back to the CPU and reports it.
+#
+# The variants differ only in the ONNX Runtime build and the CUDA libraries;
+# CI builds both, caps each one's size and load-checks the CUDA provider.
 
+ARG VARIANT=cpu
+ARG UBUNTU_BASE=ubuntu:22.04
 ARG CUDA_BASE=nvidia/cuda:12.6.3-base-ubuntu22.04
 ARG PYTHON_VERSION=3.13
 
 # ─── Builder ──────────────────────────────────────────────────────────
-FROM ${CUDA_BASE} AS builder
+FROM ${UBUNTU_BASE} AS builder
 
 ARG PYTHON_VERSION
+ARG VARIANT
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \
@@ -40,8 +44,15 @@ COPY pyproject.toml uv.lock README.md ./
 COPY video_grouper/ ./video_grouper/
 
 # Build a self-contained .venv with only runtime deps (no dev/tray/service extras).
-# --frozen requires uv.lock to match pyproject.toml.
-RUN uv sync --frozen --no-dev
+# --frozen requires uv.lock to match pyproject.toml. The default `ort-cpu` group
+# is ONNX Runtime's CPU build; the cuda variant swaps it for the `cuda` extra.
+RUN if [ "$VARIANT" = cuda ]; then \
+        uv sync --frozen --no-default-groups --extra cuda; \
+    elif [ "$VARIANT" = cpu ]; then \
+        uv sync --frozen --no-dev; \
+    else \
+        echo "VARIANT must be cpu or cuda, not '$VARIANT'"; exit 1; \
+    fi
 
 # Strip debug symbols from compiled extensions (~100-200 MB savings on
 # onnxruntime, opencv, av, numpy, pillow).
@@ -54,7 +65,7 @@ RUN find /app/.venv -name "*.so*" -type f -exec strip --strip-unneeded {} + 2>/d
 # builder's strip step above really runs, and it breaks numpy's bundled
 # OpenBLAS ("ELF load command address/offset not page-aligned"). Build tools are
 # pinned to the uv.lock versions; only the .so reaches the runtime stage.
-FROM ${CUDA_BASE} AS native
+FROM ${UBUNTU_BASE} AS native
 
 ARG PYTHON_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
@@ -80,20 +91,20 @@ RUN uv venv /tmp/native-build --python /usr/bin/python${PYTHON_VERSION} && \
     /tmp/native-build/bin/python build_native_loader.py build_ext --inplace && \
     ls video_grouper/ball_tracking/_secure_loader_native*.so
 
-# ─── CUDA provider libraries ──────────────────────────────────────────
+# ─── CUDA provider libraries (cuda variant) ───────────────────────────
 # onnxruntime-gpu's CUDA provider (libonnxruntime_providers_cuda.so) links
-# libcudnn.so.9, libcufft.so.11 and libcurand.so.10; without any one of them
-# the provider does not load and every model runs on the CPU. This stage
-# installs them and copies only the shared libraries into the runtime image
-# (no package metadata, no cuFFTW):
+# libcudnn.so.9, libcufft.so.11 and libcurand.so.10 (the wheel bundles none of
+# them); without any one of them the provider does not load and every model
+# runs on the CPU. This stage installs them and copies only the shared
+# libraries into the runtime image (no package metadata, no cuFFTW):
 #   - cuDNN 9.5.1, the last 9.x line that supports Pascal GPUs (GTX 10-series;
 #     training/docs/DECISIONS.md, 2026-12-04): the libcudnn.so.9 shim and every
 #     sub-library it opens by name. A missing sub-library is an error when a
 #     model runs, not a CPU fallback, so none is left out until a run on an
 #     NVIDIA GPU with every shipped model shows which are unused.
 #   - libcufft.so.11 and libcurand.so.10 (linked by the provider, ~360 MB).
-# Every CUDA package is pinned, here and in the runtime stage, so a rebuild
-# gets the set the build check below passed with.
+# Every CUDA package is pinned, here and in runtime-cuda, so a rebuild gets
+# the set the load check below passed with.
 # `cp -L` stores each library under its soname as a real file.
 FROM ${CUDA_BASE} AS cudalibs
 ENV DEBIAN_FRONTEND=noninteractive
@@ -114,21 +125,29 @@ RUN apt-get update && \
     done && \
     ls -la /ort-cuda
 
-# ─── Runtime ──────────────────────────────────────────────────────────
-FROM ${CUDA_BASE} AS runtime
-
-ARG VERSION=0.0.0
-ARG BUILD_NUMBER=0
+# ─── Runtime bases ────────────────────────────────────────────────────
+# Install only what's needed at runtime: the python interpreter (deadsnakes;
+# software-properties-common is purged after we're done with the PPA). PyAV
+# bundles libavcodec/libavformat, so no system ffmpeg is needed.
+FROM ${UBUNTU_BASE} AS runtime-cpu
 ARG PYTHON_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        software-properties-common ca-certificates && \
+    add-apt-repository -y ppa:deadsnakes/ppa && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends python${PYTHON_VERSION} && \
+    apt-get purge -y software-properties-common && \
+    apt-get autoremove -y && \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/* && \
+    ln -sf /usr/bin/python${PYTHON_VERSION} /usr/local/bin/python
 
-# Install only what's needed at runtime:
-#   - python interpreter (deadsnakes)
-#   - cuda-cudart-12-6 (CUDA runtime API — required by onnxruntime-gpu)
-#   - libcublas-12-6 (cuBLAS and cuBLASLt; cuDNN, cuFFT and cuRAND come from
-#     the cudalibs stage)
-# software-properties-common is purged after we're done with the PPA.
-# PyAV bundles libavcodec/libavformat — no system ffmpeg needed.
+# The cuda variant adds the CUDA runtime and cuBLAS/cuBLASLt from apt, and
+# cuDNN, cuFFT and cuRAND from the cudalibs stage.
+FROM ${CUDA_BASE} AS runtime-cuda
+ARG PYTHON_VERSION
+ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         software-properties-common ca-certificates && \
@@ -142,6 +161,15 @@ RUN apt-get update && \
     apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* && \
     ln -sf /usr/bin/python${PYTHON_VERSION} /usr/local/bin/python
+COPY --from=cudalibs /ort-cuda/ /usr/local/lib/ort-cuda/
+RUN echo /usr/local/lib/ort-cuda > /etc/ld.so.conf.d/ort-cuda.conf && ldconfig
+
+# ─── Runtime ──────────────────────────────────────────────────────────
+FROM runtime-${VARIANT} AS runtime
+
+ARG VERSION=0.0.0
+ARG BUILD_NUMBER=0
+ARG VARIANT
 
 WORKDIR /app
 
@@ -151,27 +179,31 @@ COPY --from=native /app/video_grouper/ball_tracking/_secure_loader_native*.so /a
 
 ENV PATH="/app/.venv/bin:${PATH}"
 
-COPY --from=cudalibs /ort-cuda/ /usr/local/lib/ort-cuda/
-RUN echo /usr/local/lib/ort-cuda > /etc/ld.so.conf.d/ort-cuda.conf && ldconfig
-
-# Fail the image build if the CUDA provider could not load. The provider and
-# each copied library are loaded the way ONNX Runtime loads the provider, with
-# every symbol bound at once (RTLD_NOW): a missing library or a symbol the
-# installed CUDA, cuBLAS or cuDNN version lacks fails here. libcuda.so.1, the
-# driver, is not linked: it is opened at run time from the host, so this needs
-# no GPU. Whether a model then runs on CUDA is checked on an NVIDIA host
-# (docs/docker/README.md, "Verify it actually loaded the model and picked the
-# right execution provider").
-RUN python - <<'EOF'
+# Fail the image build if its ONNX Runtime is not the variant's.
+#   cpu: the CPU build, with no CUDA provider in it.
+#   cuda: the CUDA provider and each copied library are loaded the way ONNX
+#   Runtime loads the provider, with every symbol bound at once (RTLD_NOW): a
+#   missing library or a symbol the installed CUDA, cuBLAS or cuDNN version
+#   lacks fails here. libcuda.so.1, the driver, is not linked: it is opened at
+#   run time from the host, so this needs no GPU. Whether a model then runs on
+#   CUDA is checked on an NVIDIA host (docs/docker/README.md, "Verify it
+#   actually loaded the model and picked the right execution provider").
+RUN VARIANT="$VARIANT" python - <<'EOF'
 import ctypes, os, pathlib
 import onnxruntime
 capi = pathlib.Path(onnxruntime.__file__).parent / "capi"
-now = os.RTLD_NOW | os.RTLD_GLOBAL
-ctypes.CDLL(str(capi / "libonnxruntime_providers_shared.so"), mode=now)
-libs = sorted(pathlib.Path("/usr/local/lib/ort-cuda").iterdir())
-for lib in [*libs, capi / "libonnxruntime_providers_cuda.so"]:
-    ctypes.CDLL(str(lib), mode=now)
-    print("loaded", lib.name)
+cuda_ep = capi / "libonnxruntime_providers_cuda.so"
+if os.environ["VARIANT"] == "cpu":
+    providers = onnxruntime.get_available_providers()
+    assert "CUDAExecutionProvider" not in providers and not cuda_ep.exists(), providers
+    print("cpu build:", providers)
+else:
+    now = os.RTLD_NOW | os.RTLD_GLOBAL
+    ctypes.CDLL(str(capi / "libonnxruntime_providers_shared.so"), mode=now)
+    libs = sorted(pathlib.Path("/usr/local/lib/ort-cuda").iterdir())
+    for lib in [*libs, cuda_ep]:
+        ctypes.CDLL(str(lib), mode=now)
+        print("loaded", lib.name)
 EOF
 
 # Fail the image build if the service would fall back to the Python loader.

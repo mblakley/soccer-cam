@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -225,8 +226,10 @@ def execution_status(
     while the nodes run on the CPU; ``placement`` (from :func:`node_placement`)
     catches that: no node on a GPU provider, or most compute nodes on the CPU.
 
-    A GPU wanted from a runtime that offers no GPU provider at all (a CPU-only
-    onnxruntime build) is a fallback too.
+    On Windows, a GPU wanted from a runtime that offers no GPU provider at all is
+    a fallback too: the Windows build always ships DirectML, so a CPU-only
+    onnxruntime there is a broken install. On Linux the CPU build is a choice (the
+    default Docker image), not a fallback.
 
     Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"placement"``
     when given and ``"warning"`` (a human-readable reason) when ``gpu_fallback``.
@@ -237,7 +240,7 @@ def execution_status(
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
     active = list(get_providers())
-    no_gpu_runtime = use_gpu and not requested
+    no_gpu_runtime = use_gpu and not requested and sys.platform == "win32"
     dropped = bool(requested) and not any(p in active for p in requested)
     on_cpu = (
         bool(requested)
