@@ -239,6 +239,8 @@ def main() -> None:
     else:
         with open(args.dump, "rb") as fh:
             d = pickle.load(fh)
+        # a training builder: a dump must carry the current exclusion record (no legacy path)
+        dd.dump_truth(d, f"dump {args.dump}")
         src_name = args.dump
     geom = build_field_geometry(np.asarray(d["polygon"], float))
     if not geom.valid:

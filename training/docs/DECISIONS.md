@@ -266,6 +266,12 @@ Review gate's second pass found more routes, and the Orchestrator found two more
     and a ball at f4776 [5292.6, 438.3].
   - The seg/f match missed both, and so did my earlier "0 leaked" check, which used the same
     match. The ball was a training target and the `not_visible` a negative.
+  - **B's training data included both.** Mark's ruling is unchanged (Orchestrator): B was
+    trained before the ruling and keeps its listed targets ("drop later"). These 2 copies are the
+    same targets, so they are covered by it; future builds drop them.
+  - The two copies sit one segment-hour apart (`__diverge` on `…2E666587` f4770/f4778, `__seg12`
+    on `…2E685C2A` f4768/f4776), so one of the two frame mappings is wrong. That is documented,
+    not resolved (Orchestrator).
   - The loader now also drops any row of the game whose `ts` equals a listed ISO verdict time,
     logged `EXCLUDED TARGET TIME COPY` (`time_copies_per_game`: Cleveland 2). Its frame joins
     the listed frames for final-label drops.
@@ -285,6 +291,20 @@ Review gate's second pass found more routes, and the Orchestrator found two more
     frame, not only on it: grid and listed frames rarely coincide.
   - A candidate dump with no exclusion record is refused, not re-filtered. A guard never warns
     and continues.
+  - **Partly overruled (Orchestrator, same night): evaluation may opt in to legacy dumps.**
+    - Training builders keep refusing them (`build_selector_labels --dump`).
+    - The `eval_detector --dump-cands` readers take `--legacy-refilter`: `kill_test_selector
+      --eval`, `sweep_tracker`, `compose_verdict` and `static_persistence`.
+    - With the flag, a dump with no record has its truth re-filtered against every listed ball
+      point (within `match_px`; copies of a listed verdict carry its point). A `LEGACY` JSON
+      line records the list's sha256, the truth counts and the drops per listed game.
+    - A stabilized legacy dump is refused even with the flag: its truth was shifted off the
+      listed raw pixels. A dump with a stale record is refused whatever the flag.
+    - Without the flag, nothing changes: the dump is refused.
+    - The full-game candidate dumps (`dump_game_candidates`: the gate's 008d/008e tile dumps,
+      read by `tile_policy_sim` and `roi_tracking_sim`) hold no truth. Their truth comes from
+      `load_human_labels`, which filters it, so this check never applied to them.
+    - `clip_eval` and `tile_runtime_bench` read no dumps.
   - Review-set manifests record the clip as an absolute path.
 - On the copies after this: 61 rows and 2 time copies dropped from the four games, 0 rows left
   with a listed verdict time, and 22 far-label set clicks dropped.

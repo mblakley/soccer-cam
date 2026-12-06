@@ -95,7 +95,7 @@ def _load_strata(game_dir: Path) -> dict[int, str]:
     return out
 
 
-def score_dump(pkl_path: Path, rng: np.random.Generator):
+def score_dump(pkl_path: Path, rng: np.random.Generator, legacy_refilter: bool = False):
     """{metric: (point, lo, hi, n_events)} for far/near ceiling/argmax."""
     from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -108,7 +108,8 @@ def score_dump(pkl_path: Path, rng: np.random.Generator):
     pf: dict[int, tuple[bool, bool, bool]] = {}
     from training.data_prep import reference_label_dataset as _dd  # noqa: PLC0415
 
-    for g, gt in _dd.dump_truth(d, f"dump {pkl_path}").items():
+    truth = _dd.dump_truth(d, f"dump {pkl_path}", legacy_refilter=legacy_refilter)
+    for g, gt in truth.items():
         nf = min(ef, key=lambda f: abs(f - g))
         if abs(nf - g) > 4:
             continue
@@ -157,6 +158,11 @@ def main() -> None:
         default=None,
         help="arm pairs 'A:B' for decisive-or-zero calls (default: all vs first arm + geo:norm)",
     )
+    from training.data_prep.reference_label_dataset import (  # noqa: PLC0415
+        LEGACY_REFILTER_HELP,
+    )
+
+    ap.add_argument("--legacy-refilter", action="store_true", help=LEGACY_REFILTER_HELP)
     args = ap.parse_args()
     dd_ = Path(args.dump_dir)
     rng = np.random.default_rng(7)
@@ -188,7 +194,7 @@ def main() -> None:
             p = dd_ / f"cands_{inst}_{arm}.pkl"
             if not p.exists():
                 continue
-            m, pf = score_dump(p, rng)
+            m, pf = score_dump(p, rng, legacy_refilter=args.legacy_refilter)
             if m:
                 scored[(inst, arm)] = m
                 frames[(inst, arm)] = pf
