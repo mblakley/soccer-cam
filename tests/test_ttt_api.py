@@ -206,7 +206,7 @@ class TestTTTApiClient(unittest.TestCase):
         )
 
     def test_the_reel_poll_can_ask_for_this_installs_own_renders(self):
-        """TTT T3.114: with include_claimed the install's unfinished renders come
+        """With include_claimed the install's unfinished renders come
         back too, so a restart resumes them. Only alongside its machine id."""
         self.client._http.request = Mock(return_value=_mock_response(200, []))
         self.client.get_pending_highlights("cam-1", "m-1", include_claimed=True)
@@ -217,7 +217,7 @@ class TestTTTApiClient(unittest.TestCase):
         self.assertNotIn("include_claimed", params)
 
     def test_reel_reports_name_the_install(self):
-        """TTT T3.114: progress and results are taken only from the install holding the
+        """Progress and results are taken only from the install holding the
         claim, so each PATCH carries ?machine_id= (and nothing when it isn't known)."""
         self.client._http.request = Mock(return_value=_mock_response(200, {}))
         calls = [

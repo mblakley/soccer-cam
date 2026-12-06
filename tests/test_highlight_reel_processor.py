@@ -483,7 +483,14 @@ async def test_upload_on_progress_throttle_emits_at_5_percent_steps(
     # (0 from pre-call) + (5, 10, 50, 100) = throttle keeps 5%-step increments
     # plus the guaranteed 100% final.
     def fake_upload(
-        video_path, title, description, tags, privacy, playlist, on_progress
+        video_path,
+        title,
+        description,
+        tags,
+        privacy,
+        playlist,
+        on_progress,
+        on_video_id=None,
     ):
         # The processor's pre-upload report already lands the initial 0%; here
         # the uploader emits subsequent chunks.
@@ -1096,7 +1103,7 @@ def test_no_match_info_means_no_source(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Resuming a render that stopped part-way (TTT T3.114, free launch audit B1)
+# Resuming a render that stopped part-way
 # ---------------------------------------------------------------------------
 
 
@@ -1301,3 +1308,75 @@ async def test_a_source_rendered_again_is_cut_again(
     broadcast.write_bytes(b"\x01" * 64)  # the broadcast was rendered again meanwhile
     await _drain(_make_processor(tmp_path, work=_work(clips)), _resume_reel())
     assert stub_trim_video.call_count == trims + 1
+
+
+@pytest.mark.asyncio
+async def test_the_id_is_noted_as_soon_as_youtube_assigns_it(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The uploader reports the id, then checks for minutes that YouTube kept the video. A
+    stop in that window must find the id in the receipt, not upload the reel again."""
+    _stage_recording(tmp_path, "game-A")
+    seen_during_check = []
+
+    def _upload(*args, on_video_id=None, **kwargs):
+        on_video_id("YT_EARLY01")
+        seen_during_check.append((_receipt(tmp_path) or {}).get("youtube_video_id"))
+        return "YT_EARLY01"
+
+    uploader = MagicMock()
+    uploader.upload_video = MagicMock(side_effect=_upload)
+    work = _work({"reel-r": [_make_clip(0, "game-A")]})
+    await _drain(
+        _make_processor(tmp_path, work=work, youtube_uploader=uploader), _resume_reel()
+    )
+    assert seen_during_check == ["YT_EARLY01"]
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_EARLY01"
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_that_cannot_be_written_does_not_fail_the_upload(
+    tmp_path, stub_trim_video, stub_combine_videos, monkeypatch
+):
+    """Antivirus holding the file (os.replace PermissionError) must not turn an upload that
+    worked into a failed reel, whose Retry would upload it again."""
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    def _locked(*args, **kwargs):
+        raise PermissionError("file in use")
+
+    monkeypatch.setattr(hrp, "write_render_receipt", _locked)
+    _stage_recording(tmp_path, "game-A")
+    work = _work({"reel-r": [_make_clip(0, "game-A")]})
+    await _drain(_make_processor(tmp_path, work=work), _resume_reel())
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_REEL_123"
+    assert work.called("fail") == []
+
+
+@pytest.mark.asyncio
+async def test_an_upload_youtube_discarded_is_cut_again_on_retry(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """YouTube assigned an id, then discarded the video (the uploader returns None). That id
+    is gone and the cut may be why: the next run cuts and uploads afresh."""
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+
+    def _discarded(*args, on_video_id=None, **kwargs):
+        on_video_id("YT_GONE001")
+        return None
+
+    uploader = MagicMock()
+    uploader.upload_video = MagicMock(side_effect=_discarded)
+    first = _work(clips)
+    await _drain(
+        _make_processor(tmp_path, work=first, youtube_uploader=uploader), _resume_reel()
+    )
+    assert _only(first, "fail")
+    assert _receipt(tmp_path) is None
+
+    trims = stub_trim_video.call_count
+    second = _work(clips)
+    await _drain(_make_processor(tmp_path, work=second), _resume_reel())
+    assert stub_trim_video.call_count == trims + 1
+    assert _only(second, "complete")[0]["youtube_video_id"] == "YT_REEL_123"

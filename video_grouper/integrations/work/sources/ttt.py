@@ -138,7 +138,7 @@ class TTTWorkSource(IWorkSource):
         machine_id = self._machine()
         # include_claimed: this install's own unfinished renders come back too
         # (status generating), so a restart resumes them; TTT gives them back on
-        # claim (T3.114).
+        # claim.
         if not camera_ids:
             return (
                 self._client.get_pending_highlights(

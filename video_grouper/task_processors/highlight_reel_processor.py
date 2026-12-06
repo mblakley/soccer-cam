@@ -27,8 +27,7 @@ via the work poller. Per-reel flow, every report through the same port:
 7. ``complete`` with file_path + youtube_video_id, or ``fail`` on any
    exception after the claim.
 
-A render that stops part-way (a crash, a restart, sleep) resumes (TTT
-T3.114): the listing includes this install's own unfinished reels, TTT gives
+A render that stops part-way (a crash, a restart, sleep) resumes: the listing includes this install's own unfinished reels, TTT gives
 a reel back to the install holding its claim, and a render receipt in
 ``<storage>/highlights/receipts/<reel id>.json`` (the same clips) skips what
 already happened: an upload whose id is in it is reported, not repeated; a
@@ -131,6 +130,19 @@ def write_render_receipt(storage_path: str, reel_id: str, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), "utf-8")
     os.replace(tmp, path)
+
+
+def note_render_receipt(storage_path: str, reel_id: str, data: dict) -> bool:
+    """Write the receipt, logging instead of raising: the render or upload it records has
+    already happened, and failing it now would only make the next run do it again."""
+    try:
+        write_render_receipt(storage_path, reel_id, data)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "HIGHLIGHT_REEL: could not write the receipt for %s: %s", reel_id, exc
+        )
+        return False
 
 
 def drop_render_receipt(storage_path: str, reel_id: str) -> None:
@@ -389,7 +401,7 @@ class HighlightReelProcessor(QueueProcessor):
             await self._report_progress(work_item, "concatenating", 100)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
-        write_render_receipt(
+        note_render_receipt(
             self.storage_path,
             reel_id,
             {
@@ -627,9 +639,25 @@ class HighlightReelProcessor(QueueProcessor):
             uploader = self.youtube_uploader
             cut = final_output_path
 
+            noted: list[str] = []
+
+            def _note(video_id: str) -> None:
+                # Called by the uploader as soon as YouTube assigns the id, before its
+                # processing check (minutes) and the playlist step: a stop in that window
+                # must not upload the reel again. Runs on the upload's own thread.
+                if note_render_receipt(
+                    storage_path,
+                    reel_id,
+                    {
+                        **read_render_receipt(storage_path, reel_id, signature),
+                        "clips": signature,
+                        "rendered": cut,
+                        "youtube_video_id": video_id,
+                    },
+                ):
+                    noted.append(video_id)
+
             def _upload_and_note() -> str | None:
-                # Noted in the receipt on the upload's own thread, so the id is kept even
-                # when the awaiting task is cancelled (shutdown) while YouTube finishes.
                 video_id = uploader.upload_video(
                     cut,
                     title,
@@ -638,18 +666,14 @@ class HighlightReelProcessor(QueueProcessor):
                     "unlisted",  # privacy_status
                     None,  # playlist_id
                     _on_upload_progress,
+                    on_video_id=_note,
                 )
-                if video_id:
-                    write_render_receipt(
-                        storage_path,
-                        reel_id,
-                        {
-                            **read_render_receipt(storage_path, reel_id, signature),
-                            "clips": signature,
-                            "rendered": cut,
-                            "youtube_video_id": video_id,
-                        },
-                    )
+                if video_id and video_id not in noted:
+                    _note(video_id)  # an uploader that doesn't call on_video_id
+                elif video_id is None and noted:
+                    # YouTube took the upload and then discarded it: that id is gone, and the
+                    # cut may be why. The next run cuts and uploads afresh.
+                    drop_render_receipt(storage_path, reel_id)
                 return video_id
 
             youtube_video_id = await asyncio.to_thread(_upload_and_note)

@@ -3586,7 +3586,7 @@ until the re-run reaches a new upload, then `completed` with outcome `uploaded` 
 no install on record is adopted by the first install that has its footage. A Download restart
 fetches only the missing camera files and waits, without failing, while the camera is
 unreachable; it fails only when the camera answers and no longer has the files, or a download
-fails after it answered. Decisions by Mark, 2026-12-05 (free launch audit finding 5).
+fails after it answered. Decisions by Mark, 2026-12-05.
 
 **Why.** Completing at "applied" said Done before anything was re-run, and was refused by TTT's
 lifecycle anyway (the request stuck at claimed). A team-wide queue let an install without the
@@ -3607,12 +3607,15 @@ gives a reel back to the install holding the claim, and a render receipt
 an upload TTT never heard about is reported, not repeated; a cut still on disk is uploaded, not cut
 again. If nothing reports for 20 minutes, TTT puts the reel back to pending for this install, and
 fails it on the second lapse in a row ("Rendering stopped on <PC> and didn't finish. Retry when
-that computer is on."); the camera manager or the family can Retry it. Decided by Mark,
-2026-12-05 (free launch audit B1; TTT T3.114).
+that computer is on."); the camera manager or the family can Retry it. A reel that already has a
+video (a re-render) keeps it instead: back to ready, saying the new version stopped on that PC. Decided by Mark,
+2026-12-05.
 
 **Why.** The claim moved a reel to `generating` and only a report from the same run moved it on;
 a run that died never sent one, so the reel showed "Rendering" forever, and a re-claim got 409 and
-was skipped. The receipt keeps a resumed run from uploading a second copy of the same reel.
+was skipped. The receipt keeps a resumed run from uploading a second copy of the same reel; it
+records the upload as soon as YouTube assigns the id, since the uploader then waits minutes for
+YouTube's processing check before returning.
 
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a

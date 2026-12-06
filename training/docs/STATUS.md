@@ -4,18 +4,21 @@
 
 ## 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back
 
-Free launch audit B1. A reel whose render stopped part-way (crash, restart, auto-update, sleep)
+A reel whose render stopped part-way (crash, restart, auto-update, sleep)
 stayed "Rendering" in Team Tech Tools for good: the re-claim got 409 and was skipped, and only the
 dead run could have reported. Branch `fix/highlight-reel-resume`, with the matching TTT change
-(T3.114: the claim is a 20-minute lease extended by progress; the install holding it may claim
+(the claim is a 20-minute lease extended by progress; the install holding it may claim
 again; a lapsed reel goes back to pending, and fails on the second lapse):
 - **The poll lists this install's own unfinished reels** (`include_claimed`), and the persisted
   queue already re-runs one that was in progress; TTT now gives it back instead of 409.
 - **A render receipt** (`highlights/receipts/<reel id>.json`, for the same clips) makes the
   resumed run report an upload TTT never heard about instead of uploading again, and upload a cut
   still on disk instead of cutting it again. It goes once TTT has the result.
-  The upload's own thread notes its id, so an upload that finishes after a shutdown is not
-  repeated; a source rendered again since is cut again. Cuts go to `highlights/<reel id>/` (two
+  The id is noted as soon as YouTube assigns it (the uploader's `on_video_id`, before its
+  processing check and the playlist step), on the upload's own thread, so a stop in that window or
+  an upload that finishes after a shutdown is not repeated. A receipt that can't be written is
+  logged and never fails a render or upload that worked. An upload YouTube took and then discarded
+  drops the receipt, so the next run cuts afresh. A source rendered again since is cut again. Cuts go to `highlights/<reel id>/` (two
   reels could share a title, and the file is named by title).
   Progress, complete and fail name this install (`?machine_id=`): TTT takes them only from the
   install holding the claim (409 otherwise); a result refused because its lease lapsed keeps its
@@ -28,11 +31,11 @@ again; a lapsed reel goes back to pending, and fails on the second lapse):
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 
-Free launch audit finding 5. A camera manager's **Restart from here** stayed "claimed" for good:
+A camera manager's **Restart from here** stayed "claimed" for good:
 the restart was applied, then reported `completed` straight from `claimed`, which TTT refuses
 (claimed -> running -> completed), so the request never settled and blocked any later restart. A
 second install of the same team also claimed the owner's request, found no folder and failed it.
-Branch `fix/restart-request-lifecycle`, with the matching TTT change (T3.111):
+Branch `fix/restart-request-lifecycle`, with the matching TTT change:
 - **The folder is looked up before claiming.** An install without the recording leaves the
   request alone. Claims and reports carry this install's id; TTT gives a request only to the
   install that downloaded the recording. A recording with no install on record goes to the first

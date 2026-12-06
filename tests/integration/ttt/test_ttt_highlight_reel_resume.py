@@ -1,5 +1,4 @@
-"""A highlight reel left rendering recovers, against the real TTT handler (free launch audit B1,
-TTT T3.114, 2026-12-05).
+"""A highlight reel left rendering recovers, against the real TTT handler (2026-12-05).
 
 Driven through the real soccer-cam classes (TTTApiClient, TTTWorkSource,
 HighlightReelProcessor) against a local TTT stack. Simulated: the recording folder on disk,

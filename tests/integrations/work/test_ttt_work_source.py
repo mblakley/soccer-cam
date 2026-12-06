@@ -652,7 +652,7 @@ async def test_cancelled_reprocess():
     )
 
 
-# Free launch audit finding 5 (2026-12-05): TTT moves a request claimed ->
+# Restart requests (2026-12-05): TTT moves a request claimed ->
 # running -> final, and only the install holding the footage may claim it.
 
 
@@ -907,8 +907,8 @@ def test_the_installs_id_is_read_once_from_storage(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_reel_reports_name_this_install():
-    """TTT takes a reel's progress and result only from the install holding its claim
-    (T3.114), so every report names this install, as the claim does."""
+    """TTT takes a reel's progress and result only from the install holding its claim,
+    so every report names this install, as the claim does."""
     client = MagicMock()
     source = TTTWorkSource(client, machine_id="install")
     item = _item(HIGHLIGHT_REEL)

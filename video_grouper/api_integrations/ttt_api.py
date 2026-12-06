@@ -1039,7 +1039,7 @@ class TTTApiClient:
 
         ``include_claimed`` (with ``machine_id``): also the reels this install
         claimed and is still rendering (status ``generating``), so a restarted
-        install resumes them (TTT T3.114). Older servers ignore it.
+        install resumes them. Older servers ignore it.
         """
         url = f"{self.api_base_url}/api/highlights"
         params: dict[str, str] = {"status": "pending"}
