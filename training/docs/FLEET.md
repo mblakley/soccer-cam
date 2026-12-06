@@ -172,11 +172,13 @@ re-run blind. Each job pushes its own results to `\\192.168.86.152\training\depl
 gaming guard: the laptop is ours. **No GPU job while `laptop-stack.lock` or
 `laptop-run.lock` is held** (§8.3).
 
-This queue is not the pipeline's `PipelineWorker`, which is still deployed only with
-`training/worker/deploy_worker.ps1`. Its two scheduled tasks (`sc_queue_runner`,
-`sc_docker_up`) were registered by hand on 2026-12-06 and run the scripts committed in
-`training/worker/sc_worker/`. If the laptop later runs `PipelineWorker`, fold them into the
-deploy script and don't keep two mechanisms.
+This queue is not the pipeline's `PipelineWorker`, but it is deployed the same one way,
+never by hand: `deploy_worker.ps1 -Mode GateQueue -Machine JARED-LAPTOP -CredentialFile
+"$env:LOCALAPPDATA\credentials\jared-laptop-training.xml"`. That copies
+`training/worker/sc_worker/{queue_runner,docker_up}.ps1` to `C:\sc-worker\runner` (checking
+sha256), registers `sc_queue_runner` (at startup) and `sc_docker_up` (no trigger), and
+fails unless the runner logs a fresh START. It refuses while a job is running. Re-run it to
+change either script; don't edit them on the laptop.
 
 ### 8.3 Docker stacks (TTT test stacks) and heavy test runs
 
