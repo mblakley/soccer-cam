@@ -4308,10 +4308,11 @@ def test_a_jsonl_dump_is_certified_only_through_a_published_producer(
 
     j = tmp_path / "props.jsonl"
     j.write_text("")
-    assert ed.cands_jsonl_held_out(j) is None  # no producer record
+    assert ed.cands_jsonl_held_out(j, GAME, b"") is None  # no producer record
     import hashlib
 
     meta = {
+        "game_id": GAME,
         "complete": True,
         "legacy_resumed": False,
         "jsonl_sha256": hashlib.sha256(b"").hexdigest(),
@@ -4328,7 +4329,13 @@ def test_a_jsonl_dump_is_certified_only_through_a_published_producer(
 
     monkeypatch.setattr(da, "require_published_run", published)
     mp.write_text(json.dumps(meta))
-    assert ed.cands_jsonl_held_out(j) == dd.held_out_digest()
+    assert ed.cands_jsonl_held_out(j, GAME, b"") == dd.held_out_digest()
+    # round 13: the bytes certified are the caller's (one read), and the game must match
+    assert ed.cands_jsonl_held_out(j, GAME, b"other bytes") is None
+    with pytest.raises(SystemExit, match="loaded for"):
+        ed.cands_jsonl_held_out(j, "heat__2026.05.31_vs_Spencerport_gold_2_away", b"")
+    src = Path("training/cli/eval_detector.py").read_text(encoding="utf-8")
+    assert "Path(args.cands_jsonl).read_text" not in src
     assert seen == [(str(tmp_path / "w.pth"), "a" * 64)]
     for bad in (
         {**meta, "complete": False},
@@ -4338,7 +4345,7 @@ def test_a_jsonl_dump_is_certified_only_through_a_published_producer(
         {**meta, "producer": {"weights": "w", "weights_sha256": "b" * 64}},
     ):
         mp.write_text(json.dumps(bad))
-        assert ed.cands_jsonl_held_out(j) is None
+        assert ed.cands_jsonl_held_out(j, GAME, b"") is None
 
 
 def test_selector_labels_train_only_against_the_game_json_they_were_built_from(

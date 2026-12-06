@@ -72,7 +72,7 @@ def _hits(errs, radii):
     } | {"n": len(errs), "median_m": round(float(np.median(errs)), 1)}
 
 
-def cands_jsonl_held_out(path) -> str | None:
+def cands_jsonl_held_out(path, game_id: str, blob: bytes) -> str | None:
     """The held-out record a ``--cands-jsonl`` dump carries: certified by its proposals'
     producer (``clean_label_proposals.proposals_held_out_record``); this evaluator's own
     checkpoint loading is unchanged."""
@@ -80,16 +80,17 @@ def cands_jsonl_held_out(path) -> str | None:
         proposals_held_out_record,
     )
 
-    return proposals_held_out_record(path)
+    return proposals_held_out_record(path, game_id, blob)
 
 
-def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
+def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate, blob: bytes):
     """Pre-computed candidates (any detector) -> ``frames_cands`` on the eval grid, through the
     SAME in-field and size gates as the checkpoint path. Only frames the detector actually ran on
     (``_frame`` rows) enter the grid. Returns ``(frames_cands, stab, shifts, warp)``."""
     rows: dict[int, list] = {}
     ran: set[int] = set()
-    for ln in Path(args.cands_jsonl).read_text().splitlines():
+    # the bytes certified by cands_jsonl_held_out: never reopened (round 13)
+    for ln in blob.decode("utf-8").splitlines():
         if not ln.strip():
             continue
         r = json.loads(ln)
@@ -383,9 +384,14 @@ def main() -> None:
     ckpt_held_out = None
     if args.cands_jsonl is not None:
         # candidates from a jsonl: certified through their producer record, else None
-        ckpt_held_out = cands_jsonl_held_out(args.cands_jsonl)
+        jsonl_blob = Path(
+            args.cands_jsonl
+        ).read_bytes()  # one read: certified and parsed
+        ckpt_held_out = cands_jsonl_held_out(
+            args.cands_jsonl, gj["game_id"], jsonl_blob
+        )
         frames_cands, stab, shifts, warp = _load_cands_jsonl(
-            args, offs, eval_frames, geom, Candidate
+            args, offs, eval_frames, geom, Candidate, jsonl_blob
         )
     else:
         dev = "cuda" if torch.cuda.is_available() else "cpu"

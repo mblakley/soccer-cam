@@ -451,13 +451,16 @@ def build_yolox(blob: bytes | None = None, *, trained: bool, name: str = ""):
     return model, info
 
 
-def proposals_held_out_record(path) -> str | None:
+def proposals_held_out_record(path, game_id: str, blob: bytes) -> str | None:
     """The held-out record a ``--cands-jsonl`` dump carries: the CURRENT list's digest only
     when the proposals' producer record (``<jsonl>.meta.json``, written by
     clean_label_proposals) is complete, not legacy-resumed, and names weights a published run
     certifies (``require_published_run``: its held-out record is the current one, or the
     weights are the one exempt pre-publication digest). Anything else: None, which the
-    selector-label builder and trainer refuse; scoring is unaffected."""
+    selector-label builder and trainer refuse; scoring is unaffected. ``blob``: the jsonl
+    bytes the caller parses (one read); ``game_id``: the game they are loaded under. A
+    producer record naming another game is refused outright (round 13): another game's rows,
+    with overlapping segment names and frame numbers, would load under this game's id."""
     from training.cli import detr_arms  # noqa: PLC0415
     from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
 
@@ -465,6 +468,11 @@ def proposals_held_out_record(path) -> str | None:
     if not mp.is_file():
         return None
     meta = json.loads(mp.read_text(encoding="utf-8"))
+    if meta.get("game_id") != game_id:
+        raise SystemExit(
+            f"{path}: proposals of game {meta.get('game_id')!r}, loaded for {game_id!r}; "
+            "refusing"
+        )
     prod = meta.get("producer") or {}
     if (
         not meta.get("complete")
@@ -476,7 +484,7 @@ def proposals_held_out_record(path) -> str | None:
     import hashlib  # noqa: PLC0415
 
     # the record is this file's: the proposals' bytes are the ones it completed
-    if meta.get("jsonl_sha256") != hashlib.sha256(Path(path).read_bytes()).hexdigest():
+    if meta.get("jsonl_sha256") != hashlib.sha256(blob).hexdigest():
         return None
     try:
         detr_arms.require_published_run(prod["weights"], sha=prod["weights_sha256"])
