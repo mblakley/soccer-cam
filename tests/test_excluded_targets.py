@@ -13,6 +13,8 @@ import pytest
 from training.data_prep import reference_label_dataset as dd
 
 SEG = "RecTEST_0001"
+# a set's frames mapped to a segment the list never names (the frame rule then drops nothing)
+_UNLISTED = lambda fi: ("RecUNLISTED_9", int(fi))  # noqa: E731
 GAME = "heat__2026.01.01_vs_Test_home"
 SET = GAME + "__diverge"
 
@@ -465,13 +467,15 @@ def test_far_label_set_copies_are_dropped_and_listed_sets_refused(tmp_path):
         {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0, **_human(8)},
         {"frame_idx": 9, "action": "not_visible", "x": None, "y": None, **_human(9)},
     ]
-    kept = ex.filter_set_clicks(GAME + "__near", GAME, clicks)
+    kept = ex.filter_set_clicks(GAME + "__near", GAME, clicks, _UNLISTED)
     assert [c["frame_idx"] for c in kept] == [8, 9]
     assert ex.summary()["set_clicks_dropped_per_game"] == {GAME: 1}
     other = "heat__2026.05.27_vs_Chili_Vortex_away"
-    assert ex.filter_set_clicks("heat_0527_b", other, clicks) == clicks  # unlisted game
+    assert (
+        ex.filter_set_clicks("heat_0527_b", other, clicks, _UNLISTED) == clicks
+    )  # unlisted game
     with pytest.raises(dd.ExcludedTargetError, match="on the exclusion list"):
-        ex.filter_set_clicks(SET, GAME, clicks)
+        ex.filter_set_clicks(SET, GAME, clicks, _UNLISTED)
 
 
 def _far_set(root, name, game_id=GAME, clicks=None, game_json=True):
@@ -479,7 +483,14 @@ def _far_set(root, name, game_id=GAME, clicks=None, game_json=True):
     gdir = root / "games" / (game_id or "nogame")
     gdir.mkdir(parents=True, exist_ok=True)
     if game_json:
-        (gdir / "game.json").write_text(json.dumps({"game_id": game_id}))
+        (gdir / "game.json").write_text(
+            json.dumps(
+                {
+                    "game_id": game_id,
+                    "segments": [{"seg": "RecUNLISTED_9", "global_offset": 0}],
+                }
+            )
+        )
     d = root / "far" / name
     d.mkdir(parents=True)
     m = {"clip": str(gdir / "combined.mp4"), "set": name}
@@ -827,7 +838,7 @@ def test_a_copied_not_visible_verdict_is_dropped_by_its_time(tmp_path):
             "submitted_at": "2026-07-03T00:00:00+00:00",
         },
     ]
-    kept = ex.filter_set_clicks(GAME + "__seg12", GAME, clicks)
+    kept = ex.filter_set_clicks(GAME + "__seg12", GAME, clicks, _UNLISTED)
     assert kept == clicks[1:]
     # an integer ts is a bulk write time, never a verdict's: it matches nothing
     assert not dd._same_time("2026-07-02T19:06:02.240066+00:00", 1783019162)
@@ -1333,10 +1344,13 @@ def test_two_verdicts_on_one_frame_are_refused(tmp_path):
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", []))
     twice = [_CLICKS[0], {**_CLICKS[1], "frame_idx": 7}]
     with pytest.raises(dd.ExcludedTargetError, match="two verdicts"):
-        ex.filter_set_clicks(GAME + "__near", GAME, twice)
+        ex.filter_set_clicks(GAME + "__near", GAME, twice, _UNLISTED)
     # a reference row beside a person's verdict on that frame is dropped, not a second verdict
     hint = {"frame_idx": 7, "action": "ball", "x": 9.0, "y": 9.0, "source": "autocam"}
-    assert ex.filter_set_clicks(GAME + "__near", GAME, [*_CLICKS, hint]) == _CLICKS
+    assert (
+        ex.filter_set_clicks(GAME + "__near", GAME, [*_CLICKS, hint], _UNLISTED)
+        == _CLICKS
+    )
 
 
 def test_a_listed_games_set_with_an_untimed_click_is_refused(tmp_path):
@@ -1344,10 +1358,10 @@ def test_a_listed_games_set_with_an_untimed_click_is_refused(tmp_path):
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
     untimed = {"frame_idx": 9, "action": "not_visible", "source": "human"}
     with pytest.raises(dd.ExcludedTargetError, match="no submitted_at"):
-        ex.filter_set_clicks(GAME + "__seg12", GAME, [*_CLICKS[1:], untimed])
+        ex.filter_set_clicks(GAME + "__seg12", GAME, [*_CLICKS[1:], untimed], _UNLISTED)
     # another game's set (nothing listed there) is not held to it
     ex.filter_set_clicks(
-        "heat__2026.05.27_vs_Chili_Vortex_away__x", "heat__x", [untimed]
+        "heat__2026.05.27_vs_Chili_Vortex_away__x", "heat__x", [untimed], _UNLISTED
     )
 
 
@@ -1599,7 +1613,9 @@ def test_set_frames_compare_as_integers_and_verdict_times_must_parse(tmp_path):
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
     for f in ("7", 7.0, 10.9, True, None):
         with pytest.raises(dd.ExcludedTargetError, match="not an integer frame"):
-            ex.filter_set_clicks(GAME + "__x", GAME, [{**_CLICKS[1], "frame_idx": f}])
+            ex.filter_set_clicks(
+                GAME + "__x", GAME, [{**_CLICKS[1], "frame_idx": f}], _UNLISTED
+            )
     # a date alone, no offset (it would never equal a listed time), another offset
     for t in (
         "",
@@ -1611,7 +1627,7 @@ def test_set_frames_compare_as_integers_and_verdict_times_must_parse(tmp_path):
     ):
         c = {**_CLICKS[1], "submitted_at": t}
         with pytest.raises(dd.ExcludedTargetError, match="no submitted_at"):
-            ex.filter_set_clicks(GAME + "__x", GAME, [c])
+            ex.filter_set_clicks(GAME + "__x", GAME, [c], _UNLISTED)
 
 
 def test_benchmark_consumers_never_skip_or_write_first():
@@ -2135,6 +2151,7 @@ def test_a_click_with_one_coordinate_is_refused(tmp_path):
                     **_human(1),
                 }
             ],
+            _UNLISTED,
         )
 
 
@@ -3835,3 +3852,64 @@ def test_round_11_own_review_fixes(tmp_path):
     assert "read = blobs.take if blobs is not None else None" in Path(
         "training/data_prep/reference_label_dataset.py"
     ).read_text(encoding="utf-8")
+
+
+def test_far_label_verdicts_on_a_listed_frame_are_dropped_whatever_they_say(tmp_path):
+    # a set's verdict on a listed frame is not a copy (another action, point, time) but still
+    # never trains: the frame is mapped to seg/f and matched (Orchestrator, round 11)
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry(f=10)]))
+    fresh = [
+        {"frame_idx": 110, "action": "not_visible", "x": None, "y": None, **_human(1)},
+        {
+            "frame_idx": 110 + 1,
+            "action": "not_visible",
+            "x": None,
+            "y": None,
+            **_human(2),
+        },
+    ]
+    combined = {"clip": str(tmp_path / "g" / "combined.mp4"), "set": GAME + "__x"}
+    (tmp_path / "g").mkdir()
+    (tmp_path / "g" / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": GAME,
+                "segments": [
+                    {"seg": "RecTEST_0000", "global_offset": 0, "frames": 100},
+                    {"seg": SEG, "global_offset": 100, "frames": 100},
+                ],
+            }
+        )
+    )
+    fmap = dd.set_frame_map(combined)
+    assert (
+        fmap(110) == (SEG, 10) and fmap(5) == ("RecTEST_0000", 5) and fmap(250) is None
+    )
+    kept = ex.filter_set_clicks(GAME + "__x", GAME, fresh, fmap)
+    assert [c["frame_idx"] for c in kept] == [111]
+    # a ball far from the listed point, on the listed frame: dropped too
+    far = [{"frame_idx": 110, "action": "ball", "x": 900.0, "y": 900.0, **_human(3)}]
+    assert ex.filter_set_clicks(GAME + "__x", GAME, far, fmap) == []
+    # a single-clip set: its index is local to that segment; the manifest's own seg/f wins
+    assert dd.set_frame_map({"clip": f"C:/x/{SEG}.mp4"})(10) == (SEG, 10)
+    own = {
+        "clip": "C:/x/combined.mp4",
+        "frames": [{"frame_idx": 3, "seg": SEG, "f": 10}],
+    }
+    assert dd.set_frame_map(own)(3) == (SEG, 10) and dd.set_frame_map(own)(4) is None
+    # a listed game's set read without its mapping is refused; an unlisted game's is not
+    with pytest.raises(dd.ExcludedTargetError, match="frame mapping"):
+        ex.filter_set_clicks(GAME + "__x", GAME, fresh)
+    assert (
+        ex.filter_set_clicks("s", "heat__2026.05.27_vs_Chili_Vortex_away", fresh)
+        == fresh
+    )
+    # every builder passes the mapping
+    for f in (
+        "training/train_v4_heatmap.py",
+        "training/cli/build_human_crops.py",
+        "training/cli/clean_label_proposals.py",
+        "training/world_model/clip_eval.py",
+    ):
+        src = Path(f).read_text(encoding="utf-8")
+        assert src.count("filter_set_clicks(") == src.count("set_frame_map("), f

@@ -1886,7 +1886,7 @@ def apply_verdicts(
                 f"{sd.name}: {len(stray)} verdicts for frames it never queued"
             )
         # a listed verdict (by point or by time) copied into this set is not a verdict here
-        kept = excl.filter_set_clicks(*ident, rows)
+        kept = excl.filter_set_clicks(*ident, rows, dd.set_frame_map(m))
         withdrawn |= {int(r["frame_idx"]) for r in rows if r not in kept}
         v = {int(r["frame_idx"]): r for r in rows}
         if missing := sorted(q - set(v)):
@@ -2191,7 +2191,9 @@ def carry_verdicts(old_dir: Path, manifest: dict) -> list[dict]:
     old_m = json.loads((old_dir / "manifest.json").read_text(encoding="utf-8"))
     rows = json.loads((old_dir / "labels.json").read_text(encoding="utf-8"))
     ex = dd.default_exclusions()
-    rows = ex.filter_set_clicks(*ex.set_identity(old_dir, old_m), rows)
+    rows = ex.filter_set_clicks(
+        *ex.set_identity(old_dir, old_m), rows, dd.set_frame_map(old_m)
+    )
     if old_m.get("game_id") != manifest["game_id"] or old_m.get(
         "hint_source"
     ) != manifest.get("hint_source"):

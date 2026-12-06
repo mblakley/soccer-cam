@@ -59,7 +59,9 @@ def _ball_labels(
         # a set's clicks bypass load_human_labels: drop listed clicks saved here too; the set's
         # identity comes from its manifest
         name, game_id = excl.set_identity(labels_path.parent, manifest or {}, read)
-        clicks = excl.filter_set_clicks(name, game_id, clicks)
+        clicks = excl.filter_set_clicks(
+            name, game_id, clicks, dd.set_frame_map(manifest or {}, read)
+        )
     for label in clicks:
         if label.get("action") == "ball" and label.get("x") is not None:
             out[int(label["frame_idx"])] = (float(label["x"]), float(label["y"]))

@@ -99,7 +99,9 @@ def load_gt(labels_path: str) -> list[tuple[int, float, float]]:
         labels = json.load(f)
     manifest = json.loads((lp.parent / "manifest.json").read_text(encoding="utf-8"))
     ex = dd.TargetExclusions()
-    labels = ex.filter_set_clicks(*ex.set_identity(lp.parent, manifest), labels)
+    labels = ex.filter_set_clicks(
+        *ex.set_identity(lp.parent, manifest), labels, dd.set_frame_map(manifest)
+    )
     print(json.dumps({"truth": str(lp), "exclusions": ex.summary()}), flush=True)
     gt = []
     for e in labels:

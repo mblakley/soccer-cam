@@ -238,7 +238,9 @@ def add_human_crops(
             )
             continue
         # its clicks checked against the exclusion list
-        labels = targets.filter_set_clicks(set_name, game_id, labels)
+        labels = targets.filter_set_clicks(
+            set_name, game_id, labels, dd.set_frame_map(m, read)
+        )
         if not labels:
             sets_skipped[sd.name] = "every human verdict is on the exclusion list"
             continue

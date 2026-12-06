@@ -951,14 +951,17 @@ class TargetExclusions:
         return str(name), str(game_id)
 
     def filter_set_clicks(
-        self, set_name: str, game_id: str, clicks: list[dict]
+        self, set_name: str, game_id: str, clicks: list[dict], frame_map=None
     ) -> list[dict]:
         """For a reader of far-label review sets (``labels.json``, which bypass
         ``load_human_labels``), with ``(set_name, game_id)`` from :meth:`set_identity`: a set
         on the list hard-fails; in any other set of a listed game, a ``ball`` click within
         ``match_px`` of a listed point is the same click saved again, so it is dropped (logged,
-        counted). Set frames are not matched: their indices do not reliably map to
-        ``seg``/``f``.
+        counted). A verdict of any action on a listed frame is dropped too: ``frame_map``
+        (:func:`set_frame_map`) maps the set's ``frame_idx`` to ``seg``/``f``, required for a
+        set of a listed game. The mapping is not the only rule, because some listed rows name
+        another segment than the set's clip (2026-12-06: two Cleveland ``__seg12`` copies
+        are caught only by point and time); every rule drops, none keeps.
 
         Only a person's verdicts are clicks: a row whose ``source`` is not ``human`` (a hint the
         labeller pre-filled from the reference tool, never confirmed) is dropped, logged and
@@ -1000,6 +1003,15 @@ class TargetExclusions:
                     "copy of a listed verdict could not be recognised, refusing"
                 )
         game = game_id
+        listed_frames = {
+            (r["seg"], int(r["f"])) for _i, r in self._entries if r["game_id"] == game
+        }
+        if listed_frames and frame_map is None:
+            raise ExcludedTargetError(
+                f"review set {set_name} of listed game {game_id}: read without its frame "
+                "mapping (set_frame_map); its verdicts cannot be checked against listed "
+                "frames, refusing"
+            )
         pts = [
             (r["x"], r["y"])
             for _i, r in self._entries
@@ -1040,7 +1052,11 @@ class TargetExclusions:
             )
             # a listed verdict of any action (not_visible has no point) copied here: same time
             at_time = any(_same_time(c.get("submitted_at"), t) for t in times)
-            if at_point or at_time:
+            # any verdict on a listed frame, whatever its action, point or time
+            at_frame = bool(listed_frames) and (
+                frame_map(int(c["frame_idx"])) in listed_frames
+            )
+            if at_point or at_time or at_frame:
                 n += 1
                 print(
                     f"EXCLUDED TARGET DUPLICATE {game} set {set_name} "
@@ -1416,6 +1432,49 @@ def set_game_json_path(manifest: dict) -> Path | None:
     if not cp.is_absolute():
         return None
     return (cp if cp.is_dir() else cp.parent) / "game.json"
+
+
+def set_frame_map(manifest: dict, read=None):
+    """``frame_idx -> (seg, f)`` for a far-label set: the manifest's own per-frame ``seg``/``f``
+    when it records them; else, for a ``combined.mp4`` clip, game.json's segment offsets
+    (``read``: a build's ReadOnce reader); else the clip is one segment and its index is local.
+    A frame the set never queued, or past the last segment, maps to None."""
+    frames = manifest.get("frames") or []
+    if frames and all(fr.get("seg") and fr.get("f") is not None for fr in frames):
+        own = {int(fr["frame_idx"]): (str(fr["seg"]), int(fr["f"])) for fr in frames}
+        return own.get
+    clip = Path(str(manifest.get("clip") or ""))
+    if clip.name == "combined.mp4":
+        # loaded on first use: only a set of a listed game is mapped
+        segs: list = []
+
+        def from_offsets(fi: int):
+            if not segs:
+                gjp = set_game_json_path(manifest)
+                if gjp is None:
+                    raise ExcludedTargetError(
+                        f"{clip}: a combined clip with no game.json has no frame mapping"
+                    )
+                raw = read(gjp) if read is not None else gjp.read_bytes()
+                got = json.loads(raw.decode("utf-8")).get("segments")
+                if not got:
+                    raise ExcludedTargetError(
+                        f"{gjp}: no segments, so the set's frames cannot be mapped; refusing"
+                    )
+                segs.extend(sorted(got, key=lambda s: int(s["global_offset"])))
+            for s in reversed(segs):
+                off = int(s["global_offset"])
+                if fi >= off:
+                    n = s.get("frames")
+                    return (
+                        (s["seg"], fi - off) if n is None or fi - off < int(n) else None
+                    )
+            return None
+
+        return from_offsets
+    if not clip.name:
+        raise ExcludedTargetError("a far-label set with no clip has no frame mapping")
+    return lambda fi: (clip.stem, int(fi))
 
 
 def require_not_held_out(game_id: str, what: str) -> None:
