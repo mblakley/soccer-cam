@@ -14,8 +14,12 @@ Inference for evaluation goes through ``clean_label_proposals propose --frames g
 the field band) and then ``eval_detector --cands-jsonl``, so every arm meets the same gates,
 tracker and scoring. Run on the GPU box::
 
-    python -m training.cli.detr_arms tiles --detections-dir G:/.../dets_k1 \
+    python -m training.cli.detr_arms tiles --detections-dir G:/.../dets_linked \
         --games <train ids> --val <val id> --holdout <eval id> --out G:/.../tiles
+
+``--detections-dir`` holds linked labels (``clean_label_proposals link --verdicts``): the build is
+human-only and CLEAN. ``--allow-reference-track`` builds from the reference tool's track instead,
+marked NON_CLEAN, and the trainers here refuse it.
 """
 
 from __future__ import annotations
@@ -932,6 +936,10 @@ def main() -> None:
     b.add_argument("--size-paths", nargs="*", default=[])
     b.add_argument("--out", default=None)
     a = ap.parse_args()
+    if getattr(a, "direct_labels", False) and getattr(
+        a, "allow_reference_track", False
+    ):
+        raise SystemExit("--direct-labels and --allow-reference-track are exclusive")
     {
         "tiles": cmd_tiles,
         "train-rfdetr": cmd_train_rfdetr,

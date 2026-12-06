@@ -1447,7 +1447,12 @@ def apply_verdicts(
     ``human``). "No game ball", out of play, obscured and decoy-only verdicts remove it. Frames
     covered by the game's own human GT get no label here (the dataset builder reads that GT).
     Hard-fails if any label was never reviewed, a queued frame has no verdict, or a reviewed
-    frame is not produced by this run: no machine label reaches training unseen."""
+    frame is not produced by this run: no machine label reaches training unseen.
+
+    A review set holds only a person's verdicts. A row that is not (``source`` other than
+    ``human``, or none) stops the run rather than being dropped: in a set made for review it
+    means the set itself is wrong (DECISIONS 2026-12-05 (g), overnight decisions).
+    """
     excl = excl if excl is not None else dd.default_exclusions()
     queued: set[int] = set()
     verdict: dict[int, dict] = {}

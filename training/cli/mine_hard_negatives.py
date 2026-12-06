@@ -179,7 +179,7 @@ def main() -> None:
     # mining places negatives away from the reference tool's track: model output, so the
     # store it appends to becomes NON_CLEAN (DECISIONS 2026-12-05 (g), overnight decisions)
     if not args.allow_reference_track:
-        raise dd.ProvenanceError(
+        raise SystemExit(
             "hard-negative mining reads the reference tool's track; pass "
             "--allow-reference-track (the store is then NON_CLEAN)"
         )

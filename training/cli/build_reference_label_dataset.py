@@ -199,6 +199,12 @@ def main() -> None:
     args = ap.parse_args()
     if args.direct_labels and args.allow_reference_track:
         raise SystemExit("--direct-labels and --allow-reference-track are exclusive")
+    if not args.detections_dir and not args.allow_reference_track:
+        raise SystemExit(
+            "a human-only build reads linked labels from --detections-dir (clean_label_proposals "
+            "link --verdicts); without it the build would use the reference tool's detections, "
+            "which needs --allow-reference-track (output NON_CLEAN)"
+        )
 
     holdout, val = set(args.holdout), set(args.val)
     det_dir = Path(args.detections_dir) if args.detections_dir else None

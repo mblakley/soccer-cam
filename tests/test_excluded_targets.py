@@ -1197,6 +1197,9 @@ def test_two_verdicts_on_one_frame_are_refused(tmp_path):
     twice = [_CLICKS[0], {**_CLICKS[1], "frame_idx": 7}]
     with pytest.raises(dd.ExcludedTargetError, match="two verdicts"):
         ex.filter_set_clicks(GAME + "__near", GAME, twice)
+    # a reference row beside a person's verdict on that frame is dropped, not a second verdict
+    hint = {"frame_idx": 7, "action": "ball", "x": 9.0, "y": 9.0, "source": "autocam"}
+    assert ex.filter_set_clicks(GAME + "__near", GAME, [*_CLICKS, hint]) == _CLICKS
 
 
 def test_a_listed_games_set_with_an_untimed_click_is_refused(tmp_path):

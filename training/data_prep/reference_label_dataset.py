@@ -765,13 +765,6 @@ class TargetExclusions:
             raise ExcludedTargetError(
                 f"review set {set_name} is on the exclusion list; refusing to read it"
             )
-        frames = [c.get("frame_idx") for c in clicks]
-        if len(set(frames)) != len(frames):
-            dup = sorted({f for f in frames if frames.count(f) > 1}, key=str)
-            raise ExcludedTargetError(
-                f"review set {set_name}: {len(dup)} frame(s) carry two verdicts "
-                f"(e.g. frame_idx {dup[0]}); refusing an ambiguous set"
-            )
         human = [c for c in clicks if c.get("source") == "human"]
         if len(human) != len(clicks):
             n_other = len(clicks) - len(human)
@@ -784,6 +777,14 @@ class TargetExclusions:
                 flush=True,
             )
         clicks = human
+        # a reference row beside a person's verdict on one frame is just dropped above
+        frames = [c.get("frame_idx") for c in clicks]
+        if len(set(frames)) != len(frames):
+            dup = sorted({f for f in frames if frames.count(f) > 1}, key=str)
+            raise ExcludedTargetError(
+                f"review set {set_name}: {len(dup)} frame(s) carry two verdicts "
+                f"(e.g. frame_idx {dup[0]}); refusing an ambiguous set"
+            )
         if any(r["game_id"] == game_id for _i, r in self._entries):
             untimed = [c for c in clicks if not isinstance(c.get("submitted_at"), str)]
             if untimed:
