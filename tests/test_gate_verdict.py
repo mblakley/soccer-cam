@@ -615,10 +615,52 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
             "selector_source": str(pub),
         },
     )
+    # no publication record beside the selector: not current (round-6 review (5))
+    assert gv.score_inputs(truth, [wd]) is None
+    record = pub.with_suffix(".complete.json")
+    now = gv._exclusions_sha256()
+    record.write_text(
+        json.dumps(
+            {"selector_sha256": gv.sha256_file(pub), "excluded_targets_sha256": now}
+        )
+    )
     got = gv.score_inputs(truth, [wd])
-    assert got is not None and got["excluded_targets_sha256"]
+    assert got is not None and got["excluded_targets_sha256"] == now
+    assert got["halves"][wd.name]["selector_publication_sha256"] == gv.sha256_file(
+        record
+    )
+    # a selector published under another exclusion list: a rescore cannot make it current
+    record.write_text(
+        json.dumps(
+            {
+                "selector_sha256": gv.sha256_file(pub),
+                "excluded_targets_sha256": "0" * 64,
+            }
+        )
+    )
+    assert gv.score_inputs(truth, [wd]) is None
+    record.write_text(
+        json.dumps(
+            {"selector_sha256": gv.sha256_file(pub), "excluded_targets_sha256": now}
+        )
+    )
+    # game.json is part of the fingerprint
+    gd = tmp_path / "game"
+    gd.mkdir()
+    (gd / "game.json").write_text("{}")
+    (truth / "manifest.json").write_text(json.dumps({"clip": str(gd)}))
+    before = gv.score_inputs(truth, [wd])["game_json_sha256"]
+    (gd / "game.json").write_text('{"edited": 1}')
+    assert gv.score_inputs(truth, [wd])["game_json_sha256"] != before
     pub.write_bytes(b"a replacement")
     assert gv.score_inputs(truth, [wd]) is None
+    # an information arm re-selecting with a selector that is no publication of ours (B_cal
+    # with v7) needs no publication record
+    v7 = tmp_path / "selector_v7.npz"
+    v7.write_bytes(b"sel")
+    rec = json.loads((wd / gv.CHAIN_INPUTS).read_text())["inputs"]
+    gv.write_chain_record(wd, {**rec, "model": "B_cal", "selector_source": str(v7)})
+    assert gv.score_inputs(truth, [wd]) is not None
 
 
 def test_score_refuses_a_clip_record_that_is_not_game_jsons(tmp_path, monkeypatch):

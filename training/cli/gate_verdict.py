@@ -458,6 +458,23 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
         ):
             if ci.get(src_key) and sha256_or_none(ci[src_key]) != ci.get(sha_key):
                 return None
+        # a published selector is current only while its publication record still names its
+        # bytes AND the exclusion list in force: a selector trained before a list change is
+        # stale, and a rescore must not reissue a PASS over it (round-6 review (5))
+        pub = None
+        # (release arms only: an information arm such as B_cal re-selects with v7, which is no
+        # publication of ours)
+        if ci.get("selector_source") and ci.get("model") in SELECTABLE:
+            pub_p = Path(ci["selector_source"]).with_suffix(".complete.json")
+            try:
+                pub = json.loads(pub_p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+            if (
+                pub.get("selector_sha256") != ci.get("selector_sha256")
+                or pub.get("excluded_targets_sha256") != _exclusions_sha256()
+            ):
+                return None
         det = json.loads((wd / "detections.json").read_text(encoding="utf-8"))
         halves[wd.name] = {
             # the arm the chain was run for, read from inside its record: a score names
@@ -471,6 +488,11 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
             "detector_onnx_sha256": ci.get("detector_onnx_sha256"),
             "selector_sha256": sha256_or_none(ci.get("selector_path")),
             "selector_source": ci.get("selector_source"),
+            "selector_publication_sha256": (
+                sha256_file(Path(ci["selector_source"]).with_suffix(".complete.json"))
+                if pub is not None
+                else None
+            ),
             "score_map_source": ci.get("score_map_source"),
             "camera_path_sha256": sha256_file(wd / "camera_path.json"),
             # "evidence+resample" for a legacy chain bound under amendment 6, else None
@@ -479,9 +501,19 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
         }
     if not halves:
         return None
+    try:
+        game_dir = json.loads(
+            (truth_dir / "manifest.json").read_text(encoding="utf-8")
+        ).get("clip")
+    except (OSError, ValueError):
+        game_dir = None
     return {
         "truth_set": truth_dir.name,
         "truth_manifest_sha256": sha256_file(truth_dir / "manifest.json"),
+        # the game's own record (halves, field polygon, segments) the truth and chains rest on
+        "game_json_sha256": (
+            sha256_or_none(Path(game_dir) / "game.json") if game_dir else None
+        ),
         "labels_sha256": sha256_or_none(truth_dir / "labels.json"),
         # the code that turns labels into counts: a score from an older render_gate (which
         # counted a repeated truth row twice) is stale, set aside and re-scored
