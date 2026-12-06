@@ -1,0 +1,444 @@
+"""Release-gate verdict: score selection, input binding and PASS-flag re-validation."""
+
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from training.cli import gate_verdict as gv
+
+SPC, NIA, CHI = gv.GAME_IDS
+ARM = "B_selB"
+
+
+def inputs(gid: str, **over) -> dict:
+    base = {
+        "truth_set": gv.truth_set_name(gid),
+        "truth_manifest_sha256": f"man-{gid}",
+        "labels_sha256": f"lab-{gid}",
+        "halves": {
+            f"{gid}__h1": {
+                "chain_inputs_sha256": "ci",
+                "detections_sha256": "det",
+                "detector_model": {"source": "path", "selector_sha256": None},
+                "detector_onnx_sha256": "onnx",
+                "selector_sha256": "sel",
+                "camera_path_sha256": "cam",
+                "configs": {"plan": {"plan_zoom_scale": 0.9}},
+            }
+        },
+    }
+    base.update(over)
+    return base
+
+
+def score(
+    model: str, gid: str, k: int, n: int, inp: dict | None = None, **over
+) -> dict:
+    rec = {
+        "model": model,
+        "game_id": gid,
+        "truth_set": gv.truth_set_name(gid),
+        "counts": {
+            "in": k,
+            "out": n - k,
+            "not_visible": 0,
+            "out_of_play": 0,
+            "unjudged": 0,
+        },
+        "scored": n,
+        "in_frame": k / n,
+        "inputs": inputs(gid) if inp is None else inp,
+    }
+    rec.update(over)
+    return rec
+
+
+def rec(model: str, gid: str, k: int, n: int, **kw) -> tuple[str, dict]:
+    return gv.score_filename(model, gid), score(model, gid, k, n, **kw)
+
+
+CURRENT = {g: inputs(g) for g in gv.GAME_IDS}
+ALL_PASS = [rec(ARM, g, 190, 200) for g in gv.GAME_IDS]
+
+
+def run(records, model=ARM, current=CURRENT):
+    sel = gv.select_scores(records, model, current)
+    return sel, gv.verdict(sel)
+
+
+# ------------------------------------------------------------------ the reported bug
+
+
+def old_pooled(records, model, n_games=3):
+    """The scorer's logic before the fix: every {model}__*.json counted, games = file count."""
+    rs = [r for name, r in records if name.startswith(f"{model}__")]
+    k, n = sum(r["counts"]["in"] for r in rs), sum(r["scored"] for r in rs)
+    return len(rs) == n_games and k / n >= 0.90
+
+
+def codex_case():
+    """Two approved holdouts + one unrelated cached file under the arm's prefix; Chili missing."""
+    other = "heat__2026.06.07_vs_BU15_-_Flaitz_away"
+    return [
+        rec(ARM, SPC, 190, 200),
+        rec(ARM, NIA, 192, 200),
+        (gv.score_filename(ARM, other), score(ARM, other, 190, 200)),
+    ]
+
+
+def test_codex_case_passed_under_the_old_logic():
+    assert old_pooled(codex_case(), ARM) is True  # the bug: 95.33% with Chili missing
+
+
+def test_codex_case_does_not_pass():
+    sel, v = run(codex_case())
+    assert not v["passes"] and not v["complete"]
+    assert f"{CHI}: no score" in sel.problems
+    assert any("not an approved holdout" in i for i in sel.ignored)
+    assert v["n"] == 400  # the unrelated file is never counted
+
+
+# ------------------------------------------------------------------ selection
+
+
+def test_all_three_valid_passes():
+    sel, v = run(ALL_PASS)
+    assert v["passes"] and v["complete"] and (v["k"], v["n"]) == (570, 600)
+    assert not sel.problems and not sel.stale
+
+
+def test_missing_game():
+    sel, v = run(ALL_PASS[:2])
+    assert not v["passes"] and f"{CHI}: no score" in sel.problems
+
+
+def test_duplicate_two_files_claim_one_game():
+    dup = ("B_selB__copy_of_chili.json", score(ARM, CHI, 200, 200))
+    sel, v = run(ALL_PASS + [dup])
+    assert not v["passes"]
+    assert any("2 scores claim this game" in p for p in sel.problems)
+
+
+def test_wrong_filename_for_the_right_game():
+    misnamed = ("B_selB__chili.json", score(ARM, CHI, 190, 200))
+    sel, v = run(ALL_PASS[:2] + [misnamed])
+    assert not v["passes"]
+    assert any("is not named" in p for p in sel.problems)
+
+
+def test_unrelated_game_is_ignored_not_counted():
+    other = (
+        "B_selB__heat__2026.05.30_vs_Fairport_away.json",
+        score(ARM, "heat__2026.05.30_vs_Fairport_away", 0, 200),
+    )
+    sel, v = run(ALL_PASS + [other])
+    assert v["passes"] and (v["k"], v["n"]) == (570, 600)
+    assert len(sel.ignored) == 1
+
+
+def test_wrong_arm_inside_the_file():
+    wrong = (gv.score_filename(ARM, CHI), score("B", CHI, 199, 200))
+    sel, v = run(ALL_PASS[:2] + [wrong])
+    assert not v["passes"]
+    assert any("holds model 'B'" in p for p in sel.problems)
+
+
+def test_other_arms_files_are_ignored():
+    sel, v = run(ALL_PASS + [rec("B", g, 0, 200) for g in gv.GAME_IDS])
+    assert v["passes"] and len(sel.ignored) == 3
+
+
+def test_unreadable_file_under_the_arms_name_blocks():
+    sel, v = run(ALL_PASS + [("B_selB__junk.json", None)])
+    assert not v["passes"] and any("unreadable" in p for p in sel.problems)
+
+
+def test_wrong_truth_set_blocks():
+    bad = rec(
+        ARM, CHI, 190, 200, truth_set="heat__2026.07.06_vs_Chili_Vortex_away__other"
+    )
+    sel, v = run(ALL_PASS[:2] + [bad])
+    assert not v["passes"] and any("truth set" in p for p in sel.problems)
+
+
+def test_malformed_counts_block():
+    bad = rec(ARM, CHI, 190, 200, scored=150)
+    sel, v = run(ALL_PASS[:2] + [bad])
+    assert not v["passes"] and any("malformed counts" in p for p in sel.problems)
+
+
+def test_current_inputs_unavailable_blocks():
+    sel, v = run(ALL_PASS, current={**CURRENT, CHI: None})
+    assert not v["passes"] and any("unavailable" in p for p in sel.problems)
+
+
+# ------------------------------------------------------------------ stale inputs
+
+
+def _halves(gid, **h):
+    base = inputs(gid)["halves"][f"{gid}__h1"]
+    return {f"{gid}__h1": {**base, **h}}
+
+
+STALE_CASES = {
+    "truth_manifest": {"truth_manifest_sha256": "changed"},
+    "labels": {"labels_sha256": "changed"},
+    "detections": {"halves": _halves(CHI, detections_sha256="changed")},
+    "detector_model": {
+        "halves": _halves(
+            CHI, detector_model={"source": "path", "selector_sha256": "x"}
+        )
+    },
+    "detector_onnx": {"halves": _halves(CHI, detector_onnx_sha256="changed")},
+    "selector": {"halves": _halves(CHI, selector_sha256="changed")},
+    "selector_to_heuristic": {"halves": _halves(CHI, selector_sha256=None)},
+    "camera_path": {"halves": _halves(CHI, camera_path_sha256="changed")},
+    "chain_inputs": {"halves": _halves(CHI, chain_inputs_sha256="changed")},
+    "planner_zoom": {
+        "halves": _halves(CHI, configs={"plan": {"plan_zoom_scale": 1.2}})
+    },
+}
+
+
+@pytest.mark.parametrize("kind", sorted(STALE_CASES))
+def test_stale_fingerprint_blocks_and_is_set_aside(kind):
+    current = {**CURRENT, CHI: inputs(CHI, **STALE_CASES[kind])}
+    sel, v = run(ALL_PASS, current=current)
+    assert not v["passes"]
+    assert sel.stale == [gv.score_filename(ARM, CHI)]
+    assert any("inputs changed" in p for p in sel.problems)
+
+
+def test_unbound_legacy_score_is_stale():
+    legacy = (
+        gv.score_filename(ARM, CHI),
+        {k: v for k, v in score(ARM, CHI, 190, 200).items() if k != "inputs"},
+    )
+    sel, v = run(ALL_PASS[:2] + [legacy])
+    assert not v["passes"] and sel.stale == [gv.score_filename(ARM, CHI)]
+    assert any("unbound" in p for p in sel.problems)
+
+
+# ------------------------------------------------------------------ threshold and arms
+
+
+def test_info_only_arm_at_or_above_090_never_passes():
+    recs = [rec("champion", g, 200, 200) for g in gv.GAME_IDS]
+    sel, v = run(recs, model="champion")
+    assert v["complete"] and not v["passes"]
+    with pytest.raises(ValueError):
+        gv.flag_payload(v, CURRENT, "s", "t")
+
+
+def test_exact_090_passes():
+    recs = [rec(ARM, SPC, 180, 200), rec(ARM, NIA, 180, 200), rec(ARM, CHI, 180, 200)]
+    _, v = run(recs)
+    assert (v["k"], v["n"]) == (540, 600) and v["passes"]
+
+
+def test_08999_fails():
+    # 8999/10000 pooled
+    recs = [
+        rec(ARM, SPC, 3000, 3334),
+        rec(ARM, NIA, 3000, 3333),
+        rec(ARM, CHI, 2999, 3333),
+    ]
+    _, v = run(recs)
+    assert (v["k"], v["n"]) == (8999, 10000) and not v["passes"]
+    assert any("below 0.90" in r for r in v["reasons"])
+
+
+def test_threshold_is_integer_exact():
+    assert gv.passes_threshold(9, 10) and not gv.passes_threshold(8999, 10000)
+    assert not gv.passes_threshold(0, 0)
+    # a float comparison would be fragile here; the integer test is exact
+    assert gv.passes_threshold(27, 30) and math.isclose(27 / 30, 0.9)
+
+
+# ------------------------------------------------------------------ PASS flags
+
+
+def valid_flag(arm=ARM) -> str:
+    _, v = run([rec(arm, g, 190, 200) for g in gv.GAME_IDS], model=arm)
+    return json.dumps(gv.flag_payload(v, CURRENT, "scorer", "2026-12-08 12:30"))
+
+
+def current_verdict(arm=ARM, records=None):
+    return run(records or [rec(arm, g, 190, 200) for g in gv.GAME_IDS], model=arm)[1]
+
+
+def test_valid_flag_is_honoured():
+    ok, why = gv.validate_flag(valid_flag(), current_verdict(), CURRENT)
+    assert ok, why
+    f = json.loads(valid_flag())
+    assert "ACCURACY gate only" in f["scope"] and set(f["inputs"]) == set(gv.GAME_IDS)
+
+
+def test_flag_with_stale_inputs_is_ignored():
+    cur = {**CURRENT, NIA: inputs(NIA, labels_sha256="changed")}
+    ok, why = gv.validate_flag(valid_flag(), current_verdict(), cur)
+    assert not ok and NIA in why
+
+
+def test_flag_whose_recomputed_verdict_no_longer_passes_is_ignored():
+    now = current_verdict(records=[rec(ARM, g, 100, 200) for g in gv.GAME_IDS])
+    ok, why = gv.validate_flag(valid_flag(), now, CURRENT)
+    assert not ok and "does not pass" in why
+
+
+@pytest.mark.parametrize("arm", ["B", "champion"])
+def test_unrelated_arm_flag_is_ignored(arm):
+    f = json.loads(valid_flag())
+    f["arm"] = arm
+    ok, why = gv.validate_flag(json.dumps(f), {"model": arm}, CURRENT)
+    assert not ok and "not selectable" in why
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "B_selB pooled in frame 570/600 = 0.950 >= 0.90", "{not json", "[]", "null"],
+)
+def test_garbage_or_legacy_flag_is_ignored(text):
+    ok, _ = gv.validate_flag(text, current_verdict(), CURRENT)
+    assert not ok
+
+
+def test_flag_missing_a_game_is_ignored():
+    f = json.loads(valid_flag())
+    del f["inputs"][CHI]
+    ok, why = gv.validate_flag(json.dumps(f), current_verdict(), CURRENT)
+    assert not ok and "three holdouts" in why
+
+
+# ------------------------------------------------------------------ I/O binding on disk
+
+
+def _chain(tmp: Path, name: str, cam: str = "cam") -> Path:
+    wd = tmp / "chain" / ARM / name
+    wd.mkdir(parents=True)
+    (wd / "detections.json").write_text(
+        json.dumps({"n_frames": 4, "model": {"source": "path"}})
+    )
+    (wd / "trajectory.json").write_text("{}")
+    (wd / "camera_path.json").write_text(cam)
+    return wd
+
+
+def test_chain_record_adopt_then_ok_then_mismatch(tmp_path):
+    wd = _chain(tmp_path, f"{CHI}__h1")
+    ins = {"model": ARM, "selector_path": None, "zoom": None}
+    assert gv.check_chain(wd, ins) == ("adopt", [])
+    gv.write_chain_record(wd, ins)
+    assert gv.check_chain(wd, ins) == ("ok", [])
+    # an input changes
+    state, keys = gv.check_chain(wd, {**ins, "zoom": 1.2})
+    assert state == "mismatch" and keys == ["inputs.zoom"]
+    # an output changes under the same inputs
+    (wd / "camera_path.json").write_text("other")
+    state, keys = gv.check_chain(wd, ins)
+    assert state == "mismatch" and keys == ["outputs.camera_path.json"]
+
+
+def test_score_inputs_track_every_kind_on_disk(tmp_path):
+    truth = tmp_path / gv.truth_set_name(CHI)
+    truth.mkdir()
+    (truth / "manifest.json").write_text("{}")
+    sel = tmp_path / "sel.npz"
+    sel.write_bytes(b"s1")
+    wd = _chain(tmp_path, f"{CHI}__h1")
+    assert gv.score_inputs(truth, [wd]) is None  # unbound: no chain_inputs.json yet
+    ins = {
+        "selector_path": str(sel),
+        "selector_sha256": gv.sha256_file(sel),
+        "zoom": None,
+        "detector_onnx_sha256": "o",
+    }
+    gv.write_chain_record(wd, ins)
+    a = gv.score_inputs(truth, [wd])
+    assert a["labels_sha256"] is None
+    # truth changes: the score's fingerprint changes
+    for change in (
+        lambda: (truth / "labels.json").write_text("[1]"),
+        lambda: (truth / "manifest.json").write_text('{"x": 1}'),
+    ):
+        before = gv.score_inputs(truth, [wd])
+        change()
+        after = gv.score_inputs(truth, [wd])
+        assert after is not None and after != before
+    # chain changes after the chain ran: the chain is stale, so no score can bind to it
+    for change in (
+        lambda: sel.write_bytes(b"s2"),
+        lambda: (wd / "camera_path.json").write_text("cam2"),
+        lambda: (wd / "detections.json").write_text(
+            json.dumps({"n_frames": 4, "model": {"source": "x"}})
+        ),
+    ):
+        gv.write_chain_record(wd, {**ins, "selector_sha256": gv.sha256_file(sel)})
+        assert gv.score_inputs(truth, [wd]) is not None
+        change()
+        assert gv.score_inputs(truth, [wd]) is None
+    # re-recorded (as gate_run does after re-running the chain), it binds again with new hashes
+    gv.write_chain_record(wd, {**ins, "selector_sha256": gv.sha256_file(sel)})
+    b2 = gv.score_inputs(truth, [wd])
+    assert b2 is not None and b2 != a
+
+
+def test_evaluate_and_flag_file_end_to_end(tmp_path):
+    scores = tmp_path / "scores"
+    scores.mkdir()
+    for name, r in ALL_PASS:
+        (scores / name).write_text(json.dumps(r))
+    (scores / "B_selB__heat__2026.06.07_vs_BU15_-_Flaitz_away.json").write_text(
+        json.dumps(score(ARM, "heat__2026.06.07_vs_BU15_-_Flaitz_away", 0, 200))
+    )
+    stale_dir = scores / "stale" / "x"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / gv.score_filename(ARM, CHI)).write_text(
+        "{}"
+    )  # set-aside files are never read
+
+    def inputs_for(model, gid):
+        return CURRENT[gid]
+
+    _, v, cur = gv.evaluate(ARM, scores, inputs_for)
+    assert v["passes"] and (v["k"], v["n"]) == (570, 600)
+    flag = tmp_path / "PASS_B_selB"
+    flag.write_text(json.dumps(gv.flag_payload(v, cur, "s", "t")))
+    assert gv.check_flag_file(flag, scores, inputs_for)[0]
+    (tmp_path / "PASS_B").write_text(flag.read_text().replace('"B_selB"', '"B"'))
+    assert not gv.check_flag_file(tmp_path / "PASS_B", scores, inputs_for)[0]
+    (tmp_path / "PASS_old").write_text("B_selB pooled in frame 570/600")
+    assert not gv.check_flag_file(tmp_path / "PASS_old", scores, inputs_for)[0]
+    # a renamed copy of a valid flag does not count
+    (tmp_path / "PASS_B_selB.bak").write_text(flag.read_text())
+    ok, why = gv.check_flag_file(tmp_path / "PASS_B_selB.bak", scores, inputs_for)
+    assert not ok and "does not match its arm" in why
+    # inputs unavailable now (e.g. the chain went stale)
+    ok, why = gv.check_flag_file(
+        flag, scores, lambda m, g: None if g == CHI else CURRENT[g]
+    )
+    assert not ok and "unavailable" in why
+    (scores / gv.score_filename(ARM, CHI)).unlink()
+    assert not gv.check_flag_file(flag, scores, inputs_for)[0]
+
+
+def test_gate_inputs_for_needs_every_half_bound(tmp_path):
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    for h in (1, 2):
+        (clips / f"{CHI}__h{h}.mp4").write_bytes(b"")
+    truth = tmp_path / "fl" / gv.truth_set_name(CHI)
+    truth.mkdir(parents=True)
+    (truth / "manifest.json").write_text("{}")
+    f = gv.gate_inputs_for(tmp_path / "chain", clips, tmp_path / "fl")
+    assert f(ARM, CHI) is None  # no chains
+    w1 = _chain(tmp_path, f"{CHI}__h1")
+    gv.write_chain_record(w1, {"selector_path": None, "zoom": None})
+    assert f(ARM, CHI) is None  # h2 missing
+    w2 = _chain(tmp_path, f"{CHI}__h2")
+    gv.write_chain_record(w2, {"selector_path": None, "zoom": None})
+    got = f(ARM, CHI)
+    assert set(got["halves"]) == {f"{CHI}__h1", f"{CHI}__h2"}
+    assert f(ARM, SPC) is None  # no clips for that game here

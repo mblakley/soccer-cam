@@ -1,0 +1,276 @@
+"""Release-gate scoring (CPU). Every 10 min: score each model x game whose chain is complete and
+bound (chain_inputs.json) and whose truth set has 200 labels; log SCORE and POOLED lines.
+
+Every score is bound to its inputs (training/cli/gate_verdict.py): the truth manifest and labels,
+each half's detections, detector, selector, camera path and step settings. On every pass the
+inputs are recomputed; a score whose inputs changed is moved to scores/stale/<ts>/ (never
+deleted) and re-scored. A verdict needs exactly one valid score per approved holdout, read from
+inside each file. Only a selectable arm (B_selB, A_selA) can get PASS_<model>: a JSON flag with
+the per-game k/n, the fingerprints and this scorer's sha256, written when the pooled in-frame
+share over exactly the three validated holdouts is >= 0.90 (DECISIONS 2026-12-04, confirmed by
+Mark 2026-12-05). The flag is the ACCURACY gate only. The Wilson 95% interval and the
+information-only arms are logged for information. Runs until B and B_selB are scored."""
+
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, r"G:\pipeline_work\test\gate\repo")
+from training.cli import gate_verdict as gv  # noqa: E402
+
+GATE = Path(r"G:\pipeline_work\test\gate")
+REPO = GATE / "repo"
+PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
+LOG = GATE / "gate_score.log"
+CLIPS, CHAIN, SCORES = GATE / "clips", GATE / "chain", GATE / "scores"
+FL = Path(r"D:\training_data\far_label")
+MODELS = (
+    "B",
+    "B_cal",
+    "B_selB",
+    "C",
+    "champion",
+    "A_v7",
+    "A_selA",
+    "B_heur",
+    "B_selB_z100",
+    "B_selB_z110",
+    "B_selB_z120",
+)
+# Only these arms can pass (write PASS_<model>, which also skips arm A's gate run): the release
+# model must be clean end to end (Mark 2026-12-05), and selector v7 was not trained on clean labels.
+# Every other model is scored for information only: B (raw + v7, known-invalid), B_cal (v7),
+# champion (the current model + v7, the baseline; Niagara and Chili only), A_v7 (v7), C (v7;
+# fallback, re-arm if needed), B_heur (no learned selector) and B_selB_z* (zoom_scale curve).
+SELECTABLE = ("B_selB", "A_selA")
+INFO_ONLY = tuple(m for m in MODELS if m not in SELECTABLE)
+GAMES = [
+    (
+        "heat__2026.05.31_vs_Spencerport_gold_2_away",
+        r"F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)",
+    ),
+    (
+        "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
+        r"F:\Heat_2012s\2026.07.12 - vs Niagara Falls Soccer Club (away)",
+    ),
+    (
+        "heat__2026.07.06_vs_Chili_Vortex_away",
+        r"F:\Heat_2012s\2026.07.06 - vs Chili Vortex (away)",
+    ),
+]
+assert tuple(g for g, _ in GAMES) == gv.GAME_IDS and SELECTABLE == gv.SELECTABLE
+GDIR = dict(GAMES)
+INPUTS_FOR = gv.gate_inputs_for(CHAIN, CLIPS, FL)
+SCORER_SHA = gv.sha256_json(
+    {
+        "gate_score": gv.sha256_file(__file__),
+        "gate_verdict": gv.sha256_file(gv.__file__),
+    }
+)
+ENV = {
+    **os.environ,
+    "PYTHONPATH": str(REPO),
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONUTF8": "1",
+    "CUDA_VISIBLE_DEVICES": "",
+}
+SCORES.mkdir(parents=True, exist_ok=True)
+
+
+def log(m):
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {m}\n")
+
+
+def n_labels(gid):
+    p = FL / f"{gid}__render_gate_truth" / "labels.json"
+    return len(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else 0
+
+
+def chain_wds(model, gid):
+    clips = sorted(CLIPS.glob(f"{gid}__h*.mp4"))
+    wds = [CHAIN / model / c.stem for c in clips]
+    return (
+        wds if clips and all((w / "camera_path.json").exists() for w in wds) else None
+    )
+
+
+def gpu_queue_running():
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", "(Get-ScheduledTask gpu_queue).State"],
+        capture_output=True,
+        text=True,
+    )
+    return r.stdout.strip() == "Running"
+
+
+log(f"START scorer (sha {SCORER_SHA[:12]}; verdict module {gv.__file__})")
+said = set()
+
+
+def once(key, msg):
+    """Log a line once per distinct state, so a 10-min loop does not repeat itself."""
+    if key not in said:
+        said.add(key)
+        log(msg)
+
+
+def set_aside(names, why):
+    d = SCORES / "stale" / time.strftime("%Y%m%d_%H%M%S")
+    d.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        os.replace(SCORES / name, d / name)
+        log(f"STALE {name} -> {d.name}: {why}")
+
+
+def score_one(model, gid, cur):
+    out = SCORES / gv.score_filename(model, gid)
+    tmp = SCORES / (out.name + ".tmp")
+    wds = [CHAIN / model / c.stem for c in sorted(CLIPS.glob(f"{gid}__h*.mp4"))]
+    lf = GATE / "logs" / f"score_{model}_{gid}.log"
+    lf.parent.mkdir(exist_ok=True)
+    with open(lf, "w", encoding="utf-8") as fh:
+        r = subprocess.run(
+            [
+                PY,
+                "-u",
+                "-m",
+                "training.cli.render_gate",
+                "score",
+                "--game-dir",
+                GDIR[gid],
+                "--truth-dir",
+                str(FL / gv.truth_set_name(gid)),
+                "--work-dir",
+                *map(str, wds),
+                "--model",
+                model,
+                "--out",
+                str(tmp),
+            ],
+            cwd=REPO,
+            env=ENV,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+        )
+    if r.returncode != 0:
+        log(f"FAIL score {model} {gid} rc={r.returncode} (see {lf}); will not retry")
+        out.with_suffix(".failed").write_text(str(r.returncode))
+        tmp.unlink(missing_ok=True)
+        return False
+    after = INPUTS_FOR(model, gid)
+    if after != cur:
+        log(
+            f"RESCORE {model} {gid}: inputs changed while scoring ({gv.describe_mismatch(cur, after or {})})"
+        )
+        tmp.unlink(missing_ok=True)
+        return False
+    rec = json.loads(tmp.read_text(encoding="utf-8"))
+    if rec.get("model") != model or rec.get("game_id") != gid:
+        log(
+            f"FAIL score {model} {gid}: output names {rec.get('model')}/{rec.get('game_id')}"
+        )
+        tmp.unlink(missing_ok=True)
+        return False
+    rec["inputs"], rec["scorer_sha256"] = cur, SCORER_SHA
+    tmp.write_text(json.dumps(rec, indent=1))
+    os.replace(tmp, out)
+    log("SCORE " + lf.read_text(encoding="utf-8").strip().splitlines()[-1])
+    return True
+
+
+def wilson(k, n, z=1.96):
+    p = k / n
+    mid, half = (
+        p + z * z / (2 * n),
+        z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)),
+    )
+    return (mid - half) / (1 + z * z / n), (mid + half) / (1 + z * z / n)
+
+
+done = {}
+while True:
+    for model in MODELS:
+        sel, v, cur = gv.evaluate(model, SCORES, INPUTS_FOR)
+        if sel.stale:
+            set_aside(sel.stale, "inputs changed or unbound; re-scoring")
+            sel, v, cur = gv.evaluate(model, SCORES, INPUTS_FOR)
+        new = False
+        for gid in gv.GAME_IDS:
+            if gid in sel.valid or cur[gid] is None:
+                continue
+            out = SCORES / gv.score_filename(model, gid)
+            if out.with_suffix(".failed").exists():
+                continue
+            if out.exists():
+                once(
+                    ("problem", model, gid, tuple(sel.problems)),
+                    f"HOLD {model} {gid}: an invalid score is in place; not overwriting it: {sel.problems}",
+                )
+                continue
+            nl = n_labels(gid)
+            if nl < 200:
+                once(
+                    ("wait", model, gid, nl),
+                    f"WAIT labels {gid}: {nl}/200 ({model} chain ready and bound)",
+                )
+                continue
+            new = score_one(model, gid, cur[gid]) or new
+        if new:
+            sel, v, cur = gv.evaluate(model, SCORES, INPUTS_FOR)
+        if v["n"]:
+            lo, hi = wilson(v["k"], v["n"])
+            once(
+                ("pooled", model, v["k"], v["n"], len(v["games"])),
+                f"POOLED {model}: {v['k']}/{v['n']} = {v['k'] / v['n']:.3f} in frame over {len(v['games'])} valid "
+                f"holdouts (Wilson 95% {lo:.3f}-{hi:.3f}, information only)",
+            )
+        if v["complete"]:
+            once(
+                ("verdict", model, v["k"], v["n"], v["passes"]),
+                f"VERDICT {model}: {'PASS' if v['passes'] else 'no pass'} ({'; '.join(v['reasons']) or 'pooled >= 0.90'})",
+            )
+        elif sel.problems:
+            once(
+                ("noverdict", model, tuple(sel.problems)),
+                f"NO VERDICT {model}: {'; '.join(sel.problems)}",
+            )
+        flag = GATE / f"PASS_{model}"
+        if v["passes"]:
+            ok, why = (
+                gv.check_flag_file(flag, SCORES, INPUTS_FOR)
+                if flag.exists()
+                else (False, "absent")
+            )
+            if not ok:
+                body = gv.flag_payload(
+                    v, cur, SCORER_SHA, time.strftime("%Y-%m-%d %H:%M:%S")
+                )
+                tmpf = GATE / f"PASS_{model}.tmp"
+                tmpf.write_text(json.dumps(body, indent=1))
+                if flag.exists():
+                    os.replace(
+                        flag,
+                        GATE
+                        / f"PASS_{model}.superseded_{time.strftime('%Y%m%d_%H%M%S')}",
+                    )
+                os.replace(tmpf, flag)
+                log(
+                    f"PASS {model} clears the ACCURACY gate: pooled {v['k']}/{v['n']} over the three holdouts "
+                    f"(was: {why}). Release also needs the shipping configuration and Mark's review."
+                )
+        elif flag.exists():
+            once(
+                ("badflag", model, v["k"], v["n"]),
+                f"FLAG {flag.name} is not backed by a passing verdict now; "
+                "gate_run re-validates it and will ignore it",
+            )
+        done[model] = v["complete"]
+    if all(done.get(m) for m in ("B", "B_selB")) and not gpu_queue_running():
+        log("DONE scorer: B and B_selB have verdicts on all three holdouts")
+        sys.exit(0)
+    time.sleep(600)
