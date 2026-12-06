@@ -3643,6 +3643,24 @@ receipt. A reel whose result never got through is listed again every minute unti
 Rejected: searching the channel's uploads for the reel (an upload can take minutes to appear in
 the listing, and the search costs quota); uploading after a failed lookup (the old behaviour).
 
+**One upload per render, found again by its tag (2026-12-06, later the same day).** A saved session
+can't settle every case: it expires, its answer can be lost, a receipt can be corrupt, and after a
+lapse another install renders the reel with no receipt at all. A 404 on an expired session doesn't
+prove YouTube never took the last bytes. So every upload carries a tag naming its reel and render,
+and before any new upload the channel's uploads playlist is read (`playlistItems.list` and
+`videos.list`, two quota units per 50 uploads) for that tag; a video found there is used, unless
+YouTube rejected it or it is the version a re-render replaces. The receipt is keyed by the render
+(clips, offsets, kind of source, renderer version), not by the sources' times, so touching a source
+no longer hides an accepted upload; a rejection is recorded in the receipt rather than relying on
+deleting it. Tags, not the description: a description is public. Never deleted: duplicates are
+used or logged, never removed from YouTube. Reels upload in 8 MiB chunks with the claim checked
+after each, so an upload stops within a chunk of losing the reel. What remains: a video takes a
+moment to appear in the uploads playlist, so a run that lost the answer and finds nothing waits
+about two minutes, looking again, before uploading; a stop in the seconds between YouTube taking a
+video and it appearing there, followed by a restart after the session expired and the wait, could
+still upload twice. Rejected: searching with `search.list` (100 units a call, slower to index);
+deleting duplicates (never done automatically).
+
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a
 lapsed reel's earlier uploads (never auto-deleted).

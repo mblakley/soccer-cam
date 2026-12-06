@@ -343,10 +343,17 @@ class TTTWorkSource(IWorkSource):
                 self._camera_for(item),
                 self._machine(),
             )
-            if isinstance(claimed, dict) and claimed.get("claim_id"):
-                self._reel_claim[item.id] = str(claimed["claim_id"])
-            else:
-                self._reel_claim.pop(item.id, None)
+            self._reel_claim.pop(item.id, None)
+            if claimed is None:
+                return None
+            if not (isinstance(claimed, dict) and claimed.get("claim_id")):
+                # Every report names the claim it renders under; without one TTT can't tell
+                # this run from a later claim's, so nothing is rendered or uploaded.
+                raise RuntimeError(
+                    f"TTT gave reel {item.id} no claim token; this install needs a newer"
+                    " Team Tech Tools to render reels"
+                )
+            self._reel_claim[item.id] = str(claimed["claim_id"])
             return claimed
         if item.kind == PROCESS_RECORDING:
             # Sent with this install's id: a job is for one install. 409: it is

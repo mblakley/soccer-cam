@@ -37,6 +37,7 @@ def _client(signed_in=True):
     for method in _LISTS.values():
         getattr(c, method).return_value = []
     c.get_recorded_clip_requests.return_value = []
+    c.claim_highlight.return_value = {"id": "w-1", "claim_id": "claim-0"}
     return c
 
 
@@ -888,7 +889,7 @@ async def test_listing_and_claiming_reels_send_this_installs_id():
     client.get_pending_highlights.assert_called_once_with(
         "cam-xyz", "m-1", include_claimed=True
     )
-    client.claim_highlight.return_value = {"id": "w-1"}
+    client.claim_highlight.return_value = {"id": "w-1", "claim_id": "claim-1"}
     await source.claim(_item(HIGHLIGHT_REEL))
     client.claim_highlight.assert_called_once_with("w-1", "cam-xyz", "m-1")
 
@@ -967,5 +968,17 @@ async def test_every_reel_report_carries_the_claim_it_renders_under():
     assert client.fail_highlight.call_args.args[3] == "claim-1"
 
     # Settled: a later run claims afresh.
+    await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
+    assert client.update_highlight_progress.call_args.kwargs["claim_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_claim_without_a_token_renders_nothing():
+    """An older TTT claims without a token. Reports from that run couldn't be told from a later
+    claim's, so the claim is refused here instead of rendering unfenced."""
+    source, client = _source()
+    client.claim_highlight.return_value = {"id": "w-1"}
+    with pytest.raises(RuntimeError, match="no claim token"):
+        await source.claim(_item(HIGHLIGHT_REEL))
     await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
     assert client.update_highlight_progress.call_args.kwargs["claim_id"] is None

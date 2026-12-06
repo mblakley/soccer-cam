@@ -6,7 +6,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import google.oauth2.credentials
@@ -28,8 +28,40 @@ class YouTubeQuotaError(Exception):
 
 
 class UploadSessionUnknownError(Exception):
-    """A saved upload session's state couldn't be learned (network, auth, an unexpected
-    answer). The upload may have finished: don't start another one until it can be checked."""
+    """Whether an earlier upload finished couldn't be learned: a saved session's state, or the
+    channel's uploads (network, auth, an unexpected answer). It may have finished: nothing is
+    uploaded until it can be checked. ``retry_after``: seconds YouTube asked to wait, if any."""
+
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class UploadAbortedError(Exception):
+    """Raised by an ``on_progress`` callback to stop an upload between chunks (the caller no
+    longer holds the work it uploads for). The session stays resumable. ``conflict``: the
+    caller was told it lost the work; otherwise it couldn't confirm it still holds it."""
+
+    def __init__(self, message: str, *, conflict: bool):
+        super().__init__(message)
+        self.conflict = conflict
+
+
+# Reels are uploaded in chunks this size, so the caller can check it still holds the reel
+# between chunks; a 50 MiB chunk over a slow line could outlast the reel's lease.
+SMALL_UPLOAD_CHUNK = 8 * 1024 * 1024
+
+# How far back the uploads scan goes when there is no earlier attempt to bound it, in pages
+# of 50 uploads (two quota units a page).
+MARKED_SCAN_PAGES = 4
+
+
+def _retry_after(resp) -> float | None:
+    try:
+        value = resp.get("retry-after") if hasattr(resp, "get") else None
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 class _SessionNotingHttp:
@@ -67,9 +99,11 @@ def _session_state(http, session_uri: str, size: int) -> tuple[str, Any]:
     empty PUT with ``Content-Range: bytes */<size>``).
 
     Returns ("complete", video resource), ("partial", next byte offset) or ("gone", None) for
-    a session that no longer exists (404/410: expired or never finished). Anything else raises
-    UploadSessionUnknownError."""
+    a session that no longer exists (404/410). "gone" does not prove the upload never finished:
+    the caller looks for it on the channel before uploading again. Anything else, including an
+    answer that doesn't parse or a range outside the file, raises UploadSessionUnknownError."""
     import json as _json
+    import re as _re
 
     try:
         resp, content = http.request(
@@ -83,15 +117,34 @@ def _session_state(http, session_uri: str, size: int) -> tuple[str, Any]:
     status = getattr(resp, "status", None)
     if status in (200, 201):
         try:
-            return "complete", _json.loads(content)
+            video = _json.loads(content)
         except ValueError as exc:
             raise UploadSessionUnknownError("upload session answer unreadable") from exc
+        if not isinstance(video, dict) or not isinstance(video.get("id"), str):
+            raise UploadSessionUnknownError("upload session answer has no video id")
+        return "complete", video
     if status == 308:
         done = resp.get("range") if hasattr(resp, "get") else None
-        return "partial", (int(done.rsplit("-", 1)[1]) + 1) if done else 0
+        if not done:
+            return "partial", 0
+        match = _re.fullmatch(r"bytes=0-(\d+)", str(done).strip())
+        if not match or int(match.group(1)) + 1 > size:
+            raise UploadSessionUnknownError(f"upload session range unusable: {done!r}")
+        return "partial", int(match.group(1)) + 1
     if status in (404, 410):
         return "gone", None
-    raise UploadSessionUnknownError(f"upload session check answered {status}")
+    raise UploadSessionUnknownError(
+        f"upload session check answered {status}", retry_after=_retry_after(resp)
+    )
+
+
+def _published(item: dict) -> datetime | None:
+    value = (item.get("contentDetails") or {}).get("videoPublishedAt")
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
 class YouTubeUploadRejectedError(Exception):
@@ -880,6 +933,138 @@ class YouTubeUploader:
             return "present"
         return "discarded"
 
+    def confirm_upload(self, video_id: str) -> str:
+        """Check an upload saved earlier, as for a fresh one (``_confirm_upload_settled``):
+        "processed", "present" or "discarded"; raises YouTubeUploadRejectedError if YouTube
+        rejected it, and UploadSessionUnknownError if not signed in."""
+        if not self.youtube and not self.authenticate():
+            raise UploadSessionUnknownError("not signed in to YouTube")
+        return self._confirm_upload_settled(video_id)
+
+    def find_marked_uploads(
+        self, marker: str, since: datetime | None = None
+    ) -> list[dict]:
+        """This channel's uploads tagged ``marker``, newest first, as ``{"id", "status"}``
+        (``status`` is the video's uploadStatus).
+
+        Reads the uploads playlist (``playlistItems.list``, then ``videos.list`` for the tags:
+        a quota unit each per page of 50) back to a day before ``since`` (an earlier attempt's
+        time; the day covers clock skew), or ``MARKED_SCAN_PAGES`` pages without it. Any
+        failure raises UploadSessionUnknownError: the caller must not upload on a guess."""
+        try:
+            if not self.youtube and not self.authenticate():
+                raise UploadSessionUnknownError("not signed in to YouTube")
+            channels = (
+                self.youtube.channels().list(part="contentDetails", mine=True).execute()
+            )
+            uploads = channels["items"][0]["contentDetails"]["relatedPlaylists"][
+                "uploads"
+            ]
+            floor = since - timedelta(days=1) if since else None
+            found: list[dict] = []
+            token, pages = None, 0
+            while True:
+                page = (
+                    self.youtube.playlistItems()
+                    .list(
+                        part="contentDetails",
+                        playlistId=uploads,
+                        maxResults=50,
+                        pageToken=token,
+                    )
+                    .execute()
+                )
+                items = page.get("items") or []
+                ids = [i["contentDetails"]["videoId"] for i in items]
+                if ids:
+                    videos = (
+                        self.youtube.videos()
+                        .list(part="snippet,status", id=",".join(ids), maxResults=50)
+                        .execute()
+                    )
+                    by_id = {v.get("id"): v for v in videos.get("items") or []}
+                    for vid in ids:  # playlist order: newest first
+                        video = by_id.get(vid)
+                        if video and marker in (
+                            (video.get("snippet") or {}).get("tags") or []
+                        ):
+                            found.append(
+                                {
+                                    "id": vid,
+                                    "status": (video.get("status") or {}).get(
+                                        "uploadStatus"
+                                    ),
+                                }
+                            )
+                pages += 1
+                token = page.get("nextPageToken")
+                older = (
+                    floor is not None
+                    and bool(items)
+                    and all(
+                        _published(i) is not None and _published(i) < floor
+                        for i in items
+                    )
+                )
+                if not token or older or pages >= (40 if floor else MARKED_SCAN_PAGES):
+                    return found
+        except UploadSessionUnknownError:
+            raise
+        except HttpError as exc:
+            raise UploadSessionUnknownError(
+                f"couldn't read the channel's uploads: {exc}",
+                retry_after=_retry_after(getattr(exc, "resp", None)),
+            ) from exc
+        except Exception as exc:
+            raise UploadSessionUnknownError(
+                f"couldn't read the channel's uploads: {exc}"
+            ) from exc
+
+    def adopt_marked_upload(
+        self,
+        marker: str,
+        exclude: set[str],
+        since: datetime | None = None,
+        waits: tuple[float, ...] = (),
+    ) -> str | None:
+        """An earlier upload tagged ``marker`` to use instead of uploading again, or None.
+
+        Skips ``exclude`` (ids the caller knows are not this render's: rejected, or the
+        version a re-render replaces) and videos YouTube rejected or failed. Prefers a
+        processed one, then the oldest. Never deletes anything: extras are logged. ``waits``:
+        seconds to wait before scanning again when nothing is found (a new upload can take a
+        moment to appear in the uploads playlist)."""
+        for wait in (0.0, *waits):
+            if wait:
+                time.sleep(wait)
+            found = self.find_marked_uploads(marker, since)
+            usable = [
+                f
+                for f in found
+                if f["id"] not in exclude and f["status"] not in ("rejected", "failed")
+            ]
+            for f in found:
+                if f["id"] not in exclude and f not in usable:
+                    logger.warning(
+                        "An earlier upload of %s (%s) was %s by YouTube",
+                        marker,
+                        f["id"],
+                        f["status"],
+                    )
+            if usable:
+                processed = [f for f in usable if f["status"] == "processed"]
+                chosen = (processed or usable)[-1]["id"]
+                if len(usable) > 1:
+                    logger.warning(
+                        "%d uploads carry %s (%s); using %s and leaving the rest",
+                        len(usable),
+                        marker,
+                        ", ".join(f["id"] for f in usable),
+                        chosen,
+                    )
+                return chosen
+        return None
+
     def upload_video(
         self,
         video_path: str,
@@ -892,6 +1077,13 @@ class YouTubeUploader:
         on_video_id: Callable[[str], None] | None = None,
         session_uri: str | None = None,
         on_session: Callable[[str], None] | None = None,
+        *,
+        session_resumable: bool = True,
+        marker: str | None = None,
+        exclude_ids: set[str] | None = None,
+        scan_since: datetime | None = None,
+        scan_waits: tuple[float, ...] = (),
+        chunk_size: int = 50 * 1024 * 1024,
     ) -> str | None:
         """Upload a video to YouTube.
 
@@ -921,6 +1113,15 @@ class YouTubeUploader:
                 upload continues from where YouTube has it; gone (expired), a new upload
                 starts. If its state can't be learned, UploadSessionUnknownError is raised
                 and nothing is uploaded.
+            session_resumable: False when the file is not the one the session was sending
+                (cut again): a partly sent session is then abandoned (it can't become a
+                video without the rest) instead of continued with other bytes.
+            marker: A tag identifying this exact render. It is added to the upload's tags,
+                and before any new upload the channel's uploads are searched for it
+                (``adopt_marked_upload``, with ``exclude_ids``, ``scan_since`` and
+                ``scan_waits``): an earlier upload found there is used instead.
+            chunk_size: Bytes per resumable chunk; ``on_progress`` runs after each one and
+                may raise UploadAbortedError to stop between chunks.
 
         Returns:
             str: Video ID if upload was successful, None otherwise
@@ -996,9 +1197,9 @@ class YouTubeUploader:
 
             # Use resumable upload for reliable large file transfers
             logger.info("Using resumable upload")
-            media = MediaFileUpload(
-                video_path, resumable=True, chunksize=50 * 1024 * 1024
-            )
+            if marker:
+                body["snippet"]["tags"] = [*(tags or []), marker]
+            media = MediaFileUpload(video_path, resumable=True, chunksize=chunk_size)
 
             # Create the upload request
             request = self.youtube.videos().insert(
@@ -1012,12 +1213,33 @@ class YouTubeUploader:
                 if state == "complete":
                     logger.info("Upload session already finished: %s", value.get("id"))
                     response = value
-                elif state == "partial":
+                elif state == "partial" and session_resumable:
                     logger.info("Resuming upload session at byte %d", value)
                     request.resumable_uri = session_uri
                     request.resumable_progress = value
+                elif state == "partial":
+                    logger.warning(
+                        "Upload session was sending another cut; it can't finish, so it is"
+                        " left unfinished"
+                    )
                 else:
-                    logger.warning("Upload session expired; starting a new upload")
+                    logger.warning(
+                        "Upload session expired; looking for its upload on the channel"
+                    )
+            if (
+                response is None
+                and marker
+                and not getattr(request, "resumable_uri", None)
+            ):
+                adopted = self.adopt_marked_upload(
+                    marker, set(exclude_ids or ()), scan_since, scan_waits
+                )
+                if adopted:
+                    logger.info(
+                        "Found this render already on the channel: %s; not uploading again",
+                        adopted,
+                    )
+                    response = {"id": adopted}
             chunk_http = (
                 _SessionNotingHttp(http, on_session)
                 if on_session is not None
@@ -1052,6 +1274,8 @@ class YouTubeUploader:
                         if on_progress is not None:
                             try:
                                 on_progress(pct)
+                            except UploadAbortedError:
+                                raise
                             except Exception as cb_exc:
                                 logger.warning(
                                     "on_progress callback raised: %s", cb_exc
@@ -1062,6 +1286,8 @@ class YouTubeUploader:
                         on_progress(100)
                     except Exception as cb_exc:
                         logger.warning("on_progress final callback raised: %s", cb_exc)
+            except UploadAbortedError:
+                raise
             except HttpError as e:
                 reason = ""
                 # 429 is what the API actually returns when the project's
@@ -1154,8 +1380,8 @@ class YouTubeUploader:
             raise
         except YouTubeUploadRejectedError:
             raise  # permanent: the queue fails the item instead of retrying
-        except UploadSessionUnknownError:
-            raise  # the upload may exist: never start another on a guess
+        except (UploadSessionUnknownError, UploadAbortedError):
+            raise  # the upload may exist, or the caller stopped it: never go on on a guess
         except Exception as e:
             logger.error(f"Error uploading video {video_path}: {e}")
             return None

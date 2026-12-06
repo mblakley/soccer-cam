@@ -11,19 +11,30 @@ install holding it may claim again; a lapsed reel goes back to pending, and fail
 lapse. On this side (updated 2026-12-06):
 - **The poll lists this install's own unfinished reels** (`include_claimed`), and the persisted
   queue re-runs one that was in progress.
-- **A render receipt** (`highlights/receipts/<reel id>.json`, for the same clips) makes a resumed
-  run report an upload Team Tech Tools never recorded instead of uploading again, and upload a cut
-  still on disk instead of cutting again.
+- **A render receipt** (`highlights/receipts/<reel id>.json`) is keyed by the render: the clips,
+  their offsets, the kind of source and the renderer version (`RENDER_VERSION`), not the sources'
+  times. It makes a resumed run report an upload Team Tech Tools never recorded instead of
+  uploading again, and upload a cut still on disk instead of cutting again.
   - **The YouTube upload session** is saved in it once YouTube opens the session and before any
-    byte is sent. After a stop, the next run asks YouTube about that session (finished: its id is
-    used; partly sent: the upload continues; expired: a new one starts; no answer: it stops and
-    tries later) and never starts a second upload on a guess.
-  - The video id is noted as soon as YouTube assigns it. A rejected or discarded upload drops the
-    receipt, so a Retry cuts and uploads afresh.
-  - A receipt that is there but can't be read stops the run rather than reading as absent.
-- **Only the current claim uploads.** Every report carries the install's id and the claim's token;
-  right before uploading, a progress report must be accepted, and a refused one (409), a failed
-  check or a failed lookup stops the run before anything is uploaded.
+    byte is sent, and the attempt's start before that. After a stop, the next run asks YouTube
+    about that session: finished, its id is used; partly sent (same cut), the upload continues.
+  - **Every upload is tagged with its reel and render** (`soccercam-reel-<reel>-<render>`), and
+    before any new upload the channel's uploads are searched for that tag: an earlier upload found
+    there is used instead (an expired session, a lost answer, another install's run, a corrupt
+    receipt). When an attempt had no outcome, it looks again over about two minutes first.
+    Nothing is ever deleted from YouTube; extra copies are logged.
+  - A saved id whose processing check never finished is checked again before it is reported. A
+    rejected or discarded id is recorded in the receipt and never reported, reused or adopted.
+  - Nothing an earlier render left unrecorded is discarded (kept as `superseded`). A receipt that
+    is there but can't be read stops the run; a corrupt one is kept aside and the channel searched.
+  - When YouTube can't say whether an earlier upload finished, the reel is tried again later (no
+    sooner than YouTube asks), not failed.
+- **Only the current claim uploads.** A claim without a token is refused. Every report carries the
+  install's id and the claim's token; right before uploading, a progress report must be accepted,
+  and a refused one (409), a failed check or a failed lookup stops the run before anything is
+  uploaded. A refusal while cutting stops the cut. Reels upload in 8 MiB chunks, and after each
+  one TTT must take a progress report: a refusal, or ten minutes without TTT confirming the claim,
+  stops the upload before the next chunk (the session is kept).
 - **A reel whose result never got through** (its complete and fail reports both failed) is listed
   again every minute until it is settled or no longer listed.
 - **Cuts go to `highlights/<reel id>/`** and are pruned at startup 30 days after the result is

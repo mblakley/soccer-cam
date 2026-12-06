@@ -370,7 +370,7 @@ class TestStaleReceipts:
 
 
 class TestFailedIsReported:
-    """Codex review 2026-12-04: a checkpoint from an older version can't publish "ready"
+    """A checkpoint from an older version can't publish "ready"
     with no video."""
 
     @pytest.mark.asyncio

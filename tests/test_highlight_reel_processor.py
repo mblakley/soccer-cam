@@ -62,6 +62,7 @@ def _make_processor(tmp_path, *, work=None, youtube_uploader=None):
     if youtube_uploader is None:
         youtube_uploader = MagicMock()
         youtube_uploader.upload_video = MagicMock(return_value="YT_REEL_123")
+        youtube_uploader.confirm_upload = MagicMock(return_value="processed")
     # conftest.mock_file_system autouse-patches os.makedirs to a no-op, so the
     # concat task's makedirs(output_dir, exist_ok=True) silently does nothing —
     # create the highlights dir explicitly so file writes work.
@@ -484,7 +485,7 @@ async def test_a_render_whose_progress_ttt_refused_never_uploads(
 
     processor.youtube_uploader.upload_video.assert_not_called()
     assert work.called("complete") == [] and work.called("fail") == []
-    assert _receipt(tmp_path, "reel-refused")["rendered"]
+    stub_combine_videos.assert_not_called()  # the cut stopped at the refusal
     assert processor.unsettled_reels() == set()
 
 
@@ -1413,8 +1414,13 @@ async def test_a_receipt_that_cannot_be_written_does_not_fail_the_upload(
     worked into a failed reel, whose Retry would upload it again."""
     from video_grouper.task_processors import highlight_reel_processor as hrp
 
-    def _locked(*args, **kwargs):
-        raise PermissionError("file in use")
+    real_write = hrp.write_render_receipt
+
+    def _locked(storage_path, reel_id, data):
+        # The receipt can be written until YouTube has the video, then not.
+        if data.get("youtube_video_id"):
+            raise PermissionError("file in use")
+        real_write(storage_path, reel_id, data)
 
     monkeypatch.setattr(hrp, "write_render_receipt", _locked)
     _stage_recording(tmp_path, "game-A")
@@ -1444,7 +1450,8 @@ async def test_an_upload_youtube_discarded_is_cut_again_on_retry(
         _make_processor(tmp_path, work=first, youtube_uploader=uploader), _resume_reel()
     )
     assert _only(first, "fail")
-    assert _receipt(tmp_path) is None
+    assert _receipt(tmp_path)["rejected"] == ["YT_GONE001"]
+    assert "youtube_video_id" not in _receipt(tmp_path)
 
     trims = stub_trim_video.call_count
     second = _work(clips)
@@ -1577,20 +1584,20 @@ async def test_the_prune_runs_once_at_startup_after_the_saved_queue(tmp_path):
 
 def test_an_acknowledged_receipt_is_never_reused(tmp_path):
     """TTT has that result: a later render of the same clips cuts and uploads its own."""
-    import json
-
     from video_grouper.task_processors.highlight_reel_processor import (
-        read_render_receipt,
+        receipt_for_render,
     )
 
-    receipts = tmp_path / "highlights" / "receipts"
-    receipts.mkdir(parents=True)
-    (receipts / "reel-r.json").write_text(
-        json.dumps(
-            {"clips": [], "youtube_video_id": "YT", "acknowledged_at": "2026-12-05"}
-        )
-    )
-    assert read_render_receipt(str(tmp_path), "reel-r", []) == {}
+    saved = {
+        "render": "r1",
+        "youtube_video_id": "YT",
+        "rendered": "/cut.mp4",
+        "acknowledged_at": "2026-12-05",
+        "rejected": ["YTBAD"],
+    }
+    fresh = receipt_for_render(saved, "r1")
+    assert "youtube_video_id" not in fresh and "rendered" not in fresh
+    assert fresh["rejected"] == ["YTBAD"]  # a rejection outlives the render
 
 
 def _old(path):
@@ -1665,7 +1672,8 @@ async def test_a_rejected_upload_is_not_reported_on_retry(
         _make_processor(tmp_path, work=first, youtube_uploader=yt), _resume_reel()
     )
     assert len(first.called("fail")) == 1
-    assert _receipt(tmp_path) is None
+    assert _receipt(tmp_path)["rejected"] == ["YTREJECTED1"]
+    assert "youtube_video_id" not in _receipt(tmp_path)
 
     retry = _work(clips)
     processor = _make_processor(tmp_path, work=retry)
@@ -1738,7 +1746,7 @@ def test_a_receipt_that_cannot_be_read_stops_the_run_instead_of_reading_as_none(
 ):
     """It may record an upload: reading it as absent could upload the reel again."""
     from video_grouper.task_processors.highlight_reel_processor import (
-        read_render_receipt,
+        load_render_receipt,
     )
 
     receipts = tmp_path / "highlights" / "receipts"
@@ -1747,5 +1755,285 @@ def test_a_receipt_that_cannot_be_read_stops_the_run_instead_of_reading_as_none(
     with patch("pathlib.Path.read_text", side_effect=PermissionError("locked")):
         with patch("time.sleep"):
             with pytest.raises(PermissionError):
-                read_render_receipt(str(tmp_path), "reel-r", [])
-    assert read_render_receipt(str(tmp_path), "absent", []) == {}
+                load_render_receipt(str(tmp_path), "reel-r")
+    assert load_render_receipt(str(tmp_path), "absent") == {}
+
+
+# ---------------------------------------------------------------------------
+# Exactly one upload per render
+# ---------------------------------------------------------------------------
+
+
+def _stops_after_youtube_took_it(video_id):
+    """An upload YouTube accepted, then the service stops before anything else happens."""
+
+    def upload(*_a, on_video_id=None, **_kw):
+        on_video_id(video_id)
+        raise asyncio.CancelledError()
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=upload)
+    return yt
+
+
+async def _stopped_run(tmp_path, clips, yt):
+    with pytest.raises(asyncio.CancelledError):
+        await _drain(
+            _make_processor(tmp_path, work=_work(clips), youtube_uploader=yt),
+            _resume_reel(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_source_touched_after_the_upload_keeps_the_upload_record(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The source is rendered again at the same path (its time changes) after YouTube took the
+    reel. The upload is still this render's: it is checked and reported, not repeated."""
+    group = _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+    await _stopped_run(tmp_path, clips, _stops_after_youtube_took_it("YT_TAKEN01"))
+
+    for source in group.rglob("*.mp4"):
+        os.utime(source, (1, 1))
+    work = _work(clips)
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, _resume_reel())
+    processor.youtube_uploader.upload_video.assert_not_called()
+    processor.youtube_uploader.confirm_upload.assert_called_once_with("YT_TAKEN01")
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_TAKEN01"
+
+
+@pytest.mark.asyncio
+async def test_a_saved_upload_youtube_rejected_meanwhile_is_not_reported(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The run stopped after YouTube gave the id and before its processing check answered.
+    YouTube rejected the video meanwhile: the next run checks first, records the rejection and
+    uploads again, never reporting the rejected id."""
+    from video_grouper.utils.youtube_upload import YouTubeUploadRejectedError
+
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+    await _stopped_run(tmp_path, clips, _stops_after_youtube_took_it("YT_REJECT01"))
+
+    work = _work(clips)
+    processor = _make_processor(tmp_path, work=work)
+    processor.youtube_uploader.confirm_upload.side_effect = YouTubeUploadRejectedError(
+        "rejected", video_id="YT_REJECT01"
+    )
+    await _drain(processor, _resume_reel())
+    upload = processor.youtube_uploader.upload_video
+    upload.assert_called_once()
+    assert "YT_REJECT01" in upload.call_args.kwargs["exclude_ids"]
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_REEL_123"
+    assert "YT_REJECT01" in _receipt(tmp_path)["rejected"]
+
+
+@pytest.mark.asyncio
+async def test_every_upload_carries_this_renders_marker(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The uploader tags the video with the reel and render, and searches the channel for that
+    tag before any new upload (another install, or a lost receipt, may have uploaded it)."""
+    from video_grouper.task_processors.highlight_reel_processor import (
+        SMALL_UPLOAD_CHUNK,
+        render_identity,
+        upload_marker,
+    )
+
+    _stage_recording(tmp_path, "game-A")
+    work = _work({"reel-r": [_make_clip(0, "game-A")]})
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, _resume_reel())
+    kwargs = processor.youtube_uploader.upload_video.call_args.kwargs
+    assert kwargs["marker"].startswith(upload_marker("reel-r", ""))
+    assert len(kwargs["marker"]) <= 100  # YouTube drops longer tags
+    assert kwargs["chunk_size"] == SMALL_UPLOAD_CHUNK
+    assert kwargs["scan_waits"] == ()  # first attempt: one scan, no waiting
+    assert _receipt(tmp_path)["render"] in kwargs["marker"]
+    assert render_identity  # imported for the identity test below
+
+
+def test_the_render_identity_ignores_source_times_and_follows_the_renderer(
+    tmp_path, monkeypatch
+):
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    source = tmp_path / "game-raw.mp4"
+    source.write_bytes(b"x")
+    clips = [({"id": "c1", "start": 1.0, "end": 5.0}, str(source))]
+
+    def offsets(clip):
+        return clip["start"], clip["end"]
+
+    first = hrp.render_identity(clips, offsets)
+    os.utime(source, (1, 1))
+    source.write_bytes(b"xy")
+    assert hrp.render_identity(clips, offsets) == first
+    assert (
+        hrp.render_identity([({**clips[0][0], "end": 6.0}, str(source))], offsets)
+        != first
+    )
+    monkeypatch.setattr(hrp, "RENDER_VERSION", "stream-copy-2")
+    assert hrp.render_identity(clips, offsets) != first
+
+
+@pytest.mark.asyncio
+async def test_a_corrupt_receipt_is_kept_and_the_channel_is_searched_patiently(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """What it recorded is unknown: it may have been an accepted upload. The file is kept aside,
+    and the uploader searches the channel (waiting for a new upload to show) first."""
+    _stage_recording(tmp_path, "game-A")
+    receipts = tmp_path / "highlights" / "receipts"
+    receipts.mkdir(parents=True)
+    (receipts / "reel-r.json").write_text("{not json")
+    processor = _make_processor(
+        tmp_path, work=_work({"reel-r": [_make_clip(0, "game-A")]})
+    )
+    await _drain(processor, _resume_reel())
+    kwargs = processor.youtube_uploader.upload_video.call_args.kwargs
+    assert kwargs["scan_waits"] == processor.SCAN_WAITS
+    assert [p.name for p in receipts.glob("reel-r.unreadable-*")]
+
+
+@pytest.mark.asyncio
+async def test_an_attempt_with_no_outcome_searches_patiently_from_its_start(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The run stopped after the attempt was recorded and before any id came back."""
+    from datetime import datetime
+
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+
+    def stops(*_a, **_kw):
+        raise asyncio.CancelledError()
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=stops)
+    await _stopped_run(tmp_path, clips, yt)
+    attempted = _receipt(tmp_path)["attempted_at"]
+
+    processor = _make_processor(tmp_path, work=_work(clips))
+    await _drain(processor, _resume_reel())
+    kwargs = processor.youtube_uploader.upload_video.call_args.kwargs
+    assert kwargs["scan_waits"] == processor.SCAN_WAITS
+    assert kwargs["scan_since"] == datetime.fromisoformat(attempted)
+
+
+@pytest.mark.asyncio
+async def test_a_render_of_other_clips_keeps_the_earlier_unrecorded_upload(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """Clips changed after an upload TTT never recorded: that upload isn't this render's, and
+    its record is kept (never discarded) beside the new render's."""
+    _stage_recording(tmp_path, "game-A")
+    await _stopped_run(
+        tmp_path,
+        {"reel-r": [_make_clip(0, "game-A")]},
+        _stops_after_youtube_took_it("YT_OLDCLIPS"),
+    )
+    work = _work({"reel-r": [_make_clip(0, "game-A"), _make_clip(1, "game-A")]})
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, _resume_reel())
+    assert _only(work, "complete")[0]["youtube_video_id"] == "YT_REEL_123"
+    superseded = _receipt(tmp_path)["superseded"]
+    assert [s["youtube_video_id"] for s in superseded] == ["YT_OLDCLIPS"]
+
+
+class _RefusesUploadProgress(FakeWorkSource):
+    """Accepts the check before the upload, then refuses (409) upload progress."""
+
+    async def progress(self, item, step, pct=None, detail=None):
+        await super().progress(item, step, pct, detail)
+        if step == "uploading" and pct:
+            raise _Refused("409")
+
+
+@pytest.mark.asyncio
+async def test_an_upload_stops_between_chunks_once_ttt_refuses_the_claim(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The lease lapsed during the upload and another install may hold the reel: the upload
+    stops before its next chunk, and nothing is reported."""
+    from video_grouper.utils.youtube_upload import UploadAbortedError
+
+    _stage_recording(tmp_path, "game-A")
+    sent: list[int] = []
+
+    def chunked(*args, **_kw):
+        on_progress = args[6]
+        for pct in (10, 20, 30):
+            on_progress(pct)  # raises UploadAbortedError on a refusal
+            sent.append(pct)
+        return "YT_SHOULDNT"
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=chunked)
+    work = _RefusesUploadProgress(
+        details={"reel-r": {"clips": [_make_clip(0, "game-A")]}}
+    )
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    await _drain(processor, _resume_reel())
+    assert sent == []
+    assert work.called("complete") == [] and work.called("fail") == []
+    assert UploadAbortedError  # the uploader re-raises it between chunks
+
+
+@pytest.mark.asyncio
+async def test_an_upload_stops_when_ttt_has_not_confirmed_the_claim_for_too_long(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """Progress reports keep failing (not refused): past LEASE_GUARD_SECONDS the claim may have
+    lapsed, so the upload stops; the reel is tried again later, not failed."""
+    _stage_recording(tmp_path, "game-A")
+    sent: list[int] = []
+
+    def chunked(*args, **_kw):
+        on_progress = args[6]
+        for pct in (10, 20):
+            on_progress(pct)
+            sent.append(pct)
+        return "YT_SHOULDNT"
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=chunked)
+
+    class _Down(FakeWorkSource):
+        async def progress(self, item, step, pct=None, detail=None):
+            await super().progress(item, step, pct, detail)
+            if step == "uploading" and pct:
+                raise RuntimeError("TTT down")
+
+    work = _Down(details={"reel-r": {"clips": [_make_clip(0, "game-A")]}})
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    processor.LEASE_GUARD_SECONDS = -1
+    await _drain(processor, _resume_reel())
+    assert sent == []
+    assert work.called("fail") == [] and work.called("complete") == []
+    assert processor.unsettled_reels() == {"reel-r"}
+
+
+@pytest.mark.asyncio
+async def test_an_upload_whose_outcome_youtube_cant_tell_yet_is_retried_not_failed(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """YouTube couldn't say whether the earlier upload finished (503, Retry-After 120): the reel
+    is not failed, and isn't tried again before YouTube asked."""
+    from video_grouper.utils.youtube_upload import UploadSessionUnknownError
+
+    _stage_recording(tmp_path, "game-A")
+    yt = MagicMock()
+    yt.upload_video = MagicMock(
+        side_effect=UploadSessionUnknownError("503", retry_after=120)
+    )
+    work = _work({"reel-r": [_make_clip(0, "game-A")]})
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    await _drain(processor, _resume_reel())
+    assert work.called("fail") == []
+    assert processor.unsettled_reels() == {"reel-r"}
+
+    await _drain(processor, _resume_reel())
+    yt.upload_video.assert_called_once()  # not before the two minutes
