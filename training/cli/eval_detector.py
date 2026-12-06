@@ -153,6 +153,34 @@ def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
     return frames_cands, None, {}, None
 
 
+def load_checked_checkpoint(ckpt, expect_sha256: str, base=None, device="cpu"):
+    """Load ``ckpt`` from a private copy of bytes read once and checked against
+    ``expect_sha256`` (exit otherwise): the hash and the load see the same bytes, whatever
+    happens to the file in between. The copy sits in a fresh ``<name>.checked-*`` directory
+    beside the checkpoint and is removed after loading, also on failure."""
+    import hashlib
+    import shutil
+    import tempfile
+
+    from training.models.heatmap_net import load_detector_checkpoint
+
+    src = Path(ckpt).resolve()
+    blob = src.read_bytes()
+    got = hashlib.sha256(blob).hexdigest()
+    if got != expect_sha256.lower():
+        raise SystemExit(
+            f"{src}: sha256 {got[:12]}, not the expected {expect_sha256[:12]}; refusing"
+        )
+    tmp = Path(tempfile.mkdtemp(prefix=f"{src.name}.checked-", dir=src.parent))
+    try:
+        dst = tmp / src.name
+        dst.write_bytes(blob)
+        del blob
+        return load_detector_checkpoint(dst, base=base, device=device)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def gt_eval_frames(
     balls, novis, lo, hi, span_lo, span_hi, also_novis, play=None
 ) -> list[int]:
@@ -185,6 +213,13 @@ def main() -> None:
         "--ckpt",
         default=None,
         help="HeatmapNet checkpoint (or give --cands-jsonl for any other detector)",
+    )
+    ap.add_argument(
+        "--expect-ckpt-sha",
+        default=None,
+        help="with --ckpt: the checkpoint's sha256. Its bytes are read once, checked, and the "
+        "model loads from a private copy of exactly those bytes (removed after), so a file "
+        "replaced after the caller hashed it is refused, never loaded",
     )
     ap.add_argument(
         "--require-cuda",
@@ -459,7 +494,14 @@ def main() -> None:
         dev = "cuda" if torch.cuda.is_available() else "cpu"
         # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
         # encoding from its metadata — an explicit --base mismatch is a hard error.
-        model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
+        if args.expect_ckpt_sha:
+            model, _meta = load_checked_checkpoint(
+                args.ckpt, args.expect_ckpt_sha, base=args.base, device=dev
+            )
+        else:
+            model, _meta = load_detector_checkpoint(
+                args.ckpt, base=args.base, device=dev
+            )
 
         vrot = resolve_video_rotation(video, gj.get("video_rotation"))
         from training.data_prep.segment_decode import iter_frames_from_segments
