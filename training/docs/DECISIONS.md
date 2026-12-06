@@ -57,8 +57,8 @@ outline asked only for CUDA and the phase model only for DirectML.
   12.6.
 - **Two Docker images, so CPU users don't carry CUDA** (overnight decision, 2026-12-05, following
   Mark's rule to start with the most aggressive size optimisation). The default tags are a CPU
-  image: ONNX Runtime's CPU build on plain Ubuntu, capped at 0.94 GB (the old image's size). The
-  `-cuda` tags carry onnxruntime-gpu and the CUDA set above, capped at 2.10 GB (1.77 GB measured).
+  image: ONNX Runtime's CPU build on plain Ubuntu, 0.24 GB (the old image was 0.94 GB), capped at
+  0.30 GB. The `-cuda` tags carry onnxruntime-gpu and the CUDA set above, 1.79 GB, capped at 2.10 GB.
   In pyproject, Linux gets the CPU build from the default `ort-cpu` group, and the `cuda` extra
   swaps in onnxruntime-gpu; uv refuses to install both. On Linux a CPU-only runtime is therefore a
   choice, not a fallback: only Windows reports a runtime with no GPU provider.

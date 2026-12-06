@@ -37,7 +37,7 @@ jobs:
         include:
           - variant: cpu
             suffix: ""
-            max_bytes: 940000000
+            max_bytes: 300000000
           - variant: cuda
             suffix: "-cuda"
             max_bytes: 2100000000
