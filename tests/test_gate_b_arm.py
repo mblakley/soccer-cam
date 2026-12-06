@@ -6,6 +6,7 @@ the server (training, tile_policy_sim) are replaced by stubs."""
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -712,3 +713,148 @@ def test_choose_sets_the_record_aside_when_publication_does_not_verify(
         arm.choose()
     assert not arm.COMPLETE.exists()
     assert list(arm.COMPLETE.parent.glob(arm.COMPLETE.name + ".failed_*"))
+
+
+def _propose_game(tmp_path, gid):
+    gd = tmp_path / "game"
+    gd.mkdir()
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": gid,
+                "segments": [{"seg": "s0", "global_offset": 0, "w": 1200, "h": 700}],
+                "field_polygon": [[100, 300], [1100, 300], [1100, 600], [100, 600]],
+            }
+        )
+    )
+    rows = [
+        {"seg": "s0", "f": f, "a": "ball", "p": [500.0, 400.0], "src": "human"}
+        for f in (4, 8, 12, 16)
+    ]
+    (gd / "ball_labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return gd
+
+
+def test_props_propose_really_resumes_and_eval_detector_accepts_it(
+    tmp_path, monkeypatch
+):
+    """The real propose resume path, with selB_run's exact argument list (only the detector
+    and the decoder are stand-ins): a run cut off after 2 frames resumes and finishes; a rerun
+    of a complete file is a no-op; eval_detector then accepts the proposals. Before 677839a5
+    every resume of a fresh (non-legacy) file was refused."""
+    import numpy as np
+
+    from training.cli import clean_label_proposals as clp
+    from training.cli import eval_detector as ed
+    from training.data_prep import segment_decode
+
+    gid = "heat__2026.05.28_vs_Fairport_away"
+    gd = _propose_game(tmp_path, gid)
+
+    class _Det:
+        tile_px = 560
+        provenance = {"weights_sha256": "ab" * 32}
+
+        def detect(self, crops):
+            return [[(10.0, 10.0, 0.9, 6.0)] for _ in crops]
+
+    monkeypatch.setitem(clp.LABELERS, "rfdetr", lambda floor, w=None, v=None: _Det())
+    cut = {"after": 2}
+
+    def frames(game_dir, segs, todo, rot, hwaccel=True, strict=True):
+        for k, g in enumerate(todo):
+            if cut["after"] is not None and k == cut["after"]:
+                raise KeyboardInterrupt  # the run is killed mid-way
+            yield g, np.zeros((700, 1200, 3), np.uint8)
+
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", frames)
+    out = tmp_path / f"props_{gid}.jsonl"
+    argv = ["x", "propose", "--labeler", "rfdetr", "--variant", "Small", "--weights",
+            "w.pth", "--game-dir", str(gd), "--frames", "gt", "--floor", "0.05",
+            "--tile", "560", "--out", str(out)]  # fmt: skip
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(KeyboardInterrupt):
+        clp.main()
+    meta = Path(str(out) + ".meta.json")
+    assert not json.loads(meta.read_text())["complete"]
+    cut["after"] = None
+    clp.main()  # resumes the fresh file
+    m = json.loads(meta.read_text())
+    assert m["complete"] and "legacy_resumed" in m and not m["legacy_resumed"]
+    marks = [
+        json.loads(ln)["_frame"]
+        for ln in out.read_text().splitlines()
+        if "_frame" in ln
+    ]
+    assert sorted(marks) == [4, 8, 12, 16]
+    blob = out.read_bytes()
+    clp.main()  # a complete file: nothing re-run, still complete
+    assert out.read_bytes() == blob and json.loads(meta.read_text())["complete"]
+    assert ed.proposals_problems(out, out.read_bytes(), gid) == []
+    assert ed.proposals_problems(out, out.read_bytes(), "another_game")
+    assert ed.proposals_problems(out, blob + b"\n", gid)
+
+
+def test_eval_detector_refuses_unfinished_proposals(tmp_path):
+    from training.cli import eval_detector as ed
+
+    p = tmp_path / "p.jsonl"
+    p.write_text('{"_frame": 4, "n": 0}\n')
+    assert ed.proposals_problems(p, p.read_bytes(), "g")  # no record
+    Path(str(p) + ".meta.json").write_text(
+        json.dumps({"complete": False, "game_id": "g", "producer": {"x": 1}})
+    )
+    assert any(
+        "never finished" in s for s in ed.proposals_problems(p, p.read_bytes(), "g")
+    )
+
+
+def test_detect_keeps_a_current_record_and_survives_a_failed_rerun(arm, monkeypatch):
+    """Old code moved B_<gid>.done.json aside BEFORE propose ran, so a refused or failed re-run
+    left choose without its precondition, and a complete game was always re-run."""
+    monkeypatch.setattr(arm, "plan", lambda: None)
+    ck = arm.sg.sha256_file(arm.CKPT)
+    for gid in arm.FIT:
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
+        want = arm.detect_record(
+            gid, ck, arm.sg.sha256_file(arm.OUT / f"plan_{gid}.json")
+        )
+        out = arm.OUT / f"B_{gid}.jsonl"
+        out.write_text('{"_frame": 1, "n": 0}\n')
+        arm.sg.write_json_atomic(arm.OUT / f"B_{gid}.inputs.json", want)
+        arm.sg.write_json_atomic(
+            arm.OUT / f"B_{gid}.done.json",
+            {**want, "jsonl_sha256": arm.sg.sha256_file(out)},
+        )
+    runs = []
+    monkeypatch.setattr(arm, "run", lambda args, name, env=None: runs.append(name))
+    arm.detect()
+    assert runs == []  # every game complete and current: kept
+    g = next(iter(arm.FIT))
+    (arm.OUT / f"B_{g}.jsonl").write_text('{"_frame": 2, "n": 0}\n')  # stale now
+    before = (arm.OUT / f"B_{g}.done.json").read_bytes()
+
+    def refused(args, name, env=None):
+        raise SystemExit("propose refused")
+
+    monkeypatch.setattr(arm, "run", refused)
+    with pytest.raises(SystemExit):
+        arm.detect()
+    assert (arm.OUT / f"B_{g}.done.json").read_bytes() == before  # not withdrawn
+    assert not list(arm.OUT.glob(f"B_{g}.done.json.superseded_*"))
+
+
+def test_eval_detector_require_cuda_refuses_the_cpu(tmp_path, monkeypatch):
+    """051a's A dumps: old code silently ran the detector on the CPU when no GPU was visible."""
+    from training.cli import eval_detector as ed
+
+    # no GPU visible (a stand-in torch: the test venv may not carry torch)
+    fake = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["x", "--ckpt", str(tmp_path / "a.pt"), "--game-dir", str(tmp_path),
+         "--require-cuda"],
+    )  # fmt: skip
+    with pytest.raises(SystemExit, match="require-cuda"):
+        ed.main()

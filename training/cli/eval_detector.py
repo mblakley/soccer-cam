@@ -309,6 +309,12 @@ def main() -> None:
     import cv2
     import torch
 
+    if args.require_cuda and not torch.cuda.is_available():
+        # checked before any work: a gate item's GPU step never falls back to hours on the CPU
+        raise SystemExit(
+            "PRECONDITION FAILED: --require-cuda and no CUDA device is visible"
+        )
+
     from training.data_prep.heatmap_dataset import (
         _dewarp_mask_gray,
         _native_iso_warp,
@@ -415,10 +421,6 @@ def main() -> None:
             args, offs, eval_frames, geom, Candidate
         )
     else:
-        if args.require_cuda and not torch.cuda.is_available():
-            raise SystemExit(
-                "PRECONDITION FAILED: --require-cuda and no CUDA device is visible"
-            )
         dev = "cuda" if torch.cuda.is_available() else "cpu"
         # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
         # encoding from its metadata — an explicit --base mismatch is a hard error.
