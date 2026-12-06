@@ -590,7 +590,6 @@ class SoccerCamApp:
                 api_client=self._moment_api_client,
                 clip_processor=self.clip_processor,
                 poll_interval=self.poll_interval,
-                discover_legacy_highlights=not use_shared_session,
                 # TTT's work counter says when tags changed; a moment-tagging
                 # service of its own has none, so it is asked on a timer.
                 changes=self.remote_changes if use_shared_session else None,

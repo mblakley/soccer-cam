@@ -21,7 +21,6 @@ from video_grouper.task_processors.clip_processor import (
     UPLOAD_LEDGER_FILE,
     ClipProcessor,
     ClipUploadFailedError,
-    ServerUpdateFailedError,
     UploadLedger,
 )
 from video_grouper.task_processors.tasks.clips.clip_extraction_task import (
@@ -66,7 +65,6 @@ def _processor(tmp_path, uploader, api=None) -> ClipProcessor:
         api = MagicMock()
         api.get_clip = AsyncMock(return_value={"status": "generating"})
         api.update_clip = AsyncMock(return_value={})
-        api.update_highlight = AsyncMock(return_value={})
     return ClipProcessor(str(tmp_path), _config(), api, youtube_uploader=uploader)
 
 
@@ -256,82 +254,6 @@ class TestRestartAfterUpload:
         uploader.confirm_upload_settled.assert_not_called()
         assert _ready_ids(processor.api_client) == ["smoke-1"]
 
-    @pytest.mark.asyncio
-    async def test_a_highlight_is_not_uploaded_twice_either(self, tmp_path):
-        (tmp_path / "Reel.mp4").write_bytes(b"reel")
-
-        def highlight():
-            task = HighlightCompilationTask(
-                highlight_id="hhh-444",
-                title="Reel",
-                player_name="",
-                clip_local_paths=(),
-                output_dir=str(tmp_path),
-            )
-            object.__setattr__(task, "execute", AsyncMock(return_value=True))
-            return task
-
-        uploader = _uploader_that_accepts("yt-h", then=Crash())
-        first = _processor(tmp_path, uploader)
-        with pytest.raises(Crash):
-            await first.process_item(highlight())
-        uploader.upload_video.reset_mock()
-        second = _processor(tmp_path, uploader)
-        await second.process_item(highlight())
-
-        uploader.upload_video.assert_not_called()
-        ready = second.api_client.update_highlight.call_args
-        assert ready.kwargs["youtube_video_id"] == "yt-h"
-        assert UploadLedger(str(tmp_path)).get("highlight:hhh-444") is None
-
-    @pytest.mark.asyncio
-    async def test_a_highlight_with_no_video_is_failed_not_ready(self, tmp_path):
-        """No YouTube video (not connected, or discarded): the reel is failed, never
-        "ready" with nothing to watch."""
-        (tmp_path / "Reel.mp4").write_bytes(b"reel")
-        task = HighlightCompilationTask(
-            highlight_id="hhh-555",
-            title="Reel",
-            player_name="",
-            clip_local_paths=(),
-            output_dir=str(tmp_path),
-        )
-        object.__setattr__(task, "execute", AsyncMock(return_value=True))
-        processor = _processor(tmp_path, None)
-        await processor.process_item(task)
-        processor.api_client.update_highlight.assert_awaited_once_with(
-            "hhh-555", status="failed"
-        )
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "status, rebuilt", [("ready", False), ("generating", True)]
-    )
-    async def test_a_highlight_ttt_already_recorded_is_not_rebuilt(
-        self, tmp_path, status, rebuilt
-    ):
-        """Holistic review F8: TTT acknowledged the reel and its receipt was
-        cleared, then the process stopped before the queue let go of the task. The
-        restored task sees TTT already has it, so it isn't compiled and uploaded
-        again."""
-        (tmp_path / "Reel.mp4").write_bytes(b"reel")
-        task = HighlightCompilationTask(
-            highlight_id="hhh-444",
-            title="Reel",
-            player_name="",
-            clip_local_paths=(),
-            output_dir=str(tmp_path),
-        )
-        object.__setattr__(task, "execute", AsyncMock(return_value=True))
-        uploader = _uploader_that_accepts("yt-again")
-        processor = _processor(tmp_path, uploader)
-        processor.api_client.get_highlight = AsyncMock(
-            return_value={"id": "hhh-444", "status": status}
-        )
-        await processor.process_item(task)
-        assert uploader.upload_video.called is rebuilt
-        assert task.execute.await_count == (1 if rebuilt else 0)
-
 
 class TestUploaderReportsTheIdFirst:
     def test_the_id_is_reported_before_the_processing_check(self, tmp_path):
@@ -448,32 +370,8 @@ class TestStaleReceipts:
 
 
 class TestFailedIsReported:
-    """Codex review 2026-12-04: "failed" must reach the server, and a checkpoint from
-    an older version can't publish "ready" with no video."""
-
-    @pytest.mark.asyncio
-    async def test_a_failed_reel_the_server_did_not_record_is_retried(self, tmp_path):
-        task = HighlightCompilationTask(
-            highlight_id="hhh-666",
-            title="Reel",
-            player_name="",
-            clip_local_paths=(),
-            output_dir=str(tmp_path),
-        )
-        object.__setattr__(task, "execute", AsyncMock(return_value=False))
-        processor = _processor(tmp_path, None)
-        processor.ttt_retry_seconds = 0
-        processor.api_client.update_highlight = AsyncMock(return_value=None)
-        with pytest.raises(ServerUpdateFailedError):
-            await processor._process_highlight(task)
-        assert (
-            processor.api_client.update_highlight.await_count
-            == processor.highlight_report_attempts
-        )
-        # A short outage is waited out without redoing the reel.
-        processor.api_client.update_highlight = AsyncMock(side_effect=[None, None, {}])
-        await processor._process_highlight(task)
-        assert processor.api_client.update_highlight.await_count == 3
+    """Codex review 2026-12-04: a checkpoint from an older version can't publish "ready"
+    with no video."""
 
     @pytest.mark.asyncio
     async def test_an_old_ready_checkpoint_without_a_video_reports_failed(
@@ -609,14 +507,33 @@ def test_confirming_a_saved_upload_signs_in_first():
     poll.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_a_reel_update_answered_with_a_non_json_page_is_not_recorded():
-    """Codex review round 3: a gateway's 200 maintenance page is a failure (None), so
-    the "failed" report keeps retrying instead of leaving the loop."""
-    client = MomentApiClient.__new__(MomentApiClient)
-    resp = MagicMock()
-    resp.raise_for_status.return_value = None
-    resp.json.side_effect = ValueError("not JSON")
-    client._client = MagicMock()
-    client._client.patch = AsyncMock(return_value=resp)
-    assert await client.update_highlight("h-1", status="failed") is None
+class TestNoReelCompilationHere:
+    """Reels are rendered by HighlightReelProcessor. The compile path here served a
+    moment-tagging service signed in with a service key, which TTT's reel API never
+    accepted; it is gone, and nothing calls TTT's reel API from here."""
+
+    @pytest.mark.asyncio
+    async def test_a_compilation_left_in_a_saved_queue_is_dropped(self, tmp_path):
+        task = HighlightCompilationTask(
+            highlight_id="hhh-old",
+            title="Reel",
+            player_name="",
+            clip_local_paths=(),
+            output_dir=str(tmp_path),
+        )
+        object.__setattr__(task, "execute", AsyncMock(return_value=True))
+        api = MagicMock()
+        processor = _processor(tmp_path, MagicMock(), api)
+        await processor.process_item(task)
+        task.execute.assert_not_awaited()
+        processor.youtube_uploader.upload_video.assert_not_called()
+        assert [c for c in api.mock_calls if "highlight" in str(c)] == []
+
+    def test_the_client_has_no_reel_calls(self):
+        for name in (
+            "get_pending_highlights",
+            "get_highlight",
+            "get_highlight_clips",
+            "update_highlight",
+        ):
+            assert not hasattr(MomentApiClient, name), name
