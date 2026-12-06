@@ -249,6 +249,27 @@ def frozen(path, wd: Path):
     return str(dst)
 
 
+def require_source(start_from: str, stem: str) -> None:
+    """A chain that starts from another arm's outputs needs that arm's chain FINISHED and
+    bound: its chain_inputs.json present and its outputs still the ones it recorded. A source
+    still running, unfinished or replaced is a precondition failure (exit 3), never copied
+    (Codex round 3 #4: 014c could re-plan B_selB trajectories before 014 finished)."""
+    src = CHAIN / start_from / stem
+    rec_p = src / gv.CHAIN_INPUTS
+    if not (src / "camera_path.json").exists() or not rec_p.exists():
+        log(
+            f"PRECONDITION FAILED: {start_from} {stem} is unfinished; its chain must finish first"
+        )
+        sys.exit(3)
+    rec = json.loads(rec_p.read_text(encoding="utf-8"))
+    now = {f: gv.sha256_or_none(src / f) for f in gv.OUTPUTS}
+    if rec.get("outputs") != now:
+        log(
+            f"PRECONDITION FAILED: {start_from} {stem}'s outputs changed since its chain ran"
+        )
+        sys.exit(3)
+
+
 def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoom=None):
     """Product chain to plan_camera on each half clip. ``start_from`` = a model whose
     detections to reuse (selector swap: ball_select + plan_camera only). ``selector`` None = no
@@ -262,6 +283,8 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
         if not local.exists():
             os.link(clip, local)
         (wd / "gate_clip.json").write_text((CLIPS / f"{clip.stem}.json").read_text())
+        if start_from:
+            require_source(start_from, clip.stem)
         sel_in, map_in = selector, score_map
         if EXPECT:
             # verified published inputs (B_selB, A_selA, B_cal): hashed and used as one copy

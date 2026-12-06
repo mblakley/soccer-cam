@@ -483,3 +483,68 @@ def test_score_inputs_bind_the_render_gate_code(tmp_path, monkeypatch):
         lambda p: "other" if Path(p).name == "render_gate.py" else real(p),
     )
     assert gv.score_inputs(truth, [wd]) != a
+
+
+def _gate_run_defs(tmp_path):
+    """gate_run.py's functions, without running its command line (the script body starts at
+    ``which = sys.argv[1]``), with its gate paths moved under tmp_path."""
+    from pathlib import Path as _P
+
+    src = (_P(__file__).parents[1] / "training" / "gate" / "gate_run.py").read_text(
+        encoding="utf-8"
+    )
+    gate = (
+        'GATE = Path(r"G:' + chr(92).join(["", "pipeline_work", "test", "gate"]) + '")'
+    )
+    assert src.count(gate) == 1
+    src = src.replace(gate, f"GATE = Path(r{str(tmp_path / 'gate')!r})")
+    ns = {"__name__": "gate_run_defs"}
+    exec(compile(src.split("\nwhich = sys.argv[1]")[0], "gate_run.py", "exec"), ns)
+    ns["CHAIN"] = tmp_path / "chain"
+    ns["LOG"] = tmp_path / "gate_run.log"
+    return ns
+
+
+def test_a_chain_from_another_arm_waits_for_that_arm_to_finish(tmp_path):
+    """Codex round 3 #4: 014c re-planned B_selB's trajectories with no check that 014 had
+    finished them; a source still running or replaced is now exit 3, never copied."""
+    g = _gate_run_defs(tmp_path)
+    src = g["CHAIN"] / "B_selB" / "x__h1"
+    src.mkdir(parents=True)
+    (src / "detections.json").write_text("{}")
+    (src / "trajectory.json").write_text("{}")  # ball_select done, plan_camera not yet
+    with pytest.raises(SystemExit) as e:
+        g["require_source"]("B_selB", "x__h1")
+    assert e.value.code == 3
+    (src / "camera_path.json").write_text("cam")
+    gv.write_chain_record(src, {"model": "B_selB", "selector_path": None})
+    g["require_source"]("B_selB", "x__h1")
+    (src / "trajectory.json").write_text('{"replaced": 1}')
+    with pytest.raises(SystemExit) as e:
+        g["require_source"]("B_selB", "x__h1")
+    assert e.value.code == 3
+
+
+def test_verified_inputs_reach_the_chain_as_the_bytes_that_were_hashed(tmp_path):
+    """Codex round 3 #5b: gate_run hashed the published selector and score map, then passed
+    their paths; a file replaced in between reached the chain. The chain now gets a private
+    copy made from the one read that was hashed."""
+    import hashlib
+
+    g = _gate_run_defs(tmp_path)
+    pub = tmp_path / "selector_humanonly_B.npz"
+    pub.write_bytes(b"verified bytes")
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    cp = g["frozen"](str(pub), wd)
+    pub.write_bytes(b"replaced later")
+    assert open(cp, "rb").read() == b"verified bytes"
+    assert hashlib.sha256(b"verified bytes").hexdigest()[:16] in cp
+    assert g["frozen"](None, wd) is None
+    # a later run reuses the copy for the same bytes, and refuses a changed copy
+    pub.write_bytes(b"verified bytes")
+    assert g["frozen"](str(pub), wd) == cp
+    with open(cp, "wb") as f:
+        f.write(b"tampered")
+    with pytest.raises(SystemExit):
+        g["frozen"](str(pub), wd)

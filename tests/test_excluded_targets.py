@@ -2530,3 +2530,50 @@ def test_bench_accuracy_records_the_exclusion_list_its_truth_went_through(
         json.loads(capsys.readouterr().out.strip().splitlines()[-1])["excluded_targets"]
         == rec
     )
+
+
+def test_scorer_waits_for_scorable_rows_and_retries_a_failure_once_the_truth_changes(
+    tmp_path, monkeypatch
+):
+    """Codex round 3 #7: gate_score launched a score at 200 LABELLED frames (199 balls and one
+    not-visible), score refused it below 200 SCORABLE rows, and the .failed marker parked the
+    game for good. The scorer now counts scorable rows as score reads them, and a person's new
+    label re-opens a failed game."""
+    from training.cli import render_gate as rg
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    src = (Path(rg.__file__).parents[1] / "gate" / "gate_score.py").read_text(
+        encoding="utf-8"
+    )
+    gate = (
+        'GATE = Path(r"G:' + chr(92).join(["", "pipeline_work", "test", "gate"]) + '")'
+    )
+    assert src.count(gate) == 1
+    src = src.replace(gate, f"GATE = Path(r{str(tmp_path / 'gate')!r})")
+    ns = {
+        "__name__": "gate_score_defs",
+        "__file__": str(Path(rg.__file__).parents[1] / "gate" / "gate_score.py"),
+    }
+    exec(compile(src.split("\ndone = {}")[0], "gate_score.py", "exec"), ns)
+    gd = tmp_path / "game"
+    gd.mkdir()
+    (gd / "game.json").write_text(json.dumps({"game_id": GAME, "segments": _segs()}))
+    ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
+    nv = {"frame_idx": 200, "action": "not_visible", "x": None, "y": None, **_human(2)}
+    truth = _truth_set(tmp_path / "fl", [ok, nv])
+    ns["FL"], ns["GDIR"] = truth.parent, {GAME: str(gd)}
+    assert rg.labelled_frames(truth) == 2
+    assert ns["n_labels"](GAME) == 1  # scorable rows, as score counts them
+    (truth / "labels.json").rename(truth / "labels.json.aside")
+    assert ns["n_labels"](GAME) == 0
+    (truth / "labels.json.aside").rename(truth / "labels.json")
+    failed = tmp_path / "s.failed"
+    failed.write_text(
+        json.dumps({"rc": 1, "truth_labels_sha256": ns["truth_labels_sha"](GAME)})
+    )
+    assert ns["parked"](failed, GAME) is True  # same truth: not retried
+    (truth / "labels.json").write_text(json.dumps([ok, {**nv, "frame_idx": 200}, ok]))
+    assert ns["parked"](failed, GAME) is False  # new labels: retried, marker set aside
+    assert not failed.exists() and list(tmp_path.glob("s.failed.superseded_*"))
