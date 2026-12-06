@@ -2,6 +2,25 @@
 
 *Last updated: 2026-12-06 — linked files and viewport benchmarks must be re-made (producer record, label digest); release-gate truth read once, a person's rows on sampled frames only (DECISIONS (g), review gate round 3).*
 
+## 2026-12-06 15:25 — Release gate: the release candidate is built; 008c moves to a second GPU
+
+- **Queue.** 009 is on Niagara h1: 8,200 of 10,290 sampled frames at 14:35, at a steady 0.35
+  frames/s. Niagara h1 ends about 16:15. All of 009 ends about Mon 12-07 22:15 (39,375 frames
+  left at 14:35).
+- **Scope (Mark, 2026-12-06).** Safeguards cover correctness bugs and accidental held-out leaks
+  only. Human inputs (labels, polygons, phases, game metadata) are correct and frozen
+  (DECISIONS 2026-12-06).
+- **The release candidate P** (`gate/verdict-binding-with-clean-labels`) merges the gate's
+  branch with the clean-labels branch and is in review. B_selB stays the only release arm.
+- **The B_selB score needs no new detection on the gate games.** 014 re-selects 009's B
+  detections on the CPU. What remains on GPUs is 008b (server, after 009) and 008c, the dense
+  detection on the two fit games. 008c is about 22 h on the server's GTX 1060, so it runs
+  instead on the second machine's RTX 3060 Ti, in its weekday windows from Monday, in full
+  fp32, then is imported (EXP-BALL-79 operational amendment).
+- **Fold frames fixed.** The recipe folds now see the whole gate clip, pre-kickoff frames
+  included, as the live chain does (round 8).
+- **Waiting on:** reviews of round 10 and P, and the clean-labels branch's GO.
+
 ## 2026-12-06 12:00 — Release gate: round 7 in review; B's first score checked
 
 - **Queue.** 009 has been on Niagara h1 since 07:58 (old code), with h1 due about 16:00. 050
