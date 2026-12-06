@@ -2,6 +2,23 @@
 
 *Last updated: 2026-12-06 — linked files and viewport benchmarks must be re-made (producer record, label digest); release-gate truth read once, a person's rows on sampled frames only (DECISIONS (g), review gate round 3).*
 
+## 2026-12-06 12:00 — Release gate: round 7 in review; B's first score checked
+
+- **Queue.** 009 has been on Niagara h1 since 07:58 (old code), with h1 due about 16:00. 050
+  follows; 060 and the selector items stay held until the reviewed code is deployed.
+- **Round 7** (`fix/gate-verdict-binding` @ 43461f3a) is with the review gate. It answers all
+  round-6 findings:
+  - all six halves are bound by name, and existing records are re-verified;
+  - the detector ONNX is read once (`training/gate/pinned_chain.py`);
+  - B's checkpoint is compared from its checked bytes;
+  - the choose step runs once.
+  Real rehearsal complete; full suite 3524 passed.
+- **Spencerport is labelled** (200 frames). B scores 61/176 = 0.347 under the old scorer,
+  information only. It was checked visually and the score is real: of the 115 misses, 87 are
+  selection, 28 detection, 0 camera planning. Details in EXPERIMENTS EXP-GATE-SPC-CHECK, which
+  also records the black wedges in the rendered output. Niagara and Chili are next for Mark to
+  label.
+
 ## 2026-12-06 07:45 — Release gate: the reviewed code missed the window; B's chains resume as queued
 
 - **Queue.** 008e (B at 1120 px tiles over Spencerport) ends about 08:00. 009 then resumes
