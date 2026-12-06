@@ -211,7 +211,9 @@ async def test_a_render_that_stopped_resumes_on_its_install_without_a_second_upl
     uploader.upload_video.assert_called_once()
     done = _reel(ttt_client, reel["id"])
     assert (done["status"], done["youtube_video_id"]) == ("ready", "YTRESUME001")
-    assert not (a.storage / "highlights" / "receipts" / f"{reel['id']}.json").exists()
+    # TTT has the result: the receipt is kept, marked, only so the cut ages out.
+    kept = a.storage / "highlights" / "receipts" / f"{reel['id']}.json"
+    assert json.loads(kept.read_text("utf-8"))["acknowledged_at"]
 
 
 @pytest.mark.asyncio
