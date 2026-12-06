@@ -7,6 +7,43 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06: pipeline steps stay at normal priority, and the CPU keeps the serial decode; below-normal is opt-in
+
+**Decision (Mark, 2026-12-06): "Normal, CPU serial".** `[PIPELINE] step_priority` defaults to
+`normal`, and `ball_detect` on the CPU keeps the serial decode (A below). Option B stays
+available for a camera manager who opts in: `step_priority = below_normal`, and `decode_threads`
+in the `ball_detect` section.
+
+**Context.** Pipeline steps share the camera manager's own PC. CPU inference fills every core
+for the whole game. Measured on a 16-thread laptop (i7-1270P), 8K HEVC, 200 frames at stride 4,
+the heatmap model on the CPU at a 1920-wide band, with a 10 ms timer in a separate
+normal-priority process as the "PC stays usable" measure. Other sessions held the laptop at
+about 50% CPU throughout, so it was a busy PC.
+
+| | wall | timer lateness, median / p99 / max (ms) |
+|---|---|---|
+| idle | - | 0.4-0.6 / 6-12 / 13-21 |
+| today: serial decode, normal priority (3 runs) | 135-175 s | 0.7-12 / 76-111 / 214-357 |
+| decoding ahead, normal priority (5 runs) | 113-147 s | 27-28 / 72-163 / 201-382 |
+| serial decode, below-normal priority | 407 s | 0.6 / 21 / 96 |
+| decoding ahead (4 threads), below-normal priority | 714 s | 1.0 / 32 / 418 |
+
+Detections were byte-identical in every run.
+
+**The choice.**
+- **A (today):** steps at normal priority, serial decode on the CPU. The PC stays usable at the
+  median, but the 99th percentile is 76-111 ms: the model takes every core.
+- **B:** `step_priority = below_normal`, and `ball_detect` `decode_threads = 4` on the CPU.
+  Other apps come first: median about 1 ms, p99 20-30 ms. Processing yields to them, so on an
+  idle PC it should lose nothing, but on a busy PC a game takes 2.5-5.5x longer. That was not
+  measured on an idle PC: the laptop was never idle.
+
+**How to opt in to B.** Set `[PIPELINE] step_priority = below_normal`, and `decode_threads = 4`
+in the `ball_detect` step's section. The defaults stay as they are. The priority is the process's
+(Windows only: on Linux a niceness can't be raised back without privileges). It is held only
+while a step runs, not while it waits for a resource, and is reference-counted for steps that
+overlap.
+
 ## 2026-12-05: ball_detect processes camera files with missing timing, and records how much was estimated
 
 **Context.** Damaged camera recordings are normal in this product: a frame can arrive with no

@@ -185,6 +185,7 @@ class PipelineProcessor(QueueProcessor):
                 resource_manager=self.resource_manager,
                 recordings=self.integrations.recordings,
                 pipeline_preset=pipeline_preset,
+                step_priority=self.config.pipeline.step_priority,
             )
             result = await runner.run(item.input_path, item.output_path, ctx)
 

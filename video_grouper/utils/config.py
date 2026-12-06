@@ -1045,6 +1045,9 @@ def save_config(config: Config, config_path: Path):
                 "gpu_concurrency": str(value.gpu_concurrency),
                 "ram_heavy_concurrency": str(value.ram_heavy_concurrency),
             }
+            # Written only when set, so a later default still reaches this install.
+            if value.step_priority != "normal":
+                main["step_priority"] = value.step_priority
             if value.steps:
                 main["steps"] = ", ".join(value.steps)
             parser["PIPELINE"] = main
