@@ -60,7 +60,10 @@ def test_directml_asks_for_the_high_performance_hardware_gpu():
         ([CPU], [CPU], False, None),
     ],
 )
-def test_fallback_note(available, active, use_gpu, expect):
+def test_fallback_note(monkeypatch, available, active, use_gpu, expect):
+    # Windows rules: a CPU-only runtime there is always a fallback (on Linux it is
+    # the CPU image; see the platform test below).
+    monkeypatch.setattr(providers_mod.sys, "platform", "win32")
     session = MagicMock()
     session.get_providers.return_value = active
     note = providers.fallback_note("field detect", session, available, use_gpu)
