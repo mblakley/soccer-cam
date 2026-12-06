@@ -441,6 +441,7 @@ def score_rows(rows: list[dict], view_for) -> dict:
 
 
 def cmd_score(a) -> None:
+    from training.cli import gate_verdict as gv  # noqa: PLC0415
     from video_grouper.inference.field_geometry import field_lateral_yaw_extent
     from video_grouper.pipeline.steps.render import (
         RenderStepConfig,
@@ -451,6 +452,13 @@ def cmd_score(a) -> None:
         _resolve_geometry,
     )
 
+    # a release arm is scored only against a fully labelled truth set: the minimum is the
+    # code's, never the caller's (Codex: "--min-labels 1" gave a 3/3 release PASS)
+    if release_arm(a.model) and a.min_labels < RELEASE_MIN_LABELS:
+        raise SystemExit(
+            f"{a.model} is a release arm: --min-labels {a.min_labels} is below the release "
+            f"minimum {RELEASE_MIN_LABELS}; refusing"
+        )
     game_dir, truth = Path(a.game_dir), Path(a.truth_dir)
     gj = load_game(game_dir)
     segs = gj["segments"]
@@ -479,6 +487,15 @@ def cmd_score(a) -> None:
         raise SystemExit(
             f"{truth.name}: {truth_record['scorable_rows']} scorable labels < --min-labels "
             f"{a.min_labels}; not scoring a partly labelled set"
+        )
+    # what this score was computed from, by content: each half's detector, selector,
+    # detections and camera path (its chain_inputs.json, which must still match its outputs)
+    # and the truth set; pool recomputes it and refuses a score whose inputs have changed
+    inputs = gv.score_inputs(truth, [Path(w) for w in a.work_dir])
+    if inputs is None:
+        raise SystemExit(
+            "a chain is unfinished, unbound (no chain_inputs.json) or no longer matches its "
+            "recorded outputs/selector; refusing to score"
         )
     cfg = RenderStepConfig()
     out_w, out_h = cfg.render_output_width, cfg.render_output_height
@@ -518,6 +535,10 @@ def cmd_score(a) -> None:
         "truth": truth_record,
         "truth_set": truth.name,
         "truth_rows": truth_summary,
+        "min_labels": a.min_labels,
+        "truth_dir": str(truth.resolve()),
+        "work_dirs": [str(Path(w).resolve()) for w in a.work_dir],
+        "inputs": inputs,
     }
     Path(a.out).write_text(json.dumps(res, indent=1))
     c = res["counts"]
@@ -589,6 +610,22 @@ def require_poolable(scores: list[tuple[str, dict]]) -> None:
 # only these arms are clean end to end and can pass (DECISIONS 2026-12-05 (b)); every other
 # arm is scored for information only
 RELEASE_ARMS = ("B_selB", "A_selA")
+# labelled frames a release arm's truth set must score on each game (DECISIONS 2026-12-04:
+# Mark's 200 frames per gate game); fixed here, not by the caller
+RELEASE_MIN_LABELS = 200
+
+
+def release_arm(model: str) -> bool:
+    """True for a release arm; a name that contains one but is not exact is refused."""
+    if model in RELEASE_ARMS:
+        return True
+    near = [a for a in RELEASE_ARMS if a.lower() in model.lower()]
+    if near:
+        raise SystemExit(
+            f"{model!r} looks like release arm {near[0]} but is not named exactly; score it "
+            f"as {near[0]}"
+        )
+    return False
 
 
 def pool_verdict(model: str, games: set[str], rate: float) -> str:
@@ -596,23 +633,55 @@ def pool_verdict(model: str, games: set[str], rate: float) -> str:
     else is information, whatever its rate."""
     from training.cli.detr_arms import GATE_GAMES  # noqa: PLC0415
 
-    if model not in RELEASE_ARMS:
-        near = [a for a in RELEASE_ARMS if a.lower() in model.lower()]
-        if near:
-            raise SystemExit(
-                f"{model!r} looks like release arm {near[0]} but is not named exactly; score it "
-                f"as {near[0]}"
-            )
+    if not release_arm(model):
         return "information only (not a release arm, DECISIONS 2026-12-05 (b))"
     if games != set(GATE_GAMES):
         return f"information only (pooled over {len(games)} of the {len(GATE_GAMES)} gate games)"
     return "PASS" if rate >= GATE else "FAIL"
 
 
+def require_current(scores: list[tuple[str, dict]]) -> None:
+    """Every score must still describe the current state: its truth record equal to the truth
+    set read now, its chain inputs (detector, selector, detections, camera path, truth bytes)
+    equal to those recomputed now, and a release arm scored on at least the release minimum.
+    An old score, or one over replaced artifacts, is refused, never pooled."""
+    from training.cli import gate_verdict as gv  # noqa: PLC0415
+
+    for p, r in scores:
+        td, wds = r.get("truth_dir"), r.get("work_dirs")
+        if not td or not wds or not isinstance(r.get("inputs"), dict):
+            raise SystemExit(
+                f"{p}: no truth dir, chain dirs or chain inputs recorded (scored before scores "
+                "were bound to their chains); re-score"
+            )
+        _rows, now = load_truth_set(Path(td), r["game_id"])
+        if now != r.get("truth"):
+            raise SystemExit(
+                f"{p}: the truth set changed since this score ({td}); re-score"
+            )
+        cur = gv.score_inputs(Path(td), [Path(w) for w in wds])
+        if cur != r["inputs"]:
+            why = (
+                gv.describe_mismatch(r["inputs"], cur) if cur else "a chain is unbound"
+            )
+            raise SystemExit(
+                f"{p}: chain inputs changed since this score ({why}); re-score"
+            )
+        if release_arm(r["model"]) and (
+            int(r.get("min_labels") or 0) < RELEASE_MIN_LABELS
+            or int(r["truth"]["scorable_rows"]) < RELEASE_MIN_LABELS
+        ):
+            raise SystemExit(
+                f"{p}: release arm {r['model']} scored on fewer than {RELEASE_MIN_LABELS} "
+                "labels; refusing"
+            )
+
+
 def cmd_pool(a) -> None:
     by_model: dict[str, list[dict]] = {}
     loaded = [(p, json.loads(Path(p).read_text(encoding="utf-8"))) for p in a.scores]
     require_poolable(loaded)
+    require_current(loaded)
     for _p, r in loaded:
         by_model.setdefault(r["model"], []).append(r)
     for model, rs in by_model.items():

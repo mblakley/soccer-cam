@@ -2159,6 +2159,81 @@ def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_g
         rg.pool_verdict("b_selB_v1", every, 0.99)
 
 
+def test_a_release_arm_score_cannot_lower_the_label_minimum(tmp_path):
+    # Codex exclusion round 6 (V2): --min-labels was the caller's, so "score --min-labels 1"
+    # on a one-row truth set gave a release arm a 3/3 PASS
+    from types import SimpleNamespace
+
+    from training.cli import render_gate as rg
+
+    for model in ("B_selB", "A_selA"):
+        a = SimpleNamespace(model=model, min_labels=1, game_dir=str(tmp_path))
+        with pytest.raises(SystemExit, match="below the release minimum 200"):
+            rg.cmd_score(a)
+    a = SimpleNamespace(model="B_selB_quick", min_labels=1, game_dir=str(tmp_path))
+    with pytest.raises(SystemExit, match="not named exactly"):
+        rg.cmd_score(a)
+
+
+def test_pool_refuses_a_score_whose_truth_or_chain_changed_or_that_scored_few_labels(
+    tmp_path, monkeypatch
+):
+    # Codex exclusion round 6 (V2): a score named its model only, with no detector/selector/
+    # chain identity, and pool never re-read the truth: a score over replaced artifacts or an
+    # old truth pooled as current
+    from training.cli import gate_verdict as gv
+    from training.cli import render_gate as rg
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
+    truth = _truth_set(tmp_path / "t", [ok])
+    _, rec = rg.load_truth_set(truth, GAME)
+    wd = tmp_path / "chain" / "B" / f"{GAME}__h1"
+    wd.mkdir(parents=True)
+    (wd / "detections.json").write_text(json.dumps({"n_frames": 4, "model": {}}))
+    (wd / "trajectory.json").write_text("{}")
+    (wd / "camera_path.json").write_text("cam")
+    gv.write_chain_record(
+        wd, {"selector_path": None, "selector_sha256": None, "zoom": None}
+    )
+    s = {
+        "model": "B",
+        "game_id": GAME,
+        "scored": 1,
+        "truth": rec,
+        "min_labels": 200,
+        "truth_dir": str(truth),
+        "work_dirs": [str(wd)],
+        "inputs": gv.score_inputs(truth, [wd]),
+    }
+    rg.require_current([("s", s)])  # current: pooled
+    unbound = {k: v for k, v in s.items() if k not in ("inputs", "work_dirs")}
+    with pytest.raises(SystemExit, match="no truth dir, chain dirs or chain inputs"):
+        rg.require_current([("s", unbound)])
+    # a release arm on fewer than the release minimum of labels (this set has one)
+    with pytest.raises(SystemExit, match="fewer than 200 labels"):
+        rg.require_current([("s", {**s, "model": "B_selB"})])
+    # the chain's camera path replaced after scoring
+    (wd / "camera_path.json").write_text("cam2")
+    with pytest.raises(SystemExit, match="chain inputs changed"):
+        rg.require_current([("s", s)])
+    (wd / "camera_path.json").write_text("cam")
+    rg.require_current([("s", s)])
+    # a person relabels: the truth read now is not the one the score carries
+    (truth / "labels.json").write_text(json.dumps([{**ok, "x": 5.0}]))
+    with pytest.raises(SystemExit, match="truth set changed"):
+        rg.require_current([("s", s)])
+    # pool runs the check (an unbound score file is refused, not pooled)
+    f = tmp_path / "score.json"
+    f.write_text(json.dumps({**unbound, "counts": {"in": 1}}))
+    from types import SimpleNamespace
+
+    with pytest.raises(SystemExit, match="no truth dir"):
+        rg.cmd_pool(SimpleNamespace(scores=[str(f)]))
+
+
 def test_scorers_refuse_a_benchmark_with_nothing_to_score_and_replay_writes_its_report(
     tmp_path, monkeypatch
 ):
