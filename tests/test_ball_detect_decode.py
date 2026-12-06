@@ -7,10 +7,11 @@ threading and converted to BGR in the detection loop.
 
 import json
 import os
+import queue
 import sys
 import threading
-import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import numpy as np
@@ -56,14 +57,22 @@ def _reference_candidates(video_path, sess, polygon, **kw):
     return cands
 
 
-@pytest.fixture(scope="module")
-def moving_ball_video(tmp_path_factory):
-    """17 lossless frames of a ball crossing the field, a different frame each time."""
-    path = tmp_path_factory.mktemp("decode") / "moving.mkv"
+@pytest.fixture(scope="module", params=["ffv1", "libx264"])
+def moving_ball_video(tmp_path_factory, request):
+    """17 frames of a ball crossing the field, a different frame each time:
+    lossless intra-only (ffv1), and inter-predicted (H.264, where frame threads
+    decode frames in parallel)."""
+    codec = request.param
+    path = tmp_path_factory.mktemp("decode") / f"moving_{codec}.mkv"
     rng = np.random.default_rng(7)
     with av.open(str(path), "w") as container:
-        stream = container.add_stream("ffv1", rate=20)
-        stream.width, stream.height, stream.pix_fmt = 1920, 1200, "bgr0"
+        stream = container.add_stream(codec, rate=20)
+        stream.width, stream.height = 1920, 1200
+        if codec == "ffv1":
+            stream.pix_fmt = "bgr0"
+        else:
+            stream.pix_fmt = "yuv420p"
+            stream.options = {"g": "8", "bf": "2", "threads": "1"}
         for i in range(17):
             bgr = np.full((1200, 1920, 3), 20, np.uint8)
             bgr[200:1100:7, ::5] = rng.integers(0, 40, (129, 384, 3), dtype=np.uint8)
@@ -258,13 +267,35 @@ def test_read_ahead_must_hold_a_frame():
     assert not _decode_threads()
 
 
-def test_read_ahead_is_bounded():
+@pytest.fixture
+def put_blocked(monkeypatch):
+    """An event set the first time the decode thread finds the queue full, so a
+    test waits for that state instead of sleeping."""
+    blocked = threading.Event()
+
+    class WatchedQueue(queue.Queue):
+        def put(self, item, block=True, timeout=None):
+            try:
+                super().put(item, block, timeout)
+            except queue.Full:
+                blocked.set()
+                raise
+
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=WatchedQueue, Full=queue.Full, Empty=queue.Empty),
+    )
+    return blocked
+
+
+def test_read_ahead_is_bounded(put_blocked):
     container = FakeContainer()  # endless
     frames = decoded_frames(container, lambda i: True, 20.0, queue_frames=3)
     assert next(frames).index == 0
-    time.sleep(0.5)  # the decoder fills the queue and waits
+    assert put_blocked.wait(10), "the decoder never waited for room"
     # 1 handed out + 3 queued + 1 decoded and waiting for room.
-    assert container.decoded <= 5
+    assert container.decoded == 5
     frames.close()
     assert not _decode_threads()
 
@@ -275,33 +306,69 @@ def test_closing_early_stops_the_decoder():
     for frame in frames:
         if frame.index == 2:
             break
-    t0 = time.monotonic()
     frames.close()
-    assert time.monotonic() - t0 < 2
+    # close() returned, so the thread has been joined: nothing decodes any more.
     assert not _decode_threads()
-    stopped_at = container.decoded
-    time.sleep(0.3)
-    assert container.decoded == stopped_at
 
 
-def test_close_never_starts_another_read():
-    """A stop set while the decoder waits for room is seen before the next read."""
+def test_close_never_starts_another_read(monkeypatch):
+    """A stop that arrives just after the decoder queued a frame is seen before
+    its next read: closing never starts a new read of the file."""
+    events = []
+
+    class CapturedEvent(threading.Event):
+        def __init__(self):
+            super().__init__()
+            events.append(self)
+
+    class StopAfterSecondPut(queue.Queue):
+        def put(self, item, block=True, timeout=None):
+            super().put(item, block, timeout)
+            if getattr(item, "index", None) == 1:
+                events[0].set()  # close() lands right after this put
+
+    monkeypatch.setattr(
+        ball_detector,
+        "threading",
+        SimpleNamespace(Event=CapturedEvent, Thread=threading.Thread),
+    )
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=StopAfterSecondPut, Full=queue.Full, Empty=queue.Empty),
+    )
 
     class Counting(FakeContainer):
+        reads_after_stop = 0
+
         def decode(self, video=0):
             for frame in super().decode(video):
-                self.reads_after_stop += int(self.stopping)
+                self.reads_after_stop += int(events[0].is_set())
                 yield frame
 
-    container = Counting()
-    container.reads_after_stop, container.stopping = 0, False
-    frames = decoded_frames(container, lambda i: True, 20.0, queue_frames=1)
-    next(frames)
-    time.sleep(0.3)  # the decoder has filled the queue and waits to put the next
-    container.stopping = True
+    container = Counting()  # endless
+    frames = decoded_frames(container, lambda i: True, 20.0)
+    assert next(frames).index == 0
     frames.close()
+    assert container.decoded == 2
     assert container.reads_after_stop == 0
     assert not _decode_threads()
+
+
+def test_detection_decode_uses_capped_frame_threads(moving_ball_video, monkeypatch):
+    seen = {}
+
+    def spy(container, reads_pixels, fps, **kw):
+        stream = container.streams.video[0]
+        seen["type"], seen["count"] = str(stream.thread_type), stream.thread_count
+        yield from ()
+
+    monkeypatch.setattr(ball_detector, "decoded_frames", spy)
+    ball_detector.detect_video_candidates(
+        moving_ball_video, TemporalSession(), FIELD, stride=4, target_width=480
+    )
+    assert "AUTO" in seen["type"]
+    assert seen["count"] == min(ball_detector.DECODE_THREADS, os.cpu_count() or 1)
 
 
 def test_detector_failure_stops_the_decode_thread(moving_ball_video, monkeypatch):
@@ -357,6 +424,7 @@ def _decode_all(path, threaded):
                     out.append((f.time, f.to_ndarray(format="bgr24")))
                 return out, None
             c.streams.video[0].thread_type = "AUTO"
+            c.streams.video[0].thread_count = ball_detector.decode_thread_count()
             frames = decoded_frames(c, lambda i: True, 20.0)
             try:
                 for f in frames:
@@ -435,6 +503,8 @@ kw = {"stride": int(os.environ.get("SOCCER_CAM_DETECT_STRIDE", "4"))}
 if os.environ.get("SOCCER_CAM_DETECT_TILE_W"):
     kw["tile_w"] = int(os.environ["SOCCER_CAM_DETECT_TILE_W"])
     kw["overlap"] = min(256, kw["tile_w"] // 4)
+if os.environ.get("SOCCER_CAM_DETECT_TARGET_W"):
+    kw["target_width"] = int(os.environ["SOCCER_CAM_DETECT_TARGET_W"])
 polygon = np.asarray(json.loads(Path(polygon_path).read_text())["polygon"], float)
 session = ball_detector.create_session(Path(model), use_gpu=True)
 old = json.dumps(_reference_candidates(clip, session, polygon, **kw), sort_keys=True)
@@ -460,8 +530,9 @@ print(json.dumps({
 def test_real_clip_detections_byte_identical():
     """A short real camera clip through a real detector: the candidates the
     threaded path returns serialize to the same bytes as the serial loop's.
-    Optional: SOCCER_CAM_DETECT_STRIDE (default 4), SOCCER_CAM_DETECT_TILE_W
-    (smaller tiles need less memory on a CPU; both paths use the same value)."""
+    Optional, the same for both paths: SOCCER_CAM_DETECT_STRIDE (default 4),
+    SOCCER_CAM_DETECT_TILE_W and SOCCER_CAM_DETECT_TARGET_W (a smaller tile or
+    band, for a machine where the model runs on the CPU)."""
     import subprocess
 
     assert REAL_CLIP and REAL_MODEL and REAL_POLYGON

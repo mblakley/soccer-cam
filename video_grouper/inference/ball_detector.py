@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import queue
 import shutil
 import tempfile
@@ -648,14 +649,23 @@ def create_detector(
     )
 
 
-# Decoded frames waiting for the detector. An 8K BGR frame is about 50 MB, so
-# this bounds the read-ahead at about 200 MB, on top of the decoder's own frames.
+# Decoded frames waiting for the detector. With the one the decode thread holds
+# while it waits for room and the one in detection, at most 6 BGR frames are
+# alive; an 8K frame is about 50 MB, so about 300 MB on top of the decoder's own.
 DECODE_QUEUE_FRAMES = 4
-# Decoder frame threads. Measured on a 16-thread laptop, 8K HEVC, decode and
-# conversion alone: 8 threads 14.7 fps at a 0.52 GB peak working set; one per
-# core 19.5 fps at 0.86 GB; the serial slice-threaded loop 8.8 fps at 0.21 GB.
+# Decoder frame threads, at most one per core. Measured on a 16-thread laptop,
+# 8K HEVC, decode and conversion alone: 8 threads 18.7 fps at a 0.52 GB peak
+# working set; one per core 19.5 fps at 0.86 GB; the serial slice-threaded loop
+# 8.8 fps at 0.21 GB. Each frame thread holds its own frames, so FFmpeg's
+# automatic count grows memory with the machine.
 DECODE_THREADS = 8
 _POLL_SECONDS = 0.1
+
+
+def decode_thread_count() -> int:
+    """Frame threads for the detection decode: :data:`DECODE_THREADS`, at most
+    one per core."""
+    return max(1, min(DECODE_THREADS, os.cpu_count() or 1))
 
 
 @dataclass(frozen=True)
@@ -709,6 +719,7 @@ def decoded_frames(
         try:
             decoder = container.decode(video=0)
             idx = -1
+            untimed: list[int] = []  # warn once
             # Check for a stop before each read, so closing never starts one.
             while not stop.is_set():
                 frame = next(decoder, None)
@@ -716,6 +727,13 @@ def decoded_frames(
                     put(_DECODE_END)
                     return
                 idx += 1
+                if frame.time is None and not untimed:
+                    untimed.append(idx)
+                    logger.warning(
+                        "detect: frame %d has no timestamp; using its index at %.2f fps",
+                        idx,
+                        fps,
+                    )
                 timestamp = frame.time if frame.time is not None else idx / fps
                 bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
                 del frame
@@ -745,11 +763,19 @@ def decoded_frames(
             yield item
     finally:
         stop.set()
-        if started:
+        # Never let the container close under a running decoder: keep waiting
+        # through an interrupt, then raise it.
+        interrupted: BaseException | None = None
+        while started:
             try:
                 thread.join()
+                break
             except RuntimeError:  # interrupted before the thread began
-                pass
+                break
+            except BaseException as e:  # noqa: BLE001 - re-raised below
+                interrupted = e
+        if interrupted is not None:
+            raise interrupted
         # Drop frames (and a failure's traceback) still queued, now rather than
         # at the next garbage collection.
         while True:
@@ -785,7 +811,8 @@ def detect_video_candidates(
     the detector reads are converted to BGR.
 
     ``on_progress(n_sampled, seconds)`` is called after the first sampled frame
-    (``seconds`` = that frame's wall time) and after every 100th (``seconds`` =
+    (``seconds`` = that frame's detection time; it was decoded and converted
+    ahead, on the decode thread) and after every 100th (``seconds`` =
     the mean per sampled frame so far), so a caller can check where the model
     runs without waiting for the whole video. The returned info carries
     ``seconds_per_detected_frame`` (whole run, decode included).
@@ -800,6 +827,10 @@ def detect_video_candidates(
         src_w = vs.codec_context.width
         src_h = vs.codec_context.height
         fps = float(vs.average_rate) if vs.average_rate else 20.0
+        if not vs.average_rate:
+            logger.warning(
+                "detect: %s has no frame rate; assuming %.0f fps", video_path, fps
+            )
         config = DetectorConfig(
             polygon,
             src_w,
@@ -818,11 +849,9 @@ def detect_video_candidates(
             ball_class=ball_class,
         )
         detector = create_detector(sess, config)
-        # Frame threads: 8K HEVC decodes about 1.7x faster than with slice
-        # threads. Capped: each frame thread holds its own frames, so FFmpeg's
-        # automatic count (one per core) grows memory with the machine.
+        # Frame threads: 8K HEVC decodes about 2x faster than with slice threads.
         vs.thread_type = "AUTO"
-        vs.thread_count = DECODE_THREADS
+        vs.thread_count = decode_thread_count()
         # The decode thread is stopped and joined when this block exits, before
         # the container closes; the detector closes after it.
         try:
