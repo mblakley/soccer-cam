@@ -913,7 +913,7 @@ def test_selector_grids_hold_no_out_of_play_frame_ball_or_cached():
 def test_a_checkpoint_loads_from_the_bytes_that_were_hashed(tmp_path, monkeypatch):
     """A's dump step hashed the checkpoint, then eval_detector loaded the path again: a file
     replaced in between was loaded unchecked. --expect-ckpt-sha reads it once, checks it, and
-    loads a private copy of those bytes, removed after (also on refusal)."""
+    torch.load reads those bytes from memory: no copy on disk that could be swapped."""
     import hashlib
     import sys
     import types
@@ -930,7 +930,7 @@ def test_a_checkpoint_loads_from_the_bytes_that_were_hashed(tmp_path, monkeypatc
     seen = []
 
     def fake_load(path, base=None, device="cpu"):
-        seen.append((Path(path).parent.name, Path(path).read_bytes()))
+        seen.append((type(path).__name__, path.read()))
         ck.write_bytes(
             b"replaced after the check"
         )  # the source changes mid-load: harmless
@@ -938,15 +938,13 @@ def test_a_checkpoint_loads_from_the_bytes_that_were_hashed(tmp_path, monkeypatc
 
     heatmap_net.load_detector_checkpoint = fake_load
     assert ed.load_checked_checkpoint(ck, good) == ("model", {})
-    assert (
-        seen[0][0].startswith("best.pt.checked-") and seen[0][1] == b"checkpoint-bytes"
-    )
+    assert seen[0] == ("BytesIO", b"checkpoint-bytes")  # the hashed bytes, from memory
     with pytest.raises(SystemExit, match="not the expected"):
         ed.load_checked_checkpoint(
             ck, good
         )  # now the replaced bytes: refused, not loaded
     assert len(seen) == 1
-    assert not list(tmp_path.glob("best.pt.checked-*"))  # no private copy left
+    assert not list(tmp_path.glob("best.pt.checked-*"))  # nothing written beside it
     src = (Path(ed.__file__).parents[1] / "gate" / "selB_run.py").read_text(
         encoding="utf-8"
     )

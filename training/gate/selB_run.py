@@ -467,7 +467,7 @@ def props_a() -> None:
                     "training.cli.eval_detector",
                     "--ckpt",
                     str(CKPT),
-                    # the model loads the bytes ckpt_sha() checked, from a private copy
+                    # the model loads the bytes ckpt_sha() checked, from memory
                     "--expect-ckpt-sha",
                     ck,
                     *(["--require-cuda"] if DEVICE == "cuda" else []),
