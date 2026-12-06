@@ -451,6 +451,40 @@ def build_yolox(blob: bytes | None = None, *, trained: bool, name: str = ""):
     return model, info
 
 
+def proposals_held_out_record(path) -> str | None:
+    """The held-out record a ``--cands-jsonl`` dump carries: the CURRENT list's digest only
+    when the proposals' producer record (``<jsonl>.meta.json``, written by
+    clean_label_proposals) is complete, not legacy-resumed, and names weights a published run
+    certifies (``require_published_run``: its held-out record is the current one, or the
+    weights are the one exempt pre-publication digest). Anything else: None, which the
+    selector-label builder and trainer refuse; scoring is unaffected."""
+    from training.cli import detr_arms  # noqa: PLC0415
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    mp = Path(str(path) + ".meta.json")
+    if not mp.is_file():
+        return None
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    prod = meta.get("producer") or {}
+    if (
+        not meta.get("complete")
+        or meta.get("legacy_resumed")
+        or not prod.get("weights")
+        or not prod.get("weights_sha256")
+    ):
+        return None
+    import hashlib  # noqa: PLC0415
+
+    # the record is this file's: the proposals' bytes are the ones it completed
+    if meta.get("jsonl_sha256") != hashlib.sha256(Path(path).read_bytes()).hexdigest():
+        return None
+    try:
+        detr_arms.require_published_run(prod["weights"], sha=prod["weights_sha256"])
+    except SystemExit:
+        return None
+    return dd.held_out_digest()
+
+
 def yolox_checkpoint(
     weights: str, allow_partial: bool = False
 ) -> tuple[bytes, str, bool]:
