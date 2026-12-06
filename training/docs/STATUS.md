@@ -1,8 +1,8 @@
 # Current Status
 
-*Last updated: 2026-12-05 19:45 — release gate: measured schedule, labeller back up, 0 of 600 truth labels; EXP-BALL-75 low-resolution pass queued last; EXP-DEV-5.*
+*Last updated: 2026-12-05 19:15 — release gate: measured schedule, labeller back up, 0 of 600 truth labels; EXP-BALL-75 low-resolution pass queued last; EXP-DEV-5.*
 
-## 2026-12-05 19:45 — Release gate: measured schedule; the truth labels are the only thing the verdict waits on
+## 2026-12-05 19:15 — Release gate: measured schedule; the truth labels are the only thing the verdict waits on
 
 - **Running:** B's gate chain, Spencerport half 1, 9,200 of 10,225 detected frames at 19:02
   (2.87 s per frame, steady since 11:42; GPU 80-85%). The chain detects every 4th frame of the
@@ -26,7 +26,7 @@
   passes but the labels are not in by about 11:00 on 12-09, arm A's ~20 GPU-h run starts anyway,
   because its skip reads the PASS flag.
 - **The far-ball labeller was down** from about 19:56 on 12-04 (its scheduled task had been
-  stopped). Restarted 19:35 on 12-05 on port 8642. All three truth sets load and serve frames.
+  stopped). Restarted 19:07 on 12-05 on port 8642. All three truth sets load and serve frames.
 - **Open question on the pass rule.** DECISIONS 2026-12-04 says "Pass = pooled point estimate
   >= 90%". The scorer (`gate_score.py`), this file and EXP-BALL-78 use the pooled Wilson 95% lower
   bound >= 0.90, which is stricter (with about 600 scored frames it needs about 92% in frame). The scorer logs in-frame
