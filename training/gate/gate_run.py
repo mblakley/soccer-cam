@@ -33,6 +33,10 @@ MODELS = GATE / "models"
 FL = Path(r"D:\training_data\far_label")
 V7 = r"G:\ballresearch\selector\selector_v7.npz"
 SEL_A = str(GATE / "selA" / "selector_humanonly_A.npz")
+# A_selA is information-only and runs on the existing selector exactly as it is, pinned by digest
+# (read on the server 2026-12-06): it has no publication record and round 12 forbids rebuilding
+# it without retraining A (DECISIONS, round-12 block). Any other bytes: exit 3, never run.
+SEL_A_SHA256 = "c2c962f6d604e408178c9499932afaf8005f4951249d6ed903b4251244374590"
 # hn4 is not exported here: its ONNX (models/hn4.onnx) already exists and export() requires it.
 CKPT = {
     "A": r"G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt",
@@ -923,20 +927,19 @@ elif which == "A":
     if valid:
         log(f"SKIP A: {valid} re-validated")
         sys.exit(0)
-    if not Path(SEL_A).exists():
-        # A_selA is a release arm: with no selector it cannot run, so fail before A_v7's hours
-        # rather than after them (round-7 review V1: this was a SKIP, then DONE, exit 0)
-        log(f"PRECONDITION FAILED: A_selA not run: selector missing ({SEL_A})")
+    # A runs for information only (no release PASS). Its selector must be the pinned bytes,
+    # checked before A_v7's hours, and every A_selA chain uses a frozen copy of exactly them
+    # (EXPECT): a missing or changed selector is a failure, never a skip (round-7 review V1)
+    got = gv.sha256_file(SEL_A) if Path(SEL_A).exists() else None
+    if got != SEL_A_SHA256:
+        log(
+            f"PRECONDITION FAILED: A_selA not run: {SEL_A} is {got}, not the pinned {SEL_A_SHA256[:12]}"
+        )
         sys.exit(3)
     onnx_a = export("A")
     run_model("A_v7", onnx_a, V7)
-    if Path(SEL_A).exists():
-        EXPECT["selector_sha256"] = verified_outputs("A")["selector_sha256"]
-        run_model("A_selA", onnx_a, SEL_A, start_from="A_v7")
-    else:
-        # a release arm not run is a failure, never a skip (round-7 review V1)
-        log(f"PRECONDITION FAILED: A_selA not run: selector missing ({SEL_A})")
-        sys.exit(3)
+    EXPECT["selector_sha256"] = SEL_A_SHA256
+    run_model("A_selA", onnx_a, SEL_A, start_from="A_v7")
 else:
     log(f"ABORT unknown model {which}")
     sys.exit(1)

@@ -1305,7 +1305,9 @@ def test_bind_legacy_binds_every_gate_half_and_checks_existing_records(tmp_path)
 
 def test_052_fails_when_a_sela_cannot_run(tmp_path):
     """Round-7 review V1: with SEL_A missing, 052 ran A_v7 for hours, logged SKIP A_selA and
-    then DONE, exit 0. It now fails first, exit 3, with nothing run."""
+    then DONE, exit 0. It now fails first, exit 3, with nothing run. A_selA is information-only
+    (DECISIONS, round-12 block) and runs only on the existing selector's pinned bytes: missing
+    or changed bytes are refused the same way, and the pinned bytes run with no verify."""
     import sys
     from pathlib import Path as _P
     from types import SimpleNamespace
@@ -1326,7 +1328,26 @@ def test_052_fails_when_a_sela_cannot_run(tmp_path):
     with pytest.raises(SystemExit) as e:
         exec(compile(body, "gate_run.py", "exec"), g)
     assert e.value.code == 3 and ran == []
-    assert "A_selA not run: selector missing" in g["LOG"].read_text()
+    assert (
+        "A_selA not run:" in g["LOG"].read_text()
+        and "None, not the pinned" in g["LOG"].read_text()
+    )
+    # other bytes: refused before any chain
+    other = tmp_path / "other.npz"
+    other.write_bytes(b"another selector")
+    g["SEL_A"] = str(other)
+    with pytest.raises(SystemExit) as e:
+        exec(compile(body, "gate_run.py", "exec"), g)
+    assert e.value.code == 3 and ran == []
+    # the pinned bytes: A_v7 then A_selA, each against exactly the pin, with no publication
+    # record and no selB_run verify
+    import hashlib
+
+    g["SEL_A_SHA256"] = hashlib.sha256(b"another selector").hexdigest()
+    g["verified_outputs"] = lambda arm: pytest.fail("A's selector is not verified now")
+    exec(compile(body, "gate_run.py", "exec"), g)
+    assert ran == [("export", "A"), ("run", "A_v7"), ("run", "A_selA")]
+    assert g["EXPECT"]["selector_sha256"] == g["SEL_A_SHA256"]
 
 
 def test_a_chain_needs_both_halves_and_never_reads_a_stale_link(tmp_path):
@@ -1473,3 +1494,23 @@ def test_bind_legacy_checks_the_onnx_pin_and_snapshots_for_existing_records(tmp_
     code, new = bind_exit([s1, s2])
     assert code == 3 and "not the pinned" in new
     assert (wd / gv.CHAIN_INPUTS).exists()  # refused, not unbound
+
+
+def test_only_b_selb_is_a_release_arm():
+    """DECISIONS, round-12 block (2026-12-06): A_selA's selector was trained under an older
+    exclusion list and round 12 forbids rebuilding it without retraining A, so A_selA is
+    information-only and can never PASS; B_selB is the only release arm, in every module."""
+    from training.cli import render_gate as rg
+
+    assert gv.SELECTABLE == ("B_selB",) and rg.RELEASE_ARMS == ("B_selB",)
+    flag = json.dumps({"arm": "A_selA"})
+    ok, why = gv.validate_flag(flag, {"model": "A_selA"}, {})
+    assert not ok
+    src = (Path(gv.__file__).parents[1] / "gate" / "gate_score.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'SELECTABLE = ("B_selB",)' in src
+    ps1 = (
+        Path(gv.__file__).parents[1] / "gate" / "items" / "052_A_gate.ps1"
+    ).read_text(encoding="utf-8")
+    assert "verify --arm A" not in ps1.replace("# no selector verify", "")

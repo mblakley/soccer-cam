@@ -32,7 +32,10 @@ GAME_IDS = (
     "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
     "heat__2026.07.06_vs_Chili_Vortex_away",
 )
-SELECTABLE = ("B_selB", "A_selA")
+# B_selB only: A_selA is information-only until A is retrained under the current held-out list
+# (its selector was trained under an older exclusion list, and round 12 forbids rebuilding it
+# without a retrain; DECISIONS, round-12 block, 2026-12-06)
+SELECTABLE = ("B_selB",)
 PASS_NUM, PASS_DEN = 90, 100  # pooled in-frame share >= 0.90
 TRUTH_TAG = "render_gate_truth"
 FLAG_SCHEMA = "gate_pass/1"

@@ -2284,7 +2284,9 @@ def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_g
             rg.require_poolable(bad)
     every = set(GATE_GAMES)
     assert rg.pool_verdict("B_selB", every, 0.95) == "PASS"
-    assert rg.pool_verdict("A_selA", every, 0.80) == "FAIL"
+    # A_selA is information-only until A is retrained (DECISIONS, round-12 block, 2026-12-06):
+    # even a share above 0.90 is no PASS
+    assert rg.pool_verdict("A_selA", every, 0.99).startswith("information only")
     assert rg.pool_verdict("champion", every, 0.99).startswith("information only")
     assert rg.pool_verdict("B_selB", {GATE_GAMES[0]}, 0.99).startswith(
         "information only"

@@ -5,7 +5,7 @@ Every score is bound to its inputs (training/cli/gate_verdict.py): the truth man
 each half's detections, detector, selector, camera path and step settings. On every pass the
 inputs are recomputed; a score whose inputs changed is moved to scores/stale/<ts>/ (never
 deleted) and re-scored. A verdict needs exactly one valid score per approved holdout, read from
-inside each file. Only a selectable arm (B_selB, A_selA) can get PASS_<model>: a JSON flag with
+inside each file. Only a selectable arm (B_selB; A_selA is information-only, DECISIONS round-12 block) can get PASS_<model>: a JSON flag with
 the per-game k/n, the fingerprints and this scorer's sha256, written when the pooled in-frame
 share over exactly the three validated holdouts is >= 0.90 (DECISIONS 2026-12-04, confirmed by
 Mark 2026-12-05). The flag is the ACCURACY gate only. The Wilson 95% interval and the
@@ -49,7 +49,8 @@ MODELS = (
 # Every other model is scored for information only: B (raw + v7, known-invalid), B_cal (v7),
 # champion (the current model + v7, the baseline; Niagara and Chili only), A_v7 (v7), C (v7;
 # fallback, re-arm if needed), B_heur (no learned selector) and B_selB_z* (zoom_scale curve).
-SELECTABLE = ("B_selB", "A_selA")
+# A_selA is information-only until A is retrained (DECISIONS, round-12 block, 2026-12-06)
+SELECTABLE = ("B_selB",)
 INFO_ONLY = tuple(m for m in MODELS if m not in SELECTABLE)
 GAMES = [
     (

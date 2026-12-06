@@ -715,7 +715,8 @@ def require_poolable(scores: list[tuple[str, dict]]) -> None:
 
 # only these arms are clean end to end and can pass (DECISIONS 2026-12-05 (b)); every other
 # arm is scored for information only
-RELEASE_ARMS = ("B_selB", "A_selA")
+# A_selA is information-only until A is retrained (DECISIONS, round-12 block, 2026-12-06)
+RELEASE_ARMS = ("B_selB",)
 # DECISIONS 2026-12-04: "200 frames per game drawn at random (fixed seed) from active play
 # ... Not-visible and out-of-play frames are reported and not scored." A release arm is scored
 # only on a 200-frame sample with a verdict on every frame (complete), over its ball frames;
@@ -784,7 +785,7 @@ def pool_verdict(model: str, games: set[str], rate: float) -> str:
     from training.cli.detr_arms import GATE_GAMES  # noqa: PLC0415
 
     if not release_arm(model):
-        return "information only (not a release arm, DECISIONS 2026-12-05 (b))"
+        return "information only (not a release arm, DECISIONS 2026-12-05 (b) and the round-12 block)"
     if games != set(GATE_GAMES):
         return f"information only (pooled over {len(games)} of the {len(GATE_GAMES)} gate games)"
     return "PASS" if rate >= GATE else "FAIL"
