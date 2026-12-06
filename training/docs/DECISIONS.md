@@ -818,7 +818,7 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     frame (mean abs difference <= 0.13), so the pixels are the same either way. 15 sets have no
     game.json and are not trainable. So round 15's remaining synthetic gaps (a start-trimmed
     `combined.mp4` labelled clip-local; the reference-label fallback over a trimmed `*-raw.mp4`)
-    hit no real set; `require_known_basis` refuses the first. Results: per-set file in the
+    hit no real set: every trainable set decodes the frames its labeller saw. Results: per-set file in the
     review hand-off (`r16_basis_check.jsonl`, sha256 cc9aff96...97644).
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
