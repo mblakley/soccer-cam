@@ -1301,7 +1301,7 @@ def test_props_and_detect_fix_and_bind_decoder_device_and_weights(
     except (SystemExit, FileNotFoundError):
         pass
     d = seen[0]
-    assert "--device" not in d and "--no-hwaccel" in d
+    assert "--device" not in d and "--no-hwaccel" in d and "--no-tf32" in d
     assert _flag(d, "--expect-weights-sha") == arm.sg.sha256_file(arm.CKPT)
     assert arm.detect_record("g", "ck", "p")["decoder"] == "software"
 

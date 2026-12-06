@@ -318,6 +318,7 @@ def detect():
                 "--expect-weights-sha",
                 ck,
                 "--no-hwaccel",
+                "--no-tf32",
                 "--game-dir",
                 str(gdir),
                 "--frames",
@@ -375,6 +376,9 @@ DETECT_ARGS = {
     "burst": 1,
     "max_frames": None,
     "no_hwaccel": True,
+    # full fp32 on any GPU: the server's Pascal card computes in fp32; an Ampere card would
+    # otherwise use TF32 (rfdetr sets matmul precision "high"; cuDNN allows TF32 by default)
+    "no_tf32": True,
 }
 
 

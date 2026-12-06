@@ -1801,6 +1801,12 @@ Orchestrator; review round 7).**
     bits, and a candidate at the 0.05 floor can appear on one and not the other. Every fold
     arm reads the same candidates, so the comparison is valid when ALL of the dense detection
     comes from one device. It is never mixed across machines.
+  - **No TF32 (Review gate, 2026-12-06).** The folds pick the recipe that the gate then scores on
+    the server's fp32 chain. So the second machine runs propose with `--no-tf32`: full fp32,
+    as on the Pascal card. It undoes rfdetr's import-time `set_float32_matmul_precision("high")`
+    and cuDNN's default TF32. detect passes the same flag (no effect on Pascal), and the import
+    requires it (`DETECT_ARGS`). Results still differ across GPUs in rounding order, but not
+    in precision.
   - **Windows.** Each window resumes the same run. propose resumes only a dump written by the
     same producer with the same arguments, and drops a frame cut off mid-write. Each frame's
     rows depend only on that frame's pixels (each segment decodes on its own, and batches are

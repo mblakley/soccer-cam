@@ -819,6 +819,15 @@ def cmd_propose(a) -> None:
     )
     if a.device:
         require_device(lab, a.device)
+    if a.no_tf32:
+        # full fp32 on every GPU: rfdetr sets float32 matmul precision "high" on import, and
+        # cuDNN allows TF32 by default, so an Ampere-or-later card would compute in TF32 while
+        # a Pascal card computes in fp32 (EXP-BALL-79 operational amendment, 2026-12-06)
+        import torch  # noqa: PLC0415
+
+        torch.set_float32_matmul_precision("highest")
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
     if a.expect_weights_sha:
         got = (getattr(lab, "provenance", None) or {}).get("weights_sha256")
         if got != a.expect_weights_sha.lower():
@@ -2516,6 +2525,11 @@ def main() -> None:
     p.add_argument("--floor", type=float, default=0.05)
     p.add_argument("--top-k", type=int, default=20)
     p.add_argument("--no-hwaccel", action="store_true")
+    p.add_argument(
+        "--no-tf32",
+        action="store_true",
+        help="compute in full fp32 on GPUs that would use TF32 (no effect on pre-Ampere cards)",
+    )
     p.add_argument(
         "--device",
         default=None,

@@ -7,7 +7,7 @@ Need-Commit 'f4fae0e4'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$gate\B_final\checkpoint_best_ema.pth"
 Need-File "$repo\training\gate\b_arm.py"
 Need-File "$repo\training\cli\selector_guard.py"
-Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--ko-guard-s','--stride')
+Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--ko-guard-s','--stride','--grid-anchor','--no-tf32')
 # the CPU choice runs as its own task: it must be startable now, not found disabled after the
 # GPU hours (Start-ScheduledTask on a disabled task fails, and the stamp below claimed a start)
 $t = Get-ScheduledTask b_arm_choose -ErrorAction SilentlyContinue
