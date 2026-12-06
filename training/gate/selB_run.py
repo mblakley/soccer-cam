@@ -49,6 +49,10 @@ ARMS = {
     ),
 }
 CKPT, OUT = ARMS["B"]
+# B's checkpoint, pinned by digest in the code (Codex exclusion round 7 #3: an item that read
+# whatever digest it found let a replacement with a valid published.json through): B_conv's
+# checkpoint_best_ema.pth, detr_arms.PRE_PUBLICATION_WEIGHTS
+B_CKPT_SHA256 = "dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839"
 # Every arm's proposals come from one fixed decoder and device, recorded in its production record:
 # NVDEC vs software decode differ in pixels and CUDA vs CPU in precision paths, so detections near
 # the floor can flip between them (review 2026-12-06). Software decode has no fallback to slip into.
@@ -208,7 +212,14 @@ def framecounts() -> None:
 def ckpt_sha():
     if not CKPT.exists():
         fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
-    return sg.sha256_file(CKPT)
+    got = sg.sha256_file(CKPT)
+    if CKPT == ARMS["B"][0] and got != B_CKPT_SHA256:
+        fail(
+            f"PRECONDITION FAILED: {CKPT} is {got[:12]}, not B's pinned checkpoint "
+            f"{B_CKPT_SHA256[:12]}",
+            3,
+        )
+    return got
 
 
 def supersede(path: Path) -> None:
