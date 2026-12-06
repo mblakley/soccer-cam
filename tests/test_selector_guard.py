@@ -451,15 +451,19 @@ def test_kill_test_allowlist_needs_human_only():
 # ---- exact frame coverage, blob sizes ---------------------------------------------------------
 
 
-def test_coverage_exact_over_the_labels_span():
+def test_coverage_exact_over_every_in_play_label():
     ef = [100, 104, 108, 112]
     play = [(0, 1000)]
     assert sg.check_human_coverage(ef, [100, 108], [104], play) == []
     assert sg.check_human_coverage(ef, [101], [], play) == [
         101
     ]  # near, not on the grid
-    # not-visible frames outside the ball labels' span are not dumped by design
-    assert sg.check_human_coverage(ef, [100, 112], [50, 200], play) == []
+    # a not-visible verdict outside the ball labels' span is still a person's label: it must be
+    # on the grid too (round 6: 6 such in-play verdicts in 4 of the 12 games)
+    assert sg.check_human_coverage(ef, [100, 112], [50, 200], play) == [50, 200]
+    assert (
+        sg.check_human_coverage(ef, [100, 112], [50], [(60, 1000)]) == []
+    )  # out of play
     assert sg.check_human_coverage(ef, [100, 112], [106], play) == [106]
     assert sg.check_human_coverage(ef, [101], [], [(0, 50)]) == []  # out of play
     # a truncated dump cannot hide missing labels at its ends (span comes from the labels)
@@ -779,3 +783,28 @@ def test_builder_fullgame_default_names_the_way_past(tmp_path, monkeypatch):
     )  # fmt: skip
     with pytest.raises(SystemExit, match="allow-reference-track"):
         bsl.main()
+
+
+def test_gt_frames_only_dump_holds_every_verdict_in_an_explicit_span():
+    """Old code added a not-visible verdict only inside the ball labels' span, so a gate dump
+    (explicit span 0..1e9) missed in-play verdicts before the first or after the last ball
+    click, and the human-only build could not cover them (6 such verdicts in 4 gate games)."""
+    from training.cli.eval_detector import gt_eval_frames
+
+    balls, novis = {100: (1, 1), 200: (2, 2)}, {50, 150, 300}
+    assert gt_eval_frames(balls, novis, 100, 200, 0, 10**9, True) == [
+        50,
+        100,
+        150,
+        200,
+        300,
+    ]
+    assert gt_eval_frames(balls, novis, 100, 200, 120, None, True) == [
+        100,
+        150,
+        200,
+        300,
+    ]
+    # no explicit span: the GT span, as before
+    assert gt_eval_frames(balls, novis, 100, 200, None, None, True) == [100, 150, 200]
+    assert gt_eval_frames(balls, novis, 100, 200, 0, 10**9, False) == [100, 200]

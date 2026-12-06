@@ -666,10 +666,13 @@ def test_props_label_check_accepts_valid_labels_and_keeps_them(
     # a person edits the game's labels: the cached label file is stale and is rebuilt (old code
     # kept it: label files were not bound to ball_labels.jsonl)
     with open(gd / "ball_labels.jsonl", "a") as fh:
-        # a not-visible verdict outside the labels' span: the dump itself is unchanged
+        # a not-visible verdict outside the ball labels' span: the dump itself is unchanged
         row = {"seg": "s0", "f": 100, "a": "not_visible", "src": "human"}
         fh.write(chr(10) + json.dumps(row))
-    selb.ensure_labels(ALLOW[0], gd, dump)
+    # the rebuild runs, and refuses: every in-play person label must be on the dump's grid,
+    # this verdict included (the dump has to be rebuilt to hold it)
+    with pytest.raises(SystemExit, match="not in the dump"):
+        selb.ensure_labels(ALLOW[0], gd, dump)
     assert len(builds) == 3
 
 
