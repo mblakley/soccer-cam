@@ -63,7 +63,16 @@ waits up to 30 s for the current read. If that read has stalled, closing logs it
 the thread closes its file when the read returns. A decoder dropped without being closed is only
 told to stop; garbage collection never waits for it. So a failed step can be retried, opening a
 second decoder, while a stalled one is still finishing its read. That is accepted: the two are
-separate read-only containers. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
+separate read-only containers.
+
+Two known limitations, accepted because neither is worse than the serial decode before this
+change:
+- A `KeyboardInterrupt` caught and kept alive inside the process before the decoder is closed
+  keeps the decode thread waiting for room in its queue, holding the file open, until the
+  no-progress bound (30 minutes, far longer than any one detection). It then closes its file and
+  stops, and the caller learns why. In the service an interrupt ends the process.
+- A read that stalls inside the decoder blocks, as the serial decode's read did. Closing waits
+  at most 30 s for it and moves on; the thread closes its file once the read returns. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
 keep the PC responsive (a game then takes 2.5-5.5x longer on a busy PC), is Mark's call,
 proposed separately.
 

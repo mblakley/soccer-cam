@@ -78,7 +78,8 @@ def _check_detection_timing(detections_path: str | Path | None, accept: bool) ->
             problem = "has no timing record (made before timing was recorded)"
         elif (
             timing.get("fps_assumed") is False
-            and timing.get("frames_with_estimated_time") == 0
+            and type(timing.get("frames_with_estimated_time")) is int
+            and timing["frames_with_estimated_time"] == 0
         ):
             return
         else:

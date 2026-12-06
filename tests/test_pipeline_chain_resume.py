@@ -58,6 +58,8 @@ EXACT = {"fps_assumed": False, "frames_with_estimated_time": 0}
         {"fps_assumed": False, "frames_with_estimated_time": 3},
         {},  # an empty record
         {"fps_assumed": False},  # an incomplete record
+        {"fps_assumed": False, "frames_with_estimated_time": False},  # not a count
+        {"fps_assumed": 0, "frames_with_estimated_time": 0},  # not a flag
         None,  # an artifact from before timing was recorded
     ],
 )

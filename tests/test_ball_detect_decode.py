@@ -666,6 +666,7 @@ def test_an_interrupt_while_closing_leaves_no_open_file(monkeypatch, where):
     monkeypatch.setattr(target[where], name, interrupt)
     with pytest.raises(KeyboardInterrupt):
         frames.close()
+    monkeypatch.undo()  # the real join again, for the wait below
     del frames  # an interrupt before the stop: dropping the decoder stops it
     gc.collect()
     _wait_for_decode_threads()
@@ -758,9 +759,13 @@ def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
     so nothing waits for itself or takes the lock again."""
     import gc
 
+    collected_in_put = threading.Event()
+
     class CollectsWhilePutting(queue.Queue):
         def _put(self, item):  # called with the queue's lock held
-            gc.collect()
+            if getattr(item, "index", None) == 1:
+                gc.collect()
+                collected_in_put.set()
             super()._put(item)
 
     monkeypatch.setattr(
@@ -768,13 +773,49 @@ def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
         "queue",
         SimpleNamespace(Queue=CollectsWhilePutting, Full=queue.Full, Empty=queue.Empty),
     )
-    container = FakeContainer()  # endless: only a stop ends it
+    dropped = threading.Event()
+
+    class WaitsForTheDrop(FakeContainer):
+        def decode(self, video=0):
+            for frame in super().decode(video):
+                if frame.index == 1:
+                    dropped.wait(10)  # frame 1 is queued after the drop
+                yield frame
+
+    container = WaitsForTheDrop()  # endless: only a stop ends it
     frames = decoded_frames(lambda: container, lambda i: True, 20.0)
     assert next(frames).index == 0
     frames.cycle = frames  # only the collector can free it
     del frames
+    dropped.set()
+    assert collected_in_put.wait(10)
     _wait_for_decode_threads()
     assert container.closed_by == ["ball-detect-decode"]
+
+
+def test_an_abandoned_decoder_gives_up_and_closes_its_file(monkeypatch):
+    """A caller that stops reading without closing, and keeps the decoder alive
+    (an interrupt kept in the process): the thread waits for room for at most
+    NO_PROGRESS_SECONDS, then closes its file; the caller learns why."""
+    monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 0.3)
+    container = FakeContainer()  # endless: only a stop ends it
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
+    assert next(frames).index == 0
+    _wait_for_decode_threads()
+    assert container.closed_by == ["ball-detect-decode"]
+    assert [next(frames).index for _ in range(2)] == [1, 2]
+    with pytest.raises(RuntimeError, match="stopped early") as raised:
+        next(frames)
+    assert isinstance(raised.value.__cause__, TimeoutError)
+
+
+def test_an_opener_raising_stop_iteration_is_an_error_not_the_end():
+    def opener():
+        raise StopIteration
+
+    with pytest.raises(RuntimeError, match="StopIteration"):
+        next(decoded_frames(opener, lambda i: True, 20.0))
+    assert not _decode_threads()
 
 
 def test_a_stalled_read_never_hangs_close(monkeypatch):

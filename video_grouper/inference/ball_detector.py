@@ -679,6 +679,10 @@ _POLL_SECONDS = 0.1
 # takes milliseconds; past this the thread is left to finish its read on its own
 # (it closes its own file), so closing never hangs on a stalled read.
 JOIN_SECONDS = 30.0
+# How long the decode thread waits for room in the queue before it gives up and
+# closes its file. Far longer than any one detection: only a caller that stopped
+# reading without closing (an interrupt kept alive in the process) reaches it.
+NO_PROGRESS_SECONDS = 1800.0
 
 
 def runs_on_gpu(session: object) -> bool:
@@ -732,18 +736,32 @@ def _decode_ahead(
     thread_count: int,
     out: queue.Queue,
     stop: threading.Event,
+    failure: list[BaseException],
 ) -> None:
     """The decode thread: opens its own container, queues its frames, and closes
     the container itself, before it queues the end or the error. Nothing else
-    ever touches the container."""
+    ever touches the container. An error is also kept in ``failure``, so it
+    reaches the caller even when it cannot be queued."""
 
     def put(item: object) -> bool:
+        waited_since = time.monotonic()
         while not stop.is_set():
             try:
                 out.put(item, timeout=_POLL_SECONDS)
                 return True
             except queue.Full:
-                continue
+                if time.monotonic() - waited_since > NO_PROGRESS_SECONDS:
+                    logger.warning(
+                        "detect: nothing read the decoded frames for %.0f s; "
+                        "the decode thread closes its file and stops",
+                        NO_PROGRESS_SECONDS,
+                    )
+                    failure.append(
+                        TimeoutError(
+                            f"no decoded frame was read for {NO_PROGRESS_SECONDS:.0f} s"
+                        )
+                    )
+                    return False
         return False
 
     outcome: object = _DECODE_END
@@ -768,6 +786,7 @@ def _decode_ahead(
         finally:
             container.close()  # type: ignore[attr-defined]
     except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
+        failure.append(e)
         outcome = _DecodeFailed(e)
     put(outcome)
 
@@ -810,11 +829,20 @@ class DecodeAhead(Iterator[DetectorFrame]):
         self._queue: queue.Queue = queue.Queue(maxsize=queue_frames)
         self._stop = threading.Event()
         self._finished = False
+        self._failure: list[BaseException] = []
         # Dropped without close(): stop the thread, never wait for it here.
         weakref.finalize(self, self._stop.set)
         self._thread = threading.Thread(
             target=_decode_ahead,
-            args=(open_video, reads_pixels, fps, thread_count, self._queue, self._stop),
+            args=(
+                open_video,
+                reads_pixels,
+                fps,
+                thread_count,
+                self._queue,
+                self._stop,
+                self._failure,
+            ),
             name="ball-detect-decode",
             daemon=True,
         )
@@ -829,14 +857,20 @@ class DecodeAhead(Iterator[DetectorFrame]):
             except queue.Empty:
                 if not self._thread.is_alive() and self._queue.empty():
                     self._finished = True
+                    cause = self._failure[0] if self._failure else None
                     raise RuntimeError(
                         "detect: the decode thread stopped early"
-                    ) from None
+                    ) from cause
                 continue
             if item is _DECODE_END or isinstance(item, _DecodeFailed):
                 self._finished = True
                 self._thread.join(JOIN_SECONDS)  # it has closed its file: ending
                 if isinstance(item, _DecodeFailed):
+                    if isinstance(item.error, StopIteration):
+                        # Raised as is, it would read as the end of the video.
+                        raise RuntimeError(
+                            "detect: decoding raised StopIteration"
+                        ) from item.error
                     raise item.error
                 raise StopIteration
             return item
