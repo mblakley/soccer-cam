@@ -983,3 +983,110 @@ def test_gate_chain_halves_in_the_wrong_order_are_refused(monkeypatch):
         "h2": {"offset": 0, "n_frames": 200, "stride": 4}})  # fmt: skip
     with pytest.raises(SystemExit):
         tps.grid_check("det:h1@200,h2@0", raw, gj, {"s0": 0}, a)
+
+
+def _finished_file(path, rows, args, sel_sha=None):
+    import hashlib
+
+    blob = "".join(json.dumps(r) + "\n" for r in rows).encode()
+    path.write_bytes(blob)
+    ins = {"game_id": "g", "args": args, "inputs_sha256": {}}
+    if sel_sha:
+        ins["inputs_sha256"][args["selector"]] = sel_sha
+    (path.parent / (path.name + ".inputs.json")).write_text(json.dumps(ins))
+    rec = {"complete": True, "schema": tps.SCHEMA,
+           "out_sha256": hashlib.sha256(blob).hexdigest()}  # fmt: skip
+    (path.parent / (path.name + ".complete.json")).write_text(json.dumps(rec))
+    return str(path)
+
+
+def _inf_row(policy, h, iris, **kw):
+    r = {"game": "g", "policy": policy, "iris_s_raw": iris, "tiles_raw": iris}
+    for b in ("", "_near", "_mid", "_far"):
+        r[f"h_human{b}"], r[f"n_human{b}"] = h, 100
+    return r | kw
+
+
+def _decision_inputs(tmp_path, y_far=85, prop_far=82, b_only_h=96, prop_h=97):
+    args = {"expect_cands_sha": "c", "expect_lowres_weights_sha": "w", "expect_grid": 4,
+            "ko_guard_s": 15.0, "selector": "sel.npz"}  # fmt: skip
+    ceil = [
+        {"measure": "recall_by_input_size", "source": s, "tile_px": 560.0, "band": "far",
+         "input_px": "all", "n": 100, "h_ceil_R5": h}
+        for s, h in (("B", 90), ("yolox", y_far))
+    ]  # fmt: skip
+    props = [{"game": "g", "policy": "tracked", "lr_mode": "every_frame", "conf": 0.1,
+              "prop_h_far": prop_far, "prop_n_far": 100}]  # fmt: skip
+    inf = [
+        _inf_row("full", 98, 9.0),
+        _inf_row("tracked", b_only_h, 3.0, conf=0.25),
+        _inf_row(
+            "tracked",
+            prop_h,
+            2.0,
+            conf=0.1,
+            lr_mode="every_frame",
+            lr_propose_only=True,
+            lr_cost=16,
+        ),  # fmt: skip
+    ]
+    return (
+        _finished_file(tmp_path / "ceil.jsonl", ceil, args),
+        _finished_file(tmp_path / "props.jsonl", props, args),
+        _finished_file(tmp_path / "inf.jsonl", inf, args, "aa" * 32),
+    )
+
+
+def test_decide_applies_the_frozen_rules(tmp_path):
+    c, p, i = _decision_inputs(tmp_path)
+    d = tps.decide(c, p, i, "aa" * 32)
+    assert (
+        d["adopted"]["lr_mode"] == "every_frame"
+        and d["K3"]["reference"]["conf"] == 0.25
+    )
+    assert [s["policy"] for s in d["settings"]] == ["full", "tracked"]
+    with pytest.raises(SystemExit, match="selector"):
+        tps.decide(c, p, i, "bb" * 32)
+    for kw, stop in (({"y_far": 79}, "K1"), ({"prop_far": 79}, "K2"),
+                     ({"b_only_h": 95}, "K3")):  # fmt: skip
+        sub = tmp_path / stop
+        sub.mkdir()
+        assert tps.decide(*_decision_inputs(sub, **kw), "aa" * 32)["stopped_by"] == stop
+
+
+def test_decide_refuses_missing_k1_rows_and_mismatched_stages(tmp_path):
+    c, p, i = _decision_inputs(tmp_path)
+    Path(c).write_text("")  # the completion record no longer names these bytes
+    with pytest.raises(SystemExit, match="not a finished"):
+        tps.decide(c, p, i, "aa" * 32)
+    sub = tmp_path / "x"
+    sub.mkdir()
+    c, p, i = _decision_inputs(sub)
+    ins = json.loads(Path(p + ".inputs.json").read_text())
+    ins["args"]["expect_cands_sha"] = "other"
+    Path(p + ".inputs.json").write_text(json.dumps(ins))
+    with pytest.raises(SystemExit, match="differ in"):
+        tps.decide(c, p, i, "aa" * 32)
+
+
+def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
+    import hashlib
+
+    c, p, i = _decision_inputs(tmp_path)
+    d = tps.decide(c, p, i, "aa" * 32)
+    dec = tmp_path / "decision.json"
+    dec.write_text(json.dumps(d))
+    sha = hashlib.sha256(dec.read_bytes()).hexdigest()
+    args = {"inframe_settings": str(dec)}
+
+    def run(name, h):
+        rows = [_inf_row("full", 98, 9.0),
+                _inf_row("tracked", h, 2.0, **{k: v for k, v in d["adopted"].items() if k != "policy"})]  # fmt: skip
+        f = _finished_file(tmp_path / name, rows, args)
+        ins = json.loads(Path(f + ".inputs.json").read_text())
+        ins["inputs_sha256"] = {str(dec): sha}
+        Path(f + ".inputs.json").write_text(json.dumps(ins))
+        return f
+
+    assert tps.confirm(str(dec), run("ok.jsonl", 96))["confirmed"]
+    assert not tps.confirm(str(dec), run("bad.jsonl", 95))["confirmed"]

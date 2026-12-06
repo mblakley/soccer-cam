@@ -163,6 +163,16 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
     }
 
 
+def _dist_version(name: str) -> str | None:
+    """An installed distribution's version (rfdetr 1.12.1 has no ``__version__``)."""
+    import importlib.metadata  # noqa: PLC0415
+
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def _state_module(obj, depth: int = 4):
     """The torch module under a library wrapper (obj, obj.model, obj.model.model, ...)."""
     for _ in range(depth + 1):
@@ -291,7 +301,8 @@ class RFDETRLabeler:
             # the device the model's parameters are on (None if not found), not the request
             device=model_device(self.model),
             device_requested=device,
-            library_version=getattr(rfdetr, "__version__", None),
+            library_version=getattr(rfdetr, "__version__", None)
+            or _dist_version("rfdetr"),
         )
 
     def detect(self, imgs):

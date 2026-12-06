@@ -196,6 +196,27 @@ def check_frame_counts(cfgs: list[dict]) -> dict[str, dict[str, int | None]]:
     return counts
 
 
+def cmd_frame_counts(a) -> None:
+    """``check_frame_counts`` for games given by their video dirs (the decision and
+    confirmation games, which a tiles build holds out): demux only, all games before
+    refusing, the record written to ``--out``."""
+    if Path(a.out).exists():
+        raise SystemExit(f"{a.out} exists")
+    cfgs = []
+    for d in a.game_dirs:
+        gj = json.loads((Path(d) / "game.json").read_text(encoding="utf-8"))
+        cfgs.append(
+            {
+                "game_id": gj["game_id"],
+                "video": str(Path(d) / "game.json"),  # the segments sit beside it
+                "segments": gj["segments"],
+            }
+        )
+    counts = check_frame_counts(cfgs)
+    Path(a.out).write_text(json.dumps({"games": counts, "ok": True}, indent=1))
+    print(f"{len(counts)} games: every segment's frame count is game.json's -> {a.out}")
+
+
 LINK_RECIPE_KEYS = ("min_k", "min_backed", "static_px", "min_moving_frac", "ko_guard_s")
 
 
@@ -1127,6 +1148,9 @@ def main() -> None:
     t.add_argument("--neg-per-frame", type=int, default=1)
     t.add_argument("--min-box", type=float, default=8.0)
     t.add_argument("--out", required=True)
+    fc = sub.add_parser("frame-counts")
+    fc.add_argument("--game-dirs", nargs="+", required=True)
+    fc.add_argument("--out", required=True)
     t.add_argument(
         "--frame-counts-only",
         action="store_true",
@@ -1233,7 +1257,7 @@ def main() -> None:
             a,
         )
         return
-    {"tiles": cmd_tiles, "bench": cmd_bench}[a.cmd](a)
+    {"tiles": cmd_tiles, "bench": cmd_bench, "frame-counts": cmd_frame_counts}[a.cmd](a)
 
 
 def train_on_unchanged_tiles(train, a) -> None:

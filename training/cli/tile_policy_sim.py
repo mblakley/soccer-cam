@@ -43,6 +43,7 @@ import json
 import math
 import os
 import pickle
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -966,11 +967,15 @@ def inframe(
                     return _project_maps(rgeom, cfg, params_, yaw)
             raise SystemExit(f"frame {g} is in no clip")
 
+        dcost = cost[np.asarray(det, bool)]
         row = {
             "game": gj["game_id"],
             "stride": stride,
             **params,
             "tiles": round(float(cost.mean()), 2),
+            # the same cost fields as the grid rows: K3 and Adopt read them from this row
+            "iris_s_raw": float(iris_xe_seconds(dcost)),
+            "tiles_raw": float(dcost.mean()),
         }
         for name, rows in label_sets.items():
             res = rg.score_rows(rows, view_for)
@@ -1136,6 +1141,12 @@ def _main():
     )
     ap.add_argument("--inframe-n", type=int, default=40)
     ap.add_argument(
+        "--inframe-settings",
+        default=None,
+        help="a `decide` record: replay exactly its settings (full frame, adopted) in frame, "
+        "with no tracker step (the confirmation games)",
+    )
+    ap.add_argument(
         "--selector", default=None, help="ball_select selector .npz (required in frame)"
     )
     ap.add_argument(
@@ -1184,12 +1195,14 @@ def _main():
         raise SystemExit("--expect-grid needs --expect-cands-sha and no --range")
     if (a.lr_modes or a.lr_propose_only) and a.lr_cost is None:
         raise SystemExit("--lr-modes / --lr-propose-only need an explicit --lr-cost")
-    if a.inframe_policies and not a.selector:
+    if (a.inframe_policies or a.inframe_settings) and not a.selector:
         raise SystemExit("in-frame scoring needs --selector (no default selector)")
+    if a.inframe_policies and a.inframe_settings:
+        raise SystemExit("--inframe-policies or --inframe-settings, not both")
     if (
         (a.lr_cost is not None or a.lr_propose_only)
         and not a.lr_modes
-        and not (a.inframe_policies)
+        and not (a.inframe_policies or a.inframe_settings)
     ):
         raise SystemExit("--lr-cost / --lr-propose-only need --lr-modes (and --lowres)")
 
@@ -1491,6 +1504,21 @@ def _main():
             "truth_manifest_sha256"
         ]
         INPUT_SHA256[a.truth_labels] = truth_record["truth_labels_sha256"]
+    if a.inframe_settings:
+        # the confirmation games: exactly the decision's frozen settings (full frame and the
+        # adopted one), replayed as they are -- no tracker step, no re-selection
+        db = Path(a.inframe_settings).read_bytes()
+        INPUT_SHA256[a.inframe_settings] = hashlib.sha256(db).hexdigest()
+        dec = json.loads(db)
+        pols = dec.get("settings") or []
+        if dec.get("schema") != DECISION_SCHEMA or not dec.get("adopted"):
+            raise SystemExit(f"{a.inframe_settings}: not an adopting decision record")
+        if [p.get("policy") for p in pols] != ["full", "tracked"]:
+            raise SystemExit(f"{a.inframe_settings}: settings must be [full, adopted]")
+        if any(set(p) - set(SETTING_KEYS) for p in pols):
+            raise SystemExit(
+                f"{a.inframe_settings}: a setting carries non-setting keys"
+            )
     if a.inframe_policies:
         # the full-frame row plus the --inframe-n cheapest tracker-qualifying settings, chosen
         # here by the rule (EXP-BALL-75), never hand-picked
@@ -1553,7 +1581,7 @@ def _main():
         )
         return a
 
-    if a.inframe_policies:
+    if a.inframe_policies or a.inframe_settings:
         inframe(
             a,
             gj,
@@ -1660,7 +1688,191 @@ def _main():
     return a
 
 
+DECISION_SCHEMA = "tile_policy_decision/1"
+
+
+def _finished(path: str) -> tuple[list[dict], dict]:
+    """A finished run's rows and its inputs record: the completion record must name these
+    bytes and this tool's schema (a decision never reads a partial or foreign file)."""
+    rec = json.loads(Path(path + ".complete.json").read_text(encoding="utf-8"))
+    blob = Path(path).read_bytes()
+    if (
+        not rec.get("complete")
+        or rec.get("out_sha256") != hashlib.sha256(blob).hexdigest()
+    ):
+        raise SystemExit(f"{path}: not a finished run's output (completion record)")
+    if rec.get("schema") != SCHEMA:
+        raise SystemExit(f"{path}: schema {rec.get('schema')}, not {SCHEMA}")
+    inputs = json.loads(Path(path + ".inputs.json").read_text(encoding="utf-8"))
+    rows = [json.loads(ln) for ln in blob.decode("utf-8").splitlines() if ln.strip()]
+    return rows, inputs
+
+
+def _same_inputs(recs: dict[str, dict], keys: tuple[str, ...]) -> None:
+    """Every stage was run on the same game and the same pinned inputs."""
+    for k in ("game_id",):
+        vals = {name: r.get(k) for name, r in recs.items()}
+        if len(set(map(str, vals.values()))) != 1:
+            raise SystemExit(f"the stages differ in {k}: {vals}")
+    for k in keys:
+        vals = {name: (r.get("args") or {}).get(k) for name, r in recs.items()}
+        if len(set(map(str, vals.values()))) != 1 or None in vals.values():
+            raise SystemExit(f"the stages differ in (or lack) {k}: {vals}")
+
+
+def _bands_ok(r: dict, ref: dict, margin: int, name: str = "human") -> bool:
+    return all(
+        _share_ok(r[f"h_{name}{b}"], r[f"n_{name}{b}"], ref[f"h_{name}{b}"],
+                  ref[f"n_{name}{b}"], margin)
+        for b in ("", "_near", "_mid", "_far")
+    )  # fmt: skip
+
+
+def _settings_of(r: dict) -> dict:
+    return {k: v for k, v in r.items() if k in SETTING_KEYS}
+
+
+def _cheapest_first(rows: list[dict]) -> list[dict]:
+    return sorted(
+        rows,
+        key=lambda r: (
+            r["iris_s_raw"],
+            r["tiles_raw"],
+            json.dumps(_settings_of(r), sort_keys=True),
+        ),
+    )
+
+
+def decide(ceilings: str, proposals: str, inframe_rows: str, selector_sha: str) -> dict:
+    """The frozen decision rules of EXP-BALL-81, applied to the three finished stages. Every
+    rule that cannot be evaluated (a row missing, an empty band) stops it."""
+    ceil_rows, ceil_in = _finished(ceilings)
+    prop_rows, prop_in = _finished(proposals)
+    inf_rows, inf_in = _finished(inframe_rows)
+    _same_inputs(
+        {"ceilings": ceil_in, "proposals": prop_in, "inframe": inf_in},
+        ("expect_cands_sha", "expect_lowres_weights_sha", "expect_grid", "ko_guard_s"),
+    )
+    sel = (inf_in.get("args") or {}).get("selector")
+    if (inf_in.get("inputs_sha256") or {}).get(sel) != selector_sha:
+        raise SystemExit(f"the in-frame step's selector {sel} is not the pinned one")
+    out: dict = {
+        "schema": DECISION_SCHEMA,
+        "game_id": inf_in["game_id"],
+        "adopted": None,
+    }
+    # K1 (strict): YOLOX's far-band ceiling R5 vs B's 560 tiles', all input sizes
+    pick = {}
+    for src, tile in (("B", 560.0), ("yolox", 560.0)):
+        hit = [r for r in ceil_rows if r.get("measure") == "recall_by_input_size"
+               and r["source"] == src and r["band"] == "far" and r["input_px"] == "all"
+               and float(r["tile_px"]) == tile]  # fmt: skip
+        if len(hit) != 1:
+            raise SystemExit(
+                f"K1: {len(hit)} far/all ceiling rows for {src}; exactly one"
+            )
+        pick[src] = hit[0]
+    b, y = pick["B"], pick["yolox"]
+    if b["n"] == 0 or y["n"] == 0:
+        raise SystemExit("K1: an empty far band")
+    k1_stop = (
+        100 * y["h_ceil_R5"] * b["n"] < (100 * b["h_ceil_R5"] - 10 * b["n"]) * y["n"]
+    )
+    out["K1"] = {"stop": k1_stop, "B": [b["h_ceil_R5"], b["n"]],
+                 "yolox": [y["h_ceil_R5"], y["n"]]}  # fmt: skip
+    if k1_stop:
+        return out | {"stopped_by": "K1"}
+    # K2 (inclusive): some proposal setting's far-band hit rate reaches 0.80
+    props = [r for r in prop_rows if r.get("lr_mode")]
+    if not props or any("prop_n_far" not in r for r in props):
+        raise SystemExit(
+            "K2: the proposal stage has no proposal rows with far-band counts"
+        )
+    if any(r["prop_n_far"] == 0 for r in props):
+        raise SystemExit("K2: an empty far band")
+    k2 = [r for r in props if 100 * r["prop_h_far"] >= 80 * r["prop_n_far"]]
+    out["K2"] = {"stop": not k2, "passing": len(k2), "of": len(props)}
+    if not k2:
+        return out | {"stopped_by": "K2"}
+    # K3 (strict) and Adopt, on the in-frame rows (in-frame share with B_selB, Mark's labels)
+    full = [r for r in inf_rows if r["policy"] == "full"]
+    if len(full) != 1:
+        raise SystemExit(f"{len(full)} full-frame in-frame rows; exactly one")
+    full = full[0]
+    b_only = [r for r in inf_rows if r["policy"] == "tracked" and not r.get("lr_mode")]
+    prop_only = [r for r in inf_rows if r.get("lr_mode") and r.get("lr_propose_only")]
+    ref = next((r for r in _cheapest_first(b_only) if _bands_ok(r, full, 2)), None)
+    if ref is None:
+        # defined stop: no B-only setting holds the in-frame share, so there is no
+        # reference for "cheaper than B alone"
+        return out | {"K3": {"stop": True, "reference": None}, "stopped_by": "K3"}
+    cheaper = [r for r in prop_only if r["iris_s_raw"] < ref["iris_s_raw"]]
+    out["K3"] = {"stop": not cheaper, "reference": _settings_of(ref),
+                 "reference_iris_s_raw": ref["iris_s_raw"]}  # fmt: skip
+    if not cheaper:
+        return out | {"stopped_by": "K3"}
+    adopted = next((r for r in _cheapest_first(cheaper) if _bands_ok(r, full, 2)), None)
+    if adopted is None:
+        return out | {
+            "stopped_by": "adopt (no proposal setting holds the in-frame share)"
+        }
+    return out | {
+        "adopted": _settings_of(adopted),
+        "adopted_iris_s_raw": adopted["iris_s_raw"],
+        # replayed exactly on the confirmation games (--inframe-settings)
+        "settings": [_settings_of(full), _settings_of(adopted)],
+    }
+
+
+def confirm(decision: str, inframe_rows: str) -> dict:
+    """A confirmation game: the frozen adopted setting must hold the in-frame share within
+    2 points of that game's full frame, overall and in every band. No re-tuning."""
+    db = Path(decision).read_bytes()
+    dec = json.loads(db)
+    rows, rec = _finished(inframe_rows)
+    if (rec.get("inputs_sha256") or {}).get(
+        (rec.get("args") or {}).get("inframe_settings")
+    ) != hashlib.sha256(db).hexdigest():
+        raise SystemExit(f"{inframe_rows} was not replayed from {decision}")
+    full = [r for r in rows if r["policy"] == "full"]
+    ad = [r for r in rows if r["policy"] == "tracked"]
+    if len(full) != 1 or len(ad) != 1 or _settings_of(ad[0]) != dec["adopted"]:
+        raise SystemExit(f"{inframe_rows}: not exactly [full, the adopted setting]")
+    ok = _bands_ok(ad[0], full[0], 2)
+    return {"game_id": rec["game_id"], "confirmed": ok}
+
+
+def _cmd_decide(argv: list[str]) -> None:
+    ap = argparse.ArgumentParser(prog="tile_policy_sim decide|confirm")
+    ap.add_argument("mode", choices=("decide", "confirm"))
+    ap.add_argument("--ceilings")
+    ap.add_argument("--proposals")
+    ap.add_argument("--inframe-rows", required=True)
+    ap.add_argument("--expect-selector-sha")
+    ap.add_argument("--decision", help="decide: the record to write; confirm: to read")
+    a = ap.parse_args(argv)
+    if a.mode == "decide":
+        if not (a.ceilings and a.proposals and a.expect_selector_sha and a.decision):
+            raise SystemExit(
+                "decide needs --ceilings --proposals --expect-selector-sha --decision"
+            )
+        if Path(a.decision).exists():
+            raise SystemExit(f"{a.decision} exists")
+        res = decide(a.ceilings, a.proposals, a.inframe_rows, a.expect_selector_sha)
+        tmp = Path(a.decision + ".tmp")
+        tmp.write_text(json.dumps(res, indent=1))
+        os.replace(tmp, a.decision)
+    else:
+        if not a.decision:
+            raise SystemExit("confirm needs --decision")
+        res = confirm(a.decision, a.inframe_rows)
+    print(json.dumps(res))
+
+
 def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] in ("decide", "confirm"):
+        _cmd_decide(sys.argv[1:])
+        return
     a = _main()
     if a.out and not Path(a.out).exists():
         raise SystemExit(f"{a.out}: the run wrote no rows")
