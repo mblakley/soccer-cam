@@ -528,6 +528,7 @@ def inframe(
     )
 
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
+    depth = depth_fn(np.asarray(gj["field_polygon"], float))
     if a.score_map:
         sm = json.loads(Path(a.score_map).read_text(encoding="utf-8"))
         # the gate's B_cal file ({"breakpoints": [[raw, cal], ...], ...}) or a bare list
@@ -676,6 +677,18 @@ def inframe(
                 None if res["in_frame"] is None else round(res["in_frame"], 4)
             )
             row[f"n_{name}"] = res["scored"]
+            for b, lo, hi in DEPTH_BANDS:
+                sub = [
+                    r
+                    for r in rows
+                    if r.get("x") is not None
+                    and lo <= depth((float(r["x"]), float(r["y"]))) < hi
+                ]
+                rb = rg.score_rows(sub, view_for)
+                row[f"inframe_{name}_{b}"] = (
+                    None if rb["in_frame"] is None else round(rb["in_frame"], 4)
+                )
+                row[f"n_{name}_{b}"] = rb["scored"]
         print(json.dumps(row), flush=True)
         if a.out:
             with open(a.out, "a") as fh:
