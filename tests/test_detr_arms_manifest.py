@@ -809,6 +809,21 @@ def test_rfdetr_partial_checkpoint_is_refused(tmp_path, monkeypatch):
     w.write_bytes(b"weights")
     with pytest.raises(SystemExit, match="loaded only partially"):
         clp.RFDETRLabeler(0.05, str(w), "Small")
+    # rfdetr's LOG_LEVEL=ERROR, or a global logging.disable, does not hide it
+    import logging
+
+    rlog = logging.getLogger("rf-detr")
+    old = rlog.level
+    rlog.setLevel(logging.ERROR)
+    logging.disable(logging.WARNING)
+    try:
+        with pytest.raises(SystemExit, match="loaded only partially"):
+            clp.RFDETRLabeler(0.05, str(w), "Small")
+        assert rlog.level == logging.ERROR
+        assert logging.root.manager.disable == logging.WARNING
+    finally:
+        rlog.setLevel(old)
+        logging.disable(logging.NOTSET)
 
 
 def test_a_half_with_no_frame_past_the_guard_is_refused(monkeypatch):
