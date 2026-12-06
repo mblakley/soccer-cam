@@ -165,7 +165,7 @@ class _DepthDataset(HeatmapCropDataset):
         from training.data_prep.heatmap_dataset import gaussian_heatmap
 
         r = self.items[i]
-        stack = _np.load(self.root / "crops" / r["file"]).astype(_np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(_np.float32) / 255.0
         if r["x"] is None:
             tgt = _np.zeros((self.crop, self.crop), _np.float32)
             far = 0.0
@@ -201,7 +201,7 @@ class _DynSigmaDataset(HeatmapCropDataset):
         from training.data_prep.heatmap_dataset import gaussian_heatmap
 
         r = self.items[i]
-        stack = _np.load(self.root / "crops" / r["file"]).astype(_np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(_np.float32) / 255.0
         if r["x"] is None:
             tgt = _np.zeros((self.crop, self.crop), _np.float32)
         else:
@@ -239,7 +239,7 @@ class _PersonDataset(HeatmapCropDataset):
         )
 
         r = self.items[i]
-        stack = _np.load(self.root / "crops" / r["file"]).astype(_np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(_np.float32) / 255.0
         if r["x"] is None:
             tgt = _np.zeros((self.crop, self.crop), _np.float32)
         else:
@@ -558,7 +558,10 @@ def main():
                 "excluded_targets": excl.summary(),
             },
         )
-    rec = sv.require_complete_store(out, verify_crops=True)
+    # every file read once and checked against the completion record; the run trains from
+    # these parsed bytes and checks each crop it reads (never a re-read index file)
+    verified = sv.load_verified_store(out)
+    rec = verified["record"]
     if rec.get("lineage") != dd.CLEAN:
         raise SystemExit(
             f"{out}: lineage {rec.get('lineage')!r}, not {dd.CLEAN}; refusing"
@@ -573,9 +576,11 @@ def main():
     # the EXACT index this run trains on (a pinned --index-version included) must carry a record
     # of the CURRENT exclusion list for its build, every mining round and every human-crop
     # append (DECISIONS 2026-12-05 (g)); anything older is refused, never reused
-    from training.data_prep.store_versions import resolve_index
-
-    trained_index, _v, _s = resolve_index(out, args.index_version)
+    if args.index_version not in (None, 1):
+        raise SystemExit(
+            "--index-version: a store has one version (v1) since stores are immutable"
+        )
+    trained_index, _v, _s = verified["index"], 1, verified["index_sha256"]
     dd.require_store_exclusions(
         trained_index, f"crop store {out} (index v{_v or 'current'})"
     )
@@ -614,8 +619,7 @@ def main():
     else:
         ds_cls = HeatmapCropDataset
     # train on exactly the index checked above: its pinned snapshot, and the same bytes (sha)
-    pin = _v if _v else None
-    tr = ds_cls(out, "train", args.crop, args.sigma, index_version=pin)
+    tr = ds_cls(out, "train", args.crop, args.sigma, verified=verified)
     if dyn_on or far_on:
         require_positive_depth(
             tr.items, out, "--dynamic-sigma" if dyn_on else "--far-weight"
@@ -632,7 +636,7 @@ def main():
             f"({n_annot}/{len(tr.items)} of train; rest masked)",
             flush=True,
         )
-    va = HeatmapCropDataset(out, "val", args.crop, args.sigma, index_version=pin)
+    va = HeatmapCropDataset(out, "val", args.crop, args.sigma, verified=verified)
     if tr.index_sha != _s or va.index_sha != _s:
         raise SystemExit(
             f"crop store {out}: the index changed between its check (sha {_s}) and loading "

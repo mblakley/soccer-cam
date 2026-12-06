@@ -455,16 +455,24 @@ class HeatmapCropDataset:
         sigma: float | None = None,
         augment: bool | None = None,
         index_version: int | None = None,
+        verified: dict | None = None,
     ):
         from training.data_prep.store_versions import resolve_index
 
         self.root = Path(root)
-        # Provenance is pinned on EVERY construction (EXP-BALL-55: the store was
-        # silently mutated between runs). None = freeze + use the current index;
-        # an explicit version trains on that exact immutable snapshot.
-        data, self.index_version, self.index_sha = resolve_index(
-            self.root, index_version
-        )
+        # ``verified`` (store_versions.load_verified_store): the index and crop digests a
+        # trainer checked; nothing is read again, and every crop read is checked against its
+        # digest. Otherwise provenance is pinned on construction (EXP-BALL-55): None = freeze
+        # + use the current index; an explicit version trains on that immutable snapshot.
+        self.crop_digests = None
+        if verified is not None:
+            data = verified["index"]
+            self.index_version, self.index_sha = 1, verified["index_sha256"]
+            self.crop_digests = verified["crop_digests"]
+        else:
+            data, self.index_version, self.index_sha = resolve_index(
+                self.root, index_version
+            )
         self.crop = data.get("summary", {}).get("crop", crop)
         # σ precedence: an EXPLICIT sigma wins; None defers to the store summary
         # (the build-time σ). Targets are built at load time, so overriding σ on a
@@ -482,13 +490,22 @@ class HeatmapCropDataset:
     def __len__(self):
         return len(self.items)
 
+    def load_crop(self, name: str):
+        """A crop's array; checked against its recorded digest when the store was verified."""
+        path = self.root / "crops" / name
+        if self.crop_digests is None:
+            return np.load(path)
+        from training.data_prep.store_versions import read_checked_crop
+
+        return read_checked_crop(path, self.crop_digests[name])
+
     def __getitem__(self, i):
         import random
 
         import torch
 
         r = self.items[i]
-        stack = np.load(self.root / "crops" / r["file"]).astype(np.float32) / 255.0
+        stack = self.load_crop(r["file"]).astype(np.float32) / 255.0
         if r["x"] is None:
             tgt = np.zeros((self.crop, self.crop), np.float32)
         else:

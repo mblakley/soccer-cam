@@ -1600,7 +1600,7 @@ def test_the_heatmap_trainer_trains_on_the_index_it_checked():
 
     src = inspect.getsource(tv.main)
     assert "index_version=args.index_version" not in src
-    assert src.count("index_version=pin") == 2
+    assert src.count("verified=verified") == 2  # train and val: the checked index only
     assert "the index changed between its check" in src
 
 
@@ -2420,7 +2420,7 @@ def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
     assert not bad.exists() and not (tmp_path / "bad").exists()
     # the trainer reads only a complete store; the human-crop and mining CLIs build new ones
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
-    assert "sv.require_complete_store(out, verify_crops=True)" in src
+    assert "verified = sv.load_verified_store(out)" in src
     assert "args.rebuild" not in src
     mine = Path("training/cli/mine_hard_negatives.py").read_text(encoding="utf-8")
     assert "sv.stage_from(" in mine and "index.orig" not in mine
@@ -2490,7 +2490,7 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
     for needle in (
         '"verdicts_sha256"',
         '"exclusion_list_sha256": dd.default_exclusions().sha256',
-        "sv.require_complete_store(out, verify_crops=True)",
+        "verified = sv.load_verified_store(out)",
         'if rec.get("lineage") != dd.CLEAN:',
     ):
         assert needle in src
@@ -2552,3 +2552,41 @@ def test_held_out_games_are_dropped_by_canonical_id_in_every_builder(
     assert seen["cfgs"] == [trainable]
     src = Path("training/cli/mine_hard_negatives.py").read_text(encoding="utf-8")
     assert "set(args.holdout) | set(dd.HELD_OUT_GAMES)" in src
+
+
+def test_the_trainer_reads_only_the_checked_index_and_checked_crop_bytes(tmp_path):
+    # Codex round 8 blocker: the trainer checked index.json, then trained from index_v1.json
+    # (never compared with the record); a crop written through a hard link after startup was
+    # read by a later batch. Now one checked read of each, and every crop read is checked.
+    import numpy as np
+
+    from training.data_prep import store_versions as sv
+    from training.data_prep.heatmap_dataset import HeatmapCropDataset
+
+    final = tmp_path / "store"
+    staging = sv.staging_for(final)
+    (staging / "crops").mkdir()
+    np.save(staging / "crops" / "a.npy", np.ones((3, 4, 4), np.uint8))
+    np.save(staging / "crops" / "b.npy", np.ones((3, 4, 4), np.uint8))
+    items = [
+        {"file": "a.npy", "x": None, "y": None, "split": "train"},
+        {"file": "b.npy", "x": None, "y": None, "split": "val"},
+    ]
+    (staging / "index.json").write_text(json.dumps({"summary": {}, "items": items}))
+    sv.publish_store(staging, final, {"lineage": dd.CLEAN})
+    verified = sv.load_verified_store(final)
+    # Codex's reproduction: replace only index_v1.json; nothing reads it any more
+    (final / "index_v1.json").write_text(json.dumps({"summary": {}, "items": []}))
+    ds = HeatmapCropDataset(final, "train", verified=verified)
+    assert [r["file"] for r in ds.items] == ["a.npy"] and ds.index_version == 1
+    assert ds.load_crop("a.npy").sum() == 48
+    # a crop changed after the store was checked (e.g. through a hard link) is refused
+    np.save(final / "crops" / "a.npy", np.zeros((3, 4, 4), np.uint8))
+    with pytest.raises(RuntimeError, match="changed since its store was built"):
+        ds.load_crop("a.npy")
+    with pytest.raises(SystemExit, match="crop"):
+        sv.load_verified_store(final)
+    # mining's base is checked byte for byte before its crops are linked
+    with pytest.raises(SystemExit, match="crop"):
+        sv.stage_from(final, tmp_path / "mined")
+    assert not list(tmp_path.glob("mined*"))

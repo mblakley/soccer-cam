@@ -134,7 +134,7 @@ def stage_from(base, final) -> Path:
     import shutil  # noqa: PLC0415
 
     base = Path(base)
-    require_complete_store(base)
+    checked = load_verified_store(base)  # its index and crop bytes, checked once
     staging = staging_for(final)
     try:
         (staging / "crops").mkdir()
@@ -143,7 +143,7 @@ def stage_from(base, final) -> Path:
                 os.link(f, staging / "crops" / f.name)
             except OSError:
                 shutil.copy2(f, staging / "crops" / f.name)
-        (staging / "index.json").write_bytes((base / "index.json").read_bytes())
+        (staging / "index.json").write_bytes(checked["index_bytes"])
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -189,6 +189,76 @@ def publish_store(staging, final, record: dict) -> None:
         raise
 
 
+def load_verified_store(store) -> dict:
+    """What a trainer reads, each file read ONCE and checked against the completion record:
+    ``{"record", "index" (parsed from the checked bytes), "index_sha256", "crop_digests"}``.
+    Every crop the index names is re-hashed here, and the digests go to the dataset so
+    each crop read during training is checked again (a write through a hard link after
+    this point is refused at that read, never trained on)."""
+    store = Path(store)
+    rp = store / STORE_RECORD
+    if not rp.is_file():
+        raise SystemExit(
+            f"{store}: no {STORE_RECORD} (built before stores were immutable, or never "
+            "finished); build a new store"
+        )
+    rec = json.loads(rp.read_text(encoding="utf-8"))
+    blob = (store / "index.json").read_bytes()
+    sha = hashlib.sha256(blob).hexdigest()
+    if rec.get("index_sha256") != sha:
+        raise SystemExit(
+            f"{store}: index.json changed after the store was built; refusing"
+        )
+    dblob = (
+        (store / CROP_DIGESTS).read_bytes() if (store / CROP_DIGESTS).is_file() else b""
+    )
+    if (
+        not rec.get("crops_sha256")
+        or hashlib.sha256(dblob).hexdigest() != rec["crops_sha256"]
+    ):
+        raise SystemExit(f"{store}: its crop digests are missing or changed; refusing")
+    digests = json.loads(dblob)
+    index = json.loads(blob)
+    items = index["items"] if isinstance(index, dict) else index
+    _require_crop_bytes(store, [it["file"] for it in items], digests)
+    return {
+        "record": rec,
+        "index": index,
+        "index_bytes": blob,
+        "index_sha256": sha,
+        "crop_digests": digests,
+    }
+
+
+def _require_crop_bytes(store: Path, files, digests: dict) -> None:
+    bad = [
+        f
+        for f in files
+        if digests.get(f) is None
+        or not (store / "crops" / f).is_file()
+        or hashlib.sha256((store / "crops" / f).read_bytes()).hexdigest() != digests[f]
+    ]
+    if bad:
+        raise SystemExit(
+            f"{store}: {len(bad)} crop(s) missing or changed since the store was built "
+            f"(first: {bad[0]}); refusing"
+        )
+
+
+def read_checked_crop(path, digest: str):
+    """A crop's array from bytes read once and checked against ``digest``."""
+    import io  # noqa: PLC0415
+
+    import numpy as np  # noqa: PLC0415
+
+    blob = Path(path).read_bytes()
+    if hashlib.sha256(blob).hexdigest() != digest:
+        raise RuntimeError(
+            f"{path}: changed since its store was built; refusing to train on it"
+        )
+    return np.load(io.BytesIO(blob))
+
+
 def require_complete_store(store, verify_crops: bool = False) -> dict:
     """A store's completion record, refused unless it exists and names the bytes of its
     index.json and of its crop digests: a store built before stores were immutable, or never
@@ -214,21 +284,7 @@ def require_complete_store(store, verify_crops: bool = False) -> dict:
         or hashlib.sha256(dblob).hexdigest() != rec["crops_sha256"]
     ):
         raise SystemExit(f"{store}: its crop digests are missing or changed; refusing")
-    if verify_crops:
+    if verify_crops:  # every crop the record names, not only the index's
         digests = json.loads(dblob)
-        raw = json.loads((store / "index.json").read_text(encoding="utf-8"))
-        items = raw["items"] if isinstance(raw, dict) else raw
-        bad = [
-            it["file"]
-            for it in items
-            if digests.get(it["file"]) is None
-            or not (store / "crops" / it["file"]).is_file()
-            or hashlib.sha256((store / "crops" / it["file"]).read_bytes()).hexdigest()
-            != digests[it["file"]]
-        ]
-        if bad:
-            raise SystemExit(
-                f"{store}: {len(bad)} crop(s) missing or changed since the store was built "
-                f"(first: {bad[0]}); refusing"
-            )
+        _require_crop_bytes(store, sorted(digests), digests)
     return rec
