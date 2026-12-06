@@ -345,7 +345,7 @@ def test_grid_check_det_source_must_cover_the_declared_grid(monkeypatch):
     # a part at the wrong offset, or decoded short, or at another stride, is refused
     for bad in ({"offset": 4}, {"n_frames": 199}, {"stride": 2}):
         monkeypatch.setattr(tps, "DET_META", {"x": good["x"] | bad, "y": good["y"]})
-        with pytest.raises(SystemExit, match="offsets|frames at stride"):
+        with pytest.raises(SystemExit, match="half 1's clip"):
             tps.grid_check(spec, raw, gj, {"s0": 0}, a)
 
 
@@ -624,7 +624,7 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
 
     def train(b):
         seen.append(b.tiles)
-        assert Path(b.out).name.startswith("run.staging-")
+        assert ".staging-" in Path(b.out).name
         assert not any(Path(b.out).iterdir())  # YOLOX refuses a non-empty --out
         (Path(b.out) / "checkpoint.pth").write_bytes(b"w")
 
@@ -662,6 +662,76 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
             boom, SimpleNamespace(tiles=str(tiles), out=str(out3))
         )
     assert not out3.exists()
+
+    # Codex round 5: the final rename failed outside the rejection handler, leaving staging
+    # with published.json and a loadable checkpoint. Now it is a rejection like any other.
+    real_replace = Path.replace
+
+    def failing_replace(self, target):
+        if Path(target).name == "run4":
+            raise OSError("rename refused")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", failing_replace)
+    out4 = tmp_path / "run4"
+    with pytest.raises(SystemExit, match="publication failed"):
+        da.train_on_unchanged_tiles(
+            train, SimpleNamespace(tiles=str(tiles), out=str(out4))
+        )
+    monkeypatch.setattr(Path, "replace", real_replace)
+    assert not out4.exists()
+    (rej4,) = tmp_path.glob("run4.REJECTED-*")
+    assert (rej4 / "REJECTED.txt").exists() and not (rej4 / "published.json").exists()
+    assert not list(tmp_path.glob("run4.staging-*")) and not list(
+        tmp_path.glob("run4.tiles-*")
+    )
+
+
+def test_checkpoints_load_only_from_a_published_run(tmp_path):
+    # Codex round 5: the YOLOX loader took a hash-matching checkpoint from REJECTED-*, and
+    # RF-DETR opened any weights path
+    from training.cli import clean_label_proposals as clp
+
+    def ck(d):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "best.pth").write_bytes(b"w")
+        return d / "best.pth"
+
+    for d in ("run.REJECTED-12", "run.REJECTED", "run.staging-12", "run.tiles-12"):
+        with pytest.raises(SystemExit, match="never published"):
+            clp.weights_sha256(str(ck(tmp_path / d)))
+        with pytest.raises(SystemExit, match="never published"):
+            clp.yolox_checkpoint(str(ck(tmp_path / d)))
+    marked = ck(tmp_path / "marked")
+    (tmp_path / "marked" / "REJECTED.txt").write_text("x")
+    with pytest.raises(SystemExit, match="never published"):
+        clp.weights_sha256(str(marked))
+    # a published.json naming another directory: the publication never finished
+    moved = ck(tmp_path / "elsewhere")
+    (tmp_path / "elsewhere" / "published.json").write_text(
+        json.dumps({"out": str(tmp_path / "run")})
+    )
+    with pytest.raises(SystemExit, match="unfinished publication"):
+        clp.weights_sha256(str(moved))
+    good = ck(tmp_path / "run")
+    # published as F:\\...\\run, read through another mapping: matched by name
+    (tmp_path / "run" / "published.json").write_text(json.dumps({"out": "F:/arms/run"}))
+    assert clp.weights_sha256(str(good))
+    # a run from before publication records (B's) loads on its path alone
+    assert clp.weights_sha256(str(ck(tmp_path / "B_conv")))
+
+
+def test_the_test_split_images_must_be_the_validation_images(tmp_path):
+    t = _tiles(tmp_path)
+    (t / "test").mkdir()
+    (t / "test" / "a.jpg").write_bytes(b"jpeg")
+    (t / "test" / "_annotations.coco.json").write_bytes(
+        (t / "valid" / "_annotations.coco.json").read_bytes()
+    )
+    da.verify_tile_manifest(t)
+    (t / "test" / "a.jpg").write_bytes(b"other")
+    with pytest.raises(SystemExit, match="images are not the validation"):
+        da.verify_tile_manifest(t)
 
 
 def test_policy_rows_from_an_older_grid_refused(tmp_path):
@@ -967,3 +1037,126 @@ def test_propose_refuses_a_missing_tile_result(tmp_path, monkeypatch):
     lab.detect = lambda imgs: [[] for _ in imgs][:-1]  # one tile's result missing
     with pytest.raises(ValueError, match="zip"):
         _propose(tmp_path, monkeypatch, lab, "--tile", "32", "--overlap", "0")
+
+
+def test_gate_chain_halves_in_the_wrong_order_are_refused(monkeypatch):
+    # equal-length halves: as a set the offsets match, but part 1 must be half 1's clip, or
+    # each half's candidates would be scored against the other half's labels
+    a = type("A", (), {"expect_grid": 4, "ko_guard_s": 1.0, "grid_anchor": "kickoff"})()
+    gj = {"game_id": "g", "segments": [
+        {"seg": "s0", "global_offset": 0, "frames": 200},
+        {"seg": "s1", "global_offset": 200, "frames": 200}]}  # fmt: skip
+    monkeypatch.setattr(clp, "in_play_ranges", lambda g, k: [(120, 140), (320, 340)])
+    raw = {f: [] for f in clp.active_grid(gj, 4, 1.0)}
+    monkeypatch.setattr(tps, "DET_META", {
+        "h1": {"offset": 200, "n_frames": 200, "stride": 4},
+        "h2": {"offset": 0, "n_frames": 200, "stride": 4}})  # fmt: skip
+    with pytest.raises(SystemExit):
+        tps.grid_check("det:h1@200,h2@0", raw, gj, {"s0": 0}, a)
+
+
+def _finished_file(path, rows, args, sel_sha=None):
+    import hashlib
+
+    blob = "".join(json.dumps(r) + "\n" for r in rows).encode()
+    path.write_bytes(blob)
+    ins = {"game_id": "g", "args": args, "inputs_sha256": {}}
+    if sel_sha:
+        ins["inputs_sha256"][args["selector"]] = sel_sha
+    (path.parent / (path.name + ".inputs.json")).write_text(json.dumps(ins))
+    rec = {"complete": True, "schema": tps.SCHEMA,
+           "out_sha256": hashlib.sha256(blob).hexdigest()}  # fmt: skip
+    (path.parent / (path.name + ".complete.json")).write_text(json.dumps(rec))
+    return str(path)
+
+
+def _inf_row(policy, h, iris, **kw):
+    r = {"game": "g", "policy": policy, "iris_s_raw": iris, "tiles_raw": iris}
+    for b in ("", "_near", "_mid", "_far"):
+        r[f"h_human{b}"], r[f"n_human{b}"] = h, 100
+    return r | kw
+
+
+def _decision_inputs(tmp_path, y_far=85, prop_far=82, b_only_h=96, prop_h=97):
+    args = {"expect_cands_sha": "c", "expect_lowres_weights_sha": "w", "expect_grid": 4,
+            "ko_guard_s": 15.0, "selector": "sel.npz"}  # fmt: skip
+    ceil = [
+        {"measure": "recall_by_input_size", "source": s, "tile_px": 560.0, "band": "far",
+         "input_px": "all", "n": 100, "h_ceil_R5": h}
+        for s, h in (("B", 90), ("yolox", y_far))
+    ]  # fmt: skip
+    props = [{"game": "g", "policy": "tracked", "lr_mode": "every_frame", "conf": 0.1,
+              "prop_h_far": prop_far, "prop_n_far": 100}]  # fmt: skip
+    inf = [
+        _inf_row("full", 98, 9.0),
+        _inf_row("tracked", b_only_h, 3.0, conf=0.25),
+        _inf_row(
+            "tracked",
+            prop_h,
+            2.0,
+            conf=0.1,
+            lr_mode="every_frame",
+            lr_propose_only=True,
+            lr_cost=16,
+        ),  # fmt: skip
+    ]
+    return (
+        _finished_file(tmp_path / "ceil.jsonl", ceil, args),
+        _finished_file(tmp_path / "props.jsonl", props, args),
+        _finished_file(tmp_path / "inf.jsonl", inf, args, "aa" * 32),
+    )
+
+
+def test_decide_applies_the_frozen_rules(tmp_path):
+    c, p, i = _decision_inputs(tmp_path)
+    d = tps.decide(c, p, i, "aa" * 32)
+    assert (
+        d["adopted"]["lr_mode"] == "every_frame"
+        and d["K3"]["reference"]["conf"] == 0.25
+    )
+    assert [s["policy"] for s in d["settings"]] == ["full", "tracked"]
+    with pytest.raises(SystemExit, match="selector"):
+        tps.decide(c, p, i, "bb" * 32)
+    for kw, stop in (({"y_far": 79}, "K1"), ({"prop_far": 79}, "K2"),
+                     ({"b_only_h": 95}, "K3")):  # fmt: skip
+        sub = tmp_path / stop
+        sub.mkdir()
+        assert tps.decide(*_decision_inputs(sub, **kw), "aa" * 32)["stopped_by"] == stop
+
+
+def test_decide_refuses_missing_k1_rows_and_mismatched_stages(tmp_path):
+    c, p, i = _decision_inputs(tmp_path)
+    Path(c).write_text("")  # the completion record no longer names these bytes
+    with pytest.raises(SystemExit, match="not a finished"):
+        tps.decide(c, p, i, "aa" * 32)
+    sub = tmp_path / "x"
+    sub.mkdir()
+    c, p, i = _decision_inputs(sub)
+    ins = json.loads(Path(p + ".inputs.json").read_text())
+    ins["args"]["expect_cands_sha"] = "other"
+    Path(p + ".inputs.json").write_text(json.dumps(ins))
+    with pytest.raises(SystemExit, match="differ in"):
+        tps.decide(c, p, i, "aa" * 32)
+
+
+def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
+    import hashlib
+
+    c, p, i = _decision_inputs(tmp_path)
+    d = tps.decide(c, p, i, "aa" * 32)
+    dec = tmp_path / "decision.json"
+    dec.write_text(json.dumps(d))
+    sha = hashlib.sha256(dec.read_bytes()).hexdigest()
+    args = {"inframe_settings": str(dec)}
+
+    def run(name, h):
+        rows = [_inf_row("full", 98, 9.0),
+                _inf_row("tracked", h, 2.0, **{k: v for k, v in d["adopted"].items() if k != "policy"})]  # fmt: skip
+        f = _finished_file(tmp_path / name, rows, args)
+        ins = json.loads(Path(f + ".inputs.json").read_text())
+        ins["inputs_sha256"] = {str(dec): sha}
+        Path(f + ".inputs.json").write_text(json.dumps(ins))
+        return f
+
+    assert tps.confirm(str(dec), run("ok.jsonl", 96))["confirmed"]
+    assert not tps.confirm(str(dec), run("bad.jsonl", 95))["confirmed"]

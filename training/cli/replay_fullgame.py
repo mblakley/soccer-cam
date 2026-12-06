@@ -165,18 +165,14 @@ def main() -> None:
         raise SystemExit("--benchmark and --no-benchmark contradict each other")
     if args.benchmark and not bench_path.exists():
         raise SystemExit(f"--benchmark {bench_path} does not exist")
-    bench: dict[int, dict] = {}
-    if not bench_path.exists() and not args.no_benchmark:
-        raise SystemExit(
-            f"{gd.name}: no viewport_benchmark.jsonl; build it, or pass --no-benchmark to "
-            "replay without benchmark scores"
-        )
-    if bench_path.exists() and not args.no_benchmark:
-        from training.cli.build_viewport_benchmark import read_benchmark
+    from training.cli.build_viewport_benchmark import scoring_benchmark
 
-        for r in read_benchmark(bench_path, gd):
-            if r.get("tier") != "none":
-                bench[int(r["g"])] = r
+    bench = (
+        scoring_benchmark(
+            bench_path, gd, opt_out=args.no_benchmark, flag="--no-benchmark"
+        )
+        or {}
+    )
     frames = [
         [Candidate(x=x, y=y, score=s, size_px=None) for (x, y, s, _z) in cands[g]]
         for g in ef
@@ -343,9 +339,15 @@ def main() -> None:
                     f"{len(bm['our_loss_windows'])}: {bm['our_loss_windows'][:5]}"
                 )
     if args.out:
-        Path(args.out).write_text(
-            json.dumps({**report, "excluded_targets": excl.summary()}, default=str)
-        )
+        write_report(Path(args.out), report, excl)
+
+
+def write_report(path: Path, report: list[dict], excl) -> None:
+    """The --out JSON: every parameter row, and the exclusion record the labels were read
+    under."""
+    path.write_text(
+        json.dumps({"rows": report, "excluded_targets": excl.summary()}, default=str)
+    )
 
 
 if __name__ == "__main__":

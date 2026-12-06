@@ -104,10 +104,43 @@ def tiles(rect, tile: int, overlap: int):
 # ---------------------------------------------------------------------------
 
 
+# what ``detr_arms`` leaves behind a run it did not publish: its staging directory, a
+# rejected run and the private tile copy. No checkpoint is ever read from one.
+UNPUBLISHED_RUN = re.compile(r"\.(staging|tiles|REJECTED)(-\d+)?$")
+
+
+def require_published_run(weights) -> None:
+    """Refuse weights inside a run ``detr_arms`` did not publish: a ``.staging-*``,
+    ``.tiles-*`` or ``.REJECTED*`` directory, or one holding ``REJECTED.txt``; and weights
+    whose nearest ``published.json`` names another directory (a publication that never
+    finished its rename). A run trained before publication records were written has none,
+    and passes on its path alone."""
+    p = Path(weights).resolve()
+    for d in (p, *p.parents):
+        if UNPUBLISHED_RUN.search(d.name) or (d / "REJECTED.txt").is_file():
+            raise SystemExit(
+                f"{weights}: inside {d}, a training run that was never published (staging, "
+                "rejected, or a private tile copy); refusing"
+            )
+        pj = d / "published.json"
+        if pj.is_file():
+            # by name, not full path: a run is read through other mappings (F:\ vs T:\) or
+            # moved whole; an unfinished one is still named .staging-* (refused above)
+            out = json.loads(pj.read_text(encoding="utf-8")).get("out")
+            if not out or Path(out).name != d.name:
+                raise SystemExit(
+                    f"{weights}: {pj} publishes {out!r}, not {d} (an unfinished publication); "
+                    "refusing"
+                )
+            return
+
+
 def weights_sha256(weights: str | None) -> str | None:
-    """sha256 of a weights file, or of a directory (sorted relative names, then bytes)."""
+    """sha256 of a weights file, or of a directory (sorted relative names, then bytes). Only
+    from a published run (:func:`require_published_run`)."""
     if not weights:
         return None
+    require_published_run(weights)
     p = Path(weights)
     h = hashlib.sha256()
     if p.is_dir():
@@ -161,6 +194,16 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
         "pretrained_default": not weights,
         **kw,
     }
+
+
+def _dist_version(name: str) -> str | None:
+    """An installed distribution's version (rfdetr 1.12.1 has no ``__version__``)."""
+    import importlib.metadata  # noqa: PLC0415
+
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def _state_module(obj, depth: int = 4):
@@ -291,7 +334,8 @@ class RFDETRLabeler:
             # the device the model's parameters are on (None if not found), not the request
             device=model_device(self.model),
             device_requested=device,
-            library_version=getattr(rfdetr, "__version__", None),
+            library_version=getattr(rfdetr, "__version__", None)
+            or _dist_version("rfdetr"),
         )
 
     def detect(self, imgs):
@@ -421,6 +465,7 @@ def yolox_checkpoint(
     ``complete``) does not name, and a smoke-subset or time-capped run (``partial``) unless
     ``allow_partial``."""
     w = Path(weights)
+    require_published_run(w)
     log_path = w.parent / "train_log.json"
     if not log_path.exists():
         raise SystemExit(
