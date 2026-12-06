@@ -578,6 +578,34 @@ applying Mark's "I want something that will work"): the selector recipe.**
   previous file is kept as `selector_humanonly_A_current.npz`. A plumbing run through `ball_select`
   + `plan_camera` on a fit game completed.
 
+**Amendment 3 (2026-12-05 22:19, before any fold result exists): train/serve parity and guarded
+inputs. These are parity and integrity fixes, not tuning choices.**
+- **Blob size.** The product's `ball_select` passes no blob size to the selector by default
+  (`select_use_blob_size=False`): the selector's size feature reads "unknown" in use. The
+  human-only selectors (EXP-BALL-73 A, EXP-BALL-78 B) were trained on dumps that carry real
+  sizes. Both selectable arms are now trained with `kill_test_selector --size-unknown`, which
+  drops sizes in training as the product does in use. Found by a code review. A_selA (the
+  knockout, 19:52) is rebuilt the same way, on the same dumps and labels: `selB_run.py rebuild
+  --arm A`.
+- **Bound labels.** A selector label file records its dump's sha256 and its game. The game is
+  proven by the dump's own `game_id` (new dumps) and by the dump's GT balls equalling the game's
+  person-made ball labels (all 12 of A's existing dumps match exactly). Training refuses a stale,
+  unbound or empty file, any game outside the 12-game allowlist, and any fold other than 11/1. All
+  three gate games are refused everywhere. Person-made frames must be on the dump grid exactly
+  (no snapping to a nearby frame). On A's 12 dumps, the guarded build gives the same label count
+  per game as before.
+- **Fold scoring.** It scores person-made labels only, on integer counts. The two B_selB recipes
+  must score identical labelled rows, and the recipe rule is "more than 0.03" in exact integer
+  arithmetic. An exact 0.03 tie went to the current recipe under the old float comparison; it
+  now goes to the knockout, as the rule says.
+- **Excluded labels.** The labels the provenance review excludes from training are also left out
+  of the fold scoring truth, through the same exclusion list, with the counts logged. Labels that
+  cannot be traced do not decide the recipe either.
+- **Outputs.** `b_arm.py choose` stages everything under `b_arm/runs/<id>`. It validates the
+  export with the product's loader and publishes the selector and score map atomically, then
+  writes a completion record. Publication is one-shot. The gate items run `b_arm.py verify` before
+  they read anything.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 

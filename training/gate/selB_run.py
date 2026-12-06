@@ -1,19 +1,29 @@
-"""EXP-BALL-78 runner: a selector trained only on human labels, on B's candidates.
+"""EXP-BALL-78 runner: a selector trained only on human labels, on one arm's candidates.
 
-Same recipe as EXP-BALL-73 (arm A), with B's gate checkpoint (gate/B_final) as the detector.
+--arm B (default): B's gate checkpoint (gate/B_final) as the detector.
   props (GPU): B's candidates on every human-labelled frame (balls and not-visible) of the 12
                training games, at chain 2's tile geometry; human-only selector labels, each bound
-               to its dump (dump_sha256) and game id.
+               to its dump (dump_sha256), its game (the dump's own game_id, and its GT balls equal
+               to the game's person-made labels) and params.human_only.
   train (CPU): kill_test_selector on exactly the 12 allowlisted games, or 11 of them for a fold
-               (--exclude), refusing any label file that is stale, unbound or not human-only; then
-               export, and validate the export with the product loader. --eval-game is a training
-               game's dump, a diagnostic only.
+               (--exclude), refusing any label file that is stale, unbound or not human-only, with
+               blob sizes dropped as the product's ball_select does (--size-unknown); then export,
+               and validate the export with the product loader. --eval-game is a training game's
+               dump, a diagnostic only.
+--arm A: arm A's selector (EXP-BALL-73), rebuilt the same guarded way from A's existing dumps.
+  rebuild (CPU): adopt A's dumps (made by eval_detector --ckpt before dumps named their game; each
+               is proven to be its game by its GT balls in the label build), rebuild the guarded
+               labels, train the published recipe (window knockout) with --size-unknown under
+               selA/runs/<id>, validate, and publish selector_humanonly_A.npz atomically (the
+               previous file is kept as .superseded_<time>) with a completion record.
 Never touches a release-gate game. Hard-fails on any step error.
 
 Runs on the GPU server from the gate repo checkout: python training/gate/selB_run.py props"""
 
 import argparse
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -26,9 +36,26 @@ sys.path.insert(0, str(REPO))
 from training.cli import selector_guard as sg  # noqa: E402
 
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
-CKPT = GATE / "B_final" / "checkpoint_best_ema.pth"
-OUT = GATE / "selB"
+ARMS = {
+    "B": (GATE / "B_final" / "checkpoint_best_ema.pth", GATE / "selB"),
+    "A": (
+        Path(r"G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt"),
+        GATE / "selA",
+    ),
+}
+CKPT, OUT = ARMS["B"]
 LOG = OUT / "selB.log"
+A_RECIPE = [
+    "window"
+]  # the recipe of the published A selector (selector_humanonly_A.npz)
+
+
+def set_arm(arm: str) -> None:
+    global CKPT, OUT, LOG
+    CKPT, OUT = ARMS[arm]
+    LOG = OUT / f"sel{arm}_guarded.log" if arm == "A" else OUT / "selB.log"
+
+
 # The 12 training games of EXP-BALL-73 (reolink, field polygon, person-made ball labels, not held
 # out). Discovery must find exactly these; anything else aborts.
 ALLOWLIST = (
@@ -140,7 +167,6 @@ def props():
     for gid, d, _n in gs:
         p = OUT / f"props_{gid}.jsonl"
         dump = OUT / f"cands_{gid}.pkl"
-        lab = OUT / f"sel_labels_{gid}_humanonly.json"
         rec = OUT / f"props_{gid}.inputs.json"
         want = {"game_id": gid, "checkpoint_sha256": ck, "tile": 560, "floor": 0.05}
         if rec.exists():
@@ -206,37 +232,123 @@ def props():
                 env={"CUDA_VISIBLE_DEVICES": ""},
             )
             tmp.replace(dump)
-        stale = (
-            sg.check_label_payload(
-                json.loads(lab.read_text(encoding="utf-8")), dump, human_only=True
-            )
-            if lab.exists()
-            else ["missing"]
-        )
-        if stale:
-            log(f"labels {gid}: (re)build ({'; '.join(stale)})")
-            run(
-                [
-                    "training.cli.build_selector_labels",
-                    "--dump",
-                    str(dump),
-                    "--game-dir",
-                    str(d),
-                    "--out",
-                    str(lab),
-                    "--human-only",
-                    "--gold-weight",
-                    "20.0",
-                ],
-                f"labels_{gid}",
-                env={"CUDA_VISIBLE_DEVICES": ""},
-            )
-            probs = sg.check_label_payload(
-                json.loads(lab.read_text(encoding="utf-8")), dump, human_only=True
-            )
-            if probs:
-                fail(f"ABORT labels {gid}: " + "; ".join(probs))
+        ensure_labels(gid, d, dump)
     log("DONE props")
+
+
+def ensure_labels(gid, d, dump) -> None:
+    """(Re)build a game's human-only selector labels with the guarded builder unless the existing
+    file is already bound to this dump, this game and human-only labels."""
+    lab = OUT / f"sel_labels_{gid}_humanonly.json"
+
+    def problems():
+        payload = json.loads(lab.read_text(encoding="utf-8"))
+        pre, h = sg.read_dump(dump)
+        return sg.check_label_payload(
+            payload,
+            dump,
+            human_only=True,
+            dump_hash=h,
+            dump_game_id=sg.dump_identity(pre, payload),
+        )
+
+    stale = problems() if lab.exists() else ["missing"]
+    if stale:
+        log(f"labels {gid}: (re)build ({'; '.join(stale)})")
+        if lab.exists():
+            lab.replace(
+                lab.with_name(f"{lab.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
+            )
+        run(
+            [
+                "training.cli.build_selector_labels",
+                "--dump",
+                str(dump),
+                "--game-dir",
+                str(d),
+                "--out",
+                str(lab),
+                "--human-only",
+                "--gold-weight",
+                "20.0",
+            ],
+            f"labels_{gid}",
+            env={"CUDA_VISIBLE_DEVICES": ""},
+        )
+        probs = problems()
+        if probs:
+            fail(f"ABORT labels {gid}: " + "; ".join(probs))
+
+
+def adopt_legacy_dumps() -> None:
+    """Arm A: its dumps predate input records. Adopt each one explicitly (logged), only if it is
+    newer than the checkpoint; ensure_labels then proves the dump's game from its GT balls."""
+    gs = games()
+    ck = ckpt_sha()
+    for gid, d, _n in gs:
+        dump = OUT / f"cands_{gid}.pkl"
+        rec = OUT / f"props_{gid}.inputs.json"
+        if not dump.exists():
+            fail(f"PRECONDITION FAILED: {dump} missing", 3)
+        if rec.exists():
+            if (
+                json.loads(rec.read_text(encoding="utf-8")).get("checkpoint_sha256")
+                != ck
+            ):
+                fail(f"ABORT {gid}: {rec.name} names another checkpoint")
+        else:
+            if dump.stat().st_mtime <= CKPT.stat().st_mtime:
+                fail(
+                    f"ABORT {gid}: {dump.name} is older than the checkpoint it would be bound to"
+                )
+            sg.write_json_atomic(
+                rec,
+                {
+                    "game_id": gid,
+                    "checkpoint_sha256": ck,
+                    "adopted_legacy_dump": True,
+                    "dump_sha256": sg.dump_sha256(dump),
+                    "adopted": time.strftime("%Y-%m-%d %H:%M:%S"),
+                },
+            )
+            log(f"ADOPT legacy dump {dump.name} (checkpoint {ck[:12]})")
+        ensure_labels(gid, d, dump)
+    log("DONE adopt")
+
+
+def rebuild_a() -> None:
+    adopt_legacy_dumps()
+    run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
+    run_dir = OUT / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    staged = run_dir / "selector_humanonly_A_window_ko.npz"
+    train(
+        argparse.Namespace(
+            out=str(staged), exclude=None, eval_game=ALLOWLIST[0], knockouts=A_RECIPE
+        )
+    )
+    dst = OUT / "selector_humanonly_A.npz"
+    if dst.exists():
+        shutil.copyfile(dst, dst.with_name(f"{dst.name}.superseded_{run_id}"))
+    tmp = dst.with_name(f"{dst.name}.{run_id}.tmp")
+    shutil.copyfile(staged, tmp)
+    os.replace(tmp, dst)
+    if sg.sha256_file(dst) != sg.sha256_file(staged):
+        fail(f"ABORT {dst} does not match the staged export")
+    sg.write_json_atomic(
+        OUT / "selector_humanonly_A.complete.json",
+        {
+            "run_id": run_id,
+            "selector": str(dst),
+            "selector_sha256": sg.sha256_file(dst),
+            "selector_source": str(staged),
+            "recipe": "window_ko",
+            "size_unknown": True,
+            "checkpoint_sha256": ckpt_sha(),
+            "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+        },
+    )
+    log(f"PUBLISHED {dst} from run {run_id}")
 
 
 def validate_export(npz: Path, knockouts) -> None:
@@ -340,7 +452,8 @@ def train(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("props", "train"))
+    ap.add_argument("mode", choices=("props", "train", "rebuild"))
+    ap.add_argument("--arm", choices=("A", "B"), default="B")
     ap.add_argument("--exclude", default=None)
     ap.add_argument("--out", default=None, help="train: a fresh .npz path (required)")
     ap.add_argument("--eval-game", default=None)
@@ -349,8 +462,15 @@ if __name__ == "__main__":
     # (2026-12-05, recipe rule in EXP-BALL-79)
     ap.add_argument("--knockouts", nargs="*", default=[])
     a = ap.parse_args()
+    set_arm(a.arm)
     if a.mode == "props":
+        if a.arm != "B":
+            ap.error("props is arm B's (arm A's candidates already exist: use rebuild)")
         props()
+    elif a.mode == "rebuild":
+        if a.arm != "A":
+            ap.error("rebuild is arm A's (arm B is chosen and published by b_arm.py)")
+        rebuild_a()
     else:
         if not a.out or not a.eval_game:
             ap.error("train needs --out and --eval-game")

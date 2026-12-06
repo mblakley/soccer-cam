@@ -234,7 +234,7 @@ def main() -> None:
                 dump_path,
                 human_only=True,
                 dump_hash=h,
-                dump_game_id=pre.get("game_id"),
+                dump_game_id=sg.dump_identity(pre, payload),
             )
             if probs:
                 raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))
