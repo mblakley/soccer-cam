@@ -414,8 +414,10 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     109 review sets all 8,011 frames are integers and every person's time is aware UTC.
   - Nothing on a listed frame is a label: `load_human_labels` drops any other row on that
     frame too (an older verdict the listed one replaced).
-  - Every tool reads a game's labels through `load_game_person_labels` and writes the
-    exclusion record into its score output. Tools that show the reference tool's positions
+  - Every tool reads a game's labels through `load_human_labels` (a person's rows, the list
+    applied), most through `load_game_person_labels`, which also refuses a listed game with no
+    file; a tool that loads the file directly fails on a missing one. Score outputs carry the
+    exclusion record. Tools that show the reference tool's positions
     need `--diagnostic`.
   - The viewport benchmark's AutoCam tier skips listed frames; the benchmark is written
     atomically and its label digest uses exact values.

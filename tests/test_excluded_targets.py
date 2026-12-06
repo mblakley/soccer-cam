@@ -334,8 +334,8 @@ def test_selector_builder_records_the_exclusion(tmp_path, monkeypatch):
     dump.write_bytes(
         pickle.dumps(
             {
-                "ef": [30],
-                "cands": {30: [(1.0, 1.0, 0.9, None)]},
+                "ef": [20],
+                "cands": {20: [(1.0, 1.0, 0.9, None)]},
                 "polygon": poly,
                 **_dump_rec(),
             }
@@ -1646,10 +1646,15 @@ def test_human_only_selector_refuses_a_grid_that_misses_the_labels(
         ef, cands, {}, human, set(), _Geom(), [], gold_tol=0
     )
     assert (st["human_labels"], st["human_labels_anchored"]) == (3, 0)
-    # main() refuses such a build (no ball target): source check, the main path needs a dump
-    import inspect
-
-    assert "no ball target from" in inspect.getsource(bsl.main)
+    # main() refuses such a build before snapping: every in-play labelled frame must be on
+    # the grid (and a not-visible one inside the ball span); a truncated dump cannot hide one
+    assert bsl.human_frames_off_grid(ef, human, set(), []) == [4, 12, 20]
+    assert bsl.human_frames_off_grid([4, 12], {4: (1, 1), 12: (1, 1)}, {8, 99}, []) == [
+        8
+    ]
+    assert (
+        bsl.human_frames_off_grid([0], {4: (1, 1)}, set(), [(0, 3)]) == []
+    )  # out of play
 
 
 def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
@@ -1726,6 +1731,10 @@ def test_release_truth_must_exist_and_score_and_pool_only_recorded_scores(
     _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
     s = {"model": "A", "game_id": GAME, "scored": 1, "truth": rec}
     rg.require_poolable([("a", s), ("b", {**s, "model": "B"})])
+    # a model scored on fewer games than another is not pooled beside it
+    s2 = {**s, "game_id": "heat__2026.02.02_vs_X_home"}
+    with pytest.raises(SystemExit, match="no score on"):
+        rg.require_poolable([("a", s), ("a2", s2), ("b", {**s, "model": "B"})])
     for bad, match in (
         ([("a", {k: v for k, v in s.items() if k != "truth"})], "no truth record"),
         ([("a", s), ("b", s)], "second score"),

@@ -1020,7 +1020,8 @@ def main() -> None:
         "n_frames": len(kept),
         "n_autocam": sum(1 for e in kept if e["autocam"]),
         "frames": kept,
-        "excluded_targets": excl.summary(),
+        # only when person labels went through the list for this set
+        **({"excluded_targets": excl.summary()} if excl.applied else {}),
     }
     if args.priority is not None:
         manifest["priority"] = int(args.priority)

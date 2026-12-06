@@ -1147,16 +1147,24 @@ def train_on_unchanged_tiles(train, a) -> None:
             f"{final} exists; use a new --out (a run is published only once)"
         )
     staging = final.with_name(f"{final.name}.staging-{os.getpid()}")
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir(parents=True)
+    # the tile copy sits BESIDE staging, never in it: a trainer may require an empty --out
+    copy = final.with_name(f"{final.name}.tiles-{os.getpid()}")
+    for p in (staging, copy):
+        if p.exists():
+            shutil.rmtree(p)
     tiles = Path(a.tiles)
     before, _ = verify_tile_manifest(tiles)
-    copy = staging / "_tiles"
-    shutil.copytree(tiles, copy)
-    copied, _ = verify_tile_manifest(copy)
-    if copied != before:
-        raise SystemExit(f"{tiles}: changed while it was copied; refusing")
+    try:
+        shutil.copytree(tiles, copy)
+        copied, _ = verify_tile_manifest(copy)
+        if copied != before:
+            raise SystemExit(f"{tiles}: changed while it was copied; refusing")
+        staging.mkdir(parents=True)
+    except BaseException:
+        shutil.rmtree(
+            copy, ignore_errors=True
+        )  # nothing of a refused setup stays behind
+        raise
     try:
         train(_with(a, tiles=str(copy), out=str(staging)))
         after, _ = verify_tile_manifest(copy)
@@ -1166,8 +1174,9 @@ def train_on_unchanged_tiles(train, a) -> None:
         err: BaseException | None = e
     else:
         err = None
+    shutil.rmtree(copy, ignore_errors=True)
     if why:
-        rejected = final.with_name(final.name + ".REJECTED")
+        rejected = final.with_name(f"{final.name}.REJECTED-{os.getpid()}")
         (staging / "REJECTED.txt").write_text(
             f"rejected ({why}); no checkpoint here may be used\n", encoding="utf-8"
         )
@@ -1176,7 +1185,21 @@ def train_on_unchanged_tiles(train, a) -> None:
             f"training on {tiles} rejected ({why}); nothing published at {final} "
             f"(the run is in {rejected})"
         ) from err
-    shutil.rmtree(copy)
+    # the trainers recorded the private paths: name the real ones beside them
+    (staging / "published.json").write_text(
+        json.dumps(
+            {
+                "tiles": str(tiles),
+                "out": str(final),
+                "trained_on_verified_copy_of_tiles": True,
+                "manifest_annotations_sha256": before.get("annotations_sha256"),
+                "manifest_images_sha256": before.get("images_sha256"),
+                "private_paths": {"tiles": str(copy), "out": str(staging)},
+            },
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
     staging.replace(final)
 
 

@@ -161,6 +161,8 @@ def main() -> None:
     bench_path = (
         Path(args.benchmark) if args.benchmark else gd / "viewport_benchmark.jsonl"
     )
+    if args.benchmark and args.no_benchmark:
+        raise SystemExit("--benchmark and --no-benchmark contradict each other")
     if args.benchmark and not bench_path.exists():
         raise SystemExit(f"--benchmark {bench_path} does not exist")
     bench: dict[int, dict] = {}

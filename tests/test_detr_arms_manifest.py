@@ -571,6 +571,7 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
     def train(b):
         seen.append(b.tiles)
         assert Path(b.out).name.startswith("run.staging-")
+        assert not any(Path(b.out).iterdir())  # YOLOX refuses a non-empty --out
         (Path(b.out) / "checkpoint.pth").write_bytes(b"w")
 
     out = tmp_path / "run"
@@ -593,7 +594,9 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
             tamper, SimpleNamespace(tiles=str(tiles), out=str(out2))
         )
     assert not out2.exists()
-    assert (tmp_path / "run2.REJECTED" / "REJECTED.txt").exists()
+    (rej,) = tmp_path.glob("run2.REJECTED-*")
+    assert (rej / "REJECTED.txt").exists()
+    assert not list(tmp_path.glob("run2.tiles-*"))  # the private copy is gone
     assert (tiles / "train" / "a.jpg").exists()  # the original was never touched
 
     def boom(b):

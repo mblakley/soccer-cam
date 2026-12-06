@@ -33,6 +33,24 @@ import numpy as np
 GOLD_TOL = 4
 
 
+def human_frames_off_grid(ef, balls, novis, play_ranges) -> list[int]:
+    """Person-labelled frames in active play that the dump does not hold exactly (sorted): every
+    ball frame, and every not-visible frame inside the ball labels' span (the span comes from
+    the labels, so a truncated dump cannot hide missing frames at either end). The same rule as
+    the gate branch's ``check_human_coverage``."""
+    grid = {int(g) for g in ef}
+    bs = {int(g) for g in balls}
+
+    def in_play(g: int) -> bool:
+        return any(lo <= g < hi for lo, hi in play_ranges) if play_ranges else True
+
+    need = set(bs)
+    if bs:
+        lo, hi = min(bs), max(bs)
+        need |= {int(g) for g in novis if lo <= int(g) <= hi}
+    return sorted(g for g in need if in_play(g) and g not in grid)
+
+
 def snap_reference_model_to_candidates(
     ef: list[int],
     cands: dict[int, list[tuple]],
@@ -287,6 +305,14 @@ def main() -> None:
         # with a listed verdict gone, the reference track must not supply that frame's label
         reference_model = excl.drop_final_labels(gj["game_id"], offs, reference_model)
     gold_tol = 0 if human_only else GOLD_TOL
+    if human_only:
+        missing = human_frames_off_grid(d["ef"], hb, hn, play)
+        if missing:
+            raise SystemExit(
+                f"{gj['game_id']}: {len(missing)} person-labelled in-play frames are not on the "
+                f"dump's frame grid (first {missing[:5]}); a human-only build keeps each label on "
+                "its own frame, so rebuild the dump on exactly the labelled frames. Refusing."
+            )
     labels, stats = snap_reference_model_to_candidates(
         d["ef"],
         d["cands"],
@@ -302,9 +328,6 @@ def main() -> None:
         gold_weight=args.gold_weight,
         gold_tol=gold_tol,
     )
-    # a human-only build has no reference track: a person's label off the dump's grid gives
-    # nothing (gold_tol 0 keeps each label on its own frame), so a grid that misses most of
-    # them (e.g. labels all 4 mod 8 on a stride-8 grid) would ship a near-empty CLEAN set
     # whatever made it (an interpolated reference position, a nearby human label snapped onto
     # the grid), no label within GOLD_TOL of a listed frame survives: the listed verdict used
     # to anchor that grid frame, and its replacement must not ship (DECISIONS 2026-12-05 (g)).
@@ -322,9 +345,9 @@ def main() -> None:
     )
     # a human-only build has no reference track: with no ball target left (the dump's grid
     # missed the labelled frames, or no candidate sat on a person's point) it would ship an
-    # empty CLEAN set. Frame-exact coverage of every labelled in-play frame, and the binding
-    # of these labels to the dump, are the gate branch's selector guard (check_human_coverage,
-    # dump_sha256), which builds the gate's selector labels
+    # empty CLEAN set (coverage is checked above; this catches a grid with no candidate on a
+    # person's point). The binding of these labels to the dump (dump_sha256) is on the gate
+    # branch, which builds the gate's selector labels
     if human_only and not any(c >= 0 for c, _w in labels.values()):
         raise SystemExit(
             f"{gj['game_id']}: no ball target from {stats.get('human_labels', 0)} person "

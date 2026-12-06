@@ -435,6 +435,16 @@ def require_poolable(scores: list[tuple[str, dict]]) -> None:
             )
         if not r.get("scored"):
             raise SystemExit(f"{p}: no scored frame")
+    # every model on the same games: a model scored only on easier games is not comparable
+    games: dict[str, set[str]] = {}
+    for _p, r in scores:
+        games.setdefault(r["model"], set()).add(r["game_id"])
+    every = set().union(*games.values()) if games else set()
+    for model, gs in games.items():
+        if gs != every:
+            raise SystemExit(
+                f"{model} has no score on {sorted(every - gs)}; pool every model on the same games"
+            )
 
 
 def cmd_pool(a) -> None:
