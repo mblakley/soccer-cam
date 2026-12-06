@@ -31,9 +31,7 @@ from video_grouper.inference.iso_warp import (
 )
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.providers import (
-    MAX_CPU_COMPUTE_SHARE as _MAX_CPU_COMPUTE_SHARE,
-)
-from video_grouper.inference.providers import (
+    active_providers,
     gpu_providers,
     nodes_on_cpu,
     session_providers,
@@ -127,9 +125,6 @@ COMPUTE_OPS = frozenset(
         "Gemm",
     }
 )
-# A GPU run with more than this share of its compute nodes on the CPU is reported
-# as a fallback (the same rule for every model: providers.MAX_CPU_COMPUTE_SHARE).
-MAX_CPU_COMPUTE_SHARE = _MAX_CPU_COMPUTE_SHARE
 
 
 def node_placement(session) -> dict | None:
@@ -239,7 +234,7 @@ def execution_status(
     get_providers = getattr(session, "get_providers", None)
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
-    active = list(get_providers())
+    active = active_providers(session)
     no_gpu_runtime = use_gpu and not requested
     dropped = bool(requested) and not any(p in active for p in requested)
     on_cpu = not dropped and nodes_on_cpu(placement, requested)

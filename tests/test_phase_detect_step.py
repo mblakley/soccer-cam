@@ -459,3 +459,61 @@ def test_a_person_session_that_cannot_be_created_leaves_no_trace_folder(
 
     assert made and made[0] is not None
     assert not Path(made[0].profile_file_prefix).parent.exists()
+
+
+@pytest.mark.parametrize("failure", ["unreadable", "too_short"])
+def test_a_person_session_that_never_runs_gives_back_its_trace_folder(
+    monkeypatch, tmp_path, failure
+):
+    """The video could not be read, or was too short to sample: the session made
+    for it never ran, so its profiling folder is deleted and the session is not
+    kept (the next recording's fresh one reads its placement)."""
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    from video_grouper.inference import ball_detector, phase_detector
+
+    made = []
+    real = ball_detector.placement_session_options
+
+    def options():
+        opts = real()
+        made.append(opts)
+        return opts
+
+    session = MagicMock()
+    session.get_providers.return_value = [
+        "DmlExecutionProvider",
+        "CPUExecutionProvider",
+    ]
+    session.end_profiling.return_value = ""
+    model = tmp_path / "person.onnx"
+    model.write_bytes(b"x" * 1_000_001)
+    monkeypatch.setattr(ball_detector, "placement_session_options", options)
+    monkeypatch.setattr(
+        phase_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+
+    def curve(*_a):
+        if failure == "unreadable":
+            raise OSError("cannot open the video")
+        return [], [], 0.0  # nothing sampled
+
+    monkeypatch.setattr(phase_detector, "player_curve", curve)
+    monkeypatch.setattr(
+        phase_detector, "whistle_blasts", lambda *_a: ([], [], 16000, [])
+    )
+    monkeypatch.setattr(phase_detector, "ball_restarts", lambda *_a: ([], None))
+    try:
+        phase_detector.compute_signals(
+            str(tmp_path / "game.mp4"), None, 0, None, 12.0, person_model=str(model)
+        )
+    except OSError:
+        assert failure == "unreadable"
+    assert made and made[0] is not None
+    assert not Path(made[0].profile_file_prefix).parent.exists()
+    assert phase_detector._SESS_CACHE == {}

@@ -52,6 +52,7 @@ from video_grouper.inference.field_detector import (
     create_field_session,
     field_session_status,
 )
+from video_grouper.inference.providers import active_providers
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -275,7 +276,7 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
             nonlocal status, placement, placed
             if status is None:
                 return
-            changed = list(session.get_providers()) != status["providers"]
+            changed = active_providers(session) != status["providers"]
             if not placed:
                 placed = True
                 placement = node_placement(session)  # ends profiling

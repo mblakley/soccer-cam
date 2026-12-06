@@ -176,6 +176,11 @@ def _run_detection_with_session(
             target_width=cfg.detect_target_width,
             on_progress=progress,
         )
+    except Exception:
+        # ONNX Runtime may have moved the session to the CPU before the run
+        # failed (before any progress report): that fallback is still reported.
+        _report_before_failing(session, use_gpu, placement, reported, on_status)
+        raise
     finally:
         node_placement(session)  # ends profiling + deletes its trace if not read
     artifact = {
@@ -203,6 +208,28 @@ def _run_detection_with_session(
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f)
     return len(cands)
+
+
+def _report_before_failing(
+    session: Any,
+    use_gpu: bool,
+    placement: dict | None,
+    reported: bool | None,
+    on_status: Callable[[dict], None] | None,
+) -> None:
+    """A run that raised: send a fallback not yet reported. Never raises (the
+    run's own error is the one that propagates)."""
+    try:
+        status = execution_status(session, use_gpu, placement)
+        if status["providers"] is None or not status["gpu_fallback"]:
+            return
+        if reported is True:
+            return
+        _log_status(status)
+        if on_status is not None:
+            on_status(status)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("detect: could not report where the failed run ran: %s", e)
 
 
 def _log_status(status: dict) -> None:

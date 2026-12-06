@@ -9,7 +9,9 @@ run on the GPU replaces the record, which clears the banner.
 
 Field outline and phase detection keep their own records
 (``field_detect_execution.json``, ``phase_detect_execution.json``) with
-``providers.session_status``, the same way.
+``providers.session_status``, but write them once, when their step ends (a run
+that raised included), not during the run: while a long phase run is going, the
+banner still shows the previous recording's record.
 
 No onnxruntime import: the web app reads this file.
 """
