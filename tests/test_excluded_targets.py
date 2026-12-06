@@ -3433,3 +3433,74 @@ def test_a_build_parses_only_the_bytes_it_hashed(tmp_path, monkeypatch):
     finally:
         os.chdir(cwd)
     assert {p.name for p in got} == {"combined.mp4", "game.json", "s1.mp4"}
+
+
+def test_the_recording_digest_sidecar_is_locked_checked_and_never_silently_overridden(
+    tmp_path, monkeypatch
+):
+    # round 11 #4: concurrent first attestations both appended; a forged row pairing new
+    # bytes' size/sample with the old digest passed; a row with a null digest was trusted;
+    # a later row with another digest silently won
+    import threading
+
+    from training.data_prep import store_versions as sv
+
+    g = tmp_path / "g"
+    g.mkdir()
+    v = g / "s.mp4"
+    v.write_bytes(b"abc" * 1000)
+    side = g / sv.MEDIA_DIGESTS
+    real_full = sv._full_sha256
+
+    def slow_full(f):
+        import time
+
+        time.sleep(0.3)  # both threads are inside the scan-hash-append window
+        return real_full(f)
+
+    monkeypatch.setattr(sv, "_full_sha256", slow_full)
+    ts = [threading.Thread(target=sv.video_identity, args=(v,)) for _ in range(2)]
+    for t_ in ts:
+        t_.start()
+    for t_ in ts:
+        t_.join()
+    assert len(side.read_text().splitlines()) == 1  # one first entry, not two
+    assert not (g / (sv.MEDIA_DIGESTS + ".lock")).exists()
+    first = json.loads(side.read_text())
+    good = side.read_text()
+    # a forged row: the new bytes' size and sample, the old digest
+    v.write_bytes(b"abd" * 1001)
+    st = v.stat()
+    forged = {
+        **first,
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "sampled": sv._sampled_sha256(v, st.st_size),
+    }
+    side.write_text(good + json.dumps(forged) + "\n")
+    with pytest.raises(SystemExit, match="recorded earlier for other bytes"):
+        sv.video_identity(v)
+    # a matching row with no digest, or a null one
+    for bad in (
+        {**forged, "sha256": None},
+        {k: x_ for k, x_ in forged.items() if k != "sha256"},
+    ):
+        side.write_text(good + json.dumps(bad) + "\n")
+        with pytest.raises(SystemExit, match="malformed row"):
+            sv.video_identity(v)
+    # a second digest that is not a re-attestation: refused, not "latest wins"
+    other = {**forged, "sha256": real_full(v)}
+    side.write_text(good + json.dumps(other) + "\n")
+    with pytest.raises(SystemExit, match="conflicting digests"):
+        sv.video_identity(v)
+    # the only way: an operator's re-attestation with a reason
+    side.write_text(good)
+    with pytest.raises(SystemExit, match="re-attest"):
+        sv.video_identity(v)
+    sv.reattest_recording(v, "re-combined after a corrupt segment")
+    assert sv.video_identity(v)["sha256"] == real_full(v)
+    # a lock another build holds: waited for, then refused (never broken)
+    (g / (sv.MEDIA_DIGESTS + ".lock")).write_text("other")
+    monkeypatch.setattr(sv, "LOCK_TIMEOUT_S", 0.3)
+    with pytest.raises(SystemExit, match="held for over"):
+        sv.video_identity(v)

@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -140,13 +141,99 @@ def _append_row(side: Path, row: dict) -> None:
         fh.write((json.dumps(row) + "\n").encode("utf-8"))
 
 
+LOCK_TIMEOUT_S = 1800  # a first full hash of a long game, under another build's lock
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+@contextmanager
+def _sidecar_lock(side: Path):
+    """Exclusive ``media_sha256.jsonl.lock`` (created atomically) around a sidecar's scan,
+    hash and append: two builds never both write a first entry, and nothing reads a row
+    another is writing. Waits up to :data:`LOCK_TIMEOUT_S`, then refuses (naming the lock)."""
+    import os  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    lock = side.with_name(side.name + ".lock")
+    t0 = time.monotonic()
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if time.monotonic() - t0 > LOCK_TIMEOUT_S:
+                raise SystemExit(
+                    f"{lock}: held for over {LOCK_TIMEOUT_S}s; another build is hashing "
+                    "this game's recordings, or one died holding it (remove it only once no "
+                    "build is running)"
+                ) from None
+            time.sleep(0.2)
+            continue
+        os.write(fd, f"{os.getpid()} {time.strftime('%Y-%m-%dT%H:%M:%S')}".encode())
+        os.close(fd)
+        break
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _media_rows(side: Path, name: str) -> list[dict]:
+    """The sidecar's rows for recording ``name``, in order, each checked: a row that is not
+    JSON (a killed append) is skipped; a JSON row for ``name`` that lacks a valid field is
+    refused. The rows must agree: a digest differs from the one before it only in a row
+    re-attested with a reason, and two rows with one digest have one size and sampled hash
+    (a row pairing new bytes' size or sample with an old digest is refused)."""
+    rows: list[dict] = []
+    if side.is_file():
+        for line in side.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line) if line.strip() else None
+            except ValueError:
+                continue  # half-written by a killed append: no entry
+            if not isinstance(row, dict) or row.get("file") != name:
+                continue
+            ok = (
+                isinstance(row.get("size"), int)
+                and isinstance(row.get("mtime_ns"), int)
+                and isinstance(row.get("sampled"), str)
+                and _HEX64.fullmatch(row["sampled"])
+                and isinstance(row.get("sha256"), str)
+                and _HEX64.fullmatch(row["sha256"])
+                and (
+                    "reattested" not in row
+                    or (
+                        isinstance(row["reattested"], str) and row["reattested"].strip()
+                    )
+                )
+            )
+            if not ok:
+                raise SystemExit(
+                    f"{side}: a malformed row for {name} ({row}); refusing"
+                )
+            rows.append(row)
+    by_sha: dict[str, tuple] = {}
+    for k, row in enumerate(rows):
+        if k and row["sha256"] != rows[k - 1]["sha256"] and not row.get("reattested"):
+            raise SystemExit(
+                f"{side}: {name} has conflicting digests ({rows[k - 1]['sha256']} then "
+                f"{row['sha256']}) with no re-attestation; refusing"
+            )
+        shape = (row["size"], row["sampled"])
+        if by_sha.setdefault(row["sha256"], shape) != shape:
+            raise SystemExit(
+                f"{side}: {name}: a row pairs size/sample {shape} with digest "
+                f"{row['sha256']}, recorded earlier for other bytes; refusing"
+            )
+    return rows
+
+
 def video_identity(path) -> dict:
     """A recording's identity: its full sha256, computed ONCE and kept in the game dir's
-    append-only ``media_sha256.jsonl``; each later check reads only size, mtime and a sampled
-    hash (first, middle, last 4 MiB). Any mismatch with the recorded entry forces a full
-    re-hash, and a changed full hash is refused (the recording is not the one recorded). A
-    symlinked recording, or one whose resolved directory is not its directory's, is refused:
-    the decoder would read media from elsewhere while the game is read from here."""
+    append-only ``media_sha256.jsonl`` (scan, hash and append under its lock); each later
+    check reads only size, mtime and a sampled hash (first, middle, last 4 MiB). Any mismatch
+    with the latest entry forces a full re-hash, and a changed full hash is refused (the
+    recording is not the one recorded) unless an operator re-attested it. A symlinked
+    recording, or one whose resolved directory is not its directory's, is refused: the
+    decoder would read media from elsewhere while the game is read from here."""
     import os  # noqa: PLC0415
     import time  # noqa: PLC0415
 
@@ -154,42 +241,43 @@ def video_identity(path) -> dict:
     real = Path(os.path.realpath(f))
     if f.is_symlink() or real.parent != Path(os.path.realpath(f.parent)):
         raise SystemExit(f"{f}: a linked recording ({real}); refusing")
-    st = f.stat()
-    sampled = _sampled_sha256(f, st.st_size)
     side = f.parent / MEDIA_DIGESTS
-    rec = None
-    if side.is_file():
-        for line in side.read_text(encoding="utf-8").splitlines():
-            try:
-                row = json.loads(line) if line.strip() else {}
-            except ValueError:
-                continue  # a row a killed append left half-written: no entry, a full re-hash
-            if isinstance(row, dict) and row.get("file") == f.name:
-                rec = row  # the last entry wins
-    same = rec is not None and (
-        rec.get("size"),
-        rec.get("mtime_ns"),
-        rec.get("sampled"),
-    ) == (st.st_size, st.st_mtime_ns, sampled)
-    if same:
-        sha = rec["sha256"]
-    else:
-        sha = _full_sha256(f)
-        if rec is not None and rec.get("sha256") != sha:
-            raise SystemExit(
-                f"{f}: the recording changed since its full sha256 was recorded in {side} "
-                f"({rec.get('sha256')} -> {sha}); refusing. If the change is deliberate, "
-                "re-attest it (store_versions.reattest_recording)"
-            )
-        row = {
-            "file": f.name,
-            "size": st.st_size,
-            "mtime_ns": st.st_mtime_ns,
-            "sampled": sampled,
-            "sha256": sha,
-            "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        }
-        _append_row(side, row)
+    with _sidecar_lock(side):
+        st = f.stat()
+        sampled = _sampled_sha256(f, st.st_size)
+        rows = _media_rows(side, f.name)
+        rec = rows[-1] if rows else None
+        same = rec is not None and (
+            rec["size"],
+            rec["mtime_ns"],
+            rec["sampled"],
+        ) == (st.st_size, st.st_mtime_ns, sampled)
+        if same:
+            sha = rec["sha256"]
+        else:
+            sha = _full_sha256(f)
+            if rec is not None and rec["sha256"] != sha:
+                raise SystemExit(
+                    f"{f}: the recording changed since its full sha256 was recorded in "
+                    f"{side} ({rec['sha256']} -> {sha}); refusing. If the change is "
+                    "deliberate, re-attest it (store_versions.reattest_recording)"
+                )
+            row = {
+                "file": f.name,
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "sampled": sampled,
+                "sha256": sha,
+                "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            }
+            if rec is not None and (rec["size"], rec["sampled"]) != (
+                st.st_size,
+                sampled,
+            ):
+                raise SystemExit(
+                    f"{f}: same full sha256 as recorded but another size or sample; refusing"
+                )
+            _append_row(side, row)
     return {
         "resolved": str(real),
         "size": st.st_size,
@@ -200,28 +288,31 @@ def video_identity(path) -> dict:
 
 def reattest_recording(path, reason: str) -> dict:
     """An operator's deliberate acceptance of a recording whose bytes changed (re-combined,
-    re-trimmed): appends its new full sha256 to ``media_sha256.jsonl`` with ``reason``.
-    Stores built from the old bytes stay refused (their recorded sha differs); new builds
-    read the new bytes. Run by hand, never by a build:
+    re-trimmed): appends its new full sha256 to ``media_sha256.jsonl`` with ``reason``
+    (under the sidecar's lock). Stores built from the old bytes stay refused (their recorded
+    sha differs); new builds read the new bytes. Run by hand, never by a build:
     ``uv run python -c "from training.data_prep.store_versions import reattest_recording as
     r; r('<video>', '<why>')"``."""
     import os  # noqa: PLC0415
     import time  # noqa: PLC0415
 
-    if not reason:
+    if not reason or not reason.strip():
         raise SystemExit("a re-attestation needs its reason")
     f = Path(os.path.abspath(path))
-    st = f.stat()
-    row = {
-        "file": f.name,
-        "size": st.st_size,
-        "mtime_ns": st.st_mtime_ns,
-        "sampled": _sampled_sha256(f, st.st_size),
-        "sha256": _full_sha256(f),
-        "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "reattested": reason,
-    }
-    _append_row(f.parent / MEDIA_DIGESTS, row)
+    side = f.parent / MEDIA_DIGESTS
+    with _sidecar_lock(side):
+        _media_rows(side, f.name)  # the history it extends must itself be consistent
+        st = f.stat()
+        row = {
+            "file": f.name,
+            "size": st.st_size,
+            "mtime_ns": st.st_mtime_ns,
+            "sampled": _sampled_sha256(f, st.st_size),
+            "sha256": _full_sha256(f),
+            "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "reattested": reason,
+        }
+        _append_row(side, row)
     return row
 
 
