@@ -147,6 +147,9 @@ def stubbed_ffmpeg():
         yield trim
 
 
+CHANNEL = "UC-resume-test-channel"
+
+
 def _new_reel(client) -> dict:
     return client._request(
         "POST",
@@ -180,6 +183,9 @@ async def test_a_render_that_stopped_resumes_on_its_install_without_a_second_upl
 
     # A claims, cuts, and its service stops during the upload (a shutdown: no fail report).
     stopping = MagicMock()
+    # One YouTube channel for the install across the restart: the resume path, not the
+    # signed-in-to-another-channel refusal (tested on its own).
+    stopping.channel_id.return_value = CHANNEL
     stopping.upload_video = MagicMock(side_effect=asyncio.CancelledError())
     with pytest.raises(asyncio.CancelledError):
         await a.processor(stopping).process_item(
@@ -203,12 +209,23 @@ async def test_a_render_that_stopped_resumes_on_its_install_without_a_second_upl
     # A resumes: no second cut, one upload, ready.
     trims = stubbed_ffmpeg.call_count
     uploader = MagicMock()
-    uploader.upload_video = MagicMock(return_value="YTRESUME001")
+    uploader.channel_id.return_value = CHANNEL
+
+    def _fenced_upload(*_a, before_chunk=None, **_kw):
+        before_chunk(0)  # TTT takes the fence's report (and records the channel)
+        return "YTRESUME001"
+
+    uploader.upload_video = MagicMock(side_effect=_fenced_upload)
     await a.processor(uploader).process_item(
         HighlightReelTask(ttt_id=reel["id"], payload=reel)
     )
     assert stubbed_ffmpeg.call_count == trims
     uploader.upload_video.assert_called_once()
+    # The branch taken: the same render (same tag) resumed with a patient search, because the
+    # stopped attempt's outcome was unknown; not refused for another channel.
+    resumed = uploader.upload_video.call_args.kwargs
+    assert resumed["marker"] == stopping.upload_video.call_args.kwargs["marker"]
+    assert resumed["scan_waits"] == HighlightReelProcessor.SCAN_WAITS
     done = _reel(ttt_client, reel["id"])
     assert (done["status"], done["youtube_video_id"]) == ("ready", "YTRESUME001")
     # TTT has the result: the receipt is kept, marked, only so the cut ages out.

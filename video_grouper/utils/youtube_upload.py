@@ -64,11 +64,59 @@ def adaptive_chunk(bytes_per_second: float, target_seconds: float, ceiling: int)
 
 
 def _retry_after(resp) -> float | None:
-    try:
-        value = resp.get("retry-after") if hasattr(resp, "get") else None
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
+    """Seconds a Retry-After header asks to wait: a number, or an HTTP date."""
+    value = resp.get("retry-after") if hasattr(resp, "get") else None
+    if value is None:
         return None
+    try:
+        return max(float(value), 0.0)
+    except (TypeError, ValueError):
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+
+        when = parsedate_to_datetime(str(value))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return max((when - datetime.now(UTC)).total_seconds(), 0.0)
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+QUOTA_REASONS = (
+    "uploadLimitExceeded",
+    "quotaExceeded",
+    "rateLimitExceeded",
+    "dailyLimitExceeded",
+)
+
+
+def _quota_reason(exc: BaseException) -> str:
+    """The YouTube quota reason an HttpError carries ("" if it isn't one)."""
+    resp = getattr(exc, "resp", None)
+    status = getattr(resp, "status", None)
+    if status not in (400, 403, 429):
+        return ""
+    try:
+        detail = json.loads(getattr(exc, "content", b"") or b"{}")
+        errors = detail.get("error", {}).get("errors", [])
+        reason = errors[0].get("reason", "") if errors else ""
+    except Exception:
+        reason = ""
+    if not reason and status == 429:
+        reason = "rateLimitExceeded"
+    return reason if reason in QUOTA_REASONS else ""
+
+
+def seconds_to_quota_reset(now: datetime | None = None) -> float:
+    """Until YouTube's daily quota resets (midnight Pacific time), plus a minute."""
+    from zoneinfo import ZoneInfo
+
+    pacific = (now or datetime.now(UTC)).astimezone(ZoneInfo("America/Los_Angeles"))
+    midnight = (pacific + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return (midnight - pacific).total_seconds() + 60
 
 
 class _SessionNotingHttp:
@@ -78,12 +126,25 @@ class _SessionNotingHttp:
     in one chunk, so without this the URI is only known once YouTube already has the video.
     An ``on_session`` that raises stops the upload before anything is sent."""
 
-    def __init__(self, http, on_session: Callable[[str], None]):
+    def __init__(
+        self,
+        http,
+        on_session: Callable[[str], None],
+        before_put: Callable[[], None] | None = None,
+    ):
         self._http = http
         self._on_session = on_session
+        self._before_put = before_put
         self._noted = False
+        self._put_fenced = False
 
     def request(self, uri, method="GET", body=None, headers=None, **kwargs):
+        if method == "PUT" and self._before_put is not None and not self._put_fenced:
+            # The fence right before the first video bytes go out (the first chunk follows the
+            # session's POST within one call; later chunks are fenced by the upload loop): it
+            # may raise UploadAbortedError and nothing is sent.
+            self._put_fenced = True
+            self._before_put()
         resp, content = self._http.request(
             uri, method=method, body=body, headers=headers, **kwargs
         )
@@ -1044,7 +1105,9 @@ class YouTubeUploader:
         except HttpError as exc:
             raise UploadSessionUnknownError(
                 f"couldn't read the channel's uploads: {exc}",
-                retry_after=_retry_after(getattr(exc, "resp", None)),
+                retry_after=seconds_to_quota_reset()
+                if _quota_reason(exc)
+                else _retry_after(getattr(exc, "resp", None)),
             ) from exc
         except Exception as exc:
             raise UploadSessionUnknownError(
@@ -1117,6 +1180,7 @@ class YouTubeUploader:
         chunk_size: int = 50 * 1024 * 1024,
         chunk_seconds: float | None = None,
         strict: bool = False,
+        before_chunk: Callable[[int], None] | None = None,
     ) -> str | None:
         """Upload a video to YouTube.
 
@@ -1157,6 +1221,9 @@ class YouTubeUploader:
                 may raise UploadAbortedError to stop between chunks.
             chunk_seconds: Size chunks to take about this long at the measured rate
                 (multiples of 256 KiB, at most ``chunk_size``), starting at 1 MiB.
+            before_chunk: Runs right before every request that sends video bytes (the first
+                chunk included, after the session opens), with the percent sent so far; it may
+                raise UploadAbortedError and nothing more is sent.
             strict: For an upload that must never be repeated or published on a guess (a
                 reel). A failure once the session is open, or a processing check that got no
                 answer, raises UploadSessionUnknownError (the session is probed again later)
@@ -1289,7 +1356,11 @@ class YouTubeUploader:
                     )
                     response = {"id": adopted}
             chunk_http = (
-                _SessionNotingHttp(http, on_session)
+                _SessionNotingHttp(
+                    http,
+                    on_session,
+                    (lambda: before_chunk(0)) if before_chunk is not None else None,
+                )
                 if on_session is not None
                 and http is not None
                 and response is None
@@ -1306,6 +1377,10 @@ class YouTubeUploader:
             try:
                 while response is None:
                     sent_before = getattr(request, "resumable_progress", 0) or 0
+                    # Before every chunk: a new session's first one is fenced inside the call,
+                    # between the session's POST and the first PUT.
+                    if before_chunk is not None and (chunk_http is None or sent_before):
+                        before_chunk(int(sent_before * 100 / max(file_size, 1)))
                     chunk_started = time.monotonic()
                     status, response = (
                         request.next_chunk(http=chunk_http)
@@ -1367,16 +1442,18 @@ class YouTubeUploader:
                 # whatever the body parses to.
                 if not reason and e.resp and e.resp.status == 429:
                     reason = "rateLimitExceeded"
-                if reason in (
-                    "uploadLimitExceeded",
-                    "quotaExceeded",
-                    "rateLimitExceeded",
-                    "dailyLimitExceeded",
-                ):
+                if reason in QUOTA_REASONS:
                     logger.error(
                         f"YouTube quota exceeded ({reason}). "
                         f"Upload will be retried after quota resets."
                     )
+                    if strict and getattr(request, "resumable_uri", None):
+                        # The session is open and may hold the video: probe it once the quota
+                        # is back, never upload again on a guess.
+                        raise UploadSessionUnknownError(
+                            f"quota exceeded mid-upload ({reason})",
+                            retry_after=seconds_to_quota_reset(),
+                        ) from e
                     raise YouTubeQuotaError(reason) from e
                 logger.error(f"Upload failed with error: {e}")
                 if strict and getattr(request, "resumable_uri", None):
@@ -1395,6 +1472,12 @@ class YouTubeUploader:
 
             total_time = time.time() - start_time
             logger.info("Upload completed")
+            if strict and not (
+                isinstance(response, dict) and str(response.get("id") or "").strip()
+            ):
+                # YouTube answered the last chunk without a video: what became of the bytes
+                # is unknown. The session is probed later.
+                raise UploadSessionUnknownError("upload finished without a video id")
             if response:
                 video_id = response["id"]
                 logger.info(f"Upload transferred: {title} (ID: {video_id})")

@@ -546,3 +546,124 @@ def test_an_adaptive_upload_starts_small_and_grows_with_the_line(cut, tmp_path):
             sizes.append(int(last) - int(first) + 1)
     assert sizes[0] == 4 * CHUNK_UNIT  # 1 MiB first, before the rate is known
     assert sizes[1] == 2 * CHUNK_UNIT  # then the rest, in one bigger chunk
+
+
+# ---------------------------------------------------------------------------
+# Round 5: every PUT is fenced; quota and answers without a video are unknown
+# ---------------------------------------------------------------------------
+
+
+def test_the_first_chunk_is_fenced_between_opening_the_session_and_sending(cut):
+    """A claim lost while the channel was scanned: the session may open, but no byte of video
+    is sent without a fresh accepted report."""
+    log: list = []
+    fenced: list[int] = []
+
+    def refused(pct):
+        fenced.append(pct)
+        raise UploadAbortedError("claim ended", conflict=True)
+
+    up = _uploader([({"status": "200", "location": SESSION}, b"")], log)
+    with pytest.raises(UploadAbortedError):
+        _upload(up, cut, on_session=lambda _u: None, before_chunk=refused)
+    assert _methods(log) == ["POST"]
+    assert fenced == [0]
+
+
+def test_every_later_chunk_and_a_resumed_one_is_fenced_too(cut, tmp_path):
+    from video_grouper.utils.youtube_upload import CHUNK_UNIT
+
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"\x00" * (2 * CHUNK_UNIT))
+    log: list = []
+    fenced: list[int] = []
+    up = _uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "308", "range": f"bytes=0-{CHUNK_UNIT - 1}"}, b""),
+            ({"status": "200"}, b'{"id": "YTFENCED1"}'),
+        ],
+        log,
+    )
+    assert (
+        _upload(
+            up,
+            str(big),
+            on_session=lambda _u: None,
+            before_chunk=fenced.append,
+            chunk_size=CHUNK_UNIT,
+        )
+        == "YTFENCED1"
+    )
+    assert fenced == [0, 50]
+
+    log.clear()
+    resumed: list[int] = []
+    again = _uploader(
+        [
+            ({"status": "308", "range": f"bytes=0-{CHUNK_UNIT - 1}"}, b""),
+            ({"status": "200"}, b'{"id": "YTFENCED2"}'),
+        ],
+        log,
+    )
+    assert (
+        _upload(
+            again,
+            str(big),
+            session_uri=SESSION,
+            session_resumable=True,
+            before_chunk=resumed.append,
+            chunk_size=CHUNK_UNIT,
+        )
+        == "YTFENCED2"
+    )
+    assert resumed == [50]
+
+
+def test_a_strict_upload_answered_without_a_video_is_unknown(cut):
+    responses = [
+        ({"status": "200", "location": SESSION}, b""),
+        ({"status": "200"}, b"{}"),
+    ]
+    with pytest.raises(UploadSessionUnknownError):
+        _upload(_uploader(list(responses), []), cut, strict=True)
+
+
+def test_quota_running_out_mid_upload_is_unknown_until_it_resets(cut):
+    """The session is open and may hold the video: probed once the quota is back, never
+    uploaded again on a guess (and never failed)."""
+    quota = b'{"error": {"errors": [{"reason": "quotaExceeded"}]}}'
+    responses = [
+        ({"status": "200", "location": SESSION}, b""),
+        ({"status": "403"}, quota),
+    ]
+    with pytest.raises(UploadSessionUnknownError) as err:
+        _upload(_uploader(list(responses), []), cut, strict=True)
+    assert err.value.retry_after and err.value.retry_after > 60
+
+
+def test_a_scan_out_of_quota_waits_for_the_reset(cut):
+    quota = b'{"error": {"errors": [{"reason": "quotaExceeded"}]}}'
+    up = _uploader([_channel(), ({"status": "403"}, quota)], [])
+    with pytest.raises(UploadSessionUnknownError) as err:
+        _upload(up, cut, marker=MARK)
+    assert err.value.retry_after and err.value.retry_after > 60
+
+
+def test_the_quota_resets_at_midnight_pacific():
+    from datetime import UTC, datetime
+
+    from video_grouper.utils.youtube_upload import seconds_to_quota_reset
+
+    # 07:59 UTC on a winter day is 23:59 in Los Angeles: a minute to go, plus a minute.
+    assert seconds_to_quota_reset(datetime(2026, 12, 6, 7, 59, tzinfo=UTC)) == 120
+
+
+def test_retry_after_as_an_http_date():
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    from video_grouper.utils.youtube_upload import _retry_after
+
+    when = format_datetime(datetime.now(UTC) + timedelta(seconds=90), usegmt=True)
+    assert 80 <= _retry_after({"retry-after": when}) <= 91

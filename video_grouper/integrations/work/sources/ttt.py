@@ -448,6 +448,7 @@ class TTTWorkSource(IWorkSource):
                 percent=int(pct) if pct is not None else 0,
                 machine_id=self._machine(),
                 claim_id=self._reel_claim.get(item.id),
+                upload_channel_id=(detail or {}).get("upload_channel_id"),
             )
             return
         if item.kind == PROCESS_RECORDING:

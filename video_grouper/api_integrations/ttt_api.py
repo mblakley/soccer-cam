@@ -1172,18 +1172,23 @@ class TTTApiClient:
         percent: int,
         machine_id: str | None = None,
         claim_id: str | None = None,
+        upload_channel_id: str | None = None,
     ) -> dict[str, Any]:
         """Report per-stage render progress while the reel is generating.
 
         Stage is one of: 'trimming', 'concatenating', 'uploading'.
         Percent is clamped to 0-100 by the API. ``machine_id`` names this install: TTT takes
         progress and results only from the install holding the claim (409 otherwise).
+        ``upload_channel_id``: the YouTube channel an upload goes to (sent while uploading), which
+        TTT records per claim.
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}"
         body = {
             "progress_stage": stage,
             "progress_percent": int(max(0, min(100, percent))),
         }
+        if upload_channel_id:
+            body["upload_channel_id"] = upload_channel_id
         logger.debug(
             "Highlight reel %s progress: %s %d%%",
             reel_id,

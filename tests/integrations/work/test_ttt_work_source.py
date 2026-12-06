@@ -564,7 +564,12 @@ async def test_progress_per_kind():
 
     await source.progress(_item(HIGHLIGHT_REEL), "trimming", 33)
     client.update_highlight_progress.assert_called_once_with(
-        "w-1", stage="trimming", percent=33, machine_id=None, claim_id=None
+        "w-1",
+        stage="trimming",
+        percent=33,
+        machine_id=None,
+        claim_id=None,
+        upload_channel_id=None,
     )
 
     await source.progress(
@@ -982,3 +987,17 @@ async def test_a_claim_without_a_token_renders_nothing():
         await source.claim(_item(HIGHLIGHT_REEL))
     await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
     assert client.update_highlight_progress.call_args.kwargs["claim_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_upload_report_names_the_channel_it_uploads_to():
+    """TTT records the channel each claim uploads to, so a takeover that uploads to another
+    channel is made visible to the reel's owner."""
+    source, client = _source()
+    await source.progress(
+        _item(HIGHLIGHT_REEL), "uploading", 10, {"upload_channel_id": "UC-mine"}
+    )
+    assert (
+        client.update_highlight_progress.call_args.kwargs["upload_channel_id"]
+        == "UC-mine"
+    )
