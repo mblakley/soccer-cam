@@ -37,17 +37,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _exclusion_record() -> dict:
-    """The exclusion list a build was guarded against (DECISIONS 2026-12-05): file sha256 + count."""
+def _exclusion_record(excl=None) -> dict:
+    """The exclusion list a build applied (DECISIONS 2026-12-05 (g)): file sha256, entry count and,
+    for a build, the rows it dropped per game (``TargetExclusions.summary``)."""
     from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
 
-    targets, match_px = dd.load_excluded_targets()
-    return {
-        "path": dd.EXCLUDED_TARGETS_PATH.name,
-        "sha256": _sha256(dd.EXCLUDED_TARGETS_PATH),
-        "n_targets": len(targets),
-        "match_px": match_px,
-    }
+    ex = excl if excl is not None else dd.TargetExclusions()
+    return {"path": ex.path.name, **ex.summary()}
 
 
 def verify_tile_manifest(tiles: Path) -> dict:
@@ -99,8 +95,13 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
+    excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
-        cfgs, base_stride=a.base_stride, report=True, direct=a.direct_labels
+        cfgs,
+        base_stride=a.base_stride,
+        report=True,
+        direct=a.direct_labels,
+        exclusions=excl,
     )
     out = Path(a.out)
     rng = np.random.default_rng(0)
@@ -184,14 +185,15 @@ def cmd_tiles(a) -> None:
                 n_img += 1
     for s, d in coco.items():
         (out / s / "_annotations.coco.json").write_text(json.dumps(d))
-    # build_reference_label_games has already hard-failed on any excluded target
-    # (assert_no_excluded_targets); record which list guarded this build
+    # build_reference_label_games dropped the listed rows (logged); record the list and what it
+    # dropped per game
     (out / MANIFEST).write_text(
         json.dumps(
             {
                 "schema": "detr_arms_tiles/1",
                 "args": {k: v for k, v in vars(a).items() if k != "func"},
-                "excluded_targets": _exclusion_record(),
+                "games": {g["game_id"]: g["split"] for g in games},
+                "excluded_targets": _exclusion_record(excl),
                 "annotations_sha256": {
                     s: _sha256(out / s / "_annotations.coco.json") for s in coco
                 },
@@ -229,6 +231,9 @@ def _video(game_dir: Path) -> str:
 
 def cmd_train_rfdetr(a) -> None:
     import rfdetr  # noqa: PLC0415
+
+    # tiles built against the CURRENT exclusion list only (DECISIONS 2026-12-05 (g))
+    verify_tile_manifest(Path(a.tiles))
 
     # the variant's NATIVE resolution unless overridden (Small = 512, patch 16 x 2 windows: the
     # exporter needs a multiple of 32, so 560 trains but cannot ship); inference constructs the
@@ -295,6 +300,8 @@ def cmd_train_dfine(a) -> None:
         AutoModelForObjectDetection,
     )
 
+    # tiles built against the CURRENT exclusion list only (DECISIONS 2026-12-05 (g))
+    verify_tile_manifest(Path(a.tiles))
     torch.manual_seed(0)
     dev = a.device
     proc = AutoImageProcessor.from_pretrained(a.base_model)

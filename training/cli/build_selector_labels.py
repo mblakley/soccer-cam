@@ -241,16 +241,19 @@ def main() -> None:
     if not geom.valid:
         raise SystemExit("dump polygon does not fit a valid homography")
 
-    hb, hn = (
-        dd.load_human_labels(
-            gd / "ball_labels.jsonl", offs, src="human" if args.human_only else None
+    # the committed exclusion list (DECISIONS 2026-12-05 (g)): dropped explicitly, recorded below
+    excl = dd.TargetExclusions()
+    if (gd / "ball_labels.jsonl").exists():
+        hb, hn = dd.load_human_labels(
+            gd / "ball_labels.jsonl",
+            offs,
+            src="human" if args.human_only else None,
+            exclusions=excl,
+            game_id=gj["game_id"],
         )
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
-    dd.assert_no_excluded_targets(
-        gj["game_id"], offs, hb, where="build_selector_labels"
-    )
+    else:
+        excl.require_no_entries(gj["game_id"])
+        hb, hn = {}, set()
     if args.human_only:
         reference_model: dict[int, tuple[float, float]] = {}
     else:
@@ -289,6 +292,7 @@ def main() -> None:
             "gold_weight": args.gold_weight,
             "conf_floor": args.conf_floor,
             "human_only": bool(args.human_only),
+            "excluded_targets": excl.summary(),
         },
         "stats": stats,
         "labels": {str(i): [c, w] for i, (c, w) in sorted(labels.items())},

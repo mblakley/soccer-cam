@@ -24,7 +24,7 @@ def _tiles(tmp_path, record):
 
 def test_current_exclusion_list_passes(tmp_path):
     t = _tiles(tmp_path, da._exclusion_record())
-    assert da.verify_tile_manifest(t)["excluded_targets"]["n_targets"] == 22
+    assert da.verify_tile_manifest(t)["excluded_targets"]["n_targets"] == 42
 
 
 def test_missing_manifest_refused(tmp_path):

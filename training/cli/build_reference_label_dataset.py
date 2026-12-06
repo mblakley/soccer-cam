@@ -221,12 +221,14 @@ def main() -> None:
         flush=True,
     )
 
+    excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
         cfgs,
         base_stride=args.base_stride,
         max_per_game=args.max_per_game,
         report=True,
         direct=args.direct_labels,
+        exclusions=excl,
     )
     if not games:
         raise SystemExit("no games produced labels")
@@ -246,6 +248,7 @@ def main() -> None:
         geo_channel=args.geo_channel,
         mask_line_margin_balls=args.mask_line_margin_balls,
         mask_clip_far_wedge=args.mask_clip_far_wedge,
+        excluded_targets=excl.summary(),
     )
     print("\nDATASET:", summary, flush=True)
 

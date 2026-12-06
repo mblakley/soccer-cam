@@ -20,6 +20,7 @@ import argparse
 import json
 from pathlib import Path
 
+from training.data_prep import reference_label_dataset as dd
 from training.data_prep.heatmap_dataset import HeatmapCropDataset
 
 # 05-27 sets share the (human-corrected) autocam-keypoint polygon; Irondequoit
@@ -84,6 +85,7 @@ def assemble_games(
     """
     root = Path(far_label_dir)
     want = set(include_sets) if include_sets else None
+    listed = dd.default_exclusions().sets
     games = []
     for d in sorted(root.iterdir()):
         man = d / "manifest.json"
@@ -91,6 +93,12 @@ def assemble_games(
             continue
         if want is not None and d.name not in want:
             continue
+        if d.name in listed:
+            # these sets read clicks straight from labels.json, past load_human_labels: a set
+            # on the exclusion list (DECISIONS 2026-12-05 (g)) must not reappear here
+            raise dd.ExcludedTargetError(
+                f"{d}: review set is on the exclusion list; refusing to train on it"
+            )
         m = json.loads(man.read_text())
         if _is_held_out(d.name, m.get("clip", "")):
             # CRITICAL eval-leak guard: spc_normal1 (+ any Spencerport set) is the
@@ -443,13 +451,26 @@ def main():
             val_game_ids=val_ids,
             record_depth=far_on or dyn_on,
             geo_channel=geo_on,
+            excluded_targets=dd.default_exclusions().summary(),
         )
         print("dataset:", summary, flush=True)
 
     # gray3geo <-> geo store must agree BOTH ways: a 3-ch store under gray3geo
     # feeds the net a missing channel; a 4-ch geo store under gray3 crashes the
     # first conv at best and silently retrains on geometry at worst.
-    store_summary = json.loads((out / "index.json").read_text()).get("summary", {})
+    store_index = json.loads((out / "index.json").read_text())
+    store_summary = (
+        store_index.get("summary", {}) if isinstance(store_index, dict) else {}
+    )
+    # the store must have been built (and any mining round run) against the CURRENT exclusion
+    # list (DECISIONS 2026-12-05 (g)); a store from before it is refused, never reused
+    dd.require_exclusion_record(
+        store_summary.get("excluded_targets"), f"crop store {out}"
+    )
+    if isinstance(store_index, dict) and "mining_excluded_targets" in store_index:
+        dd.require_exclusion_record(
+            store_index["mining_excluded_targets"], f"mined crop store {out}"
+        )
     store_geo = bool(store_summary.get("geo_channel"))
     if geo_on != store_geo:
         raise SystemExit(

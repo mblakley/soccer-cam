@@ -182,6 +182,14 @@ def main() -> None:
         dump_path, labels_path = split_train_pair(pair)
         payload = json.loads(open(labels_path, encoding="utf-8").read())
         check_not_held_out(dump_path, str(payload.get("game_dir", "")))
+        # selector labels must be built against the CURRENT exclusion list (DECISIONS
+        # 2026-12-05 (g)); labels from before it are refused, never reused
+        from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+        dd.require_exclusion_record(
+            (payload.get("params") or {}).get("excluded_targets"),
+            f"selector labels {labels_path}",
+        )
         d, frames, geom = _load_dump(dump_path)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))

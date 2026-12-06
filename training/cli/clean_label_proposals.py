@@ -57,24 +57,15 @@ def load_game(game_dir: Path) -> dict:
 
 def human_gt(game_dir: Path, offsets: dict[str, int]):
     """``(balls {g: (x, y)}, novis {g})`` from ``ball_labels.jsonl`` rows with ``src == "human"``
-    only — model-sourced rows are never used, as GT or as training input."""
-    balls: dict[int, tuple[float, float]] = {}
-    novis: set[int] = set()
+    only — model-sourced rows are never used, as GT or as training input. The shared loader
+    applies the exclusion list (DECISIONS 2026-12-05 (g))."""
     p = game_dir / "ball_labels.jsonl"
     if not p.exists():
-        return balls, novis
-    for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-        if not ln.strip():
-            continue
-        o = json.loads(ln)
-        if "_meta" in o or o.get("src") != "human" or o.get("seg") not in offsets:
-            continue
-        g = offsets[o["seg"]] + int(o["f"])
-        if o.get("a") == "ball" and o.get("p") is not None:
-            balls[g] = (float(o["p"][0]), float(o["p"][1]))
-        elif o.get("a") in ("not_visible", "out_of_play"):
-            novis.add(g)
-    return balls, novis
+        dd.default_exclusions().require_no_entries(load_game(game_dir)["game_id"])
+        return {}, set()
+    return dd.load_human_labels(
+        p, offsets, src="human", game_id=load_game(game_dir)["game_id"]
+    )
 
 
 def depth_band(xy, edges) -> str:

@@ -354,12 +354,14 @@ split, others are from Fairport 05.30, Irondequoit 06.04 and Pittsford 05.07. B 
 because it was trained before the ruling; YOLOX must not. So:
 - **The tiles are rebuilt** with `detr_arms tiles`, using B's games, validation game, hold-outs
   and label source (`dets_link_k1b6s15m0.7g15_reviewed`, `--direct-labels`).
-  - The build goes through `build_reference_label_games`, which hard-fails on any target in
-    `training/data_prep/excluded_targets.json` (`assert_no_excluded_targets`; it never filters
-    silently). So the build can only run after the excluded rows are dropped from those four
-    games' `ball_labels.jsonl`, as the ruling requires.
-  - It writes `build_manifest.json`: build arguments, the exclusion list's sha256 and count, the
-    per-split annotation sha256s and the counts.
+  - The build goes through `build_reference_label_games`, which drops every row in
+    `training/data_prep/excluded_targets.json` explicitly (`TargetExclusions`). Each dropped row
+    is logged.
+  - The build hard-fails if the list is unusable, a listed row is missing or a match is ambiguous.
+    The append-only `ball_labels.jsonl` stores are never edited (DECISIONS 2026-12-05 (g)
+    addendum; this replaced the first guard, which hard-failed on presence).
+  - It writes `build_manifest.json`: build arguments, the games, the exclusion list's sha256 and
+    count with the rows dropped per game, the per-split annotation sha256s and the counts.
 - **The trainer checks the manifest.** `train-yolox` refuses a tile set unless:
   - its manifest exists;
   - the manifest's exclusion record matches the repository's current list (so a set built

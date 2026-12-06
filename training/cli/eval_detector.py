@@ -294,7 +294,15 @@ def main() -> None:
     offs = dd.seg_offsets(gj["segments"])
     # src=human: ball_labels.jsonl also holds model-sourced rows (e.g. 82 on Spencerport
     # 05.31), which are not ground truth
-    balls, novis = dd.load_human_labels(vdir / "ball_labels.jsonl", offs, src="human")
+    # the exclusion list (DECISIONS 2026-12-05 (g)) applies to truth too; recorded in --json-out
+    excl = dd.TargetExclusions()
+    balls, novis = dd.load_human_labels(
+        vdir / "ball_labels.jsonl",
+        offs,
+        src="human",
+        exclusions=excl,
+        game_id=gj["game_id"],
+    )
     vps = (
         dd.load_viewport(vdir / "autocam_viewport.jsonl", offs)
         if (vdir / "autocam_viewport.jsonl").exists()
@@ -607,6 +615,7 @@ def main() -> None:
             "gt_frames_only": bool(args.gt_frames_only),
             "det_seconds": round(det_s, 1),
             "det_frames": n_frames,
+            "excluded_targets": excl.summary(),
         }
         for title, rws in (("all", rows), ("near_med", near_rows), ("far", far_rows)):
             summary[title] = {

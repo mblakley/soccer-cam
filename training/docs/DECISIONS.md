@@ -115,6 +115,70 @@ those builders refuse the four games below.
 
 Full segment names and points: `excluded_targets.json`.
 
+**Addendum (2026-12-05, later; Orchestrator, Mark informed): rows added on the same basis, and
+the exclusion is explicit.**
+
+*More rows, same basis.* Every other row from the four missing sets is added, because none has a
+surviving review record. The list is now 42 rows:
+- the 22 ball targets above;
+- 2 `not_visible` rows (Cleveland Force `__diverge`, seg `…145111_145610_…2E666587` f4768 and
+  f4770). Human-only selector training uses these as negatives;
+- 18 ball rows that never became targets on their own. Each sits 1-2 frames after one of the 22,
+  at the identical point, and shares its frame with a row from a surviving set (`__near`, `__hard`
+  or `__diverge`), which the loader uses (the last row wins). Dropping them changes no target.
+
+The request was for "20 non-ball rows". There are only 2: the 20 came from subtracting the 22
+ball targets from the 42 rows.
+
+Also on one excluded frame (Cleveland f5594) a surviving `__disagree` row holds the same point
+with the same timestamp. After the exclusion that traceable row remains the target there. The
+identical points suggest the missing sets partly duplicate surviving verdicts; this is recorded,
+not acted on.
+
+*Explicit exclusion, not a hard fail on presence.* The per-game `ball_labels.jsonl` stores are
+canonical and append-only and are never edited, so "drop later" is done in code:
+- `TargetExclusions` (`reference_label_dataset.py`) drops the listed rows inside
+  `load_human_labels`. Match: game, set, `seg`, `f`, action and `src`, plus the point within 1 px
+  for a ball.
+- Each dropped row is logged (`EXCLUDED TARGET …`).
+- The list's sha256 and per-game counts go into the build's output:
+  - the heatmap store's `index.json` summary;
+  - the detector tiles' `build_manifest.json`;
+  - the selector labels' `params`;
+  - the mined store's index.
+- It hard-fails if:
+  - the list is missing or unparseable;
+  - a listed row is not found in a game the build loads (the data drifted);
+  - an entry matches more than one row.
+- Every builder of detector or selector targets applies it: `build_reference_label_games` (heatmap
+  store, detector tiles, hard-negative mining) and `build_selector_labels`.
+
+**Correction (2026-12-05, later still; gate steward found it, Orchestrator ruled): one click
+saved twice is one target, and the set name is no longer part of the match.**
+- A listed click is often also saved under a surviving set name, with the same timestamp and the
+  same point. On the 4 games' `ball_labels.jsonl` copies (22:15) that happens for 19 listed rows:
+  Cleveland Force 11 (10 `__near`, 1 `__disagree`), Fairport 05.30 7, Pittsford 05.07 1.
+- Matching on the set name dropped only the listed copy. **The twin passed through, so 19 excluded
+  points were still training targets under the rule above.** The claims "dropping them changes no
+  target" and "that traceable row remains the target" (f5594) were reasoned from set names; both
+  meant a listed point stayed in the targets. They are withdrawn.
+- Ruling (Orchestrator): copies of one target (same game, `seg`, `f`, action, `src`, point within
+  `match_px`) are that one target, so every copy is dropped. Each extra copy is logged
+  `EXCLUDED TARGET DUPLICATE` and counted. Copies that differ from each other by more than
+  `match_px` hard-fail, and so does a row that matches two entries.
+- The match is now game (by its segments), `seg`, `f`, action and `src`, plus the point for a
+  ball. The record adds `rows_dropped_per_game` and `duplicate_rows_per_game`.
+- On the copies, after the change: 42 targets applied, 61 rows dropped, 19 duplicates, and 0
+  listed points left among the targets. Human balls: Cleveland 394, Fairport 05.30 130, Pittsford
+  506, Irondequoit 7.
+- The same review also extended where the list applies:
+  - `load_human_labels` applies the committed list to every caller, evaluation truth included.
+    `eval_detector --json-out` records it.
+  - `train_v4_heatmap` refuses a far-label set on the list.
+  - Consumers refuse an output with no record of the current list, or a record of an older one:
+    the heatmap trainer (store and mined store), `kill_test_selector` (selector labels) and all
+    three `detr_arms` trainers (tiles).
+
 ---
 
 ## 2026-12-05 (e): What ships must also score 0.90 in frame (Orchestrator, applying Mark's 90% rule to the shipping configuration)
