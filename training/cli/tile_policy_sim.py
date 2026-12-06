@@ -158,6 +158,83 @@ PROPOSAL_M = (
 )
 
 
+def depth_fn(polygon: np.ndarray):
+    """Field depth of an image point, 0 at the far touchline and 1 at the near one: the
+    planner's ``_depth01`` (mean y of the near and far polygon edges)."""
+    y_near = float(np.mean(polygon[0:5, 1]))
+    y_far = float(np.mean(polygon[5:10, 1]))
+    span = max(y_near - y_far, 1e-6)
+    return lambda xy: float(np.clip((float(xy[1]) - y_far) / span, 0.0, 1.0))
+
+
+DEPTH_BANDS = (("near", 2 / 3, 1.01), ("mid", 1 / 3, 2 / 3), ("far", -0.01, 1 / 3))
+SIZE_BINS = ((0, 3), (3, 5), (5, 8), (8, 12), (12, 1e9))
+
+
+def recall_by_size(sources, balls, geom, depth, out=None) -> None:
+    """Measurement (i): each source's candidate recall against the ball's diameter at the
+    512 model input, by depth band. ``sources``: [(tile_px, {frame: rows})]."""
+    import collections  # noqa: PLC0415
+
+    for tile_px, rows_by_f in sources:
+        fr = np.asarray(sorted(rows_by_f))
+        stride = int(np.median(np.diff(fr))) if len(fr) > 1 else 1
+        acc: dict = collections.defaultdict(list)
+        for g, gt in balls.items():
+            j = int(np.searchsorted(fr, g))
+            f = min(
+                (int(fr[k]) for k in (j - 1, j) if 0 <= k < len(fr)),
+                key=lambda h: abs(h - g),
+            )
+            if abs(f - g) > stride:
+                continue
+            gw = geom.image_to_world(np.asarray([gt], float))[0]
+            size = float(geom.expected_ball_diameter_px(np.asarray([gt], float))[0])
+            inp = size * 512.0 / tile_px
+            rows = rows_by_f[f]
+            if rows:
+                cw = geom.image_to_world(
+                    np.asarray([(r[0], r[1]) for r in rows], float)
+                )
+                dist = np.linalg.norm(cw - gw, axis=1)
+                conf = np.asarray([r[2] for r in rows])
+                ceil = float(dist.min())
+                hi = conf >= 0.25
+                top1 = (
+                    float(dist[np.argmax(np.where(hi, conf, -1))]) if hi.any() else 1e9
+                )
+            else:
+                ceil = top1 = 1e9
+            d = depth(gt)
+            band = next(b for b, lo, hi_ in DEPTH_BANDS if lo <= d < hi_)
+            sb = next(
+                f"{lo}+" if hi_ > 1e8 else f"{lo}-{hi_}"
+                for lo, hi_ in SIZE_BINS
+                if lo <= inp < hi_
+            )
+            for key in (("all", "all"), (band, "all"), ("all", sb), (band, sb)):
+                acc[key].append((ceil, top1, inp))
+        for (band, sb), v in sorted(acc.items()):
+            e = np.asarray(v)
+            row = {
+                "measure": "recall_by_input_size",
+                "tile_px": tile_px,
+                "band": band,
+                "input_px": sb,
+                "n": len(e),
+                "input_px_median": round(float(np.median(e[:, 2])), 2),
+                **{
+                    f"ceil_R{r}": round(float((e[:, 0] <= r).mean()), 3)
+                    for r in (1, 3, 5)
+                },
+                "top1_c25_R5": round(float((e[:, 1] <= 5).mean()), 3),
+            }
+            print(json.dumps(row), flush=True)
+            if out:
+                with open(out, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(row) + "\n")
+
+
 def route_for(params: dict, tiles: Tiles, scale_px: list[float]) -> dict | None:
     """Rebuild a row's routing (graded scales or near-tile routing) from its params."""
     if params.get("graded_m") is not None:
@@ -707,6 +784,12 @@ def main() -> None:
     )
     ap.add_argument("--inframe-work", default=None)
     ap.add_argument(
+        "--recall-by-size",
+        action="store_true",
+        help="measurement (i): recall against the ball's input diameter per --cands (560) and "
+        "--scale-dumps source, by depth band; no policy replay",
+    )
+    ap.add_argument(
         "--score-map",
         default=None,
         help="json [[raw, mapped], ...] (monotone): the full-detail model's scores before "
@@ -726,6 +809,7 @@ def main() -> None:
     seg_off = dd.seg_offsets(gj["segments"])
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
     tiles = Tiles(poly, src_w, src_h, geom)
+    depth = depth_fn(poly)
     balls, _ = dd.load_human_labels(gd / "ball_labels.jsonl", seg_off)
 
     raw, stride = load_source(a.cands, seg_off)
@@ -769,6 +853,37 @@ def main() -> None:
         flush=True,
     )
 
+    def proposal_hits(params):
+        """Low-resolution arm: share of labels with one of the frame's top-P proposals
+        (conf >= lr_conf) within PROPOSAL_M, by depth band."""
+        if not params.get("lr_mode"):
+            return {}
+        efa = np.asarray(ef)
+        hit: dict = {b: [] for b, _, _ in DEPTH_BANDS}
+        for g, gt in balls.items():
+            j = int(np.searchsorted(efa, g))
+            f = min(
+                (int(efa[k]) for k in (j - 1, j) if 0 <= k < len(efa)),
+                key=lambda h: abs(h - g),
+            )
+            if abs(f - g) > stride:
+                continue
+            props = sorted(
+                (c for c in lowres.get(f, []) if c.score >= params["lr_conf"]),
+                key=lambda c: -c.score,
+            )[: params["lr_P"]]
+            ok = False
+            if props:
+                gw = geom.image_to_world(np.asarray([gt], float))[0]
+                pw = geom.image_to_world(np.asarray([(c.x, c.y) for c in props], float))
+                ok = bool((np.linalg.norm(pw - gw, axis=1) <= PROPOSAL_M).any())
+            d = depth(gt)
+            hit[next(b for b, lo, hi in DEPTH_BANDS if lo <= d < hi)].append(ok)
+        return {
+            f"prop_hit_{b}": round(float(np.mean(v)), 3) if v else None
+            for b, v in hit.items()
+        }
+
     def evaluate(params, vis, cost, sweeps, det, bf):
         # undetected frames (adaptive stride) are dropped; a GT frame is scored at the
         # nearest detected frame within the largest gap
@@ -776,7 +891,7 @@ def main() -> None:
         sub_ef = [ef[i] for i in idx]
         gaps = [stride] + [sub_ef[i] - sub_ef[i - 1] for i in range(1, len(sub_ef))]
         tol = max(stride, int(params.get("gap_slow") or 0))
-        res = score(sub_ef, [vis[i] for i in idx], tol, gaps, geom, balls)
+        res = score(sub_ef, [vis[i] for i in idx], tol, gaps, geom, balls, depth=depth)
         dcost, dfrac = cost[det], float(det.mean())
         per_game = GAME_FRAMES / stride / 3600
         hours = max(
@@ -802,12 +917,24 @@ def main() -> None:
             "iris_h_bf02": round(hours + 0.2 * bf_frac * per_game, 2),
             **{
                 f"{b}_{k}_R{r}": res[b][k][f"R{r}"]
-                for b in ("all", "near", "far")
+                for b in (
+                    "all",
+                    "near",
+                    "far",
+                    "depth_near",
+                    "depth_mid",
+                    "depth_far",
+                )
                 for k in ("track", "ceiling")
                 for r in RADII
             },
             "n_all": res["all"]["track"]["n"],
             "n_far": res["far"]["track"]["n"],
+            **{
+                f"n_{b}": res[f"depth_{b}"]["track"]["n"]
+                for b in ("near", "mid", "far")
+            },
+            **proposal_hits(params),
         }
         print(json.dumps(row), flush=True)
         if a.out:
@@ -864,6 +991,17 @@ def main() -> None:
             raise SystemExit(f"{a.lowres} lacks {len(missing)} of the {len(ef)} frames")
         lowres_raw = {f: lraw[f] for f in ef}
         lowres = gate(lowres_raw, geom)
+
+    if a.recall_by_size:
+        recall_by_size(
+            [(float(tiles.size), {f: raw[f] for f in ef})]
+            + [(px, sr) for px, sr in zip(scale_px, scale_raw, strict=True)],
+            balls,
+            geom,
+            depth,
+            a.out,
+        )
+        return
 
     if a.inframe_policies:
         pols = [json.loads(line) for line in open(a.inframe_policies, encoding="utf-8")]

@@ -180,7 +180,7 @@ def run_policy(
     return vis_all, scans, nwin
 
 
-def score(ef, vis, stride, gaps, geom, balls):
+def score(ef, vis, stride, gaps, geom, balls, depth=None):
     from video_grouper.inference.ball_tracker import track_ball  # noqa: PLC0415
 
     track = track_ball(vis, geom, frame_gaps=gaps)
@@ -204,7 +204,8 @@ def score(ef, vis, stride, gaps, geom, balls):
         if vis[i]:
             cw = geom.image_to_world(np.asarray([(c.x, c.y) for c in vis[i]], float))
             ce = float(np.min(np.linalg.norm(cw - gw, axis=1)))
-        rows.append((size, float(np.linalg.norm(tw - gw)), ce))
+        dep = depth(gt) if depth else None
+        rows.append((size, float(np.linalg.norm(tw - gw)), ce, dep))
 
     def hits(errs):
         if not errs:
@@ -214,12 +215,20 @@ def score(ef, vis, stride, gaps, geom, balls):
             "n": len(e)
         }
 
-    res = {}
-    for band, rr in (
+    bands = [
         ("all", rows),
         ("near", [r for r in rows if r[0] >= FAR_PX]),
         ("far", [r for r in rows if r[0] < FAR_PX]),
-    ):
+    ]
+    if depth:
+        # by field depth (0 = far line, 1 = near), thirds of the near-to-far line
+        bands += [
+            ("depth_near", [r for r in rows if r[3] >= 2 / 3]),
+            ("depth_mid", [r for r in rows if 1 / 3 <= r[3] < 2 / 3]),
+            ("depth_far", [r for r in rows if r[3] < 1 / 3]),
+        ]
+    res = {}
+    for band, rr in bands:
         res[band] = {
             "track": hits([r[1] for r in rr]),
             "ceiling": hits([r[2] if r[2] is not None else 1e9 for r in rr]),
