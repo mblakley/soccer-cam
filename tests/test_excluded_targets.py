@@ -1423,3 +1423,24 @@ def test_reference_rows_in_ball_labels_are_never_a_persons_labels(tmp_path):
     assert ex.summary()["non_human_label_rows_dropped_per_game"] == {GAME: 2}
     with pytest.raises(ValueError, match="only a person's"):
         dd.load_human_labels(p, {SEG: 0}, src="autocam")
+
+
+def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
+    # tile_policy_sim's scoring truth: model-sourced rows never score; a listed row and the
+    # final label on a listed frame are dropped (review should-fix: entry-point coverage)
+    from training.cli import tile_policy_sim as tps
+
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "e.json", [_ball_entry(f=10)]),
+    )
+    rows = [
+        _row(f=10),  # listed
+        _row(f=20, x=40.0, y=20.0),
+        {**_row(f=30, x=50.0, y=25.0), "src": "autocam"},  # the reference tool's row
+    ]
+    _labels(tmp_path / "ball_labels.jsonl", rows)
+    balls, ex = tps.load_truth(tmp_path, {"game_id": GAME}, {SEG: 0})
+    assert balls == {20: (40.0, 20.0)}
+    assert ex.summary()["applied"]

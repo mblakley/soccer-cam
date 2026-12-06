@@ -224,6 +224,31 @@ def _spec_paths(spec: str) -> list[str]:
     return [arg]
 
 
+def load_truth(gd: Path, gj: dict, seg_off: dict[str, int]):
+    """Scoring truth: a person's ball labels only (game files also hold model-sourced rows;
+    Spencerport has 82 ``src: autocam`` ball rows, which must never score), through the
+    exclusion list (DECISIONS 2026-12-05 (g)), hashed from the bytes parsed. Returns
+    ``(balls, exclusions)``; refuses a game with none."""
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    lb = gd / "ball_labels.jsonl"
+    lbb = lb.read_bytes()
+    INPUT_SHA256[str(lb)] = hashlib.sha256(lbb).hexdigest()
+    ex = dd.TargetExclusions()
+    INPUT_SHA256[str(ex.path)] = ex.sha256
+    balls, _ = dd.load_human_labels(
+        io.StringIO(lbb.decode("utf-8")),
+        seg_off,
+        src="human",
+        exclusions=ex,
+        game_id=gj["game_id"],
+    )
+    balls = ex.drop_final_labels(gj["game_id"], seg_off, balls)
+    if not balls:
+        raise SystemExit(f"{lb}: no human ball labels")
+    return balls, ex
+
+
 def grid_check(spec, raw, gj, seg_off, a, shas=None) -> dict:
     """Decision runs (``--expect-grid``): the source must cover exactly the declared frame set
     (``propose --frames active --stride N``: every Nth frame of the in-play halves, past each
@@ -1091,25 +1116,7 @@ def _main():
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
     tiles = Tiles(poly, src_w, src_h, geom)
     depth = depth_fn(poly)
-    # truth = a person's labels only: game files also hold model-sourced rows (Spencerport has
-    # 82 ``src: autocam`` ball rows), which must never score. Hashed from the bytes parsed.
-    lb = gd / "ball_labels.jsonl"
-    lbb = lb.read_bytes()
-    INPUT_SHA256[str(lb)] = hashlib.sha256(lbb).hexdigest()
-    # evaluation truth obeys the exclusion ruling too (DECISIONS 2026-12-05 (g)): the loader drops
-    # the listed rows; the list is hashed from the bytes it parsed (TargetExclusions)
-    ex = dd.TargetExclusions()
-    INPUT_SHA256[str(ex.path)] = ex.sha256
-    balls, _ = dd.load_human_labels(
-        io.StringIO(lbb.decode("utf-8")),
-        seg_off,
-        src="human",
-        exclusions=ex,
-        game_id=gj["game_id"],
-    )
-    balls = ex.drop_final_labels(gj["game_id"], seg_off, balls)
-    if not balls:
-        raise SystemExit(f"{lb}: no human ball labels")
+    balls, ex = load_truth(gd, gj, seg_off)
 
     raw, stride = load_source(a.cands, seg_off)
     if (
