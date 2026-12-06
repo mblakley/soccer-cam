@@ -87,15 +87,46 @@ def log(m):
 
 
 def n_labels(gid):
-    """Labelled frames of the game's truth set, counted as render_gate score counts them (one
-    verdict per manifest frame). A set render_gate would refuse counts as None: never scored."""
-    from training.cli.render_gate import labelled_frames  # noqa: PLC0415
+    """SCORABLE rows of the game's truth set, read exactly as render_gate score reads them
+    (load_truth_set with the game's segments): score refuses fewer than 200 scorable rows, so
+    the scorer must wait for 200 of THOSE, not 200 labelled frames (Codex round 3 #7: 199
+    balls and one not-visible launched a score that failed and parked the game). No labels
+    yet, or none scorable yet, is 0; any other refusal is None: held, never scored."""
+    from training.cli.render_gate import load_truth_set  # noqa: PLC0415
 
+    gj = json.loads(
+        (Path(GDIR[gid]) / "game.json").read_text(encoding="utf-8", errors="ignore")
+    )
     try:
-        return labelled_frames(FL / f"{gid}__render_gate_truth")
+        return load_truth_set(FL / gv.truth_set_name(gid), gid, gj["segments"])[1][
+            "scorable_rows"
+        ]
     except SystemExit as e:
+        if "no labels.json" in str(e) or "none scorable" in str(e):
+            return 0
         once(("badtruth", gid, str(e)), f"HOLD truth {gid}: {e}")
         return None
+
+
+def truth_labels_sha(gid):
+    p = FL / gv.truth_set_name(gid) / "labels.json"
+    return gv.sha256_file(p) if p.exists() else None
+
+
+def parked(failed: Path, gid) -> bool:
+    """A failed score is not retried while the truth it failed on is unchanged; a person's new
+    label re-opens it (old code parked the game for good)."""
+    try:
+        rec = json.loads(failed.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rec = {}
+    if rec.get("truth_labels_sha256") == truth_labels_sha(gid):
+        return True
+    failed.replace(
+        failed.with_name(f"{failed.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
+    )
+    log(f"RETRY {failed.name}: the truth changed since it failed")
+    return False
 
 
 def chain_wds(model, gid):
@@ -165,8 +196,15 @@ def score_one(model, gid, cur):
             stderr=subprocess.STDOUT,
         )
     if r.returncode != 0:
-        log(f"FAIL score {model} {gid} rc={r.returncode} (see {lf}); will not retry")
-        out.with_suffix(".failed").write_text(str(r.returncode))
+        log(
+            f"FAIL score {model} {gid} rc={r.returncode} (see {lf}); not retried until its "
+            "truth changes"
+        )
+        out.with_suffix(".failed").write_text(
+            json.dumps(
+                {"rc": r.returncode, "truth_labels_sha256": truth_labels_sha(gid)}
+            )
+        )
         tmp.unlink(missing_ok=True)
         return False
     after = INPUTS_FOR(model, gid)
@@ -211,7 +249,9 @@ while True:
             if gid in sel.valid or cur[gid] is None:
                 continue
             out = SCORES / gv.score_filename(model, gid)
-            if out.with_suffix(".failed").exists():
+            if out.with_suffix(".failed").exists() and parked(
+                out.with_suffix(".failed"), gid
+            ):
                 continue
             if out.exists():
                 once(

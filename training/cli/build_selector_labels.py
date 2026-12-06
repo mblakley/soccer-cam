@@ -256,7 +256,14 @@ def main() -> None:
     gd = Path(args.game_dir)
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
     offs = dd.seg_offsets(gj["segments"])
-    play = dd.active_play_ranges(gj["segments"], gj.get("game_state"))
+    if human_only:
+        # the strict resolver: both halves human-set and resolved, or refuse (the lenient one
+        # dropped a half on an unknown segment, or kept every frame when neither resolved)
+        from training.cli.clean_label_proposals import in_play_ranges
+
+        play = in_play_ranges(gj, 0.0)
+    else:
+        play = dd.active_play_ranges(gj["segments"], gj.get("game_state"))
 
     if args.fullgame_dir:
         ef, cands_by_g, _meta = load_fullgame_candidates(Path(args.fullgame_dir))

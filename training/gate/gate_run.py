@@ -226,6 +226,29 @@ def verified_outputs(arm: str) -> dict:
     return json.loads(rec.read_text(encoding="utf-8"))
 
 
+def frozen(path, wd: Path):
+    """A private copy of a published file in this chain's own dir, made from ONE read: the
+    bytes hashed are the bytes copied, and the product is given the copy, so a published file
+    replaced after its hash cannot reach the chain (Codex round 3 #5b)."""
+    if path is None:
+        return None
+    import hashlib
+
+    b = Path(path).read_bytes()
+    h = hashlib.sha256(b).hexdigest()
+    dst = wd / "frozen" / f"{h[:16]}_{Path(path).name}"
+    if dst.exists():
+        if gv.sha256_file(dst) != h:
+            log(f"ABORT {dst}: a frozen input changed")
+            sys.exit(1)
+        return str(dst)
+    dst.parent.mkdir(exist_ok=True)
+    tmp = dst.with_name(dst.name + ".tmp")
+    tmp.write_bytes(b)
+    os.replace(tmp, dst)
+    return str(dst)
+
+
 def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoom=None):
     """Product chain to plan_camera on each half clip. ``start_from`` = a model whose
     detections to reuse (selector swap: ball_select + plan_camera only). ``selector`` None = no
@@ -239,8 +262,12 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
         if not local.exists():
             os.link(clip, local)
         (wd / "gate_clip.json").write_text((CLIPS / f"{clip.stem}.json").read_text())
+        sel_in, map_in = selector, score_map
+        if EXPECT:
+            # verified published inputs (B_selB, A_selA, B_cal): hashed and used as one copy
+            sel_in, map_in = frozen(selector, wd), frozen(score_map, wd)
         ins = chain_inputs(
-            model, gid, gdir, clip, onnx, selector, start_from, score_map, zoom
+            model, gid, gdir, clip, onnx, sel_in, start_from, map_in, zoom
         )
         off = {k: (ins.get(k), v) for k, v in EXPECT.items() if ins.get(k) != v}
         if off:
@@ -282,8 +309,8 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
             "--stop-after",
             "plan_camera",
         ]
-        if selector is not None:
-            args += ["--selector-npz", selector]
+        if sel_in is not None:
+            args += ["--selector-npz", sel_in]
         if zoom is not None:
             # field-of-view price curve (information only): same trajectory, wider/narrower view
             for f in ("detections.json", "trajectory.json"):
@@ -295,7 +322,7 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
                 # B_cal: every candidate's score through the frozen monotone map (EXP-BALL-79)
                 import numpy as np
 
-                m = json.loads(Path(score_map).read_text())
+                m = json.loads(Path(map_in).read_text())
                 xs, ys = (
                     np.asarray(v, float) for v in zip(*m["breakpoints"], strict=True)
                 )

@@ -180,9 +180,18 @@ def rows_from(bx, lg, org, start: int, batch: int, tile: int, limits) -> list:
 def cmd_export(a) -> None:
     import rfdetr  # noqa: PLC0415
 
+    from training.cli.detr_arms import (  # noqa: PLC0415
+        require_published_run,
+        require_unchanged,
+    )
+
+    checked = require_published_run(a.weights)
     m = rfdetr.RFDETRSmall(
         resolution=a.res or a.h, device="cpu", pretrain_weights=a.weights, num_classes=1
     )
+    require_unchanged(
+        a.weights, checked
+    )  # the library read the bytes the guard checked
     net = m.model.model
     if a.queries != 300:
         net.num_queries = net.transformer.num_queries = a.queries
@@ -289,6 +298,8 @@ def cmd_acc(a) -> None:
         "args": vars(a),
         "tiles": len(org),
         "s_per_frame": (time.time() - t0) / len(res),
+        # the exclusion record the scored truth went through, in the result and the score
+        "excluded_targets": meta["excluded_targets"],
     }
     Path(a.out).write_text(json.dumps({**out, "cands": res}))
     print(json.dumps({**out, **score(res, meta["frames"])}))

@@ -455,6 +455,43 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     - The scorers refuse a benchmark with nothing to score.
     - Replay's `--out` writes `{rows, excluded_targets}`.
     - The tile copy hard-links `test/`, and the verifier checks its images.
+- **Review gate round 7 (2026-12-06).**
+  - **Lineage `CLEAN:prov6`.** Everything recorded under `prov5` or plain `CLEAN` is refused
+    until it is rebuilt (lazily, by the consuming step's owner). Each human-crops round must
+    carry `prov6`, so a round from an older builder (which could centre a negative on a hint)
+    is refused even in a new store. A read-only scan of the server's JSON files on
+    2026-12-06 found no artifact recorded under `prov5`.
+  - **A not_visible negative needs not_visible on all three frames of its crop (Orchestrator).**
+    A crop stacks frames f-2, f-1 and f, and a ball visible in an earlier frame would sit inside
+    a "no ball" input. The rule is the simplest one and needs no geometry choice.
+    - **Known limitation: it leaves no human negatives today.** A read-only count of the
+      far-label sets on 2026-12-06 found 109 sets, 7,285 person rows and 995 not_visible
+      verdicts in 79 sets. None has not_visible on both earlier frames: the sets sample sparse
+      frames, with only 15 adjacent frame pairs in all rows. `build_human_crops` adds positives
+      only, as arms A and B already trained (EXP-PROV-4), so nothing regresses.
+    - **Options for Mark (not implemented):** (a) the labeller asks for f-1 and f-2 as well, so
+      a not_visible frame can carry its two earlier frames; (b) negatives use a single-frame
+      crop.
+  - **Crop sets: strict and never rewritten.**
+    - Frames are decoded strictly, and a set is refused unless every planned crop was made.
+    - Crops are written under temporary names and renamed when the whole set exists.
+    - A frame already in the store is never written again; one stored under the other verdict
+      (its label changed) is refused.
+    - The three gate games are held out by their canonical game IDs.
+  - **Checkpoints load only by digest.**
+    - `published.json` records the sha256 of every file in the run (weights and the configs a
+      `save_pretrained` loader reads). A trainer that writes no weights file is rejected.
+    - The reader walks the whole path for rejection marks, then needs the weights' digest in
+      the nearest `published.json`.
+    - Without one, only the digests in `PRE_PUBLICATION_WEIGHTS` load: B and the two pretrained
+      RF-DETR bases (EXP-PROV-1's hash table).
+    - `train-rfdetr --init-weights`, `tile_runtime_bench export` and `device_bench` (RF-DETR
+      and D-FINE) go through the same guard. A library reads weights from their path, so the
+      digest is checked again after it loaded; YOLOX reads its bytes once.
+  - **Truth frames follow game.json.** Every sampled frame's `seg`/`f` must agree with the
+    game's own segment offsets, and listed frames are found through those offsets.
+  - **Should-fixes.** `test/` is copied from `valid/` (no longer hard-linked) and verified
+    whenever it exists; bench accuracy results carry their exclusion record.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the

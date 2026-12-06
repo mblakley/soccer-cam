@@ -153,12 +153,16 @@ def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
     return frames_cands, None, {}, None
 
 
-def gt_eval_frames(balls, novis, lo, hi, span_lo, span_hi, also_novis) -> list[int]:
+def gt_eval_frames(
+    balls, novis, lo, hi, span_lo, span_hi, also_novis, play=None
+) -> list[int]:
     """``--gt-frames-only`` frames: every GT ball frame, plus with ``also_novis`` every person's
     not-visible verdict in the requested span. An explicit span (``span_lo``/``span_hi``) takes
     every verdict inside it -- one before the first or after the last ball click is still a
     person's label, and the human-only selector build requires it on the grid; with no span,
-    the GT span ``lo..hi``."""
+    the GT span ``lo..hi``. ``play`` (half ranges, ``lo <= g < hi``) keeps only in-play
+    verdicts: an out-of-play frame on the grid would feed a neighbouring in-play frame's window
+    features in the selector trainer."""
     frames = set(balls)
     if also_novis:
         if span_lo is not None or span_hi is not None:
@@ -166,7 +170,11 @@ def gt_eval_frames(balls, novis, lo, hi, span_lo, span_hi, also_novis) -> list[i
             nhi = span_hi if span_hi is not None else 10**12
         else:
             nlo, nhi = lo, hi
-        frames |= {g for g in novis if nlo <= g <= nhi}
+        frames |= {
+            g
+            for g in novis
+            if nlo <= g <= nhi and (play is None or any(a <= g < b for a, b in play))
+        }
     return sorted(frames)
 
 
@@ -421,8 +429,17 @@ def main() -> None:
     if args.gt_frames_only:
         # detector-tier instrument (the referee's ceiling/argmax): exactly the GT frames, so a
         # costly detector covers a wide window; tracker rows below are NOT meaningful here
+        play = None
+        if args.also_novis and (args.span_lo is not None or args.span_hi is not None):
+            # the selector dumps: verdicts only in the person-set halves (refuses a game whose
+            # halves are not human-set or do not both resolve)
+            from training.cli.clean_label_proposals import (
+                in_play_ranges,  # noqa: PLC0415
+            )
+
+            play = in_play_ranges(gj, 0.0)
         eval_frames = gt_eval_frames(
-            balls, novis, lo, hi, args.span_lo, args.span_hi, args.also_novis
+            balls, novis, lo, hi, args.span_lo, args.span_hi, args.also_novis, play
         )
     print(
         f"{gj['game_id']}: {len(balls)} GT balls in span {lo}..{hi}, "

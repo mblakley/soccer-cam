@@ -24,6 +24,7 @@ Never touches a release-gate game. Hard-fails on any step error.
 Runs on the GPU server from the gate repo checkout: python training/gate/selB_run.py props"""
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -37,6 +38,7 @@ REPO = GATE / "repo"
 sys.path.insert(0, str(REPO))
 
 from training.cli import selector_guard as sg  # noqa: E402
+from training.data_prep import reference_label_dataset as dd  # noqa: E402
 
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 ARMS = {
@@ -176,7 +178,7 @@ def dump_problems(dump: Path, gid: str) -> list[str]:
 
 
 # fields a completion record adds to the inputs it was made with
-PRODUCED = ("dump_sha256", "props_jsonl_sha256")
+PRODUCED = ("dump_sha256", "props_jsonl_sha256", "observed_device", "meta_sha256")
 
 
 def done_path(gid: str) -> Path:
@@ -210,13 +212,53 @@ def produced_problems(gid: str, dump: Path, want: dict | None = None) -> list[st
         pj = OUT / f"props_{gid}.jsonl"
         if not pj.exists() or sg.sha256_file(pj) != rec["props_jsonl_sha256"]:
             probs.append("the proposals it was made from changed")
+        else:
+            # B: the device propose observed, not this wrapper's constant (Codex round 3 #5)
+            seen, bad = sg.proposals_production(
+                pj, DEVICE, DECODER, bound.get("checkpoint_sha256", "")
+            )
+            probs += bad
+            if {k: rec.get(k) for k in seen} != seen:
+                probs.append("its proposals' production record changed")
     return probs + dump_problems(dump, gid)
+
+
+def coverage_problems(gid: str, d, dump: Path) -> list[str]:
+    """Why ``dump`` cannot give this game's human-only labels: an in-play person label off its
+    grid (the builder's own rule, sg.check_human_coverage over the strict halves). A dump that
+    is otherwise current but made under an older frame rule is rebuilt here, not kept for the
+    builder to refuse (Codex round 3 #8)."""
+    from training.cli.clean_label_proposals import in_play_ranges
+
+    gj = json.loads(
+        (Path(d) / "game.json").read_text(encoding="utf-8", errors="ignore")
+    )
+    hb, hn = dd.load_human_labels(
+        Path(d) / "ball_labels.jsonl",
+        dd.seg_offsets(gj["segments"]),
+        src="human",
+        exclusions=dd.TargetExclusions(),
+        game_id=gid,
+    )
+    pre, _h = sg.read_dump(dump)
+    missing = sg.check_human_coverage(pre["ef"], hb, hn, in_play_ranges(gj, 0.0))
+    if missing:
+        return [
+            f"{len(missing)} in-play person labels off its grid (first {missing[:3]})"
+        ]
+    return []
 
 
 def record_produced(gid: str, dump: Path, want: dict, props_jsonl: Path | None = None):
     rec = {**want, "dump_sha256": sg.dump_sha256(dump)}
     if props_jsonl is not None:
+        seen, bad = sg.proposals_production(
+            props_jsonl, DEVICE, DECODER, want["checkpoint_sha256"]
+        )
+        if bad:
+            fail(f"ABORT {gid}: proposals not made as declared: " + "; ".join(bad))
         rec["props_jsonl_sha256"] = sg.sha256_file(props_jsonl)
+        rec |= seen
     sg.write_json_atomic(done_path(gid), rec)
 
 
@@ -256,11 +298,11 @@ def props():
             fail(f"ABORT {gid}: {p.name}/{dump.name} exist with no input record")
         else:
             sg.write_json_atomic(rec, want)
-        if dump.exists() and produced_problems(gid, dump, want):
-            log(
-                f"dump {gid}: not reusable ({'; '.join(produced_problems(gid, dump, want))})"
-            )
-            supersede_dump(gid, dump)
+        if dump.exists():
+            why = produced_problems(gid, dump, want) or coverage_problems(gid, d, dump)
+            if why:
+                log(f"dump {gid}: not reusable ({'; '.join(why)})")
+                supersede_dump(gid, dump)
         if not dump.exists():
             # propose resumes from the frames it already wrote, so an interrupted run continues
             run(
@@ -345,17 +387,18 @@ def props_a() -> None:
             "device": DEVICE,
         }
         have = json.loads(rec.read_text(encoding="utf-8")) if rec.exists() else None
-        if dump.exists() and (have != want or produced_problems(gid, dump, want)):
-            why = (
-                "no input record"
-                if have is None
-                else (
-                    "made with other inputs"
-                    if have != want
-                    else "; ".join(produced_problems(gid, dump, want))
+        why = []
+        if dump.exists():
+            if have is None:
+                why = ["no input record"]
+            elif have != want:
+                why = ["made with other inputs"]
+            else:
+                why = produced_problems(gid, dump, want) or coverage_problems(
+                    gid, d, dump
                 )
-            )
-            log(f"dump {gid}: not reusable ({why})")
+        if why:
+            log(f"dump {gid}: not reusable ({'; '.join(why)})")
             supersede_dump(gid, dump)
             if rec.exists():
                 supersede(rec)
@@ -419,10 +462,13 @@ def build_labels(gid, d, dump, out: Path, logdir: Path | None = None) -> None:
     )
 
 
-def check_labels_rederived(gid, d, dump, lab: Path, workdir: Path) -> None:
+def check_labels_rederived(gid, d, dump, lab: Path, workdir: Path) -> tuple[Path, str]:
     """Codex V5: the trainer trusts a label file's targets once its digests match. Rebuild the
     targets from the dump and the person-made labels into ``workdir`` and require the label
-    table to be identical, so an edited target (a candidate turned into a target) is refused."""
+    table to be identical, so an edited target (a candidate turned into a target) is refused.
+    Returns the rebuilt file and the sha256 of its bytes: the trainer is given THAT file (this
+    step made it, in the run's own dir) and must record exactly those bytes, so a label file
+    replaced after the comparison is never what it trains on."""
     again = workdir / f"rederived_{gid}.json"
     if again.exists():
         again.replace(
@@ -430,12 +476,14 @@ def check_labels_rederived(gid, d, dump, lab: Path, workdir: Path) -> None:
         )
     build_labels(gid, d, dump, again, logdir=workdir)
     have = json.loads(lab.read_text(encoding="utf-8")).get("labels")
-    want = json.loads(again.read_text(encoding="utf-8")).get("labels")
+    wb = again.read_bytes()  # one read: the bytes compared are the bytes bound
+    want = json.loads(wb).get("labels")
     if have != want:
         fail(
             f"ABORT {gid}: {lab.name}'s targets are not the ones its dump and person-made "
             f"labels give (rebuilt in {again})"
         )
+    return again, hashlib.sha256(wb).hexdigest()
 
 
 def ensure_labels(gid, d, dump) -> None:
@@ -508,6 +556,9 @@ def verify_a_problems() -> list[str]:
     r = json.loads(a_complete().read_text(encoding="utf-8"))
     dst, staged = Path(r.get("selector", "")), Path(r.get("selector_source", ""))
     probs = []
+    if r.get("lineage") != dd.CLEAN:
+        # trained before a lineage bump: its labels may hold what the bump excludes
+        probs.append(f"published under lineage {r.get('lineage')!r}, not {dd.CLEAN}")
     # only the canonical files count: 052's gate_run reads a_selector(), and the staged export
     # must be this run's own (a record naming any two matching files proves nothing)
     run_id = str(r.get("run_id") or "")
@@ -570,6 +621,8 @@ def _rebuild_a() -> None:
             "recipe": "window_ko",
             "size_unknown": True,
             "checkpoint_sha256": ckpt_sha(),
+            # the label lineage A's selector was trained under (the trainer requires dd.CLEAN)
+            "lineage": dd.CLEAN,
             "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
         },
     )
@@ -613,6 +666,9 @@ def train(a):
     if a.eval_game not in ALLOWLIST or a.eval_game == a.exclude:
         fail(f"ABORT --eval-game {a.eval_game} must be a training game of this run")
     pairs = []
+    expect: dict[
+        str, tuple[str, str]
+    ] = {}  # game -> (dump sha256, labels sha256) checked
     out.parent.mkdir(parents=True, exist_ok=True)
     for gid, gdir, _n in gs:
         if gid == a.exclude:
@@ -629,8 +685,13 @@ def train(a):
         probs = produced_problems(gid, dump)
         if probs:
             fail(f"ABORT {gid}: {dump.name}: " + "; ".join(probs))
-        check_labels_rederived(gid, gdir, dump, lab, out.parent)
-        pairs.append(f"{dump};{lab}")
+        lab_run, lab_sha = check_labels_rederived(gid, gdir, dump, lab, out.parent)
+        # the dump's bytes as its completion record names them (produced_problems checked)
+        expect[gid] = (
+            json.loads(done_path(gid).read_text(encoding="utf-8"))["dump_sha256"],
+            lab_sha,
+        )
+        pairs.append(f"{dump};{lab_run}")
     out.parent.mkdir(parents=True, exist_ok=True)
     allow = out.with_name(out.stem + ".allowlist.json")
     sg.write_json_atomic(allow, {"games": list(ALLOWLIST)})
@@ -674,6 +735,12 @@ def train(a):
         fail(f"ABORT {out}: trained on {sorted(inputs['games'])}, not the fold's games")
     labels = {g: v["labels_sha256"] for g, v in inputs["games"].items()}
     dumps = {g: v["dump_sha256"] for g, v in inputs["games"].items()}
+    # what the trainer read must be the bytes checked here: a file replaced between the check
+    # and the trainer's read is refused (Codex round 3 V5)
+    got = {g: (dumps[g], labels[g]) for g in labels}
+    if got != expect:
+        bad = sorted(g for g in set(got) | set(expect) if got.get(g) != expect.get(g))
+        fail(f"ABORT {out}: the trainer read other bytes than were checked for {bad}")
     tmp.replace(out)
     sg.write_json_atomic(
         out.with_name(out.stem + ".record.json"),

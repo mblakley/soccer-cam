@@ -44,6 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.cli.detr_arms import require_published_run  # the writer's guard
 from training.data_prep import reference_label_dataset as dd
 
 BANDS = ("far", "mid", "near")
@@ -104,52 +105,14 @@ def tiles(rect, tile: int, overlap: int):
 # ---------------------------------------------------------------------------
 
 
-# what ``detr_arms`` leaves behind a run it did not publish: its staging directory, a
-# rejected run and the private tile copy. No checkpoint is ever read from one.
-UNPUBLISHED_RUN = re.compile(r"\.(staging|tiles|REJECTED)(-\d+)?$")
-
-
-def require_published_run(weights) -> None:
-    """Refuse weights inside a run ``detr_arms`` did not publish: a ``.staging-*``,
-    ``.tiles-*`` or ``.REJECTED*`` directory, or one holding ``REJECTED.txt``; and weights
-    whose nearest ``published.json`` names another directory (a publication that never
-    finished its rename). A run trained before publication records were written has none,
-    and passes on its path alone."""
-    p = Path(weights).resolve()
-    for d in (p, *p.parents):
-        if UNPUBLISHED_RUN.search(d.name) or (d / "REJECTED.txt").is_file():
-            raise SystemExit(
-                f"{weights}: inside {d}, a training run that was never published (staging, "
-                "rejected, or a private tile copy); refusing"
-            )
-        pj = d / "published.json"
-        if pj.is_file():
-            # by name, not full path: a run is read through other mappings (F:\ vs T:\) or
-            # moved whole; an unfinished one is still named .staging-* (refused above)
-            out = json.loads(pj.read_text(encoding="utf-8")).get("out")
-            if not out or Path(out).name != d.name:
-                raise SystemExit(
-                    f"{weights}: {pj} publishes {out!r}, not {d} (an unfinished publication); "
-                    "refusing"
-                )
-            return
-
-
 def weights_sha256(weights: str | None) -> str | None:
-    """sha256 of a weights file, or of a directory (sorted relative names, then bytes). Only
-    from a published run (:func:`require_published_run`)."""
+    """The digest of weights from a published run, as :func:`require_published_run` checked
+    it (a file's sha256; a directory's per-file digest map, hashed). Called before and after a
+    library loads them (:func:`library_weights_record`), so the bytes loaded are the bytes
+    checked."""
     if not weights:
         return None
-    require_published_run(weights)
-    p = Path(weights)
-    h = hashlib.sha256()
-    if p.is_dir():
-        for f in sorted(q for q in p.rglob("*") if q.is_file()):
-            h.update(f.relative_to(p).as_posix().encode())
-            h.update(f.read_bytes())
-    else:
-        h.update(p.read_bytes())
-    return h.hexdigest()
+    return require_published_run(weights)
 
 
 def model_device(obj, depth: int = 4) -> str | None:
@@ -465,15 +428,15 @@ def yolox_checkpoint(
     ``complete``) does not name, and a smoke-subset or time-capped run (``partial``) unless
     ``allow_partial``."""
     w = Path(weights)
-    require_published_run(w)
+    blob = w.read_bytes()  # read once: these bytes are checked, hashed and loaded
+    sha = hashlib.sha256(blob).hexdigest()
+    require_published_run(w, sha=sha)
     log_path = w.parent / "train_log.json"
     if not log_path.exists():
         raise SystemExit(
             f"{w}: no train_log.json beside it; not a finished train-yolox run"
         )
     log = json.loads(log_path.read_text(encoding="utf-8"))
-    blob = w.read_bytes()
-    sha = hashlib.sha256(blob).hexdigest()
     if not log.get("complete") or log.get("best_sha256") != sha:
         raise SystemExit(f"{w}: not the checkpoint its finished run recorded")
     partial = log.get("partial")

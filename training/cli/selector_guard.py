@@ -192,6 +192,13 @@ def check_label_payload(
             probs.append(f"excluded-targets list: {e}")
         if (payload.get("params") or {}).get("human_only") is not True:
             probs.append("params.human_only is not true")
+        # built under the current lineage, gold only on its own frame: a cache from before a
+        # lineage bump is rebuilt here, not refused later by the trainer (Codex round 3 #6)
+        params = payload.get("params") or {}
+        if params.get("provenance") != dd.CLEAN:
+            probs.append(f"lineage {params.get('provenance')!r}, not {dd.CLEAN}")
+        if params.get("gold_tol") != 0:
+            probs.append(f"gold_tol {params.get('gold_tol')!r}, not 0")
         if not dump_game_id:
             probs.append(f"{dump_path} names no game (rebuild the dump)")
         elif dump_game_id != gid:
@@ -278,6 +285,38 @@ def check_human_coverage(
 
     need = balls | {int(g) for g in novis_frames}
     return sorted(g for g in need if in_play(g) and g not in grid)
+
+
+def proposals_production(
+    jsonl: str | Path, device: str, decoder: str, weights_sha256: str
+) -> tuple[dict, list[str]]:
+    """What a ``propose`` run recorded about how it produced ``jsonl`` (its ``.meta.json``),
+    and why that is not the declared production (empty: it is). The device is the one the
+    model was observed on after its first prediction (``producer.device``, e.g. "cuda:0"),
+    never the wrapper's own constant: a run that silently fell back to the CPU is refused.
+    Returns ``{"observed_device", "meta_sha256"}`` to bind into the completion record."""
+    mp = Path(str(jsonl) + ".meta.json")
+    if not mp.exists():
+        return {}, [f"{mp.name} missing: no record of how the proposals were made"]
+    mb = mp.read_bytes()
+    meta = json.loads(mb)
+    prod, args = meta.get("producer") or {}, meta.get("args") or {}
+    seen = prod.get("device")
+    probs = []
+    if not isinstance(seen, str) or not seen.startswith(device):
+        probs.append(f"made on device {seen!r}, not {device}")
+    if decoder == "software" and args.get("no_hwaccel") is not True:
+        probs.append("not made with the software decoder (--no-hwaccel)")
+    if prod.get("weights_sha256") != weights_sha256:
+        probs.append("made with other weights")
+    if meta.get("complete") is not True:
+        probs.append("its meta does not record a complete run")
+    elif meta.get("jsonl_sha256") != sha256_file(jsonl):
+        probs.append("its bytes are not the ones its meta records")
+    return {
+        "observed_device": seen,
+        "meta_sha256": hashlib.sha256(mb).hexdigest(),
+    }, probs
 
 
 def write_json_atomic(path: str | Path, obj) -> None:

@@ -61,6 +61,21 @@ def _stamp(path: Path, **meta) -> None:
 def cmd_export(a) -> None:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    # RF-DETR and D-FINE weights come from detr_arms runs: only a published run's (or a
+    # pretrained base) load, and they are checked again after the library read them. Heatmap
+    # checkpoints come from train_v4_heatmap, whose store checks guard their training.
+    checked = None
+    if a.weights and a.arm != "heatmap":
+        from training.cli.detr_arms import require_published_run  # noqa: PLC0415
+
+        checked = require_published_run(a.weights)
+
+    def loaded() -> None:
+        if checked:
+            from training.cli.detr_arms import require_unchanged  # noqa: PLC0415
+
+            require_unchanged(a.weights, checked)
+
     if a.arm == "heatmap":
         import subprocess  # noqa: PLC0415
         import sys  # noqa: PLC0415
@@ -86,6 +101,7 @@ def cmd_export(a) -> None:
         # --size 576 is the nearest exportable input (the tile is resized to it).
         size = a.size or BOX_TILE
         model = cls(resolution=size, device="cpu", **kw)
+        loaded()
         tmp = out / f"_{a.arm}"
         got = Path(model.export(output_dir=str(tmp), shape=(size, size)))
         onnx_path = got if got.suffix == ".onnx" else next(tmp.rglob("*.onnx"))
@@ -116,6 +132,7 @@ def cmd_export(a) -> None:
         src = a.weights or "ustc-community/dfine-small-coco"
         proc = AutoImageProcessor.from_pretrained(src)
         model = AutoModelForObjectDetection.from_pretrained(src).eval()
+        loaded()
 
         class _Wrap(torch.nn.Module):
             def __init__(self, m):

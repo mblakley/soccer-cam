@@ -45,6 +45,7 @@ REPO = GATE / "repo"
 sys.path.insert(0, str(REPO))
 
 from training.cli import selector_guard as sg  # noqa: E402
+from training.data_prep import reference_label_dataset as dd  # noqa: E402
 
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 CKPT = GATE / "B_final" / "checkpoint_best_ema.pth"
@@ -229,10 +230,17 @@ def detect_done_problems(gid, want) -> list[str]:
     out = OUT / f"B_{gid}.jsonl"
     have = json.loads(done.read_text(encoding="utf-8"))
     probs = []
-    if {k: v for k, v in have.items() if k != "jsonl_sha256"} != want:
+    produced = ("jsonl_sha256", "observed_device", "meta_sha256")
+    if {k: v for k, v in have.items() if k not in produced} != want:
         probs.append("its completion record names other inputs")
     if not out.exists() or have.get("jsonl_sha256") != sg.sha256_file(out):
         probs.append("its proposals are not the bytes its completion record names")
+        return probs
+    # the device propose observed, never this wrapper's constant (Codex round 3 #5)
+    seen, bad = sg.proposals_production(out, DEVICE, DECODER, want["checkpoint_sha256"])
+    probs += bad
+    if {k: have.get(k) for k in seen} != seen:
+        probs.append("its proposals' production record changed")
     return probs
 
 
@@ -295,9 +303,12 @@ def detect():
                     f"{done.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}"
                 )
             )
+        seen, bad = sg.proposals_production(out, DEVICE, DECODER, ck)
+        if bad:
+            fail(f"ABORT {gid}: proposals not made as declared: " + "; ".join(bad))
         sg.write_json_atomic(
             done,
-            {**want, "jsonl_sha256": sg.sha256_file(out)},
+            {**want, "jsonl_sha256": sg.sha256_file(out), **seen},
         )
     log("DONE detect")
 
@@ -368,21 +379,29 @@ def apply_map(src, dst, m):
 
 
 def clips(run_dir, gid):
+    """The fold game's half-clip records exactly as game.json defines them
+    (render_gate.half_clip_metas: untrimmed half, its segments, offset and frame count), which
+    tile_policy_sim checks for equality. The kickoff trim belongs to the frame grid (the plan's
+    ranges), not to the clip's identity; each trimmed range must lie inside its half."""
+    from training.cli.render_gate import half_clip_metas
+
+    gj = json.loads(
+        (FIT[gid] / "game.json").read_text(encoding="utf-8", errors="ignore")
+    )
+    metas = half_clip_metas(gj)
     p = json.loads((OUT / f"plan_{gid}.json").read_text())
-    out = []
-    for i, (lo, hi) in enumerate(p["ranges"], 1):
-        c = run_dir / f"clip_{gid}_h{i}.json"
-        c.write_text(
-            json.dumps(
-                {
-                    "game_id": gid,
-                    "half": i,
-                    "play": [lo, hi],
-                    "g_offset": lo,
-                    "n_frames": hi - lo + 1,
-                }
-            )
+    if len(metas) != len(p["ranges"]):
+        fail(
+            f"ABORT clips {gid}: {len(metas)} halves in game.json, plan has {len(p['ranges'])}"
         )
+    out = []
+    for m, (lo, hi) in zip(metas, p["ranges"], strict=True):
+        if not m["play"][0] <= lo <= hi <= m["play"][1]:
+            fail(
+                f"ABORT clips {gid}: plan range {lo}..{hi} is outside half {m['play']}"
+            )
+        c = run_dir / f"clip_{gid}_h{m['half']}.json"
+        c.write_text(json.dumps(m))
         out.append(str(c))
     return out
 
@@ -474,19 +493,21 @@ def check_detect_inputs(ck):
                 f"PRECONDITION FAILED: B_{gid}.jsonl has no completion record (detect unfinished)",
                 3,
             )
-        d = json.loads(done.read_text(encoding="utf-8"))
         plan_f = OUT / f"plan_{gid}.json"
         if not plan_f.exists():
             fail(f"PRECONDITION FAILED: {plan_f} missing", 3)
-        bound = {k: v for k, v in d.items() if k != "jsonl_sha256"}
-        if bound != detect_record(gid, ck, sg.sha256_file(plan_f)):
+        # the same check detect keeps a finished game by: inputs (checkpoint, active-play
+        # plan), the proposal bytes, and the device and decoder propose observed
+        probs = detect_done_problems(
+            gid, detect_record(gid, ck, sg.sha256_file(plan_f))
+        )
+        if probs:
             fail(
-                f"PRECONDITION FAILED: B_{gid}.jsonl is not bound to the current checkpoint "
-                "and active-play plan (rerun detect)",
+                f"PRECONDITION FAILED: B_{gid}.jsonl: "
+                + "; ".join(probs)
+                + " (rerun detect)",
                 3,
             )
-        if d.get("jsonl_sha256") != sg.sha256_file(out):
-            fail(f"PRECONDITION FAILED: B_{gid}.jsonl changed after detect finished", 3)
 
 
 def publish(src: Path, dst: Path, run_id: str) -> None:
@@ -677,6 +698,8 @@ def _choose():
         "choice_sha256": sg.sha256_file(CHOICE),
         "recipe": recipe,
         "checkpoint_sha256": ck,
+        # the label lineage the selector was trained under (the trainer requires dd.CLEAN)
+        "lineage": dd.CLEAN,
         "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     sg.write_json_atomic(COMPLETE, record)
@@ -722,6 +745,11 @@ def verify_problems() -> list[str]:
         return [f"no completion record {COMPLETE}"]
     r = json.loads(COMPLETE.read_text(encoding="utf-8"))
     probs = []
+    from training.data_prep import reference_label_dataset as dd
+
+    if r.get("lineage") != dd.CLEAN:
+        # trained before a lineage bump: its labels may hold what the bump excludes
+        probs.append(f"published under lineage {r.get('lineage')!r}, not {dd.CLEAN}")
     run_dir = Path(r.get("run_dir", ""))
     if not run_dir.is_dir() or run_dir.name != r.get("run_id"):
         probs.append(f"run dir {r.get('run_dir')} missing or not run {r.get('run_id')}")

@@ -4,6 +4,7 @@ atomic publish, the completion record and verify, and validation of an export's 
 The scripts run on the GPU server; here their paths point into tmp_path and the steps that need
 the server (training, tile_policy_sim) are replaced by stubs."""
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -38,6 +39,19 @@ def _load(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _meta(jsonl, ck, device="cuda:0", no_hwaccel=True, complete=True):
+    """What propose writes beside its proposals: the producer's observed device and weights,
+    its args, and the completion digest."""
+    jsonl = Path(jsonl)
+    meta = {
+        "producer": {"device": device, "weights_sha256": ck},
+        "args": {"no_hwaccel": no_hwaccel},
+        "complete": complete,
+        "jsonl_sha256": hashlib.sha256(jsonl.read_bytes()).hexdigest(),
+    }
+    Path(str(jsonl) + ".meta.json").write_text(json.dumps(meta))
 
 
 @pytest.fixture
@@ -302,6 +316,11 @@ def test_choose_needs_a_finished_detect(arm, monkeypatch):
     for gid in arm.FIT:
         (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
         (arm.OUT / f"B_{gid}.jsonl").write_text("{}" + chr(10))
+        _meta(arm.OUT / f"B_{gid}.jsonl", ck)
+        seen, bad = arm.sg.proposals_production(
+            arm.OUT / f"B_{gid}.jsonl", "cuda", "software", ck
+        )
+        assert bad == []
         arm.sg.write_json_atomic(
             arm.OUT / f"B_{gid}.done.json",
             {
@@ -309,6 +328,7 @@ def test_choose_needs_a_finished_detect(arm, monkeypatch):
                     gid, ck, arm.sg.sha256_file(arm.OUT / f"plan_{gid}.json")
                 ),
                 "jsonl_sha256": arm.sg.sha256_file(arm.OUT / f"B_{gid}.jsonl"),
+                **seen,
             },
         )
     arm.check_detect_inputs(ck)  # complete and bound
@@ -359,6 +379,7 @@ def test_inframe_refuses_a_row_for_another_game(arm, monkeypatch, tmp_path):
         },
     }
     monkeypatch.setattr(arm, "run", lambda *a, **k: json.dumps(row))
+    monkeypatch.setattr(arm, "clips", lambda *a: [])
     with pytest.raises(SystemExit):
         arm.inframe(tmp_path, g, "props:x", "sel", "selB")
     row["game"] = g
@@ -433,6 +454,65 @@ def test_train_refuses_to_overwrite_or_bad_fold(selb, monkeypatch, tmp_path):
         selb.train(a)  # the diagnostic eval game cannot be the fold's hold-out
 
 
+def _trained_on(selb, args):
+    """What kill_test_selector records per game: the sha256 of the label bytes and of the dump
+    it read, from the --train pairs it was given."""
+    games = {}
+    for pair in args[args.index("--train") + 1 : args.index("--eval")]:
+        dump, lab = pair.split(";")
+        gid = Path(dump).stem.removeprefix("cands_")
+        games[gid] = {
+            "labels_sha256": hashlib.sha256(Path(lab).read_bytes()).hexdigest(),
+            "dump_sha256": selb.sg.dump_sha256(dump),
+        }
+    return games
+
+
+def test_train_refuses_a_label_file_swapped_after_the_check(
+    selb, monkeypatch, tmp_path
+):
+    """Codex round 3 V5: the wrapper compared the label table, then gave the trainer the
+    original path, so a file replaced after the comparison was trained on. The trainer's
+    recorded bytes must now be the ones checked."""
+    monkeypatch.setattr(
+        selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
+    )
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    for g in selb.ALLOWLIST:
+        (tmp_path / f"cands_{g}.pkl").write_bytes(_dump_bytes(g))
+        (tmp_path / f"sel_labels_{g}_humanonly.json").write_text("{}")
+        (tmp_path / f"props_{g}.inputs.json").write_text(
+            json.dumps({"checkpoint_sha256": "ck"})
+        )
+        selb.record_produced(
+            g, tmp_path / f"cands_{g}.pkl", {"game_id": g, "checkpoint_sha256": "ck"}
+        )
+
+    def run(args, name, env=None, logdir=None):
+        if args[0] == "training.cli.build_selector_labels":
+            Path(args[args.index("--out") + 1]).write_text("{}")
+        if args[0] == "training.cli.kill_test_selector":
+            # a label file replaced between the check and the trainer's read
+            lab = args[args.index("--train") + 1].split(";")[1]
+            Path(lab).write_text('{"labels": {"5": [1, 20.0]}}')
+            Path(args[args.index("--save-net") + 1] + ".inputs.json").write_text(
+                json.dumps({"games": _trained_on(selb, args)})
+            )
+        if args[0] == "training.cli.export_ball_selector":
+            Path(args[args.index("--out") + 1]).write_bytes(b"npz")
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "validate_export", lambda npz, ko: None)
+    out = tmp_path / "run" / "fold.npz"
+    a = SimpleNamespace(
+        out=str(out), exclude=None, eval_game=selb.ALLOWLIST[0], knockouts=[]
+    )
+    with pytest.raises(SystemExit):
+        selb.train(a)
+    assert "read other bytes than were checked" in selb.LOG.read_text(encoding="utf-8")
+    assert not out.exists()
+
+
 def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
     monkeypatch.setattr(
         selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
@@ -454,17 +534,9 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
         if args[0] == "training.cli.build_selector_labels":  # the re-derived targets
             Path(args[args.index("--out") + 1]).write_text("{}")
         if args[0] == "training.cli.kill_test_selector":
-            # the trainer's record of the bytes it trained on
-            trained = [g for g in selb.ALLOWLIST if g != selb.ALLOWLIST[3]]
+            # the trainer's record of the bytes it trained on: it hashes what it is given
             Path(args[args.index("--save-net") + 1] + ".inputs.json").write_text(
-                json.dumps(
-                    {
-                        "games": {
-                            g: {"labels_sha256": "l" + g, "dump_sha256": "d" + g}
-                            for g in trained
-                        }
-                    }
-                )
+                json.dumps({"games": _trained_on(selb, args)})
             )
         if args[0] == "training.cli.export_ball_selector":
             Path(args[args.index("--out") + 1]).write_bytes(b"npz")
@@ -486,11 +558,19 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
     for flag in ("--require-human-only", "--size-unknown", "--allowlist"):
         assert flag in kt
     assert kt[kt.index("--exclude-game") + 1] == selb.ALLOWLIST[3]
-    assert sum(1 for x in kt if x.endswith("_humanonly.json")) == 11
+    # the trainer gets the re-derived tables this step made in the run dir (Codex round 3 V5)
+    labs = [x.split(";")[1] for x in kt if ";" in x]
+    assert len(labs) == 11 and all(Path(x).parent == out.parent for x in labs)
     rec = json.loads((tmp_path / "run" / "fold.record.json").read_text())
     assert rec["excluded"] == selb.ALLOWLIST[3] and len(rec["games"]) == 11
-    # recorded hashes are the trainer's (of the bytes it read), not a re-hash by the runner
-    assert rec["labels_sha256"][selb.ALLOWLIST[0]] == "l" + selb.ALLOWLIST[0]
+    # recorded hashes are the trainer's (of the bytes it read)
+    g0 = selb.ALLOWLIST[0]
+    assert (
+        rec["labels_sha256"][g0]
+        == hashlib.sha256(
+            (out.parent / f"rederived_{g0}.json").read_bytes()
+        ).hexdigest()
+    )
     assert out.read_bytes() == b"npz" and not list(out.parent.glob("*.tmp.npz"))
 
 
@@ -555,6 +635,7 @@ def test_props_a_never_reuses_a_dump_from_before_the_list(sela, monkeypatch):
     for g in sela.ALLOWLIST:
         (sela.OUT / f"cands_{g}.pkl").write_bytes(_dump_bytes(g, record=False))
     made = []
+    monkeypatch.setattr(sela, "coverage_problems", lambda *a: [])
     monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
     monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
     sela.props_a()
@@ -622,6 +703,7 @@ def test_props_b_supersedes_a_dump_from_before_the_list(selb, monkeypatch, tmp_p
         )
     )
     (selb.OUT / f"props_{g}.jsonl").write_text("{}")
+    _meta(selb.OUT / f"props_{g}.jsonl", "ck")
     (selb.OUT / f"cands_{g}.pkl").write_bytes(_dump_bytes(g, record=False))
     made = []
 
@@ -851,10 +933,12 @@ def test_detect_keeps_a_current_record_and_survives_a_failed_rerun(arm, monkeypa
         )
         out = arm.OUT / f"B_{gid}.jsonl"
         out.write_text('{"_frame": 1, "n": 0}\n')
+        _meta(out, ck)
+        seen, _ = arm.sg.proposals_production(out, "cuda", "software", ck)
         arm.sg.write_json_atomic(arm.OUT / f"B_{gid}.inputs.json", want)
         arm.sg.write_json_atomic(
             arm.OUT / f"B_{gid}.done.json",
-            {**want, "jsonl_sha256": arm.sg.sha256_file(out)},
+            {**want, "jsonl_sha256": arm.sg.sha256_file(out), **seen},
         )
     runs = []
     monkeypatch.setattr(arm, "run", lambda args, name, env=None: runs.append(name))
@@ -926,6 +1010,7 @@ def test_train_refuses_a_swapped_dump(selb, monkeypatch, tmp_path):
 
 def test_props_a_keeps_a_recorded_dump_and_remakes_a_swapped_one(sela, monkeypatch):
     made = []
+    monkeypatch.setattr(sela, "coverage_problems", lambda *a: [])
     monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
     monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
     sela.props_a()
@@ -1084,6 +1169,7 @@ def test_props_and_detect_fix_and_bind_decoder_device_and_weights(
         calls.append(list(args))
         if args[0] == "training.cli.clean_label_proposals":
             Path(args[args.index("--out") + 1]).write_text("{}")
+            _meta(args[args.index("--out") + 1], "ck")
         if args[0] == "training.cli.eval_detector":
             Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
 
@@ -1159,3 +1245,146 @@ def test_plan_without_the_hn4_arms_reads_no_hn4_dump(arm, monkeypatch):
     for gid in arm.FIT:
         p = json.loads((arm.OUT / f"plan_{gid}.json").read_text())
         assert p["hn4_dump_sha256"] is None and p["frames_stride8"] > 0
+
+
+def test_fold_clip_records_are_the_ones_tile_policy_sim_accepts(arm):
+    """Codex round 3 #1: clips() wrote the kickoff-trimmed range (trimmed offset and count, no
+    segments), and tile_policy_sim.check_clip_records requires render_gate.half_clip_metas
+    exactly, so recipe choice aborted on its first fold. The real check is run here."""
+    from training.cli.clean_label_proposals import in_play_ranges
+    from training.cli.tile_policy_sim import check_clip_records
+
+    segs = [
+        {"seg": f"s{i}", "frames": 400, "global_offset": 400 * i, "w": 8, "h": 4}
+        for i in range(3)
+    ]
+    for gid, gdir in arm.FIT.items():
+        gj = {
+            "game_id": gid,
+            "fps": 20.0,
+            "segments": segs,
+            "game_state": [
+                {"phase": "first_half", "start": ["s0", 50], "end": ["s1", 100],
+                 "source": "human"},
+                {"phase": "second_half", "start": ["s2", 0], "end": ["s2", 399],
+                 "source": "human"},
+            ],
+        }  # fmt: skip
+        (gdir / "game.json").write_text(json.dumps(gj))
+        arm.OUT.mkdir(parents=True, exist_ok=True)
+        plan = {"ranges": [list(r) for r in in_play_ranges(gj, 15.0)]}
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps(plan))
+        run_dir = arm.OUT / "run"
+        run_dir.mkdir(exist_ok=True)
+        recs = [json.loads(Path(p).read_text()) for p in arm.clips(run_dir, gid)]
+        check_clip_records(recs, gj)  # the old records raised here
+        assert [r["segments"] for r in recs] == [["s0", "s1"], ["s2"]]
+        # a plan range outside its half is refused, not silently re-anchored
+        (arm.OUT / f"plan_{gid}.json").write_text(
+            json.dumps({"ranges": [[10, 300], [800, 1199]]})
+        )
+        with pytest.raises(SystemExit):
+            arm.clips(run_dir, gid)
+
+
+@pytest.mark.parametrize(
+    "meta,why",
+    [
+        ({"device": "cpu"}, "made on device 'cpu'"),
+        ({"no_hwaccel": False}, "software decoder"),
+        ({"complete": False}, "complete run"),
+        (None, "meta.json missing"),
+    ],
+)
+def test_b_dumps_made_on_the_cpu_or_otherwise_are_refused(
+    selb, monkeypatch, tmp_path, meta, why
+):
+    """Codex round 3 #5: the completion records wrote the wrapper's constant device "cuda"
+    without reading what propose observed, so a run that fell back to the CPU was certified
+    as cuda. Now the observed device, decoder and completion come from propose's meta."""
+    g = selb.ALLOWLIST[0]
+    monkeypatch.setattr(selb, "games", lambda: [(g, tmp_path, 1)])
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+
+    def run(args, name, env=None, logdir=None):
+        if args[0] == "training.cli.clean_label_proposals":
+            out = args[args.index("--out") + 1]
+            Path(out).write_text("{}")
+            if meta is not None:
+                _meta(out, "ck", **meta)
+        if args[0] == "training.cli.eval_detector":
+            Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "ensure_labels", lambda *a: None)
+    with pytest.raises(SystemExit):
+        selb.props()
+    assert why in selb.LOG.read_text(encoding="utf-8")
+    assert not selb.done_path(g).exists()  # never recorded as produced
+
+
+def test_a_b_detect_made_on_the_cpu_is_refused_and_not_recorded(arm, monkeypatch):
+    """Codex round 3 #5, b_arm detect: the record took DEVICE, not the observed device."""
+    monkeypatch.setattr(arm, "plan", lambda: None)
+    ck = arm.sg.sha256_file(arm.CKPT)
+    for gid in arm.FIT:
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
+
+    def run(args, name, env=None):
+        out = args[args.index("--out") + 1]
+        Path(out).write_text('{"_frame": 1, "n": 0}\n')
+        _meta(out, ck, device="cpu")
+
+    monkeypatch.setattr(arm, "run", run)
+    with pytest.raises(SystemExit):
+        arm.detect()
+    assert not list(arm.OUT.glob("B_*.done.json"))
+
+
+def test_verify_refuses_a_selector_published_under_another_lineage(
+    arm, sela, monkeypatch
+):
+    """Codex round 3 #6: neither completion check validated the lineage, so a selector trained
+    before the prov6 bump verified and fed the gate chains."""
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    assert arm.verify_problems() == []
+    r = json.loads(arm.COMPLETE.read_text())
+    arm.COMPLETE.write_text(json.dumps({**r, "lineage": "CLEAN:prov0"}))
+    assert any("lineage 'CLEAN:prov0'" in p for p in arm.verify_problems())
+    arm.COMPLETE.write_text(json.dumps({k: v for k, v in r.items() if k != "lineage"}))
+    assert any("lineage None" in p for p in arm.verify_problems())
+    rec = _publish_a(sela, monkeypatch)
+    assert sela.verify_a_problems() == []
+    sela.a_complete().write_text(json.dumps({**rec, "lineage": "CLEAN:prov0"}))
+    assert any("lineage 'CLEAN:prov0'" in p for p in sela.verify_a_problems())
+
+
+def test_props_a_remakes_a_current_dump_that_misses_an_in_play_label(
+    sela, monkeypatch, tmp_path
+):
+    """Codex round 3 #8: a dump whose hashes all matched was kept by props, then refused by the
+    builder for an in-play person label off its grid, so the promised rebuild of the four
+    stale grids never happened. props now remakes it."""
+    from training.cli import clean_label_proposals as clp
+
+    made = []
+    real = sela.coverage_problems
+    monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
+    monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
+    monkeypatch.setattr(sela, "coverage_problems", lambda *a: [])
+    sela.props_a()  # 12 current, recorded dumps on the grid [0]
+    made.clear()
+    monkeypatch.setattr(sela, "coverage_problems", real)
+    monkeypatch.setattr(clp, "in_play_ranges", lambda gj, ko: [(0, 1000)])
+    for g, d, _n in sela.games():
+        (Path(d) / "game.json").write_text(
+            json.dumps({"game_id": g, "segments": [{"seg": "s0", "global_offset": 0}]})
+        )
+        # one person's in-play verdict at frame 5: the dumps' grid is [0]
+        row = {"seg": "s0", "f": 5, "a": "not_visible", "src": "human"}
+        (Path(d) / "ball_labels.jsonl").write_text(json.dumps(row))
+    g0 = sela.ALLOWLIST[0]
+    assert sela.coverage_problems(g0, sela.games()[0][1], sela.OUT / f"cands_{g0}.pkl")
+    sela.props_a()
+    assert sorted(made) == sorted(f"dump_{g}" for g in sela.ALLOWLIST)

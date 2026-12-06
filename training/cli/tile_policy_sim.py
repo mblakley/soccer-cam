@@ -1511,16 +1511,19 @@ def _main():
             raise SystemExit(
                 f"{a.truth_labels}: no labels yet (nobody has labelled this set)"
             )
-        a.truth_parsed, truth_record = load_truth_set(tdir, gj["game_id"])
+        a.truth_parsed, truth_record = load_truth_set(
+            tdir, gj["game_id"], gj["segments"]
+        )
         INPUT_SHA256[str(tdir / "manifest.json")] = truth_record[
             "truth_manifest_sha256"
         ]
         INPUT_SHA256[a.truth_labels] = truth_record["truth_labels_sha256"]
-        # one verdict per sampled frame, as render_gate score counts them
-        a.truth_parsed, tsum = validate_truth_rows(
-            a.truth_parsed,
-            json.loads((tdir / "manifest.json").read_text(encoding="utf-8")),
-        )
+        # one verdict per sampled frame, as render_gate score counts them, validated against
+        # the manifest bytes load_truth_set hashed (one read; its sha256 must match)
+        mb = (tdir / "manifest.json").read_bytes()
+        if hashlib.sha256(mb).hexdigest() != truth_record["truth_manifest_sha256"]:
+            raise SystemExit(f"{tdir}: manifest.json changed while it was read")
+        a.truth_parsed, tsum = validate_truth_rows(a.truth_parsed, json.loads(mb))
         print(f"truth rows: {tsum}", flush=True)
     if a.inframe_settings:
         # the confirmation games: exactly the decision's frozen settings (full frame and the

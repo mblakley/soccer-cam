@@ -348,6 +348,11 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
             return None
         det = json.loads((wd / "detections.json").read_text(encoding="utf-8"))
         halves[wd.name] = {
+            # the arm the chain was run for, read from inside its record: a score names
+            # its model, and a chain of another arm must not stand for it (round 3 #4)
+            "chain_model": ci.get("model"),
+            # the clip record whose offset maps each truth frame to the chain's frames
+            "gate_clip_sha256": sha256_or_none(wd / "gate_clip.json"),
             "chain_inputs_sha256": sha256_file(wd / CHAIN_INPUTS),
             "detections_sha256": sha256_file(wd / "detections.json"),
             "detector_model": det.get("model"),

@@ -31,6 +31,7 @@ counted and not scored. ``pool`` combines per-game scores into the gate verdict.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -42,13 +43,17 @@ from training.cli.clean_label_proposals import _write_strips, in_play_ranges, lo
 SET_TAG = "render_gate_truth"
 
 
-def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
+def load_truth_set(
+    truth_dir, game_id: str, segments: list[dict]
+) -> tuple[list[dict], dict]:
     """The one reader of a render-gate truth set, for every scorer (``cmd_score``,
     ``tile_policy_sim --truth-labels``). Each file is read once and its bytes hashed. Refused
     unless the manifest is this game's unhinted truth set; every row is a person's
     (``source: human``: a set with no hint holds nothing else), on one of the manifest's
-    sampled frames, once per frame. The exclusion list applies. Returns the rows (frame_idx as
-    int) and the record a score must carry."""
+    sampled frames, once per frame. Every sampled frame's ``seg``/``f`` must agree with the
+    game's own ``segments`` (game.json), and the exclusion list is applied through those: a
+    manifest cannot move a listed frame. Returns the rows (frame_idx as int) and the record a
+    score must carry."""
     import hashlib
 
     from training.data_prep import reference_label_dataset as dd
@@ -94,7 +99,18 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
             f"{truth.name}: a sampled frame has no seg/f, so listed frames cannot be found; "
             "rebuild the truth set with render_gate truth-set"
         )
-    offsets = {fr["seg"]: int(fr["frame_idx"]) - int(fr["f"]) for fr in frames}
+    offsets = dd.seg_offsets(segments)  # the game's mapping, never the manifest's
+    bad = [
+        fr
+        for fr in frames
+        if fr["seg"] not in offsets
+        or int(fr["frame_idx"]) != offsets[fr["seg"]] + int(fr["f"])
+    ]
+    if bad:
+        raise SystemExit(
+            f"{truth.name}: {len(bad)} sampled frame(s) disagree with game.json's segments "
+            f"(e.g. {bad[0]}); refusing"
+        )
     listed = excl.listed_frames(offsets)
     on_listed = sorted(r["frame_idx"] for r in out if r["frame_idx"] in listed)
     out = [r for r in out if r["frame_idx"] not in listed]
@@ -479,10 +495,13 @@ def cmd_score(a) -> None:
                 f"its segments hold {meta['n_frames']}; refusing to score"
             )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
-    labels, truth_record = load_truth_set(truth, gj["game_id"])
-    # one verdict per sampled frame, known classes, a point for every scored class
-    manifest = json.loads((truth / "manifest.json").read_text(encoding="utf-8"))
-    labels, truth_summary = validate_truth_rows(labels, manifest)
+    labels, truth_record = load_truth_set(truth, gj["game_id"], gj["segments"])
+    # one verdict per sampled frame, known classes, a point for every scored class: validated
+    # against the manifest bytes load_truth_set hashed (one read here, its sha256 must match)
+    mb = (truth / "manifest.json").read_bytes()
+    if hashlib.sha256(mb).hexdigest() != truth_record["truth_manifest_sha256"]:
+        raise SystemExit(f"{truth}: manifest.json changed while it was read; re-score")
+    labels, truth_summary = validate_truth_rows(labels, json.loads(mb))
     if truth_record["scorable_rows"] < a.min_labels:
         raise SystemExit(
             f"{truth.name}: {truth_record['scorable_rows']} scorable labels < --min-labels "
@@ -497,6 +516,7 @@ def cmd_score(a) -> None:
             "a chain is unfinished, unbound (no chain_inputs.json) or no longer matches its "
             "recorded outputs/selector; refusing to score"
         )
+    require_chains_of(a.model, inputs)
     cfg = RenderStepConfig()
     out_w, out_h = cfg.render_output_width, cfg.render_output_height
     polygon = np.asarray(gj["field_polygon"], dtype=np.float32)
@@ -536,6 +556,7 @@ def cmd_score(a) -> None:
         "truth_set": truth.name,
         "truth_rows": truth_summary,
         "min_labels": a.min_labels,
+        "game_dir": str(game_dir.resolve()),
         "truth_dir": str(truth.resolve()),
         "work_dirs": [str(Path(w).resolve()) for w in a.work_dir],
         "inputs": inputs,
@@ -613,12 +634,17 @@ RELEASE_ARMS = ("B_selB", "A_selA")
 # labelled frames a release arm's truth set must score on each game (DECISIONS 2026-12-04:
 # Mark's 200 frames per gate game); fixed here, not by the caller
 RELEASE_MIN_LABELS = 200
+# information-only arms whose names contain a release arm's (014c's zoom curve of B_selB):
+# named here so they are scored, not refused as near-misses
+INFO_ARMS = ("B_selB_z100", "B_selB_z110", "B_selB_z120")
 
 
 def release_arm(model: str) -> bool:
     """True for a release arm; a name that contains one but is not exact is refused."""
     if model in RELEASE_ARMS:
         return True
+    if model in INFO_ARMS:
+        return False
     near = [a for a in RELEASE_ARMS if a.lower() in model.lower()]
     if near:
         raise SystemExit(
@@ -640,6 +666,19 @@ def pool_verdict(model: str, games: set[str], rate: float) -> str:
     return "PASS" if rate >= GATE else "FAIL"
 
 
+def require_chains_of(model: str, inputs: dict) -> None:
+    """Every half's chain must have been run for ``model`` (its chain_inputs.json names it):
+    a score of one arm's chains under another arm's name is refused (Codex round 3 #4 pooled
+    three B_heur chains as B_selB, 600/600 PASS)."""
+    other = {
+        n: h.get("chain_model")
+        for n, h in inputs["halves"].items()
+        if h.get("chain_model") != model
+    }
+    if other:
+        raise SystemExit(f"chains {other} were not run for {model}; refusing")
+
+
 def require_current(scores: list[tuple[str, dict]]) -> None:
     """Every score must still describe the current state: its truth record equal to the truth
     set read now, its chain inputs (detector, selector, detections, camera path, truth bytes)
@@ -648,18 +687,25 @@ def require_current(scores: list[tuple[str, dict]]) -> None:
     from training.cli import gate_verdict as gv  # noqa: PLC0415
 
     for p, r in scores:
-        td, wds = r.get("truth_dir"), r.get("work_dirs")
-        if not td or not wds or not isinstance(r.get("inputs"), dict):
+        td, wds, gd = r.get("truth_dir"), r.get("work_dirs"), r.get("game_dir")
+        if not td or not wds or not gd or not isinstance(r.get("inputs"), dict):
             raise SystemExit(
-                f"{p}: no truth dir, chain dirs or chain inputs recorded (scored before scores "
-                "were bound to their chains); re-score"
+                f"{p}: no truth dir, chain dirs, game dir or chain inputs recorded (scored "
+                "before scores were bound to their chains); re-score"
             )
-        _rows, now = load_truth_set(Path(td), r["game_id"])
+        gj = load_game(Path(gd))
+        if gj["game_id"] != r["game_id"]:
+            raise SystemExit(
+                f"{p}: its game dir holds {gj['game_id']}, not {r['game_id']}"
+            )
+        _rows, now = load_truth_set(Path(td), r["game_id"], gj["segments"])
         if now != r.get("truth"):
             raise SystemExit(
                 f"{p}: the truth set changed since this score ({td}); re-score"
             )
         cur = gv.score_inputs(Path(td), [Path(w) for w in wds])
+        if cur is not None:
+            require_chains_of(r["model"], cur)
         if cur != r["inputs"]:
             why = (
                 gv.describe_mismatch(r["inputs"], cur) if cur else "a chain is unbound"
