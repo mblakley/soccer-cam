@@ -46,6 +46,8 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.detr_arms import (  # the writer's guard
+    PRETRAINED_HUB_MODELS,
+    checked_model_source,
     checked_weights,
     require_published_run,
 )
@@ -352,14 +354,16 @@ class DFINELabeler:
             AutoModelForObjectDetection,
         )
 
-        src = weights or "ustc-community/dfine-small-coco"
+        src = weights or PRETRAINED_HUB_MODELS[0]
         sha = weights_sha256(weights)
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.proc = AutoImageProcessor.from_pretrained(src)
-        self.model = (
-            AutoModelForObjectDetection.from_pretrained(src).to(self.dev).eval()
-        )
+        # a published run loads from a private copy of its checked bytes (config included)
+        with checked_model_source(src) as path:
+            self.proc = AutoImageProcessor.from_pretrained(path)
+            self.model = (
+                AutoModelForObjectDetection.from_pretrained(path).to(self.dev).eval()
+            )
         id2 = self.model.config.id2label
         self.ball_ids = (
             None if weights else {int(k) for k, v in id2.items() if v == "sports ball"}

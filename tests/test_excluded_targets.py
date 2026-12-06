@@ -1964,6 +1964,12 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
             centres.append(tuple(map(float, pts[0])) if len(pts) == 1 else None)
             return np.asarray(pts, float)
 
+    class _Far(_Warp):
+        def points(self, pts):
+            got = np.asarray(pts, float)
+            # the warp maps the ball to x 1e9: clipped crop window, the point outside it
+            return got if len(pts) != 1 else np.asarray([[1e9, got[0][1]]])
+
     monkeypatch.setattr(hd, "_native_iso_warp", lambda *a, **k: _Warp())
     monkeypatch.setattr(hd, "_far_margin_polygon", lambda p, m: np.asarray(p, float))
     monkeypatch.setattr(
@@ -1981,11 +1987,14 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         segment_decode, "segment_frame_counts", lambda gd_, segs: {"clip": 10**6}
     )
     monkeypatch.setattr(store_versions, "freeze_index", lambda o: (0, "s"))
-    monkeypatch.setattr(
-        "sys.argv",
-        ["x", "--out", str(out), "--far-label-dir", str(fld), "--no-hwaccel"],
-    )
-    bhc.main()
+    # the old CLI appended to a store; it now refuses and points at the store build
+    with pytest.raises(SystemExit, match="no longer appends"):
+        bhc.main()
+
+    def add():
+        bhc.add_human_crops(out, fld, hwaccel=False)
+
+    add()
     idx = json.loads((out / "index.json").read_text())
     tags = sorted(i["file"].rsplit("_", 1)[1] for i in idx["items"])
     frames = sorted(int(i["file"].split("_f")[-1][:6]) for i in idx["items"])
@@ -2005,15 +2014,9 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     }
     assert rec["verdicts_skipped_per_action"] == skipped
     assert not list((out / "crops").glob("*.part*"))  # temporary names all renamed
-    # a re-run never writes an appended set again (its indexed crops stay as they are)
-    before = {p.name: p.read_bytes() for p in (out / "crops").glob("*.npy")}
-    bhc.main()
-    idx = json.loads((out / "index.json").read_text())
-    assert len(idx["items"]) == 2 and decode_calls == [True]
-    assert idx["human_crops_excluded_targets"][-1]["sets_skipped"] == {
-        sd.name: "already in the store"
-    }
-    assert {p.name: p.read_bytes() for p in (out / "crops").glob("*.npy")} == before
+    # round 8: no store is appended to. Human crops are added once, while it is built
+    with pytest.raises(SystemExit, match="added once"):
+        add()
     # a round recorded by an older builder (no lineage) is refused by the trainer's check
     old = json.loads(json.dumps(idx))
     for r in old["human_crops_excluded_targets"]:
@@ -2025,7 +2028,7 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     idx["items"][0] = {**idx["items"][0], "file": "human_other_f000010_hpos.npy"}
     (out / "index.json").write_text(json.dumps(idx))
     with pytest.raises(dd.ExcludedTargetError, match="not the ones its last round"):
-        bhc.main()
+        add()
 
     # a set whose decode fails part-way adds nothing (not the crops made before the error),
     # and the skip is in the round's record, not only in the log
@@ -2046,11 +2049,14 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     for short in (dies_after_first, ends_short):
         (out / "index.json").write_text(json.dumps(built))
         monkeypatch.setattr(segment_decode, "iter_frames_from_segments", short)
-        bhc.main()
+        add()
         idx = json.loads((out / "index.json").read_text())
         rec = idx["human_crops_excluded_targets"][-1]
         assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
-        assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
+        assert list(rec["sets_failed"]) == [sd.name] and rec["items_added"] == 0
+        assert (
+            rec["sets_skipped"] == {}
+        )  # a failure is not a skip: the build refuses it
         assert (
             rec["verdicts_skipped_per_action"] == {}
         )  # a set that adds nothing counts nothing
@@ -2062,40 +2068,39 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         json.dumps([{**r, "source": "human", "submitted_at": t} for r in none_only])
     )
     monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
-    bhc.main()
+    add()
     rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
         -1
     ]
     assert rec["items_added"] == 0
     assert rec["verdicts_skipped_per_action"] == {"none": 1, "obscured": 2}
-    # a frame stored under one verdict and now labelled another: refused, never a second crop
+    # a positive whose point falls outside its crop fails its set (never a silent drop)
+    (out / "index.json").write_text(json.dumps(built))
+    (sd / "labels.json").write_text(
+        json.dumps(
+            [
+                {**r, "source": "human", "submitted_at": t}
+                for r in rows
+                if r["frame_idx"] == 10
+            ]
+        )
+    )
+    monkeypatch.setattr(hd, "_native_iso_warp", lambda *a, **k: _Far())
+    add()
+    rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
+        -1
+    ]
+    assert rec["items_added"] == 0 and "outside its crop" in rec["sets_failed"][sd.name]
+    monkeypatch.setattr(hd, "_native_iso_warp", lambda *a, **k: _Warp())
     (sd / "labels.json").write_text(
         json.dumps([{**r, "source": "human", "submitted_at": t} for r in rows])
     )
-    bhc.main()
-    stored = json.loads((out / "index.json").read_text())
-    flipped = [
-        {**r, "action": "ball", "x": 1500.0, "y": 300.0} if r["frame_idx"] == 60 else r
-        for r in rows
-    ]
-    (sd / "labels.json").write_text(
-        json.dumps([{**r, "source": "human", "submitted_at": t} for r in flipped])
-    )
-    with pytest.raises(SystemExit, match="another verdict"):
-        bhc.main()
-    # a newly labelled frame is added beside the stored ones (they are not written again)
-    more = rows + [{"frame_idx": 90, "action": "ball", "x": 1400.0, "y": 300.0}]
-    (sd / "labels.json").write_text(
-        json.dumps([{**r, "source": "human", "submitted_at": t} for r in more])
-    )
-    m = json.loads((sd / "manifest.json").read_text())
-    m["frames"].append({"frame_idx": 90, "hint_x": HINT[0], "hint_y": HINT[1]})
-    (sd / "manifest.json").write_text(json.dumps(m))
-    bhc.main()
-    after = json.loads((out / "index.json").read_text())
-    assert [i["file"] for i in after["items"]] == [
-        i["file"] for i in stored["items"]
-    ] + [f"human_{sd.name}_f000090_hpos.npy"]
+    # a published store is never changed
+    (out / "index.json").write_text(json.dumps(built))
+    (out / "store_complete.json").write_text("{}")
+    with pytest.raises(SystemExit, match="never changed"):
+        add()
+    (out / "store_complete.json").unlink()
 
     # a gate game is held out by its canonical ID, whatever its set is named
     from training.cli.detr_arms import GATE_GAMES
@@ -2104,7 +2109,7 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         json.dumps({"game_id": GATE_GAMES[1], "segments": []})
     )
     monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
-    bhc.main()
+    add()
     rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
         -1
     ]
@@ -2401,3 +2406,78 @@ def test_bench_accuracy_records_the_exclusion_list_its_truth_went_through(
         json.loads(capsys.readouterr().out.strip().splitlines()[-1])["excluded_targets"]
         == rec
     )
+
+
+def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
+    # review round 8 (Orchestrator): append mode is gone. A build stages a private directory,
+    # publishes it with a completion record, and a published store is never changed.
+    from training.data_prep import store_versions as sv
+
+    final = tmp_path / "store"
+    staging = sv.staging_for(final)
+    (staging / "crops").mkdir()
+    (staging / "crops" / "a.npy").write_bytes(b"crop")
+    (staging / "index.json").write_text('{"items": [{"file": "a.npy"}]}')
+    sv.publish_store(staging, final, {"lineage": dd.CLEAN})
+    assert not staging.exists() and (final / sv.STORE_RECORD).is_file()
+    assert sv.require_complete_store(final)["lineage"] == dd.CLEAN
+    assert sv.resolve_index(final)[1] == 1  # its one version, never a new one
+    assert not (final / "index_v2.json").exists()
+    with pytest.raises(SystemExit, match="never changed"):
+        sv.staging_for(final)
+    # a derived store links the published one's crops; the published one stays as it was
+    derived = sv.stage_from(final, tmp_path / "mined")
+    (derived / "crops" / "b.npy").write_bytes(b"mined")
+    (derived / "index.json").write_text(
+        '{"items": [{"file": "a.npy"}, {"file": "b.npy"}]}'
+    )
+    sv.publish_store(derived, tmp_path / "mined", {"lineage": dd.CLEAN})
+    assert sv.require_complete_store(final) and not (final / "crops" / "b.npy").exists()
+    # a store changed after its build, or one with no record, is never read
+    (final / "index.json").write_text('{"items": []}')
+    with pytest.raises(SystemExit, match="changed after"):
+        sv.require_complete_store(final)
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "index.json").write_text('{"items": []}')
+    with pytest.raises(SystemExit, match="no store_complete.json"):
+        sv.require_complete_store(old)
+    with pytest.raises(SystemExit, match="no store_complete.json"):
+        sv.stage_from(old, tmp_path / "x")
+    # a publication that fails leaves nothing half-built behind
+    bad = sv.staging_for(tmp_path / "bad")
+    with pytest.raises(FileNotFoundError):
+        sv.publish_store(bad, tmp_path / "bad", {})  # no index.json
+    assert not bad.exists() and not (tmp_path / "bad").exists()
+    # the trainer reads only a complete store; the human-crop and mining CLIs build new ones
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    assert "sv.require_complete_store(out)" in src and "args.rebuild" not in src
+    mine = Path("training/cli/mine_hard_negatives.py").read_text(encoding="utf-8")
+    assert "sv.stage_from(" in mine and "index.orig" not in mine
+    ref = Path("training/cli/build_reference_label_dataset.py").read_text(
+        encoding="utf-8"
+    )
+    assert "sv.staging_for(args.out)" in ref and "sv.publish_store(" in ref
+    # review round 8 (own review): a build asked for human crops refuses to publish when a
+    # set failed or none were added; an existing store is used only if built as asked; a
+    # mined crop never writes through a link into the store it came from
+    assert 'if hc["sets_failed"] or not hc["items_added"]:' in src
+    assert 'rec.get("build_args") != build_args' in src
+    assert "_hardmine{kept}_{final.name}.npy" in mine
+    # a staging that fails part-way is removed
+    import os as _os
+
+    real_link = _os.link
+
+    def no_link(*a, **k):
+        raise OSError("no links")
+
+    base = tmp_path / "mined"  # published; a directory among its crops cannot be copied
+    (base / "crops" / "zz_dir").mkdir()
+    try:
+        _os.link = no_link
+        with pytest.raises(OSError):
+            sv.stage_from(base, tmp_path / "half")
+    finally:
+        _os.link = real_link
+    assert not list(tmp_path.glob("half.staging-*"))

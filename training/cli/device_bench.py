@@ -126,7 +126,9 @@ def _export(a, out: Path) -> None:
             AutoModelForObjectDetection,
         )
 
-        src = a.weights or "ustc-community/dfine-small-coco"
+        from training.cli.detr_arms import PRETRAINED_HUB_MODELS  # noqa: PLC0415
+
+        src = a.weights or PRETRAINED_HUB_MODELS[0]
         proc = AutoImageProcessor.from_pretrained(src)
         model = AutoModelForObjectDetection.from_pretrained(src).eval()
 

@@ -129,7 +129,11 @@ def test_gate_holdout_exact(games, holdout):
 
 def _publish(run):
     """Publish ``run`` as ``train_on_unchanged_tiles`` does: its checkpoints' digests."""
-    rec = {"out": str(run), "checkpoints": da.checkpoint_digests(run)}
+    rec = {
+        "out": str(run),
+        "checkpoints": da.checkpoint_digests(run),
+        "excluded_targets": _applied(),
+    }
     (run / "published.json").write_text(json.dumps(rec))
 
 
@@ -726,7 +730,12 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path, monkeypatch):
         return d / "best.pth"
 
     def publish(d, out=None, **extra):
-        rec = {"out": out or str(d), "checkpoints": da.checkpoint_digests(d), **extra}
+        rec = {
+            "out": out or str(d),
+            "checkpoints": da.checkpoint_digests(d),
+            "excluded_targets": _applied(),
+            **extra,
+        }
         (d / "published.json").write_text(json.dumps(rec))
 
     for d in ("run.REJECTED-12", "run.REJECTED", "run.staging-12", "run.tiles-12"):
@@ -1379,3 +1388,51 @@ def test_rfdetr_loads_exactly_the_checked_bytes(tmp_path, monkeypatch):
         b"weights",
     ]  # construct and train()
     assert not list(tmp_path.glob("*.checked-*"))
+
+
+def test_a_published_run_loads_only_under_the_current_exclusion_list(tmp_path):
+    # review round 8: published.json carries the exclusion record its tiles were built under;
+    # every loader re-checks it, and an empty weights file neither publishes nor loads
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "best.pth").write_bytes(b"w")
+    _publish(run)
+    assert da.require_published_run(run / "best.pth")
+    rec = json.loads((run / "published.json").read_text())
+    for bad in (None, {**rec["excluded_targets"], "sha256": "0" * 64}):
+        (run / "published.json").write_text(
+            json.dumps({**rec, "excluded_targets": bad})
+        )
+        with pytest.raises(dd.ExcludedTargetError):
+            da.require_published_run(run / "best.pth")
+    (run / "best.pth").write_bytes(b"")
+    _publish(run)
+    with pytest.raises(SystemExit, match="empty weights"):
+        da.require_published_run(run / "best.pth")
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert '"excluded_targets": before.get("excluded_targets")' in src
+    assert "st_size > 0" in src  # the writer: a zero-byte checkpoint is no checkpoint
+
+
+def test_dfine_base_models_load_only_a_hub_base_or_checked_bytes(tmp_path, monkeypatch):
+    # review round 8: train-dfine --base-model and the D-FINE labeler go through the same
+    # guard as RF-DETR: a pretrained hub id, or a private copy of a published run
+    with da.checked_model_source(da.PRETRAINED_HUB_MODELS[0]) as got:
+        assert got == da.PRETRAINED_HUB_MODELS[0]
+    with pytest.raises(SystemExit, match="not a known pretrained"):
+        with da.checked_model_source("someone/other-model"):
+            pass
+    run = tmp_path / "run"
+    (run / "model").mkdir(parents=True)
+    (run / "model" / "model.safetensors").write_bytes(b"w")
+    (run / "model" / "config.json").write_text("{}")
+    with pytest.raises(SystemExit, match="no published.json"):
+        with da.checked_model_source(str(run / "model")):
+            pass
+    _publish(run)
+    with da.checked_model_source(str(run / "model")) as got:
+        assert Path(got) != run / "model"
+        assert (Path(got) / "model.safetensors").read_bytes() == b"w"
+    assert not Path(got).exists()  # the private copy is removed
+    for f in ("training/cli/detr_arms.py", "training/cli/clean_label_proposals.py"):
+        assert "with checked_model_source(" in Path(f).read_text(encoding="utf-8")
