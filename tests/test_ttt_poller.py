@@ -550,7 +550,7 @@ async def test_a_reprocess_in_flight_is_listed_every_minute(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_reel_whose_result_never_reached_ttt_is_listed_every_minute(tmp_path):
-    """Codex, 2026-12-06: nothing on the other end moves the work counter for it, so the
+    """nothing on the other end moves the work counter for it, so the
     install lists again while the reel processor tracks one, and stops once a complete
     listing no longer holds it."""
     reels = _mk_processor()

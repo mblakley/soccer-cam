@@ -1,32 +1,40 @@
 # Current Status
 
-*Last updated: 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
+*Last updated: 2026-12-06 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
 
 ## 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back
 
-A reel whose render stopped part-way (crash, restart, auto-update, sleep)
-stayed "Rendering" in Team Tech Tools for good: the re-claim got 409 and was skipped, and only the
-dead run could have reported. Branch `fix/highlight-reel-resume`, with the matching TTT change
-(the claim is a 20-minute lease extended by progress; the install holding it may claim
-again; a lapsed reel goes back to pending, and fails on the second lapse):
+A reel whose render stopped part-way (crash, restart, auto-update, sleep) stayed "Rendering" in
+Team Tech Tools for good: the re-claim got 409 and was skipped, and only the dead run could have
+reported. Team Tech Tools now treats a claim as a 20-minute lease, extended by progress; the
+install holding it may claim again; a lapsed reel goes back to pending, and fails on the second
+lapse. On this side (updated 2026-12-06):
 - **The poll lists this install's own unfinished reels** (`include_claimed`), and the persisted
-  queue already re-runs one that was in progress; TTT now gives it back instead of 409.
-- **A render receipt** (`highlights/receipts/<reel id>.json`, for the same clips) makes the
-  resumed run report an upload TTT never heard about instead of uploading again, and upload a cut
-  still on disk instead of cutting it again. It goes once TTT has the result.
-  The id is noted as soon as YouTube assigns it (the uploader's `on_video_id`, before its
-  processing check and the playlist step), on the upload's own thread, so a stop in that window or
-  an upload that finishes after a shutdown is not repeated. A receipt that can't be written is
-  logged and never fails a render or upload that worked. An upload YouTube took and then discarded
-  drops the receipt, so the next run cuts afresh. A source rendered again since is cut again. Cuts go to `highlights/<reel id>/` (two
-  reels could share a title, and the file is named by title).
-  Progress, complete and fail name this install (`?machine_id=`): TTT takes them only from the
-  install holding the claim (409 otherwise); a result refused because its lease lapsed keeps its
-  receipt, and the next claim reports that upload.
-- Tests: `tests/test_highlight_reel_processor.py` (resume cases, fake work source),
-  `tests/test_ttt_api.py`, `tests/integrations/work/test_ttt_work_source.py`, and
-  `tests/integration/ttt/test_ttt_highlight_reel_resume.py` against the real TTT handler on a
-  local stack (simulated recording folder, fake trim/concat, no YouTube upload).
+  queue re-runs one that was in progress.
+- **A render receipt** (`highlights/receipts/<reel id>.json`, for the same clips) makes a resumed
+  run report an upload Team Tech Tools never recorded instead of uploading again, and upload a cut
+  still on disk instead of cutting again.
+  - **The YouTube upload session** is saved in it once YouTube opens the session and before any
+    byte is sent. After a stop, the next run asks YouTube about that session (finished: its id is
+    used; partly sent: the upload continues; expired: a new one starts; no answer: it stops and
+    tries later) and never starts a second upload on a guess.
+  - The video id is noted as soon as YouTube assigns it. A rejected or discarded upload drops the
+    receipt, so a Retry cuts and uploads afresh.
+  - A receipt that is there but can't be read stops the run rather than reading as absent.
+- **Only the current claim uploads.** Every report carries the install's id and the claim's token;
+  right before uploading, a progress report must be accepted, and a refused one (409), a failed
+  check or a failed lookup stops the run before anything is uploaded.
+- **A reel whose result never got through** (its complete and fail reports both failed) is listed
+  again every minute until it is settled or no longer listed.
+- **Cuts go to `highlights/<reel id>/`** and are pruned at startup 30 days after the result is
+  recorded (`[STORAGE] highlight_cut_retention_days`); only reel-id folders inside `highlights/`
+  are touched, and a receipt that can't be read or holds an unrecorded upload is kept.
+- Tests: `tests/test_highlight_reel_processor.py`, `tests/test_youtube_upload_session.py` (the
+  real insert request over a scripted transport; YouTube simulated),
+  `tests/test_highlight_reel_real_media.py` (real cut and concatenation on generated video),
+  `tests/test_ttt_poller.py`, `tests/integrations/work/test_ttt_work_source.py`, and
+  `tests/integration/ttt/test_ttt_highlight_reel_resume.py` against the real Team Tech Tools
+  handler on a local stack.
 
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
@@ -35,7 +43,7 @@ A camera manager's **Restart from here** stayed "claimed" for good:
 the restart was applied, then reported `completed` straight from `claimed`, which TTT refuses
 (claimed -> running -> completed), so the request never settled and blocked any later restart. A
 second install of the same team also claimed the owner's request, found no folder and failed it.
-Branch `fix/restart-request-lifecycle`, with the matching TTT change:
+Team Tech Tools now runs a restart request through claimed, running and completed. On this side:
 - **The folder is looked up before claiming.** An install without the recording leaves the
   request alone. Claims and reports carry this install's id; TTT gives a request only to the
   install that downloaded the recording. A recording with no install on record goes to the first

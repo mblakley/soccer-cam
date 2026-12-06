@@ -3617,7 +3617,7 @@ was skipped. The receipt keeps a resumed run from uploading a second copy of the
 records the upload as soon as YouTube assigns the id, since the uploader then waits minutes for
 YouTube's processing check before returning.
 
-**Old reel cuts (2026-12-05, decided overnight by the coordinating session; Mark can change it).**
+**Old reel cuts (2026-12-05).**
 Each reel's cut now has its own folder (`highlights/<reel id>/`) instead of one file per title,
 so nothing bounded them. When Team Tech Tools acknowledges a reel's result, its receipt is marked
 `acknowledged_at` instead of deleted, and a later render never reuses it. At startup, after the
@@ -3625,10 +3625,23 @@ saved queue loads, the reel processor deletes each cut folder and its receipt ac
 than `[STORAGE] highlight_cut_retention_days` ago (default 30), and orphans: an unfinished
 receipt, or a cut folder with no receipt, older than that, for no reel in the queue. A reel in
 the queue is never touched, and every deletion is logged. A receipt holding an upload Team Tech Tools
-hasn't recorded is never deleted: it is what stops the reel being uploaded again. Why: disk stays bounded; recent cuts are
+hasn't recorded is never deleted: it is what stops the reel being uploaded again. Only folders
+directly inside `highlights/` named by a reel id are touched, and a receipt that can't be read is
+kept and reported (2026-12-06: a stray `.json` receipt named `highlights/` itself). Why: disk stays bounded; recent cuts are
 on hand if YouTube processing fails or someone wants the file; an older cut can be made again
 from the footage. Rejected: deleting the cut as soon as the result is acknowledged; keeping every
 cut.
+
+**No second upload, no upload without the claim (2026-12-06).** The resumable upload session is
+saved in the receipt once YouTube opens it and before any byte is sent, because the client opens
+the session and sends the first chunk in one call and a reel fits in one chunk: a stop after
+YouTube took the video would otherwise leave nothing to find it by. A later run asks YouTube about
+that session and never starts another upload while its state is unknown. Every report carries the
+claim's token, and the run uploads only after Team Tech Tools accepted a progress report right
+before; a refused report, a failed check or a failed lookup stops it. A rejected upload drops the
+receipt. A reel whose result never got through is listed again every minute until settled.
+Rejected: searching the channel's uploads for the reel (an upload can take minutes to appear in
+the listing, and the search costs quota); uploading after a failed lookup (the old behaviour).
 
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a

@@ -451,7 +451,7 @@ async def test_progress_report_errors_during_the_cut_do_not_stop_the_render(
 async def test_a_claim_check_that_fails_before_the_upload_uploads_nothing(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Codex, 2026-12-06: the run may have lost its claim; uploading on a guess races the
+    """the run may have lost its claim; uploading on a guess races the
     install that holds it. It stops and reports failure (the claim may still be ours)."""
     _stage_recording(tmp_path, "game-A")
     reel = {"id": "reel-check-err", "title": "Check fails", "status": "pending"}
@@ -780,7 +780,7 @@ async def test_without_the_rerender_flag_an_existing_video_is_reused_as_before(
 async def test_a_failed_lookup_stops_before_the_upload(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Codex, 2026-12-06: the lookup is how an earlier upload TTT recorded is found; without
+    """the lookup is how an earlier upload TTT recorded is found; without
     it the run doesn't upload on a guess. It fails, and a Retry or the next run tries again."""
     _stage_recording(tmp_path, "game-A")
 
@@ -1647,7 +1647,7 @@ def test_a_receipt_that_cannot_be_read_is_kept(tmp_path, caplog):
 async def test_a_rejected_upload_is_not_reported_on_retry(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Codex, 2026-12-06: YouTube rejected the video after giving it an id. The receipt goes
+    """YouTube rejected the video after giving it an id. The receipt goes
     with it, so a Retry cuts and uploads again instead of reporting the rejected id."""
     from video_grouper.utils.youtube_upload import YouTubeUploadRejectedError
 
@@ -1717,7 +1717,7 @@ async def test_the_upload_session_is_saved_before_the_upload_and_resumed_after_a
 async def test_a_reel_whose_result_never_reached_ttt_stays_tracked_until_unlisted(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Codex, 2026-12-06: complete and fail both failed. The reel stays tracked (the poller
+    """complete and fail both failed. The reel stays tracked (the poller
     lists work again while any are), until a listing no longer holds it."""
     _stage_recording(tmp_path, "game-A")
     work = _work(
