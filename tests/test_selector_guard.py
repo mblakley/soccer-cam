@@ -130,6 +130,7 @@ def _payload(dump, **kw):
         "dump_sha256": sg.dump_sha256(dump),
         "params": {"human_only": True},
         "labels": {"0": [0, 20.0]},
+        "excluded_targets": sg.exclusion_list()[2],
     }
     p.update(kw)
     return p
@@ -181,6 +182,32 @@ def test_label_file_for_another_training_game_refused(dump):
 
 def test_dump_of_a_gate_game_refused_whatever_the_label_file_claims(dump):
     assert any("gate game" in p for p in _check(_payload(dump), dump, gid=NIA))
+
+
+def test_label_file_built_against_another_exclusion_list_refused(dump):
+    p = _payload(dump, excluded_targets={"sha256": "an older list"})
+    probs = sg.check_label_payload(
+        p,
+        dump,
+        human_only=True,
+        dump_game_id=ALLOW[0],
+        exclusion_sha256=sg.exclusion_list()[2]["sha256"],
+    )
+    assert any("excluded-targets list" in x for x in probs)
+
+
+def test_excluded_frames_uses_the_lists_matching_rule():
+    targets = [
+        {"game_id": ALLOW[0], "set": "s", "seg": "s0", "f": 8, "x": 10.0, "y": 20.0}
+    ]
+    off = {"s0": 100}
+    assert sg.excluded_frames(ALLOW[0], off, {108: (10.5, 20.0)}, targets, 1.0) == {108}
+    assert (
+        sg.excluded_frames(ALLOW[0], off, {108: (12.0, 20.0)}, targets, 1.0) == set()
+    )  # a new label
+    assert (
+        sg.excluded_frames(ALLOW[1], off, {108: (10.0, 20.0)}, targets, 1.0) == set()
+    )  # other game
 
 
 def test_label_file_with_no_labels_refused(dump):
@@ -540,3 +567,58 @@ def test_kill_test_refuses_a_diagnostic_eval_outside_its_training_set(
         _run_kill_test(
             monkeypatch, ["--train", pair, "--eval", str(other), "--require-human-only"]
         )
+
+
+def test_builder_sets_aside_excluded_points_in_an_old_dump(tmp_path, monkeypatch):
+    """A dump made before an excluded row was dropped from ball_labels.jsonl still holds it in its
+    GT: identity is proven on the rest, and the label file records the list it was built against."""
+    import training.cli.selector_guard as guard
+
+    ex = [
+        {"game_id": ALLOW[0], "set": "s", "seg": "s0", "f": 24, "x": 700.0, "y": 950.0}
+    ]
+    real = guard.exclusion_list
+
+    def fake(path=None):
+        _t, px, rec = real(path)
+        return ex, px, {**rec, "sha256": "fake-list"}
+
+    monkeypatch.setattr(guard, "exclusion_list", fake)
+    gd, dump = _game(
+        tmp_path,
+        ALLOW[0],
+        ALLOW[0],
+        [8, 16, 24],
+        balls={8: (1000.0, 900.0), 16: (1000.0, 900.0), 24: (700.0, 950.0)},
+    )
+    out = tmp_path / "labels.json"
+    _build(monkeypatch, gd, dump, out)
+    p = json.loads(out.read_text())
+    assert (
+        p["excluded_targets"]["sha256"] == "fake-list"
+        and p["excluded_targets"]["n_in_dump_gt"] == 1
+    )
+    assert len(p["labels"]) == 2
+
+
+def test_builder_refuses_labels_that_are_excluded_targets(tmp_path, monkeypatch):
+    """The audit's rule: an excluded label still in ball_labels.jsonl stops the build."""
+    from training.data_prep import reference_label_dataset as dd
+
+    gd, dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 16])
+    ex = (
+        [
+            {
+                "game_id": ALLOW[0],
+                "set": "s",
+                "seg": "s0",
+                "f": 8,
+                "x": 1000.0,
+                "y": 900.0,
+            }
+        ],
+        1.0,
+    )
+    monkeypatch.setattr(dd, "load_excluded_targets", lambda path=None: ex)
+    with pytest.raises(SystemExit, match="excluded training target"):
+        _build(monkeypatch, gd, dump, tmp_path / "labels.json")

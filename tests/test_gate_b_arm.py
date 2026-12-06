@@ -332,12 +332,21 @@ def test_inframe_refuses_a_row_for_another_game(arm, monkeypatch, tmp_path):
         "k_human": 1,
         "n_human": 2,
         "frames_sha256_human": "x",
+        "excluded_targets": {
+            "sha256": arm.sg.exclusion_list()[2]["sha256"],
+            "n_dropped_from_truth": 0,
+        },
     }
     monkeypatch.setattr(arm, "run", lambda *a, **k: json.dumps(row))
     with pytest.raises(SystemExit):
         arm.inframe(tmp_path, g, "props:x", "sel", "selB")
     row["game"] = g
     assert arm.inframe(tmp_path, g, "props:x", "sel", "selB") == (1, 2, "x")
+    row["excluded_targets"] = {
+        "sha256": "an older list"
+    }  # truth not filtered by the current list
+    with pytest.raises(SystemExit):
+        arm.inframe(tmp_path, g, "props:x", "sel", "selB")
 
 
 # ---- selB_run ----------------------------------------------------------------------------------

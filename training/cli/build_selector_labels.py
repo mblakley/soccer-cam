@@ -271,10 +271,22 @@ def main() -> None:
                 f"dump {args.dump} is of {d.get('game_id')!r}, not {gj.get('game_id')!r}"
             )
         # identity by content: the dump's embedded GT balls must be exactly this game's
-        # person-made ball labels (frames and coordinates); legacy dumps record no game_id
+        # person-made ball labels (frames and coordinates); legacy dumps record no game_id. A
+        # dump made before excluded rows were dropped from ball_labels.jsonl still holds them:
+        # those (and only those) are set aside before comparing.
+        ex_targets, ex_px, ex_rec = sg.exclusion_list()
         dump_balls = {
             int(g): (float(xy[0]), float(xy[1])) for g, xy in d.get("balls", {}).items()
         }
+        ex_in_dump = sg.excluded_frames(
+            str(gj.get("game_id")), offs, dump_balls, ex_targets, ex_px
+        )
+        dump_balls = {g: xy for g, xy in dump_balls.items() if g not in ex_in_dump}
+        print(
+            f"excluded targets ({ex_rec['sha256'][:12]}): {len(ex_in_dump)} in the dump's GT, "
+            "set aside; 0 in the labels (asserted above)",
+            flush=True,
+        )
         if dump_balls != {g: (float(x), float(y)) for g, (x, y) in hb.items()}:
             raise SystemExit(
                 f"dump {args.dump}: its GT balls are not {gj.get('game_id')}'s person-made "
@@ -324,6 +336,9 @@ def main() -> None:
         "dump": str(src_name),
         "dump_sha256": src_hash,
         "dump_balls_sha256": sg.balls_digest(d["balls"]) if args.human_only else None,
+        "excluded_targets": (
+            {**ex_rec, "n_in_dump_gt": len(ex_in_dump)} if args.human_only else None
+        ),
         "game_dir": str(gd),
         "params": {
             "snap_m": args.snap_m,

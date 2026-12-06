@@ -217,6 +217,7 @@ def main() -> None:
 
     train_sets = []
     train_ids: list[str] = []
+    ex_sha = sg.exclusion_list()[2]["sha256"] if args.require_human_only else None
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
         payload = json.loads(open(labels_path, encoding="utf-8").read())
@@ -235,6 +236,7 @@ def main() -> None:
                 human_only=True,
                 dump_hash=h,
                 dump_game_id=sg.dump_identity(pre, payload),
+                exclusion_sha256=ex_sha,
             )
             if probs:
                 raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))

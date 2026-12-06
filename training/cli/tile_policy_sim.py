@@ -45,7 +45,11 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.roi_tracking_sim import RADII, gate, score
-from training.cli.selector_guard import label_rows_digest
+from training.cli.selector_guard import (
+    excluded_frames,
+    exclusion_list,
+    label_rows_digest,
+)
 
 BALL_M = 0.22  # ball diameter in meters, turns expected ball px into px per meter
 GAME_FRAMES = 105_138  # a 90-minute game at 19.47 fps
@@ -502,6 +506,7 @@ def inframe(
     scales,
     lowres,
     lowres_raw,
+    excluded=None,
 ):
     """The product chain's in-frame share for each policy: the policy's tiles filter the raw
     dump rows, ``ball_select`` and ``plan_camera`` run on them per half clip (defaults, the
@@ -671,6 +676,7 @@ def inframe(
             "stride": stride,
             **params,
             "tiles": round(float(cost.mean()), 2),
+            "excluded_targets": excluded,
         }
         for name, rows in label_sets.items():
             res = rg.score_rows(rows, view_for)
@@ -845,8 +851,18 @@ def main() -> None:
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
     tiles = Tiles(poly, src_w, src_h, geom)
     depth = depth_fn(poly)
-    # person-made labels only (src == "human"): a model-sourced row is never truth
+    # person-made labels only (src == "human"): a model-sourced row is never truth; labels on the
+    # excluded-targets list (DECISIONS 2026-12-05) are not truth either
     balls, _ = dd.load_human_labels(gd / "ball_labels.jsonl", seg_off, src="human")
+    ex_targets, ex_px, ex_rec = exclusion_list()
+    ex = excluded_frames(gj["game_id"], seg_off, balls, ex_targets, ex_px)
+    balls = {g: xy for g, xy in balls.items() if g not in ex}
+    ex_rec = {**ex_rec, "n_dropped_from_truth": len(ex)}
+    print(
+        f"excluded targets ({ex_rec['sha256'][:12]}): {len(ex)} dropped from "
+        f"{gj['game_id']}'s truth",
+        flush=True,
+    )
 
     raw, stride = load_source(a.cands, seg_off)
     if a.range:
@@ -1062,6 +1078,7 @@ def main() -> None:
             (scale_srcs, scale_raw, scale_px),
             lowres,
             lowres_raw,
+            excluded=ex_rec,
         )
         return
     shard_i, shard_n = (int(v) for v in a.shard.split("/"))

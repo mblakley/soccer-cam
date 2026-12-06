@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -96,6 +97,48 @@ def dump_identity(dump: dict, payload: dict) -> str | None:
     return None
 
 
+def exclusion_list(path: str | Path | None = None) -> tuple[list[dict], float, dict]:
+    """The excluded-targets list (DECISIONS 2026-12-05) from ONE read of its bytes:
+    ``(targets, match_px, record)``; ``record`` = {path, sha256, n_targets, match_px} goes into
+    every output built against it."""
+    from training.data_prep import reference_label_dataset as dd
+
+    p = Path(path) if path else dd.EXCLUDED_TARGETS_PATH
+    raw = p.read_bytes()
+    doc = json.loads(raw)
+    targets, match_px = doc["targets"], float(doc["_meta"]["match_px"])
+    rec = {
+        "path": p.name,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "n_targets": len(targets),
+        "match_px": match_px,
+    }
+    return targets, match_px, rec
+
+
+def excluded_frames(
+    game_id: str,
+    offsets: dict[str, int],
+    balls: dict,
+    targets: list[dict],
+    match_px: float,
+) -> set[int]:
+    """Global frames of ``balls`` ({frame: (x, y)}) that are excluded targets of this game: same
+    seg/f and within ``match_px`` of the listed point (the list's own matching rule)."""
+    out = set()
+    for r in targets:
+        if r["game_id"] != game_id or r["seg"] not in offsets:
+            continue
+        g = offsets[r["seg"]] + int(r["f"])
+        xy = balls.get(g)
+        if (
+            xy is not None
+            and math.hypot(float(xy[0]) - r["x"], float(xy[1]) - r["y"]) <= match_px
+        ):
+            out.add(g)
+    return out
+
+
 def is_gate_game(*names: str) -> bool:
     """True if any of the given game ids / directory names / paths names a gate game."""
     for n in names:
@@ -114,6 +157,7 @@ def check_label_payload(
     human_only: bool,
     dump_hash: str | None = None,
     dump_game_id: str | None = None,
+    exclusion_sha256: str | None = None,
 ) -> list[str]:
     """A selector label file must name its game, be bound to the dump it is used with, and (for the
     gate's selector) be built from person-made labels only, name the same game as the dump itself
@@ -134,6 +178,12 @@ def check_label_payload(
                 f"built from dump {rec[:12]} but {dump_path} is {cur[:12]} (stale)"
             )
     if human_only:
+        if (
+            exclusion_sha256 is not None
+            and (payload.get("excluded_targets") or {}).get("sha256")
+            != exclusion_sha256
+        ):
+            probs.append("built against another excluded-targets list (rebuild it)")
         if (payload.get("params") or {}).get("human_only") is not True:
             probs.append("params.human_only is not true")
         if not dump_game_id:
