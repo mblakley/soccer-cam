@@ -152,7 +152,25 @@ def graded_route(m: float, tiles: Tiles, scale_px: list[float]) -> dict:
     }
 
 
-def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
+LOWRES_TILES = 4  # the low-resolution whole-band pass, costed as one row of 4 tiles
+PROPOSAL_M = (
+    3.0  # full-detail tiles within this many meters of a low-resolution proposal
+)
+
+
+def route_for(params: dict, tiles: Tiles, scale_px: list[float]) -> dict | None:
+    """Rebuild a row's routing (graded scales or near-tile routing) from its params."""
+    if params.get("graded_m") is not None:
+        if not scale_px:
+            raise SystemExit("a graded policy needs --scale-dumps")
+        return graded_route(params["graded_m"], tiles, scale_px)
+    if params.get("near_px") is not None:
+        keys = ("near_px", "cheap_cost", "cheap_scale", "sweep_cheap")
+        return {k: params[k] for k in keys}
+    return None
+
+
+def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route, lowres=None):
     """Replay one causal policy over the dump's frames ``ef``.
 
     Returns per frame: visible candidates, cost in tiles, sweep flag, (selected, routed) tile
@@ -177,8 +195,9 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
     sweeps = np.zeros(n, bool)
     det = np.zeros(n, bool)
     bfill = np.zeros(n, bool)  # detected by backfill (pays a re-decode on top)
-    masks: list[tuple] = [(none, none)] * n
-    st = {"hyps": [], "since_sweep": math.inf, "prev": None}
+    masks: list[tuple] = [(none, none, False)] * n
+    st = {"hyps": [], "since_sweep": math.inf, "since_full": math.inf, "prev": None}
+    lr_mode = None if full else pol.get("lr_mode")
 
     def advance(f):
         prev = st["prev"]
@@ -186,9 +205,10 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
         if (
             prev is not None and f - prev > 64
         ):  # gap in the dump (half-time): start over
-            st["hyps"], st["since_sweep"] = [], math.inf
+            st["hyps"], st["since_sweep"], st["since_full"] = [], math.inf, math.inf
         st["prev"] = f
         st["since_sweep"] += dt
+        st["since_full"] += dt
         for h in st["hyps"]:
             h["dt"] += dt
 
@@ -217,8 +237,30 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
             )
         else:
             sel = np.ones(tiles.n, bool)
+        seed = bool(sel.all())  # a sweep: new hypotheses may be seeded on this frame
+        lr_used = False
+        if lr_mode and not windows_only:
+            # low-resolution proposal pass: it stands in for a sweep (and in every_frame
+            # mode runs on every frame); a real full sweep only every lr_pfull seconds
+            if seed and st["since_full"] >= pol["lr_pfull"]:
+                pass
+            elif seed or lr_mode == "every_frame":
+                lr_used = True
+                sel = np.zeros(tiles.n, bool)
+                for h in hyps:
+                    predict(h)
+                    sel |= tiles.near_disk(h["pred"], h["r"])
+                props = sorted(
+                    (c for c in (lowres or {}).get(f, []) if c.score >= pol["lr_conf"]),
+                    key=lambda c: -c.score,
+                )[: pol["lr_P"]]
+                for c in props:
+                    p = np.asarray([c.x, c.y], float)
+                    sel |= tiles.near_disk(p, PROPOSAL_M * px_per_m(geom, p))
         sweep = bool(sel.all())
         if sweep:
+            st["since_full"] = 0.0
+        if seed:
             st["since_sweep"] = 0.0
         # sweep_cheap: every sweep runs on the cheap source (e.g. B at half resolution),
         # windows on the full-detail one
@@ -236,14 +278,23 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route):
         for src, mask in pairs:
             if mask.any():
                 vis += [c for c in src if (tiles.member(c.x, c.y) & mask).any()]
-        vis_all[i], sweeps[i], det[i], masks[i] = vis, sweep, True, (sel, routed)
+        if lr_used:
+            # the low-resolution pass's own candidates, where no full-detail tile ran
+            vis += [
+                c
+                for c in (lowres or {}).get(f, [])
+                if not (tiles.member(c.x, c.y) & sel).any()
+            ]
+        vis_all[i], sweeps[i], det[i] = vis, sweep, True
+        masks[i] = (sel, routed, lr_used)
         if graded:
             cost[i] = float(tcost[sel].sum())
         elif route:
             cost[i] = float(np.where(routed, route["cheap_cost"], 1.0)[sel].sum())
         else:
             cost[i] = float(sel.sum())
-        return vis, sweep
+        cost[i] += LOWRES_TILES if lr_used else 0.0
+        return vis, seed
 
     def update(vis, sweep):
         """Confirm hypotheses from this frame's candidates; returns whether any confirmed."""
@@ -371,6 +422,8 @@ def inframe(
     balls,
     policies,
     scales,
+    lowres,
+    lowres_raw,
 ):
     """The product chain's in-frame share for each policy: the policy's tiles filter the raw
     dump rows, ``ball_select`` and ``plan_camera`` run on them per half clip (defaults, the
@@ -442,30 +495,27 @@ def inframe(
     stride = int(np.median(np.diff(ef)))
     for pi, params in enumerate(policies):
         scale_srcs, scale_raw, scale_px = scales
-        if params.get("graded_m") is not None:
-            if not scale_px:
-                raise SystemExit("a graded policy needs --scale-dumps")
-            route = graded_route(params["graded_m"], tiles, scale_px)
+        route = route_for(params, tiles, scale_px)
+        if route and "tile_src" in route:
             cheap = scale_srcs
         else:
-            route = (
-                {
-                    k: params[k]
-                    for k in ("near_px", "cheap_cost", "cheap_scale", "sweep_cheap")
-                }
-                if params.get("near_px") is not None
-                else None
-            )
             cheap = cheap_by_scale.get(route and route["cheap_scale"], {})
         pol = None if params["policy"] == "full" else params
         _, cost, _, masks, det, _ = run_policy(
-            ef, frames, cheap, tiles, geom, a.fps, pol=pol, route=route
+            ef, frames, cheap, tiles, geom, a.fps, pol=pol, route=route, lowres=lowres
         )
         out_frames: dict[int, list] = {}
-        for f, (sel, routed), d in zip(ef, masks, det, strict=True):
+        for f, (sel, routed, lr_used), d in zip(ef, masks, det, strict=True):
             if not d:
                 continue
             keep = []
+            if lr_used:
+                # the low-resolution pass's rows where no full-detail tile ran (B: mapped)
+                keep += [
+                    [r[0], r[1], smap(r[2]), *r[3:]]
+                    for r in lowres_raw.get(f, [])
+                    if not (tiles.member(r[0], r[1]) & sel).any()
+                ]
             if route and "tile_src" in route:
                 srcs = [
                     (sv.get(f, []), sel & (route["tile_src"] == j), None)
@@ -616,6 +666,23 @@ def main() -> None:
         help="graded scales: each tile takes the largest source tile that keeps the expected "
         "ball at least this many px at the 512 model input",
     )
+    ap.add_argument(
+        "--lowres",
+        default=None,
+        help="low-resolution whole-band pass's dump (proposal arm), e.g. B at 1680 px tiles",
+    )
+    ap.add_argument(
+        "--lr-modes", nargs="*", default=[], choices=("replace_sweeps", "every_frame")
+    )
+    ap.add_argument("--lr-ps", type=int, nargs="+", default=[1, 3, 6])
+    ap.add_argument("--lr-confs", type=float, nargs="+", default=[0.1, 0.25])
+    ap.add_argument("--lr-pfulls", type=float, nargs="+", default=[10.0, 1e9])
+    ap.add_argument(
+        "--policies-from",
+        default=None,
+        help="jsonl of tracked rows (this tool's output): use their settings as the base "
+        "grid instead of the --confs ... --ks product",
+    )
     ap.add_argument("--no-tracking", action="store_true", help="routing rows only")
     ap.add_argument("--stride-sub", type=int, default=1, help="keep every n-th frame")
     ap.add_argument("--gt-pad", type=int, default=100)
@@ -727,6 +794,9 @@ def main() -> None:
             "sweep_frac": round(float(sweeps[det].mean()), 4),
             "iris_s": round(iris_xe_seconds(dcost), 3),
             "iris_h": round(hours, 2),
+            # GTX 1060: 48 ms per tile, linear (B's gate chain: 2.87 s for 60 tiles);
+            # a lower bound for small tile counts
+            "gtx_h": round(0.048 * float(dcost.mean()) * dfrac * per_game, 2),
             "bf_frac": round(bf_frac, 4),
             # backfilled frames also pay a re-decode/buffer cost, not measured yet
             "iris_h_bf02": round(hours + 0.2 * bf_frac * per_game, 2),
@@ -786,6 +856,15 @@ def main() -> None:
     def shown(route):
         return {k: v for k, v in (route or {}).items() if not isinstance(v, np.ndarray)}
 
+    lowres, lowres_raw = {}, {}
+    if a.lowres:
+        lraw, _ = load_source(a.lowres, seg_off)
+        missing = [f for f in ef if f not in lraw]
+        if missing:
+            raise SystemExit(f"{a.lowres} lacks {len(missing)} of the {len(ef)} frames")
+        lowres_raw = {f: lraw[f] for f in ef}
+        lowres = gate(lowres_raw, geom)
+
     if a.inframe_policies:
         pols = [json.loads(line) for line in open(a.inframe_policies, encoding="utf-8")]
         inframe(
@@ -801,6 +880,8 @@ def main() -> None:
             balls,
             pols,
             (scale_srcs, scale_raw, scale_px),
+            lowres,
+            lowres_raw,
         )
         return
     shard_i, shard_n = (int(v) for v in a.shard.split("/"))
@@ -829,36 +910,43 @@ def main() -> None:
             for bk in ([0] if bf_mode == "none" else a.backfill_ks)
         ]
     )
-    grid = [
-        g
-        for g in itertools.product(
-            routes,
-            a.confs,
-            a.r0s,
-            a.vs,
-            a.t_sweeps,
-            a.p_sweeps,
-            a.backoffs,
-            a.ks,
-            adapt,
-        )
-        if g[5] > g[4]  # p_sweep above t_sweep
+    base_keys = ("conf", "r0", "v", "t_sweep", "p_sweep", "backoff", "k")
+    if a.policies_from:
+        rows = [json.loads(line) for line in open(a.policies_from, encoding="utf-8")]
+        bases = [
+            (route_for(r, tiles, scale_px), {k: r[k] for k in base_keys})
+            for r in rows
+            if r.get("policy") == "tracked"
+        ]
+    else:
+        bases = [
+            (route, dict(zip(base_keys, g, strict=True)))
+            for route in routes
+            for g in itertools.product(
+                a.confs, a.r0s, a.vs, a.t_sweeps, a.p_sweeps, a.backoffs, a.ks
+            )
+            if g[4] > g[3]  # p_sweep above t_sweep
+        ]
+    lr_variants = [None] + [
+        {"lr_mode": m, "lr_P": pp, "lr_conf": c, "lr_pfull": pf}
+        for m in a.lr_modes
+        for pp in a.lr_ps
+        for c in a.lr_confs
+        for pf in a.lr_pfulls
     ]
-    for route, cf, r0, v, ts, ps, bo, k, (gs, vs, bfm, bk) in grid[shard_i::shard_n]:
-        pol = {
-            "conf": cf,
-            "r0": r0,
-            "v": v,
-            "t_sweep": ts,
-            "p_sweep": ps,
-            "backoff": bo,
-            "k": k,
-            "switch_margin": a.switch_margin,
-        }
+    if a.lr_modes:
+        if not lowres:
+            raise SystemExit("--lr-modes needs --lowres")
+        lr_variants = lr_variants[1:]  # the plain rows come from the tracked run
+    grid = list(itertools.product(bases, adapt, lr_variants))
+    for (route, base), (gs, vs, bfm, bk), lr in grid[shard_i::shard_n]:
+        pol = {**base, "switch_margin": a.switch_margin}
         if gs:
             pol |= {"gap_slow": gs, "v_slow": vs}
         if bfm != "none":
             pol |= {"backfill": bfm, "backfill_k": bk}
+        if lr:
+            pol |= lr
         vis, cost, sw, _, det, bf = run_policy(
             ef,
             frames,
@@ -868,6 +956,7 @@ def main() -> None:
             a.fps,
             pol=pol,
             route=route,
+            lowres=lowres,
         )
         evaluate({"policy": "tracked", **pol, **shown(route)}, vis, cost, sw, det, bf)
 
