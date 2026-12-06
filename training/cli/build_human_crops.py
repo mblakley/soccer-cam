@@ -138,7 +138,7 @@ def add_human_crops(
     )
     from training.data_prep.segment_decode import (
         iter_frames_from_segments,
-        segment_frame_counts,
+        own_clip_segment,
     )
     from video_grouper.inference.iso_warp import BandStabilizer
 
@@ -221,15 +221,9 @@ def add_human_crops(
             print(f"  SKIP {sd.name}: clip missing", flush=True)
             continue
         # Never train on stubs: house/camera-test recordings are tiny (~50MB) vs real game
-        # clips (0.7GB+ per segment). Directory clips are raw .dav recordings, not decodable here.
-        if clip_p.is_dir():
-            sets_skipped[sd.name] = f"clip is a directory (raw recording): {clip}"
-            print(
-                f"  SKIP {sd.name}: clip is a directory (raw recording): {clip}",
-                flush=True,
-            )
-            continue
-        if clip_p.stat().st_size < MIN_CLIP_BYTES:
+        # clips (0.7GB+ per segment). A folder clip is the game folder itself: its frames are
+        # game-wide and decode from its segments through the shared map (round 14)
+        if not clip_p.is_dir() and clip_p.stat().st_size < MIN_CLIP_BYTES:
             mb = clip_p.stat().st_size // (1024 * 1024)
             sets_skipped[sd.name] = f"clip {mb}MB < 200MB (stub or non-game footage)"
             print(
@@ -289,20 +283,30 @@ def add_human_crops(
         except SystemExit as e:
             sets_failed[sd.name] = str(e)
             continue
-        if basis.kind == "game":
-            segments = gjson["segments"]
+        # decoded through the shared map (round 14): a game or segment set from game.json's
+        # segments at its game-wide frames (strict counts), an own clip from its own file
+        if basis.kind == "own_clip":
+            segments = [own_clip_segment(clip_p2)]
+            off = 0
         else:
-            seg = {"seg": clip_p2.stem, "global_offset": 0}
-            n_frames = segment_frame_counts(game_dir, [seg]).get(clip_p2.stem)
-            if n_frames is None:
-                sets_failed[sd.name] = f"clip {clip} unreadable"
+            segments = gjson["segments"]
+            off = basis.offs[basis.seg_id] if basis.kind == "segment" else 0
+            off_seg = [
+                f
+                for f in want
+                for b in (f, max(0, f - 2))
+                if basis.to_global(b) is None
+            ]
+            if off_seg:
+                sets_failed[sd.name] = (
+                    f"frame_idx {sorted(off_seg)[:3]} has no place on {game_id}'s segments"
+                )
                 continue
-            segments = [{**seg, "frames": n_frames}]
         # explicit, else the game.json read above (never reopened)
         vrot = int(m.get("video_rotation") or gjson.get("video_rotation") or 0)
         band_globals: set[int] = set()
         for f in want:
-            band_globals.update((max(0, f - 2), max(0, f - 1), f))
+            band_globals.update(off + b for b in (max(0, f - 2), max(0, f - 1), f))
         # STREAM the band frames (ascending): warp each as it arrives, emit a label's
         # crop once its window [f-2, f] is in hand, evict older band frames. Never
         # holds the full-res frame set (a dense far-label set OOMs the 16 GB box).
@@ -317,7 +321,7 @@ def add_human_crops(
         part = f".part{os.getpid()}"
         try:
             # strict: a frame that is not decoded fails the whole set, never shortens it
-            for f, img in iter_frames_from_segments(
+            for g_, img in iter_frames_from_segments(
                 game_dir,
                 segments,
                 band_globals,
@@ -325,6 +329,7 @@ def add_human_crops(
                 hwaccel=hwaccel,
                 strict=True,
             ):
+                f = g_ - off  # the set's own frame_idx
                 if warp is None:
                     sh_, sw_ = img.shape[:2]
                     warp = _native_iso_warp(far_poly, sw_, sh_, None)

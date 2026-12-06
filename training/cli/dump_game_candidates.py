@@ -31,6 +31,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import store_versions as sv
+
 
 def sample_grid(
     ranges: list[tuple[int, int]], stride: int, total_frames: int
@@ -234,19 +236,19 @@ def main() -> None:
         "game_id": gj["game_id"],
         "ckpt": str(args.ckpt),
         "ckpt_sha256": __import__("hashlib").sha256(ckpt_blob).hexdigest(),
-        # the game as dumped (round 13): game.json (offsets, field polygon, phases) by digest,
-        # and each segment recording by size and mtime; a change between runs refuses the
-        # resume, so parts cut under one polygon or recording never mix with another's
+        # the game as dumped: game.json (offsets, field polygon, phases) by digest, and each
+        # segment recording and the probe recording (it sets the warp size) by content, through
+        # the store ledger (store_versions.video_identity: full sha256 once, sampled on reuse;
+        # round 14). A change between runs refuses the resume, so parts cut under one polygon
+        # or recording never mix with another's
         "game_json_sha256": __import__("hashlib").sha256(gj_bytes).hexdigest(),
         "segments": {
-            s["seg"]: [
-                (gd / f"{s['seg']}.mp4").stat().st_size,
-                (gd / f"{s['seg']}.mp4").stat().st_mtime_ns,
-            ]
+            s["seg"]: sv.video_identity(gd / f"{s['seg']}.mp4")["sha256"]
             if (gd / f"{s['seg']}.mp4").is_file()
             else None
             for s in gj["segments"]
         },
+        "probe": [probe_path.name, sv.video_identity(probe_path)["sha256"]],
         "params": {
             k: v
             for k, v in sorted(vars(args).items())
@@ -360,6 +362,7 @@ def main() -> None:
         # the rest of the resume identity (round 13): a re-run into this --out matches it
         "game_json_sha256": run_id["game_json_sha256"],
         "segments": run_id["segments"],
+        "probe": run_id["probe"],
         "written": written,
         "ranges": ranges,
         "n_frames": len(grid),

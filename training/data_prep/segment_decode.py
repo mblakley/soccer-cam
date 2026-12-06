@@ -231,8 +231,21 @@ class FrameBasis:
         ``segment`` sets after :meth:`to_global`) frames: game.json's segments, or for an
         ``own_clip`` set its clip as one synthetic segment (its own local frames)."""
         if self.kind == "own_clip":
-            return [{"seg": self.clip.stem, "global_offset": 0, "frames": 10**9}]
+            return [own_clip_segment(self.clip)]
         return self.segments
+
+
+def own_clip_segment(clip) -> dict:
+    """A single clip (a trim, a corrected copy, any container) as one synthetic segment: its
+    own file (``file``, never ``<stem>.mp4`` rebuilt from the name) and its own local frames.
+    ``frames`` None: no declared count to check; strict decoding still refuses any wanted
+    frame the clip does not hold (round 14)."""
+    return {
+        "seg": Path(str(clip)).stem,
+        "file": Path(str(clip)).name,
+        "global_offset": 0,
+        "frames": None,
+    }
 
 
 def iter_frames_from_segments(
@@ -281,11 +294,13 @@ def iter_frames_from_segments(
         return
     for s in sorted(segments, key=lambda z: int(z["global_offset"])):
         lo = int(s["global_offset"])
-        hi = lo + int(s["frames"])
+        n_decl = s.get("frames")
+        hi = lo + int(n_decl) if n_decl is not None else float("inf")
         local = {g - lo: g for g in wanted if lo <= g < hi}
         if not local:
             continue
-        clip = game_dir / f"{s['seg']}.mp4"
+        # the segment's own file when it names one (an own clip), else <seg>.mp4
+        clip = game_dir / s.get("file", f"{s['seg']}.mp4")
         if clip.exists():
             require_in_game_dir(clip, game_dir, f"segment {s['seg']}")
         if not clip.exists():
@@ -302,7 +317,7 @@ def iter_frames_from_segments(
                 vrot,
                 hwaccel,
                 cluster_gap,
-                int(s["frames"]) if _check_count else None,
+                int(n_decl) if _check_count and n_decl is not None else None,
             )
         except FrameCountMismatch:
             raise

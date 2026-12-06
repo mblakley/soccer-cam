@@ -4243,6 +4243,13 @@ def test_a_resumed_dump_certifies_only_the_bytes_it_wrote(tmp_path):
     # the finished record keeps the whole identity, so re-running the same dump resumes
     assert '"game_json_sha256": run_id["game_json_sha256"],' in src
     assert '"segments": run_id["segments"],' in src
+    # round 14 (Orchestrator's ruling): segments and the probe recording (it sets the warp
+    # size) are bound by content through the store ledger, kept in the finished record
+    assert """s["seg"]: sv.video_identity(gd / f"{s['seg']}.mp4")["sha256"]""" in src
+    assert '"probe": [probe_path.name, sv.video_identity(probe_path)["sha256"]],' in src
+    assert '"probe": run_id["probe"],' in src
+    # the stat-only record is gone: the identity is the content, not size and mtime
+    assert "st_mtime_ns" not in src
     # the digest is saved before the part appears (an interrupt never strands a part)
     w = src.index("written[part.name] = hashlib.sha256(blob).hexdigest()")
     assert w < src.index("save_progress()", w) < src.index("tmp.rename(part)", w)
@@ -4596,3 +4603,57 @@ def test_round_13_review_fixes(tmp_path):
     )
     names = {p.name for p in sv.clip_input_paths(gd)}
     assert {"full_game.mp4", "game.json", "s2.mp4"} <= names
+
+
+def _solid_clip(path, value: int, n: int = 6) -> None:
+    import av
+    import numpy as np
+
+    with av.open(str(path), "w") as c:
+        s = c.add_stream("mpeg4", rate=10)
+        s.width, s.height, s.pix_fmt = 32, 32, "yuv420p"
+        for _ in range(n):
+            fr = av.VideoFrame.from_ndarray(
+                np.full((32, 32, 3), value, np.uint8), "bgr24"
+            )
+            for p in s.encode(fr):
+                c.mux(p)
+        for p in s.encode():
+            c.mux(p)
+
+
+def test_a_corrected_mov_decodes_its_own_pixels(tmp_path, monkeypatch):
+    # round 14 (Codex r13 (1)): an own clip s1.mov beside the original s1.mp4 decoded the
+    # .mp4 (the path was rebuilt from the stem), pairing the correction's verdicts with the
+    # original's pixels; a real decode now reads the .mov, with no made-up frame count
+    import av
+    import av.container
+
+    from training.cli import build_human_crops as bhc
+    from training.data_prep import segment_decode as sd
+
+    # real PyAV here (conftest mocks av.open for the suite): the point is the pixels
+    monkeypatch.setattr(av, "open", av.container.open)
+    _solid_clip(tmp_path / "s1.mp4", 20)
+    _solid_clip(tmp_path / "s1.mov", 220)
+    basis = sd.FrameBasis(
+        tmp_path / "s1.mov", [{"seg": "s1", "global_offset": 0, "frames": 6}]
+    )
+    assert basis.kind == "own_clip"
+    segs = basis.decode_segments()
+    assert segs == [{"seg": "s1", "file": "s1.mov", "global_offset": 0, "frames": None}]
+    got = dict(
+        sd.iter_frames_from_segments(
+            tmp_path, segs, [2, 4], 0, hwaccel=False, strict=True
+        )
+    )
+    assert sorted(got) == [2, 4] and all(img.mean() > 150 for img in got.values())
+    with pytest.raises(RuntimeError, match="not decoded"):  # past its end: refused
+        list(
+            sd.iter_frames_from_segments(
+                tmp_path, segs, [50], 0, hwaccel=False, strict=True
+            )
+        )
+    src = Path(bhc.__file__).read_text(encoding="utf-8")
+    assert "segments = [own_clip_segment(clip_p2)]" in src
+    assert "f = g_ - off" in src and "basis.offs[basis.seg_id]" in src

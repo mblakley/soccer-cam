@@ -28,7 +28,10 @@ from pathlib import Path
 
 import numpy as np
 
-from training.data_prep.segment_decode import iter_frames_from_segments
+from training.data_prep.segment_decode import (
+    iter_frames_from_segments,
+    own_clip_segment,
+)
 from training.data_prep.warped_dataset import (
     CropIsoWarp,  # noqa: F401  (re-export for existing callers)
     field_band_from_polygon,  # noqa: F401
@@ -313,14 +316,15 @@ def build_heatmap_crops(
                 raise SystemExit(f"{gid}: game.json has no segments; refusing")
             segments = gsegs
         elif g.get("frame_basis") == "own_clip":
-            segments = [{"seg": video_p.stem, "global_offset": 0, "frames": 10**9}]
+            # its own file and frames (round 14): never <stem>.mp4, never a made-up count
+            segments = [own_clip_segment(video_p)]
         elif gsegs and (
             video_p.name.lower() == "combined.mp4"
             or all((game_dir / f"{s['seg']}.mp4").exists() for s in gsegs)
         ):
             segments = gsegs
         else:
-            segments = [{"seg": video_p.stem, "global_offset": 0, "frames": 10**9}]
+            segments = [own_clip_segment(video_p)]
 
         want = set(labels)
         grays: list = []

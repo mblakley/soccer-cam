@@ -762,6 +762,29 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - **051 stays held (Orchestrator).** Its stores were built from linked, reviewed
     detections. They are rebuilt as CLEAN only if the records show a person confirmed each
     detection; otherwise that input is not CLEAN.
+- **Scope of the training safeguards (Mark, 2026-12-06, relayed by the Orchestrator).** Mark:
+  "I'm not going to do anything nefarious - you don't need to go crazy with all these
+  protections!" The safeguards cover two things only: (1) correctness of training and
+  evaluation data (the right frames, pixels, labels and scores), and (2) plausible accidental
+  paths for held-out labels or pixels into training or selection. Deliberate tampering on our
+  own machines, lint and exemption precision, defence in depth, and read-only uses of held-out
+  video are out of scope, and reviews judge GO once neither (1) nor (2) remains.
+- **Review gate round 14 (2026-12-06): round 13's one in-scope blocker fixed.**
+  - **A correction decodes its own pixels.** An own clip (a trim or a corrected `s1.mov` beside
+    `s1.mp4`) is one synthetic segment naming its own file, with no made-up frame count
+    (`segment_decode.own_clip_segment`). Before, the decoder rebuilt `<stem>.mp4`, so the
+    correction's verdicts were paired with the original's pixels. Strict decoding still
+    refuses any wanted frame the clip lacks.
+  - **Human crops use the shared map.** A folder clip now reaches it (it was skipped), a
+    segment set decodes game.json's segments at its game-wide frames (counts checked), and an
+    own clip decodes its own file.
+  - **Dump resume binds content (Orchestrator's ruling).** Each segment and the probe
+    recording (it sets the warp size) enter the resume identity through
+    `store_versions.video_identity` (full sha256 once, sampled on reuse), like every builder.
+  - Out of scope under the rule above, left as they are: the lint's file-wide render_gate
+    exemption, phase detection's signal helpers reopening held-out video, the runtime
+    bench's `--dump`, the trainer enumeration's patterns, post-seal list reads, re-attestation
+    stability, and `--human-crops-from`'s labels-only skip.
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
