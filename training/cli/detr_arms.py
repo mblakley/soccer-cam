@@ -195,6 +195,11 @@ def cmd_tiles(a) -> None:
         det = c.get("detections")
         if not det or not Path(det).is_file():
             continue
+        if Path(det).stat().st_size == 0:
+            # an empty linked file supplies no target (a game trained on its human GT only,
+            # e.g. the validation game); recorded as such
+            link_records[c["game_id"]] = {"empty": True}
+            continue
         rp = Path(str(det) + ".link.json")
         rec = json.loads(rp.read_text(encoding="utf-8")) if rp.is_file() else {}
         if (
