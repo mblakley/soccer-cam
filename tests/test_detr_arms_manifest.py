@@ -779,9 +779,9 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path, monkeypatch):
         clp.weights_sha256(str(ck(tmp_path / "B_copy", b"B but changed")))
     # the other RF-DETR entry points take weights through the same guard
     for mod, needle in (
-        ("training/cli/detr_arms.py", "require_published_run(a.init_weights)"),
-        ("training/cli/tile_runtime_bench.py", "require_published_run(a.weights)"),
-        ("training/cli/device_bench.py", "require_published_run(a.weights)"),
+        ("training/cli/detr_arms.py", "checked_weights(a.init_weights)"),
+        ("training/cli/tile_runtime_bench.py", "checked_weights(a.weights)"),
+        ("training/cli/device_bench.py", "checked_weights(a.weights)"),
     ):
         assert needle in Path(mod).read_text(encoding="utf-8"), mod
 
@@ -1270,3 +1270,71 @@ def test_a_save_pretrained_run_publishes_and_loads_by_every_file(tmp_path, monke
     (out / "best" / "model.safetensors").write_bytes(b"swapped")
     with pytest.raises(SystemExit, match="changed while the model loaded"):
         da.require_unchanged(out / "best", checked)
+
+
+def test_rfdetr_loads_exactly_the_checked_bytes(tmp_path, monkeypatch):
+    # Codex round 7: a bare file name was hashed in the working directory but opened under
+    # RF_HOME, and train() re-read the weights after the last check. The library now gets a
+    # private absolute copy of the checked bytes, alive through train().
+    import sys
+    from types import SimpleNamespace
+
+    _fake_rfdetr(monkeypatch)
+    mod = sys.modules["rfdetr"]
+    seen = []
+    swap = [True]
+    run = tmp_path / "run"
+    run.mkdir()
+    w = run / "checkpoint_best_ema.pth"
+    w.write_bytes(b"weights")
+    _publish(run)
+
+    class Recording(mod.RFDETRSmall):
+        def __init__(self, pretrain_weights=None, device=None, **kw):
+            super().__init__(pretrain_weights=pretrain_weights, device=device)
+            self.path = pretrain_weights
+            seen.append((pretrain_weights, Path(pretrain_weights).read_bytes()))
+            if swap[0]:
+                w.write_bytes(
+                    b"swapped after the check"
+                )  # the original changes under it
+
+        def train(self, **kw):  # rfdetr re-reads its initial weights here
+            seen.append((self.path, Path(self.path).read_bytes()))
+
+    monkeypatch.setattr(mod, "RFDETRSmall", Recording)
+    monkeypatch.chdir(run)
+    with pytest.raises(SystemExit, match="bare file name"):
+        clp.RFDETRLabeler(0.05, "checkpoint_best_ema.pth", "Small")
+    # the publication changed during the load: refused, though the checked copy loaded
+    with pytest.raises(SystemExit, match="not the checkpoint"):
+        clp.RFDETRLabeler(0.05, str(w), "Small")
+    w.write_bytes(b"weights")
+    swap[0] = False
+    clp.RFDETRLabeler(0.05, str(w), "Small")
+    path, got = seen[-1]
+    assert got == b"weights" and Path(path).is_absolute() and Path(path) != w
+    assert not Path(path).exists()  # the private copy is gone after the load
+    swap[0] = True
+    monkeypatch.setattr(da, "verify_tile_manifest", lambda t: None)
+    a = SimpleNamespace(
+        tiles="t",
+        init_weights=str(w),
+        resolution=None,
+        variant="Small",
+        device="cpu",
+        lr_encoder=None,
+        epochs=1,
+        batch=1,
+        accum=1,
+        lr=1e-4,
+        out=str(tmp_path / "o"),
+        patience=1,
+        min_delta=0.0,
+    )
+    da.cmd_train_rfdetr(a)
+    assert [b for _p, b in seen[-2:]] == [
+        b"weights",
+        b"weights",
+    ]  # construct and train()
+    assert not list(tmp_path.glob("*.checked-*"))
