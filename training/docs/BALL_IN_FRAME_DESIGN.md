@@ -765,63 +765,134 @@ Every design experiment runs here first. Only finalists reach the gate.
   - Never used: the three gate games, Irondequoit 06.15, and their same-opponent siblings
     `heat__2026.06.04_vs_Irondequoit_away` and `heat__2026.05.27_vs_Chili_Vortex_away` (the
     second design's guard, adopted).
-- **Truth.** 200 frames per game, time-uniform over active play with a fixed seed, labelled in
-  the far-ball labeller with no hint as ball, not visible or out of play:
-  `render_gate truth-set --n 200 --seed 0`, the gate's own procedure. The four deciding games
-  give 800 frames, about 700 scored. The 400 on the two fit games are the same 400
-  EXP-BALL-80 step 2 already plans: one labelling pass, two uses.
-- **The ask (labelling budget rule).** Consumer: every experiment in section 7. Why this set:
-  the existing labels were collected on hard frames and cannot measure a share of time
-  (DECISIONS 2026-12-04).
-  - Agreed: Mark agreed to label 800 frames after the Niagara Falls and Chili Vortex gate
-    sets (relayed 2026-12-06). That covers the two fit games, Hilton 06.08 and Lakefront SC
-    Sullivan 06.06: about 800 clicks, 50 to 60 minutes at the rate EXP-BALL-80 assumed.
-  - Added after the venue check, and agreed: 200 more on Fairport 05.28, about 15 minutes
-    (Mark, relayed 2026-12-06). It replaces BU15 in the deciding pool. 1,000 frames in all,
-    of which 400 are EXP-BALL-80's. If a decision is ever taken before all four are
-    labelled, it uses the row below for the games it has.
+- **Truth frames: a list, not an ask.** For each game the gate's own draw fixes 200 frames:
+  `render_gate truth-set --n 200 --seed 0`, uniformly random over active play. For Fairport
+  05.30 and BU15 it is the same draw EXP-BALL-80 step 2 uses, so a label made for either work
+  serves both. A seeded shuffle (seed 0) cuts each game's list into four batches of 50; each
+  batch is a uniform random sample on its own. Being on the list does not mean being
+  labelled. A frame is labelled in the far-ball labeller with no hint, as ball, not visible
+  or out of play, and frames are shown shuffled with nothing that tells which arm or rule
+  asked for them.
+- **Labelling rule: a frame is labelled only when its label can change a decision.** Mark
+  (relayed 2026-12-06): "Just make sure you are asking me for labels that are valuable to
+  you - my time is valuable!" The 1,000 frames he agreed to (800 on the deciding games, 200
+  on BU15) are a ceiling. The plan is the table below, and every ask states its frame count and
+  minutes before it is made. Rate: about 14 frames a minute (EXP-BALL-80: 400 in 25 to
+  30 min).
+
+  | Decision | Labels it uses | New frames | Mark-minutes |
+  |---|---|---|---|
+  | Which stage caps the result, and so the order of work (E0 and E0b as a screen) | Hard-frame labels already made on Fairport 05.30 (141 in play) and BU15 (143) | 0 | 0 |
+  | S1 to S8 for any arm, E0b's mechanism reading, run time | None: computed from camera paths | 0 | 0 |
+  | Adopt or reject an arm against the base (E0b, E1, E3, E4, E6, E7, E8) | List frames where the two arms' views differ and no label exists yet | The count is computed first. 80 if the views differ on 10% of the list, 240 on 30%. Later comparisons reuse earlier labels | 6 to 17 for the first; less after |
+  | E0's level thresholds, only if the screen is ambiguous | Batch 1 of each deciding game | At most 200, less what is labelled | At most 14 |
+  | Ready for a gate attempt (0.93) | Batches in order until the rule below stops | 200 a look, less what is labelled; 1 to 4 looks | 14 a look; 55 at most |
+  | E4a's flight fit | Consecutive labels already made; new ones only below 30 flights | At most 180, outside the lists | At most 13 |
+
+  - **Order (no new label before the screen).** E0 and E0b run first on the labels that
+    exist. They say which stage loses the frames: detection (no candidate within 60 px of the
+    ball), track building (a candidate but no track), association (a track, but the path is
+    elsewhere) or planning (the path is on the ball and the view is not). If detection holds
+    half or more of the misses, E5 goes first and no in-frame label is asked for: the labels
+    detection work needs are different ones, asked for under that work. The screen is
+    ambiguous when no stage holds half and detection holds a quarter or more; only then is
+    batch 1 asked for to read E0's thresholds on uniform frames.
+  - **What the existing labels can and cannot do.** They were collected on hard frames. They
+    can attribute misses to stages and give the direction of an arm's effect on hard frames.
+    They cannot give a share of time, a level or an adoption (DECISIONS 2026-12-04). Gate
+    labels are used by the gate only.
 - **Score.** End to end through the product chain and the renderer's own per-frame view, by
   the gate scorer's code: in-frame share per game and pooled, plus S1 to S8.
-- **Comparing arms.** Paired on the same frames, exact sign test on the discordant frames.
+- **Comparing arms: disagreement first.** Two arms can differ on a frame only when the ball
+  is inside one arm's view and outside the other's. So, before any label:
+  1. Both arms run on every deciding game. For each list frame, d is the area inside exactly
+     one of the two views divided by the area inside either, by the renderer's projection.
+  2. Frames with d below 0.02 are not labelled and count as agreeing. Truth can move the
+     comparison there only through a ball in a sliver under 2% of the view. Their number and
+     mean d are reported with the result, and any of them labelled for another reason are
+     checked as a free audit.
+  3. The rest are labelled in descending d, batch 1 frames first among equals, skipping
+     frames that already have a label.
+  4. Labelling stops early when the decision can no longer change: with b frames for the arm,
+     c against and r still unlabelled, it stops once the adoption rule gives the same answer
+     with all r counted for the arm and with all r counted against. This stop is exact; it
+     adds no error.
+  5. The test is the same exact sign test on the discordant frames. The pooled difference is
+     (b − c) / n, with n the list size times the share of labelled frames that were scored.
+  - If one comparison would need more than 240 new frames, the Orchestrator is asked before
+    Mark is.
+  - This costs no power: every frame that could be discordant is still labelled. The table
+    below is unchanged by it.
 
-  | Scored frames | Smallest difference detectable (80% power, two-sided 5%) | Interval on a level near .90 |
+  | Scored list frames | Smallest difference detectable (80% power, two-sided 5%) | Interval on a level near .90 |
   |---|---|---|
   | 350 (two games) | 0.06 to 0.075 | ± 0.03 |
   | 525 (three games) | 0.045 to 0.06 | ± 0.026 |
   | 700 (four games) | 0.04 to 0.05 | ± 0.022 |
   | 1,050 (six games) | 0.035 to 0.045 | ± 0.018 |
 
-  The range covers arms that disagree on 15% to 25% of frames.
+  The range covers arms that are discordant on 15% to 25% of frames.
   - **Adoption rule** (the second design's, the same as EXP-BALL-80's): pooled difference of
     at least +0.03 with p < .05, no game lower by more than 0.05, and S1 to S8 met. A pure
     framing change adopts on non-inferiority instead: the lower 95% bound of the difference
     is at least −0.02, with the co-metrics met.
   - The benchmark has 80% power only for differences near 0.05. A smaller true gain can fail
     the test. That risk is accepted in exchange for Mark's clicks.
-  - **Independence check** (the second design's): samples are about 20 s apart. If the
-    lag-1 correlation of the miss indicator between consecutive samples exceeds 0.2, the test
-    becomes a block bootstrap over 2-minute blocks.
+  - **Independence check** (the second design's): list frames are about 20 s apart on
+    average. If the lag-1 correlation of the miss indicator between consecutive list frames
+    exceeds 0.2, the test becomes a block bootstrap over 2-minute blocks.
+- **Levels: batches with a stopping rule.** A level needs a uniform sample, so it is read on
+  whole batches: batch 1 of every deciding game, then batch 2, up to four looks. Each look
+  adds 200 frames, about 175 scored. The interval at each look is Wilson's at 98.75%
+  (z = 2.50), so the four looks together keep 95%.
   - **Before a gate attempt** (the second design's arithmetic, checked here): about 528 gate
     frames are scored and a pass needs 476. The chance of passing is about .5 at a true rate
-    of 0.90, .95 at 0.92 and .99 at 0.93. The chain should reach **0.93 pooled on this
-    benchmark** with S1 to S8 met before a gate attempt is requested.
+    of 0.90, .95 at 0.92 and .99 at 0.93. The target is **0.93 pooled on this benchmark**
+    with S1 to S8 met.
+  - Cleared: the pooled share is at least 0.93 and the interval's lower end is at least 0.90.
+    Missed: the interval's upper end is below 0.93. Otherwise the next batch is labelled. At
+    the fourth look the share alone decides, as it did before batches.
+
+    | Look | Scored frames | Cleared at | Missed at |
+    |---|---|---|---|
+    | 1 | 175 | 0.960 or more | 0.880 or less |
+    | 2 | 350 | 0.943 or more | 0.894 or less |
+    | 3 | 525 | 0.933 or more | 0.901 or less |
+    | 4 | 700 | 0.930 or more | below 0.930 |
+
+  - How it behaves (simulated here, 4,000 runs a row): a chain truly at 0.95 clears 99% of
+    the time after 1.9 looks on average; at 0.93, 60% after 3.2 looks; at 0.90, 1% after 2.7
+    looks; at 0.86 it is stopped after 1.2 looks. A level check is asked for only when an
+    arm's paired results make 0.93 plausible.
 - **Known bias.** The detectors trained on labelled frames from these games, so levels here
   are optimistic. Paired differences between selection, tracking and planning arms on the same
   candidates are not affected. Selectors are scored leave-one-game-out, as in EXP-BALL-79. The
   gate gives the level.
-- **Candidates needed.** Dense candidates on active play for each game. The heatmap model's
-  chains exist for the fit games today (`gate/b_arm/work_hn4_*`, read 2026-12-06). B's dense
-  candidates need GPU time, which is queued behind the gate's held items: no GPU before the
-  gate finishes (Orchestrator, 2026-12-06). Until then, experiments run on the heatmap
-  model's candidates, and results are reported per detector, never pooled across detectors.
-  Full-game candidates from an earlier heatmap checkpoint (July) also exist for both fit
-  games, Lakefront SC Sullivan 06.06 and Fairport 05.28 (`G:\ballresearch\selector\fullgame`,
-  listed 2026-12-06). They hold one frame in eight, about 0.4 s apart, with up to 24
-  candidates each (`meta.json`, read 2026-12-06). That is enough for a candidate ceiling at
-  the nearest sampled frame and too sparse to form short tracks. So E0's track ceiling and
-  everything after it need a dense detector run on the deciding games, which waits for the
-  GPU. None of any kind exists for Hilton 06.08. Until the GPU is free, the dense readings come from
-  Fairport 05.30, with BU15 printed beside it.
+- **Candidates: what exists (server, read 2026-12-06).** The product detects on one frame in
+  four (`ball_detect.py:87-93`). Results are reported per detector and per frame step, never
+  pooled across them.
+
+  | Game | One frame in four, current heatmap checkpoint | One frame in eight, earlier checkpoint (July) |
+  |---|---|---|
+  | Fairport 05.30 | Yes: `camfollow/fop/dumps/fair0530_hn4s4`, active play | Yes |
+  | Lakefront SC Sullivan 06.06 | No | Yes |
+  | Fairport 05.28 | No | Yes |
+  | Hilton 06.08 | No | No |
+  | BU15 06.07 (reported only) | Not found | Yes |
+
+  - The Fairport 05.30 dump names a copy of the game, not the game. It is taken as this game
+    because its two ranges end on the same frames as that game's active play and start 300
+    frames earlier.
+  - The fit-game chains in `gate/b_arm/work_hn4_*` ran at one frame in eight (`b_arm.log`)
+    and keep the trajectory and camera path, not the candidates.
+  - One frame in eight is about 0.4 s apart: a ball at 36 m/s moves 15 m between samples.
+    That supports a candidate ceiling and a screen, not short tracks or a per-step speed
+    gate. Track-level steps (E0's track ceiling, E1, E4, E8) are adopted only on candidates
+    at one frame in four or denser.
+  - So before the GPU is free, track-level work can be decided on Fairport 05.30 alone,
+    which is one game: it is a screen. Decisions wait for one-in-four runs on Sullivan
+    06.06, Fairport 05.28 and Hilton 06.08, queued behind the gate (no GPU before the gate
+    finishes; Orchestrator, 2026-12-06).
 
 ---
 
@@ -854,10 +925,14 @@ How it is read:
   (3) < 0.90, detection coverage caps the gate: E5 moves first, and the Orchestrator is told
   before more is built. If (1) − (2) exceeds 0.03, short tracks lose too much and E8 builds
   the second design's per-hypothesis filter instead of a path over tracks.
-- **When.** Decisions need the time-uniform truth labels and dense candidates on the deciding
-  games (section 6). Until both exist, E0 and E0b run on the fit games' existing chains and
-  the 284 hard-frame labels as a screen that sets order and decides nothing. BU15's readings
-  stay a screen for good.
+- **When.** First as a screen, on the 284 hard-frame labels that exist and the candidates
+  that exist (section 6). The screen attributes the current chain's misses to detection,
+  track building, association or planning, sets the order of work, and asks Mark for
+  nothing. The thresholds above are read on uniform frames only if the screen is ambiguous,
+  or at the first level look, and track-level readings count only on candidates at one frame
+  in four. BU15's readings stay a screen for good.
+- **Labels.** No experiment below asks for a label until both of its arms have run and the
+  frames where their views differ have been counted (section 6).
 
 Every row below also needs the adoption rule of section 6 (p < .05, no game lower by more than
 0.05, S1 to S8 met). Thresholds are pooled in-frame differences against the current base.
@@ -911,6 +986,7 @@ model's chain, never to the running gate.
 | Question | Answer | Where it landed |
 |---|---|---|
 | Which two games join the fit games, and may Mark be asked for 800 truth labels? | Use the stated rule and write the picks down before any score. Mark agreed to label the 800 after the Niagara Falls and Chili Vortex gate sets | Section 6 |
+| How should Mark's labelling time be spent? | Mark: "Just make sure you are asking me for labels that are valuable to you - my time is valuable!" The 1,000 is a ceiling, not the plan | Section 6: nothing new before the screen, comparisons label only frames where the views differ, levels in batches with a stopping rule |
 | GPU time for B's dense candidates on the benchmark games | Queued behind the gate's held items; no GPU before the gate finishes | Section 6 |
 | Are the S limits acceptable? | Mark: "Use the proposed numbers" | Section 4.9 |
 | Should the output show no black at all? | Mark: "Allow a little black". A small declared cap | R8, S8 (5% of the frame) |
@@ -970,7 +1046,7 @@ now describe one design. The table records where the drafts differed.
 | Tightness guard | S7: the view may not simply stay wide | None | S7 kept | Without it, widening buys in-frame share |
 | Black | At most 5% of the frame | None at all | 5% | Mark: "Allow a little black" |
 | Vertical framing | Left in the renderer | Moved into the planner | The second design's | The planned view should be the scored and rendered view |
-| Benchmark size | 4 games, 800 labels | 5 games, 1,000 labels | 4 deciding games, 800 labels | Mark agreed to 800. The detectable difference moves from about 0.045 to about 0.04, which changes no decision here. After the venue check both designs report BU15 without letting it decide (section 6), and Mark agreed to 200 more on the game that replaces it |
+| Benchmark size | 4 games, 800 labels | 5 games, 1,000 labels | 4 deciding games, 800 labels | Mark agreed to 800. The detectable difference moves from about 0.045 to about 0.04, which changes no decision here. After the venue check both designs report BU15 without letting it decide (section 6), and Mark agreed to 200 more on the game that replaces it. The labels are a ceiling and are asked for only as section 6 sets out |
 | Benchmark guards | Venue rule | Also excludes same-opponent siblings of gate and held-out games; an independence check; a 0.93 target before a gate attempt | The second design's, added | Each closes a gap this design had |
 | Adoption rule | +0.05 | +0.03 with p < .05, no game lower by more than 0.05; non-inferiority for framing | The second design's | It matches EXP-BALL-80's rule and states the framing case properly |
 | Candidate quota per region | Yes | Not addressed | Kept | It is EXP-BALL-38's mechanism, and B's rectangle band needs it |

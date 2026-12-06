@@ -56,6 +56,12 @@ orchestrating session, so they are recorded here as relayed. No code changes wit
    later the same day moved one of the four (BU15 06.07) to reported-only and named a fifth
    game, `heat__2026.05.28_vs_Fairport_away`. Mark then agreed to label 200 frames on it as
    well: 1,000 in all.
+4. How that time is spent: "Just make sure you are asking me for labels that are valuable to
+   you - my time is valuable!" So the 1,000 is a ceiling, not a plan. No new label is asked
+   for until the existing labels have shown which stage loses the frames. A comparison of
+   two arms labels only frames where their views differ. A level is read in batches of 50 a
+   game with a stopping rule fixed beforehand. Every ask states its frame count and minutes
+   first.
 
 **The gate after the venue check (orchestrating session, 2026-12-06).** The check found that
 BU15 06.07, a fit game, looks to be at the same park as the Chili Vortex 07.06 gate game. The
