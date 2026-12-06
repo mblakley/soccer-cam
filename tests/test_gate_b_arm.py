@@ -635,6 +635,7 @@ def test_props_a_never_reuses_a_dump_from_before_the_list(sela, monkeypatch):
     for g in sela.ALLOWLIST:
         (sela.OUT / f"cands_{g}.pkl").write_bytes(_dump_bytes(g, record=False))
     made = []
+    monkeypatch.setattr(sela, "coverage_problems", lambda *a: [])
     monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
     monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
     sela.props_a()
@@ -1009,6 +1010,7 @@ def test_train_refuses_a_swapped_dump(selb, monkeypatch, tmp_path):
 
 def test_props_a_keeps_a_recorded_dump_and_remakes_a_swapped_one(sela, monkeypatch):
     made = []
+    monkeypatch.setattr(sela, "coverage_problems", lambda *a: [])
     monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
     monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
     sela.props_a()
@@ -1356,3 +1358,33 @@ def test_verify_refuses_a_selector_published_under_another_lineage(
     assert sela.verify_a_problems() == []
     sela.a_complete().write_text(json.dumps({**rec, "lineage": "CLEAN:prov0"}))
     assert any("lineage 'CLEAN:prov0'" in p for p in sela.verify_a_problems())
+
+
+def test_props_a_remakes_a_current_dump_that_misses_an_in_play_label(
+    sela, monkeypatch, tmp_path
+):
+    """Codex round 3 #8: a dump whose hashes all matched was kept by props, then refused by the
+    builder for an in-play person label off its grid, so the promised rebuild of the four
+    stale grids never happened. props now remakes it."""
+    from training.cli import clean_label_proposals as clp
+
+    made = []
+    real = sela.coverage_problems
+    monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
+    monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
+    monkeypatch.setattr(sela, "coverage_problems", lambda *a: [])
+    sela.props_a()  # 12 current, recorded dumps on the grid [0]
+    made.clear()
+    monkeypatch.setattr(sela, "coverage_problems", real)
+    monkeypatch.setattr(clp, "in_play_ranges", lambda gj, ko: [(0, 1000)])
+    for g, d, _n in sela.games():
+        (Path(d) / "game.json").write_text(
+            json.dumps({"game_id": g, "segments": [{"seg": "s0", "global_offset": 0}]})
+        )
+        # one person's in-play verdict at frame 5: the dumps' grid is [0]
+        row = {"seg": "s0", "f": 5, "a": "not_visible", "src": "human"}
+        (Path(d) / "ball_labels.jsonl").write_text(json.dumps(row))
+    g0 = sela.ALLOWLIST[0]
+    assert sela.coverage_problems(g0, sela.games()[0][1], sela.OUT / f"cands_{g0}.pkl")
+    sela.props_a()
+    assert sorted(made) == sorted(f"dump_{g}" for g in sela.ALLOWLIST)

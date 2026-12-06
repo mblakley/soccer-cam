@@ -543,6 +543,21 @@ def _game(tmp_path, gid, dump_gid, ef, balls=None):
                 "game_id": gid,
                 "field_polygon": poly,
                 "segments": [{"seg": "s0", "global_offset": 0}],
+                # both halves human-set: the human-only builder requires them
+                "game_state": [
+                    {
+                        "phase": "first_half",
+                        "start": ["s0", 0],
+                        "end": ["s0", 499],
+                        "source": "human",
+                    },
+                    {
+                        "phase": "second_half",
+                        "start": ["s0", 500],
+                        "end": ["s0", 99999],
+                        "source": "human",
+                    },
+                ],
             }
         )
     )
@@ -826,3 +841,55 @@ def test_a_label_cache_from_another_lineage_is_stale(dump, params, why):
     p["params"] = {**p["params"], **params}
     assert any(why in x for x in _check(p, dump))
     assert _check(_payload(dump), dump) == []
+
+
+@pytest.mark.parametrize(
+    "halves",
+    [
+        [],  # no halves set
+        [
+            {
+                "phase": "first_half",
+                "start": ["s0", 0],
+                "end": ["s0", 499],
+                "source": "human",
+            }
+        ],
+        [  # a half on a segment this game does not have: the lenient resolver dropped it
+            {
+                "phase": "first_half",
+                "start": ["s0", 0],
+                "end": ["s0", 499],
+                "source": "human",
+            },
+            {
+                "phase": "second_half",
+                "start": ["sX", 0],
+                "end": ["sX", 9],
+                "source": "human",
+            },
+        ],
+    ],
+)
+def test_human_only_builder_refuses_halves_that_do_not_both_resolve(
+    tmp_path, monkeypatch, halves
+):
+    """Codex round 3 #8: the builder's lenient phase resolver silently lost a half on an
+    unknown segment, or kept every frame when neither half resolved."""
+    gd, dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 16])
+    gj = json.loads((gd / "game.json").read_text())
+    (gd / "game.json").write_text(json.dumps({**gj, "game_state": halves}))
+    with pytest.raises(SystemExit, match="halves|resolve"):
+        _build(monkeypatch, gd, dump, tmp_path / "labels.json")
+
+
+def test_selector_dumps_take_only_in_play_verdicts():
+    """Codex round 3 #8: the explicit 0..1e9 span put warm-up, halftime and post-game verdicts
+    on the grid, where they feed neighbouring in-play frames' window features."""
+    from training.cli.eval_detector import gt_eval_frames
+
+    balls, novis = {100: (1, 1), 200: (2, 2)}, {50, 150, 300, 450}
+    play = [(40, 260), (400, 500)]
+    assert gt_eval_frames(balls, novis, 100, 200, 0, 10**9, True, play) == [
+        50, 100, 150, 200, 450
+    ]  # fmt: skip

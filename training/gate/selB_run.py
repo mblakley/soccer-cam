@@ -223,6 +223,32 @@ def produced_problems(gid: str, dump: Path, want: dict | None = None) -> list[st
     return probs + dump_problems(dump, gid)
 
 
+def coverage_problems(gid: str, d, dump: Path) -> list[str]:
+    """Why ``dump`` cannot give this game's human-only labels: an in-play person label off its
+    grid (the builder's own rule, sg.check_human_coverage over the strict halves). A dump that
+    is otherwise current but made under an older frame rule is rebuilt here, not kept for the
+    builder to refuse (Codex round 3 #8)."""
+    from training.cli.clean_label_proposals import in_play_ranges
+
+    gj = json.loads(
+        (Path(d) / "game.json").read_text(encoding="utf-8", errors="ignore")
+    )
+    hb, hn = dd.load_human_labels(
+        Path(d) / "ball_labels.jsonl",
+        dd.seg_offsets(gj["segments"]),
+        src="human",
+        exclusions=dd.TargetExclusions(),
+        game_id=gid,
+    )
+    pre, _h = sg.read_dump(dump)
+    missing = sg.check_human_coverage(pre["ef"], hb, hn, in_play_ranges(gj, 0.0))
+    if missing:
+        return [
+            f"{len(missing)} in-play person labels off its grid (first {missing[:3]})"
+        ]
+    return []
+
+
 def record_produced(gid: str, dump: Path, want: dict, props_jsonl: Path | None = None):
     rec = {**want, "dump_sha256": sg.dump_sha256(dump)}
     if props_jsonl is not None:
@@ -272,11 +298,11 @@ def props():
             fail(f"ABORT {gid}: {p.name}/{dump.name} exist with no input record")
         else:
             sg.write_json_atomic(rec, want)
-        if dump.exists() and produced_problems(gid, dump, want):
-            log(
-                f"dump {gid}: not reusable ({'; '.join(produced_problems(gid, dump, want))})"
-            )
-            supersede_dump(gid, dump)
+        if dump.exists():
+            why = produced_problems(gid, dump, want) or coverage_problems(gid, d, dump)
+            if why:
+                log(f"dump {gid}: not reusable ({'; '.join(why)})")
+                supersede_dump(gid, dump)
         if not dump.exists():
             # propose resumes from the frames it already wrote, so an interrupted run continues
             run(
@@ -361,17 +387,18 @@ def props_a() -> None:
             "device": DEVICE,
         }
         have = json.loads(rec.read_text(encoding="utf-8")) if rec.exists() else None
-        if dump.exists() and (have != want or produced_problems(gid, dump, want)):
-            why = (
-                "no input record"
-                if have is None
-                else (
-                    "made with other inputs"
-                    if have != want
-                    else "; ".join(produced_problems(gid, dump, want))
+        why = []
+        if dump.exists():
+            if have is None:
+                why = ["no input record"]
+            elif have != want:
+                why = ["made with other inputs"]
+            else:
+                why = produced_problems(gid, dump, want) or coverage_problems(
+                    gid, d, dump
                 )
-            )
-            log(f"dump {gid}: not reusable ({why})")
+        if why:
+            log(f"dump {gid}: not reusable ({'; '.join(why)})")
             supersede_dump(gid, dump)
             if rec.exists():
                 supersede(rec)

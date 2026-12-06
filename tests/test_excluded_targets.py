@@ -15,6 +15,16 @@ from training.data_prep import reference_label_dataset as dd
 SEG = "RecTEST_0001"
 GAME = "heat__2026.01.01_vs_Test_home"
 SET = GAME + "__diverge"
+# one game's two human-set halves, covering every frame the tests use
+HALVES = [
+    {"phase": "first_half", "start": [SEG, 0], "end": [SEG, 499], "source": "human"},
+    {
+        "phase": "second_half",
+        "start": [SEG, 500],
+        "end": [SEG, 99999],
+        "source": "human",
+    },
+]
 
 
 def _write_list(path, entries, match_px=1.0):
@@ -310,6 +320,7 @@ def test_selector_builder_records_the_exclusion(tmp_path, monkeypatch):
             {
                 "game_id": GAME,
                 "segments": [{"seg": SEG, "global_offset": 0}],
+                "game_state": HALVES,  # both halves human-set: the builder requires them
                 "field_polygon": poly,
             }
         )
@@ -580,6 +591,7 @@ def test_selector_never_labels_a_listed_frame_real_snapper(tmp_path, monkeypatch
             {
                 "game_id": GAME,
                 "segments": [{"seg": SEG, "global_offset": 0}],
+                "game_state": HALVES,  # both halves human-set: the builder requires them
                 "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
             }
         )
@@ -1249,6 +1261,7 @@ def test_a_training_builder_refuses_a_legacy_dump(tmp_path, monkeypatch):
             {
                 "game_id": GAME,
                 "segments": [{"seg": SEG, "global_offset": 0}],
+                "game_state": HALVES,  # both halves human-set: the builder requires them
                 "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
             }
         )
@@ -2039,6 +2052,7 @@ def test_far_queue_near_selection_runs_with_the_list_applied(
                 "game_id": GAME,
                 "field_polygon": [[0, 0], [100, 0], [100, 50], [0, 50]],
                 "segments": [{"seg": SEG, "frames": 100, "global_offset": 0}],
+                "game_state": HALVES,  # both halves human-set: the builder requires them
             }
         )
     )
