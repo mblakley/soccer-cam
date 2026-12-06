@@ -1143,6 +1143,8 @@ def _main():
                     "args": {k: v for k, v in vars(a).items() if k != "truth_parsed"},
                     "inputs_sha256": INPUT_SHA256,
                     "lowres_producer": LOWRES_META or None,
+                    # what the exclusion list dropped from this game's truth (per-game record)
+                    "exclusions": ex.summary(),
                 },
                 indent=1,
             )
