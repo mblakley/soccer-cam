@@ -307,10 +307,29 @@ async def test_only_the_install_holding_the_claim_reports(
 
     uploader = MagicMock()
     uploader.upload_video = MagicMock(side_effect=_stalled_upload)
+    reports: list[tuple[str, int | None]] = []
+
+    def _spy(name, call):
+        async def _wrapped(*args, **kwargs):
+            try:
+                result = await call(*args, **kwargs)
+            except TTTApiError as exc:
+                reports.append((name, exc.status_code))
+                raise
+            reports.append((name, 200))
+            return result
+
+        return _wrapped
+
+    a.work.complete = _spy("complete", a.work.complete)
+    a.work.fail = _spy("fail", a.work.fail)
     await a.processor(uploader).process_item(
         HighlightReelTask(ttt_id=reel["id"], payload=reel)
     )
     uploader.upload_video.assert_called_once()
+    # One complete, refused; the failure report after it is refused too (nothing settles).
+    assert reports[0] == ("complete", 409)
+    assert reports[1:] in ([], [("fail", 409)])
     assert _reel(ttt_client, reel["id"])["status"] == "pending"
     assert (a.storage / "highlights" / "receipts" / f"{reel['id']}.json").exists()
 
