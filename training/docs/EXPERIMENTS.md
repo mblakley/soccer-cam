@@ -221,7 +221,7 @@ This replaces the plan below. The original stays for the record but no longer ap
 - The review's exact procedures (noise-floor SD, the test, the truth-label sampling and the re-rank
   test) are added as a further dated amendment, before step 1 runs.
 
-**Amendment 2 (2026-12-05 ~19:58, before any result): the review's exact procedures.** Items
+**Amendment 2 (2026-12-05 ~19:55, before any result): the review's exact procedures.** Items
 marked *(review addition)* pin down points amendment 1 left open.
 
 *Common terms.*
