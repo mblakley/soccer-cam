@@ -239,11 +239,24 @@ def chain_inputs(
             )
             sys.exit(1)
         upstream = json.loads(p.read_text(encoding="utf-8"))
+    clip_rec = {"name": clip.name, "sha256": gv.sha256_file(clip)}
+    gate_clip_sha = gv.sha256_file(CLIPS / f"{clip.stem}.json")
+    if src is not None:
+        # the source's detections were made from the clip its own record names (for a legacy
+        # half, the digest 008f certified): a canonical clip replaced since, even with the
+        # same name and frame count, is not that clip (round-8 review 3)
+        up = upstream.get("inputs") or {}
+        if (up.get("clip"), up.get("gate_clip_sha256")) != (clip_rec, gate_clip_sha):
+            log(
+                f"PRECONDITION FAILED: {model} {clip.stem}: the clip is not the one "
+                f"{start_from}'s detections were made from ({up.get('clip')} vs {clip_rec})"
+            )
+            sys.exit(3)
     return {
         "model": model,
         "game_id": gid,
-        "clip": {"name": clip.name, "sha256": gv.sha256_file(clip)},
-        "gate_clip_sha256": gv.sha256_file(CLIPS / f"{clip.stem}.json"),
+        "clip": clip_rec,
+        "gate_clip_sha256": gate_clip_sha,
         "polygon_sha256": gv.sha256_json(gj["field_polygon"]),
         # the detector that produced the candidates: this chain's, or its source chain's
         "detector_onnx_sha256": (

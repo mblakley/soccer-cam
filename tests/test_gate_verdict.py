@@ -1514,3 +1514,48 @@ def test_only_b_selb_is_a_release_arm():
         Path(gv.__file__).parents[1] / "gate" / "items" / "052_A_gate.ps1"
     ).read_text(encoding="utf-8")
     assert "verify --arm A" not in ps1.replace("# no selector verify", "")
+
+
+def test_a_chain_from_another_arms_detections_needs_the_clip_those_were_made_from(
+    tmp_path,
+):
+    """Round-8 review 3: a canonical clip replaced after 008f (same name, same frame count)
+    let 014 reuse B's detections while recording the NEW clip's digest, and every later rehash
+    agreed with it. A chain that starts from a source now requires the clip and clip record
+    the source's own record names (the digest 008f certified for a legacy half)."""
+    g = _gate_run_defs(tmp_path)
+    gid = "heat__2026.01.01_vs_Test_away"
+    clips = g["CLIPS"]
+    clips.mkdir(parents=True, exist_ok=True)
+    clip = clips / f"{gid}__h1.mp4"
+    clip.write_bytes(b"the certified clip")
+    (clips / f"{gid}__h1.json").write_text("{}")
+    gdir = tmp_path / "game"
+    gdir.mkdir()
+    (gdir / "game.json").write_text(
+        json.dumps({"game_id": gid, "field_polygon": [[0, 0]]})
+    )
+    src = g["CHAIN"] / "B" / clip.stem
+    src.mkdir(parents=True)
+    rec = {
+        "inputs": {
+            "model": "B",
+            "game_id": gid,
+            "clip": {"name": clip.name, "sha256": gv.sha256_file(clip)},
+            "gate_clip_sha256": gv.sha256_file(clips / f"{gid}__h1.json"),
+            "detector_onnx_sha256": "d" * 64,
+        },
+        "outputs": {},
+    }
+    (src / gv.CHAIN_INPUTS).write_text(json.dumps(rec))
+    ins = g["chain_inputs"](
+        "B_selB", gid, str(gdir), clip, "B.onnx", None, "B", None, None
+    )
+    assert ins["clip"] == rec["inputs"]["clip"]
+    clip.write_bytes(b"a replacement, same name")  # replaced after certification
+    with pytest.raises(SystemExit) as e:
+        g["chain_inputs"](
+            "B_selB", gid, str(gdir), clip, "B.onnx", None, "B", None, None
+        )
+    assert e.value.code == 3
+    assert "not the one B's detections were made from" in g["LOG"].read_text()
