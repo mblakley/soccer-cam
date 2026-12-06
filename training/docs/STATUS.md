@@ -1,6 +1,51 @@
 # Current Status
 
-*Last updated: 2026-12-05 — Restart requests from Team Tech Tools finish, and go to the install that holds the footage.*
+*Last updated: 2026-12-05 — ball_detect decodes on its own thread and converts only the frames it reads.*
+
+## 2026-12-05 — ball_detect decodes on its own thread and converts only the frames it reads
+
+Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-labels`). Branch `perf/ball-detect-threaded-decode`.
+- **What changed:** `ball_detect` decoded every frame of the game in the detection loop, with the
+  decoder's default slice threading, and converted each one to BGR. Decoding now runs on its own
+  thread (`decoded_frames` in `video_grouper/inference/ball_detector.py`) with 8 frame threads,
+  at most 4 frames ahead of detection. A frame is converted only when the detector reads its
+  pixels (`BallDetector.reads_pixels`). The heatmap detector stacks each sampled frame with the 2
+  before it, so at stride 4 it reads 3 of every 4 frames (every frame with the stabilizer on).
+  The box detector reads 1 of every 4.
+- **Same detections.** Tests compare against the serial loop at strides 1, 3, 4 and 5, with and
+  without the stabilizer. They run on a lossless clip and an inter-predicted H.264 clip, with a
+  model where every stacked plane moves the scores. Each defect put back into the code fails
+  at least one test.
+  On a real 8K clip (200 frames, the heatmap model at stride 4, band 1920 wide) both paths
+  give byte-identical candidates: 50 frames, 1,176 candidates, the same sha256.
+- **Only on damaged files can output differ.** Intact frames decode to the same pixels.
+  - With frame threads, FFmpeg can conceal a damaged frame differently. The difference carries
+    into the frames predicted from it, up to the next keyframe.
+  - A hard read error can end decoding a few frames sooner. The step fails either way.
+- **Measured** on the i7-1270P / Iris Xe laptop, a full 5-minute 8K HEVC segment (5,860 frames).
+  The figures are decode plus conversion alone. Other sessions loaded the machine to between
+  25% and 51% CPU, noted per row where it differs.
+
+  | | fps | cores used | peak working set |
+  |---|---|---|---|
+  | before (serial, slice threads, every frame to BGR) | 8.8 | 0.9 | 0.21 GB |
+  | after, 8 frame threads (shipped; system at 25% CPU) | 18.7 | 1.2 | 0.52 GB |
+  | after, one thread per core (FFmpeg's automatic count; system at 51%) | 19.5 | 2.8 | 0.86 GB |
+  | after, 4 frame threads (system at 48%) | 10.6 | 1.4 | 0.35 GB |
+
+  The cap is 8 rather than automatic because each frame thread holds its own frames. The
+  automatic count grows with the core count, and with it memory, which is tight on 16 GB
+  laptops.
+- **End to end it depends on inference speed.**
+  - With detection on a 1920-wide band (about 2.6 s per detected frame here), the 200-frame
+    clip took 131.8 s instead of 174.9 s (1.33x). Peak working set went from 1.0 to 1.4 GB.
+  - On this laptop the product runs the model on the CPU. At the native 7680-wide band, one
+    1024-px tile takes 5.3 s and 1.3 GB, about 50 s per detected frame. The old decode
+    (0.46 s per detected frame) was under 1% of that.
+  - The gain shows where inference is fast: on a GPU, or through OpenVINO.
+  - Decoding ahead uses more cores while detection runs: 6.3 instead of 5.2 in the
+    1920-wide run. A 10 ms timer in another process woke 27 ms late at the median (0.7 ms
+    before), with the same 99th percentile (105 ms against 109 ms).
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 
