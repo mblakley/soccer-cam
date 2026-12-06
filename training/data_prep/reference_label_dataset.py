@@ -135,20 +135,25 @@ def load_human_labels(
     exclusions.start_game(offsets, game_id)
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
-    # a path, or an already-open text stream (so a caller can hash the bytes it parses)
+    # a path, or an already-open text stream (so a caller can hash the bytes it parses).
+    # Strict: an undecodable byte or a malformed row is a hard failure, never a silent skip
+    # (training targets and evaluation truth; an excluded row could hide in a mangled line)
     with (
-        open(jsonl_path, encoding="utf-8", errors="ignore")
+        open(jsonl_path, encoding="utf-8")
         if isinstance(jsonl_path, str | Path)
         else jsonl_path
     ) as fh:
-        for line in fh:
+        for n, line in enumerate(fh, 1):
             line = line.strip()
             if not line:
                 continue
             try:
                 o = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as e:
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n} is not a JSON row ({e}); refusing to load labels "
+                    "with an unreadable row"
+                ) from e
             if "_meta" in o or o.get("seg") not in offsets:
                 continue
             if exclusions.drop(o):
@@ -581,38 +586,54 @@ class TargetExclusions:
         self.final_dropped[game_id] = len(gone)
         return {f: v for f, v in labels.items() if f not in listed}
 
-    def set_identity(self, set_dir: Path, manifest: dict) -> str:
-        """A far-label set's name, read from inside its ``manifest.json`` (``set``), never from
-        the directory name alone; a manifest without one, or naming another set, hard-fails."""
+    def set_identity(self, set_dir: Path, manifest: dict) -> tuple[str, str]:
+        """A far-label set's ``(name, game_id)``, both read from inside its files, never from
+        the directory name: the name is the manifest's ``set``; the game is the ``game_id`` of
+        the ``game.json`` beside the manifest's ``clip`` (in the clip's directory, or in the
+        clip itself when it is a recording directory). Hard-fails if the manifest names another
+        set, or the game cannot be resolved, so no set's clicks pass through unchecked."""
         name = manifest.get("set")
         if not name or name != Path(set_dir).name:
             raise ExcludedTargetError(
                 f"{set_dir}: manifest names set {name!r}, not the directory's; refusing to "
                 "read its clicks without a verified identity"
             )
-        return str(name)
+        clip = str(manifest.get("clip") or "")
+        cp = Path(clip)
+        gj = (
+            (cp if cp.is_dir() else cp.parent) / "game.json"
+            if cp.is_absolute()
+            else None
+        )
+        game_id = None
+        if gj is not None and gj.is_file():
+            try:
+                game_id = json.loads(gj.read_text(encoding="utf-8")).get("game_id")
+            except (OSError, ValueError) as e:
+                raise ExcludedTargetError(f"{set_dir}: {gj} unreadable ({e})") from e
+        if not game_id:
+            raise ExcludedTargetError(
+                f"{set_dir}: its game cannot be resolved (clip {clip!r} has no game.json with "
+                "a game_id); refusing to read its clicks unchecked against the exclusion list. "
+                "Leave the set out of this build."
+            )
+        return str(name), str(game_id)
 
-    def filter_set_clicks(self, set_name: str, clicks: list[dict]) -> list[dict]:
+    def filter_set_clicks(
+        self, set_name: str, game_id: str, clicks: list[dict]
+    ) -> list[dict]:
         """For a reader of far-label review sets (``labels.json``, which bypass
-        ``load_human_labels``): a set on the list hard-fails; in a surviving set of a listed
-        game, a ``ball`` click within ``match_px`` of a listed point is the same click saved
-        twice, so it is dropped (logged, counted). Set frames are not matched: their indices
-        do not reliably map to ``seg``/``f``."""
+        ``load_human_labels``), with ``(set_name, game_id)`` from :meth:`set_identity`: a set
+        on the list hard-fails; in any other set of a listed game, a ``ball`` click within
+        ``match_px`` of a listed point is the same click saved again, so it is dropped (logged,
+        counted). Set frames are not matched: their indices do not reliably map to
+        ``seg``/``f``."""
         self.applied = True
         if set_name in self.sets:
             raise ExcludedTargetError(
                 f"review set {set_name} is on the exclusion list; refusing to read it"
             )
-        game = next(
-            (
-                g
-                for g in {r["game_id"] for _i, r in self._entries}
-                if set_name.startswith(g + "__")
-            ),
-            None,
-        )
-        if game is None:
-            return list(clicks)
+        game = game_id
         pts = [
             (r["x"], r["y"])
             for _i, r in self._entries
@@ -636,7 +657,8 @@ class TargetExclusions:
                 )
                 continue
             kept.append(c)
-        self.set_clicks_dropped[game] = self.set_clicks_dropped.get(game, 0) + n
+        if n:
+            self.set_clicks_dropped[game] = self.set_clicks_dropped.get(game, 0) + n
         return kept
 
     @property

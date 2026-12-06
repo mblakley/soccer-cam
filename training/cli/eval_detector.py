@@ -303,6 +303,10 @@ def main() -> None:
         exclusions=excl,
         game_id=gj["game_id"],
     )
+    # truth follows the targets' rule: nothing on a listed frame counts (DECISIONS 2026-12-05
+    # (g) correction; tile_policy_sim does the same)
+    balls = excl.drop_final_labels(gj["game_id"], offs, balls)
+    novis = {f for f in novis if f not in excl.listed_frames(offs)}
     vps = (
         dd.load_viewport(vdir / "autocam_viewport.jsonl", offs)
         if (vdir / "autocam_viewport.jsonl").exists()

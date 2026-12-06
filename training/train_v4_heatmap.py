@@ -66,8 +66,8 @@ def _ball_labels(
     if excl is not None:
         # a set's clicks bypass load_human_labels: drop listed clicks saved here too; the set's
         # identity comes from its manifest
-        name = excl.set_identity(labels_path.parent, manifest or {})
-        clicks = excl.filter_set_clicks(name, clicks)
+        name, game_id = excl.set_identity(labels_path.parent, manifest or {})
+        clicks = excl.filter_set_clicks(name, game_id, clicks)
     for label in clicks:
         if label.get("action") == "ball" and label.get("x") is not None:
             out[int(label["frame_idx"])] = (float(label["x"]), float(label["y"]))
@@ -301,6 +301,13 @@ def center_distance_eval(model, ds, device, radius=20, thr=0.5):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--far-label-dir", default="D:/training_data/far_label")
+    ap.add_argument(
+        "--include-sets",
+        nargs="+",
+        default=None,
+        help="far-label set names to build from (default: every set). A set whose game "
+        "cannot be resolved from its manifest hard-fails the build, so leave it out here",
+    )
     ap.add_argument("--out", default="G:/v4bench/hm_ds")
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--batch", type=int, default=16)
@@ -455,7 +462,14 @@ def main():
     out = Path(args.out)
     if args.rebuild or not (out / "index.json").exists():
         excl = dd.TargetExclusions()
-        games = assemble_games(args.far_label_dir, excl=excl)
+        games = assemble_games(args.far_label_dir, args.include_sets, excl=excl)
+        if args.include_sets:
+            got = {g["game_id"] for g in games}
+            gone = sorted(set(args.include_sets) - got)
+            if gone:
+                raise SystemExit(
+                    f"--include-sets named sets that gave no games: {gone}"
+                )
         val_ids = {g["game_id"] for g in games if g["split"] == "val"}
         print(f"assembled {len(games)} games; val={val_ids}", flush=True)
         summary = build_heatmap_crops(

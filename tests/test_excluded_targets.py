@@ -430,43 +430,87 @@ def test_far_label_set_copies_are_dropped_and_listed_sets_refused(tmp_path):
         {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0, "source": "human"},
         {"frame_idx": 9, "action": "not_visible", "x": None, "y": None},
     ]
-    kept = ex.filter_set_clicks(GAME + "__near", clicks)
+    kept = ex.filter_set_clicks(GAME + "__near", GAME, clicks)
     assert [c["frame_idx"] for c in kept] == [8, 9]
     assert ex.summary()["set_clicks_dropped_per_game"] == {GAME: 1}
-    assert ex.filter_set_clicks("heat_0527_b", clicks) == clicks  # not a listed game
+    other = "heat__2026.05.27_vs_Chili_Vortex_away"
+    assert ex.filter_set_clicks("heat_0527_b", other, clicks) == clicks  # unlisted game
     with pytest.raises(dd.ExcludedTargetError, match="on the exclusion list"):
-        ex.filter_set_clicks(SET, clicks)
+        ex.filter_set_clicks(SET, GAME, clicks)
+
+
+def _far_set(root, name, game_id=GAME, clicks=None, game_json=True):
+    """A far-label set whose clip sits in a game directory holding game.json."""
+    gdir = root / "games" / (game_id or "nogame")
+    gdir.mkdir(parents=True, exist_ok=True)
+    if game_json:
+        (gdir / "game.json").write_text(json.dumps({"game_id": game_id}))
+    d = root / "far" / name
+    d.mkdir(parents=True)
+    m = {"clip": str(gdir / "combined.mp4"), "set": name}
+    (d / "manifest.json").write_text(json.dumps(m))
+    (d / "labels.json").write_text(json.dumps(clicks or []))
+    return d, m
+
+
+_CLICKS = [
+    {"frame_idx": 7, "action": "ball", "x": 100.0, "y": 200.0},
+    {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0},
+]
 
 
 def test_legacy_set_trainer_drops_copies_in_surviving_sets(tmp_path, monkeypatch):
     from training import train_v4_heatmap as tv
 
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
-    d = tmp_path / "far" / (GAME + "__near")
-    d.mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({"clip": "c.mp4", "set": d.name}))
-    (d / "labels.json").write_text(
-        json.dumps(
-            [
-                {"frame_idx": 7, "action": "ball", "x": 100.0, "y": 200.0},
-                {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0},
-            ]
-        )
-    )
+    _far_set(tmp_path, GAME + "__near", clicks=_CLICKS)
     monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
     games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
     assert games[0]["labels"] == {8: (400.0, 200.0)}
+
+
+def test_a_listed_games_set_without_the_name_prefix_is_still_filtered(
+    tmp_path, monkeypatch
+):
+    # review-gate blocker: real sets like heat_0604_near_close (Irondequoit 06.04) carry no
+    # game prefix; the game comes from the game.json beside the manifest's clip
+    from training import train_v4_heatmap as tv
+
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
+    _far_set(tmp_path, "heat_0101_near_close", clicks=_CLICKS)
+    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
+    assert games[0]["labels"] == {8: (400.0, 200.0)}
+    assert ex.summary()["set_clicks_dropped_per_game"] == {GAME: 1}
+
+
+def test_a_set_whose_game_cannot_be_resolved_hard_fails(tmp_path, monkeypatch):
+    from training import train_v4_heatmap as tv
+
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
+    _far_set(tmp_path, "queue_set", clicks=_CLICKS, game_json=False)
+    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    with pytest.raises(dd.ExcludedTargetError, match="cannot be resolved"):
+        tv.assemble_games(str(tmp_path / "far"), excl=ex)
 
 
 @pytest.mark.parametrize("named", [None, "heat_0527_b"])
 def test_a_set_is_identified_from_its_manifest(tmp_path, named):
     # a listed game's clicks renamed into another directory must not pass as another set
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
-    d = tmp_path / "heat_0527_b"
-    m = {"clip": "c.mp4"} if named is None else {"set": GAME + "__near"}
+    d, m = _far_set(tmp_path, "heat_0527_b")
+    bad = {**m, "set": None} if named is None else {**m, "set": GAME + "__near"}
     with pytest.raises(dd.ExcludedTargetError, match="identity"):
-        ex.set_identity(d, m)
-    assert ex.set_identity(d, {"set": "heat_0527_b"}) == "heat_0527_b"
+        ex.set_identity(d, bad)
+    assert ex.set_identity(d, m) == ("heat_0527_b", GAME)
+
+
+def test_a_malformed_label_row_hard_fails(tmp_path):
+    p = tmp_path / "bl.jsonl"
+    p.write_text(json.dumps(_row(f=10)) + "\n" + '{"seg": "x", "f' + "\n")
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry(f=10)]))
+    with pytest.raises(dd.ExcludedTargetError, match="line 2"):
+        dd.load_human_labels(p, {SEG: 0}, exclusions=ex, game_id=GAME)
 
 
 def _store(record, items=(), **extra):

@@ -198,6 +198,27 @@ saved twice is one target, and the set name is no longer part of the match.**
     refused, and so is a bare-list index.
   - **Unapplied records.** A record must say `applied: true`: a list that was loaded, with no
     data run through it, is refused.
+- The Review gate (same day) found that a far-label set's game came from its name prefix: a
+  set from a listed game without the prefix passed through unfiltered. Fixed:
+  - A set's game is now the `game_id` of the `game.json` beside its manifest's `clip`, and its
+    name is the manifest's `set`. Either one unresolved hard-fails the build.
+  - Census of all 133 sets on D:\training_data\far_label (copied read-only):
+    - 117 resolve to a game;
+    - `heat_0604_near_close` (Irondequoit 06.04, a listed game, no prefix) had been read
+      unchecked. It holds no copies.
+    - Both trainers read 82 sets each and drop 21 clicks. Per set: Cleveland `__near` 10,
+      `__disagree` 2, `__seg12` 1; Fairport 05.30 `__hard` 7; Pittsford 05.07 `__diverge` 1.
+  - Two sets the trainers read cannot be resolved, so they now stop the build:
+    - `guzzetta__2026.05.07_vs_Pittsford_Mustangs__queue`, whose clip is a raw recording
+      directory with no game.json;
+    - `irondequoit`, a test clip (train_v4_heatmap only).
+    Neither holds a listed point today. Leave them out with `train_v4_heatmap --include-sets`
+    or `build_human_crops --exclude`.
+  - `load_human_labels` now decodes strictly and hard-fails on a malformed row instead of
+    skipping it. The copied games have 0 such rows.
+  - Evaluation truth follows the targets' rule: `eval_detector` and `tile_policy_sim` both drop
+    truth on listed frames. Scoring a frame whose verdict is untraceable is the same risk as
+    training on it.
 - `_meta.match` in the list now states this rule. That changed the list's sha256 (now
   `1e571e05…`), so every store, tile set and selector-label file built before it is refused
   until rebuilt.
