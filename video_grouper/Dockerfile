@@ -231,38 +231,73 @@ else:
         print("loaded", soname)
 EOF
 
-# The CPU image carries no CUDA or NVIDIA library anywhere (a stray one means
-# the CUDA runtime, a driver library or a CUDA wheel leaked in, and the image is
-# no longer the small one). The scan first proves on planted files that every
-# pattern matches (and that libcurl does not), so a dropped pattern fails the
-# build; a scan that errors fails it too.
+# The CPU image carries no CUDA or NVIDIA software (a stray piece means the CUDA
+# runtime, a driver library or a CUDA wheel leaked in, and the image is no longer
+# the small one). Checked at the sources first, which a list of library names
+# would always lag behind: no Python distribution and no Debian package from
+# the CUDA or NVIDIA families. Then every file system path, by broad library
+# families (libcu* except libcurl, libnv*, libnpp*, libnccl*, the ONNX Runtime
+# CUDA and TensorRT providers). Each matcher is first proven on known names (and
+# must not match libcurl, numpy or the CPU onnxruntime), so a matcher dropped or
+# narrowed fails the build; a check that errors fails it too.
 RUN VARIANT="$VARIANT" bash <<'EOF'
 set -euo pipefail
 [ "$VARIANT" = cpu ] || exit 0
-patterns=(
-    'libcuda*' 'libcudart*' 'libcudnn*' 'libcublas*' 'libcufft*' 'libcurand*'
-    'libcusparse*' 'libcusolver*' 'libcupti*' 'libnvrtc*' 'libnvJitLink*'
-    'libnvjitlink*' 'libnvjpeg*' 'libnpp*' 'libnccl*' 'libnvinfer*' 'libnvidia-*'
-    'libonnxruntime_providers_cuda*' 'libonnxruntime_providers_tensorrt*'
-)
+
+# Python distributions installed in the image's environment.
+python - <<'PY'
+import importlib.metadata as md
+import re
+
+CUDA_DIST = re.compile(r"^(nvidia[-_].*|.*cuda.*|onnxruntime[-_]gpu|tensorrt.*|cupy.*)$")
+must_match = ["nvidia-cudnn-cu12", "nvidia-cublas-cu12", "nvidia_nvjitlink_cu12",
+              "onnxruntime-gpu", "cuda-python", "tensorrt", "cupy-cuda12x"]
+must_not = ["onnxruntime", "numpy", "opencv-python-headless", "av"]
+bad = [n for n in must_match if not CUDA_DIST.match(n)] + [n for n in must_not if CUDA_DIST.match(n)]
+assert not bad, f"the CUDA distribution check is wrong for {bad}"
+names = sorted({(d.metadata["Name"] or "").lower() for d in md.distributions()})
+assert names, "no Python distributions found: the check would pass on nothing"
+found = [n for n in names if CUDA_DIST.match(n)]
+assert not found, f"CUDA Python distributions in the CPU image: {found}"
+print(f"cpu image: no CUDA Python distributions ({len(names)} checked)")
+PY
+
+# Debian packages.
+cuda_pkg() { grep -E '^(cuda|nvidia|libnvidia|libcuda|libcudnn|libcublas|libcufft|libcurand|libcusparse|libcusolver|libcupti|libcufile|libnv|libnpp|libnccl|tensorrt)' || true; }
+printf '%s\n' cuda-cudart-12-6 libcudnn9-cuda-12 libcublas-12-6 libcufft-12-6 \
+    libcurand-12-6 libcusparse-12-6 libcusolver-12-6 libnvjitlink-12-6 \
+    libnvinfer10 libnccl2 nvidia-container-toolkit libnvidia-compute-550 \
+    libnpp-12-6 cuda-nvrtc-12-6 libcufile-12-6 > /tmp/known-pkgs
+printf '%s\n' libcurl4 curl libcups2 > /tmp/other-pkgs
+if [ "$(cuda_pkg < /tmp/known-pkgs | wc -l)" -ne "$(wc -l < /tmp/known-pkgs)" ] \
+    || [ -n "$(cuda_pkg < /tmp/other-pkgs)" ]; then
+    echo "the CUDA package check is wrong"; exit 1
+fi
+dpkg-query -W -f '${Package}\n' > /tmp/pkgs
+[ -s /tmp/pkgs ] || { echo "dpkg-query listed no packages"; exit 1; }
+cuda_pkg < /tmp/pkgs > /tmp/cuda-pkgs
+if [ -s /tmp/cuda-pkgs ]; then echo "CUDA packages in the CPU image:"; cat /tmp/cuda-pkgs; exit 1; fi
+echo "cpu image: no CUDA packages ($(wc -l < /tmp/pkgs) checked)"
+rm /tmp/known-pkgs /tmp/other-pkgs /tmp/pkgs /tmp/cuda-pkgs
+
+# Library files anywhere on the image's file system.
 scan() {
-    local args=() p
-    for p in "${patterns[@]}"; do args+=(-o -name "$p"); done
-    find "$1" -xdev \( "${args[@]:1}" \) -print
+    find "$1" -xdev \( \( -name 'libcu*.so*' ! -name 'libcurl*' \) \
+        -o -name 'libnv*.so*' -o -name 'libnpp*.so*' -o -name 'libnccl*.so*' \
+        -o -name 'libonnxruntime_providers_cuda*' \
+        -o -name 'libonnxruntime_providers_tensorrt*' \) -print
 }
-# Real library names, kept apart from the patterns: each must be found, and
-# libcurl must not, so a pattern dropped or narrowed fails the build.
 must_find=(
     libcuda.so.1 libcudart.so.12 libcudnn.so.9 libcudnn_ops.so.9 libcublas.so.12
     libcublasLt.so.12 libcufft.so.11 libcurand.so.10 libcusparse.so.12
-    libcusolver.so.11 libcupti.so.12 libnvrtc.so.12 libnvrtc-builtins.so.12.6
-    libnvJitLink.so.12 libnvjpeg.so.12 libnppc.so.12 libnccl.so.2 libnvinfer.so.10
-    libnvidia-ml.so.1 libonnxruntime_providers_cuda.so
-    libonnxruntime_providers_tensorrt.so
+    libcusolver.so.11 libcupti.so.12 libcufile.so.0 libnvrtc.so.12
+    libnvrtc-builtins.so.12.6 libnvJitLink.so.12 libnvfatbin.so.12 libnvjpeg.so.12
+    libnppc.so.12 libnccl.so.2 libnvinfer.so.10 libnvidia-ml.so.1
+    libonnxruntime_providers_cuda.so libonnxruntime_providers_tensorrt.so
 )
 check=$(mktemp -d)
 for f in "${must_find[@]}"; do touch "$check/$f"; done
-touch "$check/libcurl.so.4"
+touch "$check/libcurl.so.4" "$check/libcurl-gnutls.so.4"
 scan "$check" > "$check.found"
 found=$(wc -l < "$check.found")
 if [ "$found" -ne "${#must_find[@]}" ] || grep -q libcurl "$check.found"; then

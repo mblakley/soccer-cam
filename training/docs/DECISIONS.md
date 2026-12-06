@@ -93,29 +93,41 @@ outline asked only for CUDA and the phase model only for DirectML.
 - **The CUDA image is published as a candidate, and promoted by hand** (2026-12-06), so that rule
   holds in the release itself. A build publishes the CUDA image only as `cuda-candidate` (and its
   `dev-<sha>-cuda` tag). `latest-cuda` (and `<version>-cuda`) is set by the manual
-  `promote-cuda-image` workflow, which takes the accepting experiment's EXPERIMENTS.md id. It
-  refuses unless that entry holds the line `GPU acceptance: PASS sha256:<the image's full
-  digest>` (a record of a failed run names the provider and the digest too, so a mention is not
-  enough; `scripts/check_gpu_acceptance.py`, tested), then tags that digest, not a tag name,
-  since a tag can move after the GPU run, and checks that `latest-cuda` now has that digest.
-  Promoting is a public release, so it is the maintainer's call. Both variants also publish
-  together: each build job pushes only its `dev-<sha>` tag, and a final job moves `latest`,
-  `<version>` and `cuda-candidate` only once both variants built and passed their checks, so the
-  CPU tags never move while the CUDA build failed. It moves them to the digests that run pushed,
+  `promote-cuda-image` workflow, which takes the accepting experiment's id. Acceptances are
+  recorded in `training/docs/gpu_acceptance.json`, not parsed out of EXPERIMENTS.md prose (a
+  Markdown parser kept missing fence and heading forms): each entry has exactly the keys
+  experiment id, date, digest, PASS or FAIL, provider, and the models seen with all nodes on
+  CUDA, and the EXPERIMENTS.md entry describes the run. The workflow refuses unless the file
+  is valid as a whole and has exactly one entry for that id and the image's full digest, a
+  PASS on `CUDAExecutionProvider` covering every shipped model (`scripts/check_gpu_acceptance.py`,
+  tested); then it tags that digest, not a tag name, since a tag can move after the GPU run.
+  Promoting is a public release, so it is the maintainer's call; it refuses an image older
+  than the one `latest-cuda` holds unless a rollback is asked for. Both variants also publish
+  together: each build job pushes only its `dev-<sha>` tag, and a final job moves the release
+  tags only once both variants built and passed their checks, so the CPU tags never move while
+  the CUDA build failed. It moves them to the digests that run pushed,
   not to the dev tags, which another run can overwrite (every version-tag build is `dev-0`), and
   keeps each image's own manifest, so a release tag has the digest that was built and checked.
-  The CPU image's build fails if any CUDA or NVIDIA driver library is in it, or if that scan
-  fails, and both images' builds check that exactly their ONNX Runtime build is installed.
+  The CPU image's build fails if any CUDA or NVIDIA software is in it, checked at the
+  sources (no CUDA or NVIDIA Python distribution, no such Debian package; a list of library
+  names would always lag behind) and then by broad library families on the whole file system,
+  each matcher first proven on known names; a check that errors fails the build too. Both
+  images' builds check that exactly their ONNX Runtime build is installed.
   GitHub runs a manually started workflow only once its file is on the default branch, so the
   promotion workflow, and a manual build of another branch, work only after this change is on
-  main. Until the first promotion `latest-cuda` does not exist: the docs and the banner say to keep
-  the current image until it is published (on the CPU image, or the old one, whose CUDA path also
-  fell back to the CPU, detection runs on the CPU either way). A manual Docker build of a branch
-  pushes only its `dev-<sha>` images (no release tag moves). Publishing runs one at a time per
-  ref (one group for all refs would let a later main push cancel a pending version-tag publish),
-  and moves `cuda-candidate` before the CPU tags, so a failed registry write leaves the CPU tags
-  where they were; it then reads every tag back and fails unless each has the digest it was
-  given, which also catches a main and a version-tag publish that interleaved.
+  main. Until the first promotion `latest-cuda` does not exist: the docs and the banner say to
+  build the CUDA variant locally or run `latest` on the CPU meanwhile; `cuda-candidate` is for
+  acceptance testing only. A manual Docker build of a branch pushes only its `dev-<sha>` images
+  (no release tag moves). Each ref writes only tags no other ref writes, so publishes of
+  different refs never race: main moves `latest` and `cuda-candidate`; a version tag moves only
+  `<version>` (main stops writing `0.0.0`, which named no release). Publishes of one ref run one
+  at a time (one group for all refs would let a later main push cancel a pending version-tag
+  publish), and a run of an older commit that publishes after a newer one moves nothing: every
+  image carries its commit (`org.opencontainers.image.revision`), and a tag holding an image of
+  a later commit is left alone (`scripts/move_image_tags.sh`, tested against a stand-in
+  registry). Each tag is written on its own and read back; if a write or a read-back fails, the
+  tags already moved are put back on the digests they held before, and the job fails. Every
+  workflow step runs under `bash -eo pipefail`, so `docker push | tee` fails with the push.
 - **Two Docker images, so CPU users don't carry CUDA** (2026-12-05, starting from the most
   aggressive size option). The default tags are a CPU
   image: ONNX Runtime's CPU build on plain Ubuntu, 0.24 GB (the old image was 0.94 GB), capped at

@@ -266,8 +266,9 @@ The image comes in two variants built from the same Dockerfile (`VARIANT` build 
 The published images are `mblakley/soccer-cam` on Docker Hub. Each build publishes the CUDA
 image as `cuda-candidate` first. `latest-cuda` moves to it only after a run on an NVIDIA GPU has
 shown the models running on CUDA, so `latest-cuda` is always an image that was checked on a GPU.
-`cuda-candidate` is for testing; use `latest-cuda`. If `latest-cuda` is not on Docker Hub yet
-(right after the image split was released), keep running your current image until it is.
+`cuda-candidate` is for acceptance testing only; use `latest-cuda`. Until the first
+`latest-cuda` is on Docker Hub, build the CUDA variant yourself (`VARIANT: cuda` under
+`build.args` in `docker-compose.yaml`) or run `latest` on the CPU.
 
 The `-cuda` image runs ball detection on the GPU when the container can see it (`--gpus all`), and
 otherwise falls back to the CPU and shows the CPU banner. The default image never looks for a GPU.

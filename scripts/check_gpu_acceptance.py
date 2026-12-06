@@ -1,77 +1,123 @@
-"""Check that an EXPERIMENTS.md entry accepts a CUDA Docker image, by digest.
+"""Check that a recorded GPU run accepted a CUDA Docker image, by digest.
 
 Used by the promote-cuda-image workflow before it points ``latest-cuda`` at an
-image. The entry must be a level-2 heading ``## <EXP id>: ...`` and, inside its
-section (up to the next heading of level 1 or 2), outside any fenced code block,
-hold this line exactly:
+image. Acceptances are kept in ``training/docs/gpu_acceptance.json``, a list of
+entries of exactly this shape (no other keys, no duplicate keys):
 
-    GPU acceptance: PASS sha256:<64 hex digits>
+    {
+      "exp": "EXP-...",               the EXPERIMENTS.md entry that describes the run
+      "date": "YYYY-MM-DD",
+      "digest": "sha256:<64 hex>",    the image that ran
+      "result": "PASS",               or "FAIL": a failed run is recorded too
+      "provider": "CUDAExecutionProvider",
+      "models": ["ball", "field", "phase"]   every model seen with all nodes on CUDA
+    }
 
-with the digest of the image being promoted. Mentioning the provider or the
-digest anywhere else is not enough: a record of a failed run names both.
+An image is accepted when exactly one entry has the given ``exp`` and
+``digest``, and that entry passed on CUDA for every model the image ships
+(``REQUIRED_MODELS``). The whole file must be valid: one malformed entry fails
+every check, so a mistake is not silently skipped.
 
-    python scripts/check_gpu_acceptance.py EXP-ID sha256:<digest> [EXPERIMENTS.md]
+    python scripts/check_gpu_acceptance.py EXP-ID sha256:<digest> [gpu_acceptance.json]
 
 Exit status 0 when accepted; otherwise 1, with the reason on stderr.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 EXP_ID = re.compile(r"EXP-[A-Za-z0-9.-]+")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-DEFAULT_FILE = Path(__file__).resolve().parents[1] / "training/docs/EXPERIMENTS.md"
+KEYS = {"exp", "date", "digest", "result", "provider", "models"}
+RESULTS = {"PASS", "FAIL"}
+PROVIDER = "CUDAExecutionProvider"
+# The models the image runs: ball detection, field outline, phase detection.
+REQUIRED_MODELS = frozenset({"ball", "field", "phase"})
+DEFAULT_FILE = Path(__file__).resolve().parents[1] / "training/docs/gpu_acceptance.json"
 
 
-FENCE = re.compile(r"\s{0,3}(```|~~~)")
-HEADING = re.compile(r"#{1,2}(\s|$)")
+class Invalid(ValueError):
+    """The acceptance file does not have the documented shape."""
 
 
-def prose(text: str) -> list[str]:
-    """The document's lines outside fenced code blocks (``` or ~~~). Sample
-    output quoted in an entry is not the entry's own words: a fenced line never
-    accepts an image, and a fenced heading never ends an entry."""
-    lines: list[str] = []
-    fence: str | None = None
-    for line in text.splitlines():
-        m = FENCE.match(line)
-        if fence is None and m:
-            fence = m.group(1)
-        elif fence is not None and m and m.group(1) == fence:
-            fence = None
-        elif fence is None:
-            lines.append(line)
-    return lines
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
+    keys = [k for k, _ in pairs]
+    dup = {k for k in keys if keys.count(k) > 1}
+    if dup:
+        raise Invalid(f"duplicate keys {sorted(dup)}")
+    return dict(pairs)
 
 
-def section(text: str, exp_id: str) -> list[str] | None:
-    """The prose lines of ``exp_id``'s entry, heading included, or ``None``."""
-    lines = prose(text)
-    start = re.compile(r"##\s+" + re.escape(exp_id) + ":")
-    for i, line in enumerate(lines):
-        if start.match(line):
-            end = next(
-                (j for j in range(i + 1, len(lines)) if HEADING.match(lines[j])),
-                len(lines),
+def load(text: str) -> list[dict]:
+    """Parse and validate the acceptance file; raise Invalid on any defect."""
+    try:
+        entries = json.loads(text, object_pairs_hook=_no_duplicate_keys)
+    except json.JSONDecodeError as e:
+        raise Invalid(f"not JSON: {e}") from e
+    if not isinstance(entries, list):
+        raise Invalid("the file must hold a list of entries")
+    seen: set[tuple[str, str]] = set()
+    for n, e in enumerate(entries):
+        where = f"entry {n}"
+        if not isinstance(e, dict):
+            raise Invalid(f"{where}: not an object")
+        if set(e) != KEYS:
+            raise Invalid(
+                f"{where}: keys must be exactly {sorted(KEYS)}, not {sorted(e)}"
             )
-            return lines[i:end]
-    return None
+        if not isinstance(e["exp"], str) or not EXP_ID.fullmatch(e["exp"]):
+            raise Invalid(f"{where}: exp must be an EXP-... id")
+        if not isinstance(e["digest"], str) or not DIGEST.fullmatch(e["digest"]):
+            raise Invalid(f"{where}: digest must be sha256:<64 lowercase hex>")
+        if e["result"] not in RESULTS:
+            raise Invalid(f"{where}: result must be one of {sorted(RESULTS)}")
+        if not isinstance(e["provider"], str) or not e["provider"]:
+            raise Invalid(f"{where}: provider must be a provider name")
+        models = e["models"]
+        if (
+            not isinstance(models, list)
+            or not models
+            or not all(isinstance(m, str) and m for m in models)
+            or len(set(models)) != len(models)
+        ):
+            raise Invalid(f"{where}: models must be a list of distinct names")
+        try:
+            date.fromisoformat(e["date"])
+        except (TypeError, ValueError):
+            raise Invalid(f"{where}: date must be YYYY-MM-DD") from None
+        key = (e["exp"], e["digest"])
+        if key in seen:
+            raise Invalid(f"{where}: {key[0]} records {key[1]} more than once")
+        seen.add(key)
+    return entries
 
 
 def check(text: str, exp_id: str, digest: str) -> str | None:
-    """Why ``exp_id`` does not accept ``digest``, or ``None`` when it does."""
+    """None when the file accepts ``digest`` under ``exp_id``; else the reason."""
     if not EXP_ID.fullmatch(exp_id):
-        return f"not an EXPERIMENTS.md id: {exp_id!r}"
+        return f"evidence must be an EXP-... id, not {exp_id!r}"
     if not DIGEST.fullmatch(digest):
-        return f"not a full sha256 image digest: {digest!r}"
-    lines = section(text, exp_id)
-    if lines is None:
-        return f"{exp_id} is not in EXPERIMENTS.md"
-    if f"GPU acceptance: PASS {digest}" not in (line.strip() for line in lines):
-        return f"{exp_id} has no line 'GPU acceptance: PASS {digest}'"
+        return f"not an image digest: {digest!r}"
+    try:
+        entries = load(text)
+    except Invalid as e:
+        return f"the acceptance file is invalid: {e}"
+    found = [e for e in entries if e["exp"] == exp_id and e["digest"] == digest]
+    if not found:
+        return f"no acceptance of {digest} recorded under {exp_id}"
+    (entry,) = found
+    if entry["result"] != "PASS":
+        return f"{exp_id} records {digest} as {entry['result']}"
+    if entry["provider"] != PROVIDER:
+        return f"{exp_id} ran on {entry['provider']}, not {PROVIDER}"
+    missing = REQUIRED_MODELS - set(entry["models"])
+    if missing:
+        return f"{exp_id} does not show {sorted(missing)} on {PROVIDER}"
     return None
 
 
@@ -79,13 +125,17 @@ def main(argv: list[str]) -> int:
     if len(argv) not in (2, 3):
         print(__doc__, file=sys.stderr)
         return 2
-    exp_id, digest = argv[0], argv[1]
     path = Path(argv[2]) if len(argv) == 3 else DEFAULT_FILE
-    reason = check(path.read_text(encoding="utf-8"), exp_id, digest)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"cannot read {path}: {e}", file=sys.stderr)
+        return 1
+    reason = check(text, argv[0], argv[1])
     if reason:
         print(reason, file=sys.stderr)
         return 1
-    print(f"{exp_id} accepts {digest}")
+    print(f"{argv[0]} accepts {argv[1]}")
     return 0
 
 

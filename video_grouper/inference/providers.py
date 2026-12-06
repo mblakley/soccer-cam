@@ -173,8 +173,8 @@ def nvidia_gpu_visible() -> bool:
 CPU_IMAGE_ON_NVIDIA = (
     "An NVIDIA GPU is available, but this is the CPU-only build of soccer-cam (the "
     "default Docker image). Switch to the CUDA image (mblakley/soccer-cam:latest-cuda) and "
-    "recreate the container; if that tag is not on Docker Hub yet, keep this image "
-    "until it is."
+    "recreate the container. Until that tag is on Docker Hub, build the CUDA variant "
+    "yourself (VARIANT: cuda) or keep this image on the CPU."
 )
 
 

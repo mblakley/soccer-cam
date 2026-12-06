@@ -268,7 +268,8 @@ def execution_status(
             "An NVIDIA GPU is available, but this is the CPU-only build of soccer-cam "
             "(the default Docker image), so ball detection runs on the CPU. Switch to "
             "the CUDA image (mblakley/soccer-cam:latest-cuda) and recreate the container "
-            "(if that tag is not on Docker Hub yet, keep this image until it is). "
+            "(until that tag is on Docker Hub, build the CUDA variant yourself, "
+            "VARIANT: cuda, or keep this image on the CPU). "
             "Detection still works but is many times slower on the CPU."
         )
     elif no_gpu_runtime:

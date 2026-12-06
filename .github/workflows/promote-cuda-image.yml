@@ -14,18 +14,34 @@ on:
         required: true
         default: cuda-candidate
       evidence:
-        description: "The recorded GPU run that accepted it: an EXPERIMENTS.md id (EXP-...)"
+        description: "The recorded GPU run that accepted it: its exp id in training/docs/gpu_acceptance.json (EXP-...)"
         required: true
       version:
         description: "Release version to tag as <version>-cuda as well (optional, e.g. 0.6.0)"
         required: false
         default: ""
+      rollback:
+        description: "Allow pointing latest-cuda at an image older than the one it holds"
+        type: boolean
+        required: false
+        default: false
+
+defaults:
+  run:
+    shell: bash
+
+# One promotion at a time; a second waits instead of interleaving its writes.
+concurrency:
+  group: promote-cuda-image
+  cancel-in-progress: false
 
 jobs:
   promote:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0  # commit ancestry, for the newer-image check
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v4
@@ -50,15 +66,16 @@ jobs:
         if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::could not resolve $ref"; exit 1; fi
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-    # The evidence must be a recorded experiment in this repository whose entry
-    # holds the line `GPU acceptance: PASS <this image's digest>`
+    # The evidence must be an entry of training/docs/gpu_acceptance.json, a
+    # validated JSON file, that records this exact digest as a PASS on CUDA for
+    # every shipped model under the given experiment id
     # (scripts/check_gpu_acceptance.py; tests/test_check_gpu_acceptance.py).
     - name: Check the evidence
       env:
         EVIDENCE: ${{ inputs.evidence }}
         DIGEST: ${{ steps.image.outputs.digest }}
       run: |
-        python3 scripts/check_gpu_acceptance.py "$EVIDENCE" "$DIGEST" training/docs/EXPERIMENTS.md
+        python3 scripts/check_gpu_acceptance.py "$EVIDENCE" "$DIGEST" training/docs/gpu_acceptance.json
         echo "evidence: $EVIDENCE accepts $DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Point latest-cuda at the accepted image
@@ -67,12 +84,14 @@ jobs:
         SOURCE: ${{ inputs.source }}
         DIGEST: ${{ steps.image.outputs.digest }}
         VERSION: ${{ inputs.version }}
+        ROLLBACK: ${{ inputs.rollback }}
       run: |
-        tags=(-t "$REPO:latest-cuda")
-        if [ -n "$VERSION" ]; then tags+=(-t "$REPO:$VERSION-cuda"); fi
-        # --prefer-index=false: latest-cuda is the accepted manifest itself, so
-        # it has the digest the evidence names.
-        docker buildx imagetools create --prefer-index=false "${tags[@]}" "$REPO@$DIGEST"
-        moved=$(docker buildx imagetools inspect "$REPO:latest-cuda" --format '{{json .Manifest.Digest}}' | tr -d '"')
-        if [ "$moved" != "$DIGEST" ]; then echo "::error::latest-cuda is $moved, not $DIGEST"; exit 1; fi
-        echo "latest-cuda${VERSION:+, $VERSION-cuda} <- $REPO:$SOURCE ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"
+        if [ -n "$VERSION" ] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::version must be like 0.6.0"; exit 1; fi
+        # The commit the accepted image was built from (its revision label).
+        revision=$(docker buildx imagetools inspect "$REPO@$DIGEST" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' | tr -d '"[:space:]')
+        if ! [[ "$revision" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::$DIGEST carries no revision label: '$revision'"; exit 1; fi
+        tags=("latest-cuda=$DIGEST")
+        if [ -n "$VERSION" ]; then tags+=("$VERSION-cuda=$DIGEST"); fi
+        if [ "$ROLLBACK" = true ]; then older=allow; else older=fail; fi
+        bash scripts/move_image_tags.sh --older="$older" "$REPO" "$revision" "${tags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+        echo "($REPO:$SOURCE, built from $revision)" >> "$GITHUB_STEP_SUMMARY"
