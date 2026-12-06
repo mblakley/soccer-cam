@@ -2116,8 +2116,8 @@ Dahua); all Reolink are right_side_up.
 ## Key commands
 
 ```bash
-uv run python -m training.pipeline status      # pipeline state
-uv run python -m training.pipeline games        # game list
-uv run python -m training.pipeline events       # last 6h event log
-uv run python -m training.pipeline enqueue tile --game GAME_ID --priority 30
+uv run --no-sync python -m training.pipeline status      # pipeline state
+uv run --no-sync python -m training.pipeline games        # game list
+uv run --no-sync python -m training.pipeline events       # last 6h event log
+uv run --no-sync python -m training.pipeline enqueue tile --game GAME_ID --priority 30
 ```

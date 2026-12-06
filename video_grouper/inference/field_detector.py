@@ -40,12 +40,18 @@ INPUT_H = 384
 
 
 def create_field_session(
-    model_path: Path, use_gpu: bool = True
+    model_path: Path,
+    use_gpu: bool = True,
+    *,
+    sess_options: ort.SessionOptions | None = None,
 ) -> ort.InferenceSession:
-    """Create an ONNX inference session for the field keypoint model."""
+    """Create an ONNX inference session for the field keypoint model.
+    ``sess_options`` from ``ball_detector.placement_session_options`` records
+    which provider runs each node of the first inference."""
     available = ort.get_available_providers()
     providers = session_providers(available, use_gpu)
-    sess = ort.InferenceSession(str(model_path), providers=providers)
+    extra = {"sess_options": sess_options} if sess_options is not None else {}
+    sess = ort.InferenceSession(str(model_path), providers=providers, **extra)
     logger.info("field detect: ONNX session using %s", sess.get_providers())
     status = field_session_status(sess, use_gpu)
     if status["gpu_fallback"]:
@@ -54,7 +60,10 @@ def create_field_session(
 
 
 def field_session_status(
-    sess: ort.InferenceSession, use_gpu: bool = True, reset_during_run: bool = False
+    sess: ort.InferenceSession,
+    use_gpu: bool = True,
+    reset_during_run: bool = False,
+    placement: dict | None = None,
 ) -> dict:
     """Where the field session runs (``providers.session_status``)."""
     return session_status(
@@ -63,6 +72,7 @@ def field_session_status(
         ort.get_available_providers(),
         use_gpu,
         reset_during_run=reset_during_run,
+        placement=placement,
     )
 
 

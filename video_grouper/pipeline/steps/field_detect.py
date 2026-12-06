@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -39,6 +40,11 @@ from pydantic import BaseModel, field_validator
 # Top-level import: pulls in onnxruntime/cv2. In a bundle without the inference
 # stack importing this module fails and register_steps' try/except omits the
 # step — the intended behaviour (same as detect).
+from video_grouper.inference.ball_detector import (
+    discard_placement_trace,
+    node_placement,
+    placement_session_options,
+)
 from video_grouper.inference.field_detector import (
     _infer_keypoints,
     aggregate_keypoints,
@@ -190,12 +196,15 @@ def _detect_field_polygon(
 
 
 def _session_status(
-    session: Any, use_gpu: bool, reset_during_run: bool = False
+    session: Any,
+    use_gpu: bool,
+    reset_during_run: bool = False,
+    placement: dict | None = None,
 ) -> dict | None:
     """Where the field session runs, or ``None`` for a stand-in without providers."""
     if not callable(getattr(session, "get_providers", None)):
         return None
-    return field_session_status(session, use_gpu, reset_during_run)
+    return field_session_status(session, use_gpu, reset_during_run, placement)
 
 
 class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
@@ -212,9 +221,31 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
         in_path = Path(cast(str, manifest.get("input_path")))
 
         use_gpu = cfg.device.strip().lower() != "cpu"
+        # Which provider ran each node of the first inference: a GPU provider
+        # can stay registered while the nodes run on the CPU.
+        opts = placement_session_options() if use_gpu else None
+        try:
+            return await self._run(manifest, ctx, in_path, use_gpu, opts)
+        finally:
+            discard_placement_trace(opts)
+
+    async def _run(
+        self,
+        manifest: PipelineManifest,
+        ctx: StepContext,
+        in_path: Path,
+        use_gpu: bool,
+        opts,
+    ) -> bool:
+        cfg = self.config
         if cfg.model_path:
             session = await asyncio.to_thread(
-                create_field_session, Path(cfg.model_path), use_gpu
+                partial(
+                    create_field_session,
+                    Path(cfg.model_path),
+                    use_gpu,
+                    sess_options=opts,
+                )
             )
             source = "model_path"
         elif cfg.model_key:
@@ -226,21 +257,33 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
                 cfg.field_detect_pipeline_version,
                 ctx,
                 use_gpu,
+                opts,
             )
             source = "model_key"
         else:
             path = await self._fetch_public_model(ctx)
-            session = await asyncio.to_thread(create_field_session, path, use_gpu)
+            session = await asyncio.to_thread(
+                partial(create_field_session, path, use_gpu, sess_options=opts)
+            )
             source = "public"
 
         status = _session_status(session, use_gpu)
+        placement: dict | None = None
+        placed = opts is None
 
         def after_run() -> None:
-            nonlocal status
-            now = _session_status(session, use_gpu, reset_during_run=True)
-            if status is not None and now is not None:
-                if now["providers"] != status["providers"]:
-                    status = now
+            nonlocal status, placement, placed
+            if status is None:
+                return
+            changed = list(session.get_providers()) != status["providers"]
+            if not placed:
+                placed = True
+                placement = node_placement(session)  # ends profiling
+            elif not changed:
+                return
+            status = _session_status(
+                session, use_gpu, reset_during_run=changed, placement=placement
+            )
 
         try:
             result = await asyncio.to_thread(

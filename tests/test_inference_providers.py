@@ -234,11 +234,13 @@ def test_installed_windows_runtime_offers_directml():
     assert report["directml_dll"] == "loaded"
 
 
-def test_phase_sessions_never_run_concurrently():
+def test_phase_sessions_never_run_concurrently(monkeypatch):
     """DirectML allows one ``run`` at a time per session; the pipeline's phase step and
-    game-start detection share the cached session from worker threads."""
+    game-start detection share the cached session from worker threads.
+
+    No timing: the first run waits until the second thread has contended for the
+    session lock (or, without the lock, has entered ``run`` beside it)."""
     import threading
-    import time
 
     import numpy as np
 
@@ -246,6 +248,24 @@ def test_phase_sessions_never_run_concurrently():
 
     state = {"active": 0, "max": 0}
     guard = threading.Lock()
+    contended = threading.Event()
+
+    class _Watched:
+        """The session lock, telling the test when a second caller waits on it."""
+
+        def __init__(self):
+            self.lock = threading.Lock()
+
+        def __enter__(self):
+            if not self.lock.acquire(blocking=False):
+                contended.set()
+                self.lock.acquire()
+            return self
+
+        def __exit__(self, *_exc):
+            self.lock.release()
+
+    monkeypatch.setattr(phase_detector, "_SESS_LOCK", _Watched())
 
     class _Session:
         def get_inputs(self):
@@ -255,7 +275,9 @@ def test_phase_sessions_never_run_concurrently():
             with guard:
                 state["active"] += 1
                 state["max"] = max(state["max"], state["active"])
-            time.sleep(0.02)
+                if state["active"] > 1:
+                    contended.set()
+            assert contended.wait(60)  # set at once, by the other thread
             with guard:
                 state["active"] -= 1
             return [np.zeros((1, 0, 6), np.float32)]
@@ -263,10 +285,8 @@ def test_phase_sessions_never_run_concurrently():
     session = _Session()
     frame = np.zeros((64, 128, 3), np.uint8)
     threads = [
-        threading.Thread(
-            target=lambda: [phase_detector.persons(frame, session) for _ in range(5)]
-        )
-        for _ in range(4)
+        threading.Thread(target=phase_detector.persons, args=(frame, session))
+        for _ in range(2)
     ]
     for t in threads:
         t.start()
@@ -354,7 +374,7 @@ def test_phase_status_is_per_recording_not_per_model(monkeypatch):
     """Two recordings share the cached session (the phase step and game-start
     detection). A reset during B's run after A has finished is B's, and A keeps
     what its own runs saw; a reset on a later frame is caught too."""
-    import threading
+    import contextvars
 
     import numpy as np
 
@@ -367,33 +387,22 @@ def test_phase_status_is_per_recording_not_per_model(monkeypatch):
     monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: shared)
     monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
     frame = np.zeros((64, 128, 3), np.uint8)
-    a_done, b_reset = threading.Event(), threading.Event()
     a_run: dict = {}
     b_run: dict = {}
+    # Each recording in its own context (as its own worker thread has), run in
+    # a fixed interleaving: B's first frame, then A, then B's second frame.
+    recording_a, recording_b = contextvars.copy_context(), contextvars.copy_context()
+    recording_a.run(phase_detector._RUN.set, a_run)
+    recording_b.run(phase_detector._RUN.set, b_run)
 
-    def recording_a():
-        with phase_detector.track_execution(a_run):
-            s = phase_detector.sess("person.onnx")
-            phase_detector.persons(frame, s)
-            phase_detector.persons(frame, s)
-        a_done.set()
+    def run_frame():
+        phase_detector.persons(frame, phase_detector.sess("person.onnx"))
 
-    def recording_b():
-        with phase_detector.track_execution(b_run):
-            s = phase_detector.sess("person.onnx")
-            phase_detector.persons(frame, s)  # frame one on the GPU
-            a_done.wait(5)
-            shared.after = [CPU]  # ONNX Runtime resets it on frame two
-            phase_detector.persons(frame, s)
-        b_reset.set()
-
-    tb = threading.Thread(target=recording_b)
-    ta = threading.Thread(target=recording_a)
-    tb.start()
-    ta.start()
-    ta.join(5)
-    tb.join(5)
-    assert b_reset.is_set()
+    recording_b.run(run_frame)  # frame one on the GPU
+    recording_a.run(run_frame)
+    recording_a.run(run_frame)
+    shared.after = [CPU]  # ONNX Runtime resets it on B's frame two
+    recording_b.run(run_frame)
     assert phase_detector.execution_of(a_run)["gpu_fallback"] is False
     b = phase_detector.execution_of(b_run)
     assert b["gpu_fallback"] is True and "failed during inference" in b["warning"]
@@ -409,6 +418,7 @@ def test_session_status_at_creation_and_after_a_reset():
         "requested_gpu": [DML],
         "gpu_fallback": True,
         "warning": st["warning"],
+        "cause": "not_started",
     }
     assert "could not start" in st["warning"]
     reset = providers.session_status(
@@ -461,7 +471,16 @@ def test_server_entry_points_never_sync_the_environment():
                 offenders.append(f"{path.relative_to(root)}:{n}")
     # Commands the tools print or document (repair commands, usage lines): an
     # operator pastes them on the server, so they must not sync either.
-    for pattern in ("*.py", "*.ps1", "*.sh", "*.bat", "*.toml", "*.yaml", "*.yml"):
+    for pattern in (
+        "*.py",
+        "*.ps1",
+        "*.sh",
+        "*.bat",
+        "*.toml",
+        "*.yaml",
+        "*.yml",
+        "*.md",
+    ):
         for path in (root / "training").rglob(pattern):
             text = path.read_text(encoding="utf-8", errors="replace")
             for n, line in enumerate(text.splitlines(), 1):
@@ -523,3 +542,45 @@ def test_labeling_refuses_two_onnxruntime_builds(monkeypatch, standalone):
 
 def test_this_environment_has_one_onnxruntime_build():
     assert len(providers.installed_onnxruntime_builds()) == 1
+
+
+def test_a_registered_gpu_provider_whose_nodes_ran_on_the_cpu_is_a_fallback():
+    session = MagicMock()
+    session.get_providers.return_value = [DML, CPU]
+    on_cpu = {"nodes": {CPU: 30, DML: 2}, "cpu_compute_share": 0.9}
+    st = providers.session_status(
+        "field detect", session, DIRECTML_BUILD, placement=on_cpu
+    )
+    assert st["gpu_fallback"] is True and st["cause"] == "nodes_on_cpu"
+    assert st["placement"] == on_cpu
+    on_gpu = {"nodes": {CPU: 3, DML: 30}, "cpu_compute_share": 0.0}
+    assert (
+        providers.session_status(
+            "field detect", session, DIRECTML_BUILD, placement=on_gpu
+        )["gpu_fallback"]
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_fallback_alert_is_sent_per_cause(monkeypatch, tmp_path):
+    """A session that could not start the GPU and one reset during a run are
+    two causes, so two alerts, even with the same providers."""
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    sent = []
+
+    async def notify(title, message):
+        sent.append(title)
+        return True
+
+    base = {"gpu_fallback": True, "requested_gpu": [DML], "providers": [CPU]}
+    from video_grouper.pipeline.base import StepContext
+
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    for cause in ("not_started", "reset_during_run", "reset_during_run"):
+        await gpu_fallback.report(ctx, "phase", {**base, "cause": cause}, "rec")
+    assert len(sent) == 2

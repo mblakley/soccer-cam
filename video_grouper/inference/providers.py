@@ -128,27 +128,68 @@ def runtime_report() -> dict:
     return report
 
 
+# A GPU run with more than this share of its compute nodes on the CPU is reported
+# as a fallback, for every model. Every node on a GPU provider counts as compute:
+# providers fuse whole partitions into one node.
+MAX_CPU_COMPUTE_SHARE = 0.5
+
+
+def nodes_on_cpu(placement: dict | None, requested: Sequence[str]) -> bool:
+    """Whether a GPU provider stayed registered while the nodes ran on the CPU:
+    no node on a requested GPU provider, or most compute nodes on the CPU.
+    ``placement`` is ``ball_detector.node_placement``'s reading of the first
+    inference (``None``: not checked)."""
+    return (
+        placement is not None
+        and bool(requested)
+        and (
+            not any(placement["nodes"].get(p) for p in requested)
+            or placement["cpu_compute_share"] > MAX_CPU_COMPUTE_SHARE
+        )
+    )
+
+
 def session_status(
     model: str,
     session: Any,
     available: Sequence[str],
     use_gpu: bool = True,
     reset_during_run: bool = False,
+    placement: dict | None = None,
 ) -> dict:
     """Where ``session`` runs, as recorded for the dashboard and the step output:
     ``{"model", "providers", "requested_gpu", "gpu_fallback"}``, plus ``"warning"``
-    when a GPU was wanted and the session is on the CPU.
+    and ``"cause"`` when a GPU was wanted and the session is on the CPU, and
+    ``"placement"`` when given.
 
     ``reset_during_run``: the session started on the GPU and ONNX Runtime moved it
     to the CPU after a failed run (its Python ``run`` does that without raising).
+    ``placement``: which provider ran each node of the first inference; a GPU
+    provider that is registered but ran little of the compute is a fallback too.
+
+    ``cause`` says which: ``no_gpu_runtime`` (the build has no GPU provider),
+    ``not_started`` (the GPU provider did not start), ``reset_during_run``, or
+    ``nodes_on_cpu``.
     """
     requested = gpu_providers(available) if use_gpu else []
     active = list(session.get_providers())
     note = fallback_note(model, session, available, use_gpu)
+    cause = None
+    if note:
+        cause = "no_gpu_runtime" if not requested else "not_started"
     if note and reset_during_run:
+        cause = "reset_during_run"
         note = (
             f"{model}: {', '.join(requested)} failed during inference and ONNX Runtime "
             f"moved the session to {', '.join(active)}"
+        )
+    if note is None and nodes_on_cpu(placement, requested):
+        assert placement is not None
+        cause = "nodes_on_cpu"
+        note = (
+            f"{model}: {', '.join(requested)} is registered, but "
+            f"{placement['cpu_compute_share']:.0%} of the compute ran on the CPU "
+            f"(nodes by provider: {placement['nodes']})"
         )
     status: dict = {
         "model": model,
@@ -158,6 +199,9 @@ def session_status(
     }
     if note:
         status["warning"] = note
+        status["cause"] = cause
+    if placement is not None:
+        status["placement"] = placement
     return status
 
 

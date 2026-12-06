@@ -163,11 +163,20 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         # pushed, so no other decode of the game saves phases in between.
         hold = await decode_lock.wait_hold(str(ctx.group_dir), "phase_detect")
         try:
-            return await self._detect_and_save(
-                manifest, ctx, in_path, hold, detect, run
-            )
+            try:
+                return await self._detect_and_save(
+                    manifest, ctx, in_path, hold, detect, run
+                )
+            finally:
+                hold.release_at("caller")
         finally:
-            hold.release_at("caller")
+            # Where the person model ran: a CPU fallback is reported, not fatal.
+            # After the phases are written, saved and pushed, and after the
+            # game's lock is let go (an alert waits on the network); also when
+            # the decode raised. Recorded by the decode thread, under the lock.
+            await gpu_fallback.report(
+                ctx, "phase", execution_of(run), ctx.group_dir.name, record=False
+            )
 
     async def _detect_and_save(
         self,
@@ -178,7 +187,6 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         detect,
         run: dict,
     ) -> bool:
-        status: dict | None = None
         try:
             result = await decode_lock.run_holding(hold, detect)
             payload = _build_payload(result)
@@ -198,13 +206,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 "times": {},
                 "reasons": ["no_person_model"],
             }
-        finally:
-            # Where the person model ran (a CPU fallback is reported, not fatal);
-            # recorded by the decode thread.
-            status = execution_of(run)
-            await gpu_fallback.report(
-                ctx, "phase", status, ctx.group_dir.name, record=False
-            )
+        status = execution_of(run)
         if status is not None:
             payload["execution"] = status
 

@@ -24,7 +24,7 @@ would stay on the camera manager's phone or tablet, as it does on their PC.
 
 | stage | how it would run on the phone | estimate | evidence |
 |---|---|---|---|
-| detection, full frame (60 tiles) | B (RF-DETR Small, 512 tiles) on the NPU through ONNX Runtime's QNN provider | 8 Elite 8-11 h; 8 Gen 3 about 15 h | EXP-DEV-3: published 15-21 ms (8 Elite) and 29 ms (8 Gen 3) per tile, x60 x1.15 x26,285 |
+| detection, full frame (60 tiles) | model B (512 tiles) on the NPU through ONNX Runtime's QNN provider | 8 Elite 8-11 h; 8 Gen 3 about 15 h | EXP-DEV-3: published 15-21 ms (8 Elite) and 29 ms (8 Gen 3) per tile, x60 x1.15 x26,285 |
 | detection, tracked tiles (10-14) | same, on the tracked windows | 8 Elite 1.3-2.5 h; 8 Gen 3 2.4-3.4 h | same per-tile times; tile counts from EXP-DEV-5 / EXP-BALL-75 (in-frame share not yet confirmed) |
 | decode, twice (detection, render) | MediaCodec hardware HEVC decode | about 0.3-0.6 h each if the decoder accepts 7680x2160 (see risks) | 8 Elite brief: "8K HDR video playback @ 60 FPS"; our stream is 323 Mpixel/s, a sixth of 8K60 and a third of 8K30. 8 Gen 3 brief gives no playback resolution |
 | selection + camera plan | whole-game Viterbi + RTS smoother, learned selector | minutes | EXP-DEV-5: 107 s on the laptop CPU |
@@ -130,8 +130,9 @@ Every model path (ball, field outline, phase, licensed models) asks for the same
 `video_grouper/inference/providers.py`, one GPU provider plus the CPU (ONNX Runtime refuses
 DirectML combined with another GPU provider). For **ball detection**, when the requested GPU
 provider does not run, the dashboard banner, the NTFY alert and `detections.json` say CPU
-(DECISIONS 2026-12-04). The field outline and phase models log their provider and a warning when
-they fall back. DirectML asks for the high-performance hardware GPU (`performance_preference`,
+(DECISIONS 2026-12-04). The field outline and phase models are reported the same way (the
+banner, one alert per cause, their own output and the recording's record), including a GPU
+provider that stays registered while the first run's nodes go to the CPU (DECISIONS 2026-12-05). DirectML asks for the high-performance hardware GPU (`performance_preference`,
 `device_filter`), so a laptop with an integrated and a discrete GPU uses the discrete one; that
 choice is untested here (this laptop has one GPU), and the report does not yet name the adapter.
 
@@ -168,7 +169,7 @@ CUDA.
 4. **Windows on Arm (Snapdragon X).** onnxruntime-directml publishes x64 wheels only (1.24.4:
    `win_amd64`), and the installer is x64, so on Arm it runs under emulation, with DirectML from the
    x64 build. A native Arm64 build would need the QNN provider (onnxruntime-qnn, Arm64 Python) for
-   the NPU, which is where the published RF-DETR numbers are (EXP-DEV-3: X Elite 32-39 ms per tile).
+   the NPU, which is where the published numbers for model B's architecture are (EXP-DEV-3: X Elite 32-39 ms per tile).
    Feasibility only.
 
 ## 4. Video decode and encode per vendor

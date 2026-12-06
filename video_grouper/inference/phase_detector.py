@@ -183,34 +183,82 @@ def sess(model_path):
     with _SESS_LOCK:
         s = _SESS_CACHE.get(model_path)
         if s is None:
+            from video_grouper.inference.ball_detector import (
+                discard_placement_trace,
+                placement_session_options,
+            )
+
             available = ort.get_available_providers()
-            s = ort.InferenceSession(model_path, providers=session_providers(available))
+            providers = session_providers(available)
+            # Which provider runs each node of the first inference: a GPU
+            # provider can stay registered while the nodes run on the CPU.
+            opts = placement_session_options() if len(providers) > 1 else None
+            extra = {"sess_options": opts} if opts is not None else {}
+            try:
+                s = ort.InferenceSession(model_path, providers=providers, **extra)
+            except BaseException:
+                discard_placement_trace(opts)  # no session to read it from
+                raise
             log.info("phase detect: ONNX session using %s", s.get_providers())
             status = session_status(_MODEL, s, available)
             if status["gpu_fallback"]:
                 log.warning("%s", status["warning"])
             _SESS_CACHE[model_path] = s
-            _SESS_INFO[s] = {"available": list(available), "status": status}
+            _SESS_INFO[s] = {
+                "available": list(available),
+                "status": status,
+                "opts": opts,
+            }
         _note_run(s)
     return s
 
 
-def _check_after_run(session) -> None:
+def _check_after_run(session, raised: bool = False) -> None:
     """Called under ``_SESS_LOCK`` after every run, and after a run that raised.
 
     ONNX Runtime's Python ``run`` resets a session to the CPU after a GPU provider
     fails and retries without raising, so the providers are re-read here, and the
-    caller's own record is updated. A session that lost its GPU is dropped from the
-    cache: the next recording gets a fresh session (and the GPU, if it works again).
+    caller's own record is updated. After the first run, which provider ran each
+    node is read too (a GPU provider can stay registered while the nodes run on
+    the CPU). A session that lost its GPU, or whose run raised (a GPU removed or
+    reset under DirectML fails every later run), is dropped from the cache: the
+    next recording gets a fresh session (and the GPU, if it works again).
     """
     info = _SESS_INFO.get(session)
     if info is None:  # not a session made by ``sess``
         return
-    if list(session.get_providers()) != info["status"]["providers"]:
-        new = session_status(_MODEL, session, info["available"], reset_during_run=True)
-        info["status"] = new
-        if new["gpu_fallback"]:
-            log.warning("%s; it is recreated for the next recording", new["warning"])
+    changed = list(session.get_providers()) != info["status"]["providers"]
+    placement = info["status"].get("placement")
+    if info.get("opts") is not None:
+        from video_grouper.inference.ball_detector import (
+            discard_placement_trace,
+            node_placement,
+        )
+
+        placement = node_placement(session)  # ends profiling
+        discard_placement_trace(info["opts"])
+        info["opts"] = None
+    else:
+        placement = info["status"].get("placement")
+    if changed or placement is not info["status"].get("placement"):
+        info["status"] = session_status(
+            _MODEL,
+            session,
+            info["available"],
+            reset_during_run=changed,
+            placement=placement,
+        )
+    drop = raised or info["status"]["gpu_fallback"]
+    if drop and any(cached is session for cached in _SESS_CACHE.values()):
+        if info["status"]["gpu_fallback"]:
+            log.warning(
+                "%s; it is recreated for the next recording", info["status"]["warning"]
+            )
+        else:
+            log.warning(
+                "%s: a run failed; the session is recreated for the next recording",
+                _MODEL,
+            )
         for path, cached in list(_SESS_CACHE.items()):
             if cached is session:
                 del _SESS_CACHE[path]
@@ -228,10 +276,12 @@ def persons(frame, session, thr=0.30):
     blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
     s = session
     with _SESS_LOCK:
+        ran = False
         try:
             out = s.run(None, {s.get_inputs()[0].name: blob})[0][0]
+            ran = True
         finally:
-            _check_after_run(s)
+            _check_after_run(s, raised=not ran)
     res = []
     for row in out:
         x1, y1, x2, y2, conf, cls = row[:6]
