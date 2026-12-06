@@ -118,6 +118,32 @@ def weights_sha256(weights: str | None) -> str | None:
     return h.hexdigest()
 
 
+def model_device(obj, depth: int = 4) -> str | None:
+    """The device of a model's first parameter, found on ``obj`` or its nested ``.model``
+    attributes (libraries wrap the torch module); None if no parameter is found."""
+    for _ in range(depth + 1):
+        params = getattr(obj, "parameters", None)
+        if callable(params):
+            try:
+                return str(next(iter(params())).device)
+            except (StopIteration, TypeError):
+                pass
+        obj = getattr(obj, "model", None)
+        if obj is None:
+            return None
+    return None
+
+
+def require_device(lab, want: str) -> None:
+    """Refuse unless the labeler's model actually sits on ``want`` (e.g. cuda): a library that
+    silently places the model on the CPU is a fallback, not allowed in a certified run."""
+    got = model_device(getattr(lab, "model", None))
+    if got is None or not got.startswith(want):
+        raise SystemExit(
+            f"--device {want}: the model is on {got or 'an unknown device'}"
+        )
+
+
 def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
     """Producer record for a labeler whose library loads ``weights`` itself: hashed before and
     after the load (the bytes cannot be hashed on the library's own read), refused if they
@@ -164,7 +190,9 @@ class RFDETRLabeler:
             "rfdetr",
             variant=variant,
             floor=floor,
-            device=str(getattr(self.model, "device", device)),
+            # the device the model's parameters are on (None if not found), not the request
+            device=model_device(self.model),
+            device_requested=device,
             library_version=getattr(rfdetr, "__version__", None),
         )
 
@@ -496,8 +524,10 @@ class GDINOLabeler(_HFTextLabeler):
 
 # factories take (floor, weights, variant); weights = a fine-tuned checkpoint (detector arms)
 LABELERS = {
-    "rfdetr": lambda floor, w=None, v="Base": RFDETRLabeler(floor, w, v),
-    "dfine": lambda floor, w=None, v=None: DFINELabeler(floor, w),
+    "rfdetr": lambda floor, w=None, v="Base", device=None: RFDETRLabeler(
+        floor, w, v, device
+    ),
+    "dfine": lambda floor, w=None, v=None, device=None: DFINELabeler(floor, w, device),
     "yolox": lambda floor, w=None, v=None, allow_partial=False: YOLOXLabeler(
         floor, w, allow_partial=allow_partial
     ),
@@ -640,12 +670,23 @@ def cmd_propose(a) -> None:
             frames = frames[: a.max_frames]
     out = Path(a.out)
     meta_path = Path(str(out) + ".meta.json")
+    if a.device and a.labeler not in ("rfdetr", "dfine"):
+        raise SystemExit(f"--device is for rfdetr / dfine, not {a.labeler}")
     lab = LABELERS[a.labeler](
         a.floor,
         a.weights,
         a.variant,
         **({"allow_partial": True} if a.allow_partial_checkpoint else {}),
+        **({"device": a.device} if a.device else {}),
     )
+    if a.device:
+        require_device(lab, a.device)
+    if a.expect_weights_sha:
+        got = (getattr(lab, "provenance", None) or {}).get("weights_sha256")
+        if got != a.expect_weights_sha.lower():
+            raise SystemExit(
+                f"{a.weights}: sha256 {str(got)[:16]} is not the expected weights"
+            )
     if getattr(lab, "tile_px", None) and (a.tile != lab.tile_px or a.scale != 1.0):
         # train/serve parity: cut the tiles the model was trained on, at scale 1
         raise SystemExit(
@@ -688,7 +729,12 @@ def cmd_propose(a) -> None:
             if a.labeler == "yolox":
                 raise SystemExit(f"{out} has no {meta_path.name}; it cannot be resumed")
             # an older dump with no producer record (e.g. a gate item started before records
-            # existed): resumable, but never certified as produced by this run
+            # existed): resumable only when asked, and never certified as produced by this run
+            if not a.allow_legacy_resume:
+                raise SystemExit(
+                    f"{out} exists with no {meta_path.name}; refusing to resume it "
+                    "(--allow-legacy-resume resumes it uncertified)"
+                )
             meta |= {"legacy_resumed": True, "producer": None}
         else:
             try:
@@ -2259,6 +2305,22 @@ def main() -> None:
     p.add_argument("--floor", type=float, default=0.05)
     p.add_argument("--top-k", type=int, default=20)
     p.add_argument("--no-hwaccel", action="store_true")
+    p.add_argument(
+        "--device",
+        default=None,
+        help="rfdetr / dfine: put the model here and refuse unless it is (e.g. cuda); "
+        "default: the library's choice, recorded",
+    )
+    p.add_argument(
+        "--expect-weights-sha",
+        default=None,
+        help="refuse unless --weights hashes to this",
+    )
+    p.add_argument(
+        "--allow-legacy-resume",
+        action="store_true",
+        help="resume a dump with no producer record (marked legacy_resumed, never certified)",
+    )
     p.add_argument(
         "--verify-with",
         nargs="*",
