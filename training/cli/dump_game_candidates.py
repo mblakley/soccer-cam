@@ -55,6 +55,29 @@ def chunk_spans(grid: list[int], chunk: int) -> list[tuple[int, int, list[int]]]
     ]
 
 
+def require_resumable_out(out: Path, run_id: dict) -> None:
+    """Resume into ``out`` only a run of this game, checkpoint and parameters (its meta.json):
+    parts another run left there are never skipped as done and recorded as this game's."""
+    if not any(out.glob("part_*.pkl")):
+        return
+    mp = out / "meta.json"
+    prev = json.loads(mp.read_text(encoding="utf-8")) if mp.is_file() else {}
+    if {k: prev.get(k) for k in run_id} != run_id:
+        raise SystemExit(
+            f"{out}: holds parts of another run (game, checkpoint or parameters differ, "
+            "or no meta.json); use a new --out"
+        )
+
+
+def require_own_parts(out: Path, own: set[str]) -> list[Path]:
+    """The parts this run's spans name, refusing any other part in ``out``."""
+    parts = sorted(out.glob("part_*.pkl"))
+    extra = sorted(p.name for p in parts if p.name not in own)
+    if extra:
+        raise SystemExit(f"{out}: parts outside this run's spans {extra}; refusing")
+    return parts
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
@@ -176,6 +199,23 @@ def main() -> None:
 
         geo_plane = band_geo_plane(np.asarray(gj["field_polygon"], float), warp)
 
+    # resuming into --out: only a run of this game, checkpoint and parameters (its meta.json),
+    # never parts another run left there; at the end only this run's spans are recorded
+    run_id = {
+        "game_id": gj["game_id"],
+        "ckpt": str(args.ckpt),
+        "params": {
+            "stride": args.stride,
+            "top_k": args.top_k,
+            "thr": args.thr,
+            "min_distance": args.min_distance,
+            "stabilize": bool(args.stabilize),
+        },
+    }
+    require_resumable_out(out, run_id)
+    own = {f"part_{s:07d}_{e:07d}.pkl" for s, e, _w in spans}
+    # this run's identity, written before any chunk: a resumed run is checked against it
+    (out / "meta.json").write_text(json.dumps({**run_id, "complete": False}, indent=2))
     for start, end, frames_want in spans:
         part = out / f"part_{start:07d}_{end:07d}.pkl"
         if part.exists():
@@ -235,7 +275,8 @@ def main() -> None:
 
     import hashlib  # noqa: PLC0415
 
-    parts = sorted(out.glob("part_*.pkl"))
+    parts = require_own_parts(out, own)
+    # meta.json is written before the chunks too (resume identity), then completed here
     meta = {
         "schema": "fullgame_candidates/1",
         # the dump's own game, and each part's digest: a consumer binds parts to this game

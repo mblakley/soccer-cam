@@ -158,7 +158,9 @@ def _sidecar_lock(side: Path):
     while True:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
+        except (FileExistsError, PermissionError):
+            # Windows: a lock file pending deletion (still open elsewhere) refuses creation
+            # with access denied; waited for like a held lock
             if time.monotonic() - t0 > LOCK_TIMEOUT_S:
                 raise SystemExit(
                     f"{lock}: held for over {LOCK_TIMEOUT_S}s; another build is hashing "
@@ -242,6 +244,23 @@ def video_identity(path) -> dict:
     if f.is_symlink() or real.parent != Path(os.path.realpath(f.parent)):
         raise SystemExit(f"{f}: a linked recording ({real}); refusing")
     side = f.parent / MEDIA_DIGESTS
+    # the common case reads only: the latest row matches size, mtime and sample. Nothing is
+    # appended, so no lock is taken (a read-only share verifies too); anything else rescans,
+    # hashes and appends under the lock
+    st = f.stat()
+    sampled = _sampled_sha256(f, st.st_size)
+    rows = _media_rows(side, f.name)
+    if rows and (rows[-1]["size"], rows[-1]["mtime_ns"], rows[-1]["sampled"]) == (
+        st.st_size,
+        st.st_mtime_ns,
+        sampled,
+    ):
+        return {
+            "resolved": str(real),
+            "size": st.st_size,
+            "mtime_ns": st.st_mtime_ns,
+            "sha256": rows[-1]["sha256"],
+        }
     with _sidecar_lock(side):
         st = f.stat()
         sampled = _sampled_sha256(f, st.st_size)
@@ -359,7 +378,20 @@ class ReadOnce(dict):
                     f"{path}: read by the build but not hashed before it; refusing"
                 )
             self[k] = Path(k).read_bytes()
+        if self[k] is None:
+            raise SystemExit(
+                f"{path}: already parsed by this build (read once); refusing"
+            )
         return self[k]
+
+    def take(self, path) -> bytes:
+        """:meth:`read`, then drop the bytes (a large input parsed once is not held for the
+        rest of the build); a second read of it refuses."""
+        import os  # noqa: PLC0415
+
+        b = self.read(path)
+        self[os.path.abspath(path)] = None
+        return b
 
     def seal(self) -> ReadOnce:
         self.sealed = True

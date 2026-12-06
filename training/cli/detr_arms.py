@@ -687,6 +687,11 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
+    from training.cli.build_reference_label_dataset import (  # noqa: PLC0415
+        require_own_videos,
+    )
+
+    require_own_videos(cfgs)
     # before any decoding: every segment's frame count must be game.json's (strict decoding
     # refuses a mismatch; finding one here costs a demux, not a partial build)
     frame_counts = check_frame_counts(cfgs)
@@ -698,14 +703,19 @@ def cmd_tiles(a) -> None:
         )
         return
     excl = dd.TargetExclusions()  # the list's bytes, read once: hashed and parsed
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    # the label sources, read once: hashed here, parsed by the builder from these bytes
+    blobs = sv.ReadOnce()
     sources = {
         c["game_id"]: {
-            k: _sha256(Path(c[k]))
+            k: hashlib.sha256(blobs.read(c[k])).hexdigest()
             for k in ("detections", "human_labels")
             if c.get(k) and Path(c[k]).is_file()
         }
         for c in cfgs
     }
+    blobs.seal()
     # each linked label file must be a finished `link --verdicts` run: its completion record
     # names these bytes and the audited review sets it took verdicts from
     pins = read_link_pins(a.expect_link_pins) if a.expect_link_pins else None
@@ -752,6 +762,7 @@ def cmd_tiles(a) -> None:
         report=True,
         exclusions=excl,
         allow_reference_track=a.allow_reference_track,
+        blobs=blobs,
     )
     # the label sources were hashed before the builder read them; they must be unchanged after
     after = {

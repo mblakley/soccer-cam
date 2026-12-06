@@ -181,8 +181,12 @@ def add_human_crops(
     read = sv.reader(blobs)
     for sd in sorted(fld.iterdir()):
         man, lab = sd / "manifest.json", sd / "labels.json"
-        if not sd.is_dir() or not man.exists():
-            continue  # not a set
+        if not sd.is_dir():
+            continue
+        if not man.exists():
+            if lab.exists():  # a person's labels with no manifest: named, not ignored
+                sets_skipped[sd.name] = "no manifest.json"
+            continue  # otherwise not a set
         m = json.loads(read(man).decode("utf-8"))
         # its game from inside its files, before anything else (the name regex, its labels):
         # a held-out game is skipped by canonical ID whatever the set is called (even with
@@ -200,7 +204,7 @@ def add_human_crops(
             sets_skipped[sd.name] = f"excluded by name ({excl.pattern})"
             continue
         if not lab.exists():
-            sets_skipped[sd.name] = "no manifest.json or labels.json"
+            sets_skipped[sd.name] = "no labels.json"
             continue
         labels = [
             r

@@ -3349,8 +3349,13 @@ def test_a_game_never_decodes_another_games_recordings(tmp_path, monkeypatch):
             }
         )
     )
+    gc = brl.game_config(
+        mine
+    )  # discovery records it (one bad game never stops discovery)
+    assert "outside its game folder" in gc["video_outside"]
     with pytest.raises(SystemExit, match="outside its game folder"):
-        brl.game_config(mine)
+        brl.require_own_videos([gc])  # any game a run uses: refused
+    brl.require_own_videos([{**gc, "video_outside": None}])
     require_in_game_dir(niagara / "combined.mp4", niagara)
     # a folder reached through a junction is its own real folder: fine
     try:
@@ -3448,7 +3453,11 @@ def test_a_build_parses_only_the_bytes_it_hashed(tmp_path, monkeypatch):
     blobs.seal()
     hashed = (g / "game.json").read_bytes()
     # changed after the hash (and it would be restored before the "after" hash)
-    (g / "game.json").write_text(json.dumps({"game_id": "flash__x", "segments": []}))
+    # own review: the held-out decision itself is made on the hashed bytes (a game.json
+    # swapped to a gate game's id mid-build must not change which game the set is)
+    (g / "game.json").write_text(
+        json.dumps({"game_id": dd.GATE_GAMES[1], "segments": []})
+    )
     (d / "labels.json").write_text("[]")
     games = tv.assemble_games(str(far), excl=dd.TargetExclusions(), blobs=blobs)
     assert [x["labels"] for x in games] == [{2: (1.0, 1.0)}]
@@ -3537,11 +3546,32 @@ def test_the_recording_digest_sidecar_is_locked_checked_and_never_silently_overr
         sv.video_identity(v)
     sv.reattest_recording(v, "re-combined after a corrupt segment")
     assert sv.video_identity(v)["sha256"] == real_full(v)
-    # a lock another build holds: waited for, then refused (never broken)
-    (g / (sv.MEDIA_DIGESTS + ".lock")).write_text("other")
+    # an unchanged recording is verified without the lock (nothing to append: a read-only
+    # share verifies too)
+    lock = g / (sv.MEDIA_DIGESTS + ".lock")
+    lock.write_text("other")
+    assert sv.video_identity(v)["sha256"] == real_full(v)
+    # a recording that needs a full hash waits for a lock another build holds, then refuses
+    # (never broken); a lock pending deletion (access denied on Windows) is waited for too
+    import os as _os
+
+    st = v.stat()
+    _os.utime(v, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
     monkeypatch.setattr(sv, "LOCK_TIMEOUT_S", 0.3)
     with pytest.raises(SystemExit, match="held for over"):
         sv.video_identity(v)
+    lock.unlink()
+    real_open = _os.open
+    denied = []
+
+    def access_denied_once(path, flags, *a):
+        if str(path).endswith(".lock") and not denied:
+            denied.append(path)
+            raise PermissionError(13, "Access is denied")
+        return real_open(path, flags, *a)
+
+    monkeypatch.setattr(_os, "open", access_denied_once)
+    assert sv.video_identity(v)["sha256"] == real_full(v) and denied
 
 
 def test_selector_labels_are_bound_to_the_human_truth_they_came_from(tmp_path):
@@ -3745,3 +3775,63 @@ def test_reference_labels_are_parsed_from_the_bytes_hashed(tmp_path):
         "games = dd.build_reference_label_games("
     )
     assert "        blobs=blobs,\n    )" in ref
+
+
+def test_round_11_own_review_fixes(tmp_path):
+    # own /code-review of round 11
+    from training.cli import build_human_crops as bhc
+    from training.cli import dump_game_candidates as dgc
+    from training.data_prep import store_versions as sv
+
+    # a dump --out holding another run's parts is refused; only this run's spans recorded
+    out = tmp_path / "dump"
+    out.mkdir()
+    run = {"game_id": "heat__2026.06.04_vs_Irondequoit_away", "ckpt": "c", "params": {}}
+    dgc.require_resumable_out(out, run)  # empty: fine
+    (out / "part_0000000_0000010.pkl").write_bytes(b"A's")
+    with pytest.raises(SystemExit, match="parts of another run"):
+        dgc.require_resumable_out(out, run)  # no meta.json
+    (out / "meta.json").write_text(json.dumps({**run, "game_id": "flash__other"}))
+    with pytest.raises(SystemExit, match="parts of another run"):
+        dgc.require_resumable_out(out, run)
+    (out / "meta.json").write_text(json.dumps({**run, "complete": False}))
+    dgc.require_resumable_out(out, run)
+    with pytest.raises(SystemExit, match="outside this run's spans"):
+        dgc.require_own_parts(out, {"part_0000010_0000020.pkl"})
+    assert [p.name for p in dgc.require_own_parts(out, {"part_0000000_0000010.pkl"})]
+    # ReadOnce.take: parsed once, bytes dropped, a second read refused
+    f = tmp_path / "det.jsonl"
+    f.write_bytes(b"x")
+    ro = sv.ReadOnce()
+    ro.read(f)
+    ro.seal()
+    assert ro.take(f) == b"x"
+    with pytest.raises(SystemExit, match="already parsed"):
+        ro.read(f)
+    # a set folder with a person's labels but no manifest is named
+    store = tmp_path / "hc"
+    (store / "crops").mkdir(parents=True)
+    (store / "index.json").write_text(
+        json.dumps(
+            {
+                "summary": {},
+                "items": [],
+                "excluded_targets": _dump_rec()["excluded_targets"],
+            }
+        )
+    )
+    (tmp_path / "fl" / "half_copied").mkdir(parents=True)
+    (tmp_path / "fl" / "half_copied" / "labels.json").write_text("[]")
+    import pytest as _p
+
+    with _p.MonkeyPatch.context() as mp:
+        mp.setattr(dd, "require_store_exclusions", lambda *a, **k: None)
+        rec = bhc.add_human_crops(store, tmp_path / "fl", hwaccel=False)
+    assert rec["sets_skipped"] == {"half_copied": "no manifest.json"}
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "        blobs=blobs,\n    )" in src and "require_own_videos(cfgs)" in src
+    kts = Path("training/cli/kill_test_selector.py").read_text(encoding="utf-8")
+    assert '"labels_sha256": hashlib.sha256(labels_raw).hexdigest(),' in kts
+    assert "read = blobs.take if blobs is not None else None" in Path(
+        "training/data_prep/reference_label_dataset.py"
+    ).read_text(encoding="utf-8")

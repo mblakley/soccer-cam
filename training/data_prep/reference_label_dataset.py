@@ -1499,7 +1499,8 @@ def build_reference_label_games(
             "(--allow-reference-track); its output is NON_CLEAN"
         )
     prov = CLEAN if direct else NON_CLEAN
-    read = blobs.read if blobs is not None else None
+    # each large source is parsed once and its bytes dropped (not held for the whole build)
+    read = blobs.take if blobs is not None else None
     exclusions = exclusions if exclusions is not None else TargetExclusions()
     exclude = exclude or {"game_ids": set(), "frame_ranges": {}}
     games: list[dict] = []

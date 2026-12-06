@@ -212,7 +212,7 @@ def assemble_games(
         # skipped by its canonical ID, read from the game.json beside its clip, whatever the
         # set or clip is called; a set whose game is unresolvable is left out whole
         try:
-            _name, game_id = excl.set_identity(d, m)
+            _name, game_id = excl.set_identity(d, m, read)
         except dd.UnresolvedGameError as e:
             why = dd.leave_out_unresolved(d.name, e, pinned)  # unpinned: hard fail
             if left_out is not None:

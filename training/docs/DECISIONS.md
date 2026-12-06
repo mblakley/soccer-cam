@@ -663,6 +663,20 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - **Publication** also loads each `.pt` (as `.pth`) and the hub arm's image processor, and
     refuses any weights file no consumer loaded. Human crops give every set a disposition
     (name-excluded, no crop by rule) and record skipped verdicts per set.
+  - Own review of round 11: the held-out decision in far-label assembly is made on the
+    hashed game.json too; a full-game dump resumes only into its own run's `--out` (same
+    game, checkpoint, parameters) and records only its spans' parts; the digest sidecar is
+    read without the lock when nothing is appended (a read-only share verifies), and an
+    access-denied lock (Windows, pending delete) is waited for; one game's out-of-folder
+    video refuses only a run that uses that game; large label sources are dropped once
+    parsed (`ReadOnce.take`); box tiling parses its label sources from the bytes hashed;
+    a set folder with labels but no manifest is named; the saved selector's labels digest
+    is of the bytes parsed.
+  - **B's pinned pre-publication checkpoint (dd4b2c01) keeps its exemption from the
+    held-out record.** Checked read-only on the server (2026-12-06): B's
+    `cleanlab/tiles_link` train and valid COCO files name no `2026.06.15` game; the only
+    Irondequoit images are 06.04 (trainable). The three gate games were already shown absent
+    (EXP-PROV-1).
   - Still open, stated: the product loaders are stubbed in tests (their libraries are not
     in the dev environment); staging cleanup is best effort (the deployment is Windows,
     where the POSIX rename race does not apply); gate A's pinned exception is the

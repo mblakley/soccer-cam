@@ -268,7 +268,8 @@ def main() -> None:
     ] = []  # carried into --save-net: what the net was trained on
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
-        payload = json.loads(open(labels_path, encoding="utf-8").read())
+        labels_raw = Path(labels_path).read_bytes()  # read once: hashed and parsed
+        payload = json.loads(labels_raw.decode("utf-8"))
         check_not_held_out(dump_path, str(payload.get("game_dir", "")))
         # selector labels must be built against the CURRENT exclusion list (DECISIONS
         # 2026-12-05 (g)); labels from before it are refused, never reused
@@ -303,9 +304,7 @@ def main() -> None:
         trained_from.append(
             {
                 "labels": str(labels_path),
-                "labels_sha256": hashlib.sha256(
-                    Path(labels_path).read_bytes()
-                ).hexdigest(),
+                "labels_sha256": hashlib.sha256(labels_raw).hexdigest(),
                 "dump_sha256": payload.get("dump_sha256"),
                 "game_id": payload.get("game_id"),
                 "human_truth": payload["human_truth"],

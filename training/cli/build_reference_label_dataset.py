@@ -57,10 +57,15 @@ def game_config(
     if not video:
         return None
     # the video must be this game's own (a combined_video pointing into another game's
-    # folder would train that game's frames under this id): refused, not skipped
+    # folder would train that game's frames under this id): recorded here, refused for any
+    # game a run uses (require_own_videos); one unselected game does not stop discovery
     from training.data_prep.segment_decode import require_in_game_dir  # noqa: PLC0415
 
-    require_in_game_dir(video, vdir, f"{vdir / 'game.json'} video")
+    try:
+        require_in_game_dir(video, vdir, f"{vdir / 'game.json'} video")
+        outside = None
+    except SystemExit as e:
+        outside = str(e)
     gc = {
         "game_dir": str(vdir),
         "game_id": gj["game_id"],
@@ -74,10 +79,18 @@ def game_config(
         "game_state": gj.get("game_state"),
         "human_src": human_src,
         "game_json": gj,
+        "video_outside": outside,
     }
     if (vdir / "ball_labels.jsonl").exists():
         gc["human_labels"] = str(vdir / "ball_labels.jsonl")
     return gc
+
+
+def require_own_videos(cfgs) -> None:
+    """Refuse when any game a run uses has a video outside its own folder (all named)."""
+    bad = [c["video_outside"] for c in cfgs if c.get("video_outside")]
+    if bad:
+        raise SystemExit("; ".join(bad))
 
 
 def find_configs(
@@ -239,6 +252,9 @@ def main() -> None:
         cfgs = balance(cfgs, args.max_games)
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in val else "train"
+    require_own_videos(
+        cfgs
+    )  # the games this run uses: each decodes only its own folder
     print(
         f"{len(cfgs)} games (holdout {len(holdout)}, val {len(val & {c['game_id'] for c in cfgs})}):",
         flush=True,
