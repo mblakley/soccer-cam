@@ -19,7 +19,7 @@ downstream dataset-writer phase; this module wires the v4 config + DataLoader
 settings and fails loudly if run before that lands.
 
 Usage (after the dataset-writer phase produces a warped dataset.yaml):
-    uv run python -m training.train_v4 --data .../warped_dataset.yaml --target-width 7680
+    uv run --no-sync python -m training.train_v4 --data .../warped_dataset.yaml --target-width 7680
 """
 
 import argparse

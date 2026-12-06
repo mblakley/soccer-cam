@@ -325,7 +325,17 @@ Section "Install" SecInstall
     ${Else}
         Delete "$R8.retired"
         Delete "$R9.retired"
-        Delete "${STORAGE_PATH}\update\retired_ort_providers_kept.txt"
+        ; A .retired file still open elsewhere survives Delete: keep the note
+        ; saying so until a later upgrade removes it.
+        ${If} ${FileExists} "$R8.retired"
+        ${OrIf} ${FileExists} "$R9.retired"
+            CreateDirectory "${STORAGE_PATH}\update"
+            FileOpen $R7 "${STORAGE_PATH}\update\retired_ort_providers_kept.txt" w
+            FileWrite $R7 "A retired CUDA/TensorRT provider DLL was moved aside but could not be deleted: it is left as a .retired file. It is not used; the next upgrade deletes it."
+            FileClose $R7
+        ${Else}
+            Delete "${STORAGE_PATH}\update\retired_ort_providers_kept.txt"
+        ${EndIf}
     ${EndIf}
     ClearErrors
     ; END retired-ort-providers

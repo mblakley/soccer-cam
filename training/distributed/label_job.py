@@ -25,7 +25,7 @@ Usage (on the node):
     python label_job.py --config job_config.json
 
 After completion, transfer the local manifest.db to the server and merge:
-    uv run python -m training.data_prep.manifest merge D:/labels/manifest.db
+    uv run --no-sync python -m training.data_prep.manifest merge D:/labels/manifest.db
 """
 
 import argparse
@@ -182,6 +182,40 @@ def open_label_db(db_path: Path) -> sqlite3.Connection:
 CUDA_SYNC = "uv sync --no-default-groups --group dev --extra cuda"
 
 
+def check_one_onnxruntime_build() -> None:
+    """Refuse an environment with two ONNX Runtime builds (they share one folder).
+
+    The product's check (``video_grouper.inference.providers``), or the same check
+    here when this file is deployed alone without the package."""
+    try:
+        from video_grouper.inference.providers import (  # noqa: PLC0415
+            check_one_onnxruntime_build as check,
+        )
+    except ImportError:
+        import importlib.metadata  # noqa: PLC0415
+
+        builds = {
+            "onnxruntime",
+            "onnxruntime-directml",
+            "onnxruntime-gpu",
+            "onnxruntime-openvino",
+        }
+        found = sorted(
+            {
+                (d.metadata["Name"] or "").lower().replace("_", "-")
+                for d in importlib.metadata.distributions()
+            }
+            & builds
+        )
+        if len(found) > 1:
+            raise RuntimeError(
+                f"two ONNX Runtime builds are installed ({', '.join(found)}); keep "
+                f"one: {CUDA_SYNC}"
+            ) from None
+        return
+    check()
+
+
 class CudaOnlySession:
     """An ONNX session that stays on CUDA or stops.
 
@@ -219,6 +253,7 @@ def open_labeling_session(model_path, use_gpu=True):
     fallback), at creation and after every run (``CudaOnlySession``). On Windows a plain ``uv sync`` installs the DirectML build; the
     CUDA build comes from the ``cuda`` extra.
     """
+    check_one_onnxruntime_build()
     if not use_gpu:
         return ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
     available = ort.get_available_providers()

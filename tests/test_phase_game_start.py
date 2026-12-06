@@ -678,3 +678,10 @@ async def test_game_start_detection_reports_a_cpu_reset(tmp_path, monkeypatch):
     assert record["gpu_fallback"] is True
     assert "failed during inference" in record["warning"]
     assert record["recording"] == group.name
+    # Kept with the recording too: the dashboard record is the install's latest.
+    assert result["execution"]["gpu_fallback"] is True
+    from video_grouper.models import DirectoryState
+
+    pgs._persist_phases(str(group), str(tmp_path), result)
+    saved = DirectoryState(str(group), str(tmp_path)).get_game_phases()
+    assert saved["execution"]["gpu_fallback"] is True

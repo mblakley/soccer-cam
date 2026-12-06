@@ -39,8 +39,10 @@ outline asked only for CUDA and the phase model only for DirectML.
   session is shared with game-start detection, so each call records what its own runs saw.
   Game-start detection (the phase detector run to find kickoff, and its re-runs for a late start
   or early end) records its runs in the same phase dashboard record, so its fallback shows the
-  same banner. It sends no alert: it runs outside the pipeline steps and has no notifier, so the
-  banner is where its fallback shows. The result goes into the step's output (`field_polygon.json`,
+  same banner. It sends no alert: it runs outside the pipeline steps and has no notifier. The
+  dashboard record holds one model's latest run on the install, so a later run on the GPU clears
+  the banner; each recording keeps its own copy with its phases (`execution` in `phases.json` and
+  `state.json` for the step, `state.json` for game-start detection). The result goes into the step's output (`field_polygon.json`,
   `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
   detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
   so the next recording gets a fresh one.
@@ -59,12 +61,14 @@ outline asked only for CUDA and the phase model only for DirectML.
   with it. The GPU server's training checkouts sync with
   `uv sync --no-default-groups --group dev --extra cuda`. A plain `uv sync`, or a plain `uv run`
   (which syncs first), would swap CUDA for DirectML there (checked with `--dry-run` on a CUDA
-  environment), so the server's scheduled tasks start with `uv run --no-sync` and the training
-  worker starts training with its own interpreter; a repository test keeps it that way. Labeling
+  environment), so the server's scheduled tasks start with `uv run --no-sync`, the training worker
+  starts training with its own interpreter, and every command the training tools print or document
+  (repair commands, usage lines) says `uv run --no-sync`; a repository test keeps it that way. Labeling
   (`label_job`, the distributed worker, the `label` task) refuses to run unless CUDA is offered and
   active, and stops if a run moves its session off CUDA, so a swap stops labeling instead of
   quietly moving it to DirectML or the CPU. An environment with two ONNX Runtime builds (for
-  example `pip install ".[cuda,directml]"`) is refused before the first session. The eval and dump tools run
+  example `pip install ".[cuda,directml]"`) is refused before the first session, labeling
+  included. The eval and dump tools run
   PyTorch, and the field-outline export/eval tools ask for the CPU, so the switch does not touch
   them. The release gate's chains go through the product step and its runner already refuses a
   provider other than CUDA.

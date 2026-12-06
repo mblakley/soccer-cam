@@ -459,6 +459,14 @@ def test_server_entry_points_never_sync_the_environment():
             if '"--no-sync"' not in m.group(1):
                 n = text[: m.start()].count("\n") + 1
                 offenders.append(f"{path.relative_to(root)}:{n}")
+    # Commands the tools print or document (repair commands, usage lines): an
+    # operator pastes them on the server, so they must not sync either.
+    for pattern in ("*.py", "*.ps1", "*.sh", "*.bat", "*.toml"):
+        for path in (root / "training").rglob(pattern):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for n, line in enumerate(text.splitlines(), 1):
+                if re.search(r"\buv run (?!--no-sync)", line):
+                    offenders.append(f"{path.relative_to(root)}:{n}")
     assert offenders == []
 
 
@@ -478,6 +486,39 @@ def test_two_onnxruntime_builds_are_refused(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="two ONNX Runtime builds"):
         providers.session_providers(DIRECTML_BUILD)
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_labeling_refuses_two_onnxruntime_builds(monkeypatch, standalone):
+    """Labeling makes its own sessions, so it runs the same check, also when
+    label_job.py is deployed without the video_grouper package."""
+    import builtins
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from training.distributed import label_job
+
+    two = [
+        SimpleNamespace(metadata={"Name": "onnxruntime-gpu"}),
+        SimpleNamespace(metadata={"Name": "onnxruntime_directml"}),
+    ]
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: two)
+    monkeypatch.setattr(providers_mod, "_checked_builds", False)
+    if standalone:
+        real_import = builtins.__import__
+
+        def no_package(name, *a, **k):
+            if name.startswith("video_grouper"):
+                raise ImportError(name)
+            return real_import(name, *a, **k)
+
+        monkeypatch.setattr(builtins, "__import__", no_package)
+    session = MagicMock()
+    session.get_providers.return_value = [CUDA, CPU]
+    monkeypatch.setattr(label_job.ort, "get_available_providers", lambda: [CUDA, CPU])
+    monkeypatch.setattr(label_job.ort, "InferenceSession", lambda *_a, **_k: session)
+    with pytest.raises(RuntimeError, match="two ONNX Runtime builds"):
+        label_job.open_labeling_session("m.onnx")
 
 
 def test_this_environment_has_one_onnxruntime_build():

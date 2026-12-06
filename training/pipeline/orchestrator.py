@@ -4,9 +4,9 @@ Starts the API server in a background thread, then uses it as a client
 for all DB operations. Only the API thread touches SQLite directly.
 
 Usage:
-    uv run python -m training.pipeline run
-    uv run python -m training.pipeline run --once
-    uv run python -m training.pipeline run --dry-run
+    uv run --no-sync python -m training.pipeline run
+    uv run --no-sync python -m training.pipeline run --once
+    uv run --no-sync python -m training.pipeline run --dry-run
 """
 
 import json
