@@ -33,17 +33,15 @@ measured.
 
 **The field polygon as an in-field test.** 80 of the 176 scored ball clicks lie outside the
 game.json field polygon (47 by more than 30 px). Drawn on the frames, the polygon is aligned:
-its near corners sit on the corner flags and the camera does not move. But it is 10 points with
-straight edges on a fisheye panorama. The real end lines and far touchline bow outward, so both
-goal mouths and part of the far side fall outside it. Examples:
+its near corners sit on the corner flags and the camera does not move. Mark's reading of these
+frames: the ball is outside the outline because it was kicked out of bounds (beyond the far
+touchline near the trees, or past an end line), and he labelled it "ball". The steward's first
+reading, that the straight-edged polygon was too tight at the goals, was wrong.
 
-- In-play balls outside: a ball at the left goal mouth (-66 px), a scramble at the right post
-  (-13 px), the keeper's hands (-29 px), a ground ball on the far-left pitch (-41 px).
-- Genuinely aerial: one ball high in the sky (-457 px).
-
-So the stored polygon cannot be a hard in-field rule. The selector's "off-field" counts against
-it (selected point outside on 65 of the 87 selection misses, and also on 23 of the 61 in-frames)
-are weak evidence for the same reason.
+So the ball is out of bounds on a large share of sampled frames. A hard in-field rule on
+selection would drop the real ball whenever it leaves the field. Of the 87 selection misses,
+the selected point was outside the polygon on 65 (and on 23 of the 61 in-frames). That count
+alone does not separate a distractor from an out-of-bounds ball.
 
 **Constraints in the shipped selection stack** (ball_select + ball_tracker; behaviour identical
 at e30c64a0 and current main):
