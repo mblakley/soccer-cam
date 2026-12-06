@@ -537,6 +537,36 @@ because it was trained before the ruling; YOLOX must not. So:
   newly chosen.
 - The weights' sha256 is checked by `train-yolox` and written into the checkpoint's `meta`.
 
+**Run order on the server, after the review's GO and after B's gate verdict frees the GPU
+(added 2026-12-06, before any run).** Every step hard-fails on a guard; none is skipped.
+1. **Re-link with verdicts (CPU, minutes).** Since 4621a750, a `--direct-labels` build refuses
+   any linked row without a recorded person verdict (`load_confirmed_labels`).
+   `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` predates that: its rows have `src: human` but no
+   `verdict`. So, for each of the 16 training games plus Cleveland:
+   - run `clean_label_proposals link --props cleanlab/out/multi/<game>.jsonl --game-dir <game
+     dir> --min-k 1 --min-backed 6 --static-px 15 --min-moving-frac 0.7 --ko-guard-s 15
+     --verdicts D:/training_data/far_label/<game>__cleanlink_play
+     D:/training_data/far_label/<game>__cleanlink_nearmid`;
+   - write the output to a new directory, `cleanlab/dets_link_k1b6s15m0.7g15_verdicts/`.
+   - The parameters are B's, from `cleanlab/link_params.txt` (`1 6 15 0.7 15`); the props are
+     the 18 `out/multi` files.
+
+   Before it runs:
+   - the props directory must hash to `23f6a55b...` (EXP-PROV-1 evidence table);
+   - the 34 canonical review sets on D: must hash to the audited copies' `e8ce5da0...`.
+
+   If either differs, stop and report; do not re-link. After it runs, compare with the old
+   directory, label by label (seg, f, point): every difference must be a frame the exclusion
+   list names. Report the count; any other difference stops the run.
+2. **Rebuild the tiles (CPU, about 1 h).** `detr_arms tiles --detections-dir
+   cleanlab/dets_link_k1b6s15m0.7g15_verdicts --direct-labels`, with B's games, `--val`
+   Cleveland and `--holdout` the three gate games, into a new directory. Record its annotation
+   sha256s here as the pins (`--expect-train-sha`).
+3. **Install the pinned venv**, then **train** (`train-yolox`, GPU, 2-3 h, cap 4).
+4. **Dump the Spencerport candidates** (`propose --labeler yolox --tile 560`, GPU, 3-4 h).
+5. **Replay** (`tile_policy_sim --lowres ... --expect-lowres-weights-sha <best_sha256>
+   --lr-propose-only --lr-cost 16`, CPU).
+
 **Where and how much.**
 - Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
   `G:\pipeline_work\test\yolox\venv`, and only after B's gate verdict frees the GPU (about
