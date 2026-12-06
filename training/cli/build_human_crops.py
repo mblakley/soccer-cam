@@ -172,6 +172,7 @@ def add_human_crops(
     # a set that should have added crops and could not: the build refuses to publish
     sets_failed: dict[str, str] = {}
     sets_used: list[str] = []  # the sets whose crops were committed: the build's inputs
+    skipped_per_set: dict[str, dict] = {}  # per set, its verdicts that made no crop
     pinned = dd.identity_less_sets()
     from training.data_prep import store_versions as sv  # noqa: PLC0415
 
@@ -196,6 +197,7 @@ def add_human_crops(
             sets_skipped[sd.name] = f"held-out game {game_id}"
             continue
         if excl is not None and excl.search(sd.name):
+            sets_skipped[sd.name] = f"excluded by name ({excl.pattern})"
             continue
         if not lab.exists():
             sets_skipped[sd.name] = "no manifest.json or labels.json"
@@ -253,6 +255,8 @@ def add_human_crops(
         if not want:  # judged, and nothing makes a crop by rule: its verdicts count
             for k, v in skipped.items():
                 skipped_actions[k] = skipped_actions.get(k, 0) + v
+            skipped_per_set[sd.name] = dict(skipped)
+            sets_skipped[sd.name] = "no verdict makes a crop by rule"
             continue
 
         # Pull the 3-frame band ({f-2, f-1, f}) for each label from the RAW per-segment clips instead
@@ -365,6 +369,7 @@ def add_human_crops(
         # verdicts that made no crop, counted once, for the set whose crops are committed
         for k, v in skipped.items():
             skipped_actions[k] = skipped_actions.get(k, 0) + v
+        skipped_per_set[sd.name] = dict(skipped)
         print(f"  {sd.name}: +{n} crops (raw-segment)", flush=True)
 
     idx_obj["items"] = items
@@ -381,6 +386,7 @@ def add_human_crops(
             "negative_actions": list(NEGATIVE_ACTIONS),
             "negative_needs_frames": [-2, -1, 0],
             "verdicts_skipped_per_action": skipped_actions,
+            "verdicts_skipped_per_set": skipped_per_set,
             "sets_skipped": sets_skipped,
             "sets_failed": sets_failed,
             "sets_used": sets_used,

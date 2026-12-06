@@ -3668,3 +3668,39 @@ def test_a_full_game_dump_is_bound_to_its_game_by_its_own_record(tmp_path):
         assert 'gj["game_id"]' in src.split("load_fullgame_candidates(", 2)[-1][:120]
     dg = Path("training/cli/dump_game_candidates.py").read_text(encoding="utf-8")
     assert '"game_id": gj["game_id"],' in dg and '"part_sha256":' in dg
+
+
+def test_human_crops_account_for_every_set(tmp_path, monkeypatch):
+    # Codex r10 (r9 #7 open): a set skipped by the name regex had no disposition, and a set
+    # whose verdicts made no crop was counted only in the aggregate
+    from training.cli import build_human_crops as bhc
+
+    store = tmp_path / "hc"
+    (store / "crops").mkdir(parents=True)
+    (store / "index.json").write_text(
+        json.dumps(
+            {
+                "summary": {},
+                "items": [],
+                "excluded_targets": _dump_rec()["excluded_targets"],
+            }
+        )
+    )
+    gdir = tmp_path / "game"
+    gdir.mkdir()
+    (gdir / "game.json").write_text(
+        json.dumps({"game_id": "heat__2026.06.04_vs_Irondequoit_away"})
+    )
+    fld = tmp_path / "fl"
+    d = fld / "skipme_1"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(
+        json.dumps({"set": "skipme_1", "clip": str(gdir / "c.mp4")})
+    )
+    (d / "labels.json").write_text("[]")
+    monkeypatch.setattr(dd, "require_store_exclusions", lambda *a, **k: None)
+    rec = bhc.add_human_crops(store, fld, exclude="skipme", hwaccel=False)
+    assert rec["sets_skipped"] == {"skipme_1": "excluded by name (skipme)"}
+    src = Path("training/cli/build_human_crops.py").read_text(encoding="utf-8")
+    assert 'sets_skipped[sd.name] = "no verdict makes a crop by rule"' in src
+    assert '"verdicts_skipped_per_set": skipped_per_set,' in src
