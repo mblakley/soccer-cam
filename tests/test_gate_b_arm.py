@@ -741,7 +741,15 @@ def _propose_game(tmp_path, gid):
         json.dumps(
             {
                 "game_id": gid,
-                "segments": [{"seg": "s0", "global_offset": 0, "w": 1200, "h": 700}],
+                "segments": [
+                    {
+                        "seg": "s0",
+                        "global_offset": 0,
+                        "frames": 1000,
+                        "w": 1200,
+                        "h": 700,
+                    }
+                ],
                 "field_polygon": [[100, 300], [1100, 300], [1100, 600], [100, 600]],
             }
         )
