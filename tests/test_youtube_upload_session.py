@@ -1059,6 +1059,9 @@ def test_httplib2_never_sends_a_session_put_twice():
     session = _without_auth_replay(authed)
     assert isinstance(session.http, _OneTryHttp)
     assert session.http.follow_redirects is False
+    # Its own connection pool: an upload never shares a socket with the client's other calls.
+    assert session.http.connections is not authed.http.connections
+    assert session.http.timeout == authed.http.timeout
     with pytest.raises(http.client.BadStatusLine):
         session.http._conn_request(_Conn(), "/upload", "PUT", b"x", {})
     assert _Conn.sent == 1
