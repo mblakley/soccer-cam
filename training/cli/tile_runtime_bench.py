@@ -180,18 +180,13 @@ def rows_from(bx, lg, org, start: int, batch: int, tile: int, limits) -> list:
 def cmd_export(a) -> None:
     import rfdetr  # noqa: PLC0415
 
-    from training.cli.detr_arms import (  # noqa: PLC0415
-        require_published_run,
-        require_unchanged,
-    )
+    from training.cli.detr_arms import checked_weights  # noqa: PLC0415
 
-    checked = require_published_run(a.weights)
-    m = rfdetr.RFDETRSmall(
-        resolution=a.res or a.h, device="cpu", pretrain_weights=a.weights, num_classes=1
-    )
-    require_unchanged(
-        a.weights, checked
-    )  # the library read the bytes the guard checked
+    # the library opens a path itself: it reads a private copy of the checked bytes
+    with checked_weights(a.weights) as (path, _digest):
+        m = rfdetr.RFDETRSmall(
+            resolution=a.res or a.h, device="cpu", pretrain_weights=path, num_classes=1
+        )
     net = m.model.model
     if a.queries != 300:
         net.num_queries = net.transformer.num_queries = a.queries

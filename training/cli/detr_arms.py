@@ -29,7 +29,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -90,10 +94,13 @@ def require_unchanged(weights, digest: str) -> None:
         raise SystemExit(f"{weights}: changed while the model loaded; refusing")
 
 
-def require_published_run(weights, sha: str | None = None) -> str:
+def require_published_run(
+    weights, sha: str | None = None, shas: dict[Path, str] | None = None
+) -> str:
     """Refuse weights unless a published run names their exact bytes, or they are one of
-    ``PRE_PUBLICATION_WEIGHTS``; returns their :func:`weights_digest`. ``sha``: the digest of
-    the bytes the caller already read (a file), so they are not read twice. Anywhere on the
+    ``PRE_PUBLICATION_WEIGHTS``; returns their :func:`weights_digest`. ``sha`` (a file) or
+    ``shas`` (``{resolved path: sha256}``, a file or every file of a directory): the digests of
+    the bytes the caller already read, so they are not read twice. Anywhere on the
     path, a ``.staging-*``, ``.tiles-*`` or ``.REJECTED*`` directory, or one holding
     ``REJECTED.txt``, refuses. At the nearest ``published.json``: its ``out`` must name that
     directory (an unfinished publication is still named .staging-*), and its ``checkpoints``
@@ -109,7 +116,7 @@ def require_published_run(weights, sha: str | None = None) -> str:
     run = next((d for d in chain if (d / "published.json").is_file()), None)
     if run is None:
         if p.is_file():
-            got = sha or file_sha256(p)
+            got = (shas or {}).get(p) or sha or file_sha256(p)
             if got in PRE_PUBLICATION_WEIGHTS:
                 return got
         raise SystemExit(
@@ -127,7 +134,9 @@ def require_published_run(weights, sha: str | None = None) -> str:
     cks = rec.get("checkpoints")
     if not isinstance(cks, dict) or not cks:
         raise SystemExit(f"{weights}: {run / 'published.json'} records no checkpoints")
-    if p.is_file():
+    if shas is not None:
+        got = dict(shas)
+    elif p.is_file():
         got = {p: sha or file_sha256(p)}
     else:
         got = {f: file_sha256(f) for f in sorted(p.rglob("*")) if f.is_file()}
@@ -147,6 +156,47 @@ def require_published_run(weights, sha: str | None = None) -> str:
             {f.relative_to(p).as_posix(): d for f, d in got.items()}, sort_keys=True
         ).encode()
     ).hexdigest()
+
+
+@contextmanager
+def checked_weights(weights) -> Iterator[tuple[str, str]]:
+    """Published weights for a library that opens a path itself: ``(private absolute path,
+    digest)``. The bytes are read once, checked by :func:`require_published_run`, and written
+    to a directory only this process uses (beside the run, never inside it), removed on exit.
+    Every read the library makes, at construction or later in ``train()``, is of those checked
+    bytes. A bare file name is refused: RF-DETR resolves one under its cache (``RF_HOME``), not
+    the file the check would read."""
+    raw = os.fspath(weights)
+    if not os.path.dirname(raw):
+        raise SystemExit(
+            f"{weights}: a bare file name; RF-DETR would load it from its cache (RF_HOME), "
+            "not the file checked here. Pass its path."
+        )
+    src = Path(raw).resolve()
+    if src.is_file():
+        blobs = {src: src.read_bytes()}
+    elif src.is_dir():
+        blobs = {f: f.read_bytes() for f in sorted(src.rglob("*")) if f.is_file()}
+    else:
+        raise SystemExit(f"{weights}: no such file or directory")
+    digest = require_published_run(
+        src, shas={f: hashlib.sha256(b).hexdigest() for f, b in blobs.items()}
+    )
+    anchor = next(
+        (d for d in (src, *src.parents) if (d / "published.json").is_file()),
+        src if src.is_dir() else src.parent,
+    )
+    tmp = Path(tempfile.mkdtemp(prefix=f"{anchor.name}.checked-", dir=anchor.parent))
+    try:
+        dst = tmp / src.name
+        for f, b in blobs.items():
+            out = dst if f == src else dst / f.relative_to(src)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b)
+        del blobs
+        yield str(dst), digest
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # the ball gate's three games (EXP-BALL-75/-79): never in any training or validation split
@@ -650,14 +700,17 @@ def cmd_train_rfdetr(a) -> None:
     # exporter needs a multiple of 32, so 560 trains but cannot ship); inference constructs the
     # same class without a resolution, so training and inference agree
     kw: dict = {"resolution": a.resolution} if a.resolution else {}
-    init = None
-    if a.init_weights:
-        # a pretrained base or a published run
-        init = require_published_run(a.init_weights)
-        kw["pretrain_weights"] = a.init_weights
+    with ExitStack() as stack:
+        if a.init_weights:
+            # a pretrained base or a published run, from its private checked copy: train()
+            # reads the initial weights again, and must read the checked bytes
+            path, _digest = stack.enter_context(checked_weights(a.init_weights))
+            kw["pretrain_weights"] = path
+        _train_rfdetr(rfdetr, a, kw)
+
+
+def _train_rfdetr(rfdetr, a, kw: dict) -> None:
     model = getattr(rfdetr, f"RFDETR{a.variant}")(device=a.device, **kw)
-    if init:
-        require_unchanged(a.init_weights, init)
     extra = {"lr_encoder": a.lr_encoder} if a.lr_encoder is not None else {}
     model.train(
         **extra,

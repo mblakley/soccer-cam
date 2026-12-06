@@ -40,11 +40,15 @@ import os
 import re
 import time
 from collections import Counter
+from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
 
-from training.cli.detr_arms import require_published_run  # the writer's guard
+from training.cli.detr_arms import (  # the writer's guard
+    checked_weights,
+    require_published_run,
+)
 from training.data_prep import reference_label_dataset as dd
 
 BANDS = ("far", "mid", "near")
@@ -237,11 +241,34 @@ class RFDETRLabeler:
         device: str | None = None,
     ):
         import rfdetr  # noqa: PLC0415
-        from rfdetr.assets.coco_classes import COCO_CLASSES  # noqa: PLC0415
 
         cls = getattr(rfdetr, f"RFDETR{variant}")
         kw = {"device": device} if device else {}
-        sha = weights_sha256(weights)
+        # the library opens a path itself: it gets a private copy of the checked bytes
+        stack = ExitStack()
+        path, sha = (
+            stack.enter_context(checked_weights(weights)) if weights else (None, None)
+        )
+        try:
+            self._load(cls, kw, weights, path, floor, device)
+        finally:
+            stack.close()
+        self.provenance = library_weights_record(
+            weights,
+            sha,
+            "rfdetr",
+            variant=variant,
+            floor=floor,
+            # the device the model's parameters are on (None if not found), not the request
+            device=model_device(self.model),
+            device_requested=device,
+            library_version=getattr(rfdetr, "__version__", None)
+            or _dist_version("rfdetr"),
+        )
+
+    def _load(self, cls, kw, weights, path, floor, device) -> None:
+        from rfdetr.assets.coco_classes import COCO_CLASSES  # noqa: PLC0415
+
         # rfdetr reports a checkpoint that loaded only partly (parameters left at random
         # init) as a log warning: caught here and refused
         partial = _LogCatch("loaded only partially")
@@ -256,7 +283,7 @@ class RFDETRLabeler:
         rlog.addHandler(partial)
         try:
             if weights:
-                self.model = cls(pretrain_weights=weights, **kw)
+                self.model = cls(pretrain_weights=path, **kw)
                 self.ball_ids = None
             else:
                 self.model = cls(**kw)
@@ -273,7 +300,7 @@ class RFDETRLabeler:
         if weights:
             # independent of logging: the loaded network must hold exactly the checkpoint's
             # tensors (every key, every value), before the model moves to its device
-            check_loaded_state(self.model, weights)
+            check_loaded_state(self.model, path)
         self.floor = floor
         # rfdetr keeps the model on the CPU until the first predict() and moves it there: one
         # throwaway prediction on a blank image puts it in place now, so the device checked
@@ -288,18 +315,6 @@ class RFDETRLabeler:
                 f"--device {device or '(library default)'}: the model could not be placed "
                 f"there ({e})"
             ) from e
-        self.provenance = library_weights_record(
-            weights,
-            sha,
-            "rfdetr",
-            variant=variant,
-            floor=floor,
-            # the device the model's parameters are on (None if not found), not the request
-            device=model_device(self.model),
-            device_requested=device,
-            library_version=getattr(rfdetr, "__version__", None)
-            or _dist_version("rfdetr"),
-        )
 
     def detect(self, imgs):
         dets = self.model.predict(list(imgs), threshold=self.floor)
