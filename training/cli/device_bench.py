@@ -81,6 +81,10 @@ def cmd_export(a) -> None:
 
         variant = {"rfdetr-small": "Small", "rfdetr-base": "Base"}[a.arm]
         cls = getattr(rfdetr, f"RFDETR{variant}")
+        if a.weights:
+            from training.cli.detr_arms import require_published_run  # noqa: PLC0415
+
+            require_published_run(a.weights)
         kw = {"pretrain_weights": a.weights} if a.weights else {}
         # RF-DETR Small (patch 16 x 2 windows) only exports at multiples of 32, so 560 is refused;
         # --size 576 is the nearest exportable input (the tile is resized to it).

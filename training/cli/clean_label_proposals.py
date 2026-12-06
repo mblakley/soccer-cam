@@ -44,6 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.cli.detr_arms import require_published_run  # the writer's guard
 from training.data_prep import reference_label_dataset as dd
 
 BANDS = ("far", "mid", "near")
@@ -102,37 +103,6 @@ def tiles(rect, tile: int, overlap: int):
 # ---------------------------------------------------------------------------
 # Labelers: detect(list[RGB uint8 tiles]) -> list[list[(cx, cy, conf)]] in tile px
 # ---------------------------------------------------------------------------
-
-
-# what ``detr_arms`` leaves behind a run it did not publish: its staging directory, a
-# rejected run and the private tile copy. No checkpoint is ever read from one.
-UNPUBLISHED_RUN = re.compile(r"\.(staging|tiles|REJECTED)(-\d+)?$")
-
-
-def require_published_run(weights) -> None:
-    """Refuse weights inside a run ``detr_arms`` did not publish: a ``.staging-*``,
-    ``.tiles-*`` or ``.REJECTED*`` directory, or one holding ``REJECTED.txt``; and weights
-    whose nearest ``published.json`` names another directory (a publication that never
-    finished its rename). A run trained before publication records were written has none,
-    and passes on its path alone."""
-    p = Path(weights).resolve()
-    for d in (p, *p.parents):
-        if UNPUBLISHED_RUN.search(d.name) or (d / "REJECTED.txt").is_file():
-            raise SystemExit(
-                f"{weights}: inside {d}, a training run that was never published (staging, "
-                "rejected, or a private tile copy); refusing"
-            )
-        pj = d / "published.json"
-        if pj.is_file():
-            # by name, not full path: a run is read through other mappings (F:\ vs T:\) or
-            # moved whole; an unfinished one is still named .staging-* (refused above)
-            out = json.loads(pj.read_text(encoding="utf-8")).get("out")
-            if not out or Path(out).name != d.name:
-                raise SystemExit(
-                    f"{weights}: {pj} publishes {out!r}, not {d} (an unfinished publication); "
-                    "refusing"
-                )
-            return
 
 
 def weights_sha256(weights: str | None) -> str | None:

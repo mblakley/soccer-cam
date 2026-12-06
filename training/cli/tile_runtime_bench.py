@@ -180,6 +180,9 @@ def rows_from(bx, lg, org, start: int, batch: int, tile: int, limits) -> list:
 def cmd_export(a) -> None:
     import rfdetr  # noqa: PLC0415
 
+    from training.cli.detr_arms import require_published_run  # noqa: PLC0415
+
+    require_published_run(a.weights)
     m = rfdetr.RFDETRSmall(
         resolution=a.res or a.h, device="cpu", pretrain_weights=a.weights, num_classes=1
     )
