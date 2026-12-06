@@ -7,6 +7,37 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06 (d): Ball-in-frame design: the base chain is B_selB, fixed; the dense-label ask is dropped
+
+**Context.** Entry (c) below recorded a ruling that the design's base chain be chosen
+between the two clean chains, B_selB and A_selA, on the working set. Later the same day the
+orchestrating session changed that ruling and made two more. This entry records them
+(`BALL_IN_FRAME_DESIGN.md`, draft 5). It replaces the "Ruling" paragraph of entry (c) and
+amends its item 6; the rest of (c) stands. No code changes with this entry.
+
+**Rulings (orchestrating session, 2026-12-06).**
+1. **The development base is B_selB, fixed.** A_selA cannot be a clean development chain:
+   its selector was trained under an earlier exclusion list, and its selector labels cannot
+   be rebuilt for leave-one-game-out folds without retraining arm A. There is no base-choice
+   step, so nothing about the base is counted among the design's comparisons. A_selA
+   re-enters only after arm A is retrained under the current list, through a new entry here.
+   Unchanged from (c): no gate result picks or changes the base, and if the product ships a
+   different chain the adopted changes are re-validated on it on the development games,
+   never tuned on the gate.
+2. **The dense-label ask is dropped.** Earlier drafts kept a conditional ask for 300 labels
+   on twelve short segments (about 21 minutes) to replay a human path through the planner.
+   An independent review showed those replays cannot say which stage loses the frames; they
+   could only reorder the work. Mark's time is not spent on that, so it is never asked for.
+   A high share of detection gaps on the first screen now reorders nothing. The one
+   remaining ask outside the agreed list frames is at most 180 frames for labelled flights,
+   put to Mark only if fewer than 20 flights exist.
+3. **Accepted as written in (c):** the working set labelled in full, once; the per-game
+   guard on superiority only.
+4. **GPU time.** The design needs B_selB's detector at one frame in four on its four
+   deciding games after the gate: four runs, about 71 GPU hours at the rate measured on
+   that detector's gate chain (2.87 s per detected frame). The design states the frame
+   counts behind the figure.
+
 ## 2026-12-06 (c): Ball-in-frame design: the base chain is chosen on development data; the working set is labelled in full
 
 **Context.** A second independent review, of the design's third draft, found eight more
