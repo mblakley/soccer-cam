@@ -510,7 +510,10 @@ class YOLOXLabeler:
             "partial_allowed": allow_partial,
             "train_meta": info.get("meta"),
             "input": YOLOX_INPUT,
-            "device": self.dev,
+            "device": model_device(
+                self.model
+            ),  # where the parameters are, not the request
+            "device_requested": device,
         }
 
     def detect(self, imgs):
@@ -653,8 +656,8 @@ LABELERS = {
         floor, w, v, device
     ),
     "dfine": lambda floor, w=None, v=None, device=None: DFINELabeler(floor, w, device),
-    "yolox": lambda floor, w=None, v=None, allow_partial=False: YOLOXLabeler(
-        floor, w, allow_partial=allow_partial
+    "yolox": lambda floor, w=None, v=None, allow_partial=False, device=None: (
+        YOLOXLabeler(floor, w, device=device, allow_partial=allow_partial)
     ),
     "owlv2": lambda floor, w=None, v=None: OWLv2Labeler(
         "google/owlv2-base-patch16-ensemble", floor
@@ -795,8 +798,8 @@ def cmd_propose(a) -> None:
             frames = frames[: a.max_frames]
     out = Path(a.out)
     meta_path = Path(str(out) + ".meta.json")
-    if a.device and a.labeler not in ("rfdetr", "dfine"):
-        raise SystemExit(f"--device is for rfdetr / dfine, not {a.labeler}")
+    if a.device and a.labeler not in ("rfdetr", "dfine", "yolox"):
+        raise SystemExit(f"--device is for rfdetr / dfine / yolox, not {a.labeler}")
     lab = LABELERS[a.labeler](
         a.floor,
         a.weights,
@@ -871,8 +874,15 @@ def cmd_propose(a) -> None:
                     + (f" (its record predates {gone}: restart it)" if gone else "")
                 ) from None
             meta["legacy_resumed"] = old.get("legacy_resumed", False)
+            if old.get("complete") or old.get("jsonl_sha256"):
+                # a finished dump (its bytes just checked against this digest): the record
+                # keeps the digest until _finish_proposals replaces it atomically, so a crash
+                # in between cannot leave a record that would certify an edited file
+                meta |= {k: old[k] for k in ("complete", "jsonl_sha256") if k in old}
         done = _resume_whole_frames(out)
-    meta_path.write_text(json.dumps(meta, indent=1))
+    tmp = meta_path.with_suffix(".tmp")  # never a half-written record
+    tmp.write_text(json.dumps(meta, indent=1))
+    os.replace(tmp, meta_path)
     todo = [g for g in frames if g not in done]
     print(
         f"{gj['game_id']}: {len(frames)} frames ({len(done)} done) labeler={a.labeler}",
@@ -2474,7 +2484,7 @@ def main() -> None:
     p.add_argument(
         "--device",
         default=None,
-        help="rfdetr / dfine: put the model here and refuse unless it is (e.g. cuda); "
+        help="rfdetr / dfine / yolox: put the model here and refuse unless it is (e.g. cuda); "
         "default: the library's choice, recorded",
     )
     p.add_argument(
