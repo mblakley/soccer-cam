@@ -63,6 +63,10 @@ def _ball_labels(
             name, game_id, clicks, dd.set_frame_map(manifest or {}, read)
         )
     for label in clicks:
+        # only a person's click is a positive (round 13): a model's or reference tool's
+        # positioned row never becomes a CLEAN target, whoever calls this
+        if label.get("source") != "human":
+            continue
         if label.get("action") == "ball" and label.get("x") is not None:
             out[int(label["frame_idx"])] = (float(label["x"]), float(label["y"]))
     return out
@@ -126,8 +130,13 @@ def far_label_inputs_by_set(set_dirs, required: bool = False, blobs=None) -> dic
         Path(DEFAULT_POLY_0527),
         *map(Path, SET_POLYGONS.values()),
     ]
-    out = {"": sv.file_inputs(p for p in common if p.is_file())}
     blobs = blobs if blobs is not None else sv.ReadOnce()
+    # through the build's reader: the polygons are parsed from these hashed bytes after the
+    # seal (_set_polygon), so they must be in it (round 13)
+    present = [p for p in common if p.is_file()]
+    for p in present:
+        blobs.read(p)
+    out = {"": sv.file_inputs(present, blobs=blobs)}
     for d in map(Path, set_dirs):
         man, lab = d / "manifest.json", d / "labels.json"
         if not (man.is_file() and lab.is_file()):

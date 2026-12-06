@@ -429,6 +429,14 @@ def clip_input_paths(clip, blobs: ReadOnce | None = None) -> list[Path]:
     cp = Path(os.path.abspath(str(clip)))
     gdir = cp if cp.is_dir() else cp.parent
     out = [cp] if cp.is_file() else []
+    if cp.is_dir():
+        # a folder clip is probed through one of the game's whole recordings (round 13)
+        from training.data_prep.segment_decode import (  # noqa: PLC0415
+            GAME_RECORDING_NAMES,
+        )
+
+        out += [gdir / n for n in GAME_RECORDING_NAMES if (gdir / n).is_file()]
+        out += sorted(gdir.glob("*-raw.mp4"))
     gj = gdir / "game.json"
     if gj.is_file():
         out.append(gj)

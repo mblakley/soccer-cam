@@ -4467,3 +4467,44 @@ def test_round_12_own_review_fixes(tmp_path, monkeypatch):
     assert "is_game_recording_name(video_p)" in Path(
         "training/cli/mine_hard_negatives.py"
     ).read_text(encoding="utf-8")
+
+
+def test_a_fresh_base_build_runs_the_real_hash_seal_read_path(tmp_path, monkeypatch):
+    # round 13 (Review gate V1, V2): the real input hashing, seal and assembly on a fixture.
+    # The polygon is parsed from the sealed bytes (it was hashed outside the reader, so every
+    # fresh build refused), and a model's positioned row never becomes a positive.
+    from training import train_v4_heatmap as tv
+    from training.data_prep import store_versions as sv
+
+    poly = tmp_path / "poly.json"
+    poly.write_text(json.dumps({"polygon": [[0, 0], [9, 0], [9, 9]]}))
+    monkeypatch.setattr(tv, "DEFAULT_POLY_0527", str(poly))
+    monkeypatch.setattr(tv, "SET_POLYGONS", {})
+    model_row = {
+        "frame_idx": 9,
+        "action": "ball",
+        "x": 5.0,
+        "y": 5.0,
+        "source": "autocam",
+    }
+    d, m = _far_set(tmp_path, "fresh_set", game_id=GAME, clicks=[*_CLICKS, model_row])
+    (Path(m["clip"])).write_bytes(b"not decoded here")
+    blobs = sv.ReadOnce()
+    before = tv.far_label_inputs_by_set(
+        tv.far_label_set_dirs(str(tmp_path / "far")), blobs=blobs
+    )
+    blobs.seal()
+    assert str(poly.resolve()) in {v["resolved"] for v in before[""].values()} or any(
+        k.endswith("poly.json") for k in before[""]
+    )
+    games = tv.assemble_games(
+        str(tmp_path / "far"), excl=dd.TargetExclusions(), blobs=blobs
+    )
+    assert len(games) == 1
+    assert games[0]["polygon"] == [[0, 0], [9, 0], [9, 9]]
+    assert sorted(games[0]["labels"]) == [
+        7,
+        8,
+    ]  # the model's frame-9 row is not a positive
+    # and with no exclusion object at all, still only a person's clicks
+    assert sorted(tv._ball_labels(d / "labels.json")) == [7, 8]
