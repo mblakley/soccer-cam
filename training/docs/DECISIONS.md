@@ -32,7 +32,9 @@ outline asked only for CUDA and the phase model only for DirectML.
 - **The installer build fails** if the bundle has no `DirectML.dll` or carries the CUDA provider.
   An upgrade deletes the retired CUDA and TensorRT provider DLLs, which copying over the old install
   would otherwise leave behind (313 MB).
-- The CPU-fallback reporting (2026-12-04) is unchanged and covers DirectML too. A PC whose only
+- The CPU-fallback reporting (2026-12-04) covers DirectML too, and now also reports a runtime
+  that offers no GPU provider at all when a GPU was wanted (before, a CPU-only onnxruntime build
+  ran on the CPU without a banner; no reason for that was recorded). A PC whose only
   adapter is the Microsoft Basic Render Driver (software) is reported as CPU: the DirectML provider
   rejects that adapter ("Specified display adapter handle is invalid", tried on this laptop) and
   ONNX Runtime falls back to the CPU at session creation.

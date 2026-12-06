@@ -225,14 +225,19 @@ def execution_status(
     while the nodes run on the CPU; ``placement`` (from :func:`node_placement`)
     catches that: no node on a GPU provider, or most compute nodes on the CPU.
 
+    A GPU wanted from a runtime that offers no GPU provider at all (a CPU-only
+    onnxruntime build) is a fallback too.
+
     Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"placement"``
     when given and ``"warning"`` (a human-readable reason) when ``gpu_fallback``.
     """
-    requested = gpu_providers(ort.get_available_providers()) if use_gpu else []
+    available = list(ort.get_available_providers())
+    requested = gpu_providers(available) if use_gpu else []
     get_providers = getattr(session, "get_providers", None)
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
     active = list(get_providers())
+    no_gpu_runtime = use_gpu and not requested
     dropped = bool(requested) and not any(p in active for p in requested)
     on_cpu = (
         bool(requested)
@@ -246,11 +251,18 @@ def execution_status(
     status: dict = {
         "providers": active,
         "requested_gpu": requested,
-        "gpu_fallback": dropped or on_cpu,
+        "gpu_fallback": dropped or on_cpu or no_gpu_runtime,
     }
     if placement is not None:
         status["placement"] = placement
-    if dropped:
+    if no_gpu_runtime:
+        status["warning"] = (
+            "Ball detection wanted a GPU, but the installed ONNX Runtime build has no "
+            f"GPU provider (it offers {', '.join(available)}), so it is running on "
+            f"{', '.join(active)}. Reinstall soccer-cam to get the build with GPU "
+            "support. Detection still works but is many times slower on the CPU."
+        )
+    elif dropped:
         cuda = "CUDAExecutionProvider" in requested
         gpu = _gpu_name() if cuda else None
         cause = (
