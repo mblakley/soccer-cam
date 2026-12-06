@@ -357,8 +357,22 @@ class TestSectionGating:
         assert 'name="TTT.api_base_url"' in body
         assert 'name="TTT.camera_id"' in body
 
-    def test_a_section_with_nothing_to_gate_promises_nothing(self, client):
-        """TEAMSNAP's remaining fields are dicts, which this editor skips."""
+    def test_a_section_with_nothing_to_gate_promises_nothing(self):
+        """A section whose only editable field is its toggle shows no note.
+        (TEAMSNAP was one until its ``X | None`` fields were put on the form.)"""
+        from pydantic import BaseModel
+
+        from video_grouper.web.config_editor import _render_section
+
+        class OnlyAToggle(BaseModel):
+            enabled: bool = False
+            teams: dict[str, str] = {}
+
+        rendered = _render_section("ONLY", OnlyAToggle())
+        assert 'name="ONLY.enabled"' in rendered
+        assert "cfg-off-note" not in rendered
+
+    def test_teamsnap_gates_its_optional_fields(self, client):
         import re
 
         body = client.get("/config").text
@@ -366,7 +380,11 @@ class TestSectionGating:
             r'<section class="cfg" id="sec-teamsnap">(.*?)</section>', body, re.S
         )
         assert teamsnap is not None
-        assert "cfg-off-note" not in teamsnap.group(1)
+        gated = teamsnap.group(1).split("cfg-gated", 1)[1]
+        assert 'name="TEAMSNAP.client_id"' in gated
+        assert 'name="TEAMSNAP.client_secret" type="password"' in gated or (
+            'id="TEAMSNAP.client_secret" type="password"' in gated
+        )
 
     def test_round_trip_preserves_a_disabled_sections_values(self, client):
         """Posting the form with a section off must not blank its settings."""
@@ -482,3 +500,82 @@ def test_schema_section_is_not_editable_but_survives(team_client, team_config_pa
     assert resp.status_code == 303
 
     assert load_config(team_config_path).schema_meta.version == before
+
+
+# --- Optional fields (``X | None``) -----------------------------------------
+#
+# Every optional field in config.py is written ``X | None``. Its origin is
+# ``types.UnionType``, not ``typing.Union``, and the editor only recognised the
+# latter, so it dropped all of them from the form: among them
+# APP.update_api_url, needed to point an install at a local release server.
+
+
+def test_update_api_url_renders_and_round_trips(client, config_path):
+    body = client.get("/config").text
+    assert 'name="APP.update_api_url"' in body
+
+    url = "http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest"
+    resp = client.post(
+        "/config", data={"APP.update_api_url": url}, follow_redirects=False
+    )
+    assert resp.status_code == 303
+    assert load_config(config_path).app.update_api_url == url
+    assert f'value="{url}"' in client.get("/config").text
+
+    # Emptied again: unset (None), and the key is gone from the file, as it
+    # was before it was ever set.
+    resp = client.post(
+        "/config", data={"APP.update_api_url": ""}, follow_redirects=False
+    )
+    assert resp.status_code == 303
+    assert load_config(config_path).app.update_api_url is None
+    assert "update_api_url" not in config_path.read_text(encoding="utf-8")
+
+
+def test_an_unset_optional_field_posted_empty_stays_unset(client, config_path):
+    # The form posts every field; an optional one nobody set comes back "".
+    resp = client.post(
+        "/config",
+        data={"APP.storage_path": "", "NTFY.topic": ""},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    cfg = load_config(config_path)
+    assert cfg.app.storage_path is None
+    assert cfg.ntfy.topic is None
+
+
+def test_no_scalar_or_optional_scalar_field_is_left_off_the_form(client):
+    """Every field of every section that is a scalar, or a scalar or None, is
+    on the form, except the few shown elsewhere."""
+    import types
+    import typing
+
+    from video_grouper.utils.config import Config
+    from video_grouper.web import config_editor
+
+    scalars = (str, int, float, bool)
+    body = client.get("/config").text
+    missing = []
+    checked = 0
+    for cfg_field, info in Config.model_fields.items():
+        model = info.annotation
+        if not (isinstance(model, type) and hasattr(model, "model_fields")):
+            continue  # cameras: their own pages
+        alias = info.alias or cfg_field.upper()
+        if alias in config_editor._MACHINE_OWNED_SECTIONS:
+            continue
+        for name, finfo in model.model_fields.items():
+            ann = finfo.annotation
+            if typing.get_origin(ann) in (typing.Union, types.UnionType):
+                args = typing.get_args(ann)
+                editable = all(a in scalars or a is type(None) for a in args)
+            else:
+                editable = ann in scalars
+            if not editable or (alias, name) in config_editor._SEPARATE_EDITOR_FIELDS:
+                continue
+            checked += 1
+            if f'name="{alias}.{name}"' not in body:
+                missing.append(f"{alias}.{name}")
+    assert checked > 0
+    assert missing == []
