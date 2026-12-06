@@ -170,7 +170,8 @@ def main() -> None:
     gd = Path(args.game_dir)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    gj_bytes = (gd / "game.json").read_bytes()  # one read: hashed and parsed
+    gj = json.loads(gj_bytes.decode("utf-8", errors="ignore"))
     if not gj.get("field_polygon"):
         raise SystemExit(f"{gd.name}: no field polygon — cannot dewarp")
     ranges = dd.active_play_ranges(gj["segments"], gj.get("game_state"))
@@ -233,6 +234,19 @@ def main() -> None:
         "game_id": gj["game_id"],
         "ckpt": str(args.ckpt),
         "ckpt_sha256": __import__("hashlib").sha256(ckpt_blob).hexdigest(),
+        # the game as dumped (round 13): game.json (offsets, field polygon, phases) by digest,
+        # and each segment recording by size and mtime; a change between runs refuses the
+        # resume, so parts cut under one polygon or recording never mix with another's
+        "game_json_sha256": __import__("hashlib").sha256(gj_bytes).hexdigest(),
+        "segments": {
+            s["seg"]: [
+                (gd / f"{s['seg']}.mp4").stat().st_size,
+                (gd / f"{s['seg']}.mp4").stat().st_mtime_ns,
+            ]
+            if (gd / f"{s['seg']}.mp4").is_file()
+            else None
+            for s in gj["segments"]
+        },
         "params": {
             k: v
             for k, v in sorted(vars(args).items())
@@ -270,8 +284,14 @@ def main() -> None:
         cands: dict[int, list[tuple[float, float, float]]] = {}
         wanted = set(frames_want)
         stab = BandStabilizer() if args.stabilize else None
+        # strict (round 13): a missing or short segment refuses the chunk, never a short part
         for idx, img in iter_frames_from_segments(
-            gd, gj["segments"], sorted(need), vrot, hwaccel=not args.no_hwaccel
+            gd,
+            gj["segments"],
+            sorted(need),
+            vrot,
+            hwaccel=not args.no_hwaccel,
+            strict=True,
         ):
             warped[idx] = _dewarp_mask_gray(img, warp, mask, stab)
             if idx in wanted:

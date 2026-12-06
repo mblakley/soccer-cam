@@ -4221,6 +4221,18 @@ def test_a_resumed_dump_certifies_only_the_bytes_it_wrote(tmp_path):
     src = Path("training/cli/dump_game_candidates.py").read_text(encoding="utf-8")
     assert '"ckpt_sha256": __import__("hashlib").sha256(ckpt_blob).hexdigest(),' in src
     assert "io.BytesIO(ckpt_blob)" in src  # the bytes hashed are the bytes loaded
+    # round 13 (Codex #6): game.json (polygon) and the segment recordings are in the resume
+    # identity, and the decode is strict
+    assert (
+        '"game_json_sha256": __import__("hashlib").sha256(gj_bytes).hexdigest(),' in src
+    )
+    assert '"segments": {' in src and "strict=True" in src
+    for other in (
+        {**run, "game_json_sha256": "c" * 64},
+        {**run, "segments": {"s": [1, 2]}},
+    ):
+        with pytest.raises(SystemExit, match="parts of another run"):
+            dgc.require_resumable_out(out, other)
     # the digest is saved before the part appears (an interrupt never strands a part)
     w = src.index("written[part.name] = hashlib.sha256(blob).hexdigest()")
     assert w < src.index("save_progress()", w) < src.index("tmp.rename(part)", w)
