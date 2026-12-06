@@ -197,6 +197,11 @@ class RFDETRLabeler:
         # init) as a log warning: caught here and refused
         partial = _LogCatch("loaded only partially")
         rlog = logging.getLogger("rf-detr")
+        # rfdetr's logger level comes from LOG_LEVEL; a level above WARNING (or a global
+        # logging.disable) would hide the warning, so both are lifted for the load
+        level, disabled = rlog.level, logging.root.manager.disable
+        rlog.setLevel(logging.WARNING)
+        logging.disable(logging.NOTSET)
         rlog.addHandler(partial)
         try:
             if weights:
@@ -209,6 +214,8 @@ class RFDETRLabeler:
                 }
         finally:
             rlog.removeHandler(partial)
+            rlog.setLevel(level)
+            logging.disable(disabled)
         if partial.hits:
             raise SystemExit(f"{weights}: {partial.hits[0]}")
         self.floor = floor
