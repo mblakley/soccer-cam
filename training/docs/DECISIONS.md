@@ -52,7 +52,9 @@ orchestrating session, so they are recorded here as relayed. No code changes wit
    and the extreme corner shows the black beyond it, and the renderer's 8° top cap. The
    renderer does not change until a planner that keeps to the limit is adopted.
 3. Mark agreed to label the 800 development-benchmark truth frames (200 on each of four
-   non-gate games) after the Niagara Falls and Chili Vortex gate sets.
+   non-gate games) after the Niagara Falls and Chili Vortex gate sets. A venue check made
+   later the same day moved one of the four to reported-only and named a fifth game, so 200
+   further labels are wanted. Those are not covered by this agreement.
 
 **How to apply.** The design document carries the limits, the benchmark and the experiment
 order. Nothing in it changes a running gate arm: a chain that comes out of it is recorded as a
