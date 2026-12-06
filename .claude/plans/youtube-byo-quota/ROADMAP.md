@@ -216,15 +216,6 @@ Rig:
 - The fresh account's address is Mark's to give; never commit it.
 - The August test tokens are dead (Testing-mode 7-day expiry, F2) — don't reuse them.
 
-State at handoff (11:45):
-- Fresh account created. Opening Cloud Console as it showed the first-run
-  "Welcome… Terms of Service" dialog → **F6 confirmed** on a never-used account.
-  Mark was told **not** to accept yet, so "ToS not accepted" can be recorded first.
-- Not yet confirmed: the fresh address added as a test user on
-  `console.cloud.google.com/auth/audience?project=soccer-cam-e1-client` — must be
-  done as the **owner** account (the fresh account gets "You need additional access").
-- No token yet; nothing probed yet.
-
 Steps (Mark clicks the two legal agreements himself — GCP ToS "Agree" and the
 OAuth consent "Allow"; Claude may drive everything else in Chrome):
 1. Owner account: add the fresh address as a test user.

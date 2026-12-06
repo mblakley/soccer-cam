@@ -3,9 +3,7 @@
 Branch: `feature/ball-detection-loader` (worktree off `origin/main`)
 Started: 2026-04-25
 
-Phase 3 of the cross-repo ball-detection-licensing rollout. The full plan
-lives outside this repo at
-`~/.claude/plans/explain-how-soccer-cam-s-design-robust-avalanche.md`.
+Phase 3 of the ball-detection-licensing rollout.
 This file scopes the soccer-cam-side deliverable only; threat model and
 security rationale stay in TTT (per the OSS split).
 
