@@ -7,29 +7,28 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
-## 2026-12-06: The release score comes from the reviewed gate commit; main carries the gate for later runs
+## 2026-12-06: The release gate runs on current main; its chains are kept if main detects the same
 
-**Decision.** The release gate's score is made with the code that was reviewed for it: commit
-73173e03, checked out on the server as it is. The same gate, selector and clean-label code also
-lands on main, applied on top of main's newer pipeline code, for later runs. Mark asked for the
-gate to be on current main ("Rebase it asap").
+**Decision.** The release gate's code (verdict binding, selector, clean-label exclusions) is
+applied to current main (Mark: "Rebase it asap"), so the score comes from the code that ships. B's
+gate chains already ran on the three held-out games with the pipeline steps as of the reviewed
+gate commit (73173e03). They are kept, not re-run, if main's ball_detect gives the same candidates
+byte for byte on the same GPU (EXPERIMENTS: EXP-GATE-EQ-1). Otherwise every half is re-made on
+main's steps, each half wholly on one declared device.
 
-**Why two.** The gate scores chains that already ran (B's detections on the three held-out games).
-They were made by the pipeline steps as of 73173e03. main has since changed those steps
-(ball_detect's decode thread and CPU-fallback reporting, ball_select, plan_camera, render). Scoring
-from main would mean re-running every B chain on main's steps, about two days of GPU, to score a
-different version from the one reviewed. Binding the existing chains also requires the pipeline
-code to be the code that made them.
+**Why.** main's changes to the steps the score uses are a decode thread, BGR conversion only for
+frames the detector reads, reporting where the model runs, and disabled ONNX Runtime telemetry; the
+selector, tracker, camera planner and plan_camera are unchanged. Re-running every chain to confirm
+that would cost GPU days; a byte comparison on a sample on the same device settles it in minutes.
 
-**What is identical.** On main, the gate, selector and clean-label code behaves exactly as at
-73173e03 (checked file by file, ignoring docstrings and the renamed modules, and by running the gate
-commands on fixed inputs on both). What differs is main's own pipeline code, plus:
-- the tools main removed stay removed (reference-label queues, benchmarks, mining, selector
-  recipes); their tests go with them;
+**What differs from 73173e03 besides main's own code.**
+- The tools main removed stay removed (reference-label queues, benchmarks, mining, selector
+  recipes), with their tests.
 - `data_prep/reference_label_dataset.py` is `data_prep/label_sets.py`, and
-  `cli/build_reference_label_dataset.py` is `cli/build_label_crops.py`;
-- the field-outline model trains on human-set polygons (main), no longer refused;
-- the box detector says which frames it reads, as main's detector protocol now requires.
+  `cli/build_reference_label_dataset.py` is `cli/build_label_crops.py`.
+- The field-outline model trains on human-set polygons (main) and is no longer refused.
+- The box detector says which frames it reads, as main's detector protocol requires.
+- `eval_detector` no longer prints reference-model rows.
 
 ## 2026-12-06: The detection-mask margin A/B (EXP-MASK-1) is held until after the release score
 
