@@ -249,6 +249,25 @@ def main() -> None:
         else ({}, set())
     )
     if args.human_only:
+        from training.cli import selector_guard as sg
+
+        if sg.is_gate_game(str(gj.get("game_id", "")), str(gd), str(src_name)):
+            raise SystemExit(
+                f"{gj.get('game_id')}: a release-gate game is never trained on"
+            )
+        # every person-made frame in active play must be ON the dump grid (no snapping to a
+        # nearby frame), and every candidate row must carry its blob size as in the product
+        missing = sg.check_human_coverage(d["ef"], [*hb, *hn], play)
+        if missing:
+            raise SystemExit(
+                f"{len(missing)} human-labelled in-play frames are not in the dump "
+                f"(first {missing[:5]}): rebuild the dump on exactly the labelled frames"
+            )
+        nosize = sg.rows_without_size(d["cands"])
+        if nosize:
+            raise SystemExit(
+                f"{nosize} candidate rows have no blob size (product rows do)"
+            )
         reference_model: dict[int, tuple[float, float]] = {}
     else:
         detections = dd.load_detections(gd / "autocam_detections.jsonl", offs)
@@ -273,10 +292,15 @@ def main() -> None:
         jump_m_per_frame=args.jump_m_per_frame,
         gap_frames=args.gap_frames,
         gold_weight=args.gold_weight,
+        gold_tol=0 if args.human_only else 4,
     )
+    from training.cli.selector_guard import dump_sha256
+
     payload = {
         "schema": "selector_labels/1",
+        "game_id": gj.get("game_id"),
         "dump": str(src_name),
+        "dump_sha256": dump_sha256(src_name),
         "game_dir": str(gd),
         "params": {
             "snap_m": args.snap_m,

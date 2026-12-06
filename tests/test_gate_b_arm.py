@@ -1,0 +1,304 @@
+"""training/gate/b_arm.py and selB_run.py: run-id staging, the recipe rule on identical frames,
+atomic publish, the completion record and verify, and validation of an export's feature mask.
+
+The scripts run on the GPU server; here their paths point into tmp_path and the steps that need
+the server (training, tile_policy_sim) are replaced by stubs."""
+
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(
+        f"gate_{name}", ROOT / "training" / "gate" / f"{name}.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture
+def arm(tmp_path, monkeypatch):
+    m = _load("b_arm")
+    gate = tmp_path / "gate"
+    for k, v in {
+        "GATE": gate,
+        "OUT": gate / "b_arm",
+        "LOG": gate / "b_arm" / "b_arm.log",
+        "CKPT": gate / "B_final" / "ckpt.pth",
+        "SEL_GATE": gate / "selB" / "selector_humanonly_B.npz",
+        "MAP_GATE": gate / "B_cal" / "score_map.json",
+        "CHOICE": gate / "b_arm" / "choice.json",
+        "COMPLETE": gate / "selB" / "selector_humanonly_B.complete.json",
+    }.items():
+        monkeypatch.setattr(m, k, v)
+    (gate / "B_final").mkdir(parents=True)
+    (gate / "B_final" / "ckpt.pth").write_bytes(b"ckpt")
+    (gate / "b_arm").mkdir(parents=True)
+    monkeypatch.setattr(
+        "video_grouper.inference.ball_selector.load_selector",
+        lambda p: SimpleNamespace(keep=np.ones(3, bool)),
+    )
+    return m
+
+
+def _stub_choose(arm, monkeypatch, counts, frames=None):
+    """counts: {tag: (k, n)} per fold; frames: {tag: digest} (default: all the same)."""
+    monkeypatch.setattr(arm, "check_detect_inputs", lambda ck: None)
+    monkeypatch.setattr(
+        arm,
+        "fit_map",
+        lambda gids: {"breakpoints": [[0, 0], [1, 1]], "fit_games": list(gids)},
+    )
+    monkeypatch.setattr(arm, "apply_map", lambda src, dst, m: Path(dst).write_text(""))
+
+    def selb(exclude, npz, eval_gid, knockouts=()):
+        Path(npz).write_bytes(f"net {exclude} {list(knockouts)}".encode())
+
+    def inframe(run_dir, gid, cands, selector, tag):
+        k, n = counts[tag]
+        return k, n, (frames or {}).get(tag, "same")
+
+    monkeypatch.setattr(arm, "selb", selb)
+    monkeypatch.setattr(arm, "inframe", inframe)
+
+
+# per fold; pooled over the two folds: current 48/100 vs knockout 46/100 (0.02 apart)
+COUNTS = {
+    "Bcal": (40, 50),
+    "selB": (24, 50),
+    "selBko": (23, 50),
+    "Braw": (30, 50),
+    "hn4": (35, 60),
+}
+
+
+def test_choose_stages_publishes_and_verifies(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    runs = list((arm.OUT / "runs").iterdir())
+    assert len(runs) == 1
+    rec = json.loads(arm.COMPLETE.read_text())
+    assert rec["run_id"] == runs[0].name and rec["recipe"] == "window_ko"
+    choice = json.loads(arm.CHOICE.read_text())
+    assert (
+        choice["pooled"]["B_selB"]["k"] == 48
+        and choice["pooled"]["B_selB_window_ko"]["k"] == 46
+    )
+    assert choice["primary"] == "B_selB" and choice["run_id"] == runs[0].name
+    assert arm.verify_problems() == []
+    assert (
+        arm.SEL_GATE.read_bytes()
+        == (runs[0] / "selector_humanonly_B_window_ko.npz").read_bytes()
+    )
+    assert json.loads(arm.MAP_GATE.read_text())["fit_games"] == list(arm.FIT)
+    assert not list(arm.SEL_GATE.parent.glob("*.tmp")) and not list(
+        arm.MAP_GATE.parent.glob("*.tmp")
+    )
+
+
+def test_recipe_exact_tie_picks_knockout(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    # folds 25/50 vs 23/50 and 25/50 vs 24/50 -> pooled 50/100 vs 47/100, exactly 0.03 apart
+    seq = iter([(25, 50), (23, 50), (25, 50), (24, 50)])
+    base = arm.inframe
+
+    def inframe(run_dir, gid, cands, selector, tag):
+        if tag in ("selB", "selBko"):
+            k, n = next(seq)
+            return k, n, "same"
+        return base(run_dir, gid, cands, selector, tag)
+
+    monkeypatch.setattr(arm, "inframe", inframe)
+    arm.choose()
+    choice = json.loads(arm.CHOICE.read_text())
+    assert (
+        choice["pooled"]["B_selB"]["k"],
+        choice["pooled"]["B_selB_window_ko"]["k"],
+    ) == (50, 47)
+    assert choice["selB_recipe"] == "window_ko"
+    run = Path(json.loads(arm.COMPLETE.read_text())["run_dir"])
+    assert (
+        arm.SEL_GATE.read_bytes()
+        == (run / "selector_humanonly_B_window_ko.npz").read_bytes()
+    )
+
+
+def test_recipe_current_only_when_strictly_more_than_003(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, {**COUNTS, "selB": (30, 50), "selBko": (23, 50)})
+    arm.choose()
+    run = Path(json.loads(arm.COMPLETE.read_text())["run_dir"])
+    assert json.loads(arm.CHOICE.read_text())["selB_recipe"] == "current"
+    assert (
+        arm.SEL_GATE.read_bytes()
+        == (run / "selector_humanonly_B_current.npz").read_bytes()
+    )
+
+
+def test_recipes_on_different_frames_abort(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS, frames={"selB": "aaa", "selBko": "bbb"})
+    with pytest.raises(SystemExit):
+        arm.choose()
+    assert not arm.COMPLETE.exists() and not arm.SEL_GATE.exists()
+
+
+def test_failed_run_publishes_nothing(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+
+    def boom(*a, **k):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(arm, "selb", boom)
+    with pytest.raises(SystemExit):
+        arm.choose()
+    assert (
+        not arm.COMPLETE.exists()
+        and not arm.SEL_GATE.exists()
+        and not arm.MAP_GATE.exists()
+    )
+
+
+def test_verify_refuses_changed_or_missing_outputs(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    assert arm.verify_problems() == []
+    arm.SEL_GATE.write_bytes(b"something else")
+    assert any("does not match" in p for p in arm.verify_problems())
+    with pytest.raises(SystemExit) as e:
+        arm.verify()
+    assert e.value.code == 3
+
+
+def test_verify_refuses_changed_score_map(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    arm.MAP_GATE.write_text("{}")
+    assert any("score_map" in p for p in arm.verify_problems())
+
+
+def test_verify_refuses_changed_checkpoint(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    arm.CKPT.write_bytes(b"other ckpt")
+    assert any("checkpoint" in p for p in arm.verify_problems())
+
+
+def test_verify_without_record(arm):
+    assert arm.verify_problems() == [f"no completion record {arm.COMPLETE}"]
+
+
+def test_verify_refuses_what_the_product_loader_rejects(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+
+    def bad(p):
+        raise ValueError("bad npz")
+
+    monkeypatch.setattr("video_grouper.inference.ball_selector.load_selector", bad)
+    assert any("product loader" in p for p in arm.verify_problems())
+
+
+def test_second_run_gets_its_own_directory(arm, monkeypatch):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    first = json.loads(arm.COMPLETE.read_text())["run_id"]
+    monkeypatch.setattr(
+        arm.time,
+        "strftime",
+        lambda fmt, *a: "29991231_235959" if "%Y%m%d" in fmt else "t",
+    )
+    arm.choose()
+    assert json.loads(arm.COMPLETE.read_text())["run_id"] == "29991231_235959" != first
+    with pytest.raises(FileExistsError):
+        arm.choose()  # the same run id again: never reuse a run directory
+
+
+# ---- selB_run ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def selb(tmp_path, monkeypatch):
+    m = _load("selB_run")
+    monkeypatch.setattr(m, "OUT", tmp_path)
+    monkeypatch.setattr(m, "LOG", tmp_path / "selB.log")
+    return m
+
+
+def test_validate_export_checks_the_recipe_mask(selb, monkeypatch, tmp_path):
+    from training.world_model.selector_features import feature_mask
+
+    ko = np.asarray(feature_mask(["window"]), bool)
+    monkeypatch.setattr(
+        "video_grouper.inference.ball_selector.load_selector",
+        lambda p: SimpleNamespace(keep=ko),
+    )
+    selb.validate_export(tmp_path / "x.npz", ["window"])  # matches
+    with pytest.raises(SystemExit):
+        selb.validate_export(
+            tmp_path / "x.npz", []
+        )  # the current recipe keeps the window features
+
+
+def test_allowlist_is_twelve_games_and_no_gate_game(selb):
+    from training.cli import selector_guard as sg
+
+    assert sg.check_allowlist(list(selb.ALLOWLIST), expected_size=12) == []
+
+
+def test_train_refuses_to_overwrite_or_bad_fold(selb, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
+    )
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    out = tmp_path / "x.npz"
+    out.write_bytes(b"old")
+    a = SimpleNamespace(
+        out=str(out), exclude=None, eval_game=selb.ALLOWLIST[0], knockouts=[]
+    )
+    with pytest.raises(SystemExit):
+        selb.train(a)  # an existing output is never overwritten
+    a = SimpleNamespace(
+        out=str(tmp_path / "y.npz"),
+        exclude="heat__2026.07.06_vs_Chili_Vortex_away",
+        eval_game=selb.ALLOWLIST[0],
+        knockouts=[],
+    )
+    with pytest.raises(SystemExit):
+        selb.train(a)  # hold-out must be an allowlisted game
+    a = SimpleNamespace(
+        out=str(tmp_path / "y.npz"),
+        exclude=selb.ALLOWLIST[0],
+        eval_game=selb.ALLOWLIST[0],
+        knockouts=[],
+    )
+    with pytest.raises(SystemExit):
+        selb.train(a)  # the diagnostic eval game cannot be the fold's hold-out
+
+
+def test_train_refuses_candidates_from_another_checkpoint(selb, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
+    )
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck-new")
+    for g in selb.ALLOWLIST:
+        (tmp_path / f"cands_{g}.pkl").write_bytes(b"d")
+        (tmp_path / f"sel_labels_{g}_humanonly.json").write_text("{}")
+        (tmp_path / f"props_{g}.inputs.json").write_text(
+            json.dumps({"checkpoint_sha256": "ck-old"})
+        )
+    a = SimpleNamespace(
+        out=str(tmp_path / "run" / "y.npz"),
+        exclude=None,
+        eval_game=selb.ALLOWLIST[0],
+        knockouts=[],
+    )
+    with pytest.raises(SystemExit, match="1"):
+        selb.train(a)
+    assert "another checkpoint" in (tmp_path / "selB.log").read_text()

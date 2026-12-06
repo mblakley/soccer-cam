@@ -1,0 +1,580 @@
+"""B's gate arm, chosen on training games before any gate-game score exists (pre-declared
+EXP-BALL-79, 2026-12-05). Selector v7 was fitted to heatmap-scale scores, so it cannot run on B's
+raw scores. Two arms:
+  B_cal  - B's scores mapped onto the current model's (hn4) scale by quantile matching of the
+           per-frame top-1 score over the same active play; selector v7.
+  B_selB - B's raw scores; the selector trained only on human labels on B's candidates (EXP-BALL-78).
+Steps:
+  plan    (CPU) - the fit games' human-set active play (in_play_ranges, 15 s kickoff guard).
+  detect  (GPU) - B proposes on that active play at stride 8 (bound to B's checkpoint).
+  choose  (CPU) - two folds (leave one fit game out): fit the calibration / train the selector
+                  without the held-out game, score both arms' in-frame share on it (product
+                  ball_select + plan_camera + render view, tile_policy_sim, person-made labels
+                  only), plus hn4+v7 (regression check of this dense path) and B raw+v7. Then the
+                  full fits used on the gate.
+                  AMENDED 2026-12-05 (Mark): the gate arm is B_selB regardless of the comparison,
+                  because the release model must be clean end to end and v7 was not trained on clean
+                  labels. B_cal is still fitted, gated and scored, for information only; the
+                  original rule's pick (B_selB only if it beats B_cal by more than 0.03) is recorded.
+                  RECIPE RULE 2026-12-05: B_selB is built in two recipes, the current one and a
+                  window knockout (cont_p1/m1/p2/m2 dropped in training and at inference). The gate
+                  uses the knockout unless the current recipe beats it by MORE than 0.03 pooled fold
+                  in-frame, compared on integer counts over an identical frame set (asserted).
+                  Everything is staged under b_arm/runs/<run id>/. The gate selector and score map
+                  are validated, then replaced atomically, and a completion record (run id + hashes)
+                  is written last; gate items run `verify` before reading them.
+  verify  (CPU) - exit 0 only if the completion record matches the published files.
+Never reads a release-gate game.
+
+Runs on the GPU server from the gate repo checkout: python training/gate/b_arm.py <step>"""
+
+import json
+import math
+import os
+import pickle
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+GATE = Path(r"G:\pipeline_work\test\gate")
+REPO = GATE / "repo"
+sys.path.insert(0, str(REPO))
+
+from training.cli import selector_guard as sg  # noqa: E402
+
+PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
+CKPT = GATE / "B_final" / "checkpoint_best_ema.pth"
+V7 = r"G:\ballresearch\selector\selector_v7.npz"
+OUT = GATE / "b_arm"
+LOG = OUT / "b_arm.log"
+SELB_RUN = REPO / "training" / "gate" / "selB_run.py"
+SEL_GATE = GATE / "selB" / "selector_humanonly_B.npz"
+MAP_GATE = GATE / "B_cal" / "score_map.json"
+CHOICE = OUT / "choice.json"
+COMPLETE = GATE / "selB" / "selector_humanonly_B.complete.json"
+FIT = {
+    "heat__2026.05.30_vs_Fairport_away": Path(
+        r"F:\Heat_2012s\2026.05.30 - vs Fairport (away)"
+    ),
+    "heat__2026.06.07_vs_BU15_-_Flaitz_away": Path(
+        r"F:\Heat_2012s\2026.06.07 - vs BU15 - Flaitz (away)"
+    ),
+}
+KO = (
+    "window",
+)  # kill_test_selector feature family: cont_p1, cont_m1, cont_p2, cont_m2
+ENV = {
+    "PYTHONPATH": str(REPO),
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONUTF8": "1",
+    "SystemRoot": r"C:\Windows",
+    "PATH": r"C:\Windows\System32;C:\Windows",
+    "HF_HOME": r"G:\pipeline_work\test\cleanlab\hf",
+}
+
+
+def log(m):
+    OUT.mkdir(parents=True, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {m}\n")
+    print(m, flush=True)
+
+
+def fail(m, code=1):
+    log(m)
+    sys.exit(code)
+
+
+def check_fit_games():
+    for gid, gdir in FIT.items():
+        if sg.is_gate_game(gid, str(gdir)):
+            fail(f"ABORT {gid} is a release-gate game")
+
+
+def run(args, name, env=None, logdir=None):
+    log(f"RUN {name}")
+    t0 = time.time()
+    lf = (logdir or OUT) / f"{name}.log"
+    with open(lf, "w", encoding="utf-8") as fh:
+        r = subprocess.run(
+            [PY, "-u", "-m", *args],
+            cwd=REPO,
+            env={**ENV, **(env or {})},
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+        )
+    log(f"EXIT {r.returncode} {name} after {int(time.time() - t0)}s")
+    if r.returncode != 0:
+        fail(f"ABORT {name} (see {lf})")
+    return lf.read_text(encoding="utf-8")
+
+
+def hn4_frames(gdir):
+    out = {}
+    for p in sorted((gdir / "cand_hn4").glob("part_*.pkl")):
+        with open(p, "rb") as fh:
+            out.update(pickle.load(fh))
+    return out
+
+
+def plan():
+    from training.cli.clean_label_proposals import in_play_ranges
+    from training.data_prep import reference_label_dataset as dd
+
+    check_fit_games()
+    for gid, gdir in FIT.items():
+        gj = json.loads(
+            (gdir / "game.json").read_text(encoding="utf-8", errors="ignore")
+        )
+        if gj["game_id"] != gid:
+            fail(f"ABORT {gdir}: game_id {gj['game_id']} != {gid}")
+        ranges = in_play_ranges(gj, 15.0)
+        balls, _ = dd.load_human_labels(
+            gdir / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
+        )
+        n = sum(1 for g in balls if any(lo <= g <= hi for lo, hi in ranges))
+        hs = set(hn4_frames(gdir))
+        grid = [g for lo, hi in ranges for g in range(lo, hi + 1, 8)]
+        near = sum(1 for g in grid if any(g + d in hs for d in (0, -1, 1, -2, 2)))
+        cover = near >= 0.98 * len(grid)
+        sg.write_json_atomic(
+            OUT / f"plan_{gid}.json",
+            {
+                "game_id": gid,
+                "ranges": ranges,
+                "labels_in_play": n,
+                "frames_stride8": len(grid),
+            },
+        )
+        log(
+            f"PLAN {gid}: active play {ranges}, {len(grid)} frames at stride 8, {n} human ball "
+            f"labels in play, hn4 frame within 2 of {near}/{len(grid)} ({cover})"
+        )
+        if not cover:
+            fail(
+                f"PRECONDITION FAILED: {gid} hn4 dump covers < 98% of its active play",
+                3,
+            )
+
+
+def detect_record(gid, ck):
+    return {
+        "game_id": gid,
+        "checkpoint_sha256": ck,
+        "stride": 8,
+        "ko_guard_s": 15,
+        "tile": 560,
+    }
+
+
+def detect():
+    if not CKPT.exists():
+        fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
+    ck = sg.sha256_file(CKPT)
+    plan()
+    for gid, gdir in FIT.items():
+        out = OUT / f"B_{gid}.jsonl"
+        rec = OUT / f"B_{gid}.inputs.json"
+        want = detect_record(gid, ck)
+        if rec.exists():
+            if json.loads(rec.read_text(encoding="utf-8")) != want:
+                fail(f"ABORT {gid}: existing proposals were made with other inputs")
+        elif out.exists():
+            fail(f"ABORT {gid}: {out.name} exists with no input record")
+        else:
+            sg.write_json_atomic(rec, want)
+        run(
+            [
+                "training.cli.clean_label_proposals",
+                "propose",
+                "--labeler",
+                "rfdetr",
+                "--variant",
+                "Small",
+                "--weights",
+                str(CKPT),
+                "--game-dir",
+                str(gdir),
+                "--frames",
+                "active",
+                "--ko-guard-s",
+                "15",
+                "--stride",
+                "8",
+                "--floor",
+                "0.05",
+                "--tile",
+                "560",
+                "--out",
+                str(out),
+            ],
+            f"props_{gid}",
+        )
+    log("DONE detect")
+
+
+def top1_b(gid):
+    p = json.loads((OUT / f"plan_{gid}.json").read_text())
+    best: dict = {}
+    for ln in open(OUT / f"B_{gid}.jsonl", encoding="utf-8"):
+        r = json.loads(ln)
+        if "_frame" in r:
+            best.setdefault(int(r["_frame"]), 0.0)
+    gj = json.loads(
+        (FIT[gid] / "game.json").read_text(encoding="utf-8", errors="ignore")
+    )
+    off = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
+    for ln in open(OUT / f"B_{gid}.jsonl", encoding="utf-8"):
+        r = json.loads(ln)
+        if "conf" in r:
+            g = off[r["seg"]] + int(r["f"])
+            best[g] = max(best.get(g, 0.0), float(r["conf"]))
+    frames = set(best)
+    hf = hn4_frames(FIT[gid])
+    # hn4's dump is stride 4 on its own grid; pair each B frame with hn4's nearest frame (<= 2 apart)
+    b, h = [], []
+    for g in sorted(frames):
+        m = next((g + d for d in (0, -1, 1, -2, 2) if g + d in hf), None)
+        if m is not None:
+            b.append(best[g])
+            h.append(max(r[2] for r in hf[m]) if hf[m] else 0.0)
+    if len(b) < 0.9 * len(frames):
+        fail(f"ABORT {gid}: only {len(b)} of {len(frames)} B frames are in hn4's dump")
+    if p["game_id"] != gid:
+        fail(f"ABORT plan_{gid}.json names {p['game_id']}")
+    return np.asarray(b, float), np.asarray(h, float)
+
+
+def fit_map(gids):
+    """Quantile matching of B's per-frame top-1 score to hn4's on the same frames; 21 monotone
+    breakpoints [[raw, cal], ...] with (0, 0) and (1, 1) ends."""
+    pairs = [top1_b(g) for g in gids]
+    b = np.concatenate([p[0] for p in pairs])
+    h = np.concatenate([p[1] for p in pairs])
+    qs = np.linspace(0.0, 1.0, 21)
+    bq, hq = np.quantile(b, qs), np.quantile(h, qs)
+    pts = [[0.0, 0.0]]
+    for x, y in zip(bq, hq, strict=True):
+        if x > pts[-1][0] + 1e-6 and x < 1.0:
+            pts.append([float(x), float(max(y, pts[-1][1]))])
+    pts.append([1.0, float(max(1.0, pts[-1][1]))])
+    return {
+        "method": "quantile match of per-frame top-1, B -> hn4, nearest frame <= 2 apart",
+        "fit_games": list(gids),
+        "n_frames": int(len(b)),
+        "breakpoints": pts,
+    }
+
+
+def apply_map(src, dst, m):
+    xs, ys = (np.asarray(v, float) for v in zip(*m["breakpoints"], strict=True))
+    with open(dst, "w", encoding="utf-8") as f:
+        for ln in open(src, encoding="utf-8"):
+            r = json.loads(ln)
+            if "conf" in r:
+                r["conf"] = float(min(1.0, np.interp(float(r["conf"]), xs, ys)))
+            f.write(json.dumps(r) + "\n")
+
+
+def clips(run_dir, gid):
+    p = json.loads((OUT / f"plan_{gid}.json").read_text())
+    out = []
+    for i, (lo, hi) in enumerate(p["ranges"], 1):
+        c = run_dir / f"clip_{gid}_h{i}.json"
+        c.write_text(
+            json.dumps(
+                {
+                    "game_id": gid,
+                    "half": i,
+                    "play": [lo, hi],
+                    "g_offset": lo,
+                    "n_frames": hi - lo + 1,
+                }
+            )
+        )
+        out.append(str(c))
+    return out
+
+
+def inframe(run_dir, gid, cands, selector, tag):
+    """(k, n, scored-frames digest) of one arm on one fold game, from tile_policy_sim's integers."""
+    pol = run_dir / "full.jsonl"
+    pol.write_text('{"policy": "full"}\n')
+    extra = ["--stride-sub", "2"] if cands.startswith("dump:") else []
+    txt = run(
+        [
+            "training.cli.tile_policy_sim",
+            "--game-dir",
+            str(FIT[gid]),
+            "--cands",
+            cands,
+            "--inframe-policies",
+            str(pol),
+            "--selector",
+            selector,
+            "--clip-meta",
+            *clips(run_dir, gid),
+            "--inframe-work",
+            str(run_dir / f"work_{tag}_{gid}"),
+            *extra,
+        ],
+        f"inframe_{tag}_{gid}",
+        env={"CUDA_VISIBLE_DEVICES": ""},
+        logdir=run_dir,
+    )
+    row = json.loads([ln for ln in txt.splitlines() if ln.startswith("{")][-1])
+    k, n, dig = int(row["k_human"]), int(row["n_human"]), row["frames_sha256_human"]
+    log(f"INFRAME {tag} {gid}: {k}/{n} frames {dig[:12]}")
+    if n <= 0:
+        fail(f"ABORT {tag} {gid}: no scored frames")
+    return k, n, dig
+
+
+def wilson(k, n, z=1.96):
+    if not n:
+        return (None, None)
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return (round(c - h, 4), round(c + h, 4))
+
+
+def selb(exclude, npz, eval_gid, knockouts=()):
+    args = [str(SELB_RUN), "train", "--out", str(npz), "--eval-game", eval_gid]
+    if exclude:
+        args += ["--exclude", exclude]
+    if knockouts:
+        args += ["--knockouts", *knockouts]
+    log(
+        f"RUN selB train exclude={exclude} knockouts={list(knockouts) or 'none'} -> {npz}"
+    )
+    r = subprocess.run(
+        [PY, "-u", *args], cwd=REPO, env={**ENV, "CUDA_VISIBLE_DEVICES": ""}
+    )
+    if r.returncode != 0:
+        fail(f"ABORT selB train exclude={exclude}")
+
+
+def check_detect_inputs(ck):
+    for gid in FIT:
+        rec = OUT / f"B_{gid}.inputs.json"
+        if not rec.exists() or json.loads(
+            rec.read_text(encoding="utf-8")
+        ) != detect_record(gid, ck):
+            fail(
+                f"PRECONDITION FAILED: B_{gid}.jsonl is not bound to the current checkpoint",
+                3,
+            )
+
+
+def publish(src: Path, dst: Path) -> None:
+    """Copy next to the destination, then atomically replace it."""
+    tmp = dst.with_name(dst.name + ".tmp")
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
+
+
+def choose():
+    check_fit_games()
+    if not CKPT.exists():
+        fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
+    ck = sg.sha256_file(CKPT)
+    check_detect_inputs(ck)
+    run_id = time.strftime("%Y%m%d_%H%M%S")
+    run_dir = OUT / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    log(f"CHOOSE run {run_id} -> {run_dir}")
+    arms = ("B_cal", "B_selB", "B_selB_window_ko", "B_raw_v7", "hn4_v7")
+    res = {a: [0, 0] for a in arms}
+    folds = {}
+    for k in FIT:
+        rest = [g for g in FIT if g != k]
+        m = fit_map(rest)
+        sg.write_json_atomic(run_dir / f"map_fold_{k}.json", m)
+        cal = run_dir / f"Bcal_fold_{k}.jsonl"
+        apply_map(OUT / f"B_{k}.jsonl", cal, m)
+        npz = run_dir / f"selB_fold_{k}.npz"
+        selb(k, npz, rest[0])
+        npz_ko = run_dir / f"selB_window_ko_fold_{k}.npz"
+        selb(k, npz_ko, rest[0], KO)
+        b = f"props:{OUT / f'B_{k}.jsonl'}"
+        rows = {
+            "B_cal": inframe(run_dir, k, f"props:{cal}", V7, "Bcal"),
+            "B_selB": inframe(run_dir, k, b, str(npz), "selB"),
+            "B_selB_window_ko": inframe(run_dir, k, b, str(npz_ko), "selBko"),
+            "B_raw_v7": inframe(run_dir, k, b, V7, "Braw"),
+            "hn4_v7": inframe(run_dir, k, f"dump:{FIT[k] / 'cand_hn4'}", V7, "hn4"),
+        }
+        # the recipe rule compares the two recipes on the SAME frames (same candidates, same labels)
+        if rows["B_selB"][1:] != rows["B_selB_window_ko"][1:]:
+            fail(
+                f"ABORT fold {k}: the two B_selB recipes scored different frame sets "
+                f"{rows['B_selB'][1:]} vs {rows['B_selB_window_ko'][1:]}"
+            )
+        folds[k] = {
+            a: {"k": r[0], "n": r[1], "frames_sha256": r[2]} for a, r in rows.items()
+        }
+        for a, (kk, n, _d) in rows.items():
+            res[a][0] += kk
+            res[a][1] += n
+    pooled = {
+        a: {
+            "k": k,
+            "n": n,
+            "in_frame": round(k / n, 4) if n else None,
+            "wilson95": wilson(k, n),
+        }
+        for a, (k, n) in res.items()
+    }
+    for a, v in pooled.items():
+        log(
+            f"POOLED {a}: {v['k']}/{v['n']} = {v['in_frame']} (Wilson 95% {v['wilson95']})"
+        )
+    s, c, w = pooled["B_selB"], pooled["B_cal"], pooled["B_selB_window_ko"]
+    rule_sel = sg.strictly_better(s["k"], s["n"], c["k"], c["n"])
+    rule_pick = "B_selB" if rule_sel else "B_cal"
+    rule_why = f"B_selB {s['k']}/{s['n']} vs B_cal {c['k']}/{c['n']}: " + (
+        "B_selB ahead by more than 0.03"
+        if rule_sel
+        else "not ahead by more than 0.03, B_cal"
+    )
+    # Amendment (Mark 2026-12-05, before any result): clean end to end for signing -> B_selB
+    pick = "B_selB"
+    why = (
+        "B_selB by the 2026-12-05 amendment (Mark: the release model must be clean end to end for "
+        f"signing; v7 was not trained on clean labels). The original rule would have picked "
+        f"{rule_pick} ({rule_why}); recorded for information only."
+    )
+    # recipe rule (fixed 2026-12-05 before any fold result): knockout unless current > ko + 0.03
+    cur_wins = sg.strictly_better(s["k"], s["n"], w["k"], w["n"])
+    recipe = "current" if cur_wins else "window_ko"
+    recipe_why = (
+        f"current {s['k']}/{s['n']} vs window_ko {w['k']}/{w['n']} on identical frames: "
+        + (
+            "current ahead by more than 0.03, current recipe"
+            if cur_wins
+            else "current not ahead by more than 0.03, window knockout (consistent between training and use; wins ties)"
+        )
+    )
+    log(f"B_selB RECIPE: {recipe}. {recipe_why}")
+    full = fit_map(list(FIT))
+    sg.write_json_atomic(run_dir / "score_map.json", full)
+    first = list(FIT)[0]
+    selb(None, run_dir / "selector_humanonly_B_current.npz", first)
+    selb(None, run_dir / "selector_humanonly_B_window_ko.npz", first, KO)
+    src = run_dir / f"selector_humanonly_B_{recipe}.npz"
+    choice = {
+        "run_id": run_id,
+        "primary": pick,
+        "why": why,
+        "frozen_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "rule": "B_selB (amended 2026-12-05, Mark: clean end to end); B_cal scored for information only",
+        "original_rule": "B_selB only if its pooled held-out in-frame beats B_cal by more than 0.03",
+        "original_rule_pick": rule_pick,
+        "original_rule_why": rule_why,
+        "selB_recipe": recipe,
+        "selB_recipe_why": recipe_why,
+        "selB_recipe_rule": "window knockout unless the current recipe beats it by > 0.03 pooled fold "
+        "in-frame (integer counts, identical frames)",
+        "checkpoint_sha256": ck,
+        "pooled": pooled,
+        "folds": folds,
+        "score_map": str(MAP_GATE),
+        "selector": str(SEL_GATE),
+        "selector_source": str(src),
+    }
+    sg.write_json_atomic(run_dir / "choice.json", choice)
+    # publish: every staged file first, the completion record last
+    MAP_GATE.parent.mkdir(exist_ok=True)
+    SEL_GATE.parent.mkdir(exist_ok=True)
+    publish(src, SEL_GATE)
+    publish(run_dir / "score_map.json", MAP_GATE)
+    publish(run_dir / "choice.json", CHOICE)
+    record = {
+        "run_id": run_id,
+        "run_dir": str(run_dir),
+        "selector": str(SEL_GATE),
+        "selector_sha256": sg.sha256_file(SEL_GATE),
+        "selector_source": str(src),
+        "score_map": str(MAP_GATE),
+        "score_map_sha256": sg.sha256_file(MAP_GATE),
+        "choice": str(CHOICE),
+        "choice_sha256": sg.sha256_file(CHOICE),
+        "recipe": recipe,
+        "checkpoint_sha256": ck,
+        "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    sg.write_json_atomic(COMPLETE, record)
+    problems = verify_problems()
+    if problems:
+        fail("ABORT published files do not verify: " + "; ".join(problems))
+    log(
+        f"B GATE ARM: {pick} (frozen, run {run_id}). {why} hn4+v7 {pooled['hn4_v7']['in_frame']}, "
+        f"B raw+v7 {pooled['B_raw_v7']['in_frame']}"
+    )
+
+
+def verify_problems() -> list[str]:
+    if not COMPLETE.exists():
+        return [f"no completion record {COMPLETE}"]
+    r = json.loads(COMPLETE.read_text(encoding="utf-8"))
+    probs = []
+    if not Path(r.get("run_dir", "")).is_dir():
+        probs.append(f"run dir {r.get('run_dir')} missing")
+    for key, path in (
+        ("selector", SEL_GATE),
+        ("score_map", MAP_GATE),
+        ("choice", CHOICE),
+    ):
+        if not path.exists():
+            probs.append(f"{path} missing")
+        elif sg.sha256_file(path) != r.get(f"{key}_sha256"):
+            probs.append(f"{path} does not match run {r.get('run_id')}")
+    src = Path(r.get("selector_source", ""))
+    if not src.exists() or sg.sha256_file(src) != r.get("selector_sha256"):
+        probs.append(f"selector source {src} does not match")
+    if not probs:
+        try:
+            from video_grouper.inference.ball_selector import load_selector
+
+            load_selector(SEL_GATE)
+        except Exception as e:  # noqa: BLE001 - any loader failure is a verify failure
+            probs.append(f"product loader rejects {SEL_GATE}: {e}")
+    if CKPT.exists() and sg.sha256_file(CKPT) != r.get("checkpoint_sha256"):
+        probs.append("B's checkpoint changed since the run")
+    return probs
+
+
+def verify():
+    probs = verify_problems()
+    if probs:
+        fail("PRECONDITION FAILED: B arm outputs: " + "; ".join(probs), 3)
+    r = json.loads(COMPLETE.read_text(encoding="utf-8"))
+    log(
+        f"VERIFY ok: run {r['run_id']} selector {r['selector_sha256'][:12]} ({r['recipe']})"
+    )
+
+
+def sanity():
+    """hn4+v7 on the dense path, before any GPU is spent (the regression row of choose)."""
+    plan()
+    run_dir = OUT / "runs" / f"sanity_{time.strftime('%Y%m%d_%H%M%S')}"
+    run_dir.mkdir(parents=True, exist_ok=False)
+    for k in FIT:
+        inframe(run_dir, k, f"dump:{FIT[k] / 'cand_hn4'}", V7, "hn4")
+    log("DONE sanity")
+
+
+if __name__ == "__main__":
+    {
+        "plan": plan,
+        "detect": detect,
+        "choose": choose,
+        "sanity": sanity,
+        "verify": verify,
+    }[sys.argv[1]]()
