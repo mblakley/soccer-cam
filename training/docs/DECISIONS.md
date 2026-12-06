@@ -445,6 +445,10 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     - It is also refused when its `published.json` names another directory.
     - A failed publication is rejected like any other failure.
     - Runs from before publication records (B) load on their path.
+    - `published.json` is matched by the run's directory name, so a run read through another
+      drive mapping, or moved whole, still loads.
+  - **A crop set adds all of its crops or none.** A set that fails part-way is removed and
+    named in the round's `sets_skipped`, never only logged.
   - **Should-fixes.**
     - Crop appends check the store first.
     - Selector coverage needs every in-play not-visible frame on the grid.
