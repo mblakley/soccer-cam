@@ -26,16 +26,18 @@ async def report(
     model: str,
     status: dict | None,
     recording: str,
-    run: int | None = None,
+    *,
+    record: bool = True,
 ) -> None:
     """Record ``status`` for ``model`` (``"field"`` or ``"phase"``) and, when it is a
-    fallback, alert once per cause. ``run`` is the run's number (see
-    ``execution_report.record``). Best-effort: never raises."""
+    fallback, alert once per cause, whether or not the record could be written.
+    ``record=False`` when the caller already recorded it (the phase step records
+    from its decode thread, under the game's decode lock). Best-effort: never
+    raises."""
     if status is None:
         return
-    outcome = execution_report.record(ctx.storage_path, status, recording, model, run)
-    if outcome == execution_report.STALE:
-        return  # a newer run of this recording already reported
+    if record:
+        execution_report.record(ctx.storage_path, status, recording, model)
     if not status.get("gpu_fallback") or ctx.notify is None:
         return
     key = (

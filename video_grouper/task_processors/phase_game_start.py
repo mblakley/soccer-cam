@@ -40,6 +40,14 @@ import asyncio
 import logging
 import os
 
+from video_grouper.inference.decode_lock import (
+    DecodeBusy,
+    DecodeHold,
+    run_holding,
+    try_hold,
+    wait_hold,
+)
+
 logger = logging.getLogger(__name__)
 
 # Trim safety backup applied to the detected kickoff, decoupled from the NTFY
@@ -85,72 +93,68 @@ ANCHOR_FETCH_TIMEOUT_SECONDS = 90
 # another.
 _INFLIGHT: dict = {}
 
-# Groups whose detector run hit PHASE_DETECT_TIMEOUT_SECONDS but whose decode is
-# still running: asyncio cannot interrupt the worker thread that ``to_thread``
-# started, so the decode keeps going after the timeout. While a group is in
-# this set, a new trigger falls straight back to the NTFY walk instead of
-# starting a second decode next to the abandoned one; the entry clears itself
-# when that thread finally finishes.
-_ORPHANED: set = set()
-
-# Groups with a decode running right now, whichever path started it (the
-# main run or a truncated_start / truncated_end re-run): at most one decode of
-# a game's video at a time.
-_DECODING: set = set()
-
 # Groups whose run timed out in this process: detection is not restarted for
 # them -- the NTFY walk already owns the game start (a rerun would take as long
 # again and could race the answer).
 _GAVE_UP: set = set()
 
 
-def _decode_busy(key: str) -> bool:
-    return key in _DECODING or key in _ORPHANED
+def _start_decode(
+    hold: DecodeHold,
+    group_dir: str,
+    combined_video_path: str,
+    storage_path: str | None,
+    **kwargs,
+) -> asyncio.Future:
+    """Start a detector run that takes over ``hold``: its decode thread
+    releases the lock when it ends; if no decode thread starts (no field
+    polygon, or the task is cancelled first), the task releases it."""
+    task = asyncio.ensure_future(
+        _run_detector(
+            group_dir,
+            combined_video_path,
+            storage_path=storage_path,
+            hold=hold,
+            **kwargs,
+        )
+    )
+    hold.pass_to("task")
 
-
-def _orphan(key: str, detector: asyncio.Future) -> None:
-    """``detector`` was abandoned (timeout or cancellation) but its thread is
-    still decoding: keep the group marked until it really ends."""
-    _ORPHANED.add(key)
-
-    def _release(t: asyncio.Future, _k: str = key) -> None:
-        _ORPHANED.discard(_k)
+    def _ended(t: asyncio.Future) -> None:
+        hold.release_at("task")
         if not t.cancelled():
             t.exception()  # retrieve it so asyncio doesn't log it as unhandled
 
-    detector.add_done_callback(_release)
+    task.add_done_callback(_ended)
+    return task
 
 
 async def _guarded_rerun(
-    group_dir: str, combined_video_path: str, storage_path: str | None = None, **flags
+    group_dir: str,
+    combined_video_path: str,
+    storage_path: str | None = None,
+    hold: DecodeHold | None = None,
+    **flags,
 ):
-    """A truncated_* re-run through the one-decode-per-game guard: skipped
-    (None) while another decode of this game is running or abandoned."""
-    key = _inflight_key(group_dir)
-    if _decode_busy(key):
-        logger.warning(
-            "phase game-start: a decode of %s is already running; skipping the "
-            "%s re-run (phases keep their current values)",
-            group_dir,
-            ", ".join(flags) or "detector",
-        )
-        return None
-    _DECODING.add(key)
-    detector = asyncio.ensure_future(
-        _run_detector(
-            group_dir, combined_video_path, storage_path=storage_path, **flags
-        )
+    """A truncated_* re-run under the game's decode lock
+    (``video_grouper.inference.decode_lock``): ``hold`` when the caller already
+    took it, else taken here. Raises DecodeBusy, starting nothing, while another
+    decode of this game holds the lock."""
+    if hold is None:
+        hold = try_hold(group_dir)
+        if hold is None:
+            logger.warning(
+                "phase game-start: a decode of %s is already running; not starting "
+                "the %s re-run",
+                group_dir,
+                ", ".join(flags) or "detector",
+            )
+            raise DecodeBusy(group_dir)
+    # shield: a caller that stops waiting leaves the decode, and its lock, to
+    # finish on their own.
+    return await asyncio.shield(
+        _start_decode(hold, group_dir, combined_video_path, storage_path, **flags)
     )
-
-    def _decoded(t: asyncio.Future, _k: str = key) -> None:
-        # Only when the decode itself ends: a caller that stops waiting leaves
-        # the thread running, and nothing may start a second decode beside it.
-        _DECODING.discard(_k)
-        if not t.cancelled():
-            t.exception()  # retrieve it so asyncio doesn't log it as unhandled
-
-    detector.add_done_callback(_decoded)
-    return await asyncio.shield(detector)
 
 
 def _inflight_key(group_dir: str) -> str:
@@ -246,6 +250,7 @@ async def _run_detector(
     truncated_end: bool = False,
     anchors: dict | None = None,
     storage_path: str | None = None,
+    hold: DecodeHold,
 ) -> dict | None:
     """Load the polygon and run the detector off the event loop.
 
@@ -255,10 +260,11 @@ async def _run_detector(
     Where the person model ran is recorded like the phase step's (a CPU
     fallback is reported, never fatal): in the result's ``execution`` (persisted
     with the recording's phases) and the dashboard record under ``storage_path``,
-    which shows the banner."""
-    import asyncio
+    which shows the banner.
 
-    from video_grouper.inference import execution_report
+    Runs only under the game's decode lock (``hold``, from ``_start_decode``):
+    the decode thread takes it over, records where the run ran, then releases
+    it."""
     from video_grouper.inference.phase_detector import (
         detect_phases,
         execution_of,
@@ -269,7 +275,6 @@ async def _run_detector(
     if not polygon:
         return None
     run: dict = {}
-    run_no = execution_report.start_run()
 
     def detect() -> dict | None:
         # Recorded here in the worker, not after the await: a caller that stops
@@ -289,38 +294,34 @@ async def _run_detector(
         finally:
             status = execution_of(run)
             if isinstance(result, dict) and status is not None:
-                # Kept with the recording too (state.json, via _persist_phases):
-                # the dashboard record holds only the install's latest phase run.
+                # Kept with the recording too (state.json, via _persist_phases).
                 result["execution"] = status
-            # Also kept on the recording (state.json), whatever the result:
-            # an untrusted kickoff or a game with no play persists no phases.
-            # Not when a newer run of this recording has already recorded.
-            if (
-                _record_execution(storage_path, group_dir, status, run_no)
-                != (execution_report.STALE)
-                and status is not None
-            ):
+            if status is not None:
+                # The dashboard record, and the recording's own copy whatever the
+                # result (an untrusted kickoff or a game with no play persists no
+                # phases). Written while the decode lock is held: no other decode
+                # of this game writes them between.
+                _record_execution(storage_path, group_dir, status)
                 _persist_execution(group_dir, storage_path, status)
 
-    return await asyncio.to_thread(detect)
+    # The thread takes the lock over and releases it when detect() has ended.
+    return await run_holding(hold, detect)
 
 
 def _record_execution(
-    storage_path: str | None, group_dir: str, status: dict | None, run_no: int
-) -> str | None:
+    storage_path: str | None, group_dir: str, status: dict | None
+) -> None:
     """Record where game-start detection's person model ran for the dashboard
-    (best-effort); the outcome of ``execution_report.record``, or None when
-    there is nothing to record."""
+    (best-effort)."""
     if status is None or not storage_path:
-        return None
+        return
     from video_grouper.inference import execution_report
 
-    return execution_report.record(
+    execution_report.record(
         storage_path,
         status,
         os.path.basename(os.path.normpath(group_dir)),
         "phase",
-        run_no,
     )
 
 
@@ -382,10 +383,12 @@ def _phase_payload(result: dict) -> dict:
     }
 
 
-async def _persist_and_push(config, group_dir, storage_path, result) -> None:
-    """Persist the fused phases to group state and best-effort push them to TTT."""
+async def _persist_and_push(config, group_dir, storage_path, result) -> bool:
+    """Persist the fused phases to group state and best-effort push them to TTT.
+    Returns whether they were persisted (nothing is pushed when not)."""
 
-    _persist_phases(group_dir, storage_path, result)
+    if not _persist_phases(group_dir, storage_path, result):
+        return False
     try:
         from video_grouper.integrations import active
 
@@ -394,6 +397,104 @@ async def _persist_and_push(config, group_dir, storage_path, result) -> None:
         logger.warning(
             "phase game-start: truncated TTT push failed for %s: %s", group_dir, e
         )
+    return True
+
+
+# What a truncated_* answer did with the phases.
+RERUN = "rerun"  # re-run now, persisted and pushed
+QUEUED = "queued"  # another decode holds the lock: re-run when it ends
+NOT_RERUN = "not_rerun"  # no combined video, or the re-run failed or found nothing
+
+# Re-runs waiting for the game's decode lock (kept referenced until they end).
+_WAITING: set[asyncio.Task] = set()
+
+
+async def _rerun_truncated(
+    config,
+    group_dir: str,
+    combined_video_path: str,
+    storage_path: str | None,
+    hold: DecodeHold,
+    flag: str,
+) -> bool:
+    """Re-run the detector with ``flag`` under ``hold``; persist and push."""
+    try:
+        result = await _guarded_rerun(
+            group_dir, combined_video_path, storage_path, hold, **{flag: True}
+        )
+    except Exception as e:  # noqa: BLE001 — never let the re-run break the flow
+        logger.warning(
+            "phase game-start: %s re-run failed for %s: %s", flag, group_dir, e
+        )
+        return False
+    finally:
+        hold.release_at("caller")  # unless the decode took it over
+    if not result:
+        logger.warning(
+            "phase game-start: %s re-run found no phases for %s", flag, group_dir
+        )
+        return False
+    if not await _persist_and_push(config, group_dir, storage_path, result):
+        return False
+    logger.info("phase game-start: %s re-run persisted for %s", flag, group_dir)
+    return True
+
+
+async def _rerun_when_free(
+    config, group_dir: str, combined_video_path: str, storage_path, flag: str
+) -> None:
+    what = f"phase game-start {flag}"
+    try:
+        hold = await wait_hold(group_dir, what)
+    except DecodeBusy as e:
+        logger.error("%s: gave up waiting; the phases were NOT re-run (%s)", what, e)
+        return
+    if not await _rerun_truncated(
+        config, group_dir, combined_video_path, storage_path, hold, flag
+    ):
+        logger.error(
+            "%s: the queued re-run of %s did not persist phases", what, group_dir
+        )
+
+
+def _waiting_ended(task: asyncio.Task) -> None:
+    _WAITING.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        logger.error(
+            "phase game-start: a queued truncated re-run failed",
+            exc_info=task.exception(),
+        )
+
+
+async def _resolve_truncated(
+    group_dir: str,
+    combined_video_path: str,
+    config,
+    storage_path: str | None,
+    flag: str,
+) -> str:
+    if not combined_video_path or not os.path.exists(combined_video_path):
+        return NOT_RERUN
+    hold = try_hold(group_dir)
+    if hold is None:
+        # Another decode of this game is running (a decode whose caller timed
+        # out, or a TTT truncation re-run): the answer is not dropped, the
+        # re-run starts when that decode ends.
+        task = asyncio.ensure_future(
+            _rerun_when_free(config, group_dir, combined_video_path, storage_path, flag)
+        )
+        _WAITING.add(task)
+        task.add_done_callback(_waiting_ended)
+        logger.info(
+            "phase game-start: %s re-run of %s waits for the running decode",
+            flag,
+            group_dir,
+        )
+        return QUEUED
+    ok = await _rerun_truncated(
+        config, group_dir, combined_video_path, storage_path, hold, flag
+    )
+    return RERUN if ok else NOT_RERUN
 
 
 async def resolve_truncated_start(
@@ -401,15 +502,17 @@ async def resolve_truncated_start(
     combined_video_path: str,
     config,
     storage_path: str | None = None,
-) -> bool:
+) -> str:
     """Handle the NTFY "already started" answer on the 0:00 game-start question.
 
     The game was already in progress when recording began (arrived late = truncated
     start), so there is nothing to trim off the front: set ``start_time_offset = 0``
     and re-run the detector with ``truncated_start=True`` (KO pinned to 0, HT/2H/END
     still detected) so the persisted + pushed phases are correct rather than anchored
-    to a bogus mid-first-half whistle. Always writes the offset; the re-run + push are
-    best-effort. Returns True.
+    to a bogus mid-first-half whistle. Always writes the offset (the answer itself).
+    Returns what happened to the phases: RERUN, QUEUED (another decode of the game
+    holds its lock; the re-run starts when it ends, in this process) or NOT_RERUN
+    (no combined video, or the re-run failed or found nothing).
 
     (Perf note: the re-run recomputes signals (~minutes); a follow-up can cache the
     phase_detect step's signals so this re-fuses instantly.)
@@ -420,27 +523,9 @@ async def resolve_truncated_start(
     MatchInfo.update_game_times(
         group_dir, start_time_offset="00:00", storage_path=storage_path
     )
-
-    if not combined_video_path or not os.path.exists(combined_video_path):
-        return True
-
-    try:
-        result = await _guarded_rerun(
-            group_dir, combined_video_path, storage_path, truncated_start=True
-        )
-    except Exception as e:  # noqa: BLE001 — never let the re-run break the flow
-        logger.warning(
-            "phase game-start: truncated_start re-run failed for %s: %s", group_dir, e
-        )
-        result = None
-
-    if result:
-        await _persist_and_push(config, group_dir, storage_path, result)
-    logger.info(
-        "phase game-start: truncated_start resolved for %s (trim 0, phases re-run)",
-        group_dir,
+    return await _resolve_truncated(
+        group_dir, combined_video_path, config, storage_path, "truncated_start"
     )
-    return True
 
 
 async def resolve_truncated_end(
@@ -448,30 +533,15 @@ async def resolve_truncated_end(
     combined_video_path: str,
     config,
     storage_path: str | None = None,
-) -> bool:
+) -> str:
     """Handle "ended early" — the recording cut off before full-time (e.g. a dead
     battery). Re-run the detector with ``truncated_end=True`` (END pinned to the file
     end; KO/HT/2H unchanged) and persist + push. The start trim is left as-is — only
-    the end boundary moves. Best-effort; returns True."""
-    if not combined_video_path or not os.path.exists(combined_video_path):
-        return False
-
-    try:
-        result = await _guarded_rerun(
-            group_dir, combined_video_path, storage_path, truncated_end=True
-        )
-    except Exception as e:  # noqa: BLE001 — never let the re-run break the flow
-        logger.warning(
-            "phase game-start: truncated_end re-run failed for %s: %s", group_dir, e
-        )
-        result = None
-
-    if result:
-        await _persist_and_push(config, group_dir, storage_path, result)
-    logger.info(
-        "phase game-start: truncated_end resolved for %s (END = file end)", group_dir
+    the end boundary moves. Returns RERUN, QUEUED or NOT_RERUN, as
+    ``resolve_truncated_start``."""
+    return await _resolve_truncated(
+        group_dir, combined_video_path, config, storage_path, "truncated_end"
     )
-    return True
 
 
 async def maybe_resolve_phase_game_start(
@@ -517,23 +587,33 @@ async def maybe_resolve_phase_game_start(
         return False
     task = _INFLIGHT.get(key)
     if task is not None and task.get_loop() is not asyncio.get_running_loop():
-        _INFLIGHT.pop(key, None)  # left over from a closed event loop
+        # Left over from a closed event loop (the lock it took is taken over
+        # by try_hold, unless a decode thread still holds it).
+        _INFLIGHT.pop(key, None)
         task = None
-    if task is None and _decode_busy(key):
-        logger.warning(
-            "phase game-start: a detector run is still decoding %s; not starting "
-            "another — falling back to the NTFY walk",
-            group_dir,
-        )
-        return False
     if task is None:
+        hold = try_hold(group_dir)
+        if hold is None:
+            logger.warning(
+                "phase game-start: a detector run is still decoding %s; not "
+                "starting another — falling back to the NTFY walk",
+                group_dir,
+            )
+            return False
         task = asyncio.create_task(
-            _detect_and_resolve(group_dir, combined_video_path, config, storage_path)
+            _detect_and_resolve(
+                group_dir, combined_video_path, config, storage_path, hold
+            )
         )
         _INFLIGHT[key] = task
 
-        def _clear_inflight(_t: asyncio.Task, _k: str = key) -> None:
+        def _clear_inflight(
+            _t: asyncio.Task, _k: str = key, _h: DecodeHold = hold
+        ) -> None:
             _INFLIGHT.pop(_k, None)
+            # Cancelled during the event-tap fetch, or before it began: no
+            # decode took the lock over.
+            _h.release_at("caller")
 
         task.add_done_callback(_clear_inflight)
     else:
@@ -551,8 +631,10 @@ async def _detect_and_resolve(
     combined_video_path: str,
     config,
     storage_path: str | None,
+    hold: DecodeHold,
 ) -> bool:
-    """One full detector run + offset write for a group (single-flight body).
+    """One full detector run + offset write for a group (single-flight body),
+    under the game's decode lock (``hold``), which its decode takes over.
 
     Never raises: every failure path logs and returns False (the caller falls
     back to the NTFY walk, which can never be worse than today)."""
@@ -585,36 +667,23 @@ async def _detect_and_resolve(
     )
     t0 = time.monotonic()
     key = _inflight_key(group_dir)
-    _DECODING.add(key)
-    detector = asyncio.ensure_future(
-        _run_detector(
-            group_dir, combined_video_path, anchors=anchors, storage_path=storage_path
-        )
+    detector = _start_decode(
+        hold, group_dir, combined_video_path, storage_path, anchors=anchors
     )
-
-    def _decoded(_t: asyncio.Future, _k: str = key) -> None:
-        _DECODING.discard(_k)
-
-    detector.add_done_callback(_decoded)
     try:
-        # shield: on timeout wait_for cancels only the wrapper, so ``detector``
-        # still completes and can clear the orphan marker below.
+        # shield: on timeout or cancellation only the wait ends; the decode,
+        # and its lock, run to their end (asyncio cannot stop the thread).
         result = await asyncio.wait_for(
             asyncio.shield(detector),
             timeout=PHASE_DETECT_TIMEOUT_SECONDS or None,
         )
-    except asyncio.CancelledError:
-        # The shared run was cancelled (shutdown/restart) but the decode thread
-        # keeps going: mark it so nothing starts a second decode beside it.
-        _orphan(key, detector)
-        raise
     except TimeoutError:
-        _orphan(key, detector)
         _GAVE_UP.add(key)
         logger.error(
             "phase game-start: detector exceeded %ss for %s — abandoning phase "
-            "detection, falling back to the NTFY walk (the decode thread cannot be "
-            "interrupted; new triggers for this group skip detection until it ends)",
+            "detection, falling back to the NTFY walk, which owns this game's start "
+            "from now on (the decode thread cannot be interrupted: it runs to its "
+            "end, holding the game's decode lock)",
             PHASE_DETECT_TIMEOUT_SECONDS,
             group_dir,
         )
@@ -695,10 +764,11 @@ def _persist_execution(group_dir: str, storage_path: str | None, status: dict) -
         )
 
 
-def _persist_phases(group_dir: str, storage_path: str | None, result: dict) -> None:
-    """Persist the fused phases to the group state (source ``phase_fused``).
-
-    Best-effort: a failure here must not undo the start-time write above.
+def _persist_phases(group_dir: str, storage_path: str | None, result: dict) -> bool:
+    """Persist the fused phases to the group state (source ``phase_fused``), with
+    the truncation flags they were detected under (the pipeline's phase step
+    keeps them). Returns whether they were written; a failure is logged and must
+    not undo the start-time write above.
     """
     try:
         from video_grouper.models import DirectoryState
@@ -711,10 +781,15 @@ def _persist_phases(group_dir: str, storage_path: str | None, result: dict) -> N
             "reasons": list(result.get("reasons") or []),
             "used": result.get("used"),
         }
+        for flag in ("truncated_start", "truncated_end"):
+            if result.get(flag):
+                payload[flag] = True
         if result.get("execution") is not None:
             payload["execution"] = result["execution"]
         DirectoryState(group_dir, storage_path).set_game_phases(payload)
-    except Exception as e:  # noqa: BLE001 — state persistence is best-effort
+        return True
+    except Exception as e:  # noqa: BLE001 — reported by the return value
         logger.warning(
             "phase game-start: could not persist phases for %s: %s", group_dir, e
         )
+        return False

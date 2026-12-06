@@ -271,15 +271,10 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
 
         loop = asyncio.get_running_loop()
         recording = ctx.group_dir.name
-        run_no = execution_report.start_run()
 
         def on_status(status: dict) -> None:
             # Runs in the detection thread.
-            outcome = execution_report.record(
-                ctx.storage_path, status, recording, run=run_no
-            )
-            if outcome == execution_report.STALE:
-                return  # a newer run of this recording already reported
+            execution_report.record(ctx.storage_path, status, recording)
             if not status["gpu_fallback"] or ctx.notify is None:
                 return
             key = _alert_key(status)

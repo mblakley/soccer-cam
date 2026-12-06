@@ -45,15 +45,39 @@ outline asked only for CUDA and the phase model only for DirectML.
   `state.json` for the step, `state.json` for game-start detection: `phase_execution` for every
   run, including an untrusted kickoff or a game with no play, and `execution` with the phases it
   persists, including a late-start or early-end re-run's; the phases reported to TTT do not
-  carry it). Each record write carries its run's number, taken when the run starts from a
-  counter in the process (not the clock, which a correction can move back). A write from a run
-  of a recording that started before the last recorded run of that recording is refused
-  (2026-12-06): a decode its caller stopped waiting for keeps running, and its late result must
-  not bring back a banner a newer run cleared. Only the process's own runs need ordering, since
-  an abandoned decode is one of its threads. A refused write sends no alert; a write that fails
-  still alerts, since the fallback is real. Every re-run, the TTT truncation request's included,
-  goes through the one-decode-per-game guard, and a
-  re-run whose caller stops waiting keeps the game marked as decoding until the decode ends. The result goes into the step's output (`field_polygon.json`,
+  carry it). Every person-model decode of a game's video takes that game's decode lock first
+  (2026-12-06; `video_grouper/inference/decode_lock.py`): the pipeline's phase step, the
+  automatic game-start run (before it fetches its event-tap hints, so nothing starts in that
+  gap), the NTFY "already started" re-run and the TTT truncation requests. The lock is held
+  until the decode thread itself ends, not until its caller stops waiting: asyncio cannot stop
+  that thread, so a timed-out or cancelled caller leaves it running and nothing may start a
+  second decode beside it. That thread writes where the run ran (the dashboard record, and for
+  game-start detection the recording's `phase_execution`) before it lets go, so of the decodes
+  of one game only the lock's holder writes them, and a decode its caller abandoned cannot
+  replace a newer run's record. The phases themselves are written by the caller after the
+  decode, outside the lock, with the truncation flags a person set ("already started", "ended
+  early"); every later detection of the recording, the pipeline's phase step included, reads
+  them under the lock and runs under them, so whichever decode runs last keeps the person's
+  correction. A path that finds the lock taken never decodes beside it: the pipeline's phase
+  step waits for it (keeping its GPU slot: the decode it waits on is GPU work outside the
+  slot); the automatic run falls back to the NTFY walk; an NTFY "already started" answer sets
+  the trim it asked for at once and re-runs the phases when the running decode ends (the
+  answer's message says so; a restart before then leaves the trim and loses that re-run); a
+  TTT truncation request stays claimed, and the poller offers it again on each poll until it
+  is applied or cancelled in TTT. No waiter waits more than two hours (twice game-start
+  detection's default limit; only a decode thread that never ends holds the lock that long):
+  the phase step then fails, the TTT request is failed with the reason, and a queued NTFY
+  re-run is logged as not run. A hold left by code on an event loop that has closed is taken
+  over by the next caller (its own release would never run); a decode thread's never is. A
+  truncation request is completed only when its phases were re-run and saved, and is failed
+  otherwise (saying whether the start trim was set); a receipt in the recording's folder
+  makes it applied once, so a completion report that was lost is sent again without a second
+  decode. The recording's own pipeline status never completes it. The lock is
+  per process: the pipeline runs in one process (the service; the tray runs no detection), and
+  a second copy of the app started by hand on the same recordings is not covered (declined: a
+  cross-process lock for a setup that is not supported).
+  A fallback is alerted even when its record cannot be written.
+  The result goes into the step's output (`field_polygon.json`,
   `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
   detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
   so the next recording gets a fresh one.

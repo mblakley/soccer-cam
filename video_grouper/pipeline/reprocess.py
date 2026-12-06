@@ -556,7 +556,8 @@ def _restart_download(group_dir: Path) -> dict:
 
 
 def read_restart_receipt(group_dir: Path) -> dict:
-    """Every remote restart request this folder has seen, by request id."""
+    """Every remote restart and truncation request this folder has seen, by
+    request id (a truncation request keeps only `kind` and `applied`)."""
     path = Path(group_dir) / RESTART_RECEIPT_FILENAME
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 
 from ..integrations.work import REPROCESS, IWorkSource, WorkItem
@@ -70,6 +71,16 @@ class ReprocessRequestProcessor(QueueProcessor):
         # None when NTFY isn't configured (a verify_phases request then fails
         # cleanly rather than silently).
         self.on_verify_phases = on_verify_phases
+        # When each truncation request first found its game's decode lock busy.
+        self._truncation_waits: dict[str, float] = {}
+
+    # How long a truncation request waits for a busy decode lock before it is
+    # failed: as long as any waiter for that lock (decode_lock).
+    @property
+    def truncation_wait_limit(self) -> float:
+        from video_grouper.inference.decode_lock import WAIT_LIMIT_SECONDS
+
+        return WAIT_LIMIT_SECONDS
 
     @property
     def queue_type(self) -> QueueType:
@@ -253,77 +264,170 @@ class ReprocessRequestProcessor(QueueProcessor):
         progress at the file head); ``truncated_end`` pins END to the file end. HT/2H
         (and the un-truncated boundary) are re-detected. This is the app-side path for
         confident-but-truncated games that never hit the NTFY game-start walk.
+
+        Applied once per request: a receipt in the recording's folder says it was,
+        so a completion report that did not get through is sent again without a
+        second re-run. The re-run takes the game's decode lock first. While
+        another decode of the game holds it, nothing is applied and the request
+        stays claimed: the poller offers a claimed truncation request to this
+        handler again on each poll (``TttPoller._dispatch``), until it is applied,
+        cancelled in TTT, or the lock has been busy for ``truncation_wait_limit``
+        seconds, when it is failed. Completed only when the phases were re-run and
+        persisted; otherwise failed with the reason.
         """
+        from video_grouper.pipeline.reprocess import (
+            restart_receipt,
+            write_restart_receipt,
+        )
+        from video_grouper.task_processors.phase_game_start import (
+            _guarded_rerun,
+            try_hold,
+        )
+
+        receipt = restart_receipt(group_dir, request.id)
+        if receipt is not None and receipt.get("applied"):
+            await self._complete_truncated(request, group_dir, kind)
+            return
+        if request.payload.get("cancel_requested"):
+            self._truncation_waits.pop(request.id, None)
+            try:
+                await self.work.cancelled(request)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("truncated: could not report the cancel (%s)", exc)
+            logger.info("%s for %s cancelled before it was applied", kind, request.id)
+            return
+
         ts = kind == "truncated_start"
         combined = group_dir / "combined.mp4"
+        if not combined.exists():
+            self._truncation_waits.pop(request.id, None)
+            await self._report_failure(
+                request,
+                "The recording's combined video is not on this computer, so its "
+                "phases could not be re-run.",
+            )
+            return
 
-        if ts:
-            # Trim at 0 -- nothing to cut off the front of a game already underway.
-            try:
-                from video_grouper.models import MatchInfo
-
-                await asyncio.to_thread(
-                    MatchInfo.update_game_times,
-                    str(group_dir),
-                    start_time_offset="00:00",
-                    storage_path=self.storage_path,
+        hold = try_hold(str(group_dir))
+        if hold is None:
+            first = self._truncation_waits.setdefault(request.id, time.monotonic())
+            waited = time.monotonic() - first
+            if waited >= self.truncation_wait_limit:
+                self._truncation_waits.pop(request.id, None)
+                await self._report_failure(
+                    request,
+                    f"Another detection of this recording has been running for "
+                    f"{waited / 60:.0f} minutes; ask again once it has finished.",
                 )
-            except Exception as exc:  # noqa: BLE001 — trim write is best-effort
-                logger.warning("truncated_start: could not set start offset (%s)", exc)
+                return
+            logger.info(
+                "truncated: another detection of %s is running; %s is applied on a "
+                "later poll",
+                group_dir.name,
+                request.id,
+            )
+            return
+        self._truncation_waits.pop(request.id, None)
 
         result = None
-        if combined.exists():
-            try:
-                from video_grouper.task_processors.phase_game_start import (
-                    _guarded_rerun,
-                )
+        error = ""
+        try:
+            if ts:
+                # Trim at 0 -- nothing to cut off the front of a game already underway.
+                try:
+                    from video_grouper.models import MatchInfo
 
-                # Through the one-decode-per-game guard: skipped (None) while
-                # another decode of this recording is running or abandoned.
+                    await asyncio.to_thread(
+                        MatchInfo.update_game_times,
+                        str(group_dir),
+                        start_time_offset="00:00",
+                        storage_path=self.storage_path,
+                    )
+                except Exception as exc:  # noqa: BLE001 — trim write is best-effort
+                    logger.warning(
+                        "truncated_start: could not set start offset (%s)", exc
+                    )
+            try:
+                # Under the game's decode lock, which its decode takes over.
                 result = await _guarded_rerun(
                     str(group_dir),
                     str(combined),
                     self.storage_path,
+                    hold,
                     truncated_start=ts,
                     truncated_end=not ts,
                 )
-            except Exception as exc:  # noqa: BLE001 — never break the flow
+            except Exception as exc:  # noqa: BLE001 — reported to TTT below
                 logger.warning(
                     "truncated re-run failed for %s (%s)", group_dir.name, exc
                 )
+                error = str(exc)
+        finally:
+            # Unless the re-run's decode took it over (then it ends with it).
+            hold.release_at("caller")
 
-        if result:
-            payload = {
-                "source": "phase_fused",
-                "ok": bool(result.get("ok")),
-                "times": {
-                    k: float(v)
-                    for k, v in (result.get("times") or {}).items()
-                    if v is not None
-                },
-                "truncated_start": bool(result.get("truncated_start")),
-                "truncated_end": bool(result.get("truncated_end")),
-            }
-            # Where the detector ran stays on this install (state.json); the
-            # phases reported to TTT are unchanged.
-            local = dict(payload)
-            if result.get("execution") is not None:
-                local["execution"] = result["execution"]
-            try:
-                from video_grouper.models import DirectoryState
+        trim = " The start trim was set to 00:00." if ts else ""
+        if not result:
+            reason = (
+                f": {error}." if error else " (no field outline, or no phases found)."
+            )
+            await self._report_failure(
+                request,
+                f"Phase detection could not be re-run on this recording{reason}{trim}",
+            )
+            return
 
-                await asyncio.to_thread(
-                    DirectoryState(str(group_dir)).set_game_phases, local
-                )
-            except Exception as exc:  # noqa: BLE001 — local persistence is best-effort
-                logger.warning("truncated: could not persist phases (%s)", exc)
-            await self._repush_phases(group_dir, payload)
+        payload = {
+            "source": "phase_fused",
+            "ok": bool(result.get("ok")),
+            "times": {
+                k: float(v)
+                for k, v in (result.get("times") or {}).items()
+                if v is not None
+            },
+            "truncated_start": bool(result.get("truncated_start")),
+            "truncated_end": bool(result.get("truncated_end")),
+        }
+        # Where the detector ran stays on this install (state.json); the phases
+        # reported to TTT are unchanged.
+        local = dict(payload)
+        if result.get("execution") is not None:
+            local["execution"] = result["execution"]
+        try:
+            from video_grouper.models import DirectoryState
 
+            await asyncio.to_thread(
+                DirectoryState(str(group_dir)).set_game_phases, local
+            )
+        except Exception as exc:  # noqa: BLE001 — reported to TTT
+            logger.warning("truncated: could not persist phases (%s)", exc)
+            await self._report_failure(
+                request,
+                f"The re-run phases could not be saved on this computer: {exc}.{trim}",
+            )
+            return
+        await self._repush_phases(group_dir, payload)
+        try:
+            # On the event loop, like every other writer of this file.
+            write_restart_receipt(group_dir, request.id, kind=kind, applied=True)
+        except OSError as exc:
+            logger.warning("truncated: could not write the receipt (%s)", exc)
+        logger.info("%s applied to %s", kind, group_dir.name)
+        await self._complete_truncated(request, group_dir, kind)
+
+    async def _complete_truncated(
+        self, request: WorkItem, group_dir: Path, kind: str
+    ) -> None:
         try:
             await self.work.complete(request, {})
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("truncated: could not report completion (%s)", exc)
-        logger.info("%s applied to %s", kind, group_dir.name)
+        except Exception as exc:  # noqa: BLE001 — sent again on the next poll
+            logger.warning(
+                "truncated: could not report %s on %s as completed (%s); the next "
+                "poll reports it again",
+                kind,
+                group_dir.name,
+                exc,
+            )
 
     async def _repush_phases(self, group_dir: Path, payload: dict) -> None:
         """Re-report the (now source=human) phases. Best-effort; never raises."""

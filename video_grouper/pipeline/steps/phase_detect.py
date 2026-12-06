@@ -32,7 +32,7 @@ from pydantic import BaseModel
 # at module top). In a bundle without the inference stack importing this module
 # fails and register_steps' try/except omits the step — same pattern as
 # field_detect / ball_detect.
-from video_grouper.inference import execution_report
+from video_grouper.inference import decode_lock, execution_report
 from video_grouper.inference.phase_detector import (
     PersonModelUnavailable,
     detect_phases,
@@ -90,13 +90,35 @@ def _build_payload(result: dict | None) -> dict:
     # kickoff is un-clamped in the core; clamp at output (matches the CLI).
     if "kickoff" in times:
         times["kickoff"] = max(0.0, times["kickoff"])
-    return {
+    payload = {
         "ok": bool(result.get("ok")),
         "source": "phase_fused",
         "times": times,
         "reasons": list(result.get("reasons") or []),
         "used": result.get("used"),
     }
+    for flag in TRUNCATION_FLAGS:
+        if result.get(flag):
+            payload[flag] = True
+    return payload
+
+
+# Set by a person (NTFY "already started", TTT "ended early"): the recording
+# starts after kickoff, or ends before full-time. Kept with the phases, and
+# every later detection of the recording runs under them.
+TRUNCATION_FLAGS = ("truncated_start", "truncated_end")
+
+
+def _truncation_flags(group_dir) -> dict[str, bool]:
+    """The truncation flags of the recording's stored phases."""
+    from video_grouper.models import DirectoryState
+
+    try:
+        stored = DirectoryState(str(group_dir)).get_game_phases() or {}
+    except Exception as e:  # noqa: BLE001 — none known: detect as usual
+        logger.warning("phase_detect: could not read the stored phases: %s", e)
+        return {}
+    return {flag: True for flag in TRUNCATION_FLAGS if stored.get(flag)}
 
 
 class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
@@ -117,19 +139,34 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         # This recording's own record of where the person model ran: the cached
         # session is shared with game-start detection, so not a per-model status.
         run: dict = {}
-        run_no = execution_report.start_run()
 
         def detect() -> dict | None:
-            with track_execution(run):
-                return detect_phases(
-                    str(in_path),
-                    polygon,
-                    step=self.config.phase_step_seconds,
-                    person_model=self.config.model_path,
-                )
+            # Read under the decode lock: a truncation re-run that held it
+            # before has stored its flags by now.
+            flags = _truncation_flags(ctx.group_dir)
+            try:
+                with track_execution(run):
+                    return detect_phases(
+                        str(in_path),
+                        polygon,
+                        step=self.config.phase_step_seconds,
+                        person_model=self.config.model_path,
+                        **flags,
+                    )
+            finally:
+                # Recorded here, while the decode lock is held: a game-start
+                # decode of this game cannot write its record between.
+                done = execution_of(run)
+                if done is not None:
+                    execution_report.record(
+                        ctx.storage_path, done, ctx.group_dir.name, "phase"
+                    )
 
+        # One decode of a game's video at a time: game-start detection decodes
+        # the same video, and one whose caller timed out may still be running.
+        hold = await decode_lock.wait_hold(str(ctx.group_dir), "phase_detect")
         try:
-            result = await asyncio.to_thread(detect)
+            result = await decode_lock.run_holding(hold, detect)
             payload = _build_payload(result)
         except PersonModelUnavailable:
             # No person model resolvable (not bundled, not configured). The
@@ -148,9 +185,13 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 "reasons": ["no_person_model"],
             }
         finally:
-            # Where the person model ran (a CPU fallback is reported, not fatal).
+            hold.release_at("caller")  # the decode never started
+            # Where the person model ran (a CPU fallback is reported, not fatal);
+            # recorded by the decode thread.
             status = execution_of(run)
-            await gpu_fallback.report(ctx, "phase", status, ctx.group_dir.name, run_no)
+            await gpu_fallback.report(
+                ctx, "phase", status, ctx.group_dir.name, record=False
+            )
         if status is not None:
             payload["execution"] = status
 

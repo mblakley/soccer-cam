@@ -39,7 +39,6 @@ from pydantic import BaseModel, field_validator
 # Top-level import: pulls in onnxruntime/cv2. In a bundle without the inference
 # stack importing this module fails and register_steps' try/except omits the
 # step — the intended behaviour (same as detect).
-from video_grouper.inference import execution_report
 from video_grouper.inference.field_detector import (
     _infer_keypoints,
     aggregate_keypoints,
@@ -235,7 +234,6 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
             source = "public"
 
         status = _session_status(session, use_gpu)
-        run_no = execution_report.start_run()
 
         def after_run() -> None:
             nonlocal status
@@ -257,7 +255,7 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
                 after_run,
             )
         finally:
-            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name, run_no)
+            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name)
         if result is None or len(result[0]) != 10:
             raise RuntimeError(
                 "field_detect: the field-outline model could not produce the required "

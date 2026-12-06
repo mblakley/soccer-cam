@@ -312,6 +312,24 @@ async def test_reprocess_cancel_writes_marker(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["truncated_start", "truncated_end"])
+async def test_a_claimed_truncation_is_applied_again_not_completed(tmp_path, kind):
+    """A truncation this install claimed but did not apply (it stopped, or the
+    game's detector was busy) goes back to the processor; the recording's own
+    pipeline status says nothing about it and must not complete it."""
+    _seed_reprocess(tmp_path, "pipeline_complete")
+    work = _reprocess_work(_in_flight("claimed", kind=kind))
+    p_rp = _mk_processor()
+    poller = _mk_poller(tmp_path, work, reprocess_request_processor=p_rp)
+
+    await poller.discover_work()
+
+    (task,) = _enqueued(p_rp)
+    assert task.ttt_id == "rp1"
+    assert not [c for c in work.calls if c.verb in ("complete", "fail", "cancelled")]
+
+
+@pytest.mark.asyncio
 async def test_reprocess_progress_reports_the_running_step(tmp_path):
     _seed_reprocess(tmp_path, "processing", running_step="stabilize")
     work = _reprocess_work(_in_flight("claimed", cancel_requested=False))
