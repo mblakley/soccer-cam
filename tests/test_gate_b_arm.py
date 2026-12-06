@@ -604,6 +604,7 @@ def sela(tmp_path, monkeypatch):
     ck = tmp_path / "A.pt"
     ck.write_bytes(b"ckA")
     monkeypatch.setattr(m, "ARMS", {"A": (ck, tmp_path / "selA"), "B": m.ARMS["B"]})
+    monkeypatch.setattr(m, "A_CKPT_SHA256", hashlib.sha256(b"ckA").hexdigest())
     m.set_arm("A")
     (tmp_path / "selA").mkdir()
     monkeypatch.setattr(m, "games", lambda: [(g, tmp_path, 1) for g in m.ALLOWLIST])
@@ -969,10 +970,34 @@ def test_eval_detector_require_cuda_refuses_the_cpu(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "torch", fake)
     monkeypatch.setattr(
         "sys.argv",
-        ["x", "--ckpt", str(tmp_path / "a.pt"), "--game-dir", str(tmp_path),
-         "--require-cuda"],
+        ["x", "--ckpt", str(tmp_path / "a.pt"), "--expect-ckpt-sha", "0" * 64,
+         "--game-dir", str(tmp_path), "--require-cuda"],
     )  # fmt: skip
     with pytest.raises(SystemExit, match="require-cuda"):
+        ed.main()
+
+
+def test_a_checkpoint_is_pinned_and_a_bare_ckpt_load_is_refused(sela, monkeypatch):
+    """Round-6 review V1: 051a hashed A's best.pt, framecounts ran for minutes, then the rebuild
+    re-hashed whatever file was there and published under that digest. A is now pinned in the
+    code like B: the file must be exactly the pinned bytes, every record and the producer's
+    --expect-ckpt-sha carry the PIN (never a fresh digest), and eval_detector refuses --ckpt
+    without a digest instead of loading the path."""
+    from training.cli import eval_detector as ed
+
+    assert sela.ckpt_sha() == sela.A_CKPT_SHA256
+    sela.CKPT.write_bytes(b"a replacement during framecounts")
+    with pytest.raises(SystemExit) as e:
+        sela.ckpt_sha()
+    assert e.value.code == 3
+    # the real pin (the fixture swaps in its stand-in's digest): 051a's 9fdedd30...42b307
+    assert _load("selB_run").A_CKPT_SHA256 == (
+        "9fdedd300f09499dbc0ec2001fa93159591012782376871b4eef41008242b307"
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["x", "--ckpt", str(sela.CKPT), "--game-dir", str(sela.OUT)]
+    )
+    with pytest.raises(SystemExit, match="--ckpt needs --expect-ckpt-sha"):
         ed.main()
 
 

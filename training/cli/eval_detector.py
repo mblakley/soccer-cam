@@ -208,7 +208,7 @@ def main() -> None:
     ap.add_argument(
         "--expect-ckpt-sha",
         default=None,
-        help="with --ckpt: the checkpoint's sha256. Its bytes are read once, checked, and the "
+        help="required with --ckpt: the checkpoint's sha256. Its bytes are read once, checked, and the "
         "model loads exactly those bytes from memory, so a file replaced after the caller "
         "hashed it is refused, never loaded",
     )
@@ -355,6 +355,10 @@ def main() -> None:
     args = ap.parse_args()
     if (args.ckpt is None) == (args.cands_jsonl is None):
         raise SystemExit("give exactly one of --ckpt / --cands-jsonl")
+    if args.ckpt is not None and not args.expect_ckpt_sha:
+        # a checkpoint is loaded only from bytes checked against a digest the caller pinned:
+        # a bare path load would score whatever file sits there at load time (round-6 review)
+        raise SystemExit("--ckpt needs --expect-ckpt-sha <sha256 of the checkpoint>")
     if args.cands_jsonl is not None and args.stabilize:
         raise SystemExit("--stabilize needs the checkpoint path (decoded bands)")
 
@@ -374,7 +378,6 @@ def main() -> None:
     from training.data_prep.warped_dataset import (
         resolve_video_rotation,
     )
-    from training.models.heatmap_net import load_detector_checkpoint
     from training.world_model.eval import extract_peaks
     from training.world_model.geometry import build_field_geometry
     from training.world_model.reranker import track_ball
@@ -485,14 +488,9 @@ def main() -> None:
         dev = "cuda" if torch.cuda.is_available() else "cpu"
         # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
         # encoding from its metadata — an explicit --base mismatch is a hard error.
-        if args.expect_ckpt_sha:
-            model, _meta = load_checked_checkpoint(
-                args.ckpt, args.expect_ckpt_sha, base=args.base, device=dev
-            )
-        else:
-            model, _meta = load_detector_checkpoint(
-                args.ckpt, base=args.base, device=dev
-            )
+        model, _meta = load_checked_checkpoint(
+            args.ckpt, args.expect_ckpt_sha, base=args.base, device=dev
+        )
 
         vrot = resolve_video_rotation(video, gj.get("video_rotation"))
         from training.data_prep.segment_decode import iter_frames_from_segments
