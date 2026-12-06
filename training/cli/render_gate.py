@@ -240,7 +240,7 @@ def cmd_truth_set(a) -> None:
                 "context": [],
             }
         )
-    _write_strips(game_dir, gj, out, recs, hwaccel=not a.gpu_decode)
+    _write_strips(game_dir, gj, out, recs, hwaccel=a.gpu_decode)
     manifest = {
         "set": set_id,
         "game_id": gj["game_id"],

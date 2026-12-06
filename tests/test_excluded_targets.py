@@ -2795,3 +2795,32 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
         'if rec.get("lineage") != dd.CLEAN:',
     ):
         assert needle in src
+
+
+def test_truth_set_decodes_on_the_cpu_unless_asked(tmp_path, monkeypatch):
+    """``--gpu-decode`` says "hardware decode (default: CPU)", but the code passed
+    hwaccel=not gpu_decode, so the default was hardware decode (which fails with no CUDA,
+    found by the round-6 rehearsal on a CPU machine)."""
+    from types import SimpleNamespace
+
+    from training.cli import render_gate as rg
+
+    gj = {
+        "game_id": GAME,
+        "segments": [{"seg": SEG, "global_offset": 0, "frames": 1000, "w": 8, "h": 4}],
+        "field_polygon": [[0, 0], [1, 0], [1, 1]],
+    }
+    seen = []
+    monkeypatch.setattr(rg, "load_game", lambda d: gj)
+    monkeypatch.setattr(rg, "in_play_ranges", lambda g, guard: [(0, 999)])
+
+    def strips(game_dir, gj, out, recs, *, hwaccel):
+        out.mkdir(parents=True, exist_ok=True)  # as the real one does
+        seen.append(hwaccel)
+
+    monkeypatch.setattr(rg, "_write_strips", strips)
+    for gpu, n in ((False, 0), (True, 1)):
+        a = SimpleNamespace(game_dir=str(tmp_path), n=5, seed=0, out_root=str(tmp_path / f"o{n}"),
+                            priority=0, gpu_decode=gpu)  # fmt: skip
+        rg.cmd_truth_set(a)
+    assert seen == [False, True]
