@@ -464,6 +464,14 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - **A not_visible negative needs not_visible on all three frames of its crop (Orchestrator).**
     A crop stacks frames f-2, f-1 and f, and a ball visible in an earlier frame would sit inside
     a "no ball" input. The rule is the simplest one and needs no geometry choice.
+    - **Known limitation: it leaves no human negatives today.** A read-only count of the
+      far-label sets on 2026-12-06 found 109 sets, 7,285 person rows and 995 not_visible
+      verdicts in 79 sets. None has not_visible on both earlier frames: the sets sample sparse
+      frames, with only 15 adjacent frame pairs in all rows. `build_human_crops` adds positives
+      only, as arms A and B already trained (EXP-PROV-4), so nothing regresses.
+    - **Options for Mark (not implemented):** (a) the labeller asks for f-1 and f-2 as well, so
+      a not_visible frame can carry its two earlier frames; (b) negatives use a single-frame
+      crop.
   - **Crop sets: strict and never rewritten.**
     - Frames are decoded strictly, and a set is refused unless every planned crop was made.
     - Crops are written under temporary names and renamed when the whole set exists.
