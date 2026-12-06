@@ -5,9 +5,9 @@ Need-Commit $NEED_SHA
 Need-Commit 'f4fae0e4'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$gate\B_cal\score_map.json"
 Need-File "$gate\b_arm\choice.json"
-Need-File "$gate\gate_run.py"
+Need-File "$repo\training\gate\gate_run.py"
 Need-File "$repo\training\gate\b_arm.py"
 & $py -u "$repo\training\gate\b_arm.py" verify
 if ($LASTEXITCODE -ne 0) { Stamp "PRECONDITION FAILED: B arm outputs do not verify (b_arm.py verify)"; exit 3 }
-& $py -u "$gate\gate_run.py" B_cal
+& $py -u "$repo\training\gate\gate_run.py" B_cal
 Must 'B_cal gate chains'
