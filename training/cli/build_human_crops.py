@@ -220,7 +220,11 @@ def main() -> None:
     idx_obj["summary"]["human_pos"] = totals["pos"]
     idx_obj["summary"]["human_neg"] = totals["neg"]
     idx_obj.setdefault("human_crops_excluded_targets", []).append(
-        {**targets.summary(), "items_added": totals["pos"] + totals["neg"]}
+        {
+            **targets.summary(),
+            "items_added": totals["pos"] + totals["neg"],
+            "items_after_sha256": dd.store_items_sha256(items, "human crops"),
+        }
     )
     (out / "index.json").write_text(json.dumps(idx_obj))
     v1, s1 = freeze_index(out)

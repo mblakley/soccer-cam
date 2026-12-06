@@ -31,8 +31,6 @@ import numpy as np
 
 # a person's label anchors the nearest grid frame within this many source frames
 GOLD_TOL = 4
-# a human-only build refuses when fewer of the person labels than this sit on the dump's grid
-MIN_ANCHORED_FRAC = 0.5
 
 
 def snap_reference_model_to_candidates(
@@ -307,15 +305,6 @@ def main() -> None:
     # a human-only build has no reference track: a person's label off the dump's grid gives
     # nothing (gold_tol 0 keeps each label on its own frame), so a grid that misses most of
     # them (e.g. labels all 4 mod 8 on a stride-8 grid) would ship a near-empty CLEAN set
-    if human_only and stats.get("human_labels"):
-        frac = stats["human_labels_anchored"] / stats["human_labels"]
-        if frac < MIN_ANCHORED_FRAC:
-            raise SystemExit(
-                f"{gj['game_id']}: only {stats['human_labels_anchored']}/"
-                f"{stats['human_labels']} person labels are on the dump's frame grid "
-                f"(< {MIN_ANCHORED_FRAC:.0%}); a human-only build needs a dump detected on the "
-                "labelled frames. Refusing."
-            )
     # whatever made it (an interpolated reference position, a nearby human label snapped onto
     # the grid), no label within GOLD_TOL of a listed frame survives: the listed verdict used
     # to anchor that grid frame, and its replacement must not ship (DECISIONS 2026-12-05 (g)).
@@ -331,6 +320,17 @@ def main() -> None:
     excl.final_dropped[gj["game_id"]] = excl.final_dropped.get(gj["game_id"], 0) + len(
         gone
     )
+    # a human-only build has no reference track: with no ball target left (the dump's grid
+    # missed the labelled frames, or no candidate sat on a person's point) it would ship an
+    # empty CLEAN set. Frame-exact coverage of every labelled in-play frame, and the binding
+    # of these labels to the dump, are the gate branch's selector guard (check_human_coverage,
+    # dump_sha256), which builds the gate's selector labels
+    if human_only and not any(c >= 0 for c, _w in labels.values()):
+        raise SystemExit(
+            f"{gj['game_id']}: no ball target from {stats.get('human_labels', 0)} person "
+            f"labels ({stats.get('human_labels_anchored', 0)} on the dump's frame grid); a "
+            "human-only build needs a dump detected on the labelled frames. Refusing."
+        )
     payload = {
         "schema": "selector_labels/1",
         "dump": str(src_name),

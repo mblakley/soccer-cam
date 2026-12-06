@@ -268,14 +268,32 @@ def frame_of(row: dict, where: str) -> int:
 def human_labels_digest(balls: dict, novis: set) -> str:
     """sha256 of a game's person labels as :func:`load_human_labels` returns them: binds a
     cached artifact built from them, so a later label edit makes it stale."""
-    body = {
-        "balls": sorted(
-            [int(g), round(float(x), 3), round(float(y), 3)]
-            for g, (x, y) in balls.items()
-        ),
+    body = {  # exact values (no rounding): any change to a label changes the digest
+        "balls": sorted([int(g), float(x), float(y)] for g, (x, y) in balls.items()),
         "novis": sorted(int(g) for g in novis),
     }
     return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
+
+
+def load_game_person_labels(
+    game_dir, gj: dict, exclusions: TargetExclusions | None = None
+) -> tuple[dict[int, tuple[float, float]], set[int]]:
+    """A game's person labels (``ball_labels.jsonl`` beside ``game.json``) through
+    :func:`load_human_labels`: a person's rows only, the exclusion list applied, nothing on a
+    listed frame. A game with no file has no labels, unless the list names rows of it (drift:
+    refused). Pass ``exclusions`` to write its :meth:`TargetExclusions.summary` into the output."""
+    ex = exclusions if exclusions is not None else TargetExclusions()
+    p = Path(game_dir) / "ball_labels.jsonl"
+    if not p.exists():
+        ex.require_no_entries(gj["game_id"])
+        return {}, set()
+    return load_human_labels(
+        p,
+        seg_offsets(gj["segments"]),
+        src="human",
+        exclusions=ex,
+        game_id=gj["game_id"],
+    )
 
 
 def load_human_labels(
@@ -353,6 +371,21 @@ def load_human_labels(
                 flush=True,
             )
         exclusions.finish_game()
+        # nothing on a listed frame is a label: with the listed verdict gone, another row on
+        # that frame (an older verdict it replaced) must not become a target or truth
+        listed = exclusions.listed_frames(offsets)
+        gone = sorted((set(balls) | novis) & listed)
+        if gone:
+            key = game_id or "?"
+            exclusions.listed_frame_labels[key] = exclusions.listed_frame_labels.get(
+                key, 0
+            ) + len(gone)
+            for g in gone:
+                print(
+                    f"EXCLUDED FRAME {key} g{g} (a label on a listed frame)", flush=True
+                )
+                balls.pop(g, None)
+                novis.discard(g)
     finally:
         exclusions._in_game = False
     return balls, novis
@@ -679,6 +712,8 @@ class TargetExclusions:
         self._copy_frames: set[tuple] = set()  # (seg, f) of those rows
         # ball_labels rows whose src is not human (the labeller saved the reference tool's hints)
         self.non_human_label_rows: dict[str, int] = {}
+        # a person's rows on a listed frame other than the listed row itself (load_human_labels)
+        self.listed_frame_labels: dict[str, int] = {}
 
     def start_game(self, offsets: dict[str, int], game_id: str | None = None) -> None:
         """Before reading one game's rows: its entries are those on its segments. Also every
@@ -984,6 +1019,9 @@ class TargetExclusions:
             "non_human_label_rows_dropped_per_game": {
                 g: n for g, n in sorted(self.non_human_label_rows.items()) if n
             },
+            "listed_frame_labels_dropped_per_game": {
+                g: n for g, n in sorted(self.listed_frame_labels.items()) if n
+            },
             "non_human_set_rows_dropped_per_game": {
                 g: n for g, n in sorted(self.non_human_dropped.items()) if n
             },
@@ -1098,6 +1136,20 @@ def dump_truth(dump: dict, what: str, legacy_refilter: bool = False) -> dict:
     return keep
 
 
+STORE_KINDS = {
+    "mining": lambda r: "mine_x" in r,
+    "human crops": lambda r: str(r.get("file", "")).startswith("human_"),
+}
+
+
+def store_items_sha256(items, step: str) -> str:
+    """sha256 of the store's item records of one kind (``STORE_KINDS``), order-independent:
+    what a round's record names as the state it left, so a swapped item is seen even when the
+    count is unchanged."""
+    keep = sorted(json.dumps(r, sort_keys=True) for r in items if STORE_KINDS[step](r))
+    return hashlib.sha256("\n".join(keep).encode("utf-8")).hexdigest()
+
+
 def require_store_exclusions(index, what: str) -> None:
     """For the heatmap trainer, on the EXACT index it trains on (a pinned ``index_vN.json``
     included): the build, every mining round and every human-crop append must each carry a
@@ -1113,14 +1165,11 @@ def require_store_exclusions(index, what: str) -> None:
         (index.get("summary") or {}).get("excluded_targets"), f"{what} (build)"
     )
     items = index.get("items") or []
-    for key, added, step in (
-        ("mining_excluded_targets", sum("mine_x" in r for r in items), "mining"),
-        (
-            "human_crops_excluded_targets",
-            sum(str(r.get("file", "")).startswith("human_") for r in items),
-            "human crops",
-        ),
+    for key, step in (
+        ("mining_excluded_targets", "mining"),
+        ("human_crops_excluded_targets", "human crops"),
     ):
+        added = sum(1 for r in items if STORE_KINDS[step](r))
         rounds = index.get(key)
         if rounds is None:
             if added:
@@ -1146,6 +1195,12 @@ def require_store_exclusions(index, what: str) -> None:
             raise ExcludedTargetError(
                 f"{what}: the {step} rounds' records account for {sum(counts)} items, the "
                 f"store holds {added}; a round was appended without its record. Rebuild it."
+            )
+        # the last round names the items it left: any item swapped since is refused
+        if rounds[-1].get("items_after_sha256") != store_items_sha256(items, step):
+            raise ExcludedTargetError(
+                f"{what}: the {step} items are not the ones its last round recorded (changed "
+                "since, or recorded before item hashes were). Rebuild it."
             )
 
 

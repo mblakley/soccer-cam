@@ -352,6 +352,7 @@ def main() -> None:
             "n_far": res["far"]["track"]["n"],
             "gt_total": res["gt_total"],
         }
+        row["exclusions"] = ex.summary()  # the list this truth was read under
         print(json.dumps(row), flush=True)
         if a.out:
             with open(a.out, "a") as fh:

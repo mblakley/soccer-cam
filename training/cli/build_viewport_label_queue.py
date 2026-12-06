@@ -165,11 +165,8 @@ def main() -> None:
     gd = Path(args.game_dir)
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
     offs = dd.seg_offsets(gj["segments"])
-    balls, _ = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs)
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
+    excl = dd.TargetExclusions()
+    balls, _ = dd.load_game_person_labels(gd, gj, excl)
     vps = (
         dd.load_viewport(gd / "autocam_viewport.jsonl", offs)
         if (gd / "autocam_viewport.jsonl").exists()
@@ -310,6 +307,7 @@ def main() -> None:
         "priority": args.priority,
         "n_frames": len(entries),
         "frames": entries,
+        "excluded_targets": excl.summary(),
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print(

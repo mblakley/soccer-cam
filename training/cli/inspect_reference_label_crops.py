@@ -179,7 +179,19 @@ def main() -> None:
         help="override the per-game squish-derived far fraction (default: auto)",
     )
     ap.add_argument("--target-width", type=int, default=None)
+    ap.add_argument(
+        "--diagnostic",
+        action="store_true",
+        help="required: the crops show the reference tool's positions, which no person "
+        "confirmed; the output is a DIAGNOSTIC picture, never a label or a score",
+    )
     args = ap.parse_args()
+    if not args.diagnostic:
+        raise SystemExit(
+            "inspect_reference_label_crops draws the reference tool's track (NON_CLEAN); pass "
+            "--diagnostic to run it. Its output is for looking at, never for training or scoring"
+        )
+    args.out = str(Path(args.out).with_name("DIAGNOSTIC_" + Path(args.out).name))
 
     import av
     import cv2

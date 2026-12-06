@@ -332,7 +332,11 @@ def main() -> None:
     )  # refused above: a bare-list index cannot hold the record
     wrapper.setdefault("summary", {})["provenance"] = dd.NON_CLEAN
     wrapper.setdefault("mining_excluded_targets", []).append(
-        {**excl.summary(), "items_added": total}
+        {
+            **excl.summary(),
+            "items_added": total,
+            "items_after_sha256": dd.store_items_sha256(index, "mining"),
+        }
     )
     save_index(out, index, wrapper)
     print(f"\nMINED: +{total} hard-negative crops appended to {out}", flush=True)

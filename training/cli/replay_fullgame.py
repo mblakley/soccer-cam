@@ -126,6 +126,11 @@ def main() -> None:
     ap.add_argument("--phys-sigma-px", nargs="+", type=float, default=[0.0, 5.0])
     ap.add_argument("--far-px", type=float, default=8.0)
     ap.add_argument(
+        "--no-benchmark",
+        action="store_true",
+        help="replay without benchmark scores (a game with no viewport benchmark)",
+    )
+    ap.add_argument(
         "--benchmark",
         default=None,
         help="viewport_benchmark.jsonl (best-of AutoCam + human) to score against "
@@ -150,11 +155,8 @@ def main() -> None:
     if not geom.valid:
         raise SystemExit("field polygon does not fit a valid homography")
     offs = dd.seg_offsets(gj["segments"])
-    hb, _hn = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs, src="human")
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
+    excl = dd.TargetExclusions()  # its record goes into --out
+    hb, _hn = dd.load_game_person_labels(gd, gj, excl)
     vp = load_viewport(gd, offs)
     bench_path = (
         Path(args.benchmark) if args.benchmark else gd / "viewport_benchmark.jsonl"
@@ -162,9 +164,12 @@ def main() -> None:
     if args.benchmark and not bench_path.exists():
         raise SystemExit(f"--benchmark {bench_path} does not exist")
     bench: dict[int, dict] = {}
-    if not bench_path.exists():
-        print(f"NO VIEWPORT BENCHMARK for {gd.name}: benchmark scores are NOT computed")
-    else:
+    if not bench_path.exists() and not args.no_benchmark:
+        raise SystemExit(
+            f"{gd.name}: no viewport_benchmark.jsonl; build it, or pass --no-benchmark to "
+            "replay without benchmark scores"
+        )
+    if bench_path.exists() and not args.no_benchmark:
         from training.cli.build_viewport_benchmark import read_benchmark
 
         for r in read_benchmark(bench_path, gd):
@@ -336,7 +341,9 @@ def main() -> None:
                     f"{len(bm['our_loss_windows'])}: {bm['our_loss_windows'][:5]}"
                 )
     if args.out:
-        Path(args.out).write_text(json.dumps(report, default=str))
+        Path(args.out).write_text(
+            json.dumps({**report, "excluded_targets": excl.summary()}, default=str)
+        )
 
 
 if __name__ == "__main__":
