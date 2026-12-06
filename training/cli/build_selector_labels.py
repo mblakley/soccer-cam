@@ -29,6 +29,9 @@ from pathlib import Path
 
 import numpy as np
 
+# a person's label anchors the nearest grid frame within this many source frames
+GOLD_TOL = 4
+
 
 def snap_reference_model_to_candidates(
     ef: list[int],
@@ -45,7 +48,7 @@ def snap_reference_model_to_candidates(
     gap_frames: int = 12,
     gold_weight: float = 20.0,
     interp_max_span: int = 8,
-    gold_tol: int = 4,
+    gold_tol: int = GOLD_TOL,
 ) -> tuple[dict[int, tuple[int, float]], dict]:
     """Return ``({ef_index: (cand_index | -1 for none, weight)}, stats)``.
 
@@ -281,6 +284,20 @@ def main() -> None:
         jump_m_per_frame=args.jump_m_per_frame,
         gap_frames=args.gap_frames,
         gold_weight=args.gold_weight,
+    )
+    # whatever made it (an interpolated reference position, a nearby human label snapped onto
+    # the grid), no label within GOLD_TOL of a listed frame survives: the listed verdict used
+    # to anchor that grid frame, and its replacement must not ship (DECISIONS 2026-12-05 (g))
+    listed = excl.listed_frames(offs)
+    near = {g + k for g in listed for k in range(-GOLD_TOL, GOLD_TOL + 1)}
+    gone = [i for i in labels if int(d["ef"][i]) in near]
+    for i in gone:
+        print(
+            f"EXCLUDED FRAME {gj['game_id']} g{int(d['ef'][i])} (selector label dropped)"
+        )
+        del labels[i]
+    excl.final_dropped[gj["game_id"]] = excl.final_dropped.get(gj["game_id"], 0) + len(
+        gone
     )
     payload = {
         "schema": "selector_labels/1",

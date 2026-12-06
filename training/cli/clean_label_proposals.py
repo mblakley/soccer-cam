@@ -57,16 +57,17 @@ def load_game(game_dir: Path) -> dict:
     return gj
 
 
-def human_gt(game_dir: Path, offsets: dict[str, int]):
+def human_gt(game_dir: Path, offsets: dict[str, int], exclusions=None):
     """``(balls {g: (x, y)}, novis {g})`` from ``ball_labels.jsonl`` rows with ``src == "human"``
     only — model-sourced rows are never used, as GT or as training input. The shared loader
     applies the exclusion list (DECISIONS 2026-12-05 (g))."""
+    ex = exclusions if exclusions is not None else dd.default_exclusions()
     p = game_dir / "ball_labels.jsonl"
     if not p.exists():
-        dd.default_exclusions().require_no_entries(load_game(game_dir)["game_id"])
+        ex.require_no_entries(load_game(game_dir)["game_id"])
         return {}, set()
     return dd.load_human_labels(
-        p, offsets, src="human", game_id=load_game(game_dir)["game_id"]
+        p, offsets, src="human", exclusions=ex, game_id=load_game(game_dir)["game_id"]
     )
 
 
@@ -1434,7 +1435,11 @@ def link_bursts(
 
 
 def apply_verdicts(
-    labels: dict, set_dirs: list[Path], gj: dict, human_frames: set[int]
+    labels: dict,
+    set_dirs: list[Path],
+    gj: dict,
+    human_frames: set[int],
+    excl: dd.TargetExclusions | None = None,
 ):
     """Fold a person's review (one or more ``review-set`` dirs) into linked labels. Every
     label must have been reviewed: each queued frame needs a verdict, and a label survives only
@@ -1443,15 +1448,23 @@ def apply_verdicts(
     covered by the game's own human GT get no label here (the dataset builder reads that GT).
     Hard-fails if any label was never reviewed, a queued frame has no verdict, or a reviewed
     frame is not produced by this run: no machine label reaches training unseen."""
+    excl = excl if excl is not None else dd.default_exclusions()
     queued: set[int] = set()
     verdict: dict[int, dict] = {}
+    set_of: dict[int, str] = {}
+    withdrawn: set[int] = (
+        set()
+    )  # verdicts the exclusion list removes: no label, not unreviewed
     for sd in set_dirs:
         m = json.loads((sd / "manifest.json").read_text())
         if m["game_id"] != gj["game_id"]:
             raise SystemExit(f"{sd.name}: verdicts are for {m['game_id']}")
         q = {int(f["frame_idx"]) for f in m["frames"]}
         lp = sd / "labels.json"
-        rows = json.loads(lp.read_text()) if lp.exists() else []
+        rows = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
+        # a listed verdict (by point or by time) copied into this set is not a verdict here
+        kept = excl.filter_set_clicks(*excl.set_identity(sd, m), rows)
+        withdrawn |= {int(r["frame_idx"]) for r in rows if r not in kept}
         v = {int(r["frame_idx"]): r for r in rows}
         if missing := sorted(q - set(v)):
             raise SystemExit(f"{sd.name}: {len(missing)} queued frames have no verdict")
@@ -1459,6 +1472,7 @@ def apply_verdicts(
             raise SystemExit(f"{sd.name}: {len(dup)} frames reviewed in two sets")
         queued |= q
         verdict |= {g: v[g] for g in q}
+        set_of |= dict.fromkeys(q, m.get("set", sd.name))
     if extra := sorted(queued - set(labels)):
         raise SystemExit(
             f"{len(extra)} reviewed frames not produced by this link run "
@@ -1476,8 +1490,17 @@ def apply_verdicts(
             st["human_gt_frame"] += 1
             continue
         r = verdict[g]
+        if g in withdrawn:
+            st["verdict_excluded"] += 1
+            continue
         if r["action"] == "ball" and r.get("x") is not None:
-            out[g], src[g] = (float(r["x"]), float(r["y"]), 1.0), "human"
+            if not r.get("submitted_at"):
+                raise SystemExit(
+                    f"{set_of[g]} frame {g}: the ball verdict has no submitted_at; "
+                    "refusing a label with no recorded verdict"
+                )
+            out[g] = (float(r["x"]), float(r["y"]), 1.0)
+            src[g] = {"set": set_of[g], "ts": r["submitted_at"]}
             st["verdict_ball"] += 1
         else:
             st[f"verdict_drop_{r['action']}"] += 1
@@ -1512,11 +1535,19 @@ def cmd_link(a) -> None:
         "ko_guard_frames": dropped,
         "ko_guard_labels": len(all_labels) - len(labels),
     }
-    src = dict.fromkeys(labels, "auto")
+    # rows without a person's verdict are written as src "auto" with no verdict: every target
+    # builder refuses them (dd.load_confirmed_labels); they are for review-set, not training
+    src: dict = dict.fromkeys(labels)
     if a.verdicts:
-        balls, novis = human_gt(game_dir, offs)
+        excl = dd.TargetExclusions()
+        balls, novis = human_gt(game_dir, offs, excl)
+        # a listed frame (or a frame of a copy of a listed verdict) carries no label: drop it
+        # before the review check, since a set made before the list skipped it as human
+        listed = excl.listed_frames(offs)
+        st = st | {"listed_frame_labels": sum(g in listed for g in labels)}
+        labels = {g: v for g, v in labels.items() if g not in listed}
         labels, src, vst = apply_verdicts(
-            labels, [Path(d) for d in a.verdicts], gj, set(balls) | novis
+            labels, [Path(d) for d in a.verdicts], gj, set(balls) | novis, excl
         )
         st = st | vst
     dst = Path(a.out)
@@ -1532,7 +1563,8 @@ def cmd_link(a) -> None:
                         "x": round(x, 1),
                         "y": round(y, 1),
                         "conf": round(s, 4),
-                        "src": src[g],
+                        "src": "human" if src[g] else "auto",
+                        **({"verdict": src[g]} if src[g] else {}),
                     }
                 )
                 + "\n"
@@ -1684,6 +1716,44 @@ def cmd_restrip(a) -> None:
     print(json.dumps({"set": out.name, "frames": len(m["frames"]), "w": w, "h": h}))
 
 
+def carry_verdicts(old_dir: Path, manifest: dict) -> list[dict]:
+    """A person's verdicts from an earlier set that still apply to ``manifest``'s frames. A
+    verdict carries only on an exact identity match: same game, same hint source, same ``seg``/
+    ``f``, and the hint point within the exclusion list's ``match_px``. Any other frame goes back
+    to unreviewed (a verdict on a different hint is not a verdict on this one)."""
+    old_m = json.loads((old_dir / "manifest.json").read_text(encoding="utf-8"))
+    rows = json.loads((old_dir / "labels.json").read_text(encoding="utf-8"))
+    ex = dd.default_exclusions()
+    rows = ex.filter_set_clicks(*ex.set_identity(old_dir, old_m), rows)
+    if old_m.get("game_id") != manifest["game_id"] or old_m.get(
+        "hint_source"
+    ) != manifest.get("hint_source"):
+        print(f"carry-from {old_dir.name}: other game or hint source; nothing carried")
+        return []
+    tol = dd.default_exclusions().match_px
+    old_f = {int(r["frame_idx"]): r for r in old_m.get("frames", [])}
+    new_f = {int(r["frame_idx"]): r for r in manifest["frames"]}
+    keep, back = [], 0
+    for r in rows:
+        g = int(r["frame_idx"])
+        o, n = old_f.get(g), new_f.get(g)
+        if n is None:
+            continue
+        if (
+            o is not None
+            and (o.get("seg"), o.get("f")) == (n["seg"], n["f"])
+            and math.hypot(o["hint_x"] - n["hint_x"], o["hint_y"] - n["hint_y"]) <= tol
+        ):
+            keep.append(r)
+        else:
+            back += 1
+    if back:
+        print(
+            f"carry-from {old_dir.name}: {back} verdicts on changed hints not carried"
+        )
+    return keep
+
+
 def cmd_review_set(a) -> None:
     """Linked labels -> a set for the far-ball labeler (``annotation_server`` far-label API:
     ``<out-root>/<set>/manifest.json`` + ``strips/f<g>.jpg``). Every far-band label is queued
@@ -1809,12 +1879,11 @@ def cmd_review_set(a) -> None:
                 "context": ctxp,
             }
         )
-    want = {r["frame_idx"]: r for r in recs}
     _write_strips(game_dir, gj, out, recs)
     manifest = {
         "set": set_id,
         "game_id": gj["game_id"],
-        "clip": str(game_dir),
+        "clip": str(game_dir.resolve()),
         "frame_basis": "game.json segments global_offset + f",
         "fps": gj.get("fps"),
         "src_w": w,
@@ -1843,8 +1912,7 @@ def cmd_review_set(a) -> None:
     # a person's earlier verdicts on frames that are still queued carry over (never re-asked)
     carried = 0
     if a.carry_from and (Path(a.carry_from) / "labels.json").exists():
-        old = json.loads((Path(a.carry_from) / "labels.json").read_text())
-        keep = [r for r in old if int(r["frame_idx"]) in want]
+        keep = carry_verdicts(Path(a.carry_from), manifest)
         if keep:
             (out / "labels.json").write_text(json.dumps(keep, indent=2))
         carried = len(keep)

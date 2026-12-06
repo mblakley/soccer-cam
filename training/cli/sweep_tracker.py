@@ -245,7 +245,10 @@ def main() -> None:
     with open(args.dump, "rb") as fh:
         d = pickle.load(fh)
     geom = build_field_geometry(np.asarray(d["polygon"], float))
-    ef, gaps, balls = d["ef"], d["gaps"], d["balls"]
+    from training.data_prep import reference_label_dataset as _dd  # noqa: PLC0415
+
+    ef, gaps = d["ef"], d["gaps"]
+    balls = _dd.dump_truth(d, f"dump {args.dump}")
     far_px, stride = d["far_size_px"], d["stride"]
     frames = [
         [Candidate(x=x, y=y, score=s, size_px=sz) for (x, y, s, sz) in d["cands"][f]]

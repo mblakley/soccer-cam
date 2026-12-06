@@ -106,7 +106,9 @@ def score_dump(pkl_path: Path, rng: np.random.Generator):
         return None, None
     ef = d["ef"]
     pf: dict[int, tuple[bool, bool, bool]] = {}
-    for g, gt in d["balls"].items():
+    from training.data_prep import reference_label_dataset as _dd  # noqa: PLC0415
+
+    for g, gt in _dd.dump_truth(d, f"dump {pkl_path}").items():
         nf = min(ef, key=lambda f: abs(f - g))
         if abs(nf - g) > 4:
             continue

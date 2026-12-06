@@ -22,9 +22,20 @@
   their twins (DECISIONS 2026-12-05 (g), correction). It was pushed only to
   `exp/b-provenance-audit` (61f45c7c) and never merged into `experiment/clean-ball-labels`.
 - Builders also drop every final label on a listed frame (linked or reference-track picks), and
-  far-label set clicks at a listed point (21 on the copied sets).
-- The list's sha256 is now `1e571e05…`. **Every heatmap store, tile set and selector-label file
-  built before it is refused until rebuilt.** EXP-BALL-81's tiles included.
+  far-label set clicks at a listed point or with a listed verdict's time (22 on the copied sets).
+- Overnight (2026-12-05, review gate and Orchestrator; DECISIONS (g) overnight addendum):
+  - every linked label must carry a recorded person verdict (`verdict: {set, ts}`), or a
+    `--direct-labels` build stops. **Existing linked files must be re-made with
+    `link --verdicts`.**
+  - `review-set --carry-from` carries a verdict only onto the same hint.
+  - Selector labels, partial heatmap stores, candidate dumps, `tile_runtime_bench` and
+    `clip_eval` all go through the list.
+- The list (schema 3, each entry with its `ts`) has a new sha256. **Every heatmap store, tile set,
+  selector-label file and candidate dump built before it is refused until rebuilt.** That
+  includes EXP-BALL-81's tiles. A candidate dump with no record is refused.
+- **Correction (overnight):** 2 listed Cleveland verdicts sat in `ball_labels.jsonl` under
+  `__seg12` at another seg/f (a ball target and a `not_visible`). They are now dropped by
+  verdict time (DECISIONS (g) overnight addendum, correction).
 - `ball_labels.jsonl` on F: is never edited (DECISIONS 2026-12-05 (g) addendum).
 - The gate's repo copy on the server is not updated by this commit.
 

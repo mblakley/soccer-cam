@@ -211,20 +211,30 @@ def cmd_frames(a) -> None:
     gd, out = Path(a.game_dir), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8"))
-    offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
-    balls = {}
-    for ln in (gd / "ball_labels.jsonl").read_text(encoding="utf-8").splitlines():
-        o = json.loads(ln) if ln.strip() else {}
-        if o.get("src") == "human" and o.get("seg") in offs and o.get("a") == "ball":
-            if o.get("p") is not None:
-                balls[offs[o["seg"]] + int(o["f"])] = (
-                    float(o["p"][0]),
-                    float(o["p"][1]),
-                )
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    offs = dd.seg_offsets(gj["segments"])
+    # truth = a person's labels through the exclusion list (DECISIONS 2026-12-05 (g)): listed
+    # rows dropped, nothing on a listed frame; the record goes into meta.json
+    excl = dd.TargetExclusions()
+    balls, _nv = dd.load_human_labels(
+        gd / "ball_labels.jsonl",
+        offs,
+        src="human",
+        exclusions=excl,
+        game_id=gj["game_id"],
+    )
+    balls = excl.drop_final_labels(gj["game_id"], offs, balls)
     x0, y0, x1, y1 = rect = field_band_rect(gj["field_polygon"], a.w, a.h)
     inb = sorted(g for g, (x, y) in balls.items() if x0 <= x < x1 and y0 <= y < y1)
     pick = inb[:: max(1, len(inb) // a.n)][: a.n]
-    meta = {"rect": rect, "polygon": gj["field_polygon"], "game": gd.name, "frames": {}}
+    meta = {
+        "rect": rect,
+        "polygon": gj["field_polygon"],
+        "game": gj["game_id"],
+        "frames": {},
+        "excluded_targets": excl.summary(),
+    }
     for g, bgr in iter_frames_from_segments(
         gd,
         gj["segments"],
@@ -256,6 +266,10 @@ def score(cands: dict, truth: dict) -> dict:
 def cmd_acc(a) -> None:
     fd = Path(a.frames)
     meta = json.loads((fd / "meta.json").read_text())
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    # the scored truth must have gone through the current exclusion list
+    dd.require_exclusion_record(meta.get("excluded_targets"), f"bench frames {fd}")
     rect, org = origins(a, meta["polygon"])
     cm, batch, hw, bo = compile_b(a.model, a.device, a.prec, a.tile, a.ppp)
     rq = cm.create_infer_request()

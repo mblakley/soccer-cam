@@ -41,7 +41,14 @@ import numpy as np
 
 
 def seg_offsets(segments: list[dict]) -> dict[str, int]:
-    """``{segment_name: global_offset}`` from ``game.json`` ``segments`` (global = offset + f)."""
+    """``{segment_name: global_offset}`` from ``game.json`` ``segments`` (global = offset + f).
+    A segment name listed twice hard-fails: its rows would map to one offset silently."""
+    names = [s["seg"] for s in segments]
+    if len(set(names)) != len(names):
+        dup = sorted({n for n in names if names.count(n) > 1})
+        raise SystemExit(
+            f"game.json lists segment(s) {dup[:3]} more than once; refusing"
+        )
     return {s["seg"]: int(s["global_offset"]) for s in segments}
 
 
@@ -84,6 +91,13 @@ def load_detections(jsonl_path, offsets: dict[str, int]) -> dict[int, list[tuple
                 continue
             if "x" not in o or "y" not in o or o.get("seg") not in offsets:
                 continue
+            if "src" in o or "verdict" in o:
+                # a linked-labels file (clean_label_proposals link) is not a detection log;
+                # it enters a build only through load_confirmed_labels (--direct-labels)
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: row {o.get('seg')} f{o.get('f')} carries src/verdict, so it "
+                    "is a linked-labels file, not reference detections; use --direct-labels"
+                )
             g = offsets[o["seg"]] + int(o["f"])
             out[g].append((float(o["x"]), float(o["y"]), float(o.get("conf", 0.0))))
     # keep each frame's candidates conf-sorted (high first)
@@ -112,6 +126,56 @@ def load_viewport(
     return out
 
 
+def load_confirmed_labels(
+    jsonl_path,
+    offsets: dict[str, int],
+    exclusions: TargetExclusions | None = None,
+    game_id: str | None = None,
+) -> dict[int, list[tuple]]:
+    """Linked labels (``clean_label_proposals link --verdicts``) for a ``--direct-labels`` build:
+    ``{global_frame: [(x, y, 1.0)]}``. Every row must be backed by a recorded person verdict
+    (``src`` ``human`` and ``verdict`` ``{set, ts}``); any other row (``src`` ``auto``: link
+    run without ``--verdicts``), an unknown segment or a malformed line hard-fails. No model
+    output becomes a training target unseen (DECISIONS 2026-12-05 (g))."""
+    out: dict[int, list[tuple]] = {}
+    with open(jsonl_path, encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                o = json.loads(line)
+            except json.JSONDecodeError as e:
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n} is not a JSON row"
+                ) from e
+            if "_meta" in o:
+                continue
+            v = o.get("verdict")
+            if (
+                o.get("src") != "human"
+                or not isinstance(v, dict)
+                or not v.get("set")
+                or not v.get("ts")
+            ):
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n} has no recorded person verdict (src "
+                    f"{o.get('src')!r}); refusing to train on an unconfirmed label"
+                )
+            if o.get("seg") not in offsets:
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n} names segment {o.get('seg')!r}, not in game.json"
+                )
+            if exclusions is not None and exclusions.is_listed_time(game_id, v["ts"]):
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n} rests on a listed verdict ({v['set']} {v['ts']}); "
+                    "re-run link --verdicts with the current list"
+                )
+            g = offsets[o["seg"]] + int(o["f"])
+            out[g] = [(float(o["x"]), float(o["y"]), 1.0)]
+    return out
+
+
 def load_human_labels(
     jsonl_path,
     offsets: dict[str, int],
@@ -133,40 +197,43 @@ def load_human_labels(
     """
     exclusions = exclusions if exclusions is not None else default_exclusions()
     exclusions.start_game(offsets, game_id)
-    balls: dict[int, tuple[float, float]] = {}
-    novis: set[int] = set()
-    # a path, or an already-open text stream (so a caller can hash the bytes it parses).
-    # Strict: an undecodable byte or a malformed row is a hard failure, never a silent skip
-    # (training targets and evaluation truth; an excluded row could hide in a mangled line)
-    with (
-        open(jsonl_path, encoding="utf-8")
-        if isinstance(jsonl_path, str | Path)
-        else jsonl_path
-    ) as fh:
-        for n, line in enumerate(fh, 1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                o = json.loads(line)
-            except json.JSONDecodeError as e:
-                raise ExcludedTargetError(
-                    f"{jsonl_path}: line {n} is not a JSON row ({e}); refusing to load labels "
-                    "with an unreadable row"
-                ) from e
-            if "_meta" in o or o.get("seg") not in offsets:
-                continue
-            if exclusions.drop(o):
-                continue
-            if src is not None and o.get("src") != src:
-                continue
-            g = offsets[o["seg"]] + int(o["f"])
-            a = o.get("a")
-            if a == "ball" and o.get("p") is not None:
-                balls[g] = (float(o["p"][0]), float(o["p"][1]))
-            elif a in ("not_visible", "out_of_play"):
-                novis.add(g)
-    exclusions.finish_game()
+    try:
+        balls: dict[int, tuple[float, float]] = {}
+        novis: set[int] = set()
+        # a path, or an already-open text stream (so a caller can hash the bytes it parses).
+        # Strict: an undecodable byte or a malformed row is a hard failure, never a silent skip
+        # (training targets and evaluation truth; an excluded row could hide in a mangled line)
+        with (
+            open(jsonl_path, encoding="utf-8")
+            if isinstance(jsonl_path, str | Path)
+            else jsonl_path
+        ) as fh:
+            for n, line in enumerate(fh, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    o = json.loads(line)
+                except json.JSONDecodeError as e:
+                    raise ExcludedTargetError(
+                        f"{jsonl_path}: line {n} is not a JSON row ({e}); refusing to load labels "
+                        "with an unreadable row"
+                    ) from e
+                if "_meta" in o or o.get("seg") not in offsets:
+                    continue
+                if exclusions.drop(o):
+                    continue
+                if src is not None and o.get("src") != src:
+                    continue
+                g = offsets[o["seg"]] + int(o["f"])
+                a = o.get("a")
+                if a == "ball" and o.get("p") is not None:
+                    balls[g] = (float(o["p"][0]), float(o["p"][1]))
+                elif a in ("not_visible", "out_of_play"):
+                    novis.add(g)
+        exclusions.finish_game()
+    finally:
+        exclusions._in_game = False
     return balls, novis
 
 
@@ -401,7 +468,22 @@ def _assert_no_eval_leak(labels: dict, game_id: str, exclude: dict) -> None:
 EXCLUDED_TARGETS_PATH = Path(__file__).with_name("excluded_targets.json")
 
 
-_ENTRY_KEYS = ("game_id", "set", "seg", "f", "a", "src")
+_ENTRY_KEYS = ("game_id", "set", "seg", "f", "a", "src", "ts")
+
+
+def _same_time(click_ts, entry_ts) -> bool:
+    """Two ISO verdict times (a click's ``submitted_at``, a row's ``ts``) are the same instant.
+    Integer ``ts`` values are bulk write times, never a verdict's, so they never match."""
+    from datetime import datetime  # noqa: PLC0415
+
+    if not (isinstance(click_ts, str) and isinstance(entry_ts, str)):
+        return False
+    if click_ts == entry_ts:
+        return True
+    try:
+        return datetime.fromisoformat(click_ts) == datetime.fromisoformat(entry_ts)
+    except ValueError:
+        return False
 
 
 class ExcludedTargetError(SystemExit):
@@ -434,6 +516,10 @@ class TargetExclusions:
             raw = p.read_bytes()
             doc = json.loads(raw.decode("utf-8"))
             self.match_px = float(doc["_meta"]["match_px"])
+            if not (math.isfinite(self.match_px) and self.match_px > 0):
+                raise ValueError(
+                    f"match_px {self.match_px} is not a finite positive number"
+                )
             entries = list(doc["targets"])
             for r in entries:
                 missing = [k for k in _ENTRY_KEYS if k not in r]
@@ -441,6 +527,10 @@ class TargetExclusions:
                     missing += [k for k in ("x", "y") if r.get(k) is None]
                 if missing:
                     raise ValueError(f"entry {r} lacks {missing}")
+                if r.get("a") == "ball" and not all(
+                    math.isfinite(float(r[k])) and float(r[k]) >= 0 for k in ("x", "y")
+                ):
+                    raise ValueError(f"entry {r} has a non-finite or negative point")
         except (OSError, ValueError, KeyError, TypeError) as e:
             raise ExcludedTargetError(
                 f"exclusion list {p} is missing or unparseable ({e}); refusing to build "
@@ -460,10 +550,17 @@ class TargetExclusions:
         ] = {}  # final labels on listed frames, dropped
         self.set_clicks_dropped: dict[str, int] = {}  # far-label set copies, dropped
         self.applied = False  # True once any data went through it
+        self._in_game = False  # one game's rows at a time (not for use across threads)
+        self.time_copies: dict[str, int] = {}  # rows dropped by a listed verdict's time
+        self._copy_frames: set[tuple] = set()  # (seg, f) of those rows
 
     def start_game(self, offsets: dict[str, int], game_id: str | None = None) -> None:
         """Before reading one game's rows: its entries are those on its segments. Also every
         entry filed under ``game_id`` must be on one of them (else the data drifted)."""
+        if self._in_game:
+            raise ExcludedTargetError(
+                "TargetExclusions: a game is already being loaded; one at a time"
+            )
         self.applied = True
         segs = set(offsets)
         self._active = [(i, r) for i, r in self._entries if r["seg"] in segs]
@@ -483,6 +580,8 @@ class TargetExclusions:
                 )
         # entry index -> the matched rows' points (None for a non-ball entry)
         self._seen = {i: [] for i, _r in self._active}
+        self._time_hits: dict[str, int] = defaultdict(int)
+        self._in_game = True
 
     def drop(self, row: dict) -> bool:
         """True if ``row`` (one parsed ``ball_labels.jsonl`` object) is on the list: log it."""
@@ -504,6 +603,28 @@ class TargetExclusions:
                 ):
                     continue
             hits.append((i, r, p))
+        if not hits:
+            # the same verdict saved under another seg/f (a set whose frames map elsewhere):
+            # its verdict time names it. Only real verdict times (ISO strings) match.
+            t = row.get("ts")
+            same = [
+                r
+                for _i, r in self._active
+                if isinstance(r["ts"], str)
+                and isinstance(t, str)
+                and _same_time(t, r["ts"])
+            ]
+            if same:
+                r = same[0]
+                self._time_hits[r["game_id"]] += 1
+                self._copy_frames.add((row.get("seg"), int(row.get("f", -1))))
+                print(
+                    f"EXCLUDED TARGET TIME COPY {r['game_id']} {row.get('seg')} f{row.get('f')} "
+                    f"{row.get('a')} = listed {r['seg']} f{r['f']} (row set {row.get('set')}; "
+                    f"{self.path.name} {self.sha256[:16]})",
+                    flush=True,
+                )
+                return True
         if len(hits) > 1:
             raise ExcludedTargetError(
                 f"a ball_labels row ({row.get('seg')} f{row.get('f')} {row.get('a')}) matches "
@@ -522,6 +643,7 @@ class TargetExclusions:
     def finish_game(self) -> None:
         """After a game's rows were read: every entry on its segments matched at least one row,
         and an entry's copies (one click saved twice) agree within ``match_px``."""
+        self._in_game = False
         missing = [r for i, r in self._active if not self._seen[i]]
         if missing:
             raise ExcludedTargetError(
@@ -552,6 +674,7 @@ class TargetExclusions:
             self.excluded[g] = tgt[g]
             self.rows_dropped[g] = rows[g]
             self.duplicates[g] = rows[g] - tgt[g]
+            self.time_copies[g] = self._time_hits.get(g, 0)
         self._active = []
 
     def require_no_entries(self, game_id: str) -> None:
@@ -573,7 +696,7 @@ class TargetExclusions:
             offsets[r["seg"]] + int(r["f"])
             for _i, r in self._entries
             if r["seg"] in offsets
-        }
+        } | {offsets[s] + f for s, f in self._copy_frames if s in offsets}
 
     def drop_final_labels(
         self, game_id: str, offsets: dict[str, int], labels: dict
@@ -639,20 +762,30 @@ class TargetExclusions:
             for _i, r in self._entries
             if r["game_id"] == game and r["a"] == "ball"
         ]
+        # ISO verdict times only: an integer ts is a bulk write time, not a verdict's
+        times = [
+            r["ts"]
+            for _i, r in self._entries
+            if r["game_id"] == game and isinstance(r["ts"], str)
+        ]
         kept, n = [], 0
         for c in clicks:
-            if (
+            at_point = (
                 c.get("action") == "ball"
                 and c.get("x") is not None
                 and any(
                     math.hypot(float(c["x"]) - x, float(c["y"]) - y) <= self.match_px
                     for x, y in pts
                 )
-            ):
+            )
+            # a listed verdict of any action (not_visible has no point) copied here: same time
+            at_time = any(_same_time(c.get("submitted_at"), t) for t in times)
+            if at_point or at_time:
                 n += 1
                 print(
                     f"EXCLUDED TARGET DUPLICATE {game} set {set_name} "
-                    f"frame_idx {c.get('frame_idx')} ({self.path.name} {self.sha256[:16]})",
+                    f"frame_idx {c.get('frame_idx')} {c.get('action')} "
+                    f"({self.path.name} {self.sha256[:16]})",
                     flush=True,
                 )
                 continue
@@ -660,6 +793,14 @@ class TargetExclusions:
         if n:
             self.set_clicks_dropped[game] = self.set_clicks_dropped.get(game, 0) + n
         return kept
+
+    def is_listed_time(self, game_id: str | None, ts) -> bool:
+        """``ts`` is the verdict time of a listed row of ``game_id``."""
+        self.applied = True
+        return any(
+            r["game_id"] == game_id and _same_time(ts, r["ts"])
+            for _i, r in self._entries
+        )
 
     @property
     def sets(self) -> set[str]:
@@ -679,6 +820,9 @@ class TargetExclusions:
             "duplicate_rows_per_game": {
                 g: n for g, n in sorted(self.duplicates.items()) if n
             },
+            "time_copies_per_game": {
+                g: n for g, n in sorted(self.time_copies.items()) if n
+            },
             "final_labels_dropped_per_game": {
                 g: n for g, n in sorted(self.final_dropped.items()) if n
             },
@@ -697,9 +841,16 @@ def default_exclusions() -> TargetExclusions:
     """The committed list, loaded once per process (``load_human_labels`` applies it to every
     caller that does not pass its own :class:`TargetExclusions`)."""
     global _DEFAULT_EXCLUSIONS
-    if _DEFAULT_EXCLUSIONS is None or _DEFAULT_EXCLUSIONS.path != EXCLUDED_TARGETS_PATH:
-        _DEFAULT_EXCLUSIONS = TargetExclusions()
-    return _DEFAULT_EXCLUSIONS
+    cur = _DEFAULT_EXCLUSIONS
+    # reloaded whenever the file's bytes change, so a long-lived process never checks
+    # records against a list that has since been revised
+    if (
+        cur is None
+        or cur.path != EXCLUDED_TARGETS_PATH
+        or hashlib.sha256(EXCLUDED_TARGETS_PATH.read_bytes()).hexdigest() != cur.sha256
+    ):
+        _DEFAULT_EXCLUSIONS = cur = TargetExclusions()
+    return cur
 
 
 def require_exclusion_record(record: dict | None, what: str) -> None:
@@ -717,11 +868,23 @@ def require_exclusion_record(record: dict | None, what: str) -> None:
             f"({record.get('n_targets')} entries), current is {now.sha256[:16]} "
             f"({now.n_targets}). Rebuild it."
         )
+    if not isinstance(record.get("per_game"), dict):
+        raise ExcludedTargetError(
+            f"{what}: its exclusion record has no per-game counts. Rebuild it."
+        )
     if record.get("applied") is not True:
         raise ExcludedTargetError(
             f"{what}: its exclusion record names the current list but says no data went "
             "through it. Rebuild it."
         )
+
+
+def dump_truth(dump: dict, what: str) -> dict:
+    """The truth ``balls`` of an ``eval_detector --dump-cands`` pickle, once its record is
+    shown to name the current exclusion list (DECISIONS 2026-12-05 (g)). A dump with no record
+    (made before records) is refused: rebuild it."""
+    require_exclusion_record(dump.get("excluded_targets"), what)
+    return dump["balls"]
 
 
 def require_store_exclusions(index, what: str) -> None:
@@ -888,7 +1051,11 @@ def build_reference_label_games(
 
         offsets = seg_offsets(gc["segments"])
         polygon = gc.get("polygon")
-        detections = load_detections(gc["detections"], offsets)
+        detections = (
+            load_confirmed_labels(gc["detections"], offsets, exclusions, gid)
+            if direct
+            else load_detections(gc["detections"], offsets)
+        )
         human_balls: dict[int, tuple[float, float]] = {}
         human_novis: set[int] = set()
         if gc.get("human_labels"):
