@@ -616,6 +616,16 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
     from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
 
     onnx = MODELS / f"{model}.onnx"
+    # the legacy chains detected with the pinned bytes, or nothing is bound (round-7 review 6:
+    # 008f compared B with its snapshots and its export twin, never with ONNX_SHA256)
+    pin = ONNX_SHA256.get(model)
+    got = gv.sha256_file(onnx) if onnx.exists() else None
+    if pin is None or got != pin:
+        log(
+            f"PRECONDITION FAILED: {onnx} is {got}, not the pinned "
+            f"{(pin or 'none')[:12]}; nothing bound"
+        )
+        sys.exit(3)
     heads = {
         json.loads(sp.read_text(encoding="utf-8-sig"))["repo_head"] for sp in snapshots
     }
@@ -668,13 +678,34 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
                     if clip.exists()
                     else ("mismatch", ["clip missing"])
                 )
-                if state != "ok":
-                    log(
-                        f"REFUSED bind {model} {clip.stem}: its record does not match ({keys})"
+                # and, like a half bound now, its files are the snapshots' and its detector
+                # the pinned bytes (round-7 review 6: a self-consistent record skipped both)
+                why_rec = (
+                    [] if state == "ok" else [f"its record does not match ({keys})"]
+                )
+                if state == "ok":
+                    rec_ins = json.loads(
+                        (wd / gv.CHAIN_INPUTS).read_text(encoding="utf-8")
                     )
+                    if rec_ins["inputs"].get("detector_onnx_sha256") != pin:
+                        why_rec.append("its detector is not the pinned bytes")
+                    for f, out in [(f, False) for f in (onnx, clip, CLIPS / f"{clip.stem}.json",
+                                   Path(gdir) / "game.json", Path(V7))] + [
+                        (wd / n, True) for n in ("field_polygon.json", "detections.json",
+                                                 "trajectory.json", "camera_path.json")
+                    ]:  # fmt: skip
+                        bad = snapshot_problem(
+                            f, gv.sha256_file(f), f.stat().st_size, out
+                        )
+                        if bad:
+                            why_rec.append(bad)
+                if why_rec:
+                    log(f"REFUSED bind {model} {clip.stem}: {'; '.join(why_rec[:6])}")
                     refused.append(clip.stem)
                 else:
-                    log(f"RECORDED {model} {clip.stem}: its own record matches")
+                    log(
+                        f"RECORDED {model} {clip.stem}: its record matches its files and the snapshots"
+                    )
                 continue
             if not clip.exists() or not (wd / "camera_path.json").exists():
                 log(f"REFUSED bind {model} {clip.stem}: no clip or no camera path")
@@ -730,6 +761,8 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
                         why.append(f"{f}: written outside the chain's run")
                 elif st.st_mtime >= start:
                     why.append(f"{f}: modified after the chain started")
+            if facts[str(onnx)]["sha256"] != pin:
+                why.append(f"{onnx.name} is not the pinned {pin[:12]}")
             if gv.sha256_file(twin) != gv.sha256_file(onnx):
                 why.append(f"{onnx.name} differs from the export's own copy {twin}")
             res = {}
@@ -876,7 +909,9 @@ elif which == "B_selB_zoom":
 elif which == "A":
     # Skip A only on a PASS flag that re-validates now: a selectable arm, the three holdouts,
     # fingerprints equal to the current inputs, and the recomputed verdict still >= 0.90.
-    inputs_for = gv.gate_inputs_for(CHAIN, CLIPS, FL, dict(GAMES))
+    # the clip videos are hashed again here, not trusted from the chain records (round-7
+    # review 3): a PASS skips A's hours, so it is re-validated on the bytes
+    inputs_for = gv.gate_inputs_for(CHAIN, CLIPS, FL, dict(GAMES), rehash_clips=True)
     valid = []
     for p in sorted(GATE.glob("PASS_*")):
         if p.suffix == ".tmp" or ".superseded_" in p.name:

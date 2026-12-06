@@ -275,21 +275,15 @@ def validate_flag(
 
 # --------------------------------------------------------------------------- I/O helpers
 
-_SHA_MEMO: dict[tuple[str, int, int], str] = {}
-
 
 def sha256_file(path: str | os.PathLike) -> str:
-    """sha256 of a file, memoised on (path, size, mtime) within the process."""
-    p = Path(path)
-    st = p.stat()
-    key = (str(p.resolve()), st.st_size, st.st_mtime_ns)
-    if key not in _SHA_MEMO:
-        h = hashlib.sha256()
-        with p.open("rb") as fh:
-            for block in iter(lambda: fh.read(1 << 22), b""):
-                h.update(block)
-        _SHA_MEMO[key] = h.hexdigest()
-    return _SHA_MEMO[key]
+    """sha256 of a file's bytes, read every time. No cache: a cache keyed on size and mtime let a
+    same-size replacement with its mtime restored keep the old digest (round-7 review 2)."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 22), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 def sha256_or_none(path) -> str | None:
@@ -454,11 +448,20 @@ def half_dirs(chain_root: Path, model: str, game_id: str) -> list[Path]:
 
 
 def score_inputs(
-    truth_dir: Path, wds: list[Path], game_dir: str | Path | None = None
+    truth_dir: Path,
+    wds: list[Path],
+    game_dir: str | Path | None = None,
+    clips_root: Path | None = None,
+    rehash_clips: bool = False,
 ) -> dict | None:
     """The fingerprint a game's score is bound to, recomputed from disk; None when any half is
     unfinished or unbound (no chain_inputs.json yet), when ``wds`` are not the game's two named
-    halves, or when the truth manifest's game is not ``game_dir`` (the game the score reads)."""
+    halves, or when the truth manifest's game is not ``game_dir`` (the game the score reads).
+
+    With ``clips_root`` each half's clip record there must be the bytes its chain recorded,
+    and the chain dir's copy must say the same; with ``rehash_clips`` the clip video is hashed
+    too and must be the chain's (round-7 review 3; the PASS recheck before A asks for it,
+    the scorer's ten-minute loop does not)."""
     try:
         manifest = json.loads((truth_dir / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -517,8 +520,28 @@ def score_inputs(
                 or pub.get("excluded_targets_sha256") != _exclusions_sha256()
             ):
                 return None
+        if clips_root is not None:
+            # the clip the chain ran on is still the clip the gate defines for this half
+            try:
+                mb = (Path(clips_root) / f"{wd.name}.json").read_bytes()
+                same = json.loads(mb) == json.loads(
+                    (wd / "gate_clip.json").read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError):
+                return None
+            if hashlib.sha256(mb).hexdigest() != ci.get("gate_clip_sha256") or not same:
+                return None
+            if rehash_clips:
+                mp4 = Path(clips_root) / f"{wd.name}.mp4"
+                clip_rec = ci.get("clip") or {}
+                if clip_rec.get("name") != mp4.name or (
+                    sha256_or_none(mp4) != clip_rec.get("sha256")
+                ):
+                    return None
         det = json.loads((wd / "detections.json").read_text(encoding="utf-8"))
         halves[wd.name] = {
+            # the clip video the chain recorded (rehashed only on the PASS recheck)
+            "clip_sha256": (ci.get("clip") or {}).get("sha256"),
             # the arm the chain was run for, read from inside its record: a score names
             # its model, and a chain of another arm must not stand for it (round 3 #4)
             "chain_model": ci.get("model"),
@@ -602,10 +625,15 @@ def check_flag_file(path: Path, scores_dir: Path, inputs_for) -> tuple[bool, str
 
 
 def gate_inputs_for(
-    chain_root: Path, clips_root: Path, truth_root: Path, game_dirs: dict[str, str]
+    chain_root: Path,
+    clips_root: Path,
+    truth_root: Path,
+    game_dirs: dict[str, str],
+    rehash_clips: bool = False,
 ):
     """``inputs_for(model, game_id)`` over the gate's layout: the two named halves'
-    chains ``chain_root/<model>/<game_id>__h1|h2`` (both clips must exist), truth sets
+    chains ``chain_root/<model>/<game_id>__h1|h2`` (both clips must exist, their clip records
+    the ones the chains recorded; ``rehash_clips`` also hashes the videos), truth sets
     ``truth_root/<game_id>__render_gate_truth``, and the game dir scoring reads."""
 
     def inputs_for(model: str, game_id: str) -> dict | None:
@@ -617,7 +645,11 @@ def gate_inputs_for(
         if not (truth / "manifest.json").exists():
             return None
         return score_inputs(
-            truth, half_dirs(chain_root, model, game_id), game_dirs[game_id]
+            truth,
+            half_dirs(chain_root, model, game_id),
+            game_dirs[game_id],
+            clips_root,
+            rehash_clips,
         )
 
     return inputs_for

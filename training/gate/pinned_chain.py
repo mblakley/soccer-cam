@@ -9,7 +9,10 @@ chains run this way stay comparable with chains run before it.
 
     python -m training.gate.pinned_chain --expect-onnx-sha <sha256> <run_pipeline_chain args>
 
-Exit 3 when the bytes are not the pin or the chain asks for any other model file.
+Exit 3 when the bytes are not the pin or the chain asks for any other model file. Exit 4 when
+the session the chain actually detects with is not on the GPU provider: the check is on that
+session, in the chain's own process (round-7 review 5: a separate probe process, cached by path,
+could pass while the chain's session fell back to the CPU).
 """
 
 from __future__ import annotations
@@ -17,6 +20,9 @@ from __future__ import annotations
 import hashlib
 import sys
 from pathlib import Path
+
+# the provider every gate detection session must run on (the rehearsal fixture overrides it)
+REQUIRE_PROVIDER = "CUDAExecutionProvider"
 
 
 def read_pinned(path: str | Path, expect_sha256: str) -> bytes:
@@ -48,7 +54,16 @@ class _SessionsFromBytes:
                 f"pinned chain: asked to open {model!r}, not {self._path}", flush=True
             )
             sys.exit(3)
-        return self._ort.InferenceSession(self._data, *args, **kwargs)
+        sess = self._ort.InferenceSession(self._data, *args, **kwargs)
+        got = sess.get_providers()
+        if not got or got[0] != REQUIRE_PROVIDER:
+            print(
+                f"pinned chain: the detection session is on {got}, not "
+                f"{REQUIRE_PROVIDER}; refusing to detect",
+                flush=True,
+            )
+            sys.exit(4)
+        return sess
 
 
 def install(path: str | Path, data: bytes) -> None:

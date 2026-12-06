@@ -472,11 +472,20 @@ def test_gate_inputs_for_needs_every_half_bound(tmp_path):
     _manifest(truth, CHI, gd)
     f = gv.gate_inputs_for(tmp_path / "chain", clips, tmp_path / "fl", {CHI: str(gd)})
     assert f(ARM, CHI) is None  # no chains
-    w1 = _chain(tmp_path, f"{CHI}__h1")
-    gv.write_chain_record(w1, {"selector_path": None, "zoom": None})
+
+    def bound(h, clip_rec=None):
+        w = _chain(tmp_path, f"{CHI}__{h}")
+        (clips / f"{CHI}__{h}.json").write_text(json.dumps({"half": int(h[1])}))
+        (w / "gate_clip.json").write_text(json.dumps({"half": int(h[1])}))
+        gv.write_chain_record(w, {"selector_path": None, "zoom": None,
+                                  "gate_clip_sha256": gv.sha256_file(clips / f"{CHI}__{h}.json"),
+                                  "clip": clip_rec or {"name": f"{CHI}__{h}.mp4",
+                                                       "sha256": gv.sha256_file(clips / f"{CHI}__{h}.mp4")}})  # fmt: skip
+        return w
+
+    w1 = bound("h1")
     assert f(ARM, CHI) is None  # h2 missing
-    w2 = _chain(tmp_path, f"{CHI}__h2")
-    gv.write_chain_record(w2, {"selector_path": None, "zoom": None})
+    bound("h2")
     got = f(ARM, CHI)
     assert set(got["halves"]) == {f"{CHI}__h1", f"{CHI}__h2"}
     assert got["game_json_sha256"] == gv.sha256_file(gd / "game.json")
@@ -492,6 +501,23 @@ def test_gate_inputs_for_needs_every_half_bound(tmp_path):
         )(ARM, CHI)
         is None
     )
+    # round-8 (review 3): the clip record the chain ran on must still be the gate's, and the
+    # chain dir's copy must say the same
+    rehash = gv.gate_inputs_for(
+        tmp_path / "chain", clips, tmp_path / "fl", {CHI: str(gd)}, rehash_clips=True
+    )
+    assert rehash(ARM, CHI) == got
+    (clips / f"{CHI}__h1.json").write_text(json.dumps({"half": 1, "g_offset": 9}))
+    assert f(ARM, CHI) is None
+    (clips / f"{CHI}__h1.json").write_text(json.dumps({"half": 1}))
+    assert f(ARM, CHI) == got
+    (w1 / "gate_clip.json").write_text(json.dumps({"half": 2}))
+    assert f(ARM, CHI) is None
+    (w1 / "gate_clip.json").write_text(json.dumps({"half": 1}))
+    # a clip video replaced after the chain ran: the PASS recheck hashes it and refuses; the
+    # scorer's loop (no rehash) does not read the video
+    (clips / f"{CHI}__h2.mp4").write_bytes(b"replaced")
+    assert rehash(ARM, CHI) is None and f(ARM, CHI) == got
     # round-7 review V2: a game whose second clip is missing is not scored on one half
     (clips / f"{CHI}__h2.mp4").unlink()
     assert f(ARM, CHI) is None
@@ -1001,6 +1027,7 @@ def test_a_chain_detects_with_its_pinned_bytes_read_once(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr(ball_detector, "ort", fake_ort)
+    monkeypatch.setattr(pinned_chain, "REQUIRE_PROVIDER", "CPUExecutionProvider")
     sess = pinned_chain.session(onnx, pin, use_gpu=False)
     assert opened == [b"pinned bytes"] and sess.get_providers() == [
         "CPUExecutionProvider"
@@ -1077,6 +1104,9 @@ def _legacy_fixture(tmp_path):
         d.mkdir(parents=True, exist_ok=True)
     (models / "B.onnx").write_bytes(b"B")
     (models / "B_export" / "rfdetr-small.onnx").write_bytes(b"B")
+    g["ONNX_SHA256"]["B"] = hashlib.sha256(
+        b"B"
+    ).hexdigest()  # this fixture's pinned bytes
     gdir = tmp_path / "game"
     gdir.mkdir()
     (gdir / "game.json").write_text(
@@ -1338,3 +1368,108 @@ def test_a_chain_needs_both_halves_and_never_reads_a_stale_link(tmp_path):
         g["run_model"]("B", "B.onnx", None, games=[(gid, str(tmp_path))])
     assert "CHAIN DONE" not in g["LOG"].read_text()
     assert "halves ['h2']" in g["LOG"].read_text()
+
+
+def test_file_digest_is_read_every_time_not_cached_on_size_and_mtime(tmp_path):
+    """Round-7 review 2: sha256_file memoised on (path, size, mtime), so a file replaced by
+    other bytes of the same size, its mtime put back, kept the old digest in the post-resample
+    recheck. The digest is computed from the bytes every time."""
+    import os
+
+    f = tmp_path / "detections.json"
+    f.write_bytes(b"aaaa")
+    st = f.stat()
+    first = gv.sha256_file(f)
+    f.write_bytes(b"bbbb")
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert f.stat().st_mtime_ns == st.st_mtime_ns and f.stat().st_size == st.st_size
+    assert gv.sha256_file(f) != first
+
+
+def test_a_chain_session_on_the_cpu_is_refused_in_its_own_process(
+    tmp_path, monkeypatch
+):
+    """Round-7 review 5: the CUDA check ran in a separate probe process, cached by path, so the
+    chain's own session could fall back to the CPU and the run still exit 0. The check is now on
+    the session the chain detects with: a CPU session is exit 4, before any frame."""
+    import hashlib
+    from types import SimpleNamespace
+
+    from training.gate import pinned_chain
+    from video_grouper.inference import ball_detector
+
+    onnx = tmp_path / "A.onnx"
+    onnx.write_bytes(b"A bytes")
+    pin = hashlib.sha256(b"A bytes").hexdigest()
+    on = {"providers": ["CPUExecutionProvider"]}  # CUDA offered, the session fell back
+    fake_ort = SimpleNamespace(
+        get_available_providers=lambda: [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider",
+        ],
+        InferenceSession=lambda model, **k: SimpleNamespace(
+            get_providers=lambda: on["providers"]
+        ),
+    )
+    monkeypatch.setattr(ball_detector, "ort", fake_ort)
+    assert pinned_chain.REQUIRE_PROVIDER == "CUDAExecutionProvider"
+    with pytest.raises(SystemExit) as e:
+        pinned_chain.session(onnx, pin)
+    assert e.value.code == 4
+    started = []
+    from training.cli import run_pipeline_chain
+
+    def chain():  # the chain's own create_session, in this process
+        ball_detector.create_session(onnx)
+        started.append(1)
+
+    monkeypatch.setattr(run_pipeline_chain, "main", chain)
+    with pytest.raises(SystemExit) as e:
+        pinned_chain.main(["--expect-onnx-sha", pin, "--detector-onnx", str(onnx)])
+    assert e.value.code == 4 and started == []
+    on["providers"] = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    pinned_chain.main(["--expect-onnx-sha", pin, "--detector-onnx", str(onnx)])
+    assert started == [1]
+
+
+def test_bind_legacy_checks_the_onnx_pin_and_snapshots_for_existing_records(tmp_path):
+    """Round-7 review 6: bind_legacy compared B's ONNX with its snapshots and its export twin
+    but never with ONNX_SHA256["B"], and a half that already had a self-consistent record was
+    accepted without the snapshot checks. Now the detector must be the pinned bytes, and an
+    existing record's files must pass the same snapshot rules as a half bound now."""
+    import hashlib
+
+    g, gid, snapshot = _legacy_fixture(tmp_path)
+    s1 = snapshot("s1.json", skip=("field_polygon.json", "detections.json", "trajectory.json",
+                                   "camera_path.json"))  # fmt: skip
+    s2 = snapshot("s2.json")
+
+    def bind_exit(snaps):
+        before = len(g["LOG"].read_text())
+        try:
+            g["bind_legacy"]("B", snaps)
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        return code, g["LOG"].read_text()[before:]
+
+    # the snapshots agree with the file, but the file is not the pinned bytes: nothing bound
+    g["ONNX_SHA256"]["B"] = hashlib.sha256(b"other").hexdigest()
+    code, new = bind_exit([s1, s2])
+    assert code == 3 and "not the pinned" in new
+    assert not list((g["CHAIN"] / "B").rglob(gv.CHAIN_INPUTS))
+    g["ONNX_SHA256"]["B"] = hashlib.sha256(b"B").hexdigest()
+    code, new = bind_exit([s1, s2])
+    assert code == 0 and new.count("BOUND B") == 2, new
+    # the records stand; re-checked against snapshots that never saw the outputs: refused
+    code, new = bind_exit([s1])
+    assert code == 3 and "not in the latest snapshot" in new
+    assert "RECORDED" not in new
+    # a record naming another detector digest, consistent with itself: refused
+    wd = g["CHAIN"] / "B" / f"{gid}__h1"
+    code, new = bind_exit([s1, s2])
+    assert code == 0 and new.count("RECORDED B") == 2
+    g["ONNX_SHA256"]["B"] = hashlib.sha256(b"other").hexdigest()
+    code, new = bind_exit([s1, s2])
+    assert code == 3 and "not the pinned" in new
+    assert (wd / gv.CHAIN_INPUTS).exists()  # refused, not unbound
