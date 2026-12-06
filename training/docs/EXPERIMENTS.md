@@ -57,6 +57,51 @@ state is recorded before the job starts.
 
 These are timing and comparison numbers. They feed no gate, selector or release choice.
 
+### Result (run 2026-12-06 15:18-15:41, queue job `090_bench_calib_tf32`)
+
+Both runs went through the CUDA provider; there was no fallback. Defender was idle before the
+start (MsMpEng 0.003 cores; its full scan ended earlier that day). Results and their hashes are
+on the server at `D:\training_data\deploy\results\bench_090` (`done.json`).
+
+Seconds per detected frame, 595 detected frames (2,380 decoded):
+
+| | A: CUDA defaults (TF32 on) | B: `use_tf32=0` |
+|---|---|---|
+| total | **1.078** | 1.259 |
+| inference (45 `session.run` calls) | 0.639 (13.6 ms per call, p50) | 0.792 (17.5 ms) |
+| rest of `detect` (tile resize and normalise, rows, NMS) | 0.218 | 0.239 |
+| outside `detect` (serial decode and BGR conversion of 4 frames) | 0.222 | 0.228 |
+| GPU utilisation, median (p90) | 68% (75%) | 75% (79%) |
+| VRAM, median | 2.2 of 8 GB | |
+| power, SM clock | 130 W, 1,995 MHz | |
+| process: cores used, median (max); RSS | 1.4 (2.0) of 16; 1.1 GB | |
+| system CPU, median | 17% | |
+
+- **The calibration's 1.595 s was mostly Defender.** The same clip, model and code ran at
+  1.078 s with Defender idle.
+- **Where the time goes:** 41% of each frame is CPU work done in series while the GPU waits
+  (0.22 s decode plus 0.22 s tile preparation), and the CPU is nearly idle (1.4 cores of 16).
+  Overlapping that work with inference has a ceiling near 0.64 s per frame, about 1.7x.
+  Inference itself runs at 68% GPU utilisation in 45 small calls per frame.
+- **TF32 is 1.24x on inference, 1.17x end to end.**
+- **TF32 does not pass the drop-in bar.** 283 of 595 frames differ:
+  - 270 of 11,746 paired rows above 0.05 differ in score by more than 1e-3 (max 0.0079; median
+    0.00013);
+  - 140 of A's rows have no B row within 0.5 px. The nearest B row is within 2 px for 35, 5 px
+    for 19 more, 20 px for 57 more, and further for 29; 11 of the 140 score under 0.06. The
+    cause (the cross-tile merge or the top-20 cut picking a different row) is not established;
+  - one frame changes its count.
+- **The top-1 is identical in every frame:** the same position to the pixel, and a score
+  within 0.003.
+
+**Conclusion.** On FORTNITE-OP, the CUDA provider's default (TF32) is not the same measurement
+as the 1060's fp32. Any F-OP run that is compared with the gate's runs needs `use_tf32=0`, or
+declares TF32 as its own precision. The Orchestrator rules for the ball-in-frame runs.
+
+The next lever is overlap, which should not change a single row: decode on its own thread (#278
+is not in B's pinned code) and tile preparation beside inference. Precision (fp16, TensorRT) and
+tile batching come after it, each as a declared arm measured against this bar.
+
 ---
 
 ## EXP-DEV-2: what a customer install runs ball detection on, and what each GPU runtime would cost (2026-12-04)
