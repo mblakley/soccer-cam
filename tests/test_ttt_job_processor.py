@@ -146,9 +146,17 @@ async def test_add_work_dedups_on_ttt_id(processor):
     assert processor._queue.qsize() == 2
 
 
+def _recording_folder(path: str) -> str:
+    """A recording folder this install's pipeline made: it holds ``state.json``."""
+    os.makedirs(path, exist_ok=True)
+    with open(os.path.join(path, "state.json"), "w") as f:
+        f.write('{"status": "combined", "files": {}}')
+    return path
+
+
 def _game_dir(storage: str) -> dict:
-    """A job whose footage is on this install: its group folder exists."""
-    os.makedirs(os.path.join(storage, "2025-01-01_game"), exist_ok=True)
+    """A job whose footage is on this install."""
+    _recording_folder(os.path.join(storage, "2025-01-01_game"))
     return {"id": "job-1", "config": {"recording_group_dir": "2025-01-01_game"}}
 
 
@@ -198,8 +206,7 @@ class TestProcessJob:
     async def test_process_job_success_reports_each_step_then_completes(
         self, processor, work, ttt_storage
     ):
-        group = os.path.join(ttt_storage, "2025-01-01_game")
-        os.makedirs(group)
+        group = _recording_folder(os.path.join(ttt_storage, "2025-01-01_game"))
         with open(os.path.join(group, "combined.mp4"), "wb") as f:
             f.write(b"\x00")
 
@@ -273,8 +280,7 @@ class TestResolveGroup:
     async def test_resolve_relative_dir(self, processor, ttt_storage):
         import os
 
-        group_dir = os.path.join(ttt_storage, "2025-01-01_game")
-        os.makedirs(group_dir, exist_ok=True)
+        group_dir = _recording_folder(os.path.join(ttt_storage, "2025-01-01_game"))
 
         result = await processor._resolve_or_create_group(
             {"id": "job-1"},
@@ -286,14 +292,23 @@ class TestResolveGroup:
     async def test_resolve_absolute_dir(self, processor, ttt_storage):
         import os
 
-        group_dir = os.path.join(ttt_storage, "abs_game")
-        os.makedirs(group_dir, exist_ok=True)
+        group_dir = _recording_folder(os.path.join(ttt_storage, "abs_game"))
 
         result = await processor._resolve_or_create_group(
             {"id": "job-1"},
             {"recording_group_dir": group_dir},
         )
         assert result == group_dir
+
+    @pytest.mark.asyncio
+    async def test_empty_folder_is_not_footage(self, processor, ttt_storage):
+        """A folder of the right name without the recording's state.json (stray
+        or emptied) must not let this install take the job."""
+        os.makedirs(os.path.join(ttt_storage, "2025-01-01_game"))
+        result = await processor._resolve_or_create_group(
+            {"id": "job-1"}, {"recording_group_dir": "2025-01-01_game"}
+        )
+        assert result is None
 
     @pytest.mark.asyncio
     async def test_resolve_missing_dir_returns_none(self, processor):

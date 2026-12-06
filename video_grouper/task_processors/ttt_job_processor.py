@@ -152,14 +152,21 @@ class TTTJobProcessor(QueueProcessor):
             logger.error("TTT_JOBS: Failed to report failure for %s: %s", job.id, e)
 
     async def _resolve_or_create_group(self, job: dict, config: dict) -> str | None:
-        """Resolve or create the recording group directory for this job."""
+        """The job's recording folder, when its footage is on this install.
+
+        A folder counts only if this install's pipeline made it (it holds the
+        recording's ``state.json``): an empty or stray folder of the same name
+        is not footage, and claiming on it would take the job from the install
+        that has it.
+        """
         recording_dir = config.get("recording_group_dir")
         if recording_dir:
-            abs_path = os.path.join(self.storage_path, recording_dir)
-            if os.path.isdir(abs_path):
-                return abs_path
-            if os.path.isabs(recording_dir) and os.path.isdir(recording_dir):
-                return recording_dir
+            candidates = [os.path.join(self.storage_path, recording_dir)]
+            if os.path.isabs(recording_dir):
+                candidates.append(recording_dir)
+            for path in candidates:
+                if os.path.isfile(os.path.join(path, "state.json")):
+                    return path
 
         logger.warning("TTT_JOBS: No recording group dir found for job %s", job["id"])
         return None
