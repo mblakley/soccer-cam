@@ -1582,14 +1582,14 @@ without a chain record ("evidence+resample"); the release truth rule.**
   unbound chain is exit 3 unless `bind-legacy` below binds it.
 - **Snapshot.** The sha256 of `B.onnx`, the export's own copy, selector v7, every half clip and
   its record, every non-video file in `chain\B` and the three `game.json` files, taken read-only at
-  2026-12-06 03:57 (`gateundles\legacy_B_inputs_20261206_035711.json`, sha256 7775543C...AB0D;
+  2026-12-06 03:57 (`gate\bundles\legacy_B_inputs_20261206_035711.json`, sha256 7775543C...AB0D;
   gate repo e30c64a0). It is taken again when 010 ends. Any difference in an input refuses every
   half that used it.
 - **Evidence (each required, per half).**
   - The chain log shows ok=True for ball_detect, ball_select and plan_camera.
   - `detections.json` names `gate\models\B.onnx` and has stride 4 and the clip's n_frames.
   - Every input file is older than the log's first line, and its size is unchanged.
-  - `B.onnx` has the same sha256 as `models\B_exportfdetr-small.onnx` (0207b0c1...).
+  - `B.onnx` has the same sha256 as `models\B_export\rfdetr-small.onnx` (0207b0c1...).
 - **Resample.**
   - **Frames.** 50 frames per half, drawn from that half's `detections.json` frame keys (sorted)
     with `numpy.random.default_rng(20261206).choice(keys, 50, replace=False)`, a new generator
