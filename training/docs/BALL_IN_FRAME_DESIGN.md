@@ -1,7 +1,7 @@
 # Ball-in-frame system design
 
-*Draft 3, 2026-12-06. Reconciled with an independent second design (section 10) and revised
-after an independent review of draft 2 (section 11 lists what changed). Design only: no code,
+*Draft 4, 2026-12-06. Reconciled with an independent second design (section 10) and revised
+after two rounds of independent review (section 11 lists what changed). Design only: no code,
 no model, no gate arm is changed by this document.
 Code references are to `origin/main` at 62aea207 unless a branch is named.*
 
@@ -42,10 +42,12 @@ EXP-GATE-SPC-CHECK) are on `origin/fix/gate-verdict-binding` and reach main with
     independent design found that this cap can lock the track on a distractor, and an
     example was built here on a synthetic clip.
 - **How decisions are made** (section 6). On a clean chain only (detector and selector
-  trained on human labels). Arms are compared on a working set of about 350 scored frames,
-  sized to find steps of +0.08 or more; smaller effects are reported as inconclusive, not
-  failed. One frozen finalist is then read once on an untouched confirmation set. Mark's
-  labelling: 57 minutes at most for the lists, and nothing before the screen.
+  trained on a person's labels), chosen between the two clean chains on development data,
+  never by a gate result. Arms are compared on a working set of about 350 scored frames,
+  labelled once in full and sized to find steps of +0.08 or more; smaller effects are
+  reported as inconclusive, not failed. One frozen finalist is then read once on an
+  untouched confirmation set. Mark's labelling: nothing before the screen, 29 minutes for
+  the working set, then 14 to 28 for confirmation.
 - **Second design.** Written without sight of this one. The two agree on the diagnosis and on
   nearly all of the design. Section 10 lists the differences and what was kept.
 - **Gate integrity.** Nothing here was fitted to gate truth. Every number that shapes a
@@ -405,7 +407,8 @@ panoramic camera. The parts are standard and the combination is this project's o
   - Field size: assumed (95 × 60 m), with no entry asked of the customer. An error in it
     scales all metres together. The speed cap has about 25% of headroom over youth kick
     speeds for that. Gravity does not scale, so the flight fit estimates the scale as a
-    by-product, and replaces the assumption only if novel idea N3 passes its test.
+    by-product. Novel idea N3 is a pilot of that estimate. A pilot cannot replace the
+    assumption: that would take a named arm under section 6.
 - **Check before use.** Geometry through the curved projection has already cost this project
   one bug class (DECISIONS' current state). The replacement is certified on non-gate games
   before any stage depends on it: field lines drawn through the model must lie on the painted
@@ -494,7 +497,7 @@ anything else, from terms that only exist along a track:
 | Motion | Speeds and accelerations within the model; a dwell outside a restart is unlikely in active play | R2 |
 | Region | In field, in the apron after an exit, or beyond | R4 |
 | Players | Do players converge on it? (section 4.6) | 4 |
-| Size | Consistent with the camera model, as a soft term only (hard size rules failed: EXP-BALL-17, EXP-BALL-56) | |
+| Size | Consistent with the camera model, weighed and never used to exclude. Apparent size is a noisy measurement: motion blur, partial occlusion, and a ball in the air is nearer the camera than its ground point says | |
 
 The alibi term is what a path over points cannot express. A spare ball has a history. Once it
 has been seen lying still while the game ball was elsewhere, it stays "not the ball" until it
@@ -644,11 +647,19 @@ would execute (`_frame_view`), in angles, over active play.
 | S9 | Tilt | Absolute tilt rate in °/s (p99, max), tilt acceleration (p99), and tilt reversals per 10 min: 1° or more one way, then 1° or more back, twice within 2 s | max ≤ 15°/s; rate p99, acceleration p99 and reversals ≤ baseline |
 
 Mark's answer to S1 to S8 (relayed 2026-12-06): "Use the proposed numbers". For S8 he chose
-"Allow a little black"; 5% is the proposed size of "a little". **S9 is new in draft 3 and
-Mark has not seen it.** It is binding from now and is a proposal until he does. Without it a
+"Allow a little black"; 5% is the proposed size of "a little". **S9 was added in draft 3
+and Mark has not seen it.** The orchestrating session accepted it as a proposal on
+2026-12-06. It binds from now and stays a proposal until Mark has seen it. Without it a
 camera could bob up and down with a steady pan and zoom, keep the ball in, and pass S1 to S8;
-and this design moves vertical framing into the planner, which makes that possible. Its one
-absolute number, 15°/s, is the top of what today's planner commands on the fit games (below).
+and this design moves vertical framing into the planner, which makes that possible.
+
+Where 15°/s comes from. It is a declared limit, accepted as a proposal by the orchestrating
+session on 2026-12-06. Its meaning is geometric: about half a view height per second (a 16:9
+view 46° to 58° wide is 26° to 33° high), where S1 allows about a whole view width. Draft 3
+first read the number off the planner's commands on the two fit games, one of which is
+reported only. That reading is not its ground. On the deciding game alone (Fairport 05.30)
+the same commands top out at 12 and 15°/s in the two halves, so the limit does not ask the
+new planner to tilt faster than today's.
 
 **How the guards are applied.**
 
@@ -659,13 +670,21 @@ absolute number, 15°/s, is the top of what today's planner commands on the fit 
   EXPERIMENTS before any challenger is run. A deciding run that finds no frozen baseline,
   a missing S value or a violated limit stops with a non-zero exit. It does not warn and go
   on.
-- **Which limits bind, and when.**
-  - Today's planner itself breaks the absolute limits (below: pan up to 71°/s, acceleration
-    up to 247°/s²). So while it is in the chain, an arm that changes only the trajectory is
-    held to its comparator: on each deciding game, no baseline-relative measure of S1 to S9
-    is above the comparator's value, S7 keeps its stated allowances, and the share of frames
-    over 5% black is not higher.
-  - From E2 on, and for the finalist, the whole table binds, absolute limits included.
+- **Which limits bind, and when.** Two regimes, and every deciding run is in exactly one.
+  - **Comparator hold.** Today's planner itself breaks the absolute limits (below: pan up to
+    71°/s, acceleration up to 247°/s²), so an arm that keeps it cannot be asked to meet
+    them. Such an arm is held to its comparator on each deciding game, measure by measure:
+    - every p95 and p99 named in S1 to S9, and every count (whip-pans, quick reversals, zoom
+      reversals, tilt reversals): not above the comparator's;
+    - every maximum (pan speed, pan acceleration, zoom rate, tilt speed): not above the
+      comparator's;
+    - S7: within its stated allowances of the comparator;
+    - black: the worst frame's share and the share of frames over 5% are both not above the
+      comparator's.
+  - **Full table.** It binds E2, every arm that runs on an adopted offline planner, and the
+    finalist: the table as written, absolute limits included.
+  - If E2 is not adopted, later arms stay under the comparator hold. There is then no
+    finalist: a chain goes to confirmation only on a planner that meets the full table.
 
 **Baseline, first reading.** From the planner's commands on the two fit games (four halves,
 129 min; the current model + v7 at one frame in eight; computed here):
@@ -685,8 +704,9 @@ absolute number, 15°/s, is the top of what today's planner commands on the fit 
 
 These came from commands, not rendered views (the renderer also adjusts vertical framing),
 from a chain that cannot ship, and one of the two games is reported only. They show the
-scale. **The rule is fixed now; the numbers that bind are the frozen ones described above.**
-The absolute limits (S1, S2, S5, S8, S9's maximum) hold whatever the baseline says.
+scale and set nothing. **The rule is fixed now; the numbers that bind are the frozen ones
+described above.** Under the full table, the absolute limits (S1, S2, S5, S8, S9's maximum)
+hold whatever the baseline says.
 
 Reported beside them, with no limit: the jitter measure of the second design (RMS of pan
 about its 1 s moving average), and how the path fares against the second design's stricter
@@ -713,35 +733,35 @@ review rejects a passing path, the limits change by a dated decision, never by f
 | "Hold the camera where the ball was when play stopped" | **Adopted** | The out-of-play and stopped rows of section 4.8 |
 | Kickoff anchor ("one clear anchor per game") | **Adopted** | Wire the existing `anchors` input from the phases |
 
-### 4.11 Dead ends this design does not repeat
+### 4.11 Approaches tried before, and what this design rests on instead
 
-History, as the project's records require it to be read. Several of these results were
-measured on held-out games. They explain why an approach is not built again. They set no
-number in this design, and any mechanism the design does share with them is tested again on
-the development benchmark before it is adopted.
+The project's records are required reading, and most of the results below were measured on
+held-out games. So none of them is this design's reason for anything. The last column gives
+the ground the design does stand on: a constraint from Mark, geometry or physics, allowed
+data, or nothing, in which case the approach is not excluded and can be run as a named arm.
 
-| Tried | Result | Entry |
+| Tried before | Record | What this design does, and on what ground |
 |---|---|---|
-| Hard in-field gate on selection | No change on the heatmap chain; would now drop the real ball | EXP-BALL-17; constraint 8 |
-| Blanket detection margin beyond the lines | In view .915 → .600 | EXP-BALL-38 |
-| Edge-directional off-field gate on points | Did not help: a crowd 7 px behind the far line is reachable as a "crossing" | EXP-BALL-38. Object history is what separates them |
-| Hard size gate; size continuity | Lower ceiling; collapse | EXP-BALL-17, EXP-BALL-56 |
-| A tight metres gate without depth noise | Excluded the true far ball | EXP-BALL-11, EXP-BALL-17 |
-| Looser gates to "find" the ball | Teleports (1,328 on one game) | EXP-BALL-32 |
-| Interpolating a flight to a guessed landing | Negative: no trustworthy landing | EXP-BALL-40. The ballistic fit predicts the landing from the launch |
-| Field position as a selector feature | Traded near for far | EXP-BALL-64, EXP-BALL-65 |
-| Track history as selector features | Exposure bias; 2 recoverable misses | EXP-BALL-80 |
-| A selector on another detector's score scale | .135 in frame | EXP-BALL-79 |
-| Windowed scan-and-track detection on the heatmap model | About 8 points of R15 for a 2× speed-up | EXP-DEV-1 |
+| Hard in-field gate on selection | EXP-BALL-17 | Not used. Constraint 8: the game ball leaves the outline at every throw-in, corner and goal kick. On the fit games a third or more of labels are outside it (section 3.2) |
+| Blanket detection margin beyond the lines | EXP-BALL-38 | Not excluded. Wider detection is E5's later recipe, tested on the benchmark with the per-region quota |
+| Edge-directional off-field gate on points | EXP-BALL-38 | Not proposed. The design decides identity from an object's history (section 4.5), which a rule on single points does not have. It could be run as an arm |
+| Hard size gate; size continuity | EXP-BALL-17, EXP-BALL-56 | Size is weighed, never a gate: apparent size is a noisy measurement (section 4.5). A hard size rule could be run as an arm |
+| A tight metres gate without depth noise | EXP-BALL-11, EXP-BALL-17 | Geometry: one pixel far away is many metres, so a gate in metres must carry the pixel noise through the camera model (section 4.4) |
+| Looser gates to find the ball | EXP-BALL-32 | Not used. Constraints 4 and 6: no step beyond what physics allows |
+| Interpolating a flight to a guessed landing | EXP-BALL-40 | Replaced by a ballistic fit from the launch, which is physics, and tested alone in E4a before anything depends on it |
+| Field position as a selector feature | EXP-BALL-64, EXP-BALL-65 | Not proposed. The selector is not redesigned here |
+| Track history as selector features | EXP-BALL-80 (fit games) | Not used: 2 recoverable misses on the fit games, and exposure bias. Track history enters as the tracker's prediction instead |
+| A selector on another detector's score scale | EXP-BALL-79 | Not used. A learned scorer is run on inputs from the detector it was trained on |
+| Windowed scan-and-track detection on the heatmap model | EXP-DEV-1 | Not excluded. Tile and window recipes are E9's, chosen on development games |
 
 ---
 
 ## 5. Novel ideas (separate from the standard design)
 
-Each is optional and has its own small pilot. A pilot can show that an idea is worth a real
-test. It cannot adopt anything: an idea enters the main line only as a named arm under
-section 6's rule. Each pilot states the least it needs; below that it is "not decided". None
-asks Mark for a label.
+Each is optional. N1 is a rendered arm and is judged like any other. N2 to N5 are pilots: a
+pilot can show that an idea is worth a real test, and it cannot adopt anything or change the
+product. An idea enters the main line only as a named arm under section 6's rule. Each pilot
+states the least it needs; below that it is "not decided". None asks Mark for a label.
 
 **N1. Choose the view directly.** Skip "pick the ball, then frame it". Run the path search
 over camera positions: about 128 pan bins per detected frame, each scored by the probability
@@ -749,34 +769,38 @@ that the ball is inside a view centred there (the sum of candidate and track pro
 that window), with the same smoothness limits as transition costs. It optimises the stated
 objective directly and does not care which of two nearby candidates is the ball. This is
 Mark's "return the frame that it thinks contains the ball", done by search.
-- *Experiment:* CPU replay on the working set from saved selector probabilities, against
-  select-then-plan on the same detections. It is a rendered arm, so it is judged by
-  section 6's rule like any other, with S1 to S9.
+- *Arm, not a pilot:* CPU replay on the working set from saved selector probabilities,
+  against select-then-plan on the same detections, under section 6's superiority rule with
+  the full S table. It is a row of section 7.2.
 
 **N2. Whistles as play-state evidence.** `phase_detect` already finds whistles in the audio.
 A whistle marks a foul, a goal or a kickoff: the stoppages a ball crossing a line does not
 announce.
-- *Pilot:* on deciding games, the share of stoppages with a whistle within 2 s, and the
-  false-alarm rate in open play. Stoppages and open play are taken from working-set frames a
-  person has labelled out of play or in play. Worth an arm only above 50% and under one
-  false alarm per minute. Needs 30 stoppage frames and 20 minutes of labelled open play. It
-  describes the whistle detector; it says nothing about camera benefit.
+- *Not evaluable with the labels this design has.* The test would be the share of
+  stoppages with a whistle within 2 s of their start, and the false-alarm rate per minute
+  of open play. That needs the moment each stoppage begins and the spans of open play, set
+  by a person. Single labelled frames 20 s apart give neither: a frame inside a 45 s
+  stoppage does not say when it began. If such spans already exist for a deciding game, the
+  pilot runs on them (at least 30 separate stoppages and 20 minutes of open play; promising
+  above 50% and under one false alarm a minute). Otherwise it is recorded as an idea.
 
 **N3. Gravity as the ruler.** The field size is assumed, so all metres carry one unknown
 scale. Every clean flight is a measurement of g in those metres. The scale that makes
 g = 9.81 calibrates the game with no user input.
-- *Pilot:* fit the scale on the flights of each deciding game and compare it with that
-  field's size measured from a map. Promising only if they agree within 5% on every deciding
-  game that has 10 or more usable flights. One field cannot show it; fewer than two such
-  games is not decided.
+- *Pilot:* fit the scale on E4a's human-named flights of each deciding game and compare it
+  with that field's size measured from a map. Promising only if they agree within 5% on
+  every deciding game that has 10 or more such flights. One field cannot show it; fewer
+  than two such games is not decided. Passing makes it worth an arm. It does not replace
+  the assumed field size.
 
 **N4. A track-health signal.** One number per second for "the track may be wrong", from track
 evidence alone (weak origin, no players nearby, a competing hypothesis). It drives the widen
 and hold behaviour, and in the product it could flag a game for a second look.
 - *Pilot:* computed from the base chain alone, then compared with the base chain's own
   result on labelled working-set frames: how well it separates in-frame from out-of-frame
-  frames (area under the curve). Promising above 0.8. Needs 40 out-of-frame frames. The
-  widening it would drive is a separate arm (E6).
+  frames (area under the curve). Promising above 0.8. Needs 40 out-of-frame and 40
+  in-frame frames. The working set is labelled in full (section 6), so no arm chose these
+  frames. The widening the signal would drive is a separate arm (E6).
 
 **N5. Time out of view gives the height** (from the second design). When a ball leaves the top
 of the panorama, the time until it comes back fixes its apex under gravity. With the exit ray
@@ -855,173 +879,222 @@ Every design experiment runs here first. Only finalists reach the gate.
   - Never used: the three gate games, Irondequoit 06.15, and their same-opponent siblings
     `heat__2026.06.04_vs_Irondequoit_away` and `heat__2026.05.27_vs_Chili_Vortex_away` (the
     second design's guard, adopted).
-- **The chain that decisions run on.** Every deciding comparison uses a chain that is clean
-  end to end: the detector and selector of the arm the release gate allows to pass (B_selB,
-  or A_selA if the gate settles on A; DECISIONS 2026-12-05 (b)), at the product's settings.
-  Selector v7 was trained on labels from a reference model (EXP-BALL-73), so no result on a
-  v7 chain adopts anything: it is a historical screen. Before a deciding run, EXPERIMENTS
-  records the detector checkpoint's digest, the selector's digest and the fold that leaves
-  the scored game out, the frame step, and the projection. The scorer refuses a run whose
-  inputs do not match the record.
+- **The chain that decisions run on.**
+  - It is clean end to end. Two chains qualify: B_selB and A_selA, the only ones whose
+    detector and selector were both trained on a person's labels (DECISIONS 2026-12-05 (b)).
+    Selector v7 was trained on labels from a reference model (EXP-BALL-73), so a result on a
+    v7 chain adopts nothing: it is a historical screen.
+  - **The base is chosen on development data, never by a gate result** (Orchestrator,
+    2026-12-06). Before any arm comparison, both chains run through the unchanged product
+    steps on the four deciding games and are scored once on the working set. The one with
+    the higher pooled in-frame share is the base. A tie goes to B_selB. The choice is
+    frozen in EXPERIMENTS with both scores.
+  - **That choice is part of the comparison family.** The same working labels pick the base
+    and then judge the arms built on it. The effect is known in direction: the base that
+    wins did so partly by luck on these frames, so an arm that changes it tends to look a
+    little worse here than it is, not better. The bias runs against adoption. The level is
+    protected by the confirmation set, which neither the base choice nor any arm touches.
+  - If the product later ships the other chain, the adopted steps are run again on that
+    chain as named arms on the working set, against that chain's own base. They are never
+    tuned on the gate. A second confirmation then needs new frames and a new ask.
+  - Before a deciding run, EXPERIMENTS records the detector checkpoint's digest, the
+    selector's digest and the fold that leaves the scored game out, the frame step, and the
+    projection. The scorer refuses a run whose inputs do not match the record.
 - **Truth frames: lists bound by a manifest.** Each deciding game has a list of 200 frames,
-  uniformly random over active play, fixed seed. Being on a list does not mean being
-  labelled.
-  - Hilton 06.08, Lakefront SC Sullivan 06.06 and Fairport 05.28: the gate's own draw,
+  uniformly random over active play, in four batches of 50 fixed by a seeded shuffle
+  (seed 0). Each batch is a uniform random sample on its own.
+  - Hilton 06.08, Lakefront SC Sullivan 06.06 and Fairport 05.28: the gate's own sampler,
     `render_gate truth-set --n 200 --seed 0`, over the human halves with no kickoff guard.
-  - Fairport 05.30: EXP-BALL-80 step 2's draw, which is the same command over that game's
-    active play with a 15 s kickoff guard. The two draws are not the same frames, so this
-    design takes EXP-BALL-80's for this game: a label then serves both.
-  - A committed manifest per game holds the game id, the video segment names, the global
-    frame ids, the ranges and guard they were drawn over, the seed, and the batch of each
-    frame. The scorer hard-fails when a label, a candidate file or a camera path does not
-    match the manifest's game, frame ids and frame step.
-  - A seeded shuffle (seed 0) cuts each list into four batches of 50. Each batch is a
-    uniform random sample on its own.
+  - Fairport 05.30, working half: the first 100 frames, in that seeded shuffle, of
+    EXP-BALL-80 step 2's list for the game (drawn with a 15 s kickoff guard). That
+    experiment labels its 200 frames to choose among its own arms, so a label there serves
+    both, and sharing frames used for choosing is harmless.
+  - Fairport 05.30, confirmation half: a separate draw of 100 frames by the gate's sampler
+    (seed 1). EXP-BALL-80's frames cannot serve here: they will have chosen arms before
+    this design's finalist is frozen.
+  - **Confirmation ids are reserved.** On every deciding game, building the manifest fails
+    if a confirmation id is on any other experiment's frame list (EXP-BALL-80's lists are
+    named in the check) or already has a human label of any kind. Such an id is replaced by
+    the next one in the same seeded sequence, and the replacement is recorded. Any later
+    experiment that wants frames on these games draws around the reserved ids.
+  - The manifest is committed. It holds the game id, the video segment names, the global
+    frame ids of the scoring grid, the ranges and guard they were drawn over, the seeds, the
+    batch and the 2-minute block of each frame. Each arm declares its own inference grid
+    (which frames its detector runs on); the scoring grid is shared by all arms. The scorer
+    hard-fails when a label, a candidate file or a camera path does not match the
+    manifest's game and scoring grid, or an arm's candidates do not match the inference
+    grid that arm declared.
   - Labels are made in the far-ball labeller with no hint, as ball, not visible or out of
-    play. Frames are shown shuffled, with nothing that tells which arm or rule asked.
+    play, in shuffled order.
 - **Two sets, never mixed.**
   - **Working set:** batches 1 and 2 of each deciding game. 400 frames, about 350 scored.
-    Every arm comparison is made here.
+    The base choice and every arm comparison are made here.
   - **Confirmation set:** batches 3 and 4. 400 frames, about 350 scored. No frame of it is
-    labelled, and no arm is scored on it, until one finalist chain is frozen and recorded.
+    labelled, and nothing is scored on it, until one finalist chain is frozen and recorded.
     It is read once.
   - Why the split: the same working frames choose every step, so the chain that comes out is
     partly chosen by luck on those frames, and its level there is flattering. The
     confirmation set has chosen nothing.
-- **Labelling rule: a frame is labelled only when its label can change a decision.** Mark
-  (relayed 2026-12-06): "Just make sure you are asking me for labels that are valuable to
-  you - my time is valuable!" Every ask states its frame count and minutes first. Rate:
-  about 14 frames a minute (EXP-BALL-80: 400 in 25 to 30 min).
+  - What confirmation shows: the level of the one frozen finalist. It does not confirm any
+    single step's gain, a smoothness benefit, or that E9 found the cheapest recipe.
+- **Labelling.** Mark (relayed 2026-12-06): "Just make sure you are asking me for labels
+  that are valuable to you - my time is valuable!" Every ask states its frame count and
+  minutes first. Rate: about 14 frames a minute (EXP-BALL-80: 400 in 25 to 30 min).
 
   | Decision | Labels it uses | New frames | Mark-minutes |
   |---|---|---|---|
   | Which stage loses the frames, and so the order of work (E0) | Hard-frame labels already made on the deciding games | 0 | 0 |
   | S1 to S9 for any arm, E0b's mechanism reading, run time | None: computed from camera paths | 0 | 0 |
-  | Adopt, drop or call inconclusive one arm against the base | Working-set frames where the two arms' views are not identical and no label exists yet | The count is computed first; 400 at most over all comparisons together | 29 at most, in total |
+  | The base choice and every arm comparison | The working set, labelled once, in full | 400; 300 if EXP-BALL-80 has labelled its Fairport 05.30 frames | 29; 21 |
   | Is the frozen finalist ready for a gate attempt | Confirmation set: batch 3, then batch 4 only if undecided | 200, then 200 | 14, then 14 |
-  | Is detection or the planner the limit (E0c) | Run only if E0 points away from association. 12 segments of 10 s on one deciding game, one frame in eight | 300, outside the lists, and only with Mark's agreement first | 21 |
+  | Replay control on dense truth (E0c) | Asked only if E0's screen fires. 12 segments of 10 s on one deciding game, one frame in eight | 300, outside the lists, and only with Mark's agreement first | 21 |
   | E4a's flight fit | Consecutive labels already made; new ones only below 20 flights | At most 180, outside the lists, and only with Mark's agreement first | At most 13 |
 
-  - **The ceiling.** This design's worst case is the 800 list frames on the four deciding
-    games: 57 minutes, of which the last 14 to 29 are spent only when a finalist exists. BU15's
-    200 are not asked for by this design (EXP-BALL-80 may ask for them). The 1,000 Mark agreed
-    to stays the ceiling. E0c's segments and E4a's flights are consecutive frames, a
-    different kind of label from the list frames Mark agreed to. Neither is covered by that
-    agreement, and each is put to him through the Orchestrator, with its minutes, before any
-    is asked for.
+  - **Why the working set is labelled in full.** Drafts 2 and 3 labelled only frames where
+    two arms' views differed, to save clicks. Review showed three things. Skipping frames
+    whose views differ a little can reverse a result. Skipping only identical views needs a
+    proof about every unlabelled frame's possible verdicts, and draft 3's was wrong in one
+    direction. And when earlier arms decide which frames get labels, later subsets (E3's
+    boundary frames) are no longer a fair sample. The saving was also never real: the
+    offline planner (E2) changes the view on practically every frame, so E2 alone leaves no
+    frame skippable. Full labelling therefore costs what draft 3's worst case cost, 29
+    minutes, and in return every count is known, nothing is imputed, no stopping rule is
+    needed, and no arm chose the frames. Each label is used by the base choice and by every
+    comparison, about a dozen uses.
+  - **When.** Not before E0's screen, and not before both clean chains have run on all four
+    deciding games. The ask is made once, when the base choice is ready to be scored.
+  - **The ceiling.** The lists cost at most 57 minutes: 29 for the working set, then 14, and
+    14 more only if the first confirmation batch is undecided. BU15's 200 are not asked for
+    by this design (EXP-BALL-80 may ask for them). The 1,000 Mark agreed to stays the
+    ceiling. E0c's segments and E4a's flights are consecutive frames, a different kind of
+    label from the list frames Mark agreed to. Neither is covered by that agreement. Each
+    goes to the Orchestrator when its trigger fires, with its minutes, and Mark is asked
+    then.
   - **What the existing labels can and cannot do.** They were collected on hard frames. They
-    can attribute misses to stages and set the order of work. They cannot give a share of
+    can describe where misses happen and set the order of work. They cannot give a share of
     time, a level or an adoption (DECISIONS 2026-12-04). Gate labels are used by the gate
     only.
 - **Score.** End to end through the product chain and the renderer's own per-frame view, by
   the gate scorer's code and its own rule for which human verdicts count: in-frame share per
   game and pooled, plus S1 to S9.
-- **Comparing two arms on the working set.**
-  1. Both arms run on every deciding game before any label is asked for. S1 to S9 need no
-     label, so they are computed first: an arm that fails a guard is dropped without
-     costing Mark a click.
-  2. **A frame is skipped only when no label could separate the arms.** That is when the
-     scorer's inclusion test gives the same answer for both arms' views at every position
-     the labeller can record: in practice, when the two views are the same view. This is
-     computed, not assumed. A small difference between views is not a reason to skip: a ball
-     on a touchline can sit in a thin strip for a whole passage of play.
-  3. Every other frame is **unresolved** until labelled. Unresolved frames are labelled in
-     descending order of how much the views differ (the area inside exactly one view over
-     the area inside either). The order is only an order.
-  4. **Bounds, not guesses.** Nothing is imputed. An unlabelled frame keeps its game and
-     its block, and could still turn out unscored, scored and the same for both arms, a
-     win or a loss (a skipped frame only the first two). Labelling may stop early in two
-     cases, each defined on one named completion of the unlabelled frames:
-     - *Adopted early:* the whole rule of step 6 holds on the **least favourable
-       completion**: every unresolved frame is a scored loss in its own game and block.
-       That gives the smallest net in every game and block, and the block test's p-value
-       can only fall as a block's net rises. Each condition is then checked at its own worst
-       denominator: the pooled floor with every skipped unlabelled frame counted as scored,
-       and each game's guard with none of them counted.
-     - *Not adopted, stop:* the rule of step 6 fails on the **most favourable completion**:
-       every unresolved frame is a scored win and every skipped unlabelled frame is
-       unscored. No further label can make the arm adopted.
-     - Otherwise the next unresolved frame is labelled. "Dropped" is told from
-       "inconclusive" on the most favourable completion too, so an arm is never called
-       dropped on frames that were not labelled.
-  5. **Test.** The pooled difference is (wins − losses) / scored frames. Its p-value comes
-     from a sign-flip test over fixed 2-minute blocks of game time within each game: every
-     frame in a block flips together (100,000 flips, fixed seed). The blocks are fixed in
-     the manifest before any label. Frames 20 s apart in one possession are not independent,
-     and blocks allow for that.
-  6. **Three outcomes.**
-     - *Adopted:* the difference is at least +0.03, p < .05 with the arm ahead, no deciding
-       game is lower by more than 0.08, and S1 to S9 are met.
-     - *Dropped:* the upper end of the 95% block-bootstrap interval of the difference is
-       below +0.03, or a guard fails.
-     - *Inconclusive:* neither. The arm is not adopted and is recorded as inconclusive, not
-       as failed. It can be tested again only on frames it has not been scored on.
-  7. **A framing or cost change (E2, E9) adopts on non-inferiority instead.** Its purpose is
-     smoothness or run time, not in-frame share.
-     - *Adopted:* the lower end of the 95% block-bootstrap interval of the difference is
-       −0.05 or above, S1 to S9 are met, **and the arm delivers what it is for, by a margin
-       declared before it runs** (Orchestrator, 2026-12-06). An arm may not give up in-frame
-       share for nothing.
-       - E2's margin: quick reversals (S4), counted over all deciding games together, are
-         at most half the base's. S4's own limit already asks for this game by game; the
-         pooled count is the one that must show a real fall.
-       - E9's margin: detection time per game is at least a quarter lower than the
-         full-frame chain's on the reference laptop. Otherwise the full-frame chain stays.
-       - Any other arm judged this way names its measure and margin in EXPERIMENTS first.
-     - *Dropped:* the upper end is below 0, a guard fails, or the declared margin is missed.
-     - *Inconclusive:* neither.
-     - How it behaves at 350 scored frames (normal approximation, computed here; the arms
-       differ on 5% / 10% / 20% of frames):
+- **Comparing two arms on the working set.** Every working frame is labelled, so every
+  quantity below is a known number.
+  1. **Guards first.** S1 to S9 need no label. An arm that fails its guard regime (section
+     4.9) is dropped before anything else is read.
+  2. **Statistic.** D = (wins − losses) / scored frames, pooled over the deciding games. A
+     win is a scored frame in the arm's view and not in the comparator's.
+  3. **Test.** A sign-flip test over the manifest's 2-minute blocks. With x_j the net of
+     block j, the two-sided p-value is the share of 100,000 random sign assignments (seed
+     recorded in the manifest) for which the size of the re-signed sum, Σ ±x_j, is at least
+     the size of the observed sum, Σ x_j. Equality counts as reaching it.
+     - Its assumption, stated and not proved: if the arm makes no difference, a block's net
+       is as likely to favour either arm, independently of other blocks. Two minutes is
+       chosen to be longer than a possession or a stoppage.
+     - With fewer than 6 blocks of non-zero net, p < .05 cannot be reached at all (the
+       smallest possible value with 5 is .0625). Such a result is inconclusive at best.
+  4. **Interval.** A percentile block bootstrap: blocks are resampled with replacement
+     within each game, 10,000 times (seed recorded), D is recomputed each time, and the
+     2.5th and 97.5th percentiles are L and U. A resample in which a game has no scored
+     frame is drawn again.
+  5. **Superiority: three outcomes, read in this order so that exactly one applies.**
+     1. *Dropped* if a guard fails.
+     2. *Adopted* if D ≥ +0.03, and p < .05, and no deciding game has
+        100 × net < −8 × scored (the per-game guard, on that game's own counts).
+     3. *Dropped* if U < +0.03.
+     4. *Inconclusive* otherwise, and always when fewer than 300 working frames are scored.
+        The arm is not adopted and is recorded as inconclusive, not as failed. It can be
+        tested again only on new frames.
+  6. **Non-inferiority, for a framing or cost change (E2, E9): three outcomes, in order.**
+     Its purpose is smoothness or run time, not in-frame share.
+     1. *Dropped* if a guard fails, or the arm misses its declared margin (below).
+     2. *Adopted* if L ≥ −0.05.
+     3. *Dropped* if U < −0.05.
+     4. *Inconclusive* otherwise, and always when fewer than 300 working frames are scored.
+     - An arm whose interval is [−0.044, −0.006] is adopted: a small, measured loss inside
+       the accepted margin, paid for by the declared benefit.
+     - The per-game guard is not applied here. On a truly equal arm it would trip in 14% to
+       35% of runs by noise alone (below). Per-game differences are printed.
+     - **The declared margin** (Orchestrator, 2026-12-06): an arm adopted this way must
+       deliver what it is for, so it cannot give up in-frame share for nothing.
+       - E2: quick reversals (S4), counted over all deciding games together on the same
+         trajectories, are at most half the comparator's. The comparator is the base as it
+         stands when E2 runs, with today's planner. If the comparator has fewer than 10
+         quick reversals in all, the margin cannot be shown and E2 is inconclusive. This is
+         a count over whole paths, not a sample, so it needs no power calculation; it
+         speaks for these four games.
+       - E9: detection time per game is at least a quarter lower than the full-frame
+         chain's, on every deciding game. Timing protocol, fixed now: the wall time of the
+         `ball_detect` step over the game's full active play; one named laptop and
+         inference backend, recorded; one untimed warm-up run of each arm; then three timed
+         runs of each, alternating which goes first; the per-game median is the value.
+     - How the interval part behaves at 350 scored frames (normal approximation for
+       independent frames, computed here and checked by the review; the arms differ on
+       5% / 10% / 20% of frames):
 
-       | True difference | Adopted |
+       | True difference | L ≥ −0.05 |
        |---|---|
        | 0 | 99% / 84% / 55% |
        | −0.03 | 39% / 22% / 13% |
        | −0.05 | 2.5% |
 
-     - The margin is −0.05 because the working set cannot resolve less: showing −0.02 would
-       take 1,000 to 2,000 scored frames. A change that truly costs 3 points can therefore get
-       through. Two things bound that risk: S1 to S9 must be met, and the finalist's level
-       is read on the confirmation set.
-
+       These are for the interval alone, before the margin and the guards. At 20% a truly
+       equal arm clears only a little over half the time. The margin is −0.05 because the
+       working set cannot resolve less: showing −0.02 at 80% power would take about 1,000,
+       2,000 or 3,900 scored frames at those three rates. A change that truly costs 3
+       points can get through; the guards and the confirmation set bound that risk.
   - **What the working set can see.** The chain is far below the bar (0.51 and 0.77 on the
     fit games' hard frames; section 3.2), so the steps that matter are large. The test is
     sized for those, and Mark's time is not spent on resolving +0.03.
 
-    | True gain | Chance the test adopts, 350 scored frames (arms differ on 15% / 20% / 30% of frames) |
+    | True gain | Test and +0.03 floor pass, 350 scored frames (arms differ on 15% / 20% / 30% of frames) |
     |---|---|
     | +0.03 | 26% / 21% / 15% |
     | +0.05 | 64% / 51% / 36% |
     | +0.08 | 97% / 91% / 76% |
     | +0.10 | 100% / 99% / 92% |
 
-    Computed here for the exact sign test on independent frames, with the +0.03 floor; the
-    block test can only be weaker. A step worth +0.08 or more is found. A step worth +0.03
-    is usually called inconclusive, and that is accepted.
-  - **The per-game guard.** With about 87 scored working frames a game, a guard at −0.05
-    would trip on noise: a game with 17 discordant frames and no true difference shows a
-    net of −5 or worse 17% of the time. At −0.08 (a net of −7 or worse) it is 7%. The guard
-    is −0.08. An arm that truly gains +0.08 on every game trips it less than once in a
-    thousand.
-  - **The comparison family, fixed now.** Each arm is named before it runs and is compared
-    with one comparator: the base as it stands after the earlier decisions. No step picks
-    the better of two arms on these frames. Where two builds answer one question (E0b's two
-    settings; E8 and E8b), the first is the named arm and the second runs only if the first
-    is not adopted, at p < .025. Routing between experiments uses E0, which reads other
-    frames. With about ten comparisons at p < .05 each, a false adoption somewhere is
-    likely. Each adoption must also meet the guards, so a false one costs little, and the
-    confirmation set is what protects the level.
+    - The table is exact arithmetic for a sign test on independent frames. The rule used is
+      the block test, and frames in a block are not independent.
+    - A sensitivity check, simulated here (132 blocks, 350 frames, arms differing on 20% of
+      frames, 1,500 runs a cell): with independent frames the block test passes in 20% /
+      51% / 92% / 99% of runs at the four gains above. In the worst clustering, where every
+      differing frame in a block favours the same arm, it passes in 16% / 36% / 77% / 93%.
+    - So a step worth +0.08 is adopted in roughly three runs in four or better, and one
+      worth +0.10 in nine in ten or better, before the per-game guard. A step worth +0.03
+      is usually inconclusive, and that is accepted.
+  - **The per-game guard.** A game has about 87 scored working frames. Under no true
+    difference, with the number of differing frames left random, a game shows 100 × net <
+    −8 × scored in 3.6% / 5.9% / 10.1% of runs (arms differing on 15% / 20% / 30% of
+    frames), so at least one of four games does in 14% / 22% / 35%. For an arm that truly
+    gains +0.08 on every game, at least one of four trips in 0.02% / 0.2% / 1.5% of runs. A
+    guard at −0.05 would trip far more often (a game with 17 differing frames and no true
+    difference shows a net of −5 or worse 17% of the time). The guard is −0.08, on
+    superiority only.
+  - **The comparison family, fixed before the first working label.** It is the base choice
+    plus the arms of section 7.2. Each arm's recipe, including E5's further recipe, E6's
+    setting, E9's three recipes and every tie rule, is written into EXPERIMENTS before the
+    working set is labelled, so no working result can shape one. Development before that
+    uses the hard-frame labels and unlabelled outputs only.
+    - Each arm has one comparator: the base as it stands after the earlier decisions. No
+      step picks the better of two arms.
+    - Where two builds answer one question, the first is the named arm and the second runs
+      only if the first is not adopted, at p < .025.
+    - An arm or setting added after working results exist is marked as late in its record
+      and is tested at p < .025.
+    - With about a dozen tests at p < .05, a false adoption somewhere is likely. Each
+      adoption must also meet the guards, and the confirmation set protects the level.
 - **Confirmation: one frozen finalist, read once.** A finalist is the base plus the adopted
-  steps, frozen (code, settings, digests) and recorded in EXPERIMENTS before any
-  confirmation frame is labelled.
+  steps, on a planner that meets the full S table, frozen (code, settings, digests) and
+  recorded in EXPERIMENTS before any confirmation frame is labelled.
   - The gate needs 476 of about 528 scored frames. The chance of passing is 49% at a true
-    rate of 0.90, 95% at 0.92 and 99% at 0.93 (checked here and by the review). The aim is a
-    chain truly at **0.93** on this benchmark.
-  - Look 1, batch 3 (about 175 scored): ready at 0.949 or more (166 of 175); not ready at
-    0.869 or less (152 of 175).
-  - Look 2, batches 3 and 4 (about 350 scored): ready at 0.911 or more (319 of 350).
-  - The run uses the actual scored counts and the same proportions. S1 to S9 must be met on
-    every deciding game.
+    rate of 0.90, 95% at 0.92 and 99% at 0.93 (checked here and by the review). Those are
+    chances given that rate on the gate games; they do not say how a rate here carries
+    over. The aim is a chain truly at **0.93** on this benchmark.
+  - Look 1, batch 3 (about 175 scored). Ready if 175 × hits ≥ 166 × scored. Not ready, and
+    stopped, if 175 × hits ≤ 152 × scored. Otherwise batch 4 is labelled.
+  - Look 2, batches 3 and 4 (about 350 scored). Ready if 350 × hits ≥ 319 × scored.
+    Otherwise not ready.
+  - S1 to S9 must be met on every deciding game.
 
     | True rate on the benchmark | Declared ready | Looks, on average |
     |---|---|---|
@@ -1032,10 +1105,11 @@ Every design experiment runs here first. Only finalists reach the gate.
     | 0.93 | 92% | 1.8 |
     | 0.95 | 99.9% | 1.4 |
 
-    Exact binomial arithmetic for independent frames, computed here. The threshold sits
-    below 0.93 on purpose: a rule that asked for an observed 0.93 would turn away a chain
-    truly at 0.93 four times in ten. The price is that a chain truly at 0.90 is declared
-    ready 27% of the time; the gate then decides, and the gate is the release test.
+    Exact binomial arithmetic for independent frames at 175 scored a look, computed here
+    and checked by the review. The line sits below 0.93 on purpose: a rule that asked for an
+    observed 0.93 would turn away a chain truly at 0.93 four times in ten. The price is that
+    a chain truly at 0.90 is declared ready 27% of the time; the gate then decides, and the
+    gate is the release test.
   - A finalist that is not ready has spent the confirmation set. A second finalist needs
     new frames and a new ask, through the Orchestrator.
 - **Known bias.** The detectors trained on labelled frames from three of the four deciding
@@ -1049,7 +1123,7 @@ Every design experiment runs here first. Only finalists reach the gate.
   pooled across them. Everything that exists today comes from the current heatmap model,
   whose chain is not the clean one, so all of it is screen material.
 
-  | Game | One frame in four, current heatmap checkpoint | One frame in eight, earlier checkpoint (July) | Clean chain, one frame in four |
+  | Game | One frame in four, current heatmap checkpoint | One frame in eight, earlier checkpoint (July) | Either clean chain, one frame in four |
   |---|---|---|---|
   | Fairport 05.30 | Yes: `camfollow/fop/dumps/fair0530_hn4s4`, active play | Yes | No |
   | Lakefront SC Sullivan 06.06 | No | Yes | No |
@@ -1065,9 +1139,10 @@ Every design experiment runs here first. Only finalists reach the gate.
     and keep the trajectory and camera path, not the candidates.
   - One frame in eight is about 0.4 s apart: a ball at 36 m/s moves 15 m between samples.
     That supports sampled candidate coverage, not short tracks or a per-step speed gate.
-  - **So nothing can be adopted today.** E0 and E0b run as screens on what exists. Deciding
-    comparisons wait for the clean chain's one-in-four runs on all four deciding games,
-    queued behind the gate (no GPU before the gate finishes; Orchestrator, 2026-12-06).
+  - **So nothing can be adopted today.** E0 and E0b run as screens on what exists. The base
+    choice and every deciding comparison wait for both clean chains' one-in-four runs on all
+    four deciding games: eight detector runs, queued behind the gate (no GPU before the gate
+    finishes; Orchestrator, 2026-12-06).
 
 ---
 
@@ -1078,12 +1153,16 @@ EXPERIMENTS with its arm, comparator, frames, metric and rule before it runs.
 
 - Each row has one prerequisite and one decision rule. When a rule cannot be evaluated
   because the sample is too small, the result is "not decided" and the default order goes on.
+- In a prerequisite, "decided" means the experiment has ended with any outcome: adopted,
+  dropped, inconclusive or not decided. "Adopted" means adopted. An experiment whose
+  prerequisite is never met does not run, and that is recorded.
+- Every arm and recipe below is written into EXPERIMENTS before the working set is labelled
+  (section 6).
 - Only the deciding games can satisfy a prerequisite or a rule. BU15's rows are printed and
   change nothing: no route, no setting, no veto.
 - A deciding run stops with a non-zero exit when a guard value is missing or violated, when
   the baseline has not been frozen, or when an input does not match its record (project
   rule: in automated chains, warnings do not exist).
-- No experiment asks for a label until both of its arms have run (section 6).
 
 ### 7.1 E0: where the frames are lost
 
@@ -1091,7 +1170,8 @@ A screen. It orders the work and adopts nothing. It uses the hard-frame labels t
 exist on the deciding games, so it costs Mark nothing. It runs first on the candidates that
 exist today, and again on the clean chain's candidates when they exist.
 
-Each reading is defined so that its conclusion follows from it.
+Each reading says what it measures and no more. All of them describe the hard frames a
+person chose to label, not the game.
 
 1. **What real candidates and today's planner can reach.** A construction, not a ceiling.
    - Each game's clicks are split in time order into two folds, odd and even.
@@ -1101,29 +1181,30 @@ Each reading is defined so that its conclusion follows from it.
      the shipped ones.
    - The path is scored in frame on the other fold's clicks only. Then the folds swap, and
      the two scores are pooled.
-   - *Allowed conclusion:* if the lower end of the 95% interval is 0.90 or more, these
-     candidates and this planner can reach 0.90, so neither detection nor planning caps the
-     result. If it is lower, nothing follows from this reading alone: hints 20 s apart may
-     simply be too sparse.
+   - *Allowed conclusion:* if the lower end of the 95% interval is 0.90 or more, then on
+     these hard frames a path through the existing candidates, planned by today's planner,
+     holds the ball in frame that often. If it is lower, nothing follows from this reading
+     alone: hints 20 s apart may simply be too sparse.
 2. **Detection gaps.** After a time Δt a ball is no farther from where it was clicked than
    it can travel at 36 m/s (section 4.4), taken through the camera model at its most
    generous for that place. A click has a gap of at least 1 s when no candidate lies within
-   that reach on any sampled frame from 0.5 s before it to 0.5 s after. For that second the
-   ball was not among the candidates: that follows from the speed limit, not from a guess
-   about which candidate is the ball.
+   that reach on any sampled frame from 0.5 s before it to 0.5 s after. If the speed limit
+   holds, the ball was not among the candidates for that second, whichever candidate one
+   might have guessed to be the ball.
    - *Reading:* the share of scored clicks that the chain misses and that have such a gap.
-   - *Allowed conclusion:* detection lost the ball for at least a second at those clicks.
-     It is a floor: the reach grows by 36 m each second, so sparse clicks cannot show a
-     longer gap, and a camera can stay on a ball through a short one. Whether detection
-     limits the result is E0c's question.
+   - *Allowed conclusion:* at those clicks no candidate was within reach for a second. It
+     rests on three things taken as given: that 36 m/s bounds the ball's speed (E4a can
+     expose that bound but not certify it), the camera model's scale, and where the person
+     clicked. It does not say the frame was lost because of it: a camera can stay on a ball
+     through a short gap.
 3. **What the smoother and the planner lose.**
    - With no labels, over every active-play frame: how often the planner's view contains its
      own target, overall and by the target's speed.
    - At the clicks of reading 1 where the anchored candidate is within 60 px of the click:
      how often the smoothed trajectory is still within 60 px, and how often the view then
      contains the click.
-   - These two readings describe. Only a human path through the planner isolates what the
-     planner loses, and that needs dense truth: E0c below.
+   - These two readings describe. A cleaner control, a human path through the planner,
+     needs dense truth: E0c below.
 4. **The actual chain's misses, by the first stage that lost the ball.** At each missed
    click: no candidate within 60 px; a candidate but no short track through it; a track but
    the path elsewhere; the trajectory within 60 px but the view elsewhere.
@@ -1140,51 +1221,59 @@ Each reading is defined so that its conclusion follows from it.
 **Routing.** It needs at least 100 scored hard-frame clicks on deciding games with
 one-in-four candidates; otherwise it is not decided and the default order stands.
 
-| Reading | Threshold | Effect |
+| Trigger | Threshold | Effect |
 |---|---|---|
-| 2: missed with a detection gap of 1 s or more | 0.10 or more of scored clicks | E0c is put to Mark. E5 runs before E1 only if E0c confirms it |
-| 3: the planner's view does not contain its own target | 0.10 or more of frames | E2 runs before E1. E0c is put to Mark |
-| Otherwise | | Default order: E0b, E1, E2, then the rest. E0c is not asked for |
+| P: the planner's view does not contain its own target (reading 3) | 0.10 or more of frames | E2 runs first |
+| G: missed with a detection gap of 1 s or more (reading 2) | 0.10 or more of scored clicks | E0c is put to the Orchestrator |
+| Neither | | Default order: E0b, E1, E2, then the rest. E0c is not asked for |
 
-Hard-frame clicks are not a share of time, so these thresholds order work and state no
-level. Reordering costs nothing that cannot be undone: every experiment still runs under its
-own rule.
+If both fire, both effects apply: E2 first, then E0b and E1, and E0c is put to the
+Orchestrator. Hard-frame clicks are not a share of time, so these thresholds order work and
+state no level. Reordering costs nothing that cannot be undone: every experiment still runs
+under its own rule.
 
-**E0c: the isolation, on dense human truth.** Run only when the table above calls for it,
-and only if Mark agrees to the labels.
+**E0c: a replay control on dense human truth.** Run only when trigger G fires, and only if
+Mark agrees to the labels. It is the lowest-value ask in this design: it can reorder work
+and it decides nothing. The Orchestrator judges whether that is worth 21 minutes.
 
 - **Truth.** 12 segments of 10 s, drawn uniformly at random (seed 0) from the active play of
   one deciding game that has one-in-four candidates. A person labels every eighth source
-  frame (0.4 s apart): 25 frames a segment, 300 in all, about 21 minutes. The human path is
-  the straight line between consecutive ball labels; a frame labelled not visible breaks
-  it. Segment and frame ids go in the manifest before any chain output is read.
-- **Three replays**, each through the unchanged smoother, planner and scorer, scored on the
-  labelled frames after the first 2 s of each segment (the planner needs a run-in):
-  - (a) *the human path.* Nothing is detected or chosen. What is lost here is lost by the
-    smoother and the planner.
-  - (b) *the right candidate.* At each sampled frame, the candidate nearest the human
-    position if it is within 60 px, otherwise nothing. No search. Identity is fixed by the
-    person at every sampled frame, so nothing is spliced.
+  frame (0.4 s apart): 25 frames a segment, 300 in all, about 21 minutes. Segment and frame
+  ids go in the manifest before any chain output is read. The labels have a second use:
+  E4a's ground-speed audit.
+- **Three replays**, each through the unchanged smoother, planner and scorer, with the same
+  start state, scored on the same labelled frames after the first 2 s of each segment:
+  - (a) *the human path:* straight lines between consecutive ball labels, broken where a
+    frame is labelled not visible;
+  - (b) *the nearest candidate:* at each sampled frame, the candidate nearest the human
+    position if it is within 60 px, otherwise nothing. No search;
   - (c) *the actual chain.*
-- **Allowed conclusions.**
-  - 1 − (a) is what today's smoother and planner lose on a perfect track. It is the
-    planner's share, and only this reading gives it.
-  - (a) − (b) is what missing candidates cost when every choice is right and the shipped
-    smoother fills the gaps. A better filler could recover part of it, so it is an upper
-    reading of detection's share. Its lower reading is the part that falls in blackouts of
-    4 s or more, measured directly here: runs of sampled frames with no candidate within
-    60 px of the human position. Four seconds is a declared line: longer than a track is
-    expected to coast in open play. Detection is called the limit only when that lower
-    reading is 0.10 or more.
-  - (b) − (c) is what association loses.
-- **Precision.** Intervals come from resampling whole segments. Twelve segments separate a
-  share near 0.10 from one near 0.30 and little finer. That is enough to order the work,
-  which is all it is used for.
+- **What each number is.**
+  - (a) is the score of today's smoother and planner on that stand-in for the true path. A
+    kick can turn the ball between clicks 0.4 s apart, so it is a control for the stand-in,
+    not for the true path.
+  - (b) is the score of one truth-assisted way of choosing candidates. The nearest
+    candidate within 60 px can be a spare ball or a head. So (a) − (b) mixes missing
+    candidates, wrong nearest picks, position error and the smoother's response to gaps.
+  - (c) is the actual chain's score. (b) − (c) is what swapping the whole search for that
+    truth-assisted choice changes. It can be negative: a search can reject a distractor
+    that the nearest-point rule takes.
+  - None of the three differences is a stage's share of the misses, and none shows that
+    detection or association "is the limit". That would need a bound over every path the
+    candidates allow, which this design does not attempt. Whether more candidates help is
+    settled by E5's own result.
+- **Use: routing only.**
+  - If (a) is below 0.90, E2 runs first.
+  - If (a) − (b) is 0.15 or more, E5 runs before E1.
+  - Twelve segments on one game are thin: something present in a tenth of segments is
+    missed altogether 28% of the time. The readings are reported with intervals from
+    resampling whole segments and are treated as hints.
 
 ### 7.2 The experiments
 
-The common prerequisite of every deciding comparison is the clean chain's one-in-four
-candidates on all four deciding games (section 6). "Section 6" in the rule column means its
+The common prerequisite of every deciding comparison is both clean chains' one-in-four
+candidates on all four deciding games, the labelled working set and the frozen base choice
+(section 6). "Section 6" in the rule column means its
 three-outcome rule with all guards.
 
 | # | Arm, and its comparator | Prerequisite | Decision rule | Not decided when |
@@ -1192,35 +1281,51 @@ three-outcome rule with all guards.
 | E0b | The shipped search replayed with the re-acquisition cap off (`reacq_cap_max_m = 0`), against the base. This is a replay of `rerank` with one field changed: the product step does not expose the field. A second build that also sets `reacq_dist_w = 0` runs only if the first is not adopted, at p < .025 | E0 has run | Section 6 | Fewer than 300 scored working frames |
 | E1 | Track evidence (origin, alibi, local dwell, region) as priors in the existing search, against the base as it stands after E0b | E0b is decided | Section 6 | As above |
 | E2 | The offline planner (section 4.8) on the base's trajectories, against the base's planner | E0 has run | Section 6's non-inferiority rule with its declared margin (hunting halved) and the whole S table, absolute limits included, and under 0.05 h per game on the laptop | As above |
-| E3 | The play-state model (eligibility while out, restart regions, kickoff anchors), against the base | E1 is adopted | On the boundary subset: a gain of +0.08 or more with p < .05. Pooled: the lower end of the 95% interval at −0.03 or above. Guards as in section 6 | Fewer than 40 scored subset frames |
-| E4a | The speed cap and the flight fit, measured alone on human labels. No rendered arm | 20 flights exist, or Mark agrees to the clicks for them | Both: no human-labelled ground step above 36 m/s; and the flight fit's median landing error is 8 m or less and below the launch cone's on the same flights, with failed fits kept in at their error | Fewer than 20 flights with a human-judged landing |
-| E4 | The ground, air and above-view motion model with the cap, in the chain, against the base | E1 is decided, and E4a has not failed | Section 6, and no human-labelled step on a deciding game is forbidden by the model | Fewer than 300 scored working frames |
-| E5 | More candidates where the track is uncertain, against the base. The named recipe is the per-region quota of section 4.3. One further recipe (backfill on skipped frames, or apron and corridor tiles on GPU), named before it runs, only if the quota is not adopted, at p < .025 | E1 is decided, or earlier if E0c confirms detection as the limit | Section 6. Candidate coverage on labelled frames is reported and decides nothing | As above |
-| E6 | Widen on uncertainty and on two hypotheses, one setting named before the run, against the base | E1 is adopted | Section 6. S7 is the cap on widening | As above |
+| E3 | The play-state model (eligibility while out, restart regions, kickoff anchors), against the base | E1 or E8 is adopted | On the boundary subset: D ≥ +0.08 with block-test p < .05. Pooled over the whole working set: L ≥ −0.03. Guards as in section 6 | Fewer than 40 scored subset frames |
+| E4a | The speed cap and the flight fit, measured alone on human labels. No rendered arm | 20 flights exist, or Mark agrees to the clicks for them | Both parts, each as set out below: the ground-speed audit shows no step above 36 m/s; and the flight fit's median landing error is 8 m or less and below the launch cone's on the same flights | Flight part: fewer than 20 flights with a human-judged landing. Speed part: fewer than 50 measurable ground steps |
+| E4 | The ground, air and above-view motion model with the cap, in the chain, against the base | E1 is decided, and E4a has not failed | Section 6, and no measurable human-labelled ground step on a deciding game is forbidden by the model. With no such steps the audit is recorded as empty, not as passed | Fewer than 300 scored working frames |
+| E5 | More candidates where the track is uncertain, against the base. The named recipe is the per-region quota of section 4.3. One further recipe (backfill on skipped frames, or apron and corridor tiles on GPU), only if the quota is not adopted, at p < .025 | E1 is decided, or before E1 if E0c routes to it | Section 6. Candidate coverage on labelled frames is reported and decides nothing | As above |
+| E6 | Widen on uncertainty and on two hypotheses, one setting, against the base | E1 or E8 is adopted | Section 6. S7 is the cap on widening | As above |
 | E7 | Players as track evidence and as the fallback target, against the base. GPU person pass | E1 is decided | Section 6, and at most 0.25 h per game | As above |
-| E8 | A path over tracks replacing the point search, against the base. E8b, the second design's per-hypothesis filter, runs only if E8 is not adopted, at p < .025 | E1 is adopted | Section 6 | As above |
-| E9 | A tile and frame-step recipe for the finalist, from at most three recipes named before the run, against the full-frame chain | Every other step is decided | The cheapest recipe that meets section 6's non-inferiority rule with its declared margin (detection time a quarter lower). It is frozen into the finalist before confirmation | As above |
-| N1 to N6 | Section 5 | E1 and E2 are decided | As stated there. They are pilots | As stated there |
+| E8 | A path over tracks replacing the point search, against the base. E8b, the second design's per-hypothesis filter, runs only if E8 is not adopted, at p < .025. Each is tested against the base; neither test ranks the two engines | E1 is decided | Section 6 | As above |
+| N1 | Direct view search (section 5), against the base | E1 and E2 are decided | Section 6, superiority, full S table | As above |
+| E9 | A tile and frame-step recipe for the finalist, from at most three recipes, against the full-frame chain. All arms are scored on the shared scoring grid; each recipe declares its own inference grid | Every other step is decided | The cheapest recipe that meets section 6's non-inferiority rule with its declared margin (detection time a quarter lower, by the timing protocol there). It is frozen into the finalist before confirmation | As above |
+| N2 to N5 | Section 5 | E1 and E2 are decided | As stated there. They are pilots and adopt nothing | As stated there |
 
-- **E3's subset** is the working-set frames already labelled when E3 starts whose click is on
-  or outside the human-set outline. Its frame ids are written to the manifest from the labels
-  and the outline alone, before either arm is scored. Frames labelled later do not join.
-- **E4a's flights** are named by a person (take-off, landing and the frames between) and
-  their ids are locked before either predictor is read. Steps in the air are left out of the
-  speed check: one camera's clicks do not give the true speed of a ball in the air.
-  - What the speed check can show: with no violation in n steps, the true rate is below 3/n
-    at 95%. Bounding it at 0.5% would take about 600 independent steps, which is not asked
-    for. So the check can expose a bad cap. It cannot certify a good one; the cap rests on
-    the published kick speeds of section 4.4.
-  - If E4a is not decided for lack of flights, E4 may still be adopted on its own rule. The
-    adoption then records that the cap rests on the published speeds alone.
+- **E3's subset** is every working-set frame whose human click is on or outside the human-set
+  outline. The working set is labelled in full before any arm is compared, so no arm chose
+  these frames. Their ids are written to the manifest from the labels and the outline alone.
+- **E4a, the flight part.**
+  - A person names each flight: take-off frame, landing frame, landing position, and the
+    ball's position on the frames between. The ids are locked before either predictor runs.
+  - Both predictors are given the same inputs and nothing else: the human positions from
+    take-off to 0.5 s after it, and the landing time. Neither is given the landing position
+    or any later frame.
+  - The flight fit returns its landing position at that time. The launch cone's point is
+    its centre line at that time: the take-off position plus the launch ground velocity
+    times the flight time (`exit + v × airtime` in the shipped code).
+  - Error is the ground distance to the human landing position. A fit that fails to
+    converge or returns no landing is scored at 30 m and stays in the median.
+- **E4a, the ground-speed audit.**
+  - A measurable ground step is two human labels at most 0.5 s apart with the ball judged
+    on the ground at both. Steps in the air are left out: one camera's clicks do not give
+    the true speed of a ball in the air.
+  - It needs 50 such steps. E0c's segments supply them if they are labelled; otherwise the
+    audit is not decided, and twenty flights alone do not pass it.
+  - What it can show: with no violation in n steps, the true rate is below 3/n at 95%.
+    Bounding it at 0.5% would take about 600 independent steps, which is not asked for. So
+    the audit can expose a bad cap. It cannot certify a good one; the cap rests on the
+    published kick speeds of section 4.4.
+  - If E4a is not decided, E4 may still be adopted on its own rule. The adoption then
+    records that the cap rests on the published speeds alone.
 - **E9 chooses nothing on a gate game.** The earlier tile-policy record chose its setting on
   a gate game; that rule is not used here.
 
 ### 7.3 To the gate
 
-1. The finalist is the base plus the adopted steps, with E9's recipe. It is frozen (code,
-   settings, digests) and recorded in EXPERIMENTS.
+1. The finalist is the base plus the adopted steps, on a planner that meets the full S
+   table, with E9's recipe if one was adopted. It is frozen (code, settings, digests) and
+   recorded in EXPERIMENTS. Without an adopted planner there is no finalist.
 2. The confirmation set is labelled and read once (section 6).
 3. If the finalist is ready, it is recorded as a new gate arm before it is scored on any gate
    game, and the unchanged gate is run once: pooled in-frame of 0.90 or more, with S1 to S9
@@ -1244,15 +1349,22 @@ three-outcome rule with all guards.
   | Gravity, drag, rolling and rebound values | Physics and the standard ball tests (section 4.4) |
   | Restart places | The Laws of the Game (section 4.5) |
   | Restart widths and timings, speed priors, track and path weights | Fitted on human labels of non-gate games, recorded before use |
-  | S1 to S9 | Declared here; baselines frozen on the deciding games (section 4.9) |
+  | The base chain | Chosen between the two clean chains on the working set, by a rule fixed here (section 6). No gate result enters |
+  | S1 to S9 | Declared here; S1 to S8 answered by Mark, S9 accepted as a proposal by the orchestrating session. Baselines frozen on the deciding games (section 4.9) |
   | Adoption, confirmation and routing thresholds | Declared here from arithmetic (section 6, section 7) |
   | The shipped search's own constants | Set earlier, partly on held-out games (section 2.3). Kept only inside the fixed base that arms are compared with |
 
 - Earlier records measured on held-out games are cited as history: what was tried, and why
-  the shipped base looks as it does (sections 2.3 and 4.11). Draft 2 took two things from
-  them, the first restart priors and the tile rule of an earlier record. Both are gone: the
-  priors start from the Laws (section 4.5), and the tile recipe is chosen on development
-  games (E9).
+  the shipped base looks as it does (sections 2.3 and 4.11). None is this design's reason
+  for including or excluding anything. Section 4.11 gives, for each, the ground the design
+  stands on instead (a constraint from Mark, geometry or physics, allowed data), or says
+  that the approach is not excluded.
+- What earlier drafts took from held-out results, all removed: the first restart priors
+  and the tile rule of an earlier record (draft 2); a base chain that followed the gate's
+  result (draft 3); and a soft-only size term justified by an earlier record (draft 3).
+  The priors start from the Laws (section 4.5), the tile recipe is chosen on development
+  games (E9), the base is chosen on the working set (section 6), and the size term rests
+  on what apparent size can measure (section 4.5).
 - Section 3.1 quotes one information-only gate reading for motivation, already recorded in
   EXP-GATE-SPC-CHECK. Nothing is set from it. The same direction shows on the fit games
   (section 3.2).
@@ -1302,8 +1414,9 @@ three-outcome rule with all guards.
 
 Still open:
 1. Whether 5% is the right size for "a little black". It is a proposal until Mark sees it.
-2. The clean chain's one-in-four candidates on all four deciding games, once GPU time is
-   free. Until then E0 and E0b are a screen only and nothing can be adopted.
+2. Both clean chains' one-in-four candidates on all four deciding games (eight detector
+   runs), once GPU time is free. Until then E0 and E0b are a screen only and nothing can be
+   adopted.
 3. S9, the tilt rule (max 15°/s; rate, acceleration and reversals not above baseline). New
    in draft 3. The Orchestrator accepted it as a proposal on 2026-12-06, like the 5% black
    cap, and is telling Mark. It binds until Mark says otherwise.
@@ -1314,7 +1427,21 @@ Ruled by the Orchestrator on draft 3 (2026-12-06):
   Orchestrator when their trigger fires, and Mark is asked then.
 - The per-game guard of −0.08 (was −0.05) and the framing margin of −0.05 (was −0.02) are
   accepted, with one condition added: an arm adopted on non-inferiority must also deliver
-  what it is for by a declared margin (section 6, step 7).
+  what it is for by a declared margin (section 6). The two margins (hunting halved for the
+  offline planner; detection time a quarter lower for a tile recipe) were accepted.
+
+Ruled by the Orchestrator after the second review (2026-12-06):
+- No gate outcome may pick the development base. It is chosen on development data alone:
+  B_selB and A_selA are scored once on the working set, the higher pooled in-frame share
+  wins, a tie goes to B_selB. If the gate later ships the other chain, the adopted changes
+  are re-validated on it on the development set, never tuned on the gate.
+- The same labels must not both pick the base and judge the arms without that being
+  accounted for. This design counts the base choice in the comparison family (section 6)
+  and leaves the confirmation set untouched by both.
+
+Changed since draft 3 without a ruling, for the Orchestrator to see: the working set is now
+labelled in full, once (29 minutes; it was "at most 29"); the per-game guard no longer
+applies to non-inferiority arms; E0c is a routing aid that decides nothing.
 
 Answered after the venue check (2026-12-06): Mark agreed to the 200 labels on Fairport 05.28,
 and the Orchestrator ruled that the gate stays as written (section 8).
@@ -1359,10 +1486,10 @@ document keeps.
 
 | Topic | This design | Second design | Kept | Reason |
 |---|---|---|---|---|
-| Association engine | Short tracks per object, then one exact path over tracks | A beam of several hundred hypotheses, each with its own mode and state, then a backward pass | Tracks plus an exact path, built in steps (E1, then E8). The beam filter is the declared alternative, E8b, run only if E8 is not adopted | The search is exact on the graph of tracks it is given, so a miss can be traced to a step: the ball had no track, or its track lost on cost. It is not a guarantee: track building can already have dropped the ball, and E0 reports how often. A beam can prune the ball's hypothesis during a long gap, which is the failure being fixed. Neither engine is shown to be better; only E8 and E8b on the benchmark can say. The beam handles depth along the ray in flight more naturally, so its mode set is adopted |
+| Association engine | Short tracks per object, then one exact path over tracks | A beam of several hundred hypotheses, each with its own mode and state, then a backward pass | Tracks plus an exact path, built in steps (E1, then E8). The beam filter is the declared alternative, E8b, run only if E8 is not adopted | The search is exact on the graph of tracks it is given, so a miss can be traced to a step: the ball had no track, or its track lost on cost. It is not a guarantee: track building can already have dropped the ball, and E0 reports how often. A beam can prune the ball's hypothesis during a long gap, which is the failure being fixed. Neither engine is shown to be better, and the plan does not rank them: E8 and E8b are each tested against the base, and E8b only if E8 is not adopted. The beam handles depth along the ray in flight more naturally, so its mode set is adopted |
 | Mode set | Ground, air, held | Adds above-view and dead-ball modes | The second design's | A ball over the top of the panorama should coast without penalty. Both were missing here |
 | First step after the screen | Track evidence as priors (code) | The cap off: `reacq_cap_max_m = 0` | The second design's, as E0b | It is a small replay of the shipped search with one field changed (the product step does not expose the field), and it tests the one mechanism both designs found |
-| First experiment | Draft 2: three ceilings and a wrong-track classification | A mechanism miss table, label geography, baseline co-metrics | The second design's table, with this design's readings redefined (section 7.1) | Draft 2 claimed its oracle-path reading showed whether detection caps the result. It did not: a low reading could equally come from the planner's lag or from the way tracks were picked at sparse clicks. E0 is now a screen that only orders work, and the isolation is E0c, on dense human truth |
+| First experiment | Draft 2: three ceilings and a wrong-track classification | A mechanism miss table, label geography, baseline co-metrics | The second design's table, with this design's readings redefined (section 7.1) | Draft 2 claimed its oracle-path reading showed whether detection caps the result. It did not: a low reading could equally come from the planner's lag or from the way tracks were picked at sparse clicks. E0 is now a screen that only orders work. E0c adds three replays on dense human truth as a routing aid; it too isolates no stage's share |
 | Speed cap | 36 m/s | 30 m/s | 36 m/s | U-19 first-team kicks average 30.9 m/s (Rađa et al.), so 30 would forbid real kicks from older teams. A cap that is slightly high costs little, because depth noise dominates the gate. That mean is a reason to sit above 30; it does not prove 36 bounds the fastest kick. E4a can expose a cap that is too low and cannot certify one |
 | Geometry on the ground | One ray model everywhere, replacing the flat homography | Rays for the camera pose and for flight; the homography on the ground, described as equal to the ray model inside the outline | One ray model | They are not equal: under the renderer's projection the outline's straight edges miss the true lines by up to 42 and 92 px on the two fit games (section 2.2 item 11) |
 | The ball while out of play | Followed as far as it travels; a new track may start only in the apron or at a restart spot | Draft: followed by no hypothesis, camera holds. Revised after Mark's correction to match | Followed | Mark labels the out-of-bounds ball "ball" and those frames are scored |
@@ -1372,7 +1499,7 @@ document keeps.
 | Vertical framing | Left in the renderer | Moved into the planner | The second design's | The planned view should be the scored and rendered view. It is also why tilt needs a binding limit |
 | Benchmark | 4 deciding games, 800 list frames, split into a working set and a confirmation set | 5 games in its own pool, 1,000 labels, one set | This design's | Mark agreed to the frames. The two pools share Fairport 05.30, Fairport 05.28 and Sullivan 06.06 and differ on the rest, so the documents do not share a benchmark. A fifth game would sharpen the tests a little; it would not make +0.03 resolvable, and Mark's time is not spent on that |
 | Benchmark guards | Venue rule | Also excludes same-opponent siblings of gate and held-out games; a 0.93 target before a gate attempt | The second design's, added | Each closes a gap this design had. Its lag-1 independence check is replaced by a block test fixed in advance (section 6): a check on one arm's misses does not show that paired differences are independent |
-| Adoption rule | Draft 1: +0.05 | +0.03 with p < .05, no game lower by more than 0.05; non-inferiority at −0.02 for framing | Three outcomes; +0.03 floor with a block test; per-game guard −0.08; framing margin −0.05 (section 6) | The second design's thresholds were taken in draft 2. At this benchmark's size they could not be decided as written: the per-game guard tripped on noise one time in six, and −0.02 needed several times the frames. Each change carries its arithmetic |
+| Adoption rule | Draft 1: +0.05 | +0.03 with p < .05, no game lower by more than 0.05; non-inferiority at −0.02 for framing | Three outcomes read in a fixed order; +0.03 floor with a block test; per-game guard −0.08 on superiority; framing margin −0.05 with a declared benefit (section 6) | The second design's thresholds were taken in draft 2. At this benchmark's size they could not be decided as written: the per-game guard tripped on noise one time in six, and −0.02 needed several times the frames. Each change carries its arithmetic |
 | Candidate quota per region | Yes | Not addressed | Kept as a recipe to test (E5) | The reason is the shared list of 20 places. An earlier record saw a wider region hurt the chain without isolating the cause, so the quota is tested, not assumed |
 | Track handed to the planner | Position, uncertainty, state, second hypothesis | A posterior mixture per frame | This design's row format, carrying the same content | One row per frame keeps `trajectory.json` readable. Two hypotheses cover the two-place case and cannot carry three or more plausible places; then the row reports the best two and a wide uncertainty, and the planner goes wide |
 | Novel ideas | View search, whistles, gravity as the ruler, track health | View search, out-of-view apex, shadows, audio kicks, the player convergence point as fallback, sweeps over all hypotheses | N1 to N5 as pilots; the rest placed or deferred | Shadows (N6) and audio kicks are deferred: each needs truth that is not asked for. The convergence point is the fallback target of section 4.6, tested in E7. Sweeps over live hypotheses are part of the tile recipes of E5 and E9 |
@@ -1387,24 +1514,37 @@ document keeps.
   the server on 2026-12-06).
 - Neither design re-read every source it cites. Section 4.1 marks which were re-read here.
 
-## 11. What changed in draft 3 (2026-12-06)
+## 11. What changed after review (2026-12-06)
 
-An independent review of draft 2 (ad57f8bb) returned "no-go" with eight blocking findings and
-two lesser ones. All ten are addressed here.
+Two rounds of independent review each returned "no-go". This section lists the findings and
+where each is answered in the current text.
 
-| # | Finding | What changed | Where |
+### 11.1 First round, on draft 2 (ad57f8bb)
+
+| # | Finding | Where it stands now | Section |
 |---|---|---|---|
-| 1 | Skipping frames whose views differ a little could reverse a result: a ball can sit in the thin strip between two views | A frame is skipped only when the two views are identical to the scorer. All others are unresolved until labelled. The size of the difference only orders the labelling | Section 6 |
-| 2 | The early stop ignored games and denominators | Early stops are defined on the least and the most favourable completion, with every unlabelled frame kept in its game and block | Section 6 |
-| 3 | E0 could not show that detection caps the result | E0 is a screen that orders work, with each reading's allowed conclusion stated. The isolation is E0c: a human path, the right candidate and the actual chain through the same planner, on dense human truth, asked for only if the screen points away from association | Section 7.1 |
-| 4 | Held-out results entered the design: restart priors from an earlier record, and a tile rule chosen on a gate game | Restart places come from the Laws of the Game and their widths from non-gate labels. The tile recipe is chosen on development games and frozen before the gate. The shipped search's constants are named as partly held-out-tuned and kept only inside the fixed base | Sections 2.3, 4.5, 7.2 (E9), 8 |
-| 5 | Selector v7 was called human-trained | It is described as it was built: a reference model's track snapped to candidates. No decision runs on a v7 chain. Deciding chains pin a clean detector and selector by digest | Sections 2.3, 3.2, 6, 8 |
-| 6 | Rules that could disagree; a reported-only game steering the work | One prerequisite and one rule per experiment, with a stated "not decided". Only deciding games can satisfy either. E3's subset and E4a's flights are fixed from human labels before any arm is read | Section 7 |
-| 7 | The same frames chose every step and then confirmed the result | A working set for comparisons and an untouched confirmation set read once for one frozen finalist. Comparators are fixed; no step picks the better of two arms | Section 6 |
-| 8 | Tilt was promised a limit and given none; guards could be skipped | S9 binds tilt. Baselines are frozen per game before any challenger. A missing or violated guard stops the run | Section 4.9 |
-| 9 | Too little power for +0.03; "failed" and "inconclusive" mixed; independence assumed | The working set is sized for steps of +0.08 or more, with the power table recomputed. Three outcomes. A block test fixed before labels. The readiness rule now passes a chain truly at 0.93 nine times in ten (it was six) | Section 6 |
-| 10 | Frame identity not enforced; clicks outside the agreement | A manifest binds game, frames, guard, seed, detector and frame step, and a mismatch stops the run. The two draws are named as different. E0c's and E4a's clicks are separate asks | Sections 6, 7 |
+| 1 | Skipping frames whose views differ a little could reverse a result | The working set is labelled in full; no frame is skipped or imputed | 6 |
+| 2 | The early stop ignored games and denominators | There is no early stop in comparisons. Every count is known | 6 |
+| 3 | E0 could not show that detection caps the result | E0 is a screen that orders work, each reading with its allowed conclusion. No reading claims a stage's share | 7.1 |
+| 4 | Held-out results entered the design | Restart places from the Laws of the Game; tile recipe chosen on development games; base chain chosen on development data; section 4.11 gives an independent ground for each earlier approach | 2.3, 4.5, 4.11, 6, 7.2, 8 |
+| 5 | Selector v7 was called human-trained | Described as built; no decision runs on a v7 chain | 2.3, 3.2, 6, 8 |
+| 6 | Rules that could disagree; a reported-only game steering the work | One prerequisite and one rule per experiment, outcomes read in a fixed order, "decided" defined. Only deciding games can satisfy either | 6, 7 |
+| 7 | The same frames chose every step and then confirmed the result | Working set for the base choice and all comparisons; confirmation set reserved, read once for one frozen finalist | 6 |
+| 8 | Tilt had no limit; guards could be skipped | S9 binds tilt. Baselines frozen per game. Two guard regimes, each with a limit for every measure. A missing or violated guard stops the run | 4.9 |
+| 9 | Too little power for +0.03; "failed" and "inconclusive" mixed; independence assumed | Sized for +0.08 or more, with exact power and a block-level sensitivity check. Three outcomes. Block test with its assumption stated | 6 |
+| 10 | Frame identity not enforced; clicks outside the agreement | Manifest with a shared scoring grid and per-arm inference grids; mismatch stops the run. E0c's and E4a's clicks are separate asks | 6, 7 |
 
-Also corrected: section 2's description of the smoother, the planner's widening and the speed
-bound; the synthetic clip is called an example, not a reproduction; E0b is a replay, not a
-product setting; section 10 no longer says the two designs have become one.
+### 11.2 Second round, on draft 3 (49aa4ba6)
+
+| # | Finding | What changed | Section |
+|---|---|---|---|
+| 1 | The stopping certificate could reject an arm that would pass, and gave no proof for the bootstrap rules | Removed with its cause: the working set is labelled in full. The offline planner changes nearly every view, so skipping saved nothing | 6 |
+| 2 | The gate's result chose the base chain; history from held-out games still pruned recipes; S9's number came from a reported-only game | Base chosen on the working set by a fixed rule (Orchestrator's ruling). Section 4.11 rewritten around independent grounds. S9's 15°/s restated as a declared limit with a geometric meaning | 4.9, 4.11, 6, 8 |
+| 3 | Fairport 05.30's confirmation frames were also another experiment's selection frames | Confirmation ids are a separate draw and reserved: the manifest build fails on any id that is on another experiment's list or already labelled | 6 |
+| 4 | E0c's three replays did not identify stage shares | E0c is a routing aid. Each number is described as what it is; no difference is called a share or a limit | 7.1 |
+| 5 | The non-inferiority rule could both adopt and drop one result | Outcomes are read in a fixed order; drop is U < −0.05. The per-game guard does not apply to these arms. E2's margin needs a non-trivial count; E9 has a timing protocol | 6 |
+| 6 | Under today's planner, maxima and worst-frame black were unguarded | The comparator hold names every measure, maxima and worst-frame black included. Regimes are exclusive, and a finalist needs the full table | 4.9 |
+| 7 | E3's subset and N4's frames were chosen by earlier arms; N2 lacked the truth it needs | Full labelling makes the working set arm-independent. N2 is marked not evaluable without human-set spans | 5, 6, 7.2 |
+| 8 | E4a lost its prediction horizon | Both predictors get the same first 0.5 s and the landing time, never the landing place; cone point and failure score defined; the speed audit needs 50 measurable ground steps | 7.2 |
+| 9 | Arithmetic was for idealised tests | Block-level sensitivity simulated; the fewest informative blocks stated; readiness lines written as exact inequalities; guard and margin figures given with their conditions | 6 |
+| 10 | Claims wider than their comparisons | E8 and E8b are not said to rank engines; N3 cannot replace the field size; N1 is an arm, not a pilot; E0's two triggers have a joint rule; E9 has separate scoring and inference grids | 4.2, 5, 7 |

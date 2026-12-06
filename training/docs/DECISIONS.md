@@ -7,6 +7,54 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06 (c): Ball-in-frame design: the base chain is chosen on development data; the working set is labelled in full
+
+**Context.** A second independent review, of the design's third draft, found eight more
+problems in the rules recorded in entry (b) below. The orchestrating session ruled on one of
+them and asked for the rest to be fixed. This entry records what changed
+(`BALL_IN_FRAME_DESIGN.md`, draft 4). It replaces items 1 and 3 of entry (b) and amends its
+item 5; the rest of (b) stands. No code changes with this entry.
+
+**Ruling (orchestrating session, 2026-12-06).** No gate outcome may pick the chain the
+design is developed on. Entry (b) item 1 let the base follow the gate's result. Instead:
+before any arm comparison, the two clean chains (B_selB and A_selA) are scored once on the
+working set; the higher pooled in-frame share is the base; a tie goes to B_selB; the choice
+is frozen. If the gate later ships the other chain, the adopted changes are re-validated on
+it on the development set, never tuned on the gate. The same labels pick the base and judge
+the arms built on it, so the base choice is counted in the comparison family, and the
+confirmation set is untouched by both.
+
+**Decisions.**
+1. **The working set is labelled in full, once.** 400 frames, about 29 minutes (21 if
+   another experiment has already labelled its Fairport 05.30 frames). Entry (b) item 3
+   labelled only frames where two arms' views were not identical. That needed a proof about
+   every unlabelled frame, which was wrong in one direction, and it let earlier arms decide
+   which frames later tests could use. It also saved nothing: an offline camera planner
+   changes nearly every view, so no frame stays skippable. The ask is made once, not before
+   the screen on existing labels and not before both clean chains have run. The ceiling for
+   the lists is unchanged at 57 minutes.
+2. **Confirmation frames are reserved.** They are a separate draw from any other
+   experiment's frames, and building the frame manifest fails on a confirmation frame that
+   is on another experiment's list or already has a human label.
+3. **Outcomes are read in a fixed order, so exactly one applies.** Superiority: a failed
+   guard drops; then adoption (at least +0.03, block-test p < .05, per-game guard); then
+   drop if the interval's upper end is below +0.03; otherwise inconclusive. Non-inferiority:
+   a failed guard or a missed declared benefit drops; then adoption if the lower end is
+   −0.05 or above; then drop if the upper end is below −0.05; otherwise inconclusive. The
+   per-game guard applies to superiority only: on a truly equal arm it would trip by noise
+   in 14% to 35% of runs.
+4. **Smoothness under today's planner.** Until an offline planner is adopted, an arm is
+   held to its comparator on every measure, maxima and worst-frame black included. A chain
+   goes to confirmation only on a planner that meets the full table of limits.
+5. **No approach is excluded on a held-out result.** Each approach tried before now has an
+   independent ground in the design (a constraint from Mark, geometry or physics, data from
+   non-gate games) or is left open to be run as a named arm. The 15°/s tilt limit is a
+   declared limit with a geometric meaning (about half a view height per second), accepted
+   as a proposal by the orchestrating session.
+6. **What the first screen can claim.** It orders the work and adopts nothing. Neither it
+   nor the optional replay on dense human labels says which stage "is the limit"; each fix
+   is judged by its own experiment.
+
 ## 2026-12-06 (b): Ball-in-frame design: how its experiments decide, after an independent review
 
 **Context.** The entry below records Mark's goal and answers, and in its item 4 a first
