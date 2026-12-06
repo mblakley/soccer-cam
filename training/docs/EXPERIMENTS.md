@@ -809,6 +809,10 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
 comparison uses integer counts and their denominators from the replay rows (`h_*`, `n_*`,
 `*_h*`, `*_track_n`, `prop_h_*`, `prop_n_*`), never a rounded share. A band whose denominator
 is 0 stops the decision; it is not skipped.
+- **Tracker R counts an untracked truth frame as a miss** (changed 2026-12-06). Before, a truth
+  frame with no track estimate was dropped from that arm's denominator, so two arms could be
+  scored on different label sets. Every arm is now scored on the same labels. Earlier window
+  figures used the old rule and are not comparable number for number.
 - **The tracked shortlist.** `tracker_qualifying`: the full-frame row, and the tracked settings
   whose tracker R10 and R15, on all GT and on far GT, are each at most 3 points below full
   frame's (inclusive: 100 h n_ref >= (100 h_ref - 3 n_ref) n). Ordered by unrounded
