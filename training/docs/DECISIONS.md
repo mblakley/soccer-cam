@@ -320,6 +320,64 @@ Review gate's second pass found more routes, and the Orchestrator found two more
   - The three truth sets copied tonight held no clicks yet.
   - EXP-BALL-81's Limitations record this.
 
+**Overnight decisions (2026-12-05/06; Orchestrator, Mark asleep).** These came after the far-label
+sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a checkpoint).
+- **Only a person's verdicts are set clicks.**
+  - `filter_set_clicks` (every far-label set reader: `train_v4_heatmap`, `clip_eval`,
+    `link --verdicts`, `review-set --carry-from`) drops any row whose `source` is not `human`.
+    Each drop is logged and counted per game (`non_human_set_rows_dropped_per_game`). Two
+    verdicts on one frame hard-fail.
+  - `link --verdicts` refuses a review set holding any row that is not a person's.
+  - On the 93 copied sets with a game: 549 non-human rows dropped (Cleveland 104, Pittsford
+    05.07 179, Chili 170, Spencerport 82 (held out), Fairport 06.06 2, Lakefront 06.07 12).
+    0 duplicate frames, 0 sets refused.
+- **A not_visible copy needs its time.**
+  - In a set of a game on the list, every person's click must carry `submitted_at`. Without it,
+    a copy of a listed verdict that has no point could not be recognised, so the set is refused.
+  - Census of the copied sets: 0 such clicks, so nothing is refused today.
+- **Safe defaults (policy 1).**
+  - `build_reference_label_games`, `build_reference_label_dataset`, `detr_arms tiles` and
+    `build_selector_labels` build from a person's labels alone by default: linked labels that
+    each carry a person's verdict, plus `src: human` rows. A clean build with another `human_src`
+    is refused.
+  - The reference tool's track supervises only behind `--allow-reference-track`, which writes
+    `provenance: "NON_CLEAN"` into the output (store summary, tile manifest, selector-label
+    params). `mine_hard_negatives` places negatives by that track, so it needs the flag and
+    marks the store it appends to NON_CLEAN.
+  - `train_v4_heatmap`, `kill_test_selector` and `detr_arms` training refuse anything but
+    `CLEAN`. A missing record is refused too: it was built before provenance was recorded.
+  - `--direct-labels` and `--human-only` are now the default. They are still accepted, so
+    existing scripts run.
+- **LEGACY is diagnostic only (policy 2).** `kill_test_selector` refuses `--save-net` with
+  `--legacy-refilter`, and `compose_verdict` prints the table but composes no verdict. The
+  print-only tools (`sweep_tracker`, `static_persistence`) keep the flag. Their output carries
+  the `LEGACY` line.
+- **Recipes never write `src: human`.** The two overnight selector recipes
+  (`docs/selector_recipes/overnight_selector*.py`) appended far-label clicks to the canonical
+  `ball_labels.jsonl` as `src: "human"` with a fresh integer `ts`. They had no exclusion list,
+  no source check, and took the game from the directory name. They now stop before STEP 0.
+  The canonical store is never edited by a recipe.
+- **Review gate's other items.**
+  - Each mining or human-crop round's record states `items_added`, and the rounds must sum to
+    the store's items of that kind.
+  - `render_gate score` and `tile_policy_sim --truth-labels` check that the truth manifest is
+    this game's `__render_gate_truth` set with `hint_source: "none"`.
+  - `build_viewport_benchmark` writes `viewport_benchmark.meta.json`: game, sha256 and the
+    exclusion record. `replay_fullgame`, `plan_camera_path` and `build_far_label_queue` refuse a
+    benchmark without a matching current record.
+  - `kill_test_selector` checks every eval dump before it trains or saves a net.
+- **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
+  cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
+- **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
+  reference track. `static_distractors.json` now records `provenance: "NON_CLEAN"` with a note
+  that it is not a training target, and its one loader (`load_static_distractors`) refuses a
+  training caller. No training builder reads it today.
+- **Effect on stores built before tonight (Orchestrator: keep the hard-fail):** a store or label file with no `provenance`, or a
+  round with no `items_added`, is refused until rebuilt. The gate runs pinned commits, so this
+  takes effect only where this branch is merged. Those stores predate the exclusion list and
+  would hold listed targets, so they are rebuilt. Trained checkpoints (A, B) are unaffected:
+  nothing re-reads their stores at gate time.
+
 ---
 
 ## 2026-12-05 (e): What ships must also score 0.90 in frame (Orchestrator, applying Mark's 90% rule to the shipping configuration)

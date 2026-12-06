@@ -1370,6 +1370,14 @@ def _main():
 
     a.truth_parsed, pols = None, []
     if a.truth_labels:
+        from training.cli.render_gate import require_truth_manifest
+
+        man = Path(a.truth_labels).with_name("manifest.json")
+        if not man.exists():
+            raise SystemExit(f"{a.truth_labels}: no manifest.json beside it; refusing")
+        mb = man.read_bytes()
+        INPUT_SHA256[str(man)] = hashlib.sha256(mb).hexdigest()
+        require_truth_manifest(json.loads(mb), gj["game_id"], man.parent)
         tb = Path(a.truth_labels).read_bytes()
         INPUT_SHA256[a.truth_labels] = hashlib.sha256(tb).hexdigest()
         a.truth_parsed = json.loads(tb)

@@ -35,6 +35,15 @@ for base in (r"F:\Heat_2012s", r"F:\Flash_2013s"):
             if gj.exists():
                 try: gmap[json.loads(gj.read_text(encoding="utf-8",errors="ignore"))["game_id"]]=d
                 except Exception: pass
+# DISABLED (DECISIONS 2026-12-05 (g), overnight): STEP 0 appended far-label clicks to the
+# canonical ball_labels.jsonl as src "human" with a fresh integer ts, with no exclusion list, no
+# source check (sets also hold reference-tool rows) and the game taken from the set's dir name.
+# The canonical store is never edited by a recipe. Rebuild selector labels from the sets through
+# the committed readers instead (filter_set_clicks keeps only a person's verdicts).
+raise SystemExit(
+    "this recipe wrote far-label clicks into the canonical ball_labels.jsonl as src human; "
+    "it is disabled (DECISIONS 2026-12-05 (g)). See selector_recipes/README.md."
+)
 # STEP 0 — consolidate near_close labels
 sets=sorted(FL.glob("*__near_close"))
 total_new=0

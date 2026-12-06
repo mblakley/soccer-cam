@@ -1509,7 +1509,12 @@ def apply_verdicts(
     ``human``). "No game ball", out of play, obscured and decoy-only verdicts remove it. Frames
     covered by the game's own human GT get no label here (the dataset builder reads that GT).
     Hard-fails if any label was never reviewed, a queued frame has no verdict, or a reviewed
-    frame is not produced by this run: no machine label reaches training unseen."""
+    frame is not produced by this run: no machine label reaches training unseen.
+
+    A review set holds only a person's verdicts. A row that is not (``source`` other than
+    ``human``, or none) stops the run rather than being dropped: in a set made for review it
+    means the set itself is wrong (DECISIONS 2026-12-05 (g), overnight decisions).
+    """
     excl = excl if excl is not None else dd.default_exclusions()
     queued: set[int] = set()
     verdict: dict[int, dict] = {}
@@ -1524,6 +1529,12 @@ def apply_verdicts(
         q = {int(f["frame_idx"]) for f in m["frames"]}
         lp = sd / "labels.json"
         rows = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
+        if other := [r for r in rows if r.get("source") != "human"]:
+            raise SystemExit(
+                f"{sd.name}: {len(other)} verdict row(s) are not a person's (source "
+                f"{other[0].get('source')!r}, frame_idx {other[0].get('frame_idx')}); "
+                "refusing to write them as src human"
+            )
         # a listed verdict (by point or by time) copied into this set is not a verdict here
         kept = excl.filter_set_clicks(*excl.set_identity(sd, m), rows)
         withdrawn |= {int(r["frame_idx"]) for r in rows if r not in kept}

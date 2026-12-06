@@ -27,6 +27,7 @@ Output: ``viewport_benchmark.jsonl`` rows ``{g, x, y, tier}`` (or ``{g, tier:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -73,6 +74,34 @@ def autocam_self_consistency(
     return out
 
 
+def meta_path(bench: Path) -> Path:
+    """The record written beside ``viewport_benchmark.jsonl``."""
+    return bench.with_name(bench.stem + ".meta.json")
+
+
+def read_benchmark(bench: Path, game_id: str) -> list[dict]:
+    """The rows of a cached benchmark, for every scorer that reads one: refused unless its
+    record (written by :func:`main` beside it) is for ``game_id``, matches these bytes, and
+    names the current exclusion list (DECISIONS 2026-12-05 (g)). A benchmark built before
+    the list carries listed verdicts in its human tier."""
+    from training.data_prep import reference_label_dataset as dd
+
+    data = bench.read_bytes()
+    mp = meta_path(bench)
+    if not mp.exists():
+        raise SystemExit(
+            f"{bench}: no {mp.name} (built before the exclusion list); rebuild it with "
+            "build_viewport_benchmark --force"
+        )
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    if meta.get("game_id") != game_id:
+        raise SystemExit(f"{bench}: built for {meta.get('game_id')}, not {game_id}")
+    if meta.get("sha256") != hashlib.sha256(data).hexdigest():
+        raise SystemExit(f"{bench}: changed since its record was written; rebuild it")
+    dd.require_exclusion_record(meta.get("excluded_targets"), str(bench))
+    return [json.loads(ln) for ln in data.decode("utf-8").splitlines() if ln.strip()]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--game-dir", required=True)
@@ -90,11 +119,14 @@ def main() -> None:
         raise SystemExit(f"{out} exists (idempotent) — use --force to rebuild")
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
     offs = dd.seg_offsets(gj["segments"])
-    hb, hn = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs)
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
+    excl = dd.TargetExclusions()
+    if (gd / "ball_labels.jsonl").exists():
+        hb, hn = dd.load_human_labels(
+            gd / "ball_labels.jsonl", offs, exclusions=excl, game_id=gj["game_id"]
+        )
+    else:
+        excl.require_no_entries(gj["game_id"])
+        hb, hn = {}, set()
     vp: dict[int, tuple[float, float]] = {}
     vpp = gd / "autocam_viewport.jsonl"
     if vpp.exists():
@@ -138,6 +170,17 @@ def main() -> None:
     with open(out, "w", encoding="utf-8") as fh:
         for r in ordered:
             fh.write(json.dumps(r) + "\n")
+    meta_path(out).write_text(
+        json.dumps(
+            {
+                "game_id": gj["game_id"],
+                "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+                "excluded_targets": excl.summary(),
+            },
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
     n_h = sum(1 for r in ordered if r["tier"] == "human")
     n_a = sum(1 for r in ordered if r["tier"] == "autocam")
     n_n = sum(1 for r in ordered if r["tier"] == "none")

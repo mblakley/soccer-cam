@@ -161,11 +161,11 @@ def main() -> None:
     )
     bench: dict[int, dict] = {}
     if bench_path.exists():
-        for ln in bench_path.read_text(encoding="utf-8").splitlines():
-            if ln.strip():
-                r = json.loads(ln)
-                if r.get("tier") != "none":
-                    bench[int(r["g"])] = r
+        from training.cli.build_viewport_benchmark import read_benchmark
+
+        for r in read_benchmark(bench_path, gj["game_id"]):
+            if r.get("tier") != "none":
+                bench[int(r["g"])] = r
     frames = [
         [Candidate(x=x, y=y, score=s, size_px=None) for (x, y, s, _z) in cands[g]]
         for g in ef

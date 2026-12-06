@@ -446,9 +446,9 @@ def test_a_linked_label_on_a_listed_frame_is_dropped(tmp_path):
 def test_far_label_set_copies_are_dropped_and_listed_sets_refused(tmp_path):
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
     clicks = [
-        {"frame_idx": 7, "action": "ball", "x": 100.3, "y": 200.0, "source": "human"},
-        {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0, "source": "human"},
-        {"frame_idx": 9, "action": "not_visible", "x": None, "y": None},
+        {"frame_idx": 7, "action": "ball", "x": 100.3, "y": 200.0, **_human(7)},
+        {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0, **_human(8)},
+        {"frame_idx": 9, "action": "not_visible", "x": None, "y": None, **_human(9)},
     ]
     kept = ex.filter_set_clicks(GAME + "__near", GAME, clicks)
     assert [c["frame_idx"] for c in kept] == [8, 9]
@@ -473,9 +473,14 @@ def _far_set(root, name, game_id=GAME, clicks=None, game_json=True):
     return d, m
 
 
+def _human(i):
+    """What a far-label set records for a person's click: its source and verdict time."""
+    return {"source": "human", "submitted_at": f"2026-07-20T00:00:{i % 60:02d}+00:00"}
+
+
 _CLICKS = [
-    {"frame_idx": 7, "action": "ball", "x": 100.0, "y": 200.0},
-    {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0},
+    {"frame_idx": 7, "action": "ball", "x": 100.0, "y": 200.0, **_human(7)},
+    {"frame_idx": 8, "action": "ball", "x": 400.0, "y": 200.0, **_human(8)},
 ]
 
 
@@ -663,6 +668,24 @@ def test_store_check_covers_every_step(tmp_path, monkeypatch):
         )
 
 
+def test_each_round_record_accounts_for_the_items_it_added(tmp_path, monkeypatch):
+    ok = _applied_now(tmp_path, monkeypatch)
+    mined = [{"file": f"m{i}", "mine_x": 1} for i in range(3)]
+    one = {**ok, "items_added": 2}
+    dd.require_store_exclusions(
+        _store(ok, mined, mining_excluded_targets=[one, {**ok, "items_added": 1}]), "s"
+    )
+    # a second round appended with no record of its own: counts no longer sum
+    with pytest.raises(dd.ExcludedTargetError, match="account for 2 items"):
+        dd.require_store_exclusions(
+            _store(ok, mined, mining_excluded_targets=[one]), "s"
+        )
+    with pytest.raises(dd.ExcludedTargetError, match="no items_added"):
+        dd.require_store_exclusions(
+            _store(ok, mined, mining_excluded_targets=[ok]), "s"
+        )
+
+
 def test_the_pinned_index_is_the_one_checked(tmp_path, monkeypatch):
     # --index-version N trains on index_vN.json: that snapshot, not index.json, is checked
     from training.data_prep.store_versions import resolve_index
@@ -730,10 +753,16 @@ def test_a_copied_not_visible_verdict_is_dropped_by_its_time(tmp_path):
     nv.pop("x"), nv.pop("y")
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [nv]))
     clicks = [
-        {"frame_idx": 9, "action": "not_visible", "submitted_at": nv["ts"]},
         {
             "frame_idx": 9,
             "action": "not_visible",
+            "source": "human",
+            "submitted_at": nv["ts"],
+        },
+        {
+            "frame_idx": 10,
+            "action": "not_visible",
+            "source": "human",
             "submitted_at": "2026-07-03T00:00:00+00:00",
         },
     ]
@@ -787,6 +816,7 @@ def test_the_default_list_reloads_when_the_file_changes(tmp_path, monkeypatch):
 
 
 def _linked_game(tmp_path, rows):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     det = tmp_path / "linked.jsonl"
     det.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     return {
@@ -825,7 +855,83 @@ def test_a_linked_file_is_not_accepted_as_reference_detections(tmp_path, monkeyp
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
     with pytest.raises(dd.ExcludedTargetError, match="linked-labels file"):
-        dd.build_reference_label_games([_linked_game(tmp_path, [_AUTO])])
+        dd.build_reference_label_games(
+            [_linked_game(tmp_path, [_AUTO])], allow_reference_track=True
+        )
+
+
+# --- provenance (Orchestrator policy, 2026-12-05): human-only by default; reference track only
+# behind a flag, marked NON_CLEAN; a selectable trainer refuses NON_CLEAN ----------------------
+
+
+def test_the_default_build_is_human_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    ok = {**_AUTO, "src": "human", "verdict": {"set": SET, "ts": "2026-07-02T10:00Z"}}
+    (g,) = dd.build_reference_label_games([_linked_game(tmp_path, [ok])], report=False)
+    assert g["provenance"] == dd.CLEAN
+    # an unconfirmed pick is refused, not trained on
+    with pytest.raises(dd.ExcludedTargetError):
+        dd.build_reference_label_games(
+            [_linked_game(tmp_path / "b", [_AUTO])], report=False
+        )
+    # the reference track only behind the flag
+    with pytest.raises(dd.ProvenanceError, match="allow_reference_track"):
+        dd.build_reference_label_games(
+            [_linked_game(tmp_path / "c", [ok])], direct=False, report=False
+        )
+    # a clean build never widens the human rows past src human
+    cfg = _linked_game(tmp_path / "d", [ok])
+    cfg["human_src"] = "auto"
+    with pytest.raises(dd.ProvenanceError, match="human_src"):
+        dd.build_reference_label_games([cfg], report=False)
+
+
+def test_the_reference_track_flag_marks_the_output_non_clean(tmp_path, monkeypatch):
+    # the track itself is the tracker's business: stand it in with the human points
+    monkeypatch.setattr(
+        dd,
+        "reference_model_track",
+        lambda det, poly, human_balls, **k: dict(human_balls),
+    )
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", []))
+    rows = [_row(f=10), _row(f=20, x=400.0)]
+    games = dd.build_reference_label_games(
+        [_cfg(tmp_path, rows)], report=False, direct=False, exclusions=ex,
+        allow_reference_track=True,
+    )  # fmt: skip
+    assert games and all(g["provenance"] == dd.NON_CLEAN for g in games)
+
+
+def test_a_selectable_trainer_refuses_non_clean(tmp_path, monkeypatch):
+    from training.cli import kill_test_selector as kts
+
+    dd.require_clean(dd.CLEAN, "x")
+    for prov in (dd.NON_CLEAN, None):
+        with pytest.raises(dd.ProvenanceError):
+            dd.require_clean(prov, "x")
+    rec = _applied_now(tmp_path, monkeypatch)
+    lab = tmp_path / "sel.json"
+    lab.write_text(
+        json.dumps(
+            {"game_dir": "x", "labels": {},
+             "params": {"excluded_targets": rec, "provenance": dd.NON_CLEAN}}
+        )
+    )  # fmt: skip
+    monkeypatch.setattr(kts, "check_not_held_out", lambda *a: None)
+    monkeypatch.setattr(
+        "sys.argv", ["x", "--train", f"{tmp_path / 'd.pkl'};{lab}", "--eval", "e.pkl"]
+    )
+    with pytest.raises(dd.ProvenanceError, match="NON_CLEAN"):
+        kts.main()
+    # the heatmap trainer checks the store it trains on
+    import inspect
+
+    from training import train_v4_heatmap as tv
+
+    src = inspect.getsource(tv.main)
+    assert src.index("dd.require_clean(") > src.index("dd.require_store_exclusions(")
 
 
 def _review_set(root, name, hint, verdicts, game_id=GAME, src="open-model"):
@@ -852,6 +958,7 @@ def test_link_records_each_verdict_and_refuses_one_without_a_time(tmp_path):
         "action": "ball",
         "x": 101.0,
         "y": 200.0,
+        "source": "human",
         "submitted_at": "T1",
     }
     d, _m = _review_set(tmp_path, "s1", (100.0, 200.0), [v])
@@ -867,7 +974,14 @@ def test_link_records_each_verdict_and_refuses_one_without_a_time(tmp_path):
 def test_a_verdict_carries_only_onto_the_same_hint(tmp_path):
     from training.cli import clean_label_proposals as clp
 
-    v = [{"frame_idx": 10, "action": "not_visible", "submitted_at": "T1"}]
+    v = [
+        {
+            "frame_idx": 10,
+            "action": "not_visible",
+            "source": "human",
+            "submitted_at": "T1",
+        }
+    ]
     old, m = _review_set(tmp_path, "old", (100.0, 200.0), v)
     assert clp.carry_verdicts(old, {**m, "set": "new"}) == v
     # same frame number, different hint: the verdict was about another point
@@ -902,7 +1016,8 @@ def test_a_review_verdict_copying_a_listed_one_is_withdrawn(tmp_path, monkeypatc
     monkeypatch.setattr(
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [e])
     )
-    v = {"frame_idx": 10, "action": "ball", "x": 7.0, "y": 8.0, "submitted_at": e["ts"]}
+    v = {"frame_idx": 10, "action": "ball", "x": 7.0, "y": 8.0, "source": "human"}
+    v["submitted_at"] = e["ts"]
     d, _m = _review_set(tmp_path, GAME + "__cleanlink_play", (7.0, 8.0), [v])
     out, src, st = clp.apply_verdicts(
         {10: (7.0, 8.0, 0.8)}, [d], {"game_id": GAME}, set()
@@ -935,7 +1050,8 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     monkeypatch.setattr(
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [e])
     )
-    v = {"frame_idx": 20, "action": "ball", "x": 5.0, "y": 6.0, "submitted_at": "T20"}
+    v = {"frame_idx": 20, "action": "ball", "x": 5.0, "y": 6.0, "source": "human"}
+    v["submitted_at"] = "T20"
     sd, m = _review_set(tmp_path, GAME + "__cleanlink_play", (5.0, 6.0), [v])
     m["frames"][0].update(frame_idx=20, f=20)
     (sd / "manifest.json").write_text(json.dumps(m))
@@ -1057,3 +1173,176 @@ def test_each_eval_dump_reader_offers_the_flag_and_passes_it(mod):
     src = inspect.getsource(importlib.import_module(mod))
     assert '"--legacy-refilter"' in src
     assert "legacy_refilter=" in src
+
+
+# --- review gate round 2 (2026-12-05): only a person's verdicts; no untimed copies -----------
+
+
+def test_set_rows_that_are_not_a_persons_verdict_never_train(tmp_path):
+    # real data: 12 trainer-read sets hold source "autocam" ball rows (reference-tool
+    # positions, no submitted_at, on frames no person reviewed)
+    from training.train_v4_heatmap import _ball_labels
+
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", []))
+    auto = {"frame_idx": 3, "action": "ball", "x": 9.0, "y": 9.0, "source": "autocam"}
+    bare = {"frame_idx": 4, "action": "ball", "x": 5.0, "y": 5.0}
+    d, _m = _far_set(tmp_path, GAME + "__seg4", clicks=[*_CLICKS, auto, bare])
+    labels = _ball_labels(d / "labels.json", ex, _m)
+    assert labels == {7: (100.0, 200.0), 8: (400.0, 200.0)}
+    assert ex.summary()["non_human_set_rows_dropped_per_game"] == {GAME: 2}
+
+
+def test_two_verdicts_on_one_frame_are_refused(tmp_path):
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", []))
+    twice = [_CLICKS[0], {**_CLICKS[1], "frame_idx": 7}]
+    with pytest.raises(dd.ExcludedTargetError, match="two verdicts"):
+        ex.filter_set_clicks(GAME + "__near", GAME, twice)
+    # a reference row beside a person's verdict on that frame is dropped, not a second verdict
+    hint = {"frame_idx": 7, "action": "ball", "x": 9.0, "y": 9.0, "source": "autocam"}
+    assert ex.filter_set_clicks(GAME + "__near", GAME, [*_CLICKS, hint]) == _CLICKS
+
+
+def test_a_listed_games_set_with_an_untimed_click_is_refused(tmp_path):
+    # without its verdict time, a copy of a listed not_visible could not be recognised
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
+    untimed = {"frame_idx": 9, "action": "not_visible", "source": "human"}
+    with pytest.raises(dd.ExcludedTargetError, match="no submitted_at"):
+        ex.filter_set_clicks(GAME + "__seg12", GAME, [*_CLICKS[1:], untimed])
+    # another game's set (nothing listed there) is not held to it
+    ex.filter_set_clicks(
+        "heat__2026.05.27_vs_Chili_Vortex_away__x", "heat__x", [untimed]
+    )
+
+
+def test_link_refuses_a_verdict_row_that_is_not_a_persons(tmp_path):
+    from training.cli import clean_label_proposals as clp
+
+    v = {"frame_idx": 10, "action": "ball", "x": 7.0, "y": 8.0, "source": "autocam"}
+    d, _m = _review_set(tmp_path, "s3", (7.0, 8.0), [v])
+    with pytest.raises(SystemExit, match="not a person's"):
+        clp.apply_verdicts({10: (7.0, 8.0, 0.8)}, [d], {"game_id": GAME}, set())
+
+
+@pytest.mark.parametrize("name", ["overnight_selector.py", "overnight_selector_v7.py"])
+def test_selector_recipes_stop_before_writing_the_canonical_store(name):
+    src = (Path("training/docs/selector_recipes") / name).read_text(encoding="utf-8")
+    stop = src.index('raise SystemExit(\n    "this recipe wrote far-label clicks')
+    first_write = min(
+        src.index("ball_labels.jsonl.bak"),
+        src.index('open(blp, "a"' if "v7" in name else 'open(blp,"a"'),
+    )
+    assert stop < first_write
+
+
+def test_a_cached_viewport_benchmark_needs_its_exclusion_record(tmp_path, monkeypatch):
+    from training.cli import build_viewport_benchmark as bvb
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "excl.json", [])
+    )
+    gd = tmp_path / "g"
+    gd.mkdir()
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": GAME,
+                "segments": [{"seg": SEG, "frames": 100, "global_offset": 0}],
+            }
+        )
+    )
+    bench = gd / "viewport_benchmark.jsonl"
+    bench.write_text(json.dumps({"g": 1, "tier": "none"}) + "\n")
+    with pytest.raises(SystemExit, match="built before the exclusion list"):
+        bvb.read_benchmark(bench, GAME)
+    bench.unlink()
+    monkeypatch.setattr("sys.argv", ["x", "--game-dir", str(gd)])
+    bvb.main()
+    assert bvb.read_benchmark(bench, GAME) == []
+    with pytest.raises(SystemExit, match="not heat__x"):
+        bvb.read_benchmark(bench, "heat__x")
+    bench.write_text(json.dumps({"g": 1, "x": 1, "y": 1, "tier": "human"}) + "\n")
+    with pytest.raises(SystemExit, match="changed since"):
+        bvb.read_benchmark(bench, GAME)
+
+
+def test_kill_test_checks_its_eval_dumps_before_training(tmp_path, monkeypatch):
+    from training.cli import kill_test_selector as kts
+    from training.models import selector_net
+
+    lab = tmp_path / "sel.json"
+    rec = _applied_now(tmp_path, monkeypatch)
+    lab.write_text(
+        json.dumps(
+            {
+                "game_dir": "x",
+                "labels": {},
+                "params": {"excluded_targets": rec, "provenance": "CLEAN"},
+            }
+        )
+    )
+    monkeypatch.setattr(kts, "check_not_held_out", lambda *a: None)
+    monkeypatch.setattr(
+        kts, "_load_dump", lambda p: ({"balls": {1: (1.0, 1.0)}}, [], None)
+    )
+
+    def trained(*a, **k):
+        raise AssertionError("trained before the eval dumps were checked")
+
+    monkeypatch.setattr(selector_net, "train_selector", trained)
+    net = tmp_path / "net.npz"
+    argv = ["x", "--train", f"{tmp_path / 'd.pkl'};{lab}", "--eval", "e.pkl"]
+    monkeypatch.setattr("sys.argv", [*argv, "--save-net", str(net)])
+    with pytest.raises(dd.ExcludedTargetError):  # a legacy eval dump, no opt-in
+        kts.main()
+    assert not net.exists()
+    # LEGACY is diagnostic only: no net is ever saved from a legacy-refiltered run
+    monkeypatch.setattr(
+        "sys.argv", [*argv, "--save-net", str(net), "--legacy-refilter"]
+    )
+    with pytest.raises(SystemExit, match="diagnostic only"):
+        kts.main()
+    assert not net.exists()
+
+
+def test_compose_verdict_composes_no_verdict_from_legacy_truth():
+    # LEGACY is diagnostic only: the table may print, the hierarchy walk (the verdict) never runs
+    import inspect
+
+    from training.experiments import compose_verdict as cv
+
+    src = inspect.getsource(cv.main)
+    stop = src.index("if args.legacy_refilter:")
+    assert stop < src.index("HIERARCHY WALK")
+    assert "return" in src[stop : src.index("HIERARCHY WALK")]
+
+
+def test_render_gate_scores_only_this_games_unhinted_truth_set():
+    from training.cli.render_gate import SET_TAG, require_truth_manifest
+
+    good = {"set": f"{GAME}__{SET_TAG}", "game_id": GAME, "hint_source": "none"}
+    require_truth_manifest(good, GAME, "t")
+    for bad in (
+        {**good, "hint_source": "open-model cascade + burst linker"},
+        {**good, "set": GAME + "__seg12"},
+        {**good, "game_id": "heat__x"},
+        {k: v for k, v in good.items() if k != "hint_source"},
+    ):
+        with pytest.raises(SystemExit, match="render-gate truth"):
+            require_truth_manifest(bad, GAME, "t")
+
+
+def test_static_distractors_are_traceable_and_never_train(tmp_path):
+    import inspect
+
+    from training.cli import mine_static_distractors as msd
+
+    src = inspect.getsource(msd.main)
+    assert '"provenance": "NON_CLEAN"' in src
+    p = tmp_path / "static_distractors.json"
+    p.write_text(json.dumps({"provenance": "NON_CLEAN", "clusters": []}))
+    assert msd.load_static_distractors(p, for_training=False)["clusters"] == []
+    with pytest.raises(dd.ProvenanceError):
+        msd.load_static_distractors(p, for_training=True)
+    p.write_text(json.dumps({"clusters": []}))  # written before the record: refused too
+    with pytest.raises(dd.ProvenanceError):
+        msd.load_static_distractors(p, for_training=True)

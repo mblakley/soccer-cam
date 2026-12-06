@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-05 20:50 — release gate: GPU queue re-sequenced (speed inputs before B's last two games, B verdict still ~12:30 12-08); shipping-configuration rule; information-only arms B_heur and the zoom curve; 0 of 600 truth labels.*
+*Last updated: 2026-12-06 overnight — set readers keep only a person's verdicts (EXP-PROV-2: no reference rows reached a checkpoint); builds human-only by default, reference track NON_CLEAN; LEGACY diagnostic only.*
 
 ## 2026-12-05 late — B's provenance audited on the server data; Mark: compliant, 22 targets excluded
 
@@ -39,6 +39,16 @@
   verdict time (DECISIONS (g) overnight addendum, correction).
 - `ball_labels.jsonl` on F: is never edited (DECISIONS 2026-12-05 (g) addendum).
 - The gate's repo copy on the server is not updated by this commit.
+- **2026-12-06, overnight** (DECISIONS (g) overnight decisions):
+  - 12 far-label sets hold the reference tool's rows, and `train_v4_heatmap` read sets without
+    checking `source`. None of those rows reached a checkpoint (EXP-PROV-2: arm A, hn4, MASK-1,
+    every store). Set readers now keep only a person's verdicts.
+  - Builds are human-only by default. The reference tool's track needs
+    `--allow-reference-track`, and its output is marked `NON_CLEAN`, which every selectable
+    trainer refuses. **Stores, tile sets and selector labels without a `provenance` record are
+    refused until rebuilt.**
+  - `--legacy-refilter` is diagnostic only: it saves no net and composes no verdict.
+  - The two overnight selector recipes no longer write into `ball_labels.jsonl`.
 
 ## 2026-12-05 20:50 — Release gate: queue re-sequenced; what ships must also clear 0.90; two information-only arms
 
