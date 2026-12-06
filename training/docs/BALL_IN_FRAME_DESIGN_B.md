@@ -534,6 +534,21 @@ These are tried only after the standard stages, each with its own pre-declared s
     the hn4 (heatmap) chains for these two games, written 2026-12-05.
   - Until 008c lands, B-E0 and B-E1 run on those hn4 chains and on the July full-game dumps
     (below), and say so. The decision on B's detector waits for 008c.
+- **Sample spacing limits what each dump can test** (checked 2026-12-06, the full-game
+  `meta.json` and `b_arm.log`; design A raised it).
+  - The full-game dumps are `hm_reolink_hn2`, stride 8, top 24, floor 0.1. The `b_arm` hn4
+    chains also run at stride 8. That is one sample every 0.41 s; a 36 m/s ball moves about
+    15 m between samples. The product and the gate run `ball_detect` at interval 4.
+  - **Valid at stride 8:**
+    - B-E0's miss classification and candidate ceiling;
+    - B-E1's cap ablation as a *mechanism* test, because the cap is in metres and does not
+      depend on stride;
+    - the framing steps (B-E2), which take a trajectory as input.
+  - **Not valid at stride 8:** per-frame motion gates, short tracks, arc fits and mode
+    switching (B-E1b, B-E4).
+  - Those need product-stride (4) candidates. EXP-BALL-79 records a stride-4 hn4 dump of
+    Fairport 05.30 (`cand_hn4`); B-E0(d) locates it. Otherwise, dense runs after the gate.
+  - **No step is adopted on stride-8 evidence alone.** The adopting run is at stride 4.
 - **Secondary.** Three more non-gate games, chosen in B-E0 by four criteria:
   - Reolink 7680×2160, checked in `game_registry.json`;
   - human halves in `game.json`;
@@ -545,9 +560,13 @@ These are tried only after the standard stages, each with its own pre-declared s
   - **Chosen (dump present, venue checked):** `heat__2026.05.28_vs_Fairport_away`,
     `flash__2026.05.09_vs_Cleveland_Force_SC_White_home`,
     `heat__2026.06.06_vs_Lakefront_SC_Sullivan_away`.
-  - **Fifth game:** one of `flash__2026.05.10_vs_Upper_90_FC_home`,
-    `heat__2026.05.30_vs_Western_NY_Flash_away` or `heat__2026.06.06_vs_Fairport_away`
-    (design A places Fairport 06.06 at the Sullivan complex), after the same venue check.
+  - **Fifth game:** `flash__2026.05.10_vs_Upper_90_FC_home` (Reolink, dump present).
+    - Checked by eye: it is the same home turf stadium as Cleveland 05.09. It is not a gate
+      venue, but it adds a game, not a venue.
+    - The alternatives share a dev venue too. Western NY Flash 05.30 was recorded four hours
+      before Fairport 05.30 on the same day (design A), and Fairport 06.06 is at the Sullivan
+      complex.
+    - Venue diversity is therefore four venues across five games, reported per game.
   - **Dropped for a shared gate venue:** `heat__2026.06.07_vs_Lakefront_SC_home` and
     `heat__2026.06.01_vs_Pittsford_Mustangs_away`.
   - The draft's `heat__2026.06.10_vs_Lakefront_SC_away` and
@@ -619,9 +638,8 @@ Rules for every step:
 | step | what (cost) | decides |
 |---|---|---|
 | **B-E0** | CPU, read-only, about 1-2 h, existing dumps, no new labels. On dev chains (B folds plus secondary dumps): (a) classify each selection miss: **cap-blocked** (the true candidate is more than 60 m from the path's miss exit), short-dwell distractor (local dwell > 0.5 in ±10 s, whole-game < 0.05), off-field, or other; (b) the share of labels outside the polygon, split into out of bounds (beyond a line, reached continuously from play; Mark's reading of the gate game) and aerial (above the field's image region with no line crossing), by image band; (c) the current product's S1-S7 and black share; (d) secondary-game eligibility | Order of work. B-E1 is run first if cap-blocked ≥ 1/3 of selection misses; otherwise B-E1b. If the aerial part of (b) ≥ 10% of labels, B-E4 moves up |
-| **B-E1** | **One flag, no code.** `reacq_cap_max_m = 0` (and a second arm with `reacq_dist_w = 0` too), replayed through ball_select + plan_camera + render maps on dev; screen on the 284 labels, decide on the dev truth labels (Fairport 05.30 first, then the
-others as they are labelled; BU15 reported, not decided on) | Tests F1 on real data. Adopting it alone is allowed under the rule above, but B-E1b is the real fix |
-| **B-E1b** | The per-hypothesis beam filter (§3.4) with modes G/O/D (no A/U yet), local dwell, the 36 m/s cap. Code plus CPU | The structural fix against the better of base and B-E1 |
+| **B-E1** | **One flag, no code.** `reacq_cap_max_m = 0` (and a second arm with `reacq_dist_w = 0` too), replayed through ball_select + plan_camera + render maps on dev; screen on the 284 labels, decide on the dev truth labels (Fairport 05.30 first, then the others as they are labelled; BU15 reported, not decided on). Stride 8 = a mechanism test; adoption needs the stride-4 rerun | Tests F1 on real data. Adopting it alone is allowed under the rule above, but B-E1b is the real fix |
+| **B-E1b** | The per-hypothesis beam filter (§3.4) with modes G/O/D (no A/U yet), local dwell, the 36 m/s cap. Code plus CPU, on stride-4 candidates only | The structural fix against the better of base and B-E1 |
 | **B-E2** | The constrained planner (§3.7): inclusion, limits, posterior containment, stoppage hold; on B-E1b's output against the EMA planner | Non-inferiority on O1; S1-S7 must pass (as amended by Mark's answer in §3.8); black within the declared cap |
 | **B-E3** | Player context (§3.6) as a prior plus a fallback. GPU person pass at 1-2 Hz on the dev games (≤ 0.25 h per game on Iris Xe, measured first) | Adopt rule. Runs only after its cost check passes |
 | **B-E4** | Air and above-view modes with ray depth, arc seeding and the out-of-view apex (§3.3, novel 2) | Adopt rule; earlier if B-E0(b) is large |
