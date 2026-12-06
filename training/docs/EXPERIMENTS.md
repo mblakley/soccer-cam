@@ -1365,6 +1365,9 @@ in:
   feasibility):** the current recipe at half resolution, scored on chain 2's instruments by ball
   size. **Then:** adopted only if it meets the speed requirement on the Iris Xe and its gate in-frame
   result is no more than 3 points below B's.
+  **Superseded by Mark's clean-provenance rule (2026-12-05):** no model is trained on another
+  model's outputs; a fast model is trained on human labels only (hints from a model are allowed
+  only when a person confirms them). The original text is kept above for the record.
 
 ---
 
@@ -1538,6 +1541,9 @@ runs, random input).**
 3. **For EXP-BALL-76:** a fast model trained on B's outputs meets the budget on the Iris Xe only
    with reduced-resolution input (about a quarter of the pixels, a half-resolution band), not only
    at hn4 size. Its accuracy has to be checked on 5–8 px balls.
+   **Superseded by Mark's clean-provenance rule (2026-12-05):** no model is trained on another
+   model's outputs; a fast model is trained on human labels only (hints from a model are allowed
+   only when a person confirms them). The original text is kept above for the record.
 4. **For EXP-BALL-75:** windowing is what brings the X Elite inside the budget. Re-run the sweep on
    B's own full-frame candidates, since B's top-1 may be more reliable than hn4's.
 5. **int8 is nearly free** (−0.7 points at the floor, 2.3x on the CPU, about 20% on the Qualcomm

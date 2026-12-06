@@ -164,6 +164,11 @@ trained on the accurate model's outputs (the accurate model as the reference mod
 accurate model run windowed. Both are pre-declared in EXPERIMENTS (EXP-BALL-75, EXP-BALL-76) and
 queued behind B's convergence.
 
+**Superseded by Mark's clean-provenance rule (2026-12-05):** no model is trained on another
+model's outputs; a fast model is trained on human labels only (hints from a model are allowed only
+when a person confirms them). The fast-model option's original wording is kept above for the
+record.
+
 ---
 
 ## 2026-12-04: Release gate for the ball model: the ball stays in the rendered frame ≥90% of active play (Mark)
