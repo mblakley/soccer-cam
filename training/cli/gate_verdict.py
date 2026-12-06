@@ -155,6 +155,16 @@ def select_scores(
         if cur is None:
             sel.problems.append(f"{name}: current inputs for {gid} are unavailable")
             continue
+        other = {
+            h: v.get("chain_model")
+            for h, v in (cur.get("halves") or {}).items()
+            if v.get("chain_model") != model
+        }
+        if other:
+            # chains of another arm under this arm's dir (Codex round 4 (5): three B_heur
+            # chains gave B_selB a PASS through the cached path)
+            sel.problems.append(f"{name}: chains {other} were not run for {model}")
+            continue
         if rec.get("inputs") != cur:
             sel.stale.append(name)
             sel.problems.append(f"{name}: {describe_mismatch(rec.get('inputs'), cur)}")
@@ -331,6 +341,12 @@ def write_chain_record(wd: Path, inputs: dict) -> None:
     os.replace(tmp, wd / CHAIN_INPUTS)
 
 
+def _exclusions_sha256() -> str:
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    return dd.default_exclusions().sha256
+
+
 def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
     """The fingerprint a game's score is bound to, recomputed from disk; None when any half is
     unfinished or unbound (no chain_inputs.json yet)."""
@@ -346,6 +362,15 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
             return None
         if ci.get("selector_sha256") != sha256_or_none(ci.get("selector_path")):
             return None
+        # a chain given a frozen copy of a published file is current only while the published
+        # file still holds those bytes: a selector or score map replaced after the chain makes
+        # it (and every score and PASS flag over it) stale (Codex round 4 (2))
+        for src_key, sha_key in (
+            ("selector_source", "selector_sha256"),
+            ("score_map_source", "score_map_sha256"),
+        ):
+            if ci.get(src_key) and sha256_or_none(ci[src_key]) != ci.get(sha_key):
+                return None
         det = json.loads((wd / "detections.json").read_text(encoding="utf-8"))
         halves[wd.name] = {
             # the arm the chain was run for, read from inside its record: a score names
@@ -358,6 +383,8 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
             "detector_model": det.get("model"),
             "detector_onnx_sha256": ci.get("detector_onnx_sha256"),
             "selector_sha256": sha256_or_none(ci.get("selector_path")),
+            "selector_source": ci.get("selector_source"),
+            "score_map_source": ci.get("score_map_source"),
             "camera_path_sha256": sha256_file(wd / "camera_path.json"),
             "configs": step_configs(ci.get("zoom")),
         }
@@ -370,6 +397,8 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
         # the code that turns labels into counts: a score from an older render_gate (which
         # counted a repeated truth row twice) is stale, set aside and re-scored
         "render_gate_sha256": sha256_file(Path(__file__).with_name("render_gate.py")),
+        # the exclusion list in force: a list change makes every score and PASS stale
+        "excluded_targets_sha256": _exclusions_sha256(),
         "halves": halves,
     }
 

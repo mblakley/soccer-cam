@@ -111,19 +111,23 @@ def truth_labels_sha(gid):
     return gv.sha256_file(p) if p.exists() else None
 
 
-def parked(failed: Path, gid) -> bool:
-    """A failed score is not retried while the truth it failed on is unchanged; a person's new
-    label re-opens it (old code parked the game for good)."""
+def parked(failed: Path, gid, cur) -> bool:
+    """A failed score is not retried while both what it was started on are unchanged: the
+    truth labels (read BEFORE the score started, so a correction saved mid-score re-opens it)
+    and the chain fingerprint ``cur`` (a re-run chain re-opens it). Codex round 4 (7)."""
     try:
         rec = json.loads(failed.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         rec = {}
-    if rec.get("truth_labels_sha256") == truth_labels_sha(gid):
+    if (
+        rec.get("truth_labels_sha256") == truth_labels_sha(gid)
+        and rec.get("inputs") == cur
+    ):
         return True
     failed.replace(
         failed.with_name(f"{failed.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
     )
-    log(f"RETRY {failed.name}: the truth changed since it failed")
+    log(f"RETRY {failed.name}: its truth or chain changed since it failed")
     return False
 
 
@@ -164,6 +168,7 @@ def set_aside(names, why):
 
 
 def score_one(model, gid, cur):
+    started_on = truth_labels_sha(gid)  # before the score reads anything
     out = SCORES / gv.score_filename(model, gid)
     tmp = SCORES / (out.name + ".tmp")
     wds = [CHAIN / model / c.stem for c in sorted(CLIPS.glob(f"{gid}__h*.mp4"))]
@@ -200,7 +205,7 @@ def score_one(model, gid, cur):
         )
         out.with_suffix(".failed").write_text(
             json.dumps(
-                {"rc": r.returncode, "truth_labels_sha256": truth_labels_sha(gid)}
+                {"rc": r.returncode, "truth_labels_sha256": started_on, "inputs": cur}
             )
         )
         tmp.unlink(missing_ok=True)
@@ -248,7 +253,7 @@ while True:
                 continue
             out = SCORES / gv.score_filename(model, gid)
             if out.with_suffix(".failed").exists() and parked(
-                out.with_suffix(".failed"), gid
+                out.with_suffix(".failed"), gid, cur[gid]
             ):
                 continue
             if out.exists():
@@ -320,7 +325,7 @@ while True:
                 "gate_run re-validates it and will ignore it",
             )
         done[model] = v["complete"]
-    if all(done.get(m) for m in ("B", "B_selB")) and not gpu_queue_running():
-        log("DONE scorer: B and B_selB have verdicts on all three holdouts")
-        sys.exit(0)
+    # never exits on its own (Codex round 4 (5): it exited once B and B_selB had verdicts
+    # while 052 was held, and A's later chains had no scorer); stopped deliberately when the
+    # gate is over
     time.sleep(600)

@@ -2615,13 +2615,32 @@ def test_scorer_reads_truth_as_score_does_and_retries_a_failure_once_the_truth_c
     assert ns["truth_state"](GAME) == {}  # no labels yet: wait
     (truth / "labels.json.aside").rename(truth / "labels.json")
     failed = tmp_path / "s.failed"
-    failed.write_text(
-        json.dumps({"rc": 1, "truth_labels_sha256": ns["truth_labels_sha"](GAME)})
+    chain = {"halves": {"h1": {"camera_path_sha256": "c1"}}}
+    marker = {
+        "rc": 1,
+        "truth_labels_sha256": ns["truth_labels_sha"](GAME),
+        "inputs": chain,
+    }
+    failed.write_text(json.dumps(marker))
+    assert (
+        ns["parked"](failed, GAME, chain) is True
+    )  # same truth and chain: not retried
+    # Codex round 4 (7): a chain re-run after the failure, labels unchanged, re-opens it
+    assert (
+        ns["parked"](failed, GAME, {"halves": {"h1": {"camera_path_sha256": "c2"}}})
+        is False
     )
-    assert ns["parked"](failed, GAME) is True  # same truth: not retried
-    (truth / "labels.json").write_text(json.dumps([ok, {**nv, "frame_idx": 200}, ok]))
-    assert ns["parked"](failed, GAME) is False  # new labels: retried, marker set aside
     assert not failed.exists() and list(tmp_path.glob("s.failed.superseded_*"))
+    failed.write_text(json.dumps(marker))
+    (truth / "labels.json").write_text(json.dumps([ok, {**nv, "frame_idx": 200}, ok]))
+    assert ns["parked"](failed, GAME, chain) is False  # new labels: retried
+    # the marker records the labels the score STARTED on (a correction saved mid-score is not
+    # mistaken for the failed truth): score_one reads them before running render_gate
+    src = Path(ns["__file__"]).read_text(encoding="utf-8")
+    body = src[src.index("def score_one") :]
+    assert body.index("started_on = truth_labels_sha(gid)") < body.index(
+        "subprocess.run("
+    )
 
 
 def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):

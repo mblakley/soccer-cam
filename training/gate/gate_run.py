@@ -158,7 +158,9 @@ def export(name):
     return str(onnx)
 
 
-def chain_inputs(model, gid, gdir, clip, onnx, selector, start_from, score_map, zoom):
+def chain_inputs(
+    model, gid, gdir, clip, onnx, selector, start_from, score_map, zoom, sources=None
+):
     """Everything a half's chain depends on, by content (gate_verdict.check_chain compares it)."""
     gj = json.loads(
         (Path(gdir) / "game.json").read_text(encoding="utf-8", errors="ignore")
@@ -192,6 +194,9 @@ def chain_inputs(model, gid, gdir, clip, onnx, selector, start_from, score_map, 
         "selector_sha256": gv.sha256_or_none(selector),
         "zoom": zoom,
         "configs": gv.step_configs(zoom),
+        # the published files the frozen copies were made from (gate_verdict.score_inputs
+        # requires them to still hold the same bytes)
+        **(sources or {}),
     }
 
 
@@ -256,12 +261,21 @@ def require_source(start_from: str, stem: str) -> None:
     (Codex round 3 #4: 014c could re-plan B_selB trajectories before 014 finished)."""
     src = CHAIN / start_from / stem
     rec_p = src / gv.CHAIN_INPUTS
+    gid = stem.rsplit("__h", 1)[0]
     if not (src / "camera_path.json").exists() or not rec_p.exists():
         log(
             f"PRECONDITION FAILED: {start_from} {stem} is unfinished; its chain must finish first"
         )
         sys.exit(3)
     rec = json.loads(rec_p.read_text(encoding="utf-8"))
+    ins = rec.get("inputs") or {}
+    if (ins.get("model"), ins.get("game_id")) != (start_from, gid):
+        # the record must be of that arm on this game (Codex round 4 (4))
+        log(
+            f"PRECONDITION FAILED: {src} holds a chain of {ins.get('model')} on "
+            f"{ins.get('game_id')}, not {start_from} on {gid}"
+        )
+        sys.exit(3)
     now = {f: gv.sha256_or_none(src / f) for f in gv.OUTPUTS}
     if rec.get("outputs") != now:
         log(
@@ -289,8 +303,13 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
         if EXPECT:
             # verified published inputs (B_selB, A_selA, B_cal): hashed and used as one copy
             sel_in, map_in = frozen(selector, wd), frozen(score_map, wd)
+        sources = (
+            {"selector_source": selector, "score_map_source": score_map}
+            if EXPECT
+            else None
+        )
         ins = chain_inputs(
-            model, gid, gdir, clip, onnx, sel_in, start_from, map_in, zoom
+            model, gid, gdir, clip, onnx, sel_in, start_from, map_in, zoom, sources
         )
         off = {k: (ins.get(k), v) for k, v in EXPECT.items() if ins.get(k) != v}
         if off:

@@ -12,7 +12,7 @@ SPC, NIA, CHI = gv.GAME_IDS
 ARM = "B_selB"
 
 
-def inputs(gid: str, **over) -> dict:
+def inputs(gid: str, model: str = ARM, **over) -> dict:
     base = {
         "truth_set": gv.truth_set_name(gid),
         "truth_manifest_sha256": f"man-{gid}",
@@ -20,6 +20,7 @@ def inputs(gid: str, **over) -> dict:
         "render_gate_sha256": "rg",
         "halves": {
             f"{gid}__h1": {
+                "chain_model": model,
                 "chain_inputs_sha256": "ci",
                 "detections_sha256": "det",
                 "detector_model": {"source": "path", "selector_sha256": None},
@@ -51,7 +52,7 @@ def score(
         "scored": n,
         "in_frame": k / n,
         "truth_rows": {"rows_read": n, "frames": n, "repeats_dropped": 0},
-        "inputs": inputs(gid) if inp is None else inp,
+        "inputs": inputs(gid, model) if inp is None else inp,
     }
     rec.update(over)
     return rec
@@ -228,7 +229,9 @@ def test_unbound_legacy_score_is_stale():
 
 def test_info_only_arm_at_or_above_090_never_passes():
     recs = [rec("champion", g, 200, 200) for g in gv.GAME_IDS]
-    sel, v = run(recs, model="champion")
+    sel, v = run(
+        recs, model="champion", current={g: inputs(g, "champion") for g in gv.GAME_IDS}
+    )
     assert v["complete"] and not v["passes"]
     with pytest.raises(ValueError):
         gv.flag_payload(v, CURRENT, "s", "t")
@@ -517,7 +520,23 @@ def test_a_chain_from_another_arm_waits_for_that_arm_to_finish(tmp_path):
         g["require_source"]("B_selB", "x__h1")
     assert e.value.code == 3
     (src / "camera_path.json").write_text("cam")
-    gv.write_chain_record(src, {"model": "B_selB", "selector_path": None})
+    gv.write_chain_record(
+        src, {"model": "B_heur", "game_id": "x", "selector_path": None}
+    )
+    with pytest.raises(
+        SystemExit
+    ) as e:  # another arm's chain in B_selB's dir (round 4 (4))
+        g["require_source"]("B_selB", "x__h1")
+    assert e.value.code == 3
+    gv.write_chain_record(
+        src, {"model": "B_selB", "game_id": "y", "selector_path": None}
+    )
+    with pytest.raises(SystemExit) as e:  # another game's chain
+        g["require_source"]("B_selB", "x__h1")
+    assert e.value.code == 3
+    gv.write_chain_record(
+        src, {"model": "B_selB", "game_id": "x", "selector_path": None}
+    )
     g["require_source"]("B_selB", "x__h1")
     (src / "trajectory.json").write_text('{"replaced": 1}')
     with pytest.raises(SystemExit) as e:
@@ -548,3 +567,52 @@ def test_verified_inputs_reach_the_chain_as_the_bytes_that_were_hashed(tmp_path)
         f.write(b"tampered")
     with pytest.raises(SystemExit):
         g["frozen"](str(pub), wd)
+
+
+def test_the_cached_path_refuses_chains_of_another_arm():
+    """Codex round 4 (5): gate_score's cached path (evaluate -> select_scores) compared the
+    fingerprint only, so three B_heur chains, scored and fingerprinted under B_selB's name,
+    gave B_selB a PASS. Every half's chain_model must be the arm."""
+    heur = {g: inputs(g, "B_heur") for g in gv.GAME_IDS}
+    recs = [
+        (gv.score_filename(ARM, g), score(ARM, g, 200, 200, inp=heur[g]))
+        for g in gv.GAME_IDS
+    ]
+    sel, v = run(recs, current=heur)
+    assert not v["passes"] and all("were not run for B_selB" in p for p in sel.problems)
+
+
+def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
+    """Codex round 4 (2): chains read a frozen copy, so a published selector replaced after
+    them left every score and PASS current (052 could skip A on it). The fingerprint now
+    requires the published file to still hold the copied bytes, and carries the exclusion
+    list in force."""
+    truth = tmp_path / gv.truth_set_name(SPC)
+    truth.mkdir()
+    (truth / "manifest.json").write_text("{}")
+    wd = tmp_path / "chain" / ARM / f"{SPC}__h1"
+    wd.mkdir(parents=True)
+    for f, b in (
+        ("detections.json", '{"model": {}}'),
+        ("trajectory.json", "{}"),
+        ("camera_path.json", "c"),
+    ):
+        (wd / f).write_text(b)
+    pub = tmp_path / "selector_humanonly_B.npz"
+    pub.write_bytes(b"sel")
+    copy = wd / "frozen" / "x_selector_humanonly_B.npz"
+    copy.parent.mkdir()
+    copy.write_bytes(b"sel")
+    gv.write_chain_record(
+        wd,
+        {
+            "model": ARM,
+            "selector_path": str(copy),
+            "selector_sha256": gv.sha256_file(copy),
+            "selector_source": str(pub),
+        },
+    )
+    got = gv.score_inputs(truth, [wd])
+    assert got is not None and got["excluded_targets_sha256"]
+    pub.write_bytes(b"a replacement")
+    assert gv.score_inputs(truth, [wd]) is None
