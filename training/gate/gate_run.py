@@ -645,13 +645,30 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
     twin = MODELS / f"{model}_export" / "rfdetr-small.onnx"
     refused = []
     for gid, gdir in GAMES:
-        if not (CHAIN / model).is_dir() or not any((CHAIN / model).glob(f"{gid}__h*")):
-            continue  # this model never ran on this game
-        for h in HALVES:  # both halves, by name: none skipped
+        for h in HALVES:  # every gate game, both halves, by name: none skipped
             clip = CLIPS / f"{gid}__{h}.mp4"
             wd = CHAIN / model / clip.stem
             if (wd / gv.CHAIN_INPUTS).exists():
-                continue  # recorded by the chain itself
+                # recorded by the chain itself: it must still match its inputs and outputs
+                # (round-7 review V2: an existing record was trusted unchecked)
+                state, keys = (
+                    gv.check_chain(
+                        wd,
+                        chain_inputs(
+                            model, gid, gdir, clip, str(onnx), V7, None, None, None
+                        ),
+                    )
+                    if clip.exists()
+                    else ("mismatch", ["clip missing"])
+                )
+                if state != "ok":
+                    log(
+                        f"REFUSED bind {model} {clip.stem}: its record does not match ({keys})"
+                    )
+                    refused.append(clip.stem)
+                else:
+                    log(f"RECORDED {model} {clip.stem}: its own record matches")
+                continue
             if not clip.exists() or not (wd / "camera_path.json").exists():
                 log(f"REFUSED bind {model} {clip.stem}: no clip or no camera path")
                 refused.append(clip.stem)
@@ -739,7 +756,30 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
                 refused.append(clip.stem)
                 continue
             ins = chain_inputs(model, gid, gdir, clip, str(onnx), V7, None, None, None)
-            rec = gv.chain_record(ins, wd)
+            # bind exactly the digests compared with the snapshots, and refuse if any file
+            # changed while the resample ran (round-7 review (2): a camera path replaced during
+            # the re-detection was hashed again and certified)
+            now = {str(f): gv.sha256_file(f) for f in inputs + outputs}
+            moved = [f for f, h in now.items() if h != facts[f]["sha256"]]
+            # and the digests chain_inputs took itself are the ones compared with the snapshots
+            for key, f in (
+                (ins["clip"]["sha256"], clip),
+                (ins["gate_clip_sha256"], CLIPS / f"{clip.stem}.json"),
+                (ins["detector_onnx_sha256"], onnx),
+                (ins["selector_sha256"], Path(V7)),
+            ):
+                if key != facts[str(f)]["sha256"]:
+                    moved.append(str(f))
+            if moved:
+                log(
+                    f"REFUSED bind {model} {clip.stem}: changed during the resample: {moved}"
+                )
+                refused.append(clip.stem)
+                continue
+            rec = {
+                "inputs": ins,
+                "outputs": {n: facts[str(wd / n)]["sha256"] for n in gv.OUTPUTS},
+            }
             rec["bound_by"] = "evidence+resample"
             rec["evidence"] = {
                 "rule": "EXP-BALL-79 amendment 6",
@@ -825,7 +865,7 @@ elif which == "B_selB_zoom":
 elif which == "A":
     # Skip A only on a PASS flag that re-validates now: a selectable arm, the three holdouts,
     # fingerprints equal to the current inputs, and the recomputed verdict still >= 0.90.
-    inputs_for = gv.gate_inputs_for(CHAIN, CLIPS, FL)
+    inputs_for = gv.gate_inputs_for(CHAIN, CLIPS, FL, dict(GAMES))
     valid = []
     for p in sorted(GATE.glob("PASS_*")):
         if p.suffix == ".tmp" or ".superseded_" in p.name:
@@ -837,13 +877,20 @@ elif which == "A":
     if valid:
         log(f"SKIP A: {valid} re-validated")
         sys.exit(0)
+    if not Path(SEL_A).exists():
+        # A_selA is a release arm: with no selector it cannot run, so fail before A_v7's hours
+        # rather than after them (round-7 review V1: this was a SKIP, then DONE, exit 0)
+        log(f"PRECONDITION FAILED: A_selA not run: selector missing ({SEL_A})")
+        sys.exit(3)
     onnx_a = export("A")
     run_model("A_v7", onnx_a, V7)
     if Path(SEL_A).exists():
         EXPECT["selector_sha256"] = verified_outputs("A")["selector_sha256"]
         run_model("A_selA", onnx_a, SEL_A, start_from="A_v7")
     else:
-        log(f"SKIP A_selA: {SEL_A} missing (see selA.log)")
+        # a release arm not run is a failure, never a skip (round-7 review V1)
+        log(f"PRECONDITION FAILED: A_selA not run: selector missing ({SEL_A})")
+        sys.exit(3)
 else:
     log(f"ABORT unknown model {which}")
     sys.exit(1)

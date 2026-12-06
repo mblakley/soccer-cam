@@ -331,6 +331,28 @@ def _chain(tmp: Path, name: str, cam: str = "cam") -> Path:
     return wd
 
 
+def _both_halves(wd):
+    """A game is scored on its two named halves: h2 beside h1, holding the same outputs."""
+    h2 = wd.with_name(wd.name.replace("__h1", "__h2"))
+    for f in wd.rglob("*"):
+        if f.is_file():
+            (h2 / f.relative_to(wd)).parent.mkdir(parents=True, exist_ok=True)
+            (h2 / f.relative_to(wd)).write_bytes(f.read_bytes())
+    return [wd, h2]
+
+
+def _record(wds, ins):
+    for w in wds:
+        gv.write_chain_record(w, ins)
+
+
+def _manifest(truth, game_id, game_dir=None, **extra):
+    m = {"game_id": game_id, **extra}
+    if game_dir is not None:
+        m["clip"] = str(game_dir)
+    (truth / "manifest.json").write_text(json.dumps(m))
+
+
 def test_chain_record_adopt_then_ok_then_mismatch(tmp_path):
     wd = _chain(tmp_path, f"{CHI}__h1")
     ins = {"model": ARM, "selector_path": None, "zoom": None}
@@ -349,28 +371,29 @@ def test_chain_record_adopt_then_ok_then_mismatch(tmp_path):
 def test_score_inputs_track_every_kind_on_disk(tmp_path):
     truth = tmp_path / gv.truth_set_name(CHI)
     truth.mkdir()
-    (truth / "manifest.json").write_text("{}")
+    _manifest(truth, CHI)
     sel = tmp_path / "sel.npz"
     sel.write_bytes(b"s1")
     wd = _chain(tmp_path, f"{CHI}__h1")
-    assert gv.score_inputs(truth, [wd]) is None  # unbound: no chain_inputs.json yet
+    pair = _both_halves(wd)
+    assert gv.score_inputs(truth, pair) is None  # unbound: no chain_inputs.json yet
     ins = {
         "selector_path": str(sel),
         "selector_sha256": gv.sha256_file(sel),
         "zoom": None,
         "detector_onnx_sha256": "o",
     }
-    gv.write_chain_record(wd, ins)
-    a = gv.score_inputs(truth, [wd])
+    _record(pair, ins)
+    a = gv.score_inputs(truth, pair)
     assert a["labels_sha256"] is None
     # truth changes: the score's fingerprint changes
     for change in (
         lambda: (truth / "labels.json").write_text("[1]"),
-        lambda: (truth / "manifest.json").write_text('{"x": 1}'),
+        lambda: _manifest(truth, CHI, x=1),
     ):
-        before = gv.score_inputs(truth, [wd])
+        before = gv.score_inputs(truth, pair)
         change()
-        after = gv.score_inputs(truth, [wd])
+        after = gv.score_inputs(truth, pair)
         assert after is not None and after != before
     # chain changes after the chain ran: the chain is stale, so no score can bind to it
     for change in (
@@ -380,14 +403,21 @@ def test_score_inputs_track_every_kind_on_disk(tmp_path):
             json.dumps({"n_frames": 4, "model": {"source": "x"}})
         ),
     ):
-        gv.write_chain_record(wd, {**ins, "selector_sha256": gv.sha256_file(sel)})
-        assert gv.score_inputs(truth, [wd]) is not None
+        _record(pair, {**ins, "selector_sha256": gv.sha256_file(sel)})
+        assert gv.score_inputs(truth, pair) is not None
         change()
-        assert gv.score_inputs(truth, [wd]) is None
+        assert gv.score_inputs(truth, pair) is None
     # re-recorded (as gate_run does after re-running the chain), it binds again with new hashes
-    gv.write_chain_record(wd, {**ins, "selector_sha256": gv.sha256_file(sel)})
-    b2 = gv.score_inputs(truth, [wd])
+    _record(pair, {**ins, "selector_sha256": gv.sha256_file(sel)})
+    b2 = gv.score_inputs(truth, pair)
     assert b2 is not None and b2 != a
+    # round-7 review: one half, the same half twice, or another game's halves are no game
+    assert gv.score_inputs(truth, [wd]) is None
+    assert gv.score_inputs(truth, [wd, wd]) is None
+    other = tmp_path / gv.truth_set_name(SPC)
+    other.mkdir()
+    _manifest(other, SPC)
+    assert gv.score_inputs(other, pair) is None
 
 
 def test_evaluate_and_flag_file_end_to_end(tmp_path):
@@ -436,8 +466,11 @@ def test_gate_inputs_for_needs_every_half_bound(tmp_path):
         (clips / f"{CHI}__h{h}.mp4").write_bytes(b"")
     truth = tmp_path / "fl" / gv.truth_set_name(CHI)
     truth.mkdir(parents=True)
-    (truth / "manifest.json").write_text("{}")
-    f = gv.gate_inputs_for(tmp_path / "chain", clips, tmp_path / "fl")
+    gd = tmp_path / "game"
+    gd.mkdir()
+    (gd / "game.json").write_text("{}")
+    _manifest(truth, CHI, gd)
+    f = gv.gate_inputs_for(tmp_path / "chain", clips, tmp_path / "fl", {CHI: str(gd)})
     assert f(ARM, CHI) is None  # no chains
     w1 = _chain(tmp_path, f"{CHI}__h1")
     gv.write_chain_record(w1, {"selector_path": None, "zoom": None})
@@ -446,7 +479,22 @@ def test_gate_inputs_for_needs_every_half_bound(tmp_path):
     gv.write_chain_record(w2, {"selector_path": None, "zoom": None})
     got = f(ARM, CHI)
     assert set(got["halves"]) == {f"{CHI}__h1", f"{CHI}__h2"}
+    assert got["game_json_sha256"] == gv.sha256_file(gd / "game.json")
     assert f(ARM, SPC) is None  # no clips for that game here
+    # round-7 review (4): the score reads the configured game dir; a truth set made from
+    # another dir (its manifest's clip) is not this game's fingerprint
+    other = tmp_path / "other_game"
+    other.mkdir()
+    (other / "game.json").write_text("{}")
+    assert (
+        gv.gate_inputs_for(
+            tmp_path / "chain", clips, tmp_path / "fl", {CHI: str(other)}
+        )(ARM, CHI)
+        is None
+    )
+    # round-7 review V2: a game whose second clip is missing is not scored on one half
+    (clips / f"{CHI}__h2.mp4").unlink()
+    assert f(ARM, CHI) is None
 
 
 def test_a_score_that_counted_a_repeated_row_twice_blocks():
@@ -466,16 +514,17 @@ def test_score_inputs_bind_the_render_gate_code(tmp_path, monkeypatch):
     stale: the scoring code is part of the fingerprint."""
     truth = tmp_path / gv.truth_set_name(CHI)
     truth.mkdir()
-    (truth / "manifest.json").write_text("{}")
+    _manifest(truth, CHI)
     sel = tmp_path / "sel.npz"
     sel.write_bytes(b"s1")
     wd = _chain(tmp_path, f"{CHI}__h1")
-    gv.write_chain_record(
-        wd,
+    pair = _both_halves(wd)
+    _record(
+        pair,
         {"selector_path": str(sel), "selector_sha256": gv.sha256_file(sel), "zoom": None,
          "detector_onnx_sha256": "o"},
     )  # fmt: skip
-    a = gv.score_inputs(truth, [wd])
+    a = gv.score_inputs(truth, pair)
     assert a["render_gate_sha256"] == gv.sha256_file(
         Path(gv.__file__).with_name("render_gate.py")
     )
@@ -485,7 +534,7 @@ def test_score_inputs_bind_the_render_gate_code(tmp_path, monkeypatch):
         "sha256_file",
         lambda p: "other" if Path(p).name == "render_gate.py" else real(p),
     )
-    assert gv.score_inputs(truth, [wd]) != a
+    assert gv.score_inputs(truth, pair) != a
 
 
 def _gate_run_defs(tmp_path):
@@ -592,7 +641,7 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
     list in force."""
     truth = tmp_path / gv.truth_set_name(SPC)
     truth.mkdir()
-    (truth / "manifest.json").write_text("{}")
+    _manifest(truth, SPC)
     wd = tmp_path / "chain" / ARM / f"{SPC}__h1"
     wd.mkdir(parents=True)
     for f, b in (
@@ -606,8 +655,9 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
     copy = wd / "frozen" / "x_selector_humanonly_B.npz"
     copy.parent.mkdir()
     copy.write_bytes(b"sel")
-    gv.write_chain_record(
-        wd,
+    pair = _both_halves(wd)
+    _record(
+        pair,
         {
             "model": ARM,
             "selector_path": str(copy),
@@ -616,7 +666,7 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
         },
     )
     # no publication record beside the selector: not current (round-6 review (5))
-    assert gv.score_inputs(truth, [wd]) is None
+    assert gv.score_inputs(truth, pair) is None
     record = pub.with_suffix(".complete.json")
     now = gv._exclusions_sha256()
     record.write_text(
@@ -624,7 +674,7 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
             {"selector_sha256": gv.sha256_file(pub), "excluded_targets_sha256": now}
         )
     )
-    got = gv.score_inputs(truth, [wd])
+    got = gv.score_inputs(truth, pair)
     assert got is not None and got["excluded_targets_sha256"] == now
     assert got["halves"][wd.name]["selector_publication_sha256"] == gv.sha256_file(
         record
@@ -638,7 +688,7 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
             }
         )
     )
-    assert gv.score_inputs(truth, [wd]) is None
+    assert gv.score_inputs(truth, pair) is None
     record.write_text(
         json.dumps(
             {"selector_sha256": gv.sha256_file(pub), "excluded_targets_sha256": now}
@@ -648,19 +698,29 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
     gd = tmp_path / "game"
     gd.mkdir()
     (gd / "game.json").write_text("{}")
-    (truth / "manifest.json").write_text(json.dumps({"clip": str(gd)}))
-    before = gv.score_inputs(truth, [wd])["game_json_sha256"]
+    _manifest(truth, SPC, gd)
+    before = gv.score_inputs(truth, pair)["game_json_sha256"]
     (gd / "game.json").write_text('{"edited": 1}')
-    assert gv.score_inputs(truth, [wd])["game_json_sha256"] != before
+    assert gv.score_inputs(truth, pair)["game_json_sha256"] != before
     pub.write_bytes(b"a replacement")
-    assert gv.score_inputs(truth, [wd]) is None
+    assert gv.score_inputs(truth, pair) is None
     # an information arm re-selecting with a selector that is no publication of ours (B_cal
     # with v7) needs no publication record
     v7 = tmp_path / "selector_v7.npz"
     v7.write_bytes(b"sel")
     rec = json.loads((wd / gv.CHAIN_INPUTS).read_text())["inputs"]
-    gv.write_chain_record(wd, {**rec, "model": "B_cal", "selector_source": str(v7)})
-    assert gv.score_inputs(truth, [wd]) is not None
+    _record(pair, {**rec, "model": "B_cal", "selector_source": str(v7)})
+    assert gv.score_inputs(truth, pair) is not None
+    # round-7 review (5): a release arm's record must name its published selector; without
+    # selector_source it skipped the publication check
+    pub.write_bytes(b"sel")
+    _record(pair, {k: v for k, v in rec.items() if k != "selector_source"})
+    assert gv.score_inputs(truth, pair) is None
+    _record(pair, rec)
+    assert gv.score_inputs(truth, pair) is not None
+    # round-7 review (4): scoring reads this game dir; a truth set made from another is refused
+    assert gv.score_inputs(truth, pair, gd) is not None
+    assert gv.score_inputs(truth, pair, tmp_path) is None
 
 
 def test_score_refuses_a_clip_record_that_is_not_game_jsons(tmp_path, monkeypatch):
@@ -964,6 +1024,91 @@ def test_bind_legacy_binds_only_whole_unchanged_evidence(tmp_path):
         [(1.0, 2.0, float("nan"), 3.0)], [(1.0, 2.0, 0.5, 3.0)], 0.05, 20
     )
     assert not ok
+
+
+def test_bind_legacy_binds_every_gate_half_and_checks_existing_records(tmp_path):
+    """Round-7 review V2 and (2): a gate game with no chain dirs was skipped (success with no
+    game bound); an existing chain_inputs.json was trusted unchecked; a file replaced while
+    the resample ran was hashed again and certified. Now every gate game's two halves are
+    required, an existing record must match its inputs and outputs, and the binding holds
+    the digests compared with the snapshots, refusing any change during the resample."""
+    g, gid, snapshot = _legacy_fixture(tmp_path)
+    s1 = snapshot("s1.json", skip=("field_polygon.json", "detections.json", "trajectory.json",
+                                   "camera_path.json"))  # fmt: skip
+    s2 = snapshot("s2.json")
+    wd = g["CHAIN"] / "B" / f"{gid}__h1"
+
+    def bind_exit(snaps):
+        before = len(g["LOG"].read_text())
+        try:
+            g["bind_legacy"]("B", snaps)
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        return code, g["LOG"].read_text()[before:]
+
+    # a second gate game that never ran: refused by name, not skipped
+    g["GAMES"].append(("heat__2026.02.02_vs_Absent_home", str(tmp_path / "absent")))
+    code, new = bind_exit([s1, s2])
+    assert code == 3 and "Absent_home__h1: no clip or no camera path" in new
+    assert "Absent_home__h2: no clip or no camera path" in new
+    g["GAMES"].pop()
+    # both halves now carry the binding; bound again they are checked, not skipped
+    code, new = bind_exit([s1, s2])
+    assert code == 0 and new.count("RECORDED B") == 2, new
+    # an existing record whose output changed since: refused
+    (wd / "camera_path.json").write_text("changed")
+    code, new = bind_exit([s1, s2])
+    assert code == 3 and "its record does not match" in new
+    (wd / "camera_path.json").write_text("c")
+    import os
+
+    os.utime(wd / "camera_path.json", (os.stat(wd / "trajectory.json").st_mtime,) * 2)
+    # a camera path replaced while the resample ran: refused, never bound
+    for h in ("h1", "h2"):
+        (g["CHAIN"] / "B" / f"{gid}__{h}" / gv.CHAIN_INPUTS).unlink()
+    real = g["redetect"]
+
+    def racing(clip, onnx, poly, frames):
+        out = real(clip, onnx, poly, frames)
+        (wd / "camera_path.json").write_text("swapped mid-resample")
+        return out
+
+    g["redetect"] = racing
+    code, new = bind_exit([s1, s2])
+    assert code == 3 and "changed during the resample" in new
+    assert not (wd / gv.CHAIN_INPUTS).exists()
+    # a non-finite row outside the 50 resampled frames is refused too (round-7 should-fix)
+    det = {"frames": {str(k): [[1.0, 2.0, 0.5, 3.0]] for k in range(0, 600, 4)}}
+    assert gv.frame_key_problems(det["frames"], 600) == []
+    det["frames"]["596"] = [[1.0, 2.0, float("nan"), 3.0]]
+    assert "not finite" in gv.frame_key_problems(det["frames"], 600)[0]
+
+
+def test_052_fails_when_a_sela_cannot_run(tmp_path):
+    """Round-7 review V1: with SEL_A missing, 052 ran A_v7 for hours, logged SKIP A_selA and
+    then DONE, exit 0. It now fails first, exit 3, with nothing run."""
+    import sys
+    from pathlib import Path as _P
+    from types import SimpleNamespace
+
+    g = _gate_run_defs(tmp_path)
+    ran = []
+    g.update(
+        SEL_A=str(tmp_path / "missing_selector.npz"),
+        export=lambda name: ran.append(("export", name)) or "A.onnx",
+        run_model=lambda *a, **k: ran.append(("run", a[0])),
+        sys=SimpleNamespace(argv=["gate_run.py", "A"], exit=sys.exit),
+    )
+    (tmp_path / "gate").mkdir(exist_ok=True)
+    src = (_P(__file__).parents[1] / "training" / "gate" / "gate_run.py").read_text(
+        encoding="utf-8"
+    )
+    body = "which = sys.argv[1]" + src.split(chr(10) + "which = sys.argv[1]")[1]
+    with pytest.raises(SystemExit) as e:
+        exec(compile(body, "gate_run.py", "exec"), g)
+    assert e.value.code == 3 and ran == []
+    assert "A_selA not run: selector missing" in g["LOG"].read_text()
 
 
 def test_a_chain_needs_both_halves_and_never_reads_a_stale_link(tmp_path):

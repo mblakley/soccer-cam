@@ -352,6 +352,17 @@ def frame_key_problems(frames, n_frames: int) -> list[str]:
         return [
             f"{len(frames)} detected frames, fewer than the {RESAMPLE_N} to resample"
         ]
+    import math  # noqa: PLC0415
+
+    for k, rows in frames.items():
+        try:
+            ok = isinstance(rows, list) and all(
+                len(r) >= 3 and all(math.isfinite(float(v)) for v in r) for r in rows
+            )
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:  # every row, not only the sampled ones (round-7 review)
+            return [f"frame {k}: a row that is not finite numbers"]
     return []
 
 
@@ -434,9 +445,37 @@ def _exclusions_sha256() -> str:
     return dd.default_exclusions().sha256
 
 
-def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
+HALVES = ("h1", "h2")  # a gate game is scored on both halves, named, never globbed
+
+
+def half_dirs(chain_root: Path, model: str, game_id: str) -> list[Path]:
+    """The two chain dirs a game's score needs, by name."""
+    return [Path(chain_root) / model / f"{game_id}__{h}" for h in HALVES]
+
+
+def score_inputs(
+    truth_dir: Path, wds: list[Path], game_dir: str | Path | None = None
+) -> dict | None:
     """The fingerprint a game's score is bound to, recomputed from disk; None when any half is
-    unfinished or unbound (no chain_inputs.json yet)."""
+    unfinished or unbound (no chain_inputs.json yet), when ``wds`` are not the game's two named
+    halves, or when the truth manifest's game is not ``game_dir`` (the game the score reads)."""
+    try:
+        manifest = json.loads((truth_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    gid = manifest.get("game_id")
+    # exactly the two named halves of the truth's game (round-7 review: a glob let one half,
+    # or none, stand for the game)
+    if sorted(Path(w).name for w in wds) != [f"{gid}__{h}" for h in HALVES]:
+        return None
+    # the game.json that scoring reads, and the truth set made from that same game dir
+    # (round-7 review (4): the fingerprint followed the manifest while scoring read the
+    # configured dir)
+    if game_dir is not None:
+        clip = manifest.get("clip")
+        if not clip or Path(clip).resolve() != Path(game_dir).resolve():
+            return None
+    read_from = game_dir if game_dir is not None else manifest.get("clip")
     halves = {}
     for wd in wds:
         if not (wd / "camera_path.json").exists() or not (wd / CHAIN_INPUTS).exists():
@@ -462,8 +501,11 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
         # bytes AND the exclusion list in force: a selector trained before a list change is
         # stale, and a rescore must not reissue a PASS over it (round-6 review (5))
         pub = None
-        # (release arms only: an information arm such as B_cal re-selects with v7, which is no
-        # publication of ours)
+        # a release arm's chain must name its published selector (round-7 review (5): a record
+        # without selector_source skipped this check); an information arm such as B_cal
+        # re-selects with v7, which is no publication of ours
+        if ci.get("model") in SELECTABLE and not ci.get("selector_source"):
+            return None
         if ci.get("selector_source") and ci.get("model") in SELECTABLE:
             pub_p = Path(ci["selector_source"]).with_suffix(".complete.json")
             try:
@@ -501,18 +543,13 @@ def score_inputs(truth_dir: Path, wds: list[Path]) -> dict | None:
         }
     if not halves:
         return None
-    try:
-        game_dir = json.loads(
-            (truth_dir / "manifest.json").read_text(encoding="utf-8")
-        ).get("clip")
-    except (OSError, ValueError):
-        game_dir = None
     return {
         "truth_set": truth_dir.name,
         "truth_manifest_sha256": sha256_file(truth_dir / "manifest.json"),
         # the game's own record (halves, field polygon, segments) the truth and chains rest on
+        # (the game dir scoring reads; checked above to be the truth set's own)
         "game_json_sha256": (
-            sha256_or_none(Path(game_dir) / "game.json") if game_dir else None
+            sha256_or_none(Path(read_from) / "game.json") if read_from else None
         ),
         "labels_sha256": sha256_or_none(truth_dir / "labels.json"),
         # the code that turns labels into counts: a score from an older render_gate (which
@@ -564,18 +601,23 @@ def check_flag_file(path: Path, scores_dir: Path, inputs_for) -> tuple[bool, str
     return validate_flag(text, v, cur)
 
 
-def gate_inputs_for(chain_root: Path, clips_root: Path, truth_root: Path):
-    """``inputs_for(model, game_id)`` over the gate's layout: chains under
-    ``chain_root/<model>/<clip stem>``, half clips ``clips_root/<game_id>__h*.mp4``, truth sets
-    ``truth_root/<game_id>__render_gate_truth``."""
+def gate_inputs_for(
+    chain_root: Path, clips_root: Path, truth_root: Path, game_dirs: dict[str, str]
+):
+    """``inputs_for(model, game_id)`` over the gate's layout: the two named halves'
+    chains ``chain_root/<model>/<game_id>__h1|h2`` (both clips must exist), truth sets
+    ``truth_root/<game_id>__render_gate_truth``, and the game dir scoring reads."""
 
     def inputs_for(model: str, game_id: str) -> dict | None:
-        clips = sorted(clips_root.glob(f"{game_id}__h*.mp4"))
-        if not clips:
+        if game_id not in game_dirs:
+            return None
+        if not all((clips_root / f"{game_id}__{h}.mp4").exists() for h in HALVES):
             return None
         truth = truth_root / truth_set_name(game_id)
         if not (truth / "manifest.json").exists():
             return None
-        return score_inputs(truth, [chain_root / model / c.stem for c in clips])
+        return score_inputs(
+            truth, half_dirs(chain_root, model, game_id), game_dirs[game_id]
+        )
 
     return inputs_for

@@ -550,7 +550,7 @@ def cmd_score(a) -> None:
     # what this score was computed from, by content: each half's detector, selector,
     # detections and camera path (its chain_inputs.json, which must still match its outputs)
     # and the truth set; pool recomputes it and refuses a score whose inputs have changed
-    inputs = gv.score_inputs(truth, [Path(w) for w in a.work_dir])
+    inputs = gv.score_inputs(truth, [Path(w) for w in a.work_dir], a.game_dir)
     if inputs is None:
         raise SystemExit(
             "a chain is unfinished, unbound (no chain_inputs.json) or no longer matches its "
@@ -782,7 +782,7 @@ def require_current(scores: list[tuple[str, dict]]) -> None:
             raise SystemExit(
                 f"{p}: the truth set changed since this score ({td}); re-score"
             )
-        cur = gv.score_inputs(Path(td), [Path(w) for w in wds])
+        cur = gv.score_inputs(Path(td), [Path(w) for w in wds], gd)
         if cur is not None:
             require_chains_of(r["model"], cur)
         if cur != r["inputs"]:

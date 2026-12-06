@@ -2397,6 +2397,8 @@ def test_pool_refuses_a_score_whose_truth_or_chain_changed_or_that_scored_few_la
     gd.mkdir()
     (gd / "game.json").write_text(json.dumps({"game_id": GAME, "segments": _segs()}))
     gj = json.loads((gd / "game.json").read_text())
+    m = json.loads((truth / "manifest.json").read_text())
+    (truth / "manifest.json").write_text(json.dumps({**m, "clip": str(gd)}))
     _, rec = rg.load_truth_set(truth, GAME, _segs(), gj=gj)  # as score records it
     wd = tmp_path / "chain" / "B" / f"{GAME}__h1"
     wd.mkdir(parents=True)
@@ -2404,10 +2406,21 @@ def test_pool_refuses_a_score_whose_truth_or_chain_changed_or_that_scored_few_la
     (wd / "trajectory.json").write_text("{}")
     (wd / "camera_path.json").write_text("cam")
     (wd / "gate_clip.json").write_text(json.dumps({"g_offset": 0}))
-    gv.write_chain_record(
-        wd,
-        {"model": "B", "selector_path": None, "selector_sha256": None, "zoom": None},
-    )
+    # a game is scored on its two named halves (round-7 review)
+    pair = [wd, wd.with_name(f"{GAME}__h2")]
+    pair[1].mkdir()
+    for f in wd.iterdir():
+        (pair[1] / f.name).write_bytes(f.read_bytes())
+    for w in pair:
+        gv.write_chain_record(
+            w,
+            {
+                "model": "B",
+                "selector_path": None,
+                "selector_sha256": None,
+                "zoom": None,
+            },
+        )
     s = {
         "model": "B",
         "game_id": GAME,
@@ -2416,8 +2429,8 @@ def test_pool_refuses_a_score_whose_truth_or_chain_changed_or_that_scored_few_la
         "min_labels": 200,
         "game_dir": str(gd),
         "truth_dir": str(truth),
-        "work_dirs": [str(wd)],
-        "inputs": gv.score_inputs(truth, [wd]),
+        "work_dirs": [str(w) for w in pair],
+        "inputs": gv.score_inputs(truth, pair, gd),
     }
     rg.require_current([("s", s)])  # current: pooled
     unbound = {k: v for k, v in s.items() if k not in ("inputs", "work_dirs")}
@@ -2442,20 +2455,37 @@ def test_pool_refuses_a_score_whose_truth_or_chain_changed_or_that_scored_few_la
         "gate_clip.json",
     ):
         (wd2 / f).write_bytes((wd / f).read_bytes())
-    gv.write_chain_record(
-        wd2,
-        {
-            "model": "B_selB",
-            "selector_path": None,
-            "selector_sha256": None,
-            "zoom": None,
-        },
+    pair2 = [wd2, wd2.with_name(f"{GAME}__h2")]
+    pair2[1].mkdir()
+    for f in wd2.iterdir():
+        (pair2[1] / f.name).write_bytes(f.read_bytes())
+    # a release arm's chain names its published selector, under the current exclusion list
+    pub = tmp_path / "selector_humanonly_B.npz"
+    pub.write_bytes(b"sel")
+    pub.with_suffix(".complete.json").write_text(
+        json.dumps(
+            {
+                "selector_sha256": gv.sha256_file(pub),
+                "excluded_targets_sha256": gv._exclusions_sha256(),
+            }
+        )
     )
+    for w in pair2:
+        gv.write_chain_record(
+            w,
+            {
+                "model": "B_selB",
+                "selector_path": str(pub),
+                "selector_sha256": gv.sha256_file(pub),
+                "selector_source": str(pub),
+                "zoom": None,
+            },
+        )
     rel = {
         **s,
         "model": "B_selB",
-        "work_dirs": [str(wd2)],
-        "inputs": gv.score_inputs(truth, [wd2]),
+        "work_dirs": [str(w) for w in pair2],
+        "inputs": gv.score_inputs(truth, pair2, gd),
     }
     with pytest.raises(SystemExit, match="a sample of 2 frames, not 200"):
         rg.require_current([("s", rel)])

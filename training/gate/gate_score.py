@@ -67,7 +67,7 @@ GAMES = [
 ]
 assert tuple(g for g, _ in GAMES) == gv.GAME_IDS and SELECTABLE == gv.SELECTABLE
 GDIR = dict(GAMES)
-INPUTS_FOR = gv.gate_inputs_for(CHAIN, CLIPS, FL)
+INPUTS_FOR = gv.gate_inputs_for(CHAIN, CLIPS, FL, GDIR)
 SCORER_SHA = gv.sha256_json(
     {
         "gate_score": gv.sha256_file(__file__),
@@ -137,11 +137,8 @@ def parked(failed: Path, gid, cur) -> bool:
 
 
 def chain_wds(model, gid):
-    clips = sorted(CLIPS.glob(f"{gid}__h*.mp4"))
-    wds = [CHAIN / model / c.stem for c in clips]
-    return (
-        wds if clips and all((w / "camera_path.json").exists() for w in wds) else None
-    )
+    wds = gv.half_dirs(CHAIN, model, gid)  # both halves, by name
+    return wds if all((w / "camera_path.json").exists() for w in wds) else None
 
 
 def gpu_queue_running():
@@ -176,7 +173,7 @@ def score_one(model, gid, cur):
     started_on = truth_labels_sha(gid)  # before the score reads anything
     out = SCORES / gv.score_filename(model, gid)
     tmp = SCORES / (out.name + ".tmp")
-    wds = [CHAIN / model / c.stem for c in sorted(CLIPS.glob(f"{gid}__h*.mp4"))]
+    wds = gv.half_dirs(CHAIN, model, gid)
     lf = GATE / "logs" / f"score_{model}_{gid}.log"
     lf.parent.mkdir(exist_ok=True)
     with open(lf, "w", encoding="utf-8") as fh:
