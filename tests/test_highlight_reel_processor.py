@@ -1871,6 +1871,10 @@ def test_the_render_identity_ignores_source_times_and_follows_the_renderer(
     os.utime(source, (1, 1))
     source.write_bytes(b"xy")
     assert hrp.render_identity(clips, offsets) == first
+    renamed = tmp_path / "renamed-game-raw.mp4"
+    assert hrp.render_identity([(clips[0][0], str(renamed))], offsets) == first
+    full_field = {**clips[0][0], "video_type": next(iter(hrp._FULL_FIELD_TYPES))}
+    assert hrp.render_identity([(full_field, str(source))], offsets) != first
     assert (
         hrp.render_identity([({**clips[0][0], "end": 6.0}, str(source))], offsets)
         != first

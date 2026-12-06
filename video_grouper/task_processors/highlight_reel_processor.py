@@ -122,16 +122,19 @@ RENDER_VERSION = "stream-copy-1"
 
 
 def render_identity(resolved_sources: list[tuple[dict, str]], extract_offsets) -> str:
-    """What this render makes: each clip, where it's cut, from which kind of source file, and
-    the renderer. Not the source's size or time: a receipt keyed on those was taken for
-    absent when a source was touched, and an accepted upload uploaded again."""
+    """What this render makes: each clip (its id names its recording), where it's cut, which
+    kind of source it is cut from (the full-field video or the broadcast one), and the renderer.
+    Not the source's path, size or time: a recording renamed or rendered again would look like
+    another render, and an upload YouTube already has would be made again."""
     parts = [
         [
             str(clip.get("id")),
             *(round(float(x), 3) for x in extract_offsets(clip)),
-            os.path.basename(source),
+            "full-field"
+            if clip.get("video_type") in _FULL_FIELD_TYPES
+            else "broadcast",
         ]
-        for clip, source in resolved_sources
+        for clip, _source in resolved_sources
     ]
     digest = hashlib.sha256(json.dumps([RENDER_VERSION, parts]).encode("utf-8"))
     return digest.hexdigest()[:16]
