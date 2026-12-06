@@ -396,6 +396,10 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     near-empty CLEAN set.
   - A `detr_arms` run whose tiles changed during training writes `REJECTED.txt` beside the
     checkpoint and exits non-zero.
+  - **When to rebuild (Orchestrator, 2026-12-06):** both rebuilds are approved but done lazily.
+    The owner of the step that consumes the file re-links it, or rebuilds the benchmark, the
+    next time that step needs it, inside that step's deploy plan, with the rebuild's record
+    shown. No standalone rebuild runs on the server while the release gate is running.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
