@@ -132,13 +132,11 @@ DirectML combined with another GPU provider). For **ball detection**, when the r
 provider does not run, the dashboard banner, the NTFY alert and `detections.json` say CPU
 (DECISIONS 2026-12-04). The field outline and phase models only log their provider.
 
-**Docker on Linux has a gap (found 2026-12-05, before this change):** the onnxruntime-gpu 1.24.4
-Linux wheel contains no cuDNN (its zip listing: the CUDA provider, 350 MB, the core library and
-the Python module), and the image installs only the CUDA runtime and cuBLAS. So on an NVIDIA host
-the CUDA provider most likely cannot load and detection runs on the CPU, which the ball-detection
-fallback report would show. Fix after a check on an NVIDIA Linux host: add cuDNN 9 (at most 9.5.x
-for Pascal cards, DECISIONS 2026-12-04) and cuFFT to the image, then confirm the placement is on
-CUDA.
+**Docker on Linux (fixed 2026-12-05):** the onnxruntime-gpu 1.24.4 Linux wheel contains no cuDNN,
+cuFFT or cuRAND (its zip listing: the CUDA provider, the core library and the Python module), and
+the image installed only the CUDA runtime and cuBLAS, so the CUDA provider could not load. The image
+now copies in only the library files the provider needs, and its build fails on any unresolved
+library. Still to do: a run on an NVIDIA host confirming the detection nodes are placed on CUDA.
 
 **Next, in order:**
 

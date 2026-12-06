@@ -6,10 +6,9 @@
 #
 # Sized down by basing on the `:base` CUDA image (driver stub + apt repo
 # config only, no actual CUDA libs) and apt-installing only the specific
-# runtime libraries onnxruntime-gpu needs: cudart and cublas. cuDNN is NOT
-# in the ORT wheel (1.24.4's zip listing has no cudnn library) and not
-# installed here, so the CUDA provider most likely falls back to the CPU;
-# see .claude/plans/hardware-acceleration/PLAN.md section 3.
+# runtime libraries onnxruntime-gpu needs: cudart and cublas from apt, and
+# cuDNN, cuFFT and cuRAND copied file by file from the `cudalibs` stage below
+# (the ORT wheel bundles none of them; its CUDA provider links all of them).
 
 ARG CUDA_BASE=nvidia/cuda:12.6.3-base-ubuntu22.04
 ARG PYTHON_VERSION=3.13
@@ -80,6 +79,38 @@ RUN uv venv /tmp/native-build --python /usr/bin/python${PYTHON_VERSION} && \
     /tmp/native-build/bin/python build_native_loader.py build_ext --inplace && \
     ls video_grouper/ball_tracking/_secure_loader_native*.so
 
+# ─── CUDA provider libraries ──────────────────────────────────────────
+# onnxruntime-gpu's CUDA provider (libonnxruntime_providers_cuda.so) links
+# libcudnn.so.9, libcufft.so.11 and libcurand.so.10; without any one of them
+# the provider does not load and every model runs on the CPU. The apt
+# packages hold ~1.2 GB, so this stage installs them and keeps only the files
+# the provider uses:
+#   - cuDNN 9.5.1, the last 9.x line that supports Pascal GPUs (GTX 10-series;
+#     training/docs/DECISIONS.md, 2026-12-04). libcudnn.so.9 is a small shim
+#     that opens its sub-libraries by name. libcudnn_adv (234 MB: RNN and
+#     attention, which our convolutional models do not use) is left out, and
+#     libnvrtc is not installed, so cuDNN uses its precompiled engines.
+#   - libcufft.so.11 and libcurand.so.10 (linked by the provider, ~360 MB).
+# `cp -L` stores each library under its soname as a real file.
+FROM ${CUDA_BASE} AS cudalibs
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        libcudnn9-cuda-12=9.5.1.17-1 \
+        libcufft-12-6=11.3.0.4-1 \
+        libcurand-12-6=10.3.7.77-1 && \
+    mkdir /ort-cuda && \
+    for lib in libcudnn.so.9 libcudnn_graph.so.9 libcudnn_ops.so.9 \
+               libcudnn_cnn.so.9 libcudnn_heuristic.so.9 \
+               libcudnn_engines_precompiled.so.9 \
+               libcudnn_engines_runtime_compiled.so.9 \
+               libcufft.so.11 libcurand.so.10; do \
+        src=$(find / -xdev -name "$lib" 2>/dev/null | head -n 1); \
+        [ -n "$src" ] || { echo "missing $lib"; exit 1; }; \
+        cp -L "$src" /ort-cuda/ || exit 1; \
+    done && \
+    ls -la /ort-cuda
+
 # ─── Runtime ──────────────────────────────────────────────────────────
 FROM ${CUDA_BASE} AS runtime
 
@@ -91,7 +122,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Install only what's needed at runtime:
 #   - python interpreter (deadsnakes)
 #   - cuda-cudart-12-6 (CUDA runtime API — required by onnxruntime-gpu)
-#   - libcublas-12-6 (BLAS for matmul; cuDNN is not installed, see the header)
+#   - libcublas-12-6 (cuBLAS and cuBLASLt; cuDNN, cuFFT and cuRAND come from
+#     the cudalibs stage)
 # software-properties-common is purged after we're done with the PPA.
 # PyAV bundles libavcodec/libavformat — no system ffmpeg needed.
 RUN apt-get update && \
@@ -115,6 +147,27 @@ COPY video_grouper/ /app/video_grouper/
 COPY --from=native /app/video_grouper/ball_tracking/_secure_loader_native*.so /app/video_grouper/ball_tracking/
 
 ENV PATH="/app/.venv/bin:${PATH}"
+
+COPY --from=cudalibs /ort-cuda/ /usr/local/lib/ort-cuda/
+RUN echo /usr/local/lib/ort-cuda > /etc/ld.so.conf.d/ort-cuda.conf && ldconfig
+
+# Fail the image build if the CUDA provider could not load. Every library it
+# links must resolve (libcuda.so.1, the driver, is not linked: it is opened at
+# run time from the host), and the cuDNN sub-libraries its shim opens by name
+# must be present. This needs no GPU; whether a model then runs on CUDA is
+# checked on an NVIDIA host (docs/docker/README.md, "Verify it actually
+# loaded the model and picked the right execution provider").
+RUN cuda_ep=$(python -c "import onnxruntime, pathlib; print(pathlib.Path(onnxruntime.__file__).parent / 'capi' / 'libonnxruntime_providers_cuda.so')") && \
+    ldd "$cuda_ep" && \
+    if ldd "$cuda_ep" | grep -q "not found"; then echo "CUDA provider has unresolved libraries"; exit 1; fi && \
+    for lib in libcudnn_graph.so.9 libcudnn_ops.so.9 libcudnn_cnn.so.9 \
+               libcudnn_heuristic.so.9 libcudnn_engines_precompiled.so.9; do \
+        ldconfig -p | grep -q "$lib" || { echo "cuDNN sub-library $lib missing"; exit 1; }; \
+    done && \
+    for lib in /usr/local/lib/ort-cuda/*; do \
+        if ldd "$lib" | grep -q "not found"; then ldd "$lib"; exit 1; fi; \
+    done && \
+    python -c "import onnxruntime as o; p = o.get_available_providers(); assert 'CUDAExecutionProvider' in p, p; print('providers:', p)"
 
 # Fail the image build if the service would fall back to the Python loader.
 RUN python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'compiled model loader missing from the image'; print('native loader:', s._native.__file__)"

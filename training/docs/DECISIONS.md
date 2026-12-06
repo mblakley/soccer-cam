@@ -36,9 +36,11 @@ outline asked only for CUDA and the phase model only for DirectML.
   adapter is the Microsoft Basic Render Driver (software) is reported as CPU: the DirectML provider
   rejects that adapter ("Specified display adapter handle is invalid", tried on this laptop) and
   ONNX Runtime falls back to the CPU at session creation.
-- **Docker on Linux is not fixed here.** The onnxruntime-gpu Linux wheel has no cuDNN, and the image
-  installs none, so its CUDA path most likely falls back to the CPU too (plan, section 3). Fix after
-  a check on an NVIDIA Linux host.
+- **Docker on Linux, fixed in a follow-up.** The onnxruntime-gpu Linux wheel has no cuDNN, cuFFT
+  or cuRAND (its CUDA provider links all three), and the image installed none, so its CUDA path
+  fell back to the CPU too. The image now copies in only the needed files: cuDNN 9.5.1 (the last
+  line for Pascal) without its RNN/attention library, cuFFT and cuRAND, about 0.95 GB unpacked
+  instead of the 1.2 GB packages. The image build fails if the provider has an unresolved library.
 
 **Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
 one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).
