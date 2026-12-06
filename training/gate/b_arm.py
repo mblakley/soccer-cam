@@ -408,8 +408,6 @@ def clips(run_dir, gid):
 
 def inframe(run_dir, gid, cands, selector, tag):
     """(k, n, scored-frames digest) of one arm on one fold game, from tile_policy_sim's integers."""
-    pol = run_dir / "full.jsonl"
-    pol.write_text('{"policy": "full"}\n')
     extra = ["--stride-sub", "2"] if cands.startswith("dump:") else []
     txt = run(
         [
@@ -418,8 +416,7 @@ def inframe(run_dir, gid, cands, selector, tag):
             str(FIT[gid]),
             "--cands",
             cands,
-            "--inframe-policies",
-            str(pol),
+            "--inframe-full",
             "--selector",
             selector,
             "--clip-meta",

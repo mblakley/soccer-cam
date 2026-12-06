@@ -1153,6 +1153,12 @@ def _main():
     )
     ap.add_argument("--inframe-n", type=int, default=40)
     ap.add_argument(
+        "--inframe-full",
+        action="store_true",
+        help="in frame for the full-frame policy only (every tile, no routing): no grid "
+        "output, no tracker step (a selector's fold score, b_arm choose)",
+    )
+    ap.add_argument(
         "--inframe-settings",
         default=None,
         help="a `decide` record: replay exactly its settings (full frame, adopted) in frame, "
@@ -1207,14 +1213,16 @@ def _main():
         raise SystemExit("--expect-grid needs --expect-cands-sha and no --range")
     if (a.lr_modes or a.lr_propose_only) and a.lr_cost is None:
         raise SystemExit("--lr-modes / --lr-propose-only need an explicit --lr-cost")
-    if (a.inframe_policies or a.inframe_settings) and not a.selector:
+    if (a.inframe_policies or a.inframe_settings or a.inframe_full) and not a.selector:
         raise SystemExit("in-frame scoring needs --selector (no default selector)")
-    if a.inframe_policies and a.inframe_settings:
-        raise SystemExit("--inframe-policies or --inframe-settings, not both")
+    if sum(map(bool, (a.inframe_policies, a.inframe_settings, a.inframe_full))) > 1:
+        raise SystemExit(
+            "one of --inframe-policies, --inframe-settings or --inframe-full, not several"
+        )
     if (
         (a.lr_cost is not None or a.lr_propose_only)
         and not a.lr_modes
-        and not (a.inframe_policies or a.inframe_settings)
+        and not (a.inframe_policies or a.inframe_settings or a.inframe_full)
     ):
         raise SystemExit("--lr-cost / --lr-propose-only need --lr-modes (and --lowres)")
 
@@ -1540,6 +1548,8 @@ def _main():
             raise SystemExit(
                 f"{a.inframe_settings}: a setting carries non-setting keys"
             )
+    if a.inframe_full:
+        pols = [{"policy": "full"}]
     if a.inframe_policies:
         # the full-frame row plus the --inframe-n cheapest tracker-qualifying settings, chosen
         # here by the rule (EXP-BALL-75), never hand-picked
@@ -1602,7 +1612,7 @@ def _main():
         )
         return a
 
-    if a.inframe_policies or a.inframe_settings:
+    if a.inframe_policies or a.inframe_settings or a.inframe_full:
         inframe(
             a,
             gj,

@@ -142,6 +142,14 @@ def require_published_run(
         got = {f: file_sha256(f) for f in sorted(p.rglob("*")) if f.is_file()}
     if not any(f.suffix in WEIGHT_SUFFIXES for f in got):
         raise SystemExit(f"{weights}: no weights file there")
+    if any(f.suffix in WEIGHT_SUFFIXES and f.stat().st_size == 0 for f in got):
+        raise SystemExit(f"{weights}: an empty weights file; refusing")
+    # the run was trained under the CURRENT exclusion list, or it is not loaded
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    dd.require_exclusion_record(
+        rec.get("excluded_targets"), f"published run {run} (weights {weights})"
+    )
     for f, digest in got.items():
         rel = f.relative_to(run).as_posix()
         if cks.get(rel) != digest:
@@ -197,6 +205,29 @@ def checked_weights(weights) -> Iterator[tuple[str, str]]:
         yield str(dst), digest
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# transformers models that load by hub id: the library's pretrained bases (never trained on our
+# data). Any other source is a published run's ``save_pretrained`` directory.
+PRETRAINED_HUB_MODELS = ("ustc-community/dfine-small-coco",)
+
+
+@contextmanager
+def checked_model_source(src: str) -> Iterator[str]:
+    """What a transformers ``from_pretrained`` may read: a hub id in
+    ``PRETRAINED_HUB_MODELS``, or a published run's directory as a private copy of its checked
+    bytes (:func:`checked_weights`; the processor config included, so nothing read between
+    the check and the load can differ)."""
+    if src in PRETRAINED_HUB_MODELS:
+        yield src
+        return
+    if not Path(src).exists():
+        raise SystemExit(
+            f"{src}: not a known pretrained model id ({', '.join(PRETRAINED_HUB_MODELS)}) and "
+            "no such directory"
+        )
+    with checked_weights(src) as (path, _digest):
+        yield path
 
 
 # the ball gate's three games (EXP-BALL-75/-79): never in any training or validation split
@@ -772,13 +803,15 @@ def cmd_train_dfine(a) -> None:
     torch.manual_seed(0)
     dev = a.device
     _, data = verify_tile_manifest(Path(a.tiles))  # exclusion ruling, gate games
-    proc = AutoImageProcessor.from_pretrained(a.base_model)
-    model = AutoModelForObjectDetection.from_pretrained(
-        a.base_model,
-        id2label={0: "ball"},
-        label2id={"ball": 0},
-        ignore_mismatched_sizes=True,
-    ).to(dev)
+    # a pretrained hub base, or a published run (its private checked copy)
+    with checked_model_source(a.base_model) as base:
+        proc = AutoImageProcessor.from_pretrained(base)
+        model = AutoModelForObjectDetection.from_pretrained(
+            base,
+            id2label={0: "ball"},
+            label2id={"ball": 0},
+            ignore_mismatched_sizes=True,
+        ).to(dev)
     tiles = Path(a.tiles)
     d = data["train"]
     anns: dict[int, list] = {}
@@ -1502,7 +1535,10 @@ def train_on_unchanged_tiles(train, a) -> None:
         err = None
     if not why:
         cks = checkpoint_digests(staging)
-        if not any(Path(k).suffix in WEIGHT_SUFFIXES for k in cks):
+        if not any(
+            Path(k).suffix in WEIGHT_SUFFIXES and (staging / k).stat().st_size > 0
+            for k in cks
+        ):
             why, err = "the trainer wrote no checkpoint", None
     if why:
         shutil.rmtree(copy, ignore_errors=True)
@@ -1521,6 +1557,8 @@ def train_on_unchanged_tiles(train, a) -> None:
                     "manifest_annotations_sha256": before.get("annotations_sha256"),
                     "manifest_images_sha256": before.get("images_sha256"),
                     "checkpoints": cks,
+                    # the list its tiles were built under (the reader re-checks it)
+                    "excluded_targets": before.get("excluded_targets"),
                     "private_paths": {"tiles": str(copy), "out": str(staging)},
                 },
                 indent=1,

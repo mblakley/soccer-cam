@@ -234,6 +234,10 @@ def main() -> None:
         flush=True,
     )
 
+    if Path(args.out).exists():  # before the long build, not after it
+        raise SystemExit(
+            f"{args.out} exists: a store is never changed after it is built; use a new --out"
+        )
     excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
         cfgs,
@@ -247,22 +251,44 @@ def main() -> None:
         raise SystemExit("no games produced labels")
     val_ids = {g["game_id"] for g in games if g.get("split") == "val"}
 
+    import shutil  # noqa: PLC0415
+
+    from training.data_prep import store_versions as sv
     from training.data_prep.heatmap_dataset import build_heatmap_crops
 
-    summary = build_heatmap_crops(
-        games,
+    # a new store, built once: staged, then published; never written over (round 8)
+    staging = sv.staging_for(args.out)
+    prov = dd.NON_CLEAN if args.allow_reference_track else dd.CLEAN
+    try:
+        summary = build_heatmap_crops(
+            games,
+            staging,
+            crop=args.crop,
+            sigma=args.sigma,
+            val_game_ids=val_ids,
+            target_width=args.target_width,
+            hwaccel=not args.no_hwaccel,
+            stabilize=args.stabilize,
+            geo_channel=args.geo_channel,
+            mask_line_margin_balls=args.mask_line_margin_balls,
+            mask_clip_far_wedge=args.mask_clip_far_wedge,
+            excluded_targets=excl.summary(),
+            provenance=prov,
+        )
+        built = json.loads((staging / "index.json").read_text())
+        dd.require_store_exclusions(built, f"crop store {args.out} (as built)")
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    sv.publish_store(
+        staging,
         args.out,
-        crop=args.crop,
-        sigma=args.sigma,
-        val_game_ids=val_ids,
-        target_width=args.target_width,
-        hwaccel=not args.no_hwaccel,
-        stabilize=args.stabilize,
-        geo_channel=args.geo_channel,
-        mask_line_margin_balls=args.mask_line_margin_balls,
-        mask_clip_far_wedge=args.mask_clip_far_wedge,
-        excluded_targets=excl.summary(),
-        provenance=dd.NON_CLEAN if args.allow_reference_track else dd.CLEAN,
+        {
+            "lineage": dd.CLEAN,
+            "provenance": prov,
+            "builder": "build_reference_label_dataset",
+            "excluded_targets": excl.summary(),
+        },
     )
     print("\nDATASET:", summary, flush=True)
 
