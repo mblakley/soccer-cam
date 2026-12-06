@@ -3913,3 +3913,10 @@ def test_far_label_verdicts_on_a_listed_frame_are_dropped_whatever_they_say(tmp_
     ):
         src = Path(f).read_text(encoding="utf-8")
         assert src.count("filter_set_clicks(") == src.count("set_frame_map("), f
+    # the gate's truth reader applies the frame rule itself (its own test), so it says so
+    rg_src = Path("training/cli/render_gate.py").read_text(encoding="utf-8")
+    assert rg_src.count("filter_set_clicks(") == 1
+    assert (
+        "dd.CALLER_APPLIES_FRAME_RULE" in rg_src
+        and "listed_frame_rows_dropped" in rg_src
+    )

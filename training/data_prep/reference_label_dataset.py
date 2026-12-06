@@ -1053,8 +1053,10 @@ class TargetExclusions:
             # a listed verdict of any action (not_visible has no point) copied here: same time
             at_time = any(_same_time(c.get("submitted_at"), t) for t in times)
             # any verdict on a listed frame, whatever its action, point or time
-            at_frame = bool(listed_frames) and (
-                frame_map(int(c["frame_idx"])) in listed_frames
+            at_frame = (
+                bool(listed_frames)
+                and frame_map is not CALLER_APPLIES_FRAME_RULE
+                and frame_map(int(c["frame_idx"])) in listed_frames
             )
             if at_point or at_time or at_frame:
                 n += 1
@@ -1432,6 +1434,13 @@ def set_game_json_path(manifest: dict) -> Path | None:
     if not cp.is_absolute():
         return None
     return (cp if cp.is_dir() else cp.parent) / "game.json"
+
+
+# ``filter_set_clicks(..., frame_map=CALLER_APPLIES_FRAME_RULE)``: the caller drops verdicts on
+# listed frames itself, after this call, from its own verified seg/f mapping (render_gate's
+# truth sets: game.json offsets checked row by row, a frame-less manifest refused). The filter
+# then applies only the name, point and time rules, so what it drops is a copy.
+CALLER_APPLIES_FRAME_RULE = object()
 
 
 def set_frame_map(manifest: dict, read=None):
