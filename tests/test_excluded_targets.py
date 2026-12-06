@@ -241,7 +241,7 @@ def test_listed_game_without_labels_file_hard_fails(tmp_path):
 
 def _cfg(tmp_path, rows):
     dets = tmp_path / "dets.jsonl"
-    dets.write_text("")
+    dets.write_text(json.dumps(dd.linked_meta(GAME, True)) + "\n")
     return {
         "game_id": GAME,
         "video": str(tmp_path / "v.mp4"),
@@ -282,6 +282,9 @@ def test_builder_applies_the_committed_list_by_default(tmp_path):
            "p": [r["x"], r["y"]]}  # fmt: skip
     cfg = _cfg(tmp_path, [row])
     cfg["game_id"] = r["game_id"]
+    Path(cfg["detections"]).write_text(
+        json.dumps(dd.linked_meta(r["game_id"], True)) + "\n"
+    )
     cfg["segments"] = [{"seg": r["seg"], "global_offset": 0}]
     # the game's other listed rows are absent from this fixture: drift, so a hard fail
     n_listed = sum(t["game_id"] == r["game_id"] for t in rows)
@@ -420,7 +423,9 @@ def test_a_linked_label_on_a_listed_frame_is_dropped(tmp_path):
     )
     cfg = _cfg(tmp_path, [_row(f=10), _row(f=11, a="not_visible")])
     (tmp_path / "dets.jsonl").write_text(
-        "".join(
+        json.dumps(dd.linked_meta(GAME, True))
+        + "\n"
+        + "".join(
             json.dumps(
                 {
                     "seg": SEG,
@@ -815,10 +820,14 @@ def test_the_default_list_reloads_when_the_file_changes(tmp_path, monkeypatch):
 # --- a person's verdict behind every linked label (orchestrator, 2026-12-05) -------------------
 
 
-def _linked_game(tmp_path, rows):
+def _linked_game(tmp_path, rows, meta=True):
+    """A game whose detections file is linked labels; ``meta`` = the linker's producer record."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     det = tmp_path / "linked.jsonl"
-    det.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    head = [dd.linked_meta(GAME, True)] if meta else []
+    det.write_text(
+        "".join(json.dumps(r) + "\n" for r in [*head, *rows]), encoding="utf-8"
+    )
     return {
         "game_id": GAME,
         "video": str(tmp_path / "v.mp4"),
@@ -1079,9 +1088,14 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     )  # fmt: skip
     clp.cmd_link(a)
     rows = [json.loads(ln) for ln in out.read_text().splitlines()]
-    assert [(r["f"], r["src"], r["verdict"]) for r in rows] == [
+    assert rows[0] == dd.linked_meta(GAME, True)
+    assert [(r["f"], r["src"], r["verdict"]) for r in rows[1:]] == [
         (20, "human", {"set": GAME + "__cleanlink_play", "ts": "T20"})
     ]
+    # what link wrote is what a --direct-labels build accepts
+    assert dd.load_confirmed_labels(out, {SEG: 0}, game_id=GAME) == {
+        20: [(5.0, 6.0, 1.0)]
+    }
 
 
 # --- legacy candidate dumps: evaluation may opt in, training never (Orchestrator, 2026-12-05) ---
@@ -1361,3 +1375,23 @@ def test_reference_rows_in_ball_labels_are_never_a_persons_labels(tmp_path):
     assert ex.summary()["non_human_label_rows_dropped_per_game"] == {GAME: 2}
     with pytest.raises(ValueError, match="only a person's"):
         dd.load_human_labels(p, {SEG: 0}, src="autocam")
+
+
+def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypatch):
+    # files from the linker before it checked each verdict's source look the same row by row
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    ok = {**_AUTO, "src": "human", "verdict": {"set": SET, "ts": "2026-07-02T10:00Z"}}
+    cfg = _linked_game(tmp_path / "old", [ok], meta=False)
+    with pytest.raises(dd.ExcludedTargetError, match="producer record"):
+        dd.load_confirmed_labels(cfg["detections"], {SEG: 0}, game_id=GAME)
+    cfg = _linked_game(tmp_path / "new", [ok])
+    with pytest.raises(dd.ExcludedTargetError, match="not 'heat__x'"):
+        dd.load_confirmed_labels(cfg["detections"], {SEG: 0}, game_id="heat__x")
+    unchecked = tmp_path / "unchecked.jsonl"
+    unchecked.write_text(
+        json.dumps(dd.linked_meta(GAME, False)) + "\n" + json.dumps(ok)
+    )
+    with pytest.raises(dd.ExcludedTargetError, match="producer record"):
+        dd.load_confirmed_labels(unchecked, {SEG: 0}, game_id=GAME)

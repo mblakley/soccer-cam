@@ -1644,6 +1644,8 @@ def cmd_link(a) -> None:
     dst = Path(a.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
     with dst.open("w") as fh:
+        # producer record: what a --direct-labels build requires (dd.load_confirmed_labels)
+        fh.write(json.dumps(dd.linked_meta(gj["game_id"], bool(a.verdicts))) + "\n")
         for g, (x, y, s) in sorted(labels.items()):
             i = max(k for k in range(len(inv)) if inv[k][0] <= g)
             fh.write(

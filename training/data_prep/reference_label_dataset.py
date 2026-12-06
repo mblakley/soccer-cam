@@ -126,6 +126,23 @@ def load_viewport(
     return out
 
 
+# The producer record ``clean_label_proposals link`` writes as a linked file's first line. Files
+# from the linker before it checked each verdict's ``source`` carry none and are refused.
+LINKED_SCHEMA = "linked_labels/2"
+
+
+def linked_meta(game_id: str, verdict_source_checked: bool) -> dict:
+    """The ``_meta`` first line of a linked-labels file."""
+    return {
+        "_meta": {
+            "schema": LINKED_SCHEMA,
+            "producer": "clean_label_proposals link",
+            "game_id": game_id,
+            "verdict_source_checked": verdict_source_checked,
+        }
+    }
+
+
 def load_confirmed_labels(
     jsonl_path,
     offsets: dict[str, int],
@@ -136,8 +153,13 @@ def load_confirmed_labels(
     ``{global_frame: [(x, y, 1.0)]}``. Every row must be backed by a recorded person verdict
     (``src`` ``human`` and ``verdict`` ``{set, ts}``); any other row (``src`` ``auto``: link
     run without ``--verdicts``), an unknown segment or a malformed line hard-fails. No model
-    output becomes a training target unseen (DECISIONS 2026-12-05 (g))."""
+    output becomes a training target unseen (DECISIONS 2026-12-05 (g)).
+
+    The first line must be the linker's producer record (:func:`linked_meta`): this schema,
+    ``verdict_source_checked`` true, and ``game_id`` matching when given. A file made before the
+    linker checked each verdict's ``source`` has none and must be re-linked."""
     out: dict[int, list[tuple]] = {}
+    meta_seen = False
     with open(jsonl_path, encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
             line = line.strip()
@@ -149,8 +171,28 @@ def load_confirmed_labels(
                 raise ExcludedTargetError(
                     f"{jsonl_path}: line {n} is not a JSON row"
                 ) from e
-            if "_meta" in o:
+            if not meta_seen:
+                m = o.get("_meta") if isinstance(o, dict) else None
+                if (
+                    not isinstance(m, dict)
+                    or m.get("schema") != LINKED_SCHEMA
+                    or m.get("verdict_source_checked") is not True
+                ):
+                    raise ExcludedTargetError(
+                        f"{jsonl_path}: no {LINKED_SCHEMA} producer record with "
+                        "verdict_source_checked (made before the linker checked each verdict's "
+                        "source); re-run clean_label_proposals link --verdicts"
+                    )
+                if game_id is not None and m.get("game_id") != game_id:
+                    raise ExcludedTargetError(
+                        f"{jsonl_path}: linked labels of {m.get('game_id')!r}, not {game_id!r}"
+                    )
+                meta_seen = True
                 continue
+            if "_meta" in o:
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n}: a second _meta line"
+                )
             v = o.get("verdict")
             if (
                 o.get("src") != "human"
@@ -173,6 +215,10 @@ def load_confirmed_labels(
                 )
             g = offsets[o["seg"]] + int(o["f"])
             out[g] = [(float(o["x"]), float(o["y"]), 1.0)]
+    if not meta_seen:
+        raise ExcludedTargetError(
+            f"{jsonl_path}: empty, with no {LINKED_SCHEMA} producer record; re-run link"
+        )
     return out
 
 
