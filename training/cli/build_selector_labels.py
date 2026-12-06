@@ -34,20 +34,15 @@ GOLD_TOL = 4
 
 
 def human_frames_off_grid(ef, balls, novis, play_ranges) -> list[int]:
-    """Person-labelled frames in active play that the dump does not hold exactly (sorted): every
-    ball frame, and every not-visible frame inside the ball labels' span (the span comes from
-    the labels, so a truncated dump cannot hide missing frames at either end). The same rule as
-    the gate branch's ``check_human_coverage``."""
+    """Person-labelled frames in active play that the dump does not hold exactly (sorted):
+    every ball frame and every not-visible frame, wherever it lies (one before the first ball
+    click included), so no in-play verdict can be off the grid."""
     grid = {int(g) for g in ef}
-    bs = {int(g) for g in balls}
 
     def in_play(g: int) -> bool:
         return any(lo <= g < hi for lo, hi in play_ranges) if play_ranges else True
 
-    need = set(bs)
-    if bs:
-        lo, hi = min(bs), max(bs)
-        need |= {int(g) for g in novis if lo <= int(g) <= hi}
+    need = {int(g) for g in balls} | {int(g) for g in novis}
     return sorted(g for g in need if in_play(g) and g not in grid)
 
 

@@ -135,21 +135,11 @@ def main() -> None:
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
     # the benchmark it is scored against is checked BEFORE anything is written: a refused
     # benchmark leaves no camera path behind
-    bench_path = gd / "viewport_benchmark.jsonl"
-    bench: dict[int, dict] | None = None
-    if not bench_path.exists() and not args.no_score:
-        raise SystemExit(
-            f"{gd.name}: no viewport_benchmark.jsonl to score against; build it, or pass "
-            "--no-score to plan without a score"
-        )
-    if bench_path.exists() and not args.no_score:
-        from training.cli.build_viewport_benchmark import read_benchmark
+    from training.cli.build_viewport_benchmark import scoring_benchmark
 
-        bench = {
-            int(r["g"]): r
-            for r in read_benchmark(bench_path, gd)
-            if r.get("tier") != "none"
-        }
+    bench = scoring_benchmark(
+        gd / "viewport_benchmark.jsonl", gd, opt_out=args.no_score, flag="--no-score"
+    )
     polygon = np.asarray(gj["field_polygon"], float)
     geom = build_field_geometry(polygon)
     seg0 = gj["segments"][0]

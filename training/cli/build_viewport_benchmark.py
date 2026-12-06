@@ -110,13 +110,55 @@ def read_benchmark(bench: Path, game_dir: Path) -> list[dict]:
     if meta.get("sha256") != hashlib.sha256(data).hexdigest():
         raise SystemExit(f"{bench}: changed since its record was written; rebuild it")
     dd.require_exclusion_record(meta.get("excluded_targets"), str(bench))
-    hb, hn = _person_labels(gd, gj, dd.TargetExclusions())
+    if meta.get("lineage") != dd.CLEAN:
+        # a cache built before this lineage may hold a listed frame in its AutoCam tier, and
+        # its human digest (rounded then) can equal today's: refused, never re-read
+        raise SystemExit(
+            f"{bench}: recorded before lineage {dd.CLEAN} (its AutoCam tier was not filtered "
+            "by the exclusion list); rebuild it with build_viewport_benchmark --force"
+        )
+    excl = dd.TargetExclusions()
+    hb, hn = _person_labels(gd, gj, excl)
     if meta.get("human_labels_sha256") != dd.human_labels_digest(hb, hn):
         raise SystemExit(
             f"{bench}: its human tier was not built from {game_id}'s current person labels "
             "(edited since, or built before they were recorded); rebuild it with --force"
         )
-    return [json.loads(ln) for ln in data.decode("utf-8").splitlines() if ln.strip()]
+    rows = [json.loads(ln) for ln in data.decode("utf-8").splitlines() if ln.strip()]
+    listed = excl.listed_frames(dd.seg_offsets(gj["segments"]))
+    bad = sorted(int(r["g"]) for r in rows if int(r["g"]) in listed)
+    if bad:
+        raise SystemExit(
+            f"{bench}: rows on frames the exclusion list names ({bad[:5]}); rebuild it with "
+            "build_viewport_benchmark --force"
+        )
+    return rows
+
+
+def scoring_benchmark(
+    bench: Path, game_dir: Path, *, opt_out: bool, flag: str
+) -> dict[int, dict] | None:
+    """The benchmark rows a scorer scores against (``{frame: row}``, tier ``none`` left out),
+    or None only when the operator opted out with ``flag``. A missing benchmark, or one with
+    no scorable row, is refused: a score must never silently become "no score"."""
+    if opt_out:
+        return None
+    if not bench.exists():
+        raise SystemExit(
+            f"{Path(game_dir).name}: no {bench.name} to score against; build it, or pass "
+            f"{flag} to run without benchmark scores"
+        )
+    rows = {
+        int(r["g"]): r
+        for r in read_benchmark(bench, game_dir)
+        if r.get("tier") != "none"
+    }
+    if not rows:
+        raise SystemExit(
+            f"{bench}: no scorable row (empty, or every row tier none); rebuild it, or pass "
+            f"{flag} to run without benchmark scores"
+        )
+    return rows
 
 
 def main() -> None:
@@ -195,6 +237,7 @@ def main() -> None:
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "human_labels_sha256": dd.human_labels_digest(hb, hn),
                 "excluded_targets": excl.summary(),
+                "lineage": dd.CLEAN,
             },
             indent=1,
         ),

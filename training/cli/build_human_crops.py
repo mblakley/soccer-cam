@@ -21,9 +21,70 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import zlib
 from pathlib import Path
 
 import numpy as np
+
+# a set whose clip is smaller is a stub or non-game footage (house/camera tests), never trained on
+MIN_CLIP_BYTES = 200 * 1024 * 1024
+
+# Only verdicts that assert "no game ball in this crop" make a negative: ``not_visible`` (no game
+# ball visible in the frame). ``none`` leaves the ball unjudged (only decoys marked);
+# ``obscured`` marks a HIDDEN ball, present at its point; ``out_of_play`` allows a ball on the
+# field during a stoppage. None of these is a verified negative (DECISIONS 2026-12-05 (g)).
+NEGATIVE_ACTIONS = ("not_visible",)
+
+
+def point_in_polygon(x: float, y: float, p) -> bool:
+    """Even-odd rule: is ``(x, y)`` inside the polygon ``p`` (N x 2)?"""
+    inside = False
+    n = len(p)
+    for i in range(n):
+        (x1, y1), (x2, y2) = p[i], p[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def random_point_in_polygon(poly, rng) -> tuple[float, float]:
+    """A uniformly random point inside ``poly`` (source pixels), by rejection sampling."""
+    p = np.asarray(poly, float)
+    lo, hi = p.min(axis=0), p.max(axis=0)
+    for _ in range(10_000):
+        x, y = rng.uniform(lo[0], hi[0]), rng.uniform(lo[1], hi[1])
+        if point_in_polygon(x, y, p):
+            return float(x), float(y)
+    raise SystemExit(
+        f"no point found inside the field polygon {p.tolist()} (degenerate polygon?)"
+    )
+
+
+def plan_crops(labels, poly, rng) -> tuple[dict[int, tuple[float, float, bool]], dict]:
+    """What to emit per labelled frame: ``{frame: (source_x, source_y, is_positive)}``, and the
+    count of verdicts skipped per action. A crop is centred ONLY on a person's point or on a
+    random point inside the field polygon: never on a hint (a model's position). A positive is
+    a ``ball`` verdict with the person's point; a negative is a ``NEGATIVE_ACTIONS`` verdict,
+    at the person's point if they gave one, else at a random in-field point."""
+    want: dict[int, tuple[float, float, bool]] = {}
+    skipped: dict[str, int] = {}
+    for r in labels:
+        fi = int(r["frame_idx"])
+        a = r.get("action")
+        has_pt = r.get("x") is not None and r.get("y") is not None
+        if a == "ball" and has_pt:
+            want[fi] = (float(r["x"]), float(r["y"]), True)
+        elif a in NEGATIVE_ACTIONS:
+            cx, cy = (
+                (float(r["x"]), float(r["y"]))
+                if has_pt
+                else random_point_in_polygon(poly, rng)
+            )
+            want[fi] = (cx, cy, False)
+        else:
+            key = f"{a}" if a != "ball" else "ball without a point"
+            skipped[key] = skipped.get(key, 0) + 1
+    return want, skipped
 
 
 def main() -> None:
@@ -64,11 +125,14 @@ def main() -> None:
     crops.mkdir(parents=True, exist_ok=True)
     # index.json is {"summary": {...}, "items": [...]}; keep the summary, append to items.
     idx_obj = json.loads((out / "index.json").read_text())
+    from training.data_prep import reference_label_dataset as dd
+
+    # the store as it stands must pass the trainer's check: an append never certifies an
+    # earlier item that changed since its round recorded it
+    dd.require_store_exclusions(idx_obj, f"store {out} (before human crops)")
     items = idx_obj["items"]
     if not (out / "index.orig_prehuman.json").exists():
         (out / "index.orig_prehuman.json").write_text(json.dumps(idx_obj))
-
-    from training.data_prep import reference_label_dataset as dd
 
     # the exclusion list applies to these clicks too (they bypass load_human_labels);
     # its record is appended to the index and checked by the trainer (DECISIONS 2026-12-05 (g))
@@ -77,6 +141,8 @@ def main() -> None:
     half = args.crop // 2
     fld = Path(args.far_label_dir)
     totals = {"pos": 0, "neg": 0}
+    skipped_actions: dict[str, int] = {}
+    sets_skipped: dict[str, str] = {}  # recorded in the round, never only logged
     for sd in sorted(fld.iterdir()):
         if not sd.is_dir() or excl.search(sd.name):
             continue
@@ -100,7 +166,6 @@ def main() -> None:
                 flush=True,
             )
             continue
-        MIN_CLIP_BYTES = 200 * 1024 * 1024
         if clip_p.stat().st_size < MIN_CLIP_BYTES:
             mb = clip_p.stat().st_size // (1024 * 1024)
             print(
@@ -114,24 +179,14 @@ def main() -> None:
         if not labels:
             continue
         poly = m["polygon"]
-        hint = {
-            int(f["frame_idx"]): (f.get("hint_x"), f.get("hint_y")) for f in m["frames"]
-        }
-        # what to emit per labeled frame: (source_x, source_y, is_positive)
-        want: dict[int, tuple] = {}
-        for r in labels:
-            fi = int(r["frame_idx"])
-            a = r.get("action")
-            if a == "ball" and r.get("x") is not None:
-                want[fi] = (float(r["x"]), float(r["y"]), True)
-            else:  # obscured / not_visible / out_of_play -> negative
-                if r.get("x") is not None:
-                    cx, cy = float(r["x"]), float(r["y"])
-                elif hint.get(fi) and hint[fi][0] is not None:
-                    cx, cy = float(hint[fi][0]), float(hint[fi][1])
-                else:
-                    continue
-                want[fi] = (cx, cy, False)
+        # the set's own seed: a rebuild places its random negatives identically
+        rng = np.random.default_rng(zlib.crc32(sd.name.encode("utf-8")))
+        try:
+            want, skipped = plan_crops(labels, poly, rng)
+        except SystemExit as e:  # e.g. a degenerate field polygon: the set adds nothing
+            sets_skipped[sd.name] = f"{e}"
+            print(f"  SKIP {sd.name}: {e}", flush=True)
+            continue
         if not want:
             continue
 
@@ -159,6 +214,8 @@ def main() -> None:
         band_gray: dict[int, np.ndarray] = {}
         stab = BandStabilizer() if args.stabilize else None
         n = 0
+        set_items: list[dict] = []
+        set_totals = {"pos": 0, "neg": 0}
         try:
             for f, img in iter_frames_from_segments(
                 game_dir, segments, band_globals, vrot, hwaccel=not args.no_hwaccel
@@ -191,7 +248,7 @@ def main() -> None:
                     tag = "hpos" if is_pos else "hneg"
                     fn = f"human_{sd.name}_f{f:06d}_{tag}.npy"
                     np.save(crops / fn, stack)
-                    items.append(
+                    set_items.append(
                         {
                             "file": fn,
                             "x": round(float(lx), 1) if is_pos else None,
@@ -200,15 +257,25 @@ def main() -> None:
                         }
                     )
                     n += 1
-                    totals["pos" if is_pos else "neg"] += 1
+                    set_totals["pos" if is_pos else "neg"] += 1
                 for _k in [k for k in band_gray if k < f - 2]:
                     del band_gray[_k]
         except Exception as e:  # noqa: BLE001
-            print(f"  SKIP {sd.name}: extract error: {e!r}", flush=True)
+            # the whole set or none of it: its crops written so far are removed
+            for it in set_items:
+                (crops / it["file"]).unlink(missing_ok=True)
+            sets_skipped[sd.name] = f"extract error: {e!r}"
+            print(f"  SKIP {sd.name} (all of it): extract error: {e!r}", flush=True)
             continue
         if warp is None:
+            sets_skipped[sd.name] = "no frames extracted"
             print(f"  SKIP {sd.name}: no frames extracted", flush=True)
             continue
+        items.extend(set_items)
+        for k in totals:
+            totals[k] += set_totals[k]
+        for k, v in skipped.items():
+            skipped_actions[k] = skipped_actions.get(k, 0) + v
         print(f"  {sd.name}: +{n} crops (raw-segment)", flush=True)
 
     from training.data_prep.store_versions import freeze_index
@@ -219,10 +286,14 @@ def main() -> None:
     idx_obj["summary"]["samples"] = len(items)
     idx_obj["summary"]["human_pos"] = totals["pos"]
     idx_obj["summary"]["human_neg"] = totals["neg"]
+    idx_obj["summary"]["human_verdicts_skipped_per_action"] = skipped_actions
     idx_obj.setdefault("human_crops_excluded_targets", []).append(
         {
             **targets.summary(),
             "items_added": totals["pos"] + totals["neg"],
+            "negative_actions": list(NEGATIVE_ACTIONS),
+            "verdicts_skipped_per_action": skipped_actions,
+            "sets_skipped": sets_skipped,
             "items_after_sha256": dd.store_items_sha256(items, "human crops"),
         }
     )

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -85,12 +86,34 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
             f"{truth.name}: {len(outside)} row(s) on frames the manifest did not sample "
             f"(e.g. {outside[0]}); refusing"
         )
-    scorable = sum(
-        r.get("action") in SCORED_ACTIONS
-        and r.get("x") is not None
-        and r.get("y") is not None
-        for r in out
-    )
+    # nothing on a listed frame is truth, whatever its point or time (the rule of
+    # load_human_labels): the manifest gives each sampled frame's segment and local frame
+    frames = manifest.get("frames", [])
+    if any("seg" not in fr or "f" not in fr for fr in frames):
+        raise SystemExit(
+            f"{truth.name}: a sampled frame has no seg/f, so listed frames cannot be found; "
+            "rebuild the truth set with render_gate truth-set"
+        )
+    offsets = {fr["seg"]: int(fr["frame_idx"]) - int(fr["f"]) for fr in frames}
+    listed = excl.listed_frames(offsets)
+    on_listed = sorted(r["frame_idx"] for r in out if r["frame_idx"] in listed)
+    out = [r for r in out if r["frame_idx"] not in listed]
+
+    def _point(r) -> bool:
+        if r.get("x") is None or r.get("y") is None:
+            return False
+        try:
+            ok = math.isfinite(float(r["x"])) and math.isfinite(float(r["y"]))
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            raise SystemExit(
+                f"{truth.name}: frame {r['frame_idx']} has a point that is not a finite "
+                f"number ({r.get('x')!r}, {r.get('y')!r}); refusing"
+            )
+        return True
+
+    scorable = sum(r.get("action") in SCORED_ACTIONS and _point(r) for r in out)
     if not scorable:
         raise SystemExit(
             f"{truth.name}: {len(out)} row(s), none scorable (a ball or obscured verdict with a "
@@ -99,6 +122,8 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
     record = {
         "truth_set": manifest["set"],
         "scorable_rows": scorable,
+        "listed_frame_rows_dropped": len(on_listed),
+        "lineage": dd.CLEAN,
         "truth_manifest_sha256": hashlib.sha256(mb).hexdigest(),
         "truth_labels_sha256": hashlib.sha256(lb).hexdigest(),
         "excluded_targets": excl.summary(),
@@ -512,7 +537,7 @@ def require_poolable(scores: list[tuple[str, dict]]) -> None:
     from training.data_prep import reference_label_dataset as dd
 
     seen: set[tuple[str, str]] = set()
-    truth_of: dict[str, str] = {}
+    truth_of: dict[str, tuple] = {}
     for p, r in scores:
         t = r.get("truth")
         if not isinstance(t, dict) or not t.get("truth_labels_sha256"):
@@ -520,15 +545,32 @@ def require_poolable(scores: list[tuple[str, dict]]) -> None:
                 f"{p}: no truth record (scored before it was recorded); re-score"
             )
         dd.require_exclusion_record(t.get("excluded_targets"), f"score {p}")
+        if t.get("lineage") != dd.CLEAN or not isinstance(t.get("scorable_rows"), int):
+            raise SystemExit(
+                f"{p}: its truth record is from before lineage {dd.CLEAN} (no scorable_rows or "
+                "listed-frame rule); re-score against the truth set"
+            )
         key = (r["model"], r["game_id"])
         if key in seen:
             raise SystemExit(f"{p}: a second score of {key[0]} on {key[1]}")
         seen.add(key)
-        sha = truth_of.setdefault(r["game_id"], t["truth_labels_sha256"])
-        if sha != t["truth_labels_sha256"]:
+        # the whole truth identity, not only the label bytes: the manifest (its sampled
+        # frames), the rows that score, the list it was read under
+        ident = tuple(
+            json.dumps(t.get(k), sort_keys=True)
+            for k in (
+                "truth_set",
+                "truth_manifest_sha256",
+                "truth_labels_sha256",
+                "scorable_rows",
+                "listed_frame_rows_dropped",
+                "excluded_targets",
+            )
+        )
+        if truth_of.setdefault(r["game_id"], ident) != ident:
             raise SystemExit(
-                f"{p}: scored against other truth bytes for {r['game_id']} than the other "
-                "scores; re-score every model on the current truth"
+                f"{p}: scored against another truth for {r['game_id']} (manifest, labels or "
+                "list) than the other scores; re-score every model on the current truth"
             )
         if not r.get("scored"):
             raise SystemExit(f"{p}: no scored frame")
@@ -542,6 +584,29 @@ def require_poolable(scores: list[tuple[str, dict]]) -> None:
             raise SystemExit(
                 f"{model} has no score on {sorted(every - gs)}; pool every model on the same games"
             )
+
+
+# only these arms are clean end to end and can pass (DECISIONS 2026-12-05 (b)); every other
+# arm is scored for information only
+RELEASE_ARMS = ("B_selB", "A_selA")
+
+
+def pool_verdict(model: str, games: set[str], rate: float) -> str:
+    """PASS/FAIL only for a release arm pooled over exactly the three gate games; anything
+    else is information, whatever its rate."""
+    from training.cli.detr_arms import GATE_GAMES  # noqa: PLC0415
+
+    if model not in RELEASE_ARMS:
+        near = [a for a in RELEASE_ARMS if a.lower() in model.lower()]
+        if near:
+            raise SystemExit(
+                f"{model!r} looks like release arm {near[0]} but is not named exactly; score it "
+                f"as {near[0]}"
+            )
+        return "information only (not a release arm, DECISIONS 2026-12-05 (b))"
+    if games != set(GATE_GAMES):
+        return f"information only (pooled over {len(games)} of the {len(GATE_GAMES)} gate games)"
+    return "PASS" if rate >= GATE else "FAIL"
 
 
 def cmd_pool(a) -> None:
@@ -558,7 +623,7 @@ def cmd_pool(a) -> None:
         games = ", ".join(
             f"{r['game_id']} {r['counts']['in']}/{r['scored']}" for r in rs
         )
-        verdict = "PASS" if rate >= GATE else "FAIL"
+        verdict = pool_verdict(model, {r["game_id"] for r in rs}, rate)
         print(
             f"{model}: {k}/{n} = {rate:.3f} (95% {lo:.3f}-{hi:.3f}) {verdict} | {games}"
         )

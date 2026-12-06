@@ -104,10 +104,43 @@ def tiles(rect, tile: int, overlap: int):
 # ---------------------------------------------------------------------------
 
 
+# what ``detr_arms`` leaves behind a run it did not publish: its staging directory, a
+# rejected run and the private tile copy. No checkpoint is ever read from one.
+UNPUBLISHED_RUN = re.compile(r"\.(staging|tiles|REJECTED)(-\d+)?$")
+
+
+def require_published_run(weights) -> None:
+    """Refuse weights inside a run ``detr_arms`` did not publish: a ``.staging-*``,
+    ``.tiles-*`` or ``.REJECTED*`` directory, or one holding ``REJECTED.txt``; and weights
+    whose nearest ``published.json`` names another directory (a publication that never
+    finished its rename). A run trained before publication records were written has none,
+    and passes on its path alone."""
+    p = Path(weights).resolve()
+    for d in (p, *p.parents):
+        if UNPUBLISHED_RUN.search(d.name) or (d / "REJECTED.txt").is_file():
+            raise SystemExit(
+                f"{weights}: inside {d}, a training run that was never published (staging, "
+                "rejected, or a private tile copy); refusing"
+            )
+        pj = d / "published.json"
+        if pj.is_file():
+            # by name, not full path: a run is read through other mappings (F:\ vs T:\) or
+            # moved whole; an unfinished one is still named .staging-* (refused above)
+            out = json.loads(pj.read_text(encoding="utf-8")).get("out")
+            if not out or Path(out).name != d.name:
+                raise SystemExit(
+                    f"{weights}: {pj} publishes {out!r}, not {d} (an unfinished publication); "
+                    "refusing"
+                )
+            return
+
+
 def weights_sha256(weights: str | None) -> str | None:
-    """sha256 of a weights file, or of a directory (sorted relative names, then bytes)."""
+    """sha256 of a weights file, or of a directory (sorted relative names, then bytes). Only
+    from a published run (:func:`require_published_run`)."""
     if not weights:
         return None
+    require_published_run(weights)
     p = Path(weights)
     h = hashlib.sha256()
     if p.is_dir():
@@ -163,6 +196,59 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
     }
 
 
+def _dist_version(name: str) -> str | None:
+    """An installed distribution's version (rfdetr 1.12.1 has no ``__version__``)."""
+    import importlib.metadata  # noqa: PLC0415
+
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _state_module(obj, depth: int = 4):
+    """The torch module under a library wrapper (obj, obj.model, obj.model.model, ...)."""
+    for _ in range(depth + 1):
+        if callable(getattr(obj, "state_dict", None)) and callable(
+            getattr(obj, "parameters", None)
+        ):
+            return obj
+        obj = getattr(obj, "model", None)
+        if obj is None:
+            return None
+    return None
+
+
+def check_loaded_state(model, weights: str) -> None:
+    """Refuse unless the loaded network's state is exactly the checkpoint's ``model`` state:
+    the same keys, and every tensor equal (a parameter left at random init fails)."""
+    import torch  # noqa: PLC0415
+
+    net = _state_module(model)
+    if net is None:
+        raise SystemExit(f"{weights}: no torch module found to check the load against")
+    ck = torch.load(weights, map_location="cpu", weights_only=False)
+    want = ck.get("model") if isinstance(ck, dict) else None
+    if not isinstance(want, dict):
+        raise SystemExit(f"{weights}: no 'model' state in the checkpoint")
+    got = net.state_dict()
+    if set(got) != set(want):
+        miss, extra = sorted(set(got) - set(want)), sorted(set(want) - set(got))
+        raise SystemExit(
+            f"{weights}: loaded only partly ({len(miss)} model keys not in the checkpoint "
+            f"{miss[:3]}, {len(extra)} checkpoint keys not used {extra[:3]})"
+        )
+    diff = [
+        k
+        for k, v in got.items()
+        if v.shape != want[k].shape or not torch.equal(v.cpu(), want[k].cpu())
+    ]
+    if diff:
+        raise SystemExit(
+            f"{weights}: {len(diff)} tensors differ from the checkpoint {diff[:3]}"
+        )
+
+
 class _LogCatch(logging.Handler):
     """Collects log records whose message contains ``needle``."""
 
@@ -200,6 +286,8 @@ class RFDETRLabeler:
         # rfdetr's logger level comes from LOG_LEVEL; a level above WARNING (or a global
         # logging.disable) would hide the warning, so both are lifted for the load
         level, disabled = rlog.level, logging.root.manager.disable
+        off = rlog.disabled
+        rlog.disabled = False
         rlog.setLevel(logging.WARNING)
         logging.disable(logging.NOTSET)
         rlog.addHandler(partial)
@@ -214,10 +302,15 @@ class RFDETRLabeler:
                 }
         finally:
             rlog.removeHandler(partial)
+            rlog.disabled = off
             rlog.setLevel(level)
             logging.disable(disabled)
         if partial.hits:
             raise SystemExit(f"{weights}: {partial.hits[0]}")
+        if weights:
+            # independent of logging: the loaded network must hold exactly the checkpoint's
+            # tensors (every key, every value), before the model moves to its device
+            check_loaded_state(self.model, weights)
         self.floor = floor
         # rfdetr keeps the model on the CPU until the first predict() and moves it there: one
         # throwaway prediction on a blank image puts it in place now, so the device checked
@@ -241,7 +334,8 @@ class RFDETRLabeler:
             # the device the model's parameters are on (None if not found), not the request
             device=model_device(self.model),
             device_requested=device,
-            library_version=getattr(rfdetr, "__version__", None),
+            library_version=getattr(rfdetr, "__version__", None)
+            or _dist_version("rfdetr"),
         )
 
     def detect(self, imgs):
@@ -371,6 +465,7 @@ def yolox_checkpoint(
     ``complete``) does not name, and a smoke-subset or time-capped run (``partial``) unless
     ``allow_partial``."""
     w = Path(weights)
+    require_published_run(w)
     log_path = w.parent / "train_log.json"
     if not log_path.exists():
         raise SystemExit(
@@ -1618,7 +1713,9 @@ def in_play_ranges(gj: dict, ko_guard_s: float) -> list[tuple[int, int]]:
         for p in gj.get("game_state") or []
         if p.get("phase") in ("first_half", "second_half")
     ]
-    if len(halves) != 2 or any(p.get("source") != "human" for p in halves):
+    if sorted(p.get("phase") for p in halves) != ["first_half", "second_half"] or any(
+        p.get("source") != "human" for p in halves
+    ):  # exactly one of each: two first_half records would collapse to one half
         raise SystemExit(
             f"{gj['game_id']}: halves not human-set "
             f"({[(p.get('phase'), p.get('source')) for p in halves]}); refusing"

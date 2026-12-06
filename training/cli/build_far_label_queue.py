@@ -708,7 +708,7 @@ def main() -> None:
     poly = gj["field_polygon"]
     poly_np = np.array(poly, np.float32)
     offs = dd.seg_offsets(gj["segments"])
-    excl = dd.TargetExclusions()  # its record goes into the set's manifest
+    targets = dd.TargetExclusions()  # its record goes into the set's manifest
     dets = (
         dd.load_detections(vdir / "autocam_detections.jsonl", offs)
         if (vdir / "autocam_detections.jsonl").exists()
@@ -726,7 +726,7 @@ def main() -> None:
         def in_active(f: int) -> bool:  # noqa: ARG001
             return True
 
-    excl = _load_exclusions(Path(args.out), args.exclude_sets)
+    skip_frames = _load_exclusions(Path(args.out), args.exclude_sets)
     near_cands: dict[int, list] = {}
     if args.criteria in ("near", "mid", "kick", "diverge", "disagree") or (
         args.criteria == "spans" and args.fullgame_dir
@@ -740,7 +740,7 @@ def main() -> None:
         geom = build_field_geometry(np.asarray(poly, float))
         if not geom.valid:
             raise SystemExit("field polygon does not fit a valid homography")
-        hb, hn = dd.load_game_person_labels(vdir, gj, excl)
+        hb, hn = dd.load_game_person_labels(vdir, gj, targets)
     if args.criteria == "near":
         if not args.sel_labels:
             raise SystemExit("--criteria near needs --sel-labels")
@@ -748,7 +748,7 @@ def main() -> None:
         labels = {int(k): (int(v[0]), float(v[1])) for k, v in sel.items()}
         # never re-ask for a frame a human already labeled (any set grid, ±4)
         for g in list(hb) + list(hn):
-            excl.update(range(g - 4, g + 5))
+            skip_frames.update(range(g - 4, g + 5))
         span = max(1, args.near_span)
         frames = select_near_frames(
             ef,
@@ -757,7 +757,7 @@ def main() -> None:
             geom,
             near_depth=args.near_depth,
             target=max(1, args.max_frames // span),
-            exclude=excl,
+            exclude=skip_frames,
         )
         frames = _expand_near_spans(frames, ef, near_cands, span=span)
     elif args.criteria == "mid":
@@ -767,7 +767,7 @@ def main() -> None:
         labels = {int(k): (int(v[0]), float(v[1])) for k, v in sel.items()}
         # never re-ask for a frame a human already labeled (any set grid, ±4)
         for g in list(hb) + list(hn):
-            excl.update(range(g - 4, g + 5))
+            skip_frames.update(range(g - 4, g + 5))
         frames = select_mid_frames(
             ef,
             near_cands,
@@ -776,7 +776,7 @@ def main() -> None:
             mid_lo=args.mid_lo,
             mid_hi=args.mid_hi,
             target=max(1, args.max_frames),
-            exclude=excl,
+            exclude=skip_frames,
         )
     elif args.criteria == "disagree":
         if not args.campath:
@@ -888,14 +888,14 @@ def main() -> None:
             lc_hi=args.lc_hi,
             dist_ratio=args.dist_ratio,
             target=args.max_frames,
-            exclude=excl,
+            exclude=skip_frames,
             margin=args.margin,
         )
     reasons: dict[str, int] = {}
     for e in frames:
         reasons[e["reason"]] = reasons.get(e["reason"], 0) + 1
     print(
-        f"[select] {gid}: {len(dets)} det-frames, exclude {len(excl)} -> "
+        f"[select] {gid}: {len(dets)} det-frames, exclude {len(skip_frames)} -> "
         f"{len(frames)} chosen (criteria={args.criteria}); reasons={reasons}",
         flush=True,
     )
@@ -1021,7 +1021,7 @@ def main() -> None:
         "n_autocam": sum(1 for e in kept if e["autocam"]),
         "frames": kept,
         # only when person labels went through the list for this set
-        **({"excluded_targets": excl.summary()} if excl.applied else {}),
+        **({"excluded_targets": targets.summary()} if targets.applied else {}),
     }
     if args.priority is not None:
         manifest["priority"] = int(args.priority)

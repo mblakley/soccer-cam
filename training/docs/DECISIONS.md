@@ -423,6 +423,38 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     atomically and its label digest uses exact values.
   - Each crop round records a hash of the store's items of its kind; a swapped item is
     refused. A human-only selector build with no ball target refuses.
+- **Review gate round 6 (2026-12-06).**
+  - **Only a verdict that says "no ball here" makes a negative (Orchestrator).** In
+    `build_human_crops` that is `not_visible`. A crop is centred on a person's point or a
+    random in-field point, never on a hint. `none` (ball unjudged), `obscured` (a hidden ball,
+    present) and `out_of_play` (a stopped ball can lie on the field) make nothing, and are
+    counted in the round's record. Arms A and B used no such negative (EXP-PROV-4).
+  - **Excluded frames never score.**
+    - The viewport benchmark records its lineage. Its reader refuses an older cache, and any
+      row on a listed frame.
+    - Release truth drops a person's row on a listed frame and records the count.
+    - Every set reader refuses a point that is not a finite number.
+  - **The pool.**
+    - It compares each game's whole truth record (manifest, labels, scorable rows, list) and
+      needs the current lineage.
+    - It prints PASS/FAIL only for B_selB or A_selA pooled over the three gate games. Anything
+      else is "information only".
+  - **Unpublished runs are never read.**
+    - A checkpoint is refused inside a `.staging-*`, `.tiles-*` or `.REJECTED*` directory, or
+      under one with REJECTED.txt.
+    - It is also refused when its `published.json` names another directory.
+    - A failed publication is rejected like any other failure.
+    - Runs from before publication records (B) load on their path.
+    - `published.json` is matched by the run's directory name, so a run read through another
+      drive mapping, or moved whole, still loads.
+  - **A crop set adds all of its crops or none.** A set that fails part-way is removed and
+    named in the round's `sets_skipped`, never only logged.
+  - **Should-fixes.**
+    - Crop appends check the store first.
+    - Selector coverage needs every in-play not-visible frame on the grid.
+    - The scorers refuse a benchmark with nothing to score.
+    - Replay's `--out` writes `{rows, excluded_targets}`.
+    - The tile copy hard-links `test/`, and the verifier checks its images.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the

@@ -164,15 +164,63 @@ def verify_tile_manifest(
             raise SystemExit(f"{tiles}/{split}: no ball annotations")
         data[split] = d
     test = tiles / "test" / "_annotations.coco.json"
-    if (
-        test.exists()
-        and hashlib.sha256(test.read_bytes()).hexdigest()
-        != (m["annotations_sha256"]["valid"])
-    ):
-        raise SystemExit(f"{tiles}/test: not the validation split it was copied from")
+    if test.exists():
+        tb = test.read_bytes()
+        if hashlib.sha256(tb).hexdigest() != m["annotations_sha256"]["valid"]:
+            raise SystemExit(
+                f"{tiles}/test: not the validation split it was copied from"
+            )
+        # its images too: the trainer may read them
+        if (
+            _images_digest(tiles, "test", json.loads(tb)["images"])
+            != m["images_sha256"]["valid"]
+        ):
+            raise SystemExit(f"{tiles}/test: its images are not the validation split's")
     if m.get("tile") != TILE:
         raise SystemExit(f"{tiles}: built with {m.get('tile')} px tiles, not {TILE}")
     return m, data
+
+
+def check_frame_counts(cfgs: list[dict]) -> dict[str, dict[str, int | None]]:
+    """Every segment of every game: its clip's frame count (demux only) must be game.json's.
+    All games are counted before refusing, so one run names every mismatch."""
+    from training.data_prep.segment_decode import segment_frame_counts  # noqa: PLC0415
+
+    counts, bad = {}, []
+    for c in cfgs:
+        got = segment_frame_counts(Path(c["video"]).parent, c["segments"])
+        counts[c["game_id"]] = got
+        bad += [
+            f"{c['game_id']}/{s['seg']}: clip {got[s['seg']]}, game.json {s['frames']}"
+            for s in c["segments"]
+            if got[s["seg"]] != int(s["frames"])
+        ]
+    if bad:
+        raise SystemExit(
+            f"{len(bad)} segments differ from game.json: " + "; ".join(bad)
+        )
+    return counts
+
+
+def cmd_frame_counts(a) -> None:
+    """``check_frame_counts`` for games given by their video dirs (the decision and
+    confirmation games, which a tiles build holds out): demux only, all games before
+    refusing, the record written to ``--out``."""
+    if Path(a.out).exists():
+        raise SystemExit(f"{a.out} exists")
+    cfgs = []
+    for d in a.game_dirs:
+        gj = json.loads((Path(d) / "game.json").read_text(encoding="utf-8"))
+        cfgs.append(
+            {
+                "game_id": gj["game_id"],
+                "video": str(Path(d) / "game.json"),  # the segments sit beside it
+                "segments": gj["segments"],
+            }
+        )
+    counts = check_frame_counts(cfgs)
+    Path(a.out).write_text(json.dumps({"games": counts, "ok": True}, indent=1))
+    print(f"{len(counts)} games: every segment's frame count is game.json's -> {a.out}")
 
 
 LINK_RECIPE_KEYS = ("min_k", "min_backed", "static_px", "min_moving_frac", "ko_guard_s")
@@ -247,6 +295,16 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
+    # before any decoding: every segment's frame count must be game.json's (strict decoding
+    # refuses a mismatch; finding one here costs a demux, not a partial build)
+    frame_counts = check_frame_counts(cfgs)
+    if a.frame_counts_only:
+        rec = Path(str(a.out) + ".frame_counts.json")
+        rec.write_text(json.dumps({"games": frame_counts, "ok": True}, indent=1))
+        print(
+            f"{len(frame_counts)} games: every segment's frame count is game.json's -> {rec}"
+        )
+        return
     excl = dd.TargetExclusions()  # the list's bytes, read once: hashed and parsed
     sources = {
         c["game_id"]: {
@@ -422,6 +480,7 @@ def cmd_tiles(a) -> None:
                 "excluded_targets": _exclusion_record(excl),
                 "provenance": dd.NON_CLEAN if a.allow_reference_track else dd.CLEAN,
                 "link_records": link_records,
+                "segment_frame_counts": frame_counts,
                 "label_sources_sha256": sources,
                 "images_sha256": {
                     s: _images_digest(out, s, d["images"]) for s, d in coco.items()
@@ -1095,6 +1154,15 @@ def main() -> None:
     t.add_argument("--neg-per-frame", type=int, default=1)
     t.add_argument("--min-box", type=float, default=8.0)
     t.add_argument("--out", required=True)
+    fc = sub.add_parser("frame-counts")
+    fc.add_argument("--game-dirs", nargs="+", required=True)
+    fc.add_argument("--out", required=True)
+    t.add_argument(
+        "--frame-counts-only",
+        action="store_true",
+        help="only check every segment's frame count against game.json (demux, no decode); "
+        "writes <out>.frame_counts.json",
+    )
     t.add_argument(
         "--expect-link-pins",
         default=None,
@@ -1195,21 +1263,26 @@ def main() -> None:
             a,
         )
         return
-    {"tiles": cmd_tiles, "bench": cmd_bench}[a.cmd](a)
+    {"tiles": cmd_tiles, "bench": cmd_bench, "frame-counts": cmd_frame_counts}[a.cmd](a)
 
 
 def train_on_unchanged_tiles(train, a) -> None:
     """Train on a private, verified copy of the tile set and publish only a verified run.
 
     1. Verify the tile set (``before``: the manifest and its pinned hashes).
-    2. Copy it into the run's staging directory and verify the COPY against ``before``: the
-       trainers (RF-DETR reads its dataset directory throughout) read only bytes that match the
-       manifest, and nothing outside the run can change them.
-    3. Train with ``--out`` pointed at staging. Every checkpoint, log and completion record is
-       written there, never at the requested path.
-    4. Verify the copy again; any failure (a changed or missing file, any error) rejects the
-       run: staging is renamed ``<out>.REJECTED`` and the requested ``--out`` never exists.
-    5. Otherwise the copy is removed and staging is renamed to ``--out`` in one step."""
+    2. Copy it to ``<out>.tiles-<pid>`` (beside the run, never inside it: YOLOX needs an empty
+       ``--out``) and verify the COPY against ``before``: the trainers (RF-DETR reads its
+       dataset directory throughout) read only bytes that match the manifest, and nothing
+       outside the run can change them. A failed setup removes the copy.
+    3. Train with ``--out`` pointed at ``<out>.staging-<pid>``. Every checkpoint, log and
+       completion record is written there, never at the requested path.
+    4. Verify the copy again, then remove it. Any failure (a changed or missing file, any
+       error, an interrupt) rejects the run: staging is renamed ``<out>.REJECTED-<pid>`` with
+       REJECTED.txt, and the requested ``--out`` never exists. A hard kill leaves the two
+       pid-named directories and no ``--out``.
+    5. Otherwise ``published.json`` (the real tile and out paths) is written into staging,
+       which is then renamed to ``--out`` in one step (a sibling, so the same volume). A crash
+       between the two leaves staging and no ``--out``: nothing is published."""
     import shutil  # noqa: PLC0415
 
     final = Path(a.out)
@@ -1226,7 +1299,21 @@ def train_on_unchanged_tiles(train, a) -> None:
     tiles = Path(a.tiles)
     before, _ = verify_tile_manifest(tiles)
     try:
-        shutil.copytree(tiles, copy)
+        # test/ is the validation split again: hard-linked from the copy's own valid/ rather
+        # than copied a second time (a plain copy where links are not supported)
+        shutil.copytree(
+            tiles, copy, ignore=lambda d, names: ["test"] if Path(d) == tiles else []
+        )
+        if (tiles / "test").is_dir():
+            (copy / "test").mkdir()
+            for f in (copy / "valid").iterdir():
+                if f.is_dir():
+                    shutil.copytree(f, copy / "test" / f.name)
+                    continue
+                try:
+                    os.link(f, copy / "test" / f.name)
+                except OSError:
+                    shutil.copy2(f, copy / "test" / f.name)
         copied, _ = verify_tile_manifest(copy)
         if copied != before:
             raise SystemExit(f"{tiles}: changed while it was copied; refusing")
@@ -1245,33 +1332,73 @@ def train_on_unchanged_tiles(train, a) -> None:
         err: BaseException | None = e
     else:
         err = None
-    shutil.rmtree(copy, ignore_errors=True)
     if why:
-        rejected = final.with_name(f"{final.name}.REJECTED-{os.getpid()}")
+        shutil.rmtree(copy, ignore_errors=True)
+        _reject_run(staging, final, why, err, tiles, copy)
+    # the trainers recorded the private paths: name the real ones beside them. A failure
+    # here (the record or the rename) rejects the run like any other: no published.json
+    # stays in an unpublished directory, and the loaders refuse a staging path anyway
+    published = staging / "published.json"
+    try:
+        published.write_text(
+            json.dumps(
+                {
+                    "tiles": str(tiles),
+                    "out": str(final),
+                    "trained_on_verified_copy_of_tiles": True,
+                    "manifest_annotations_sha256": before.get("annotations_sha256"),
+                    "manifest_images_sha256": before.get("images_sha256"),
+                    "private_paths": {"tiles": str(copy), "out": str(staging)},
+                },
+                indent=1,
+            ),
+            encoding="utf-8",
+        )
+        staging.replace(final)
+    except BaseException as e:
+        published.unlink(missing_ok=True)
+        shutil.rmtree(copy, ignore_errors=True)
+        _reject_run(
+            staging,
+            final,
+            f"publication failed: {type(e).__name__}: {e}",
+            e,
+            tiles,
+            copy,
+        )
+    try:
+        shutil.rmtree(copy)
+    except OSError as e:
+        # the run IS published; the leftover copy is inert (no loader reads a .tiles-* path)
+        print(
+            f"published {final}; the private tile copy {copy} could not be removed ({e}): "
+            "delete it by hand",
+            flush=True,
+        )
+
+
+def _reject_run(
+    staging: Path, final: Path, why: str, err, tiles: Path, copy: Path
+) -> None:
+    """Mark the run rejected and stop: REJECTED.txt in it, renamed ``<out>.REJECTED-<pid>``
+    (it keeps its staging name if even that rename fails; loaders refuse both)."""
+    rejected = final.with_name(f"{final.name}.REJECTED-{os.getpid()}")
+    where = staging
+    try:
         (staging / "REJECTED.txt").write_text(
             f"rejected ({why}); no checkpoint here may be used\n", encoding="utf-8"
         )
         staging.replace(rejected)
-        raise SystemExit(
-            f"training on {tiles} rejected ({why}); nothing published at {final} "
-            f"(the run is in {rejected})"
-        ) from err
-    # the trainers recorded the private paths: name the real ones beside them
-    (staging / "published.json").write_text(
-        json.dumps(
-            {
-                "tiles": str(tiles),
-                "out": str(final),
-                "trained_on_verified_copy_of_tiles": True,
-                "manifest_annotations_sha256": before.get("annotations_sha256"),
-                "manifest_images_sha256": before.get("images_sha256"),
-                "private_paths": {"tiles": str(copy), "out": str(staging)},
-            },
-            indent=1,
-        ),
-        encoding="utf-8",
+        where = rejected
+    except OSError:
+        pass
+    left = (
+        f"; the private tile copy {copy} could not be removed" if copy.exists() else ""
     )
-    staging.replace(final)
+    raise SystemExit(
+        f"training on {tiles} rejected ({why}); nothing published at {final} "
+        f"(the run is in {where}){left}"
+    ) from err
 
 
 def _with(a, **kw):

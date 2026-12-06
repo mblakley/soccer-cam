@@ -75,6 +75,8 @@ def _load_strata(game_dir: Path) -> dict[int, str]:
         (game_dir / "game.json").read_text(encoding="utf-8", errors="ignore")
     )
     offs = dd.seg_offsets(gj["segments"])
+    # nothing on a listed frame is a person's surviving verdict: it sets no stratum
+    listed = dd.TargetExclusions().listed_frames(offs)
     with open(p, encoding="utf-8", errors="ignore") as fh:
         for ln in fh:
             try:
@@ -90,6 +92,8 @@ def _load_strata(game_dir: Path) -> dict[int, str]:
             ):
                 continue
             g = offs[r["seg"]] + int(r["f"])
+            if g in listed:
+                continue
             s = str(r.get("set", "")).lower()
             out[g] = (
                 "AGREE"

@@ -4,6 +4,75 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PROV-4: did arm A or B train on a negative a model placed? (2026-12-06)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** The Review gate (round 5) found that `build_human_crops` made every non-`ball` verdict a
+negative crop. That included `none` (only decoys marked, the game ball unjudged) and `obscured`
+(the ball hidden but present at the point). With no point from the person, the crop was centred
+on the manifest's AutoCam hint, so a model's output chose a CLEAN training target. Did any such
+negative reach the two pre-ruling arms?
+
+**Method.** Read the code that made each arm's negatives, then checked the data read-only on the
+server against it:
+- arm A: `cleanlab/crops_link/index_v1.json`, the version its checkpoint records;
+- B: `cleanlab/tiles_link` train and valid COCO files, with the jpg count on disk.
+
+**How each arm's negatives are made.**
+- Hint-centred negatives come only from `build_human_crops`, and only as `human_*` items.
+- A (`heatmap_dataset.py:377-390`): `neg{k}` crops at a random in-field position, emitted only on
+  a frame where a person's ball positive was emitted, at least 0.6 crop from that point.
+- B (`detr_arms.py:364-374`): one empty tile per positive frame at a random position in the
+  field band, at least 40 px clear of the person's ball.
+- The linker (`clean_label_proposals.apply_verdicts`, `:1738-1739`): `none`, `obscured`,
+  out-of-play and decoy-only verdicts remove a frame's label. None becomes a target.
+
+**Result.**
+
+| Arm | Items | Model-placed negatives |
+|---|---|---|
+| A, `crops_link` v1 | 2,817 `pos` + 1,945 `neg0`; **0 `human_*`**. All 1,945 negatives on a frame with a positive in the same game | **0** |
+| B, `tiles_link` train | 5,170 images = 2,585 annotated + 2,585 empty; every empty tile on a frame with an annotated tile | **0** |
+| B, `tiles_link` valid | 832 = 416 + 416, all Cleveland Force; same | **0** |
+
+A's negatives by game (train unless noted):
+
+| Game | Negatives |
+|---|---|
+| Lakefront 06.07 | 380 |
+| Chili Vortex 05.27 | 361 |
+| Pittsford 05.07 | 342 |
+| Cleveland Force (val) | 276 |
+| Fairport 05.30 | 131 |
+| BU15 | 118 |
+| Pittsford 06.01 | 62 |
+| Cuyahoga, Upper 90 | 47 each |
+| W NY Flash | 44 |
+| Fairport 05.28 | 43 |
+| Lakefront 06.10 | 40 |
+| Irondequoit, Hilton | 20 each |
+| Chili 2024 | 7 |
+| RNYFC | 4 |
+| NY Rush | 3 |
+
+**Verdict.** Neither A's nor B's training used a negative a model placed. Every negative in both
+is a random background location on a frame a person labelled with a ball, kept clear of that
+ball. The A and B verdicts (EXP-PROV-1, EXP-PROV-3) stand.
+
+**Fix (same day).**
+- `build_human_crops` never reads a hint.
+- A negative is made only from `not_visible`: no game ball visible in the frame. It is centred
+  on the person's point if given, otherwise on a random point inside the field polygon.
+- `none`, `obscured`, `out_of_play` and a `ball` with no point are skipped and counted in the
+  round's record (`verdicts_skipped_per_action`). `out_of_play` is skipped too: during a
+  stoppage the ball can lie on the field, so the verdict does not assert an empty crop.
+- **Stores affected:** any store holding `human_*` items built before this fix, e.g. hn4's
+  `crops_reolink`, which is already not clean (DECISIONS 2026-12-05 (b)).
+
+---
+
 ## EXP-PROV-3: the reference tool's rows inside the canonical ball_labels.jsonl (2026-12-06, overnight)
 
 **Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
@@ -64,6 +133,51 @@ The v6/v7/v8 selectors, already not clean end to end, also trained on reference 
 **Correction (same night):** a first version of this entry called the 3 Spencerport rows
 untraceable, and the Orchestrator asked to list them. Checking their twins showed every one is
 a surviving person's verdict, so they stay off the list (Orchestrator informed).
+
+**Addendum (2026-12-06): how many listed targets the two pre-ruling arms trained on.** Mark's
+ruling keeps the excluded targets in models trained before it, and excludes them from all
+future training (DECISIONS 2026-12-05). This count lets the gate report state the exposure next
+to each verdict. It was taken read-only on the server, against the committed list (42 entries,
+sha256 `97e277e9c9ae330e…`).
+
+- **What the list holds.** 40 ball rows and 2 `not_visible` rows. The 40 ball rows are **20
+  clicks**: each click was saved twice at the identical point, once with the bulk `ts`
+  1783890969 on frame f and once as the verdict on frame f+1 or f+2. That is the list's
+  "22 rows B trained on + 18 rows sharing a frame with a surviving set's row" (EXP-PROV-1
+  counted the 22 rows with no surviving set; the 18 others traced to one). By game: Cleveland
+  Force 05.09 11 clicks, Fairport 05.30 7, Pittsford 05.07 (18.28) 1, Irondequoit 06.04 1.
+- **B** (`cleanlab/tiles_link`): an annotation counts when its ball centre (tile origin from
+  the file name + box centre) is on a listed row's frame and within 1 px (the list's
+  `match_px`) of its point.
+- **Arm A** (`cleanlab/crops_link`, `index_v1.json`, the version its checkpoint records): a
+  crop file names its game and frame but not its origin, so a positive crop counts when it is
+  on a listed ball row's frame. Those frames hold no other ball target: every other person row
+  on a listed frame is a copy of the same click.
+
+| Game | Listed clicks (rows) | B train | B valid | A train | A val |
+|---|---|---|---|---|---|
+| Cleveland Force 05.09 (validation game) | 11 (22) | 0 | 11 clicks (22 annotations) | 0 | 9 clicks (18 crops) |
+| Fairport 05.30 | 7 (14) | 7 clicks (14) | 0 | 7 clicks (14) | 0 |
+| Pittsford 05.07 (18.28) | 1 (2) | 1 (2) | 0 | 1 (2) | 0 |
+| Irondequoit 06.04 | 1 (2) | 1 (2) | 0 | 1 (2) | 0 |
+| **Total** | **20 (40)** | **9 clicks (18)** | **11 clicks (22)** | **9 clicks (18)** | **9 clicks (18)** |
+
+- **Train vs validation.** Training weights were fit on 9 listed clicks in each arm: B's 2,585
+  train annotations hold 18 of them, and A's 4,098 train crops hold 18. The Cleveland clicks are
+  in validation only, which picks the checkpoint (B: RF-DETR's best-EMA checkpoint on `valid`;
+  A: best validation recall with patience, `train_v4_heatmap.py:550-683`) and fits no weights.
+  B's `test` split is a copy of `valid`.
+- A's 2 missing Cleveland clicks (global frames 52184/52186 and 91424/91426) have no crop in
+  the store. The store records 28 Cleveland positives skipped by the detection mask
+  (`masked_positives_skipped`); this count does not show which reason applies to these two.
+- Neither arm has a tile or crop on the 2 listed `not_visible` frames.
+- **Gate games:** none of the four is a gate game (Spencerport 05.31, Niagara Falls 07.12,
+  Chili Vortex 07.06), so the gate's truth never scores a listed click.
+
+**Reading.** Both arms are exposed to the same 9 listed clicks in training (Fairport 7,
+Pittsford 1, Irondequoit 1). B also selected its checkpoint on 11 listed clicks, and A on 9.
+Under Mark's ruling both are compliant as trained. Every later build drops all 20 clicks and
+the 2 `not_visible` rows.
 
 ---
 
@@ -639,9 +753,10 @@ because it was trained before the ruling; YOLOX must not. So:
   No number in this experiment comes from them: the dumps use the in-play stride frames, and
   scoring is `tile_policy_sim`, which now filters. The gate scores from its truth set's own
   labels, not from this file.
-- The gate's truth (`render_gate` and `tile_policy_sim --truth-labels`) is not checked against
-  the exclusion list. It comes from `render_gate truth-set`: uniform in-play frames with no
-  hint, which a person labels fresh in a separate set. No truth set is on the list
+- The gate's truth (`render_gate` and `tile_policy_sim --truth-labels`) comes from
+  `render_gate truth-set`: uniform in-play frames with no hint, which a person labels fresh in a
+  separate set. Its loader (`render_gate.load_truth_set`) applies the exclusion list too
+  (corrected 2026-12-06, review round 3; this line said it did not). No truth set is on the list
   (DECISIONS 2026-12-05 (g), overnight addendum).
 
 **Model and training (`detr_arms train-yolox`).**
@@ -702,10 +817,18 @@ because it was trained before the ruling; YOLOX must not. So:
 | `tabulate==0.10.0` | tabulate-0.10.0-py3-none-any.whl | `f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3` | MIT |
 | `win32-setctime==1.2.1` (loguru's Windows dependency; added 2026-12-06, review round 2) | win32_setctime-1.2.1-py3-none-any.whl | `a9edc685b35414bec69392c866ed82456ad125ac4a6a4b703ec1d8b462d4f477` | MIT |
 | `colorama==0.4.6` (loguru's Windows dependency; added 2026-12-06) | colorama-0.4.6-py2.py3-none-any.whl | `4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6` | BSD-3-Clause |
+| `av==19.0.2` (the gate venv's version; step 4 decodes with it; added 2026-12-06, review round 3) | av-19.0.2-cp312-abi3-win_amd64.whl | `3ce5a1d7b916d13c16ac58f1756f0fee4af2d53f02bc1403e18550b50d375a22` | BSD-3-Clause |
 
 - The install is `pip install --require-hashes` against these.
-- torch, numpy and opencv are copied from the gate venv's versions (torch 2.14.1+cu126), not
-  newly chosen.
+- torch, torchvision, numpy and opencv are the gate venv's versions (torch 2.14.1+cu126,
+  torchvision 0.29.1+cu126, numpy 2.5.5, opencv-python-headless 5.1.0.95; read 2026-12-06), not
+  newly chosen. The install is `pip install --require-hashes --no-deps --no-build-isolation`
+  after them (yolox builds against the installed torch).
+- Before training, an import check of every module steps 3 and 4 load, in this venv, with the
+  repository on PYTHONPATH:
+  `$py -c "import training.cli.detr_arms, training.cli.clean_label_proposals, av, yolox; from training.data_prep.segment_decode import iter_frames_from_segments; from training.data_prep.warped_dataset import apply_display_rotation"`
+  then `Must`. Checked locally on 2026-12-06 in a copy of this venv built from these pins with
+  CPU torch 2.14.1.
 - The weights' sha256 is checked by `train-yolox` and written into the checkpoint's `meta`.
 
 **Run order on the server, after the review's GO and after B's gate verdict frees the GPU
@@ -714,6 +837,18 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
 `$py` is the soccer-cam venv's python (steps 1, 2 and 5) or the YOLOX venv's (steps 3 and 4);
 `$C` is `G:\pipeline_work\test\cleanlab`; `$Y` is `G:\pipeline_work\test\yolox`.
 
+0. **Frame counts of the decision and confirmation games (CPU, demux only; added 2026-12-06,
+   review round 3).** Spencerport, Niagara Falls and Chili Vortex are held out of the tiles
+   build, so its pre-step does not cover them. Before anything else:
+
+   ```
+   $py -m training.cli.detr_arms frame-counts --out $C\frame_counts_decision_games.json
+     --game-dirs 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
+                 'F:\Heat_2012s\2026.07.12 - vs Niagara Falls Soccer Club (away)'
+                 'F:\Heat_2012s\2026.07.06 - vs Chili Vortex (away)'
+   ```
+
+   It refuses, naming every mismatched segment, unless each clip's frame count is game.json's.
 1. **Re-link with verdicts (CPU, minutes), for each of the 16 training games.** The pins are in
    `training/experiments/exp_ball_81_relink_pins.tsv`. They were read on the server on 2026-12-06,
    and every proposal file and review-set file equals its audited copy in `prov_audit` (0
@@ -736,7 +871,13 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    Cleveland gets an empty `<game>.jsonl` (its validation targets are its human GT only, as in B's
    chain). The label counts are reported against the old directory for information; the guards
    above, not that comparison, decide.
-2. **Rebuild the tiles (CPU, about 1 h).**
+2. **Frame-count pre-step, then rebuild the tiles (CPU, about 1 h).** First, the same command
+   with `--frame-counts-only` (added 2026-12-06, review round 3): it demuxes every segment of
+   every game the build uses (no decode, no GPU) and refuses, naming every mismatch, unless each
+   clip's frame count is game.json's. Its output, `$C\tiles_link_verdicts.frame_counts.json`,
+   is part of the record. Strict decoding refuses a mismatched segment anyway; this finds it
+   before the build. The build repeats the check and stores the counts in its manifest
+   (`segment_frame_counts`).
 
    ```
    $py -m training.cli.detr_arms tiles --roots F:/Heat_2012s F:/Flash_2013s
@@ -789,6 +930,12 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    is not the tiles' (amended 2026-12-06, deploy review round 2). Checked locally with the real
    rfdetr 1.12.1 on the CPU on one Spencerport frame: `--device cuda` refused before any frame
    with no output; `--device cpu` recorded `cpu` and wrote exactly one frame marker.
+   With weights given, the loaded network must also hold exactly the checkpoint's `model` state
+   (same keys, every tensor equal; `check_loaded_state`), which does not depend on logging; the
+   log check stays as a second guard, with the rf-detr logger's level, `disabled` flag and any
+   global `logging.disable` lifted for the load. B's checkpoint passes (488 keys, all equal; read
+   locally with rfdetr 1.12.1, 2026-12-06). Two human-marked first halves are refused, and
+   strict decoding refuses a clip whose frame count is not game.json's (round 3).
    **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
    every 4th frame of each half's clip, and the clip starts at the first frame of the segment
    holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
@@ -798,18 +945,66 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    gives the gate chain's phase; every whole-game dump of this experiment (YOLOX here; B's 1120
    and 1680 px dumps, gate items 008e and 008d) uses it, and the replay checks it
    (`--grid-anchor segment`, its default, recorded in each dump's arguments).
-5. **Replay (CPU).** The tracked grid first, then the proposal grid on its shortlist, then the
-   in-frame step, each into a new `--out`, all with `--expect-grid 4 --ko-guard-s 15
-   --expect-cands-sha <B's gate-chain detection files' sha256s, recorded when the chain
-   finishes>`. The proposal runs add `--lowres props:$Y\spc_active_s4_yolox.jsonl
-   --expect-lowres-weights-sha <best_sha256> --lr-modes replace_sweeps every_frame
-   --lr-ps 1 3 6 --lr-confs 0.1 0.25 --lr-pfulls 10 1e9 --lr-propose-only --lr-cost 16
-   --policies-from <the tracked grid's out> --policies-n 10`. The in-frame step takes
-   `--inframe-policies <both grids' outs> --inframe-n 40 --selector <B_selB's selector>
-   --clip-meta <h1> <h2> --inframe-work <new dir>` plus the same `--lowres`,
-   `--expect-lowres-weights-sha`, `--lr-cost 16` and `--lr-propose-only`. K1's candidate
-   ceilings are a separate run with the same inputs and `--recall-by-size`, which reports B's
-   560 tiles (source `B`) and YOLOX (source `yolox`, at its 640 input) by band.
+5. **Replay and decide (CPU), every command exactly (rewritten 2026-12-06, review round 3).**
+   `$py` is the soccer-cam venv; `$G` is `G:\pipeline_work\test\gate\chain\B`; `$R` is
+   `$Y\replay`; `$SPC` is `'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'`;
+   `$H1`/`$H2` are `$G\heat__2026.05.31_vs_Spencerport_gold_2_away__h1`/`__h2`;
+   `<h1sha>,<h2sha>` are the two detection files' sha256s and `<best>` is step 3's
+   `best_sha256`, both written here in a dated amendment before this step; `<selsha>` is the
+   sha256 of B_selB's selector (`selB\selector_humanonly_B.npz`, the steward's human-only
+   selector; never v7, which DECISIONS excludes), recorded the same way. `$COMMON` is:
+
+   ```
+   --game-dir $SPC --cands det:$H1\detections.json@0,$H2\detections.json@40900
+   --expect-grid 4 --ko-guard-s 15 --grid-anchor segment --expect-cands-sha <h1sha>,<h2sha>
+   ```
+   and `$LOWRES` is `--lowres props:$Y\spc_active_s4_yolox.jsonl --expect-lowres-weights-sha <best>`.
+
+   ```
+   5a $py -m training.cli.tile_policy_sim $COMMON --out $R\tracked.jsonl
+   5b $py -m training.cli.tile_policy_sim $COMMON $LOWRES --lr-modes replace_sweeps every_frame
+        --lr-ps 1 3 6 --lr-confs 0.1 0.25 --lr-pfulls 10 1e9 --lr-propose-only --lr-cost 16
+        --policies-from $R\tracked.jsonl --policies-n 10 --out $R\proposal.jsonl
+   5c $py -m training.cli.tile_policy_sim $COMMON $LOWRES --recall-by-size --out $R\ceilings.jsonl
+   5d $py -m training.cli.tile_policy_sim $COMMON $LOWRES --lr-propose-only --lr-cost 16
+        --inframe-policies $R\tracked.jsonl $R\proposal.jsonl --inframe-n 40
+        --selector <selB selector> --clip-meta $H1\gate_clip.json $H2\gate_clip.json
+        --inframe-work $R\inframe_work --out $R\inframe.jsonl
+   5e $py -m training.cli.tile_policy_sim decide --ceilings $R\ceilings.jsonl
+        --proposals $R\proposal.jsonl --inframe-rows $R\inframe.jsonl
+        --expect-selector-sha <selsha> --decision $R\decision.json
+   ```
+
+   `decide` applies the frozen rules below to the three finished stages and writes
+   `decision.json`. It refuses unless every stage has its completion record, all were run on
+   the same game, gate-chain files, YOLOX checkpoint, grid and kickoff guard, and the in-frame
+   step used the pinned selector. K1 reads exactly one `band far, input_px all` ceiling row for
+   source `B` and one for `yolox` (both at 560 px tiles) and stops if either is absent. K3 and
+   Adopt read the in-frame rows' own `iris_s_raw` and `tiles_raw` (no join). The decision is
+   the record's `stopped_by` or its `adopted` setting.
+6. **Confirmation on Niagara Falls and Chili Vortex (only if `decision.json` adopts a
+   setting).** For each game `<G>` (its dir `$GD`, its gate-chain dirs `$G\<G>__h1`/`__h2`, its
+   second half's offset `<off2>` from its game.json): step 4's command with `--game-dir $GD
+   --out $Y\<G>_active_s4_yolox.jsonl`, then
+
+   ```
+   $py -m training.cli.tile_policy_sim --game-dir $GD
+     --cands det:$G\<G>__h1\detections.json@<off1>,$G\<G>__h2\detections.json@<off2>
+     --expect-grid 4 --ko-guard-s 15 --grid-anchor segment --expect-cands-sha <its two sha256s>
+     --lowres props:$Y\<G>_active_s4_yolox.jsonl --expect-lowres-weights-sha <best>
+     --lr-propose-only --lr-cost 16 --inframe-settings $R\decision.json
+     --selector <selB selector> --clip-meta $G\<G>__h1\gate_clip.json $G\<G>__h2\gate_clip.json
+     --inframe-work $R\<G>_work --out $R\confirm_<G>.jsonl
+   $py -m training.cli.tile_policy_sim confirm --decision $R\decision.json
+     --inframe-rows $R\confirm_<G>.jsonl
+   ```
+
+   `--inframe-settings` replays exactly `decision.json`'s two settings, full frame and the
+   adopted one, with no tracker step and no re-selection. `confirm` refuses rows not replayed
+   from that record, and reports `confirmed` only if the adopted setting is within 2 points of
+   that game's full frame overall and in every band. One `false` on either game fails the
+   experiment. The gate chain's files for both games come from gate item 010 (`gate_run.py B`
+   runs all three gate games).
 
    **Amended 2026-12-06 (review round 2), before any run.**
    - `--expect-cands-sha` takes B's two gate-chain files in order (`det:<h1>@0,<h2>@40900`).
@@ -892,7 +1087,8 @@ is 0 stops the decision; it is not skipped.
 - **K3 (strict):** the reference is the cheapest B-only tracked setting (lowest unrounded
   `iris_s_raw`, same tie-break) whose in-frame share with B_selB is within 2 points of full
   frame's (inclusive), overall and in each band. Stop if no proposal-only setting has a strictly
-  lower `iris_s_raw`.
+  lower `iris_s_raw`. If no B-only setting holds the in-frame share, there is no reference and
+  the experiment stops at K3 (defined 2026-12-06, review round 3).
 - **Adopt:** the cheapest proposal-only setting whose in-frame share with B_selB is at most 2
   points below full frame's, overall and in each of the near, mid and far bands (inclusive:
   100 h n_ref >= (100 h_ref - 2 n_ref) n), and whose `iris_s_raw` is strictly lower than K3's

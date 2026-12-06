@@ -266,20 +266,17 @@ def check_human_coverage(
 ) -> list[int]:
     """Person-labelled frames in active play that the dump does not contain exactly (sorted).
 
-    Every ball frame must be on the dump grid (no snapping to a nearby frame), and so must every
-    not-visible frame inside the ball labels' span: ``eval_detector --gt-frames-only --also-novis``
-    dumps exactly those frames. The span comes from the labels, not from the dump, so a truncated
-    dump cannot hide missing frames at either end."""
+    Every in-play ball frame and every in-play not-visible frame must be on the dump grid
+    exactly (no snapping to a nearby frame), wherever it lies: ``eval_detector --gt-frames-only
+    --also-novis`` with an explicit span dumps all of them. The frames come from the labels, not
+    from the dump, so a truncated dump cannot hide missing frames at either end."""
     grid = {int(g) for g in ef}
     balls = {int(g) for g in ball_frames}
 
     def in_play(g: int) -> bool:
         return any(lo <= g < hi for lo, hi in play_ranges) if play_ranges else True
 
-    need = set(balls)
-    if balls:
-        lo, hi = min(balls), max(balls)
-        need |= {int(g) for g in novis_frames if lo <= int(g) <= hi}
+    need = balls | {int(g) for g in novis_frames}
     return sorted(g for g in need if in_play(g) and g not in grid)
 
 
