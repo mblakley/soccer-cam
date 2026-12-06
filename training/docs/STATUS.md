@@ -2,6 +2,20 @@
 
 *Last updated: 2026-12-06 — linked files and viewport benchmarks must be re-made (producer record, label digest); release-gate truth read once, a person's rows on sampled frames only (DECISIONS (g), review gate round 3).*
 
+## 2026-12-06 04:40 — Release gate: B's chains yielded after Spencerport; how the rest resume
+
+- **Queue.**
+  - At 04:04, as pre-declared, B's gate chains stopped after Spencerport. Both halves ran at about 8 h each, and Spencerport's partial Niagara h1 was set aside.
+  - 007 and 008 have run; 008d (B at 1680 px tiles over Spencerport) has run since 04:20 at 0.22 s/frame.
+  - 008e follows. Then 009 resumes B's chains on Niagara and Chili, about 32 h.
+- **Spencerport's two B halves have no chain record**, because the code that made them predates it. They are not adopted silently any more: an unbound chain stops the run (exit 3).
+  - They are bound only by evidence and a 50-frame re-detection, under rules declared before any comparison (EXPERIMENTS, EXP-BALL-79 amendment 6 and its correction).
+  - Otherwise they are re-run.
+- **If the reviewed code is deployed before 009:** 008f binds Spencerport, and 009 makes Niagara and Chili with records.
+- **Otherwise:** 009 runs as queued, and all six halves go through the same binding.
+- **Release truth.** As DECISIONS 2026-12-04 states, a release score needs the complete 200-frame sample with a verdict on every frame, scored over the frames with a ball point.
+- **Waiting on:** the truth labels for Spencerport, Niagara and Chili (Spencerport 0/200 at 04:08).
+
 ## 2026-12-05 late — B's provenance audited on the server data; Mark: compliant, 22 targets excluded
 
 - EXP-PROV-1 traced every target B trained on:
