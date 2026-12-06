@@ -4142,3 +4142,43 @@ def test_recordings_are_found_and_opened_only_through_the_guarded_resolver(tmp_p
     # the heatmap builder never takes the video's own parent as its game folder
     hm = Path("training/data_prep/heatmap_dataset.py").read_text(encoding="utf-8")
     assert "video_p.parent" not in hm
+
+
+def test_a_resumed_dump_certifies_only_the_bytes_it_wrote(tmp_path):
+    # round 12 (Codex r11 #6): a part copied over a completed one, or a run whose checkpoint
+    # bytes or --tile-w changed, is refused; a resumed part is checked against its digest
+    from training.cli import dump_game_candidates as dgc
+
+    out = tmp_path / "dump"
+    out.mkdir()
+    part = out / "part_0000000_0000010.pkl"
+    part.write_bytes(b"mine")
+    written = {part.name: dgc.part_digest(part)}
+    assert dgc.require_written_part(part, written) == written[part.name]
+    part.write_bytes(b"another game's part, same span")
+    with pytest.raises(SystemExit, match="not the bytes this run wrote"):
+        dgc.require_written_part(part, written)
+    with pytest.raises(SystemExit, match="not the bytes this run wrote"):
+        dgc.require_written_part(part, {})
+    # the resume identity holds the checkpoint's digest and every output-changing argument
+    run = {
+        "game_id": "g",
+        "ckpt": "c",
+        "ckpt_sha256": "a" * 64,
+        "params": {"tile_w": 2560},
+    }
+    (out / "meta.json").write_text(json.dumps({**run, "written": written}))
+    dgc.require_resumable_out(out, run)
+    for other in (
+        {**run, "ckpt_sha256": "b" * 64},
+        {**run, "params": {"tile_w": 1280}},
+    ):
+        with pytest.raises(SystemExit, match="parts of another run"):
+            dgc.require_resumable_out(out, other)
+    src = Path("training/cli/dump_game_candidates.py").read_text(encoding="utf-8")
+    assert '"ckpt_sha256": part_digest(Path(args.ckpt))' in src
+    assert "require_written_part(part, written)" in src
+    assert (
+        '"part_sha256": {p.name: require_written_part(p, written) for p in parts}'
+        in src
+    )

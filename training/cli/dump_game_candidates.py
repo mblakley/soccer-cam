@@ -69,6 +69,25 @@ def require_resumable_out(out: Path, run_id: dict) -> None:
         )
 
 
+def part_digest(part: Path) -> str:
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(part.read_bytes()).hexdigest()
+
+
+def require_written_part(part: Path, written: dict) -> str:
+    """A part on disk is this run's only if its digest is the one recorded when this run wrote
+    it (``meta.json`` ``written``): a part copied in from another game or run, even with the
+    right name, is refused, never skipped as done and certified."""
+    got = part_digest(part)
+    if written.get(part.name) != got:
+        raise SystemExit(
+            f"{part}: not the bytes this run wrote (recorded "
+            f"{written.get(part.name)!r}, found {got}); use a new --out"
+        )
+    return got
+
+
 def require_own_parts(out: Path, own: set[str]) -> list[Path]:
     """The parts this run's spans name, refusing any other part in ``out``."""
     parts = sorted(out.glob("part_*.pkl"))
@@ -202,25 +221,41 @@ def main() -> None:
 
     # resuming into --out: only a run of this game, checkpoint and parameters (its meta.json),
     # never parts another run left there; at the end only this run's spans are recorded
+    # the checkpoint by its bytes (a file replaced at the same path is another run), and
+    # every argument that changes what is dumped
     run_id = {
         "game_id": gj["game_id"],
         "ckpt": str(args.ckpt),
+        "ckpt_sha256": part_digest(Path(args.ckpt)),
         "params": {
-            "stride": args.stride,
-            "top_k": args.top_k,
-            "thr": args.thr,
-            "min_distance": args.min_distance,
-            "stabilize": bool(args.stabilize),
+            k: v
+            for k, v in sorted(vars(args).items())
+            if k not in ("out", "no_hwaccel", "ckpt")
         },
     }
     require_resumable_out(out, run_id)
     own = {f"part_{s:07d}_{e:07d}.pkl" for s, e, _w in spans}
-    # this run's identity, written before any chunk: a resumed run is checked against it
-    (out / "meta.json").write_text(json.dumps({**run_id, "complete": False}, indent=2))
+    mp = out / "meta.json"
+    written = (
+        dict(json.loads(mp.read_text(encoding="utf-8")).get("written") or {})
+        if any(out.glob("part_*.pkl"))
+        else {}
+    )
+
+    def save_progress() -> None:
+        # this run's identity and each part's digest as written: a resumed run checks both
+        mp.write_text(
+            json.dumps({**run_id, "complete": False, "written": written}, indent=2)
+        )
+
+    save_progress()
     for start, end, frames_want in spans:
         part = out / f"part_{start:07d}_{end:07d}.pkl"
         if part.exists():
-            print(f"  chunk {start}-{end}: exists, skipping", flush=True)
+            require_written_part(part, written)
+            print(
+                f"  chunk {start}-{end}: exists (digest checked), skipping", flush=True
+            )
             continue
         need: set[int] = set()
         for g in frames_want:
@@ -269,12 +304,15 @@ def main() -> None:
             for _k in [k for k in warped if k < idx - 2]:
                 del warped[_k]
         tmp = part.with_suffix(".tmp")
+        blob = pickle.dumps(cands)
         with open(tmp, "wb") as fh:
-            pickle.dump(cands, fh)
+            fh.write(blob)
         tmp.rename(part)
-        print(f"  chunk {start}-{end}: {len(cands)} frames dumped", flush=True)
+        import hashlib  # noqa: PLC0415
 
-    import hashlib  # noqa: PLC0415
+        written[part.name] = hashlib.sha256(blob).hexdigest()
+        save_progress()
+        print(f"  chunk {start}-{end}: {len(cands)} frames dumped", flush=True)
 
     parts = require_own_parts(out, own)
     # meta.json is written before the chunks too (resume identity), then completed here
@@ -283,18 +321,13 @@ def main() -> None:
         # the dump's own game, and each part's digest: a consumer binds parts to this game
         # (build_selector_labels.load_fullgame_candidates)
         "game_id": gj["game_id"],
-        "part_sha256": {
-            p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in parts
-        },
+        # each part's digest as this run wrote it, checked against the bytes on disk now
+        "part_sha256": {p.name: require_written_part(p, written) for p in parts},
         "game_dir": str(gd),
         "ckpt": str(args.ckpt),
-        "params": {
-            "stride": args.stride,
-            "top_k": args.top_k,
-            "thr": args.thr,
-            "min_distance": args.min_distance,
-            "stabilize": bool(args.stabilize),
-        },
+        "ckpt_sha256": run_id["ckpt_sha256"],
+        "params": run_id["params"],
+        "written": written,
         "ranges": ranges,
         "n_frames": len(grid),
         "parts": sorted(p.name for p in out.glob("part_*.pkl")),
