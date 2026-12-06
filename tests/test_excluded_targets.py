@@ -1933,3 +1933,68 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         "out_of_play": 1,
         "ball without a point": 1,
     }
+
+
+def test_far_queue_near_selection_runs_with_the_list_applied(
+    tmp_path, monkeypatch, capsys
+):
+    # Review gate round 5 (V2): the list object was overwritten by the set of frames to skip,
+    # so --criteria near raised AttributeError at the first person label
+    from types import SimpleNamespace
+
+    import training.cli.build_selector_labels as bsl
+    import training.world_model.geometry as geo
+    from training.cli import build_far_label_queue as bfq
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "excl.json", [])
+    )
+    gd = tmp_path / "g"
+    gd.mkdir()
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": GAME,
+                "field_polygon": [[0, 0], [100, 0], [100, 50], [0, 50]],
+                "segments": [{"seg": SEG, "frames": 100, "global_offset": 0}],
+            }
+        )
+    )
+    _labels(gd / "ball_labels.jsonl", [_row(f=20, x=40.0)])
+    sel = tmp_path / "sel.json"
+    sel.write_text(json.dumps({"labels": {"30": [0, 1.0]}}))
+    monkeypatch.setattr(bsl, "load_fullgame_candidates", lambda p: ([30], {}, {}))
+    monkeypatch.setattr(
+        geo, "build_field_geometry", lambda p: SimpleNamespace(valid=True)
+    )
+    seen = {}
+
+    def _near(ef, cands, labels, geom, near_depth, target, exclude):
+        seen["exclude"] = set(exclude)
+        return [
+            {"frame_idx": 30, "reason": "near", "file": "f000030.jpg", "autocam": False}
+        ]
+
+    monkeypatch.setattr(bfq, "select_near_frames", _near)
+    monkeypatch.setattr(bfq, "_expand_near_spans", lambda fr, *a, **k: fr)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "x",
+            "--game-dir",
+            str(gd),
+            "--out",
+            str(tmp_path / "far"),
+            "--criteria",
+            "near",
+            "--fullgame-dir",
+            str(tmp_path),
+            "--sel-labels",
+            str(sel),
+            "--analyze",
+        ],
+    )
+    bfq.main()
+    # the person's labelled frame (and +-4 around it) is never asked again
+    assert set(range(16, 25)) <= seen["exclude"]
+    assert "1 chosen" in capsys.readouterr().out
