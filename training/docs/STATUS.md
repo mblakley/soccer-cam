@@ -1,6 +1,36 @@
 # Current Status
 
-*Last updated: 2026-12-05 — EXP-DEV-5 (laptop end to end: render 5.1 h to 0.85 h); EXP-DEV-4 (B laptop runtime); release-gate runs queued with dates; truth sets ready for labelling.*
+*Last updated: 2026-12-05 19:45 — release gate: measured schedule, labeller back up, 0 of 600 truth labels; EXP-BALL-75 low-resolution pass queued last; EXP-DEV-5.*
+
+## 2026-12-05 19:45 — Release gate: measured schedule; the truth labels are the only thing the verdict waits on
+
+- **Running:** B's gate chain, Spencerport half 1, 9,200 of 10,225 detected frames at 19:02
+  (2.87 s per frame, steady since 11:42; GPU 80-85%). The chain detects every 4th frame of the
+  whole half clip, not only active play, so a half is `n_frames` / 4 detected frames.
+- **Schedule (measured rate; estimates):**
+
+  | step | GPU-h | ends about |
+  |---|---|---|
+  | Spencerport h1 + h2 (B) | 8.2 left | 04:05 12-06 |
+  | yield: 007 hn4 DirectML bench, 008 graded tiles, 008b B on the training games' labelled frames, 008c B dense on the two fit games | ~11.5 | 15:40 12-06 |
+  | arm choice (`b_arm_choose`, CPU, EXP-BALL-79): writes `B_cal/score_map.json`, `selB/selector_humanonly_B.npz`, `b_arm/choice.json` | CPU, beside 009 | evening 12-06 |
+  | 009 B resumes: Niagara Falls (2 x 10,290 frames) + Chili Vortex (13,500 + 13,495) | ~38 | 05:30 12-08 |
+  | 011 B at 1120 px over Spencerport, 012 converged B on chain 2's instruments | ~6 | 11:30 12-08 |
+  | 014 B_selB and 014b B_cal re-select B's detections (no detector) | <1 | ~12:30 12-08 |
+  | 015 EXP-MASK-1, 020 current model (baseline), 030 arm A (skipped if a model passed), 040 B at 1680 px | ~45 | 12-10 |
+
+- **Truth labels: 0 of 600.** The scorer needs 200 labels on each gate game's
+  `render_gate_truth` set. They hold up no GPU work, only the verdict. The B (raw + v7) row,
+  known-invalid, can be scored from about 04:00 on 12-06 once Spencerport is labelled. B's
+  verdict (B_cal and B_selB, all three games) can be computed from about 12:30 on 12-08. If B
+  passes but the labels are not in by about 11:00 on 12-09, arm A's ~20 GPU-h run starts anyway,
+  because its skip reads the PASS flag.
+- **The far-ball labeller was down** from about 19:56 on 12-04 (its scheduled task had been
+  stopped). Restarted 19:35 on 12-05 on port 8642. All three truth sets load and serve frames.
+- **Open question on the pass rule.** DECISIONS 2026-12-04 says "Pass = pooled point estimate
+  >= 90%". The scorer (`gate_score.py`), this file and EXP-BALL-78 use the pooled Wilson 95% lower
+  bound >= 0.90, which is stricter (with about 600 scored frames it needs about 92% in frame). The scorer logs in-frame
+  k/n and the lower bound for every model. Which one decides is raised with Mark.
 
 ## 2026-12-05 — Ball-detector speed: a low-resolution proposal pass queued (EXP-BALL-75)
 
