@@ -226,8 +226,16 @@ def detect():
             ],
             f"props_{gid}",
         )
-        # written only after propose exited 0: an interrupted run leaves no completion record
-        sg.write_json_atomic(done, {**want, "jsonl_sha256": sg.sha256_file(out)})
+        # written only after propose exited 0: an interrupted run leaves no completion record;
+        # it binds the active-play plan the proposals cover
+        sg.write_json_atomic(
+            done,
+            {
+                **want,
+                "jsonl_sha256": sg.sha256_file(out),
+                "plan_sha256": sg.sha256_file(OUT / f"plan_{gid}.json"),
+            },
+        )
     log("DONE detect")
 
 
@@ -390,15 +398,20 @@ def check_detect_inputs(ck):
                 3,
             )
         d = json.loads(done.read_text(encoding="utf-8"))
-        if {k: v for k, v in d.items() if k != "jsonl_sha256"} != detect_record(
-            gid, ck
-        ):
+        bound = {k: v for k, v in d.items() if k not in ("jsonl_sha256", "plan_sha256")}
+        if bound != detect_record(gid, ck):
             fail(
                 f"PRECONDITION FAILED: B_{gid}.jsonl is not bound to the current checkpoint",
                 3,
             )
         if d.get("jsonl_sha256") != sg.sha256_file(out):
             fail(f"PRECONDITION FAILED: B_{gid}.jsonl changed after detect finished", 3)
+        plan_f = OUT / f"plan_{gid}.json"
+        if not plan_f.exists() or d.get("plan_sha256") != sg.sha256_file(plan_f):
+            fail(
+                f"PRECONDITION FAILED: plan_{gid}.json changed after detect (rerun detect)",
+                3,
+            )
 
 
 def publish(src: Path, dst: Path, run_id: str) -> None:

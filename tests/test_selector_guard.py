@@ -522,3 +522,21 @@ def test_builder_refuses_a_gate_game(tmp_path, monkeypatch):
     gd, dump = _game(tmp_path, NIA, NIA, [8, 16])
     with pytest.raises(SystemExit, match="release-gate"):
         _build(monkeypatch, gd, dump, tmp_path / "labels.json")
+
+
+def test_rows_digest_is_exact():
+    assert sg.label_rows_digest([(1, 100.0001, 5.0)]) != sg.label_rows_digest(
+        [(1, 100.0002, 5.0)]
+    )
+
+
+def test_kill_test_refuses_a_diagnostic_eval_outside_its_training_set(
+    tmp_path, monkeypatch
+):
+    pair = _write_pair(tmp_path, ALLOW[0])
+    other = tmp_path / "neutral.pkl"  # e.g. a renamed gate-game dump
+    other.write_bytes(pickle.dumps({"game_id": CHI, "ef": [0], "cands": {0: []}}))
+    with pytest.raises(SystemExit, match="REFUSED diagnostic eval"):
+        _run_kill_test(
+            monkeypatch, ["--train", pair, "--eval", str(other), "--require-human-only"]
+        )

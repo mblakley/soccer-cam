@@ -254,9 +254,14 @@ def main() -> None:
             + f": {len(train_ids)} games"
         )
     if args.require_human_only:
+        # a diagnostic eval is one of this run's own training dumps (checked by content, so a
+        # renamed dump of any other game, gate games included, is refused)
+        train_hashes = {sg.read_dump(split_train_pair(t)[0])[1] for t in args.train}
         for p in args.eval:
-            if sg.is_gate_game(p):
-                raise SystemExit(f"RELEASE-GATE game as a diagnostic eval: {p}")
+            if sg.is_gate_game(p) or sg.read_dump(p)[1] not in train_hashes:
+                raise SystemExit(
+                    f"REFUSED diagnostic eval {p}: not one of this run's training dumps"
+                )
     evals = [(p, *_load_dump(p, size_unknown=args.size_unknown)) for p in args.eval]
 
     def line(name, det, near, far):
