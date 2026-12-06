@@ -384,6 +384,36 @@ ball stays in the rendered frame?
 - Both run only after the gate frees the GPU (after B's verdict, about 12:30 12-08). Nothing enters
   the gate queue before that.
 
+**Third-party downloads, pinned (all fetched once, on the GPU server, into its own venv).**
+
+| what | exact source | sha256 | licence |
+|---|---|---|---|
+| COCO YOLOX-Tiny weights | https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.pth | `9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0` | Apache-2.0 (YOLOX repository LICENSE) |
+| `yolox==0.3.0`, installed `--no-deps` (PyPI has only the sdist) | yolox-0.3.0.tar.gz | `1b8ee68846434408c40074f0806259fe3b9387181e562dbc435ea666533d8d08` | Apache-2.0 |
+| `loguru==0.8.0` | loguru-0.8.0-py3-none-any.whl | `e0fba09d6f76ba2d2f4bd1757122942f5a670c702e988b5efaeab99dacba0069` | MIT |
+| `thop==0.1.1.post2209072238` | thop-0.1.1.post2209072238-py3-none-any.whl | `01473c225231927d2ad718351f78ebf7cffe6af3bed464c4f1ba1ef0f7cdda27` | MIT |
+| `tabulate==0.10.0` | tabulate-0.10.0-py3-none-any.whl | `f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3` | MIT |
+
+- The install is `pip install --require-hashes` against these.
+- torch, numpy and opencv are copied from the gate venv's versions (torch 2.14.1+cu126), not
+  newly chosen.
+- The weights' sha256 is checked by `train-yolox` and written into the checkpoint's `meta`.
+
+**Where and how much.**
+- Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
+  `G:\pipeline_work	est\yoloxenv`, and only after B's gate verdict frees the GPU (about
+  12:30 on 12-08). Nothing enters the gate queue before that, and nothing runs before the review's
+  GO.
+- GPU-hours, all estimates measured in the run:
+
+  | step | GPU-h |
+  |---|---|
+  | training | 2-3, hard cap 4 |
+  | Spencerport candidate dump | 3-4 |
+  | Niagara and Chili Vortex dumps, only if Spencerport passes the adopt rule | 6-8 |
+
+  So 5-7 GPU-h to the Spencerport decision. The replays run on CPU.
+
 **Arms (CPU replay, `tile_policy_sim`, whole Spencerport, Mark's labels).**
 1. **Proposal only (the candidate product).** YOLOX's top-P detections choose B's tiles (within
    3 m), plus the tracked windows. YOLOX's own candidates never reach the tracker or the selector
