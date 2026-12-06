@@ -356,6 +356,108 @@ def detect():
     log("DONE detect")
 
 
+# propose's arguments that decide its rows, as detect passes them (and propose's defaults for
+# the rest): an imported dump must have been made with exactly these. game_dir and weights
+# are paths on the producing machine; the game and the weights are bound by content instead
+# (game_json_sha256, frames_sha256, the producer's weights_sha256).
+DETECT_ARGS = {
+    "labeler": "rfdetr",
+    "variant": "Small",
+    "frames": "active",
+    "ko_guard_s": KO_GUARD_S,
+    "grid_anchor": GRID_ANCHOR,
+    "stride": STRIDE,
+    "floor": 0.05,
+    "tile": 560,
+    "overlap": 64,
+    "scale": 1.0,
+    "batch": 8,
+    "burst": 1,
+    "max_frames": None,
+    "no_hwaccel": True,
+}
+
+
+def import_detect(src_dir: str, device_name: str):
+    """Adopt B's fit-game proposals made by ``detect``'s propose on another machine (EXP-BALL-79
+    operational amendment, 2026-12-06: the whole of the dense detection on one GPU, FORTNITE-OP).
+    For each fit game, ``<src_dir>/B_<gid>.jsonl`` and its ``.meta.json`` must be a complete
+    propose run with detect's arguments, on this machine's game.json and this plan's frames, from
+    B's pinned checkpoint, on a cuda device. They are then copied in and recorded exactly as a
+    detect run here records them (inputs, completion record), plus the producing GPU, so detect
+    keeps them and choose reads them unchanged."""
+    from training.cli.clean_label_proposals import active_grid  # noqa: PLC0415
+
+    if not device_name.strip():
+        fail("import-detect needs the producing GPU's name")
+    ck = ckpt_sha()
+    plan()
+    src = Path(src_dir)
+    staged = []
+    for gid, gdir in FIT.items():
+        jl, mp = src / f"B_{gid}.jsonl", src / f"B_{gid}.jsonl.meta.json"
+        if not jl.exists() or not mp.exists():
+            fail(f"PRECONDITION FAILED: {jl} or its meta missing", 3)
+        meta = json.loads(mp.read_text(encoding="utf-8"))
+        args = meta.get("args") or {}
+        gj_bytes = (gdir / "game.json").read_bytes()
+        gj = json.loads(gj_bytes.decode("utf-8", errors="ignore"))
+        grid = active_grid(gj, STRIDE, KO_GUARD_S, GRID_ANCHOR)
+        probs = [
+            f"{k}={args.get(k)!r}, detect uses {v!r}"
+            for k, v in DETECT_ARGS.items()
+            if args.get(k) != v
+        ]
+        if args.get("expect_weights_sha") != ck:
+            probs.append("not run against B's pinned checkpoint digest")
+        if meta.get("game_id") != gid:
+            probs.append(f"game {meta.get('game_id')}")
+        if meta.get("game_json_sha256") != hashlib.sha256(gj_bytes).hexdigest():
+            probs.append("made on another game.json")
+        if (
+            meta.get("frames_sha256")
+            != hashlib.sha256(json.dumps(grid).encode()).hexdigest()
+        ):
+            probs.append("made on other frames than this plan's grid")
+        if meta.get("legacy_resumed"):
+            probs.append("a legacy resume")
+        _, bad = sg.proposals_production(jl, DEVICE, DECODER, ck)
+        probs += bad
+        if probs:
+            fail(f"PRECONDITION FAILED: import {jl.name}: " + "; ".join(probs), 3)
+        staged.append((gid, jl, mp))
+    for gid, jl, mp in staged:
+        out = OUT / f"B_{gid}.jsonl"
+        for f in (
+            out,
+            Path(str(out) + ".meta.json"),
+            OUT / f"B_{gid}.inputs.json",
+            OUT / f"B_{gid}.done.json",
+        ):
+            if f.exists():
+                f.replace(
+                    f.with_name(f"{f.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
+                )
+        shutil.copyfile(jl, out)
+        shutil.copyfile(mp, Path(str(out) + ".meta.json"))
+        want = detect_record(gid, ck, sg.sha256_file(OUT / f"plan_{gid}.json"))
+        seen, bad = sg.proposals_production(out, DEVICE, DECODER, ck)
+        if bad:
+            fail(f"ABORT {gid}: the copy does not verify: " + "; ".join(bad))
+        sg.write_json_atomic(OUT / f"B_{gid}.inputs.json", want)
+        sg.write_json_atomic(
+            OUT / f"B_{gid}.done.json",
+            {**want, "jsonl_sha256": sg.sha256_file(out), **seen},
+        )
+        # the producing GPU, beside the records detect compares (not inside them)
+        sg.write_json_atomic(
+            OUT / f"B_{gid}.produced_on.json",
+            {"gpu": device_name, "observed_device": seen["observed_device"]},
+        )
+        log(f"IMPORT {gid}: {out.name} from {src} (made on {device_name})")
+    log("DONE import-detect")
+
+
 def top1_b(gid):
     p = json.loads((OUT / f"plan_{gid}.json").read_text())
     best: dict = {}
@@ -887,6 +989,9 @@ def sanity():
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "import-detect":
+        import_detect(sys.argv[2], " ".join(sys.argv[3:]))
+        sys.exit(0)
     {
         "plan": plan,
         "detect": detect,

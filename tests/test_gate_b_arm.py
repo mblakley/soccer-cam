@@ -1703,3 +1703,70 @@ def test_fold_replay_scores_labels_between_the_kickoff_and_the_first_candidate()
     ]
     balls = dict.fromkeys((405, 410, 411, 800, 801, 1009, 1010, 1300, 1450), (1.0, 2.0))
     assert [g for g, _ in in_play_labels(balls, clips)] == [410, 411, 800, 1010, 1300]
+
+
+def test_import_detect_adopts_a_complete_propose_run_made_elsewhere(
+    arm, monkeypatch, tmp_path
+):
+    """EXP-BALL-79 operational amendment (2026-12-06): the dense fit-game detection runs whole
+    on one other GPU, and its dumps are imported. An import is accepted only when the dump is a
+    complete propose run with detect's own arguments, on this game.json and this plan's frames,
+    from B's checkpoint on cuda; detect then keeps it and choose's input check passes."""
+    monkeypatch.setattr(arm, "check_fit_games", lambda: None)
+    from training.cli import clean_label_proposals as clp
+
+    monkeypatch.setattr(clp, "in_play_ranges", lambda gj, ko: [(410, 800)])
+    segs = [
+        {"seg": "s0", "frames": 401, "global_offset": 0},
+        {"seg": "s1", "frames": 500, "global_offset": 401},
+    ]
+    ck = arm.sg.sha256_file(arm.CKPT)
+    grid = clp.active_grid({"segments": segs}, 4, 0.0, "clip")
+    src = tmp_path / "from_fop"
+    src.mkdir()
+
+    def make(gid, **over):
+        gdir = arm.FIT[gid]
+        (gdir / "game.json").write_text(json.dumps({"game_id": gid, "segments": segs}))
+        (gdir / "ball_labels.jsonl").write_text("")
+        jl = src / f"B_{gid}.jsonl"
+        jl.write_text("".join(json.dumps({"_frame": g}) + chr(10) for g in grid))
+        meta = {
+            "game_id": gid,
+            "producer": {"device": "cuda:0", "weights_sha256": ck},
+            "args": {**arm.DETECT_ARGS, "expect_weights_sha": ck, "game_dir": "D:/x"}
+            | over,
+            "game_json_sha256": hashlib.sha256(
+                (gdir / "game.json").read_bytes()
+            ).hexdigest(),
+            "frames_sha256": hashlib.sha256(json.dumps(grid).encode()).hexdigest(),
+            "legacy_resumed": False,
+            "complete": True,
+            "jsonl_sha256": hashlib.sha256(jl.read_bytes()).hexdigest(),
+        }
+        Path(str(jl) + ".meta.json").write_text(json.dumps(meta))
+
+    for gid in arm.FIT:
+        make(gid)
+    arm.import_detect(str(src), "RTX 3060 Ti")
+    arm.check_detect_inputs(ck)  # what choose requires
+    for gid in arm.FIT:
+        assert json.loads((arm.OUT / f"B_{gid}.produced_on.json").read_text())[
+            "gpu"
+        ] == ("RTX 3060 Ti")
+    # detect keeps them: no propose runs
+    monkeypatch.setattr(arm, "run", lambda *a, **k: pytest.fail("propose re-ran"))
+    arm.detect()
+    # a dump made with other arguments (tiles) or on other frames is refused, nothing imported
+    g = next(iter(arm.FIT))
+    make(g, tile=640)
+    with pytest.raises(SystemExit) as e:
+        arm.import_detect(str(src), "RTX 3060 Ti")
+    assert e.value.code == 3
+    make(g)
+    m = json.loads((src / f"B_{g}.jsonl.meta.json").read_text())
+    m["frames_sha256"] = "0" * 64
+    (src / f"B_{g}.jsonl.meta.json").write_text(json.dumps(m))
+    with pytest.raises(SystemExit) as e:
+        arm.import_detect(str(src), "RTX 3060 Ti")
+    assert e.value.code == 3

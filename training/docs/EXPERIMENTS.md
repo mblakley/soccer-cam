@@ -1786,6 +1786,32 @@ Orchestrator; review round 7).**
 - **Status: disclosed, not blind (Orchestrator, 2026-12-06).** This amendment was written after
   the rehearsal's fold results had been seen, so it is not a blind pre-registration. It is
   accepted as disclosed: the rehearsal had 3 labels, every arm tied, and it was uninformative.
+- **Operational amendment, 2026-12-06: where the dense fit-game detection runs (a device
+  change, not a method change).** The release score waits on the selector, and the selector
+  waits on the dense detection on the two fit games. On the GPU server (a GTX 1060) that
+  detection is estimated at about 22 h, after the B gate chains finish: Fairport 19,215 frames
+  × 45 tiles and BU15 22,220 × 75, at the rate of this morning's two Spencerport tile runs. It
+  now runs on a second machine's GPU (an RTX 3060 Ti), in its free weekday windows, alongside
+  the gate chains.
+  - **The method is unchanged.** It is the same propose command with the same arguments: the
+    PyTorch checkpoint pinned by digest, 560-px tiles, overlap 64, the whole-clip stride-4
+    grid, software decode, cuda. It runs on the same game.json bytes, so the same frames.
+  - **One GPU for all of it.** Different GPU generations compute differently: Ampere runs
+    cuDNN convolutions in TF32 by default and Pascal in fp32. So scores differ in their low
+    bits, and a candidate at the 0.05 floor can appear on one and not the other. Every fold
+    arm reads the same candidates, so the comparison is valid when ALL of the dense detection
+    comes from one device. It is never mixed across machines.
+  - **Windows.** Each window resumes the same run. propose resumes only a dump written by the
+    same producer with the same arguments, and drops a frame cut off mid-write. Each frame's
+    rows depend only on that frame's pixels (each segment decodes on its own, and batches are
+    one frame's tiles), so the resumed run's rows are the rows of one uninterrupted run on that
+    GPU. No chunk files and no merge.
+  - **Import.** `b_arm.py import-detect <dir> <gpu name>` adopts the finished dumps only when
+    each is a complete propose run with detect's arguments (`DETECT_ARGS`), on the server's
+    game.json (`game_json_sha256`) and the server plan's grid (`frames_sha256`), from B's
+    pinned checkpoint, on cuda. It then writes the same inputs and completion records detect
+    writes, plus `B_<gid>.produced_on.json` naming the GPU. Then 008c's `detect` keeps them and
+    `choose` runs as declared.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,
