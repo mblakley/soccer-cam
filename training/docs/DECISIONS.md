@@ -400,6 +400,27 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     The owner of the step that consumes the file re-links it, or rebuilds the benchmark, the
     next time that step needs it, inside that step's deploy plan, with the rebuild's record
     shown. No standalone rebuild runs on the server while the release gate is running.
+- **Review gate round 5 (2026-12-06).** Old artifacts are refused, never reused:
+  - CLEAN is now `CLEAN:prov5`. Every verifier (`require_clean`) refuses an artifact recorded
+    as plain `CLEAN`: tile sets, heatmap stores, selector labels. Tile sets must also carry a
+    link record per linked game; selector labels need `gold_tol` 0. Rebuilt lazily (above).
+  - Release truth: a missing `labels.json`, or one with no scorable row, refuses;
+    `--min-labels` counts scorable rows. `render_gate pool` takes only scores carrying a truth
+    record under the current list, one per model and game, all on the same truth bytes.
+  - `detr_arms train-*` trains on a private copy of the tiles, verified against the manifest,
+    and writes into staging. `--out` appears only after a final check; a failed run is renamed
+    `<out>.REJECTED`. `resolve_index` returns the pinned snapshot it names.
+  - Verdict times must be an aware UTC date and time; frames must be integers. On the server's
+    109 review sets all 8,011 frames are integers and every person's time is aware UTC.
+  - Nothing on a listed frame is a label: `load_human_labels` drops any other row on that
+    frame too (an older verdict the listed one replaced).
+  - Every tool reads a game's labels through `load_game_person_labels` and writes the
+    exclusion record into its score output. Tools that show the reference tool's positions
+    need `--diagnostic`.
+  - The viewport benchmark's AutoCam tier skips listed frames; the benchmark is written
+    atomically and its label digest uses exact values.
+  - Each crop round records a hash of the store's items of its kind; a swapped item is
+    refused. A human-only selector build with no ball target refuses.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
