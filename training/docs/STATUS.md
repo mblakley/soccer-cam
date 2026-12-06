@@ -2,6 +2,25 @@
 
 *Last updated: 2026-12-06 — linked files and viewport benchmarks must be re-made (producer record, label digest); release-gate truth read once, a person's rows on sampled frames only (DECISIONS (g), review gate round 3).*
 
+## 2026-12-06 07:45 — Release gate: the reviewed code missed the window; B's chains resume as queued
+
+- **Queue.** 008e (B at 1120 px tiles over Spencerport) ends about 08:00. 009 then resumes
+  B's chains on Niagara and Chili with the code already on the server, about 32 h. 050 follows;
+  060 (the champion chains) is held.
+- **All six B halves are bound afterwards** by evidence and a 50-frame re-detection
+  (EXP-BALL-79 amendment 6 and both corrections), or re-run. Each Niagara and Chili half is
+  checked directly as it finishes (both halves present, detections cover the clip's frames).
+- **No release verdict comes from the code running now.** Anything its scorer prints while the
+  labels arrive is information only. The verdict is taken after the reviewed code is deployed.
+- **The review found more to fix, and it is fixed** (in review now):
+  - A's checkpoint is pinned by digest like B's, and the detector ONNX files are used only as
+    their pinned bytes.
+  - A release score needs the game's exact fixed-seed sample. The three truth sets are exactly
+    that sample (checked on the server), so labelling them stays valid.
+  - Binding a legacy chain checks every snapshot and the chain's outputs, and needs both halves.
+  - A score over a release selector needs its publication under the current exclusion list.
+- **Waiting on:** the truth labels (Mark can label today).
+
 ## 2026-12-06 04:40 — Release gate: B's chains yielded after Spencerport; how the rest resume
 
 - **Queue.**
