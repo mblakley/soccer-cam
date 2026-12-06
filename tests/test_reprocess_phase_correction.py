@@ -255,7 +255,9 @@ async def test_truncated_start_reruns_and_repushes(
 
     seen = {}
 
-    async def fake_run(group_dir, video, *, truncated_start=False, truncated_end=False):
+    async def fake_run(
+        group_dir, video, *, truncated_start=False, truncated_end=False, **_k
+    ):
         seen["ts"], seen["te"] = truncated_start, truncated_end
         return {
             "ok": True,
@@ -297,7 +299,9 @@ async def test_truncated_end_reruns_with_end_flag(
 
     seen = {}
 
-    async def fake_run(group_dir, video, *, truncated_start=False, truncated_end=False):
+    async def fake_run(
+        group_dir, video, *, truncated_start=False, truncated_end=False, **_k
+    ):
         seen["ts"], seen["te"] = truncated_start, truncated_end
         return {
             "ok": True,

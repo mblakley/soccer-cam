@@ -121,7 +121,9 @@ def _orphan(key: str, detector: asyncio.Future) -> None:
     detector.add_done_callback(_release)
 
 
-async def _guarded_rerun(group_dir: str, combined_video_path: str, **flags):
+async def _guarded_rerun(
+    group_dir: str, combined_video_path: str, storage_path: str | None = None, **flags
+):
     """A truncated_* re-run through the one-decode-per-game guard: skipped
     (None) while another decode of this game is running or abandoned."""
     key = _inflight_key(group_dir)
@@ -135,7 +137,9 @@ async def _guarded_rerun(group_dir: str, combined_video_path: str, **flags):
         return None
     _DECODING.add(key)
     try:
-        return await _run_detector(group_dir, combined_video_path, **flags)
+        return await _run_detector(
+            group_dir, combined_video_path, storage_path=storage_path, **flags
+        )
     finally:
         _DECODING.discard(key)
 
@@ -232,28 +236,55 @@ async def _run_detector(
     truncated_start: bool = False,
     truncated_end: bool = False,
     anchors: dict | None = None,
+    storage_path: str | None = None,
 ) -> dict | None:
     """Load the polygon and run the detector off the event loop.
 
     ``anchors`` (optional) is the {boundary: Anchor} map of parent event-tap
-    priors the caller fetched from TTT (see maybe_resolve_phase_game_start)."""
-    import asyncio
-    from functools import partial
+    priors the caller fetched from TTT (see maybe_resolve_phase_game_start).
 
-    from video_grouper.inference.phase_detector import detect_phases
+    Where the person model ran is recorded like the phase step's (a CPU
+    fallback is reported, never fatal): the dashboard record under
+    ``storage_path``, which shows the banner."""
+    import asyncio
+
+    from video_grouper.inference.phase_detector import (
+        detect_phases,
+        execution_of,
+        track_execution,
+    )
 
     polygon = _load_field_polygon(group_dir, combined_video_path)
     if not polygon:
         return None
-    return await asyncio.to_thread(
-        partial(
-            detect_phases,
-            combined_video_path,
-            polygon,
-            truncated_start=truncated_start,
-            truncated_end=truncated_end,
-            anchors=anchors,
-        )
+    run: dict = {}
+
+    def detect() -> dict | None:
+        with track_execution(run):
+            return detect_phases(
+                combined_video_path,
+                polygon,
+                truncated_start=truncated_start,
+                truncated_end=truncated_end,
+                anchors=anchors,
+            )
+
+    try:
+        return await asyncio.to_thread(detect)
+    finally:
+        _record_execution(storage_path, group_dir, execution_of(run))
+
+
+def _record_execution(
+    storage_path: str | None, group_dir: str, status: dict | None
+) -> None:
+    """Record where game-start detection's person model ran (best-effort)."""
+    if status is None or not storage_path:
+        return
+    from video_grouper.inference import execution_report
+
+    execution_report.record(
+        storage_path, status, os.path.basename(os.path.normpath(group_dir)), "phase"
     )
 
 
@@ -359,7 +390,7 @@ async def resolve_truncated_start(
 
     try:
         result = await _guarded_rerun(
-            group_dir, combined_video_path, truncated_start=True
+            group_dir, combined_video_path, storage_path, truncated_start=True
         )
     except Exception as e:  # noqa: BLE001 — never let the re-run break the flow
         logger.warning(
@@ -391,7 +422,7 @@ async def resolve_truncated_end(
 
     try:
         result = await _guarded_rerun(
-            group_dir, combined_video_path, truncated_end=True
+            group_dir, combined_video_path, storage_path, truncated_end=True
         )
     except Exception as e:  # noqa: BLE001 — never let the re-run break the flow
         logger.warning(
@@ -520,7 +551,9 @@ async def _detect_and_resolve(
     key = _inflight_key(group_dir)
     _DECODING.add(key)
     detector = asyncio.ensure_future(
-        _run_detector(group_dir, combined_video_path, anchors=anchors)
+        _run_detector(
+            group_dir, combined_video_path, anchors=anchors, storage_path=storage_path
+        )
     )
 
     def _decoded(_t: asyncio.Future, _k: str = key) -> None:

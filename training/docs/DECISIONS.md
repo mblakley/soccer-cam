@@ -36,7 +36,11 @@ outline asked only for CUDA and the phase model only for DirectML.
   session's providers are checked at creation and after every run, including one that raises:
   ONNX Runtime's Python `run` moves a session whose GPU provider failed to the CPU and retries
   without raising, on any run. The status is kept per recording, not per model: the cached phase
-  session is shared with game-start detection, so each call records what its own runs saw. The result goes into the step's output (`field_polygon.json`,
+  session is shared with game-start detection, so each call records what its own runs saw.
+  Game-start detection (the phase detector run to find kickoff, and its re-runs for a late start
+  or early end) records its runs in the same phase dashboard record, so its fallback shows the
+  same banner. It sends no alert: it runs outside the pipeline steps and has no notifier, so the
+  banner is where its fallback shows. The result goes into the step's output (`field_polygon.json`,
   `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
   detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
   so the next recording gets a fresh one.
