@@ -2,7 +2,7 @@
 # --arm A). The selector must verify against its completion record before any chain runs.
 . G:\pipeline_work\test\gpuq\items\_env.ps1
 Need-Commit $NEED_SHA
-Need-Commit 'fa0e45ae'  # the selector arm guards (fix/selector-arm-guards)
+Need-Commit 'a2a60ad1'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$gate\gate_run.py"
 Need-File G:\pipeline_work\test\gate\selA\selector_humanonly_A.npz
 Need-File "$repo\training\gate\selB_run.py"

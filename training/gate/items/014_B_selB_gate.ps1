@@ -2,7 +2,7 @@
 # trained on B's candidates (ball_select + plan_camera only; no detector runs). Scored by gate_score.
 . G:\pipeline_work\test\gpuq\items\_env.ps1
 Need-Commit $NEED_SHA
-Need-Commit 'fa0e45ae'  # the selector arm guards (fix/selector-arm-guards)
+Need-Commit 'a2a60ad1'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$gate\selB\selector_humanonly_B.npz"
 Need-File "$gate\models\B.onnx"
 Need-File "$gate\gate_run.py"
