@@ -322,6 +322,7 @@ class TestResolveGroup:
         for name in os.listdir(group):
             if name.endswith(".dav"):
                 os.remove(os.path.join(group, name))
+        os.makedirs(os.path.join(group, "clip.mp4"))  # a folder, not a video
         result = await processor._resolve_or_create_group(
             {"id": "job-1"}, {"recording_group_dir": "2025-01-01_game"}
         )

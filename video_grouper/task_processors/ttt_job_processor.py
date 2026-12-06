@@ -27,7 +27,11 @@ def _has_footage(path: str) -> bool:
         names = os.listdir(path)
     except OSError:
         return False
-    return any(name.lower().endswith(_VIDEO_SUFFIXES) for name in names)
+    return any(
+        name.lower().endswith(_VIDEO_SUFFIXES)
+        and os.path.isfile(os.path.join(path, name))
+        for name in names
+    )
 
 
 class TTTJobProcessor(QueueProcessor):
