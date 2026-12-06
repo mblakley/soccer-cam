@@ -192,6 +192,13 @@ def check_label_payload(
             probs.append(f"excluded-targets list: {e}")
         if (payload.get("params") or {}).get("human_only") is not True:
             probs.append("params.human_only is not true")
+        # built under the current lineage, gold only on its own frame: a cache from before a
+        # lineage bump is rebuilt here, not refused later by the trainer (Codex round 3 #6)
+        params = payload.get("params") or {}
+        if params.get("provenance") != dd.CLEAN:
+            probs.append(f"lineage {params.get('provenance')!r}, not {dd.CLEAN}")
+        if params.get("gold_tol") != 0:
+            probs.append(f"gold_tol {params.get('gold_tol')!r}, not 0")
         if not dump_game_id:
             probs.append(f"{dump_path} names no game (rebuild the dump)")
         elif dump_game_id != gid:

@@ -1278,3 +1278,22 @@ def test_a_b_detect_made_on_the_cpu_is_refused_and_not_recorded(arm, monkeypatch
     with pytest.raises(SystemExit):
         arm.detect()
     assert not list(arm.OUT.glob("B_*.done.json"))
+
+
+def test_verify_refuses_a_selector_published_under_another_lineage(
+    arm, sela, monkeypatch
+):
+    """Codex round 3 #6: neither completion check validated the lineage, so a selector trained
+    before the prov6 bump verified and fed the gate chains."""
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    assert arm.verify_problems() == []
+    r = json.loads(arm.COMPLETE.read_text())
+    arm.COMPLETE.write_text(json.dumps({**r, "lineage": "CLEAN:prov0"}))
+    assert any("lineage 'CLEAN:prov0'" in p for p in arm.verify_problems())
+    arm.COMPLETE.write_text(json.dumps({k: v for k, v in r.items() if k != "lineage"}))
+    assert any("lineage None" in p for p in arm.verify_problems())
+    rec = _publish_a(sela, monkeypatch)
+    assert sela.verify_a_problems() == []
+    sela.a_complete().write_text(json.dumps({**rec, "lineage": "CLEAN:prov0"}))
+    assert any("lineage 'CLEAN:prov0'" in p for p in sela.verify_a_problems())

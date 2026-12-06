@@ -808,3 +808,21 @@ def test_gt_frames_only_dump_holds_every_verdict_in_an_explicit_span():
     # no explicit span: the GT span, as before
     assert gt_eval_frames(balls, novis, 100, 200, None, None, True) == [100, 150, 200]
     assert gt_eval_frames(balls, novis, 100, 200, 0, 10**9, False) == [100, 200]
+
+
+@pytest.mark.parametrize(
+    "params,why",
+    [
+        ({"provenance": "CLEAN:prov0"}, "lineage 'CLEAN:prov0'"),
+        ({"provenance": None}, "lineage None"),
+        ({"gold_tol": 4}, "gold_tol 4"),
+    ],
+)
+def test_a_label_cache_from_another_lineage_is_stale(dump, params, why):
+    """Codex round 3 #6: ensure_labels kept a label file from before a lineage bump (it checks
+    only bindings), so props passed and the trainer aborted later. It is now stale here and
+    rebuilt."""
+    p = _payload(dump)
+    p["params"] = {**p["params"], **params}
+    assert any(why in x for x in _check(p, dump))
+    assert _check(_payload(dump), dump) == []

@@ -45,6 +45,7 @@ REPO = GATE / "repo"
 sys.path.insert(0, str(REPO))
 
 from training.cli import selector_guard as sg  # noqa: E402
+from training.data_prep import reference_label_dataset as dd  # noqa: E402
 
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 CKPT = GATE / "B_final" / "checkpoint_best_ema.pth"
@@ -697,6 +698,8 @@ def _choose():
         "choice_sha256": sg.sha256_file(CHOICE),
         "recipe": recipe,
         "checkpoint_sha256": ck,
+        # the label lineage the selector was trained under (the trainer requires dd.CLEAN)
+        "lineage": dd.CLEAN,
         "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     sg.write_json_atomic(COMPLETE, record)
@@ -742,6 +745,11 @@ def verify_problems() -> list[str]:
         return [f"no completion record {COMPLETE}"]
     r = json.loads(COMPLETE.read_text(encoding="utf-8"))
     probs = []
+    from training.data_prep import reference_label_dataset as dd
+
+    if r.get("lineage") != dd.CLEAN:
+        # trained before a lineage bump: its labels may hold what the bump excludes
+        probs.append(f"published under lineage {r.get('lineage')!r}, not {dd.CLEAN}")
     run_dir = Path(r.get("run_dir", ""))
     if not run_dir.is_dir() or run_dir.name != r.get("run_id"):
         probs.append(f"run dir {r.get('run_dir')} missing or not run {r.get('run_id')}")

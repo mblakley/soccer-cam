@@ -37,6 +37,7 @@ REPO = GATE / "repo"
 sys.path.insert(0, str(REPO))
 
 from training.cli import selector_guard as sg  # noqa: E402
+from training.data_prep import reference_label_dataset as dd  # noqa: E402
 
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 ARMS = {
@@ -522,6 +523,9 @@ def verify_a_problems() -> list[str]:
     r = json.loads(a_complete().read_text(encoding="utf-8"))
     dst, staged = Path(r.get("selector", "")), Path(r.get("selector_source", ""))
     probs = []
+    if r.get("lineage") != dd.CLEAN:
+        # trained before a lineage bump: its labels may hold what the bump excludes
+        probs.append(f"published under lineage {r.get('lineage')!r}, not {dd.CLEAN}")
     # only the canonical files count: 052's gate_run reads a_selector(), and the staged export
     # must be this run's own (a record naming any two matching files proves nothing)
     run_id = str(r.get("run_id") or "")
@@ -584,6 +588,8 @@ def _rebuild_a() -> None:
             "recipe": "window_ko",
             "size_unknown": True,
             "checkpoint_sha256": ckpt_sha(),
+            # the label lineage A's selector was trained under (the trainer requires dd.CLEAN)
+            "lineage": dd.CLEAN,
             "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
         },
     )
