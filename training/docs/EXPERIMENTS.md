@@ -29,6 +29,33 @@ The job runs P twice because cuDNN's algorithm search can make GPU runs differ r
 
 Speed is the per-stage split from the bench. These numbers feed no gate result.
 
+**Result (2026-12-06, job 091, F-OP RTX 3060 Ti, 595 detected frames each).** Adopted. The
+three candidate files are byte-identical:
+- sha256 f813bbd9d642…, 11,886 rows each;
+- the same sha as EXP-DEV-7's run A;
+- `compare` passes both pairs.
+
+The machine was idle before the job (Defender 0.003 cores; GPU 5%).
+
+| Run | s per detected frame | inference | tile prep in detect | outside detect (decode) | session.run p50 | GPU util | cores used | power |
+|---|---|---|---|---|---|---|---|---|
+| P1 (P) | 1.099 | 0.646 | 0.227 | 0.226 | 13.6 ms | 68% | 1.4 | 127 W |
+| O (this change) | **0.958** | 0.702 | 0.023 | 0.233 | 15.8 ms | 88% | 1.7 | 140 W |
+| P2 (P again) | 1.149 | 0.678 | 0.239 | 0.232 | 15.3 ms | 69% | 1.4 | 126 W |
+
+- **Speed.** Tile preparation almost leaves the critical path (0.23 → 0.02 s), and the frame
+  is 1.15–1.20× faster.
+- **Inference per call.** Each call is slower with the change than in P1 (15.8 vs 13.6 ms
+  p50). But P2 measured 15.3 ms on the same code as P1, so P run to run spans at least
+  13.6–15.3 ms. Whether the prep threads slow the session at all is not established by three
+  runs.
+- **What's left.** The GPU is now 88% busy. The largest CPU stage left is the serial decode
+  outside detect (0.23 s). On main, #278 overlaps it with detection; this branch is rebased
+  there once P merges. Tile batching (fewer, larger `session.run` calls) is the next arm, and
+  is declared on its own.
+- **Load.** 0.3 more cores and 13 W more GPU power, both from the GPU being busier; RSS is
+  unchanged at 1.07 GB.
+
 ---
 
 ## EXP-GATE-SPC-CHECK: is B's first gate score (Spencerport 61/176 = 0.347) real? (2026-12-06)
