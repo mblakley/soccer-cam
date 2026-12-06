@@ -942,15 +942,101 @@ class DirectoryState:
     # "game_phases" (source "phase_fused" + the four offsets + the sanity-gate
     # verdict). Sync helpers via _update_state_field, like set_autocam_run.
 
-    def set_game_phases(self, phases: dict) -> None:
+    def set_game_phases(
+        self, phases: dict, *, strict: bool = False, detected: bool = False
+    ) -> dict | None:
         """Persist the fused game-phase boundaries to state.json.
 
         Args:
             phases: Dict with at least ``source``, ``ok`` and a ``times`` map
                 (kickoff / halftime / second_half / end offsets). Stored
                 verbatim under the ``game_phases`` key.
+            strict: Raise when it could not be written (a lock timeout, an
+                unreadable or unwritable state.json) instead of logging it.
+                Every caller that reports the phases as saved passes it.
+            detected: The phases come from a detector run (the pipeline's phase
+                step, game-start detection), which carry the truncation flags
+                they ran under. A person's correction stored since is kept: a
+                flag the run did not have is added back and listed in
+                ``RERUN_PENDING`` (these times do not reflect it yet, and the
+                next detection applies it); a run that had every stored flag
+                clears that list. Returns what was stored.
         """
-        self._update_state_field("game_phases", phases)
+        if not detected:
+            self._update_state_field("game_phases", phases, strict=strict)
+            return phases
+
+        def assign(state_data: dict) -> dict:
+            stored = state_data.get("game_phases")
+            stored = stored if isinstance(stored, dict) else {}
+            missing = [
+                f for f in TRUNCATION_FLAGS if stored.get(f) and not phases.get(f)
+            ]
+            new = {k: v for k, v in phases.items() if k != RERUN_PENDING}
+            if missing:
+                new.update(dict.fromkeys(missing, True))
+                new[RERUN_PENDING] = missing
+            state_data["game_phases"] = new
+            return new
+
+        saved = self._update_state("game_phases", assign, strict=strict)
+        if isinstance(saved, dict):
+            _note_rerun_pending(self, saved.get(RERUN_PENDING))
+        return saved if isinstance(saved, dict) else None
+
+    def mark_rerun_pending(self, flag: str) -> None:
+        """A person set ``flag`` but the phases could not be re-run for it now
+        (another decode of the recording held its lock): the flag is stored, and
+        listed in ``RERUN_PENDING`` until a detection runs under it. Strict: a
+        correction that could not be saved raises."""
+        if flag not in TRUNCATION_FLAGS:
+            raise ValueError(f"unknown truncation flag {flag!r}")
+
+        def assign(state_data: dict) -> list[str]:
+            stored = state_data.get("game_phases")
+            new = dict(stored) if isinstance(stored, dict) else {}
+            new[flag] = True
+            pending = [f for f in new.get(RERUN_PENDING) or [] if f in TRUNCATION_FLAGS]
+            if flag not in pending:
+                pending.append(flag)
+            new[RERUN_PENDING] = pending
+            state_data["game_phases"] = new
+            return pending
+
+        pending = self._update_state("game_phases", assign, strict=True)
+        _note_rerun_pending(self, pending if isinstance(pending, list) else [flag])
+
+    def get_rerun_pending(self) -> list[str]:
+        """The flags a person set that the stored phases do not reflect yet."""
+        stored = self.get_game_phases()
+        if not isinstance(stored, dict):
+            return []
+        return [f for f in stored.get(RERUN_PENDING) or [] if f in TRUNCATION_FLAGS]
+
+    def get_truncation_flags(self) -> dict[str, bool]:
+        """The truncation flags a person set on the stored phases ("already
+        started" -> ``truncated_start``, "ended early" -> ``truncated_end``),
+        which every later detection of the recording runs under. Raises when
+        state.json cannot be read: a flag dropped unnoticed would undo the
+        person's correction."""
+        try:
+            with FileLock(self.state_file_path):
+                with open(self.state_file_path) as f:
+                    state_data = json.load(f)
+        except FileNotFoundError:
+            return {}  # no state yet: no flags
+        stored = state_data.get("game_phases") if isinstance(state_data, dict) else None
+        stored = stored if isinstance(stored, dict) else {}
+        return {flag: True for flag in TRUNCATION_FLAGS if stored.get(flag)}
+
+    def set_phase_execution(self, status: dict) -> None:
+        """Persist where this recording's game-start phase detection ran.
+
+        Kept even when no phases are (the detector's kickoff was not trusted),
+        so a CPU fallback stays on the recording, not only on the dashboard.
+        Strict: an unreadable state.json is never replaced by a default one
+        holding only this record (the caller logs the error)."""
+        self._update_state_field("phase_execution", status, strict=True)
 
     def get_game_phases(self) -> dict | None:
         """Read the ``game_phases`` marker, or None if none is recorded."""
@@ -1005,10 +1091,11 @@ class DirectoryState:
                     try:
                         with open(self.state_file_path) as f:
                             state_data = json.load(f)
-                    except (json.JSONDecodeError, FileNotFoundError):
+                    except FileNotFoundError:
+                        pass  # gone since the check: no state yet
+                    except json.JSONDecodeError:
                         if strict:
                             raise
-                        pass
 
                 result = update(state_data)
 
@@ -1027,6 +1114,62 @@ class DirectoryState:
                 raise
             logger.error("Could not update %s for %s: %s", key, self.directory_path, e)
         return None
+
+
+# The flags a person sets on a recording's phases (see get_truncation_flags).
+TRUNCATION_FLAGS = ("truncated_start", "truncated_end")
+# In ``game_phases``: the flags a person set that the stored times do not
+# reflect yet (see set_game_phases / mark_rerun_pending).
+RERUN_PENDING = "rerun_pending"
+# Under the storage folder: the recordings with a pending re-run, for the
+# dashboard (state.json is the record; this is only its index).
+RERUN_PENDING_INDEX = "phase_reruns_pending.json"
+
+
+def _note_rerun_pending(state: DirectoryState, pending: list[str] | None) -> None:
+    """Keep the dashboard's index of pending re-runs in step (best-effort: the
+    recording's state.json is the record)."""
+    try:
+        index_path = os.path.join(state.storage_path, RERUN_PENDING_INDEX)
+        recording = os.path.basename(os.path.normpath(state.directory_path))
+        with FileLock(index_path):
+            index: dict = {}
+            try:
+                with open(index_path) as f:
+                    loaded = json.load(f)
+                index = loaded if isinstance(loaded, dict) else {}
+            except (FileNotFoundError, json.JSONDecodeError):
+                index = {}  # none yet, or damaged: rebuilt from here on
+            if pending:
+                index[recording] = list(pending)
+            elif recording in index:
+                del index[recording]
+            else:
+                return
+            temp_path = index_path + ".tmp"
+            with open(temp_path, "w") as f:
+                json.dump(index, f, indent=2)
+            os.replace(temp_path, index_path)
+    except Exception as e:  # noqa: BLE001 - only the dashboard's index
+        logger.warning("could not update %s: %s", RERUN_PENDING_INDEX, e)
+
+
+def read_rerun_pending(storage_path: str) -> dict[str, list[str]]:
+    """The dashboard's index: recording -> flags whose re-run is pending."""
+    try:
+        with open(os.path.join(storage_path, RERUN_PENDING_INDEX)) as f:
+            loaded = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return (
+        {
+            str(k): [str(f) for f in v]
+            for k, v in loaded.items()
+            if isinstance(v, list) and v
+        }
+        if isinstance(loaded, dict)
+        else {}
+    )
 
 
 # ----------------------------------------------------------------------

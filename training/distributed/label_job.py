@@ -25,7 +25,7 @@ Usage (on the node):
     python label_job.py --config job_config.json
 
 After completion, transfer the local manifest.db to the server and merge:
-    uv run python -m training.data_prep.manifest merge D:/labels/manifest.db
+    uv run --no-sync python -m training.data_prep.manifest merge D:/labels/manifest.db
 """
 
 import argparse
@@ -177,6 +177,107 @@ def open_label_db(db_path: Path) -> sqlite3.Connection:
     conn.executescript(LABEL_SCHEMA)
     conn.commit()
     return conn
+
+
+CUDA_SYNC = "uv sync --no-default-groups --group dev --extra cuda"
+
+
+def check_one_onnxruntime_build() -> None:
+    """Refuse an environment with two ONNX Runtime builds (they share one folder).
+
+    The product's check (``video_grouper.inference.providers``), or the same check
+    here when this file is deployed alone without the package."""
+    try:
+        from video_grouper.inference.providers import (  # noqa: PLC0415
+            check_one_onnxruntime_build as check,
+        )
+    except ImportError:
+        import importlib.metadata  # noqa: PLC0415
+
+        builds = {
+            "onnxruntime",
+            "onnxruntime-directml",
+            "onnxruntime-gpu",
+            "onnxruntime-openvino",
+        }
+        found = sorted(
+            {
+                (d.metadata["Name"] or "").lower().replace("_", "-")
+                for d in importlib.metadata.distributions()
+            }
+            & builds
+        )
+        if len(found) > 1:
+            raise RuntimeError(
+                f"two ONNX Runtime builds are installed ({', '.join(found)}); keep "
+                f"one: {CUDA_SYNC}"
+            ) from None
+        return
+    check()
+
+
+class CudaOnlySession:
+    """An ONNX session that stays on CUDA or stops.
+
+    ONNX Runtime's Python ``run`` moves a session whose CUDA provider failed to the
+    CPU and retries without raising, so a long labeling job could go on writing CPU
+    labels as if they were CUDA ones. The providers are re-read after every run;
+    once CUDA is gone the run raises and no label from it is returned."""
+
+    def __init__(self, session):
+        self._session = session
+
+    def run(self, *args, **kwargs):
+        try:
+            out = self._session.run(*args, **kwargs)
+        finally:
+            # None after a failed CPU rebuild: read as no provider, so the
+            # labeling stop below is raised, not a TypeError.
+            try:
+                active = list(self._session.get_providers() or ())
+            except Exception:  # noqa: BLE001 - a broken session has no providers
+                active = []
+            if "CUDAExecutionProvider" not in active:
+                raise RuntimeError(
+                    "labeling stopped: ONNX Runtime moved the session from CUDA to "
+                    f"{active} during inference (CUDA failed); no label from this "
+                    "run is kept"
+                )
+        return out
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+
+def open_labeling_session(model_path, use_gpu=True):
+    """The ONNX session for labeling: on CUDA, or on the CPU when ``use_gpu`` is off.
+
+    Labels feed training and benchmarks, so where they are made must not change
+    without anyone deciding it. With ``use_gpu`` this refuses to run unless the
+    CUDA provider is offered and actually active (no DirectML, no quiet CPU
+    fallback), at creation and after every run (``CudaOnlySession``). On Windows a plain ``uv sync`` installs the DirectML build; the
+    CUDA build comes from the ``cuda`` extra.
+    """
+    check_one_onnxruntime_build()
+    if not use_gpu:
+        return ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    available = ort.get_available_providers()
+    if "CUDAExecutionProvider" not in available:
+        raise RuntimeError(
+            "labeling needs the CUDA build of ONNX Runtime, but this one offers "
+            f"{available}. Install it with: {CUDA_SYNC}"
+        )
+    sess = ort.InferenceSession(
+        str(model_path), providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
+    )
+    actual = sess.get_providers()
+    logger.info("ONNX providers: %s", actual)
+    if "CUDAExecutionProvider" not in actual:
+        raise RuntimeError(
+            f"labeling asked for CUDA but ONNX Runtime is running on {actual}: the "
+            "CUDA provider could not start (CUDA/cuDNN libraries or driver)"
+        )
+    return CudaOnlySession(sess)
 
 
 def detect_balls(frame_bgr, sess, conf_threshold=CONF_THRESHOLD):
@@ -404,15 +505,7 @@ def run_label_job(
     use_gpu=True,
 ):
     """Run labeling on all segments in a video directory."""
-    providers = []
-    if use_gpu:
-        providers.append("CUDAExecutionProvider")
-        providers.append("DmlExecutionProvider")
-    providers.append("CPUExecutionProvider")
-
-    sess = ort.InferenceSession(str(model_path), providers=providers)
-    actual = sess.get_providers()
-    logger.info("ONNX providers: %s", actual)
+    sess = open_labeling_session(model_path, use_gpu)
 
     # Open local manifest for output
     conn = open_label_db(db_path)

@@ -280,6 +280,66 @@ Section "Install" SecInstall
         Abort
     ${EndIf}
 
+    ; BEGIN retired-ort-providers (tests/test_installer.py runs this block)
+    ; Builds before onnxruntime-directml shipped onnxruntime-gpu's CUDA and
+    ; TensorRT provider DLLs (313 MB, unusable without CUDA libraries). The
+    ; payload no longer has them. Left in place they only take disk space: the
+    ; DirectML build never lists or loads them (checked with both DLLs in its
+    ; capi folder). So their removal must never stop the upgrade: both are
+    ; renamed aside first (all or nothing), and only then deleted. If either
+    ; cannot be renamed, both stay as they were, the install goes on, and a note
+    ; is left; the next upgrade tries again.
+    StrCpy $R8 "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_cuda.dll"
+    StrCpy $R9 "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_tensorrt.dll"
+    Delete "$R8.retired"
+    Delete "$R9.retired"
+    ClearErrors
+    ${If} ${FileExists} "$R8"
+        Rename "$R8" "$R8.retired"
+    ${EndIf}
+    ${If} ${FileExists} "$R9"
+        Rename "$R9" "$R9.retired"
+    ${EndIf}
+    ${If} ${Errors}
+        ; Put back the one that did move. If that fails too, it stays as
+        ; .retired (unused either way), and the next upgrade deletes it.
+        ClearErrors
+        ${If} ${FileExists} "$R8.retired"
+            Rename "$R8.retired" "$R8"
+        ${EndIf}
+        ${If} ${FileExists} "$R9.retired"
+            Rename "$R9.retired" "$R9"
+        ${EndIf}
+        StrCpy $R6 "restored"
+        ${If} ${Errors}
+            StrCpy $R6 "left"
+        ${EndIf}
+        CreateDirectory "${STORAGE_PATH}\update"
+        FileOpen $R7 "${STORAGE_PATH}\update\retired_ort_providers_kept.txt" w
+        ${If} $R6 == "left"
+            FileWrite $R7 "The retired CUDA/TensorRT provider DLLs could not all be moved aside or put back: at least one is left as a .retired file. Neither is used; the next upgrade deletes the .retired file and tries again."
+        ${Else}
+            FileWrite $R7 "The retired CUDA/TensorRT provider DLLs could not be moved aside and were kept (unused; the next upgrade tries again)."
+        ${EndIf}
+        FileClose $R7
+    ${Else}
+        Delete "$R8.retired"
+        Delete "$R9.retired"
+        ; A .retired file still open elsewhere survives Delete: keep the note
+        ; saying so until a later upgrade removes it.
+        ${If} ${FileExists} "$R8.retired"
+        ${OrIf} ${FileExists} "$R9.retired"
+            CreateDirectory "${STORAGE_PATH}\update"
+            FileOpen $R7 "${STORAGE_PATH}\update\retired_ort_providers_kept.txt" w
+            FileWrite $R7 "A retired CUDA/TensorRT provider DLL was moved aside but could not be deleted: it is left as a .retired file. It is not used; the next upgrade deletes it."
+            FileClose $R7
+        ${Else}
+            Delete "${STORAGE_PATH}\update\retired_ort_providers_kept.txt"
+        ${EndIf}
+    ${EndIf}
+    ClearErrors
+    ; END retired-ort-providers
+
     ClearErrors
     SetOverwrite try
     File "..\icon.ico"

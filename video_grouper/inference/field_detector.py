@@ -23,12 +23,23 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.inference.providers import (
+    import_onnxruntime,
+    session_providers,
+    session_status,
+)
+
+if TYPE_CHECKING:
+    import onnxruntime as ort
+else:
+    # The installed build, or a stand-in that names the fix on first use.
+    ort = import_onnxruntime()
 
 disable_ort_telemetry(ort)
 
@@ -39,14 +50,40 @@ INPUT_H = 384
 
 
 def create_field_session(
-    model_path: Path, use_gpu: bool = True
+    model_path: Path,
+    use_gpu: bool = True,
+    *,
+    sess_options: ort.SessionOptions | None = None,
 ) -> ort.InferenceSession:
-    """Create an ONNX inference session for the field keypoint model."""
-    providers: list[str] = []
-    if use_gpu:
-        providers.append("CUDAExecutionProvider")
-    providers.append("CPUExecutionProvider")
-    return ort.InferenceSession(str(model_path), providers=providers)
+    """Create an ONNX inference session for the field keypoint model.
+    ``sess_options`` from ``ball_detector.placement_session_options`` records
+    which provider runs each node of the first inference."""
+    available = ort.get_available_providers()
+    providers = session_providers(available, use_gpu)
+    extra = {"sess_options": sess_options} if sess_options is not None else {}
+    sess = ort.InferenceSession(str(model_path), providers=providers, **extra)
+    logger.info("field detect: ONNX session using %s", sess.get_providers())
+    status = field_session_status(sess, use_gpu)
+    if status["gpu_fallback"]:
+        logger.warning("%s", status["warning"])
+    return sess
+
+
+def field_session_status(
+    sess: ort.InferenceSession,
+    use_gpu: bool = True,
+    reset_during_run: bool = False,
+    placement: dict | None = None,
+) -> dict:
+    """Where the field session runs (``providers.session_status``)."""
+    return session_status(
+        "field detect",
+        sess,
+        ort.get_available_providers(),
+        use_gpu,
+        reset_during_run=reset_during_run,
+        placement=placement,
+    )
 
 
 def _infer_keypoints(

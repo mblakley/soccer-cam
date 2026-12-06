@@ -144,6 +144,7 @@ def _run_detection_with_session(
     """
     placement: dict | None = None
     reported: bool | None = None  # gpu_fallback as last sent to on_status
+    trace_read = False  # profiling ended by the failure path below
 
     def progress(n_sampled: int, seconds: float) -> None:
         nonlocal placement, reported
@@ -176,8 +177,21 @@ def _run_detection_with_session(
             target_width=cfg.detect_target_width,
             on_progress=progress,
         )
+    except Exception:
+        # ONNX Runtime may have moved the session to the CPU, or run its nodes
+        # there, before the run failed (before any progress report): that
+        # fallback is still reported. The trace is read before it is discarded.
+        if placement is None:
+            trace_read = True
+            try:
+                placement = node_placement(session)  # ends profiling
+            except Exception:  # noqa: BLE001 - the run's own error propagates
+                placement = None
+        _report_before_failing(session, use_gpu, placement, reported, on_status)
+        raise
     finally:
-        node_placement(session)  # ends profiling + deletes its trace if not read
+        if not trace_read:
+            node_placement(session)  # ends profiling + deletes its trace if not read
     artifact = {
         # candidates/2: rows are (x, y, score, size_px) — size feeds the
         # tracker's size-continuity term + selector size features. ball_select
@@ -203,6 +217,28 @@ def _run_detection_with_session(
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f)
     return len(cands)
+
+
+def _report_before_failing(
+    session: Any,
+    use_gpu: bool,
+    placement: dict | None,
+    reported: bool | None,
+    on_status: Callable[[dict], None] | None,
+) -> None:
+    """A run that raised: send a fallback not yet reported. Never raises (the
+    run's own error is the one that propagates)."""
+    try:
+        status = execution_status(session, use_gpu, placement)
+        if status["providers"] is None or not status["gpu_fallback"]:
+            return
+        if reported is True:
+            return
+        _log_status(status)
+        if on_status is not None:
+            on_status(status)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("detect: could not report where the failed run ran: %s", e)
 
 
 def _log_status(status: dict) -> None:
@@ -248,9 +284,8 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         if polygon is None:
             raise RuntimeError("detect: missing field polygon. Run field_detect first.")
 
-        # The licensed loader always asks for an available GPU provider; where the
-        # nodes run is only worth checking when a GPU was asked for.
-        use_gpu = bool(not cfg.model_path or cfg.device.startswith(("cuda", "gpu")))
+        # Where the nodes run is only worth checking when a GPU was asked for.
+        use_gpu = cfg.device.strip().lower() != "cpu"
         opts = placement_session_options() if use_gpu else None
         try:
             return await self._detect(manifest, ctx, in_path, polygon, use_gpu, opts)
@@ -268,7 +303,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
     ) -> bool:
         cfg = self.config
         detections_path = in_path.with_name("detections.json")
-        session, model_info = await self._open_model(ctx, opts)
+        session, model_info = await self._open_model(ctx, opts, use_gpu)
 
         loop = asyncio.get_running_loop()
         recording = ctx.group_dir.name
@@ -302,14 +337,16 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         manifest.put("detections_path", str(detections_path))
         return True
 
-    async def _open_model(self, ctx: StepContext, opts: Any = None) -> tuple[Any, dict]:
+    async def _open_model(
+        self, ctx: StepContext, opts: Any = None, use_gpu: bool = True
+    ) -> tuple[Any, dict]:
         """Pick the model source and open it -> (session, artifact ``model`` info).
 
-        ``opts`` are the session options (``None`` = onnxruntime's defaults).
+        ``opts`` are the session options (``None`` = onnxruntime's defaults);
+        ``use_gpu=False`` (``device = cpu``) keeps every source on the CPU.
         """
         cfg = self.config
         if cfg.model_path:
-            use_gpu = cfg.device.startswith(("cuda", "gpu"))
             path = Path(cfg.model_path).resolve()
             session = await asyncio.to_thread(
                 create_session, path, use_gpu, sess_options=opts
@@ -333,6 +370,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             cfg.detect_pipeline_version,
             ctx,
             opts,
+            use_gpu,
         )
 
         selector = embedded_selector(loaded.session)

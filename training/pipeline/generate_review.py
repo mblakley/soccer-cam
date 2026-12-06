@@ -9,8 +9,8 @@ Finds the most valuable tiles for human review:
 Reads tile images from pack files, saves crops for the annotation server UI.
 
 Usage:
-    uv run python -m training.pipeline.generate_review --count 500
-    uv run python -m training.pipeline.generate_review --count 200 --game flash__2024.06.01
+    uv run --no-sync python -m training.pipeline.generate_review --count 500
+    uv run --no-sync python -m training.pipeline.generate_review --count 200 --game flash__2024.06.01
 """
 
 import argparse

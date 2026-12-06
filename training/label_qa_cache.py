@@ -6,10 +6,10 @@ panoramic coordinates, and stores everything in a queryable SQLite database.
 Field mask polygons are applied separately after Sonnet agents define them.
 
 Usage:
-    uv run python -m training.label_qa_cache
-    uv run python -m training.label_qa_cache --rebuild
-    uv run python -m training.label_qa_cache --games heat__05.31.2024_vs_Fairport_home
-    uv run python -m training.label_qa_cache apply-field-mask --game heat__05.31.2024_vs_Fairport_home
+    uv run --no-sync python -m training.label_qa_cache
+    uv run --no-sync python -m training.label_qa_cache --rebuild
+    uv run --no-sync python -m training.label_qa_cache --games heat__05.31.2024_vs_Fairport_home
+    uv run --no-sync python -m training.label_qa_cache apply-field-mask --game heat__05.31.2024_vs_Fairport_home
 """
 
 import argparse

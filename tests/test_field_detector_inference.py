@@ -12,12 +12,37 @@ from video_grouper.inference import field_detector
 
 class TestCreateFieldSession:
     def test_use_gpu_true_lists_cuda_first(self):
-        with patch.object(field_detector.ort, "InferenceSession") as mock_cls:
+        available = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        with (
+            patch.object(field_detector.ort, "InferenceSession") as mock_cls,
+            patch.object(
+                field_detector.ort, "get_available_providers", return_value=available
+            ),
+        ):
             field_detector.create_field_session(Path("model.onnx"), use_gpu=True)
 
         _args, kwargs = mock_cls.call_args
         assert kwargs["providers"] == [
             "CUDAExecutionProvider",
+            "CPUExecutionProvider",
+        ]
+
+    def test_use_gpu_true_uses_directml_on_a_directml_build(self):
+        available = ["DmlExecutionProvider", "CPUExecutionProvider"]
+        with (
+            patch.object(field_detector.ort, "InferenceSession") as mock_cls,
+            patch.object(
+                field_detector.ort, "get_available_providers", return_value=available
+            ),
+        ):
+            field_detector.create_field_session(Path("model.onnx"), use_gpu=True)
+
+        _args, kwargs = mock_cls.call_args
+        assert kwargs["providers"] == [
+            (
+                "DmlExecutionProvider",
+                {"performance_preference": "high_performance", "device_filter": "gpu"},
+            ),
             "CPUExecutionProvider",
         ]
 

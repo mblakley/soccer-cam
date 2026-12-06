@@ -10,8 +10,8 @@ Designed to be triggered after each training run as part of the
 train → detect → spot-check → clean → retrain loop.
 
 Usage:
-    uv run python -m training.label_qa_spot_check --model F:/training_data/runs/ball_v4/weights/best.pt
-    uv run python -m training.label_qa_spot_check --run-id ball_v4 --sample-rate 0.10
+    uv run --no-sync python -m training.label_qa_spot_check --model F:/training_data/runs/ball_v4/weights/best.pt
+    uv run --no-sync python -m training.label_qa_spot_check --run-id ball_v4 --sample-rate 0.10
 """
 
 import argparse

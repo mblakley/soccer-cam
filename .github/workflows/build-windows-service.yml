@@ -132,6 +132,44 @@ jobs:
         }
         Write-Host "bundled: $($found.FullName) ($($found.Length) bytes)"
 
+    # Ball detection runs on the GPU through DirectML, which works on any
+    # DirectX 12 GPU. A bundle without DirectML.dll runs every model on the CPU;
+    # one with the CUDA provider has the wrong ONNX Runtime build (it ships no
+    # CUDA libraries, so it would run on the CPU too).
+    - name: Check the GPU runtime is in the bundle
+      shell: pwsh
+      run: |
+        $dir = "video_grouper\dist\SoccerCam\_internal\onnxruntime\capi"
+        if (-not (Test-Path (Join-Path $dir "DirectML.dll"))) {
+          throw "the bundle has no DirectML.dll under $dir; ball detection would run on the CPU"
+        }
+        if (Test-Path (Join-Path $dir "onnxruntime_providers_cuda.dll")) {
+          throw "the bundle has the CUDA build of ONNX Runtime; Windows ships onnxruntime-directml"
+        }
+        Get-ChildItem $dir -Filter *.dll | ForEach-Object { Write-Host "bundled: $($_.Name) ($($_.Length) bytes)" }
+        # File names are not enough: ask the frozen service itself which ONNX
+        # Runtime it imports, what that offers, and whether DirectML.dll loads.
+        $exe = Join-Path $PWD "video_grouper\dist\SoccerCam\SoccerCamService.exe"
+        $out = Join-Path $env:RUNNER_TEMP "onnx-runtime-report.json"
+        $p = Start-Process -FilePath $exe -ArgumentList "--onnx-runtime-report", "`"$out`"" -Wait -PassThru
+        if ($p.ExitCode -ne 0 -or -not (Test-Path $out)) {
+          throw "the built service could not report its ONNX Runtime (exit $($p.ExitCode))"
+        }
+        $report = Get-Content $out -Raw | ConvertFrom-Json
+        Write-Host "frozen ONNX Runtime $($report.version): $($report.providers -join ', '); DirectML.dll $($report.directml_dll)"
+        if ($report.providers -notcontains "DmlExecutionProvider") {
+          throw "the bundled ONNX Runtime does not offer DirectML: $($report.providers -join ', ')"
+        }
+        if ($report.providers -contains "CUDAExecutionProvider") {
+          throw "the bundled ONNX Runtime is the CUDA build"
+        }
+        if ($report.directml_dll -ne "loaded") {
+          throw "DirectML.dll in the bundle does not load: $($report.directml_dll)"
+        }
+        if (-not ($report.capi -like "*\_internal\onnxruntime\capi")) {
+          throw "the service imported ONNX Runtime from outside the bundle: $($report.capi)"
+        }
+
     # Start the BUILT service (the frozen exe, not the source tree) the way the
     # installer does -- registered with the Service Control Manager -- and check
     # that it serves its dashboard. Unit tests run from source, so they cannot

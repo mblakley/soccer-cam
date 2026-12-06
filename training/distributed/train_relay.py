@@ -13,7 +13,7 @@ How it works:
 
 Usage:
     # Server (always running, GTX 1060):
-    uv run python -m training.distributed.train_relay --role server
+    uv run --no-sync python -m training.distributed.train_relay --role server
 
     # Laptop (RTX 4070, pauses for kids):
     python train_relay.py --role helper --idle-threshold 300

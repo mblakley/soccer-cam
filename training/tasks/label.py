@@ -60,19 +60,14 @@ def run_label(
         conf_threshold = io.cfg.labeling.confidence
 
         import cv2
-        import onnxruntime as ort
 
         from training.distributed.label_job import (
             detect_balls,
+            open_labeling_session,
             pano_to_tile_labels,
         )
 
-        providers = [
-            "CUDAExecutionProvider",
-            "DmlExecutionProvider",
-            "CPUExecutionProvider",
-        ]
-        session = ort.InferenceSession(str(model_path), providers=providers)
+        session = open_labeling_session(model_path)
         active_provider = session.get_providers()[0]
         logger.info(
             "Running ONNX inference with %s (conf=%.2f) on %s",

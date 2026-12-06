@@ -6,9 +6,9 @@ Queries the SQLite cache, samples labels, and creates composite grid images
 Also stitches panoramic frames for game phase classification.
 
 Usage:
-    uv run python -m training.label_qa_prep
-    uv run python -m training.label_qa_prep --games heat__05.31.2024_vs_Fairport_home
-    uv run python -m training.label_qa_prep --sample-rate 0.10
+    uv run --no-sync python -m training.label_qa_prep
+    uv run --no-sync python -m training.label_qa_prep --games heat__05.31.2024_vs_Fairport_home
+    uv run --no-sync python -m training.label_qa_prep --sample-rate 0.10
 """
 
 import argparse

@@ -489,11 +489,49 @@ def _render_auth_flags_banner(storage: Path) -> str:
 
 
 def _render_detection_cpu_banner(storage: Path) -> str:
-    """Render a banner while the latest ball detection ran on the CPU although a
-    GPU provider was asked for (``ball_detect_execution.json``)."""
+    """Render a banner for each model (ball detection, field outline, phase
+    detection) whose latest run was on the CPU although a GPU provider was asked
+    for (``execution_report``)."""
     from video_grouper.inference import execution_report
 
-    status = execution_report.read(storage)
+    return "".join(
+        _render_model_cpu_banner(label, execution_report.read(storage, model))
+        for model, label in execution_report.MODELS.items()
+    )
+
+
+_PENDING_FLAG_LABELS = {
+    "truncated_start": "already started at the recording's start",
+    "truncated_end": "ended early",
+}
+
+
+def _render_rerun_pending_banner(storage: Path) -> str:
+    """A banner listing recordings whose phases do not reflect an answer yet
+    (another detection was running when it came): the next phase detection of
+    each applies it."""
+    from video_grouper.models.directory_state import read_rerun_pending
+
+    pending = read_rerun_pending(str(storage))
+    if not pending:
+        return ""
+    rows = "".join(
+        f"<li><code>{html.escape(recording)}</code> &mdash; "
+        + ", ".join(html.escape(_PENDING_FLAG_LABELS.get(f, f)) for f in flags)
+        + "</li>"
+        for recording, flags in sorted(pending.items())
+    )
+    return (
+        '<div class="banner">'
+        "<strong>Phases not re-run yet:</strong> these answers are saved, but "
+        "another detection of the recording was running. The next phase "
+        "detection of each recording applies them."
+        f'<ul style="margin: 0.5rem 0 0 1.2rem; padding: 0;">{rows}</ul>'
+        "</div>"
+    )
+
+
+def _render_model_cpu_banner(label: str, status: dict | None) -> str:
     if not status or not status.get("gpu_fallback"):
         return ""
     recording = html.escape(str(status.get("recording", "")))
@@ -507,7 +545,7 @@ def _render_detection_cpu_banner(storage: Path) -> str:
     )
     return (
         '<div class="banner">'
-        "<strong>The last ball detection ran on the CPU, not the GPU.</strong> "
+        f"<strong>The last {label} ran on the CPU, not the GPU.</strong> "
         f"{warning}{speed} "
         f'<span class="muted">({recording}, {since})</span>'
         "</div>"
@@ -1721,7 +1759,11 @@ def create_app(
             _DASHBOARD_BODY.replace(
                 "__AUTH_FLAGS_BANNER__", _render_auth_flags_banner(storage)
             )
-            .replace("__DETECTION_CPU_BANNER__", _render_detection_cpu_banner(storage))
+            .replace(
+                "__DETECTION_CPU_BANNER__",
+                _render_detection_cpu_banner(storage)
+                + _render_rerun_pending_banner(storage),
+            )
             .replace("__TEAM_GAME_NOTICE__", _render_team_game_notice(config_path))
             .replace("__FLASH_BANNER__", _render_flash(flash))
             .replace(

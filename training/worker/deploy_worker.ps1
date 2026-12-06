@@ -263,4 +263,4 @@ Invoke-Command -ComputerName $RemoteHost -Credential $Cred -ScriptBlock {
 } -ArgumentList $RemoteBase
 
 Write-Host "`nDeploy complete!"
-Write-Host "Monitor: uv run python -m training.pipeline status"
+Write-Host "Monitor: uv run --no-sync python -m training.pipeline status"

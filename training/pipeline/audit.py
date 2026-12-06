@@ -4,9 +4,9 @@ Cross-references every data source for every game and produces an
 actionable report grouped by severity.
 
 Usage:
-    uv run python -m training.pipeline.audit
-    uv run python -m training.pipeline.audit --game flash__2024.06.30_vs_IYSA_away
-    uv run python -m training.pipeline.audit --force   # re-check even clean games
+    uv run --no-sync python -m training.pipeline.audit
+    uv run --no-sync python -m training.pipeline.audit --game flash__2024.06.30_vs_IYSA_away
+    uv run --no-sync python -m training.pipeline.audit --force   # re-check even clean games
 """
 
 import argparse
@@ -134,7 +134,7 @@ def check_manifest_segments(game: dict, cfg) -> list[AuditResult]:
                     "manifest_segments",
                     f"Manifest has {len(manifest_segs)} segments but {len(video_segs)} video segments exist. "
                     f"Missing: {', '.join(sorted(s[:30] for s in missing))}",
-                    fix_command=f"uv run python -m training.pipeline enqueue tile --game {gid} --priority 10",
+                    fix_command=f"uv run --no-sync python -m training.pipeline enqueue tile --game {gid} --priority 10",
                 )
             )
 
@@ -345,7 +345,7 @@ def check_label_integrity(game: dict, cfg) -> list[AuditResult]:
                     gid,
                     "no_labels",
                     f"State is {game['pipeline_state']} but manifest has 0 labels",
-                    fix_command=f"uv run python -m training.pipeline enqueue label --game {gid} --priority 10",
+                    fix_command=f"uv run --no-sync python -m training.pipeline enqueue label --game {gid} --priority 10",
                 )
             )
         elif actual_positive > actual_labels:
@@ -388,7 +388,7 @@ def check_label_integrity(game: dict, cfg) -> list[AuditResult]:
                             gid,
                             "segment_no_labels",
                             f"Segment {seg[:30]} has 0 labels (was labeling skipped for this segment?)",
-                            fix_command=f"uv run python -m training.pipeline enqueue label --game {gid} --priority 10",
+                            fix_command=f"uv run --no-sync python -m training.pipeline enqueue label --game {gid} --priority 10",
                         )
                     )
 
@@ -549,7 +549,7 @@ def check_state_consistency(game: dict, cfg) -> list[AuditResult]:
                     gid,
                     "state_no_labels",
                     f"State={state} but 0 labels in manifest",
-                    fix_command=f"uv run python -m training.pipeline enqueue label --game {gid} --priority 10",
+                    fix_command=f"uv run --no-sync python -m training.pipeline enqueue label --game {gid} --priority 10",
                 )
             )
 
@@ -641,7 +641,7 @@ def audit_system() -> list[AuditResult]:
                 item.get("game_id", "?"),
                 "dead_task",
                 f"Task {item['id']} ({item['task_type']}) is DEAD after repeated failures: {(item.get('error') or '')[:60]}",
-                fix_command=f"uv run python -m training.pipeline enqueue {item['task_type']} --game {item.get('game_id', '?')} --priority 10",
+                fix_command=f"uv run --no-sync python -m training.pipeline enqueue {item['task_type']} --game {item.get('game_id', '?')} --priority 10",
             )
         )
 

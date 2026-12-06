@@ -456,7 +456,11 @@ class NtfyProcessor(QueueProcessor):
         from .phase_game_start import maybe_resolve_phase_game_start
 
         start_handled = await maybe_resolve_phase_game_start(
-            group_dir, combined_video_path, self.config, self.storage_path
+            group_dir,
+            combined_video_path,
+            self.config,
+            self.storage_path,
+            ntfy_service=self.ntfy_service,
         )
         if start_handled:
             logger.info(

@@ -5,8 +5,8 @@ or FP_*) and computes precision-recall curves to find the optimal confidence
 threshold for each game and overall.
 
 Usage:
-    uv run python -m training.calibrate_confidence --model F:/training_data/runs/ball_v3_20k/weights/best.pt
-    uv run python -m training.calibrate_confidence --model best.pt --target-precision 0.90
+    uv run --no-sync python -m training.calibrate_confidence --model F:/training_data/runs/ball_v3_20k/weights/best.pt
+    uv run --no-sync python -m training.calibrate_confidence --model best.pt --target-precision 0.90
 """
 
 import argparse

@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -32,10 +33,17 @@ from pydantic import BaseModel
 # at module top). In a bundle without the inference stack importing this module
 # fails and register_steps' try/except omits the step — same pattern as
 # field_detect / ball_detect.
-from video_grouper.inference.phase_detector import PersonModelUnavailable, detect_phases
+from video_grouper.inference import decode_lock, execution_report
+from video_grouper.inference.phase_detector import (
+    PersonModelUnavailable,
+    detect_phases,
+    execution_of,
+    track_execution,
+)
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps import gpu_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -83,13 +91,31 @@ def _build_payload(result: dict | None) -> dict:
     # kickoff is un-clamped in the core; clamp at output (matches the CLI).
     if "kickoff" in times:
         times["kickoff"] = max(0.0, times["kickoff"])
-    return {
+    payload = {
         "ok": bool(result.get("ok")),
         "source": "phase_fused",
         "times": times,
         "reasons": list(result.get("reasons") or []),
         "used": result.get("used"),
     }
+    for flag in TRUNCATION_FLAGS:
+        if result.get(flag):
+            payload[flag] = True
+    return payload
+
+
+# Set by a person (NTFY "already started", TTT "ended early"): the recording
+# starts after kickoff, or ends before full-time. Kept with the phases, and
+# every later detection of the recording runs under them.
+TRUNCATION_FLAGS = ("truncated_start", "truncated_end")
+
+
+def _truncation_flags(group_dir) -> dict[str, bool]:
+    """The truncation flags of the recording's stored phases. Raises when they
+    cannot be read: the step fails rather than drop a person's correction."""
+    from video_grouper.models import DirectoryState
+
+    return DirectoryState(str(group_dir)).get_truncation_flags()
 
 
 class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
@@ -106,14 +132,65 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         polygon_path = cast(str, manifest.get("field_polygon_path"))
         polygon = await asyncio.to_thread(_load_polygon, polygon_path)
 
+        # This recording's own record of where the person model ran: the cached
+        # session is shared with game-start detection, so not a per-model status.
+        run: dict = {}
+
+        def detect() -> dict | None:
+            # Read under the decode lock: a truncation re-run that held it
+            # before has stored its flags by now.
+            flags = _truncation_flags(ctx.group_dir)
+            run["flags"] = flags  # kept with whatever the run produces
+            try:
+                with track_execution(run):
+                    return detect_phases(
+                        str(in_path),
+                        polygon,
+                        step=self.config.phase_step_seconds,
+                        person_model=self.config.model_path,
+                        **flags,
+                    )
+            finally:
+                # Recorded here, while the decode lock is held: a game-start
+                # decode of this game cannot write its record between.
+                done = execution_of(run)
+                if done is not None:
+                    execution_report.record(
+                        ctx.storage_path, done, ctx.group_dir.name, "phase"
+                    )
+
+        # One decode of a game's video at a time, and nothing saved beside it:
+        # game-start detection decodes the same video, and one whose caller
+        # timed out may still be running. Held until the phases are saved and
+        # pushed, so no other decode of the game saves phases in between.
+        hold = await decode_lock.wait_hold(str(ctx.group_dir), "phase_detect")
         try:
-            result = await asyncio.to_thread(
-                detect_phases,
-                str(in_path),
-                polygon,
-                step=self.config.phase_step_seconds,
-                person_model=self.config.model_path,
+            try:
+                return await self._detect_and_save(
+                    manifest, ctx, in_path, hold, detect, run
+                )
+            finally:
+                hold.release_at("caller")
+        finally:
+            # Where the person model ran: a CPU fallback is reported, not fatal.
+            # After the phases are written, saved and pushed, and after the
+            # game's lock is let go (an alert waits on the network); also when
+            # the decode raised. Recorded by the decode thread, under the lock.
+            await gpu_fallback.report(
+                ctx, "phase", execution_of(run), ctx.group_dir.name, record=False
             )
+
+    async def _detect_and_save(
+        self,
+        manifest: PipelineManifest,
+        ctx: StepContext,
+        in_path: Path,
+        hold: decode_lock.DecodeHold,
+        detect,
+        run: dict,
+    ) -> bool:
+        try:
+            result = await decode_lock.run_holding(hold, detect)
             payload = _build_payload(result)
         except PersonModelUnavailable:
             # No person model resolvable (not bundled, not configured). The
@@ -131,20 +208,30 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 "times": {},
                 "reasons": ["no_person_model"],
             }
+        # The person's corrections it ran under, whatever the run found (no
+        # play, no person model): a degraded run never drops them.
+        payload.update(run.get("flags") or {})
+        status = execution_of(run)
+        if status is not None:
+            payload["execution"] = status
 
         phases_path = in_path.with_name("phases.json")
         with open(phases_path, "w", encoding="utf-8") as f:
             json.dump(payload, f)
         manifest.put("phases_path", str(phases_path))
 
-        # Persist to the group state for the later TTT push (S2). Best-effort:
-        # the canonical artifact is phases.json + the manifest entry above.
-        await asyncio.to_thread(self._persist_to_state, ctx, payload)
+        # Saved to the group state before the TTT push (S2); a save that fails
+        # fails the step, so nothing unsaved is pushed. Both hold the game's lock
+        # until they end, even if this step is cancelled meanwhile: a later
+        # decode's phases are never overtaken by these.
+        await decode_lock.run_holding(
+            hold, partial(self._persist_to_state, ctx, payload)
+        )
 
         # S2: push the trimmed-time boundaries to the recording's TTT game session
         # (looked up by the group dir). Best-effort + non-fatal; skips cleanly for
         # community installs (TTT disabled) or recordings with no TTT session.
-        await self._push_to_ttt(ctx, payload)
+        await decode_lock.finish_holding(hold, self._push_to_ttt(ctx, payload))
 
         logger.info(
             "phase_detect: ok=%s times=%s -> %s",
@@ -156,14 +243,15 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
 
     @staticmethod
     def _persist_to_state(ctx: StepContext, payload: dict) -> None:
-        try:
-            from video_grouper.models import DirectoryState
+        """Save the phases to state.json. Raises when they could not be: the
+        step fails (and is retried) rather than push phases this install did
+        not keep. A person's correction stored since the run started is kept
+        and left pending (``set_game_phases(detected=True)``)."""
+        from video_grouper.models import DirectoryState
 
-            DirectoryState(str(ctx.group_dir)).set_game_phases(payload)
-        except Exception as e:  # noqa: BLE001 — state persistence is best-effort
-            logger.warning(
-                "phase_detect: could not persist phases to state.json: %s", e
-            )
+        DirectoryState(str(ctx.group_dir)).set_game_phases(
+            payload, strict=True, detected=True
+        )
 
     @staticmethod
     async def _push_to_ttt(ctx: StepContext, payload: dict) -> None:

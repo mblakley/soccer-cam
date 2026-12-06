@@ -6,8 +6,10 @@
 #
 # Sized down by basing on the `:base` CUDA image (driver stub + apt repo
 # config only, no actual CUDA libs) and apt-installing only the specific
-# runtime libraries onnxruntime-gpu needs: cudart and cublas. cuDNN is
-# bundled inside the ORT wheel itself.
+# runtime libraries onnxruntime-gpu needs: cudart and cublas. cuDNN is NOT
+# in the ORT wheel (1.24.4's zip listing has no cudnn library) and not
+# installed here, so the CUDA provider most likely falls back to the CPU;
+# see .claude/plans/hardware-acceleration/PLAN.md section 3.
 
 ARG CUDA_BASE=nvidia/cuda:12.6.3-base-ubuntu22.04
 ARG PYTHON_VERSION=3.13
@@ -89,7 +91,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Install only what's needed at runtime:
 #   - python interpreter (deadsnakes)
 #   - cuda-cudart-12-6 (CUDA runtime API — required by onnxruntime-gpu)
-#   - libcublas-12-6 (BLAS for matmul; cuDNN is bundled in the ORT wheel)
+#   - libcublas-12-6 (BLAS for matmul; cuDNN is not installed, see the header)
 # software-properties-common is purged after we're done with the PPA.
 # PyAV bundles libavcodec/libavformat — no system ffmpeg needed.
 RUN apt-get update && \
