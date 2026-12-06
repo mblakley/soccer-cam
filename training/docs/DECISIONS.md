@@ -535,7 +535,8 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   heatmap build held out the eval games by name tokens (`spc`, `0615`...), so a Niagara or
   Chili set under any other name was trained on. One list now: `reference_label_dataset.
   GATE_GAMES` (the gate's three; `detr_arms` imports it) and `HELD_OUT_GAMES` (those plus
-  Irondequoit 06.15, the other eval-only game). Every builder skips them by the `game_id` in
+  Irondequoit 06.15, the other eval-only game: EXPERIMENTS.md EXP-BALL-73, "Held out, never
+  trained on: Spencerport 05.31, Irondequoit 06.15"; and EXP-BALL-49's correction note). Every builder skips them by the `game_id` in
   the game.json beside the data (far-label sets via `set_identity`, `find_configs` games,
   selector training pairs via their game dir), whatever `--holdout` or a name says; an
   unresolvable game is refused. Name-token and regex holdouts are gone.
