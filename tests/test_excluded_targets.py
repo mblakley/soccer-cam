@@ -1371,3 +1371,18 @@ def test_static_distractors_are_traceable_and_never_train(tmp_path):
     p.write_text(json.dumps({"clusters": []}))  # written before the record: refused too
     with pytest.raises(dd.ProvenanceError):
         msd.load_static_distractors(p, for_training=True)
+
+
+def test_reference_rows_in_ball_labels_are_never_a_persons_labels(tmp_path):
+    # real data (EXP-PROV-3): 549 src "autocam" rows sit in five games' ball_labels.jsonl; every
+    # caller that omitted src (viewport benchmark, replay, the old selector build) read them
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", []))
+    auto = {"seg": SEG, "f": 30, "a": "ball", "src": "autocam", "set": "x", "ts": None,
+            "p": [7.0, 8.0]}  # fmt: skip
+    bare = {"seg": SEG, "f": 31, "a": "not_visible"}
+    p = _labels(tmp_path / "bl.jsonl", [_row(f=20, x=400.0), auto, bare])
+    balls, novis = dd.load_human_labels(p, {SEG: 0}, exclusions=ex, game_id=GAME)
+    assert balls == {20: (400.0, 200.0)} and novis == set()
+    assert ex.summary()["non_human_label_rows_dropped_per_game"] == {GAME: 2}
+    with pytest.raises(ValueError, match="only a person's"):
+        dd.load_human_labels(p, {SEG: 0}, src="autocam")
