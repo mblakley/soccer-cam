@@ -181,8 +181,8 @@ def prune_highlight_cuts(
 ) -> list[str]:
     """Delete reel cut folders (and their receipts) TTT acknowledged more than
     ``retention_days`` ago, and orphans: a receipt not acknowledged, or a cut folder with no
-    receipt, older than that and for no reel this install has queued. Returns the reel ids
-    deleted; logs each."""
+    receipt, older than that and for no reel this install has queued. A receipt holding an
+    upload TTT hasn't recorded is always kept. Returns the reel ids deleted; logs each."""
     root = Path(storage_path) / "highlights"
     receipts = root / "receipts"
     cutoff = (time.time() if now is None else now) - retention_days * 86400
@@ -215,7 +215,15 @@ def prune_highlight_cuts(
                     else path.stat().st_mtime
                 )
             except (OSError, ValueError, TypeError):
-                acked, stamp = None, path.stat().st_mtime
+                data, acked, stamp = None, None, path.stat().st_mtime
+            if not acked and isinstance(data, dict) and data.get("youtube_video_id"):
+                # An upload TTT hasn't recorded: deleting this would upload the reel again.
+                logger.info(
+                    "HIGHLIGHT_REEL: keeping reel %s's cut: its upload %s isn't recorded yet",
+                    reel_id,
+                    data["youtube_video_id"],
+                )
+                continue
             if _older_than(stamp, cutoff):
                 _delete(
                     reel_id,

@@ -1465,6 +1465,25 @@ def test_orphans_are_deleted(tmp_path):
     assert young.exists()
 
 
+def test_an_upload_ttt_has_not_recorded_is_never_pruned(tmp_path):
+    """Its receipt is all that stops the next render uploading the reel again."""
+    import json
+
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, "unreported", age_days=90)
+    path = tmp_path / "highlights" / "receipts" / "unreported.json"
+    data = json.loads(path.read_text())
+    data["youtube_video_id"] = "YTUNREPORT1"
+    path.write_text(json.dumps(data))
+    stamp = folder.stat().st_mtime
+    os.utime(path, (stamp, stamp))
+    assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
+    assert folder.exists() and _receipt(tmp_path, "unreported")["youtube_video_id"]
+
+
 @pytest.mark.asyncio
 async def test_the_prune_runs_once_at_startup_after_the_saved_queue(tmp_path):
     processor = _make_processor(tmp_path)

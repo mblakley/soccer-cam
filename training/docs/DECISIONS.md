@@ -3624,7 +3624,8 @@ so nothing bounded them. When Team Tech Tools acknowledges a reel's result, its 
 saved queue loads, the reel processor deletes each cut folder and its receipt acknowledged more
 than `[STORAGE] highlight_cut_retention_days` ago (default 30), and orphans: an unfinished
 receipt, or a cut folder with no receipt, older than that, for no reel in the queue. A reel in
-the queue is never touched, and every deletion is logged. Why: disk stays bounded; recent cuts are
+the queue is never touched, and every deletion is logged. A receipt holding an upload Team Tech Tools
+hasn't recorded is never deleted: it is what stops the reel being uploaded again. Why: disk stays bounded; recent cuts are
 on hand if YouTube processing fails or someone wants the file; an older cut can be made again
 from the footage. Rejected: deleting the cut as soon as the result is acknowledged; keeping every
 cut.
