@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "Image tag to promote (cuda-candidate, or a dev-<sha>-cuda tag)"
+        description: "Image to promote: cuda-candidate, a dev-<sha>-cuda tag, or its sha256 digest"
         required: true
         default: cuda-candidate
       evidence:
@@ -44,28 +44,22 @@ jobs:
         REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
         SOURCE: ${{ inputs.source }}
       run: |
-        if ! [[ "$SOURCE" =~ ^(cuda-candidate|dev-[0-9a-f]+-cuda)$ ]]; then echo "::error::source must be cuda-candidate or a dev-<sha>-cuda tag"; exit 1; fi
-        digest=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest.Digest}}' | tr -d '"')
-        case "$digest" in sha256:*) ;; *) echo "::error::could not resolve $REPO:$SOURCE"; exit 1;; esac
+        if ! [[ "$SOURCE" =~ ^(cuda-candidate|dev-[0-9a-f]+-cuda|sha256:[0-9a-f]{64})$ ]]; then echo "::error::source must be cuda-candidate, a dev-<sha>-cuda tag or a sha256 digest"; exit 1; fi
+        if [[ "$SOURCE" == sha256:* ]]; then ref="$REPO@$SOURCE"; else ref="$REPO:$SOURCE"; fi
+        digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' | tr -d '"')
+        if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::could not resolve $ref"; exit 1; fi
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-    # The evidence must be a recorded experiment in this repository that shows
-    # the models on CUDA and names this exact image digest.
+    # The evidence must be a recorded experiment in this repository whose entry
+    # holds the line `GPU acceptance: PASS <this image's digest>`
+    # (scripts/check_gpu_acceptance.py; tests/test_check_gpu_acceptance.py).
     - name: Check the evidence
       env:
         EVIDENCE: ${{ inputs.evidence }}
         DIGEST: ${{ steps.image.outputs.digest }}
       run: |
-        if ! [[ "$EVIDENCE" =~ ^EXP-[A-Za-z0-9.-]+$ ]]; then echo "::error::evidence must be an EXPERIMENTS.md id such as EXP-DEV-7"; exit 1; fi
-        section=$(awk -v id="## $EVIDENCE:" 'index($0, id) == 1 {on = 1; print; next} on && /^## / {exit} on {print}' training/docs/EXPERIMENTS.md)
-        if [ -z "$section" ]; then echo "::error::$EVIDENCE is not in training/docs/EXPERIMENTS.md"; exit 1; fi
-        if ! echo "$section" | grep -q "CUDAExecutionProvider"; then
-          echo "::error::$EVIDENCE does not record the models on CUDAExecutionProvider"; exit 1
-        fi
-        if ! echo "$section" | grep -qF "$DIGEST"; then
-          echo "::error::$EVIDENCE does not name the image it tested ($DIGEST)"; exit 1
-        fi
-        echo "evidence: $(echo "$section" | head -1)" >> "$GITHUB_STEP_SUMMARY"
+        python3 scripts/check_gpu_acceptance.py "$EVIDENCE" "$DIGEST" training/docs/EXPERIMENTS.md
+        echo "evidence: $EVIDENCE accepts $DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Point latest-cuda at the accepted image
       env:
@@ -76,5 +70,9 @@ jobs:
       run: |
         tags=(-t "$REPO:latest-cuda")
         if [ -n "$VERSION" ]; then tags+=(-t "$REPO:$VERSION-cuda"); fi
-        docker buildx imagetools create "${tags[@]}" "$REPO@$DIGEST"
+        # --prefer-index=false: latest-cuda is the accepted manifest itself, so
+        # it has the digest the evidence names.
+        docker buildx imagetools create --prefer-index=false "${tags[@]}" "$REPO@$DIGEST"
+        moved=$(docker buildx imagetools inspect "$REPO:latest-cuda" --format '{{json .Manifest.Digest}}' | tr -d '"')
+        if [ "$moved" != "$DIGEST" ]; then echo "::error::latest-cuda is $moved, not $DIGEST"; exit 1; fi
         echo "latest-cuda${VERSION:+, $VERSION-cuda} <- $REPO:$SOURCE ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"

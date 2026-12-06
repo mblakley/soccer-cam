@@ -149,9 +149,28 @@ jobs:
         echo "::error::the dashboard did not answer within the startup window"
         exit 1
 
+    # The dev tag is the build's name in the registry, but it is not unique (every
+    # version-tag build is dev-0), so the publish job takes this run's pushed
+    # digest, never the tag.
     - name: Push the build's dev tag
       if: github.event_name != 'pull_request'
-      run: docker push "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}"
+      env:
+        IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+      run: |
+        docker push "$IMAGE"
+        digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" | grep -F "$REPO@" | head -1 | cut -d@ -f2)
+        if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::no pushed digest for $IMAGE: '$digest'"; exit 1; fi
+        mkdir -p digest && echo "$digest" > "digest/${{ matrix.variant }}"
+        echo "${{ matrix.variant }}: $IMAGE = $REPO@$digest" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Keep the pushed digest for the publish job
+      if: github.event_name != 'pull_request'
+      uses: actions/upload-artifact@v7
+      with:
+        name: digest-${{ matrix.variant }}
+        path: digest/${{ matrix.variant }}
+        retention-days: 1
 
   # Release tags move together, after both variants built and passed their
   # checks, so `latest` never moves while the CUDA image failed. The CUDA image
@@ -171,18 +190,28 @@ jobs:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+    - name: Get the digests this run pushed
+      uses: actions/download-artifact@v8
+      with:
+        pattern: digest-*
+        path: digest
+        merge-multiple: true
+
+    # By digest: a dev tag can be overwritten by another run (every version-tag
+    # build is dev-0). --prefer-index=false keeps the image's own manifest, so
+    # the release tags carry exactly the digest that was built and checked.
     - name: Move the release tags
       env:
         REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
         VERSION: ${{ needs.build.outputs.version }}
-        BUILD_NUMBER: ${{ needs.build.outputs.build_number }}
       run: |
-        case "$BUILD_NUMBER" in '') echo "::error::no build number from the build job"; exit 1;; esac
-        cpu="$REPO:dev-$BUILD_NUMBER"
-        cuda="$REPO:dev-$BUILD_NUMBER-cuda"
+        cpu=$(cat digest/cpu); cuda=$(cat digest/cuda)
+        for d in "$cpu" "$cuda"; do
+          if ! [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::bad digest from the build job: '$d'"; exit 1; fi
+        done
         # Both sources must exist before any tag moves.
-        docker buildx imagetools inspect "$cpu" > /dev/null
-        docker buildx imagetools inspect "$cuda" > /dev/null
-        docker buildx imagetools create -t "$REPO:latest" -t "$REPO:$VERSION" "$cpu"
-        docker buildx imagetools create -t "$REPO:cuda-candidate" "$cuda"
-        echo "latest, $VERSION <- $cpu; cuda-candidate <- $cuda" >> "$GITHUB_STEP_SUMMARY"
+        docker buildx imagetools inspect "$REPO@$cpu" > /dev/null
+        docker buildx imagetools inspect "$REPO@$cuda" > /dev/null
+        docker buildx imagetools create --prefer-index=false -t "$REPO:latest" -t "$REPO:$VERSION" "$REPO@$cpu"
+        docker buildx imagetools create --prefer-index=false -t "$REPO:cuda-candidate" "$REPO@$cuda"
+        echo "latest, $VERSION <- $REPO@$cpu; cuda-candidate <- $REPO@$cuda" >> "$GITHUB_STEP_SUMMARY"

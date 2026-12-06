@@ -231,14 +231,19 @@ else:
         print("loaded", soname)
 EOF
 
-# The CPU image carries no CUDA library anywhere (a stray one means the CUDA
-# runtime or a CUDA wheel leaked in, and the image is no longer the small one).
+# The CPU image carries no CUDA or NVIDIA driver library anywhere (a stray one
+# means the CUDA runtime, a driver library or a CUDA wheel leaked in, and the
+# image is no longer the small one). A scan that fails fails the build too.
 RUN if [ "$VARIANT" = cpu ]; then \
-        found=$(find / -xdev \( -name 'libcudart*' -o -name 'libcudnn*' \
-            -o -name 'libcublas*' -o -name 'libnvrtc*' -o -name 'libcufft*' \
-            -o -name 'libcurand*' -o -name 'libonnxruntime_providers_cuda*' \) \
-            -not -path '/proc/*' 2>/dev/null); \
-        if [ -n "$found" ]; then echo "CUDA libraries in the CPU image: $found"; exit 1; fi; \
+        find / -xdev \( -name 'libcuda*' -o -name 'libcublas*' -o -name 'libcufft*' \
+            -o -name 'libcurand*' -o -name 'libcusparse*' -o -name 'libcusolver*' \
+            -o -name 'libnvrtc*' -o -name 'libnvJitLink*' -o -name 'libnvjitlink*' \
+            -o -name 'libnccl*' -o -name 'libnvinfer*' -o -name 'libnvidia-*' \
+            -o -name 'libonnxruntime_providers_cuda*' \
+            -o -name 'libonnxruntime_providers_tensorrt*' \) -print > /tmp/cuda-libs \
+            || { echo "the CUDA library scan failed"; exit 1; }; \
+        if [ -s /tmp/cuda-libs ]; then echo "CUDA libraries in the CPU image:"; cat /tmp/cuda-libs; exit 1; fi; \
+        rm /tmp/cuda-libs; \
         echo "cpu image: no CUDA libraries"; \
     fi
 

@@ -94,13 +94,18 @@ outline asked only for CUDA and the phase model only for DirectML.
   holds in the release itself. A build publishes the CUDA image only as `cuda-candidate` (and its
   `dev-<sha>-cuda` tag). `latest-cuda` (and `<version>-cuda`) is set by the manual
   `promote-cuda-image` workflow, which takes the accepting experiment's EXPERIMENTS.md id. It
-  refuses unless that entry records the models on `CUDAExecutionProvider` and names the image's
-  digest, then tags that digest, not a tag name, since a tag can move after the GPU run.
+  refuses unless that entry holds the line `GPU acceptance: PASS sha256:<the image's full
+  digest>` (a record of a failed run names the provider and the digest too, so a mention is not
+  enough; `scripts/check_gpu_acceptance.py`, tested), then tags that digest, not a tag name,
+  since a tag can move after the GPU run, and checks that `latest-cuda` now has that digest.
   Promoting is a public release, so it is the maintainer's call. Both variants also publish
   together: each build job pushes only its `dev-<sha>` tag, and a final job moves `latest`,
   `<version>` and `cuda-candidate` only once both variants built and passed their checks, so the
-  CPU tags never move while the CUDA build failed. The CPU image's build fails if any CUDA library
-  is in it, and both images' builds check that exactly their ONNX Runtime build is installed.
+  CPU tags never move while the CUDA build failed. It moves them to the digests that run pushed,
+  not to the dev tags, which another run can overwrite (every version-tag build is `dev-0`), and
+  keeps each image's own manifest, so a release tag has the digest that was built and checked.
+  The CPU image's build fails if any CUDA or NVIDIA driver library is in it, or if that scan
+  fails, and both images' builds check that exactly their ONNX Runtime build is installed.
   The first `latest-cuda` comes from the branch: a manual run of the Docker workflow on it pushes
   only its `dev-<sha>-cuda` image, the GPU run tests that image and records its digest, and the
   promotion tags that digest right after the merge. So the banner's `latest-cuda` exists from the

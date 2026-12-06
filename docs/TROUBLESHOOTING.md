@@ -125,7 +125,7 @@ finishes, but several times slower.
 - After pulling a new image, recreate the container (`docker compose up -d --force-recreate`);
   restarting it keeps the old image.
 - **"An NVIDIA GPU is available, but this is the CPU-only build"**: `latest` is now the CPU image.
-  With an NVIDIA GPU, change the image to `soccer-cam:latest-cuda` and recreate the container.
+  With an NVIDIA GPU, change the image to `mblakley/soccer-cam:latest-cuda` and recreate the container.
 
 
 ## NTFY Notifications Not Arriving
