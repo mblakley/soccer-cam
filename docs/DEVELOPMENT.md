@@ -17,12 +17,16 @@ needs:
 | `--extra service` | pywin32 | Working on the Windows service wrapper |
 | `--extra dev` | PyInstaller, Cython | Building installers |
 
-ONNX Runtime comes as one build per platform: `onnxruntime-directml` on Windows (any DirectX 12
-GPU) and `onnxruntime-gpu` on Linux. The two builds share the `onnxruntime` folder and cannot be
-installed together. An environment that ever held both (for example after a manual `pip install`)
-is left without a working `onnxruntime` when `uv sync` removes the extra one. Repair it with
-`uv sync --reinstall-package onnxruntime-directml` on Windows or
-`uv sync --reinstall-package onnxruntime-gpu` on Linux.
+ONNX Runtime comes as one build per environment: `onnxruntime-directml` on Windows (any DirectX 12
+GPU); on Linux the CPU build `onnxruntime` by default (the `ort-cpu` group), or `onnxruntime-gpu`
+for an NVIDIA GPU with `uv sync --no-default-groups --extra cuda` (what the `-cuda` Docker image
+uses). The builds share the `onnxruntime` folder and cannot be installed together, and uv refuses to
+combine them. Package metadata has no default group, so a Linux install without uv names its build:
+`pip install ".[cpu]"` or `".[cuda]"` (a bare install gets no ONNX Runtime on Linux). An environment
+that ever held two builds (for example after a manual `pip install`) is left without a working
+`onnxruntime` when `uv sync` removes the extra one. Repair it with
+`uv sync --reinstall-package onnxruntime-directml` on Windows, or
+`uv sync --reinstall-package onnxruntime` (or `onnxruntime-gpu` for the CUDA setup) on Linux.
 
 ## Verifying a change
 

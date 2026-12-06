@@ -159,7 +159,8 @@ def test_one_onnxruntime_build_per_environment():
     """Windows ships DirectML (any GPU; a CUDA-only build there leaves every customer
     GPU idle). Linux gets the CPU build by default and the CUDA build only through
     the `cuda` extra, which uv refuses to combine with the CPU build (the builds
-    share the onnxruntime folder)."""
+    share the onnxruntime folder). A non-uv install has no default group, so the
+    `cpu` extra gives it the CPU build."""
     root = Path(__file__).resolve().parents[1]
     py = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     assert _onnxruntime_reqs(py["project"]["dependencies"]) == {
@@ -168,12 +169,16 @@ def test_one_onnxruntime_build_per_environment():
     assert _onnxruntime_reqs(py["dependency-groups"]["ort-cpu"]) == {
         "onnxruntime": "sys_platform == 'linux'"
     }
+    assert _onnxruntime_reqs(py["project"]["optional-dependencies"]["cpu"]) == {
+        "onnxruntime": "sys_platform == 'linux'"
+    }
     assert _onnxruntime_reqs(py["project"]["optional-dependencies"]["cuda"]) == {
         "onnxruntime-gpu": "sys_platform == 'linux'"
     }
     uv = py["tool"]["uv"]
     assert "ort-cpu" in uv["default-groups"]
     assert [{"group": "ort-cpu"}, {"extra": "cuda"}] in uv["conflicts"]
+    assert [{"extra": "cpu"}, {"extra": "cuda"}] in uv["conflicts"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows runtime")

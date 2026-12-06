@@ -43,8 +43,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# ONNX Runtime with CUDA for NVIDIA GPUs on Linux. Use with --no-default-groups (it
-# replaces the default CPU build): uv sync --no-default-groups --extra cuda
+# ONNX Runtime on Linux, one build per environment. uv installs the CPU build by
+# default (the `ort-cpu` group); a non-uv install picks one of these two extras
+# (pip install ".[cpu]" or ".[cuda]"), since package metadata cannot say "the
+# CPU build unless the CUDA build was asked for".
+cpu = [
+    "onnxruntime>=1.24.4,<1.25; sys_platform == 'linux'",
+]
+# ONNX Runtime with CUDA for NVIDIA GPUs on Linux. With uv, use --no-default-groups
+# (it replaces the default CPU build): uv sync --no-default-groups --extra cuda
 cuda = [
     "onnxruntime-gpu>=1.24.4,<1.25; sys_platform == 'linux'",
 ]
@@ -371,7 +378,10 @@ index-strategy = "unsafe-best-match"
 environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
 # A bare `uv sync` installs the test tooling and, on Linux, the CPU ONNX Runtime.
 default-groups = ["dev", "ort-cpu"]
-conflicts = [[{ group = "ort-cpu" }, { extra = "cuda" }]]
+conflicts = [
+    [{ group = "ort-cpu" }, { extra = "cuda" }],
+    [{ extra = "cpu" }, { extra = "cuda" }],
+]
 
 [[tool.uv.index]]
 name = "pytorch-cu126"

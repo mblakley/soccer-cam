@@ -211,6 +211,13 @@ def _gpu_name() -> str | None:
     return ", ".join(names) or None
 
 
+def nvidia_gpu_visible() -> bool:
+    """Whether an NVIDIA GPU is exposed to this machine or container: the driver's
+    device node, or its GPU list (what ``docker run --gpus all`` mounts in)."""
+    gpus = Path("/proc/driver/nvidia/gpus")
+    return Path("/dev/nvidia0").exists() or (gpus.is_dir() and any(gpus.iterdir()))
+
+
 def execution_status(
     session, use_gpu: bool = True, placement: dict | None = None
 ) -> dict:
@@ -229,7 +236,8 @@ def execution_status(
     On Windows, a GPU wanted from a runtime that offers no GPU provider at all is
     a fallback too: the Windows build always ships DirectML, so a CPU-only
     onnxruntime there is a broken install. On Linux the CPU build is a choice (the
-    default Docker image), not a fallback.
+    default Docker image), not a fallback, unless an NVIDIA GPU is exposed to it:
+    that is a GPU host running the CPU image, which needs the ``-cuda`` image.
 
     Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"placement"``
     when given and ``"warning"`` (a human-readable reason) when ``gpu_fallback``.
@@ -240,6 +248,9 @@ def execution_status(
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
     active = list(get_providers())
+    cpu_build_on_nvidia = (
+        use_gpu and not requested and sys.platform == "linux" and nvidia_gpu_visible()
+    )
     no_gpu_runtime = use_gpu and not requested and sys.platform == "win32"
     dropped = bool(requested) and not any(p in active for p in requested)
     on_cpu = (
@@ -254,11 +265,18 @@ def execution_status(
     status: dict = {
         "providers": active,
         "requested_gpu": requested,
-        "gpu_fallback": dropped or on_cpu or no_gpu_runtime,
+        "gpu_fallback": dropped or on_cpu or no_gpu_runtime or cpu_build_on_nvidia,
     }
     if placement is not None:
         status["placement"] = placement
-    if no_gpu_runtime:
+    if cpu_build_on_nvidia:
+        status["warning"] = (
+            "An NVIDIA GPU is available, but this is the CPU-only build of soccer-cam "
+            "(the default Docker image), so ball detection runs on the CPU. Switch to "
+            "the CUDA image (soccer-cam:latest-cuda) and recreate the container. "
+            "Detection still works but is many times slower on the CPU."
+        )
+    elif no_gpu_runtime:
         status["warning"] = (
             "Ball detection wanted a GPU, but the installed ONNX Runtime build has no "
             f"GPU provider (it offers {', '.join(available)}), so it is running on "

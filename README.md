@@ -74,7 +74,7 @@ docker compose build
 docker compose up -d
 ```
 
-The image comes in two variants. The default (`soccer-cam:latest`, or `VARIANT: cpu` when you build it) is small and runs models on the CPU. **With an NVIDIA GPU, use the `-cuda` variant** (`soccer-cam:latest-cuda`, or `VARIANT: cuda` in `docker-compose.yaml`) and expose the GPU with `docker run --gpus all` or the standard NVIDIA `deploy.resources.reservations.devices` block. See [video_grouper/docs/docker/README.md](video_grouper/docs/docker/README.md) for prerequisites and verification.
+The image comes in two variants. The default (`soccer-cam:latest`, or `VARIANT: cpu` when you build it) is small and runs models on the CPU. **With an NVIDIA GPU, use the `-cuda` variant** (`soccer-cam:latest-cuda`, or `VARIANT: cuda` in `docker-compose.yaml`) and expose the GPU with `docker run --gpus all` or the standard NVIDIA `deploy.resources.reservations.devices` block. If you already run `latest` with an NVIDIA GPU, switch to `latest-cuda`: `latest` is now the CPU image. See [video_grouper/docs/docker/README.md](video_grouper/docs/docker/README.md) for prerequisites and verification.
 
 ## Configuration
 

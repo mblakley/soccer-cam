@@ -60,8 +60,12 @@ outline asked only for CUDA and the phase model only for DirectML.
   image: ONNX Runtime's CPU build on plain Ubuntu, 0.24 GB (the old image was 0.94 GB), capped at
   0.30 GB. The `-cuda` tags carry onnxruntime-gpu and the CUDA set above, 1.79 GB, capped at 2.10 GB.
   In pyproject, Linux gets the CPU build from the default `ort-cpu` group, and the `cuda` extra
-  swaps in onnxruntime-gpu; uv refuses to install both. On Linux a CPU-only runtime is therefore a
-  choice, not a fallback: only Windows reports a runtime with no GPU provider.
+  swaps in onnxruntime-gpu; uv refuses to install both. A dependency group is not package
+  metadata, so a Linux install without uv names its build with the `cpu` or `cuda` extra (a bare
+  `pip install` gets no ONNX Runtime there); every install path in this repository uses uv.
+  On Linux a CPU-only runtime is therefore a choice, not a fallback, except when an NVIDIA GPU is
+  exposed to it: that is a GPU host on the CPU image (for example `latest` with `--gpus all`, which
+  carried the CUDA build before the split), and the banner tells it to switch to `latest-cuda`.
 
 **Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
 one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).

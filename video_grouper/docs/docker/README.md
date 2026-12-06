@@ -268,6 +268,10 @@ otherwise falls back to the CPU and shows the CPU banner. The default image neve
 The container needs the GPU's `compute` capability: `--gpus all` and the compose block below
 give it (the image asks for `compute,utility`), but a runtime set to `utility` only does not.
 After pulling a new image, recreate the container (`docker compose up -d --force-recreate`).
+
+**Upgrading with an NVIDIA GPU:** `latest` used to carry the CUDA build; it is now the CPU image.
+If you run `latest` with `--gpus all`, switch the image to `latest-cuda` and recreate the
+container. Until you do, detection runs on the CPU and the dashboard shows a banner saying so.
 To build the CUDA variant with compose, set `VARIANT: cuda` under `build.args` in
 `docker-compose.yaml`.
 
