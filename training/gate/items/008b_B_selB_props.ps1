@@ -13,5 +13,9 @@ Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--we
 Need-Flags $py 'training.cli.eval_detector' '' @('--cands-jsonl','--also-novis','--dump-cands')
 Need-Flags $py 'training.cli.build_selector_labels' '' @('--human-only','--gold-weight')
 Need-Flags $py 'training.cli.kill_test_selector' '' @('--require-human-only','--allowlist','--exclude-game')
+# every segment of the 12 games holds the frames game.json declares (fail-closed, exit 3;
+# counted by demuxing, recounted only where a game.json or clip changed)
+& $py -u "$repo\training\gate\selB_run.py" framecounts
+if ($LASTEXITCODE -ne 0) { Stamp "PRECONDITION FAILED: segment frame counts (selB_run.py framecounts)"; exit 3 }
 & $py -u "$repo\training\gate\selB_run.py" props
 Must 'B props on the training games'

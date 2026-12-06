@@ -14,6 +14,10 @@ Need-File G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt
 Precondition ((Get-FileHash G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt).Hash -eq '9FDEDD300F09499DBC0EC2001FA93159591012782376871B4EEF41008242B307') "A checkpoint sha256 9fdedd30...42b307"
 Need-Flags $py 'training.cli.eval_detector' '' @('--ckpt','--require-cuda','--no-hwaccel','--gt-frames-only','--also-novis','--dump-cands')
 Need-Flags $py 'training.cli.kill_test_selector' '' @('--require-human-only','--allowlist','--size-unknown')
+# every segment of the 12 games holds the frames game.json declares (fail-closed, exit 3;
+# counted by demuxing, recounted only where a game.json or clip changed)
+& $py -u "$repo\training\gate\selB_run.py" framecounts
+if ($LASTEXITCODE -ne 0) { Stamp "PRECONDITION FAILED: segment frame counts (selB_run.py framecounts)"; exit 3 }
 & $py -u "$repo\training\gate\selB_run.py" rebuild --arm A
 Must 'A selector rebuild'
 & $py -u "$repo\training\gate\selB_run.py" verify --arm A
