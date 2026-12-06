@@ -29,6 +29,19 @@ from pathlib import Path
 import numpy as np
 
 
+def _same_dir(a: Path, b: Path) -> bool:
+    """One folder, whatever path names it: equal resolved paths, or (a drive letter and the
+    UNC share it maps to resolve differently) the same file identity (round 12)."""
+    import os  # noqa: PLC0415
+
+    if a == b:
+        return True
+    try:
+        return a.is_dir() and b.is_dir() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def require_in_game_dir(path, game_dir, what: str = "") -> None:
     """Refuse a recording that is not in the game's OWN folder: its real path (links and
     junctions resolved) must sit directly in the game folder's real path. A game.json whose
@@ -38,7 +51,7 @@ def require_in_game_dir(path, game_dir, what: str = "") -> None:
 
     real = Path(os.path.realpath(path))
     home = Path(os.path.realpath(game_dir))
-    if real.parent != home:
+    if not _same_dir(real.parent, home):
         raise SystemExit(
             f"{what or path}: resolves to {real}, outside its game folder {home}; refusing"
         )
@@ -51,7 +64,7 @@ def require_within_game_dir(path, game_dir, what: str = "") -> None:
 
     real = Path(os.path.realpath(path))
     home = Path(os.path.realpath(game_dir))
-    if home != real and home not in real.parents:
+    if not any(_same_dir(d, home) for d in (real, *real.parents)):
         raise SystemExit(
             f"{what or path}: resolves to {real}, outside its game folder {home}; refusing"
         )

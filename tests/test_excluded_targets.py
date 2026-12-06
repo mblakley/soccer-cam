@@ -4371,3 +4371,31 @@ def test_a_selector_export_keeps_its_training_provenance(tmp_path):
     }
     np.savez(tmp_path / "s.npz", **arrays)
     bs.load_selector(tmp_path / "s.npz")
+
+
+def test_a_game_folder_named_two_ways_is_one_folder(tmp_path, monkeypatch):
+    # round 12 (Codex r11 should-fix 9): a drive letter and the UNC share it maps to resolve
+    # to different strings; the same folder (file identity) is accepted, another is refused
+    import os
+
+    from training.data_prep import segment_decode as sdm
+
+    g, other = tmp_path / "g", tmp_path / "other"
+    g.mkdir()
+    other.mkdir()
+    (g / "a.mp4").write_bytes(b"x")
+    real_samefile = os.path.samefile
+    alias = tmp_path / "alias_of_g"
+    alias.mkdir()
+
+    def samefile(a, b):
+        names = {Path(a).name, Path(b).name}
+        return names == {"g", "alias_of_g"} or real_samefile(a, b)
+
+    monkeypatch.setattr(os.path, "samefile", samefile)
+    sdm.require_in_game_dir(g / "a.mp4", alias, "clip")
+    sdm.require_within_game_dir(g / "a.mp4", alias, "clip")
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        sdm.require_in_game_dir(g / "a.mp4", other, "clip")
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        sdm.require_within_game_dir(g / "a.mp4", other, "clip")
