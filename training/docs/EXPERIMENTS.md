@@ -1271,6 +1271,59 @@ freezes B's selector arm (B_cal + v7 or B_selB), in-frame is reported for both.
 2026-12-05). EXP-BALL-75's adopt decision therefore uses B_selB in frame. B_cal + v7 is reported
 for information only, since v7 was trained on another model's track.
 
+**Added 2026-12-05 after the program review, before any whole-game run: the instrument is the whole
+game.**
+- **The 5-minute window decides nothing.** Window results, including the low-resolution pass's
+  first numbers, are reported only as "directional".
+- **The decision run is whole Spencerport on Mark's labels (CPU, 12-07).**
+  - Inputs: B's gate-chain detections (the full-detail 560 tiles), the 1120 dump (item 011) and
+    the 1680 dump (item 040).
+  - Arms, each through the adopt rule:
+    - tracking;
+    - routing (near tiles to 1120, graded scales);
+    - the low-resolution proposal pass;
+    - stride 8 against 4;
+    - adaptive stride with backfill.
+  - Scoring: in frame with B_selB is the decision instrument; the tracker R-values are a
+    diagnostic.
+- **Every arm's result is split by band (near / mid / far by field depth, thirds of the
+  near-to-far line).** This shows directly whether the low-resolution pass proposes only near
+  balls: at 1680 px tiles a far ball is about 1.4-2.8 px at the 512 input. The band split
+  covers the proposal hit rate (a proposal within 3 m of the label), tracker R15 and in-frame.
+
+**Measurement (i), CPU, pre-declared: B's recall against the ball's size at the model input, by
+band.**
+- Data: the window dumps of the 3-epoch B at 560, 840, 1120 and 1680 px tiles (each resized to
+  512), scored against the window's human labels.
+- Per label, the expected ball diameter at the model input is the ball's source diameter at the
+  label, from the field geometry (0.22 m), times 512 over the tile size.
+- Reported per scale and band, in input-diameter bins (< 3, 3-5, 5-8, 8-12, >= 12 px):
+  - the candidate ceiling, any candidate within 1, 3 and 5 m;
+  - top-1 within 5 m among candidates scoring >= 0.25.
+- Use: it sets each band's scale. The coarsest scale whose ceiling R5 is within 3 points of 560's
+  in that band can serve that band; a far or coarse model must reach the far bins.
+- It is re-run on the whole game when 011 and 040 land.
+
+**Measurement (ii), speed only, pre-declared: a light public-pretrained convolutional detector on
+the Iris Xe.**
+- No training and no labels.
+- Models: two licence-compatible (Apache-2.0) COCO-pretrained light detectors, YOLOX-Tiny and
+  NanoDet-Plus-m, exported to ONNX.
+- Settings: OpenVINO GPU fp16 at batch 1 and 4, inputs 416, 512 and 640, zero input
+  (`device_bench tile`). B is measured in the same session at 512 batch 4 as the reference.
+- Reported: ms per tile, and ms per megapixel of model input against B.
+- Constraints: about 10 minutes, with at least 3 GB free on the laptop, under the heavy-run lock.
+- Follow-up: if a model is at least 3x cheaper per megapixel than B, a training on human labels
+  only (far or coarse band) is proposed, not run: with B on mixed source scales, about 7-8 GPU-h
+  after the gate.
+
+**EXP-DEV-1 check (D-FINE on the Iris Xe).** Result 1 lists D-FINE-S at 59 ms per tile but 8.33 s
+per frame. 60 tiles x 59 ms is 3.5 s, and pre/post is 10-17% of the frame on every device, so
+the two cannot both hold. Every other model's pair is consistent: RF-DETR-S is 60 x 131 ms = 7.9
+s against 10.67 s, and the 1060 D-FINE is 1.56 s against 1.88 s. EXP-DEV-1's raw output files are
+not recorded. D-FINE is re-measured in measurement (ii)'s session (`device_bench run` and `tile`,
+same model and settings) and the wrong cell is corrected here.
+
 **Added 2026-12-05 (Mark: get much nearer the reference tool's speed), before any whole-game run:
 a low-resolution proposal pass.**
 - **Speed reference.** A reference broadcast tool runs one detector pass per frame on the whole
