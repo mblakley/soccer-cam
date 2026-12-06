@@ -248,7 +248,9 @@ def require_known_basis(set_name: str, clip, gjson: dict, basis: FrameBasis) -> 
     (a) an own clip that is the game's configured whole recording (its frames could be the
     queue's game-wide ones); (b) a ``*-raw.mp4`` read as game-wide whose frame count is not
     the segments' total (a trimmed or partial file whose labels could be its own), unless the
-    set is in :data:`VERIFIED_GAME_WIDE_RAW_SETS`."""
+    set is in :data:`VERIFIED_GAME_WIDE_RAW_SETS`. Round 16: (b) covers every whole-recording
+    file read as game-wide (``combined.mp4``, ``combined_rotated.mp4`` too): a start-trimmed
+    copy is refused the same way."""
     c = Path(str(clip))
     cv = (gjson or {}).get("combined_video")
     if basis.kind == "own_clip" and cv and Path(str(cv)).name.lower() == c.name.lower():
@@ -256,30 +258,59 @@ def require_known_basis(set_name: str, clip, gjson: dict, basis: FrameBasis) -> 
             f"{set_name}: its clip {c.name} is the game's configured whole recording, read as "
             "its own clip; its frames may be the game-wide ones. Refusing to guess"
         )
-    if c.is_dir() or not c.name.lower().endswith("-raw.mp4"):
+    if c.is_dir() or not is_game_recording_name(c) or basis.kind != "game":
         return
+    if not basis.segments or any(sg.get("frames") is None for sg in basis.segments):
+        return  # no declared segment counts: no second frame basis to mistake it for
     if set_name in VERIFIED_GAME_WIDE_RAW_SETS:
         return
-    total = sum(int(s.get("frames") or 0) for s in basis.segments)
-    with open_recording(c, c.parent, f"{set_name} clip") as rc:
+    require_whole_recording(
+        c,
+        basis.segments,
+        f"{set_name}: its clip {c.name}",
+        "its labels may be on the clip's own frames. Refusing to guess (verify the strips "
+        "and pin it in VERIFIED_GAME_WIDE_RAW_SETS)",
+    )
+
+
+def recording_frame_count(path, what: str = "") -> int:
+    """The frames a recording holds: its container's count when it records one, else every
+    video packet demuxed."""
+    p = Path(str(path))
+    with open_recording(p, p.parent, what or str(p)) as rc:
         v = rc.streams.video[0]
-        n = sum(1 for p in rc.demux(v) if p.pts is not None)
+        n = int(v.frames or 0)
+        if n <= 0:
+            n = sum(1 for pk in rc.demux(v) if pk.pts is not None)
+    return n
+
+
+def require_whole_recording(
+    path, segments: list[dict], what: str, why: str = ""
+) -> None:
+    """Refuse a single file standing in for game.json's segments (game-wide frames) unless it
+    holds exactly the segments' frames (round 16): a start-trimmed or partial copy would put
+    every game-wide index on another frame."""
+    total = sum(int(s.get("frames") or 0) for s in segments)
+    n = recording_frame_count(path, what)
     if n != total:
         raise SystemExit(
-            f"{set_name}: its clip {c.name} holds {n} frames but the game's segments total "
-            f"{total}; its labels may be on the clip's own frames. Refusing to guess (verify "
-            "the strips and pin it in VERIFIED_GAME_WIDE_RAW_SETS)"
+            f"{what} holds {n} frames but the game's segments total {total}; "
+            f"{why or 'its frames are not the game-wide ones. Refusing to guess'}"
         )
 
 
 def decode_rotation(explicit, gjson: dict, segments: list[dict]) -> int:
-    """The display rotation to apply to the frames of ``segments`` (round 15). An explicit
-    value wins, 0 included (an upright correction is upright): only a missing one (None)
-    falls back to game.json's. A file named ``combined_rotated.mp4`` is already upright and is
-    never turned again."""
-    if any(str(s.get("file", "")).lower() == "combined_rotated.mp4" for s in segments):
+    """The display rotation to apply to the frames of ``segments``: the rotation belongs to
+    the pixels decoded (round 16). game.json's segments take game.json's rotation, whatever
+    the set's manifest says (its clip may be an upright combined_rotated.mp4). A set's own
+    clip (a segment naming its own ``file``) takes the manifest's explicit value, 0 included,
+    else game.json's; a file named ``combined_rotated.mp4`` is already upright and is never
+    turned again."""
+    own = [s for s in segments if s.get("file")]
+    if any(str(s["file"]).lower() == "combined_rotated.mp4" for s in own):
         return 0
-    if explicit is not None:
+    if own and explicit is not None:
         return int(explicit)
     return int((gjson or {}).get("video_rotation") or 0)
 
