@@ -1202,14 +1202,19 @@ def train_on_unchanged_tiles(train, a) -> None:
     """Train on a private, verified copy of the tile set and publish only a verified run.
 
     1. Verify the tile set (``before``: the manifest and its pinned hashes).
-    2. Copy it into the run's staging directory and verify the COPY against ``before``: the
-       trainers (RF-DETR reads its dataset directory throughout) read only bytes that match the
-       manifest, and nothing outside the run can change them.
-    3. Train with ``--out`` pointed at staging. Every checkpoint, log and completion record is
-       written there, never at the requested path.
-    4. Verify the copy again; any failure (a changed or missing file, any error) rejects the
-       run: staging is renamed ``<out>.REJECTED`` and the requested ``--out`` never exists.
-    5. Otherwise the copy is removed and staging is renamed to ``--out`` in one step."""
+    2. Copy it to ``<out>.tiles-<pid>`` (beside the run, never inside it: YOLOX needs an empty
+       ``--out``) and verify the COPY against ``before``: the trainers (RF-DETR reads its
+       dataset directory throughout) read only bytes that match the manifest, and nothing
+       outside the run can change them. A failed setup removes the copy.
+    3. Train with ``--out`` pointed at ``<out>.staging-<pid>``. Every checkpoint, log and
+       completion record is written there, never at the requested path.
+    4. Verify the copy again, then remove it. Any failure (a changed or missing file, any
+       error, an interrupt) rejects the run: staging is renamed ``<out>.REJECTED-<pid>`` with
+       REJECTED.txt, and the requested ``--out`` never exists. A hard kill leaves the two
+       pid-named directories and no ``--out``.
+    5. Otherwise ``published.json`` (the real tile and out paths) is written into staging,
+       which is then renamed to ``--out`` in one step (a sibling, so the same volume). A crash
+       between the two leaves staging and no ``--out``: nothing is published."""
     import shutil  # noqa: PLC0415
 
     final = Path(a.out)
