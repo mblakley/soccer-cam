@@ -35,6 +35,14 @@ any gate score exists. The arms, the 0.90 pass rule and the selector rule are un
 - **Early warning.** When `b_arm_choose` has built B_selB (evening 12-06), B_selB's Spencerport
   chain runs on CPU (the same files 014 would write; 014 then skips them) and is scored on whatever
   Spencerport truth labels exist, for information.
+- **The current model's Spencerport reference for that early warning, without GPU time (`hn4dump_v7`,
+  built 20:54, information only, not a gate arm).** The current model's whole-game Spencerport
+  candidates, already dumped at stride 4 for EXP-BALL-75, were run through `ball_select` with v7 and
+  `plan_camera` on the gate's half clips. Its decode settings equal the product's `ball_detect`
+  defaults (top 24, floor 0.1, peak spacing 3, 2,560-px tiles with 256 overlap).
+  - The dump covers active play only; every frame lands on the chain's stride-4 grid.
+  - It was made from the PyTorch checkpoint, not the ONNX export.
+  - Gate truth labels are drawn from active play.
 
 ## 2026-12-05 19:20 — Release gate: Mark's two decisions are in force; B's provenance is traced
 
