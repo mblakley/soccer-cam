@@ -1573,6 +1573,54 @@ on the dump grid; `--device` held out of propose.**
 - **Frame counts.** Before 008b/008c, every segment of the 12 games must hold the frames game.json
   declares (dry run 2026-12-06: 209 of 209).
 
+**Amendment 6 (2026-12-06 ~04:30, before any comparison runs): binding B's gate chains made
+without a chain record ("evidence+resample"); the release truth rule.**
+- **Why.** Queue item 010 runs B's gate chains with a `gate_run.py` that writes no
+  `chain_inputs.json`, so all six B halves (Spencerport, Niagara, Chili) are unbound. No hash of
+  their inputs was recorded when they were made, so they cannot be checked by comparing digests.
+  B_selB, B_cal and B_heur start from these detections. The old silent "adopt" is removed: an
+  unbound chain is exit 3 unless `bind-legacy` below binds it.
+- **Snapshot.** The sha256 of `B.onnx`, the export's own copy, selector v7, every half clip and
+  its record, every non-video file in `chain\B` and the three `game.json` files, taken read-only at
+  2026-12-06 03:57 (`gateundles\legacy_B_inputs_20261206_035711.json`, sha256 7775543C...AB0D;
+  gate repo e30c64a0). It is taken again when 010 ends. Any difference in an input refuses every
+  half that used it.
+- **Evidence (each required, per half).**
+  - The chain log shows ok=True for ball_detect, ball_select and plan_camera.
+  - `detections.json` names `gate\models\B.onnx` and has stride 4 and the clip's n_frames.
+  - Every input file is older than the log's first line, and its size is unchanged.
+  - `B.onnx` has the same sha256 as `models\B_exportfdetr-small.onnx` (0207b0c1...).
+- **Resample.**
+  - **Frames.** 50 frames per half, drawn from that half's `detections.json` frame keys (sorted)
+    with `numpy.random.default_rng(20261206).choice(keys, 50, replace=False)`, a new generator
+    per half.
+  - **Detector.** Re-detected on the server GPU, after 010 ends and before the gate checkout
+    moves.
+    - Same `B.onnx`, with `CUDAExecutionProvider` required.
+    - Same decode: PyAV, sequential, `bgr24`.
+    - Same detector code: `video_grouper/inference` and `steps/ball_detect.py` are byte-identical
+      between e30c64a0 and the deploy commit (checked; refused otherwise).
+    - Default `BallDetectStepConfig`, and the chain's own `field_polygon.json`.
+- **Tolerance (stated before running).**
+  - **Rule.** Same candidate count per frame. Rows are paired after sorting by score, then x.
+    Each pair must agree to |dx|, |dy| <= 0.5 px (source pixels), |dsize| <= 0.5 px and
+    |dscore| <= 1e-3.
+  - **Why these values.** Same model, runtime and decode: only GPU kernel order differs, about
+    1e-5 relative on logits. A wrong model, clip or frame moves candidates by tens of pixels or
+    more.
+  - **Boundary exception.** A count may differ by rows whose score lies within 1e-3 of the floor
+    (`detect_confidence` 0.1) or of the top-k cut.
+- **Refusal.** Any frame out of tolerance, any missing evidence or any snapshot change: that half
+  is NOT bound and is re-run under the pinned code.
+- **Record.** A bound half's `chain_inputs.json` carries `"bound_by": "evidence+resample"`, the
+  evidence, the sampled frames, the maximum differences and the snapshot hashes. Scores over it
+  show this.
+- **Truth rule (render_gate).** DECISIONS 2026-12-04, as written: "200 frames per game drawn at
+  random (fixed seed) from active play ... Not-visible and out-of-play frames are reported and not
+  scored." A release score needs the 200-frame sample with a verdict on every frame (less frames the
+  exclusion list removes). It scores in-frame over the frames with a ball point. The code had
+  required 200 scorable rows, which a sample with any not-visible verdict can never reach.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 
