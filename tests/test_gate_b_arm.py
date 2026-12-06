@@ -1159,3 +1159,43 @@ def test_plan_without_the_hn4_arms_reads_no_hn4_dump(arm, monkeypatch):
     for gid in arm.FIT:
         p = json.loads((arm.OUT / f"plan_{gid}.json").read_text())
         assert p["hn4_dump_sha256"] is None and p["frames_stride8"] > 0
+
+
+def test_fold_clip_records_are_the_ones_tile_policy_sim_accepts(arm):
+    """Codex round 3 #1: clips() wrote the kickoff-trimmed range (trimmed offset and count, no
+    segments), and tile_policy_sim.check_clip_records requires render_gate.half_clip_metas
+    exactly, so recipe choice aborted on its first fold. The real check is run here."""
+    from training.cli.clean_label_proposals import in_play_ranges
+    from training.cli.tile_policy_sim import check_clip_records
+
+    segs = [
+        {"seg": f"s{i}", "frames": 400, "global_offset": 400 * i, "w": 8, "h": 4}
+        for i in range(3)
+    ]
+    for gid, gdir in arm.FIT.items():
+        gj = {
+            "game_id": gid,
+            "fps": 20.0,
+            "segments": segs,
+            "game_state": [
+                {"phase": "first_half", "start": ["s0", 50], "end": ["s1", 100],
+                 "source": "human"},
+                {"phase": "second_half", "start": ["s2", 0], "end": ["s2", 399],
+                 "source": "human"},
+            ],
+        }  # fmt: skip
+        (gdir / "game.json").write_text(json.dumps(gj))
+        arm.OUT.mkdir(parents=True, exist_ok=True)
+        plan = {"ranges": [list(r) for r in in_play_ranges(gj, 15.0)]}
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps(plan))
+        run_dir = arm.OUT / "run"
+        run_dir.mkdir(exist_ok=True)
+        recs = [json.loads(Path(p).read_text()) for p in arm.clips(run_dir, gid)]
+        check_clip_records(recs, gj)  # the old records raised here
+        assert [r["segments"] for r in recs] == [["s0", "s1"], ["s2"]]
+        # a plan range outside its half is refused, not silently re-anchored
+        (arm.OUT / f"plan_{gid}.json").write_text(
+            json.dumps({"ranges": [[10, 300], [800, 1199]]})
+        )
+        with pytest.raises(SystemExit):
+            arm.clips(run_dir, gid)

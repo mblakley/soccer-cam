@@ -368,21 +368,29 @@ def apply_map(src, dst, m):
 
 
 def clips(run_dir, gid):
+    """The fold game's half-clip records exactly as game.json defines them
+    (render_gate.half_clip_metas: untrimmed half, its segments, offset and frame count), which
+    tile_policy_sim checks for equality. The kickoff trim belongs to the frame grid (the plan's
+    ranges), not to the clip's identity; each trimmed range must lie inside its half."""
+    from training.cli.render_gate import half_clip_metas
+
+    gj = json.loads(
+        (FIT[gid] / "game.json").read_text(encoding="utf-8", errors="ignore")
+    )
+    metas = half_clip_metas(gj)
     p = json.loads((OUT / f"plan_{gid}.json").read_text())
-    out = []
-    for i, (lo, hi) in enumerate(p["ranges"], 1):
-        c = run_dir / f"clip_{gid}_h{i}.json"
-        c.write_text(
-            json.dumps(
-                {
-                    "game_id": gid,
-                    "half": i,
-                    "play": [lo, hi],
-                    "g_offset": lo,
-                    "n_frames": hi - lo + 1,
-                }
-            )
+    if len(metas) != len(p["ranges"]):
+        fail(
+            f"ABORT clips {gid}: {len(metas)} halves in game.json, plan has {len(p['ranges'])}"
         )
+    out = []
+    for m, (lo, hi) in zip(metas, p["ranges"], strict=True):
+        if not m["play"][0] <= lo <= hi <= m["play"][1]:
+            fail(
+                f"ABORT clips {gid}: plan range {lo}..{hi} is outside half {m['play']}"
+            )
+        c = run_dir / f"clip_{gid}_h{m['half']}.json"
+        c.write_text(json.dumps(m))
         out.append(str(c))
     return out
 
