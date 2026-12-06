@@ -13,6 +13,9 @@ Branch `fix/gpu-inference-any-windows-vendor` (DECISIONS 2026-12-05).
   DirectML. Sessions ask for one GPU provider (ONNX Runtime refuses DirectML combined with another
   GPU provider). Phase-model inference is serialized (DirectML allows one `run` per session at a
   time). An upgrade deletes the retired CUDA/TensorRT provider DLLs.
+- **Load profile (EXP-DEV-6, Iris Xe):** DirectML ran 5.5x the CPU provider, at 23% CPU against
+  59%, and the PC stayed responsive (0.8% of 60 Hz ticks late, against 17% on the CPU provider).
+  OpenVINO was 1.35x DirectML but compiles for 18 s first; it stays a later add-on.
 - **Docker's CUDA path (follow-up PR, 2026-12-05).** The Linux onnxruntime-gpu wheel has no cuDNN,
   cuFFT or cuRAND, and the image had none, so the CUDA provider could not load. The image now
   carries the shared libraries the provider uses (cuDNN 9.5.1, NVRTC, cuFFT, cuRAND), pinned,

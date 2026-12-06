@@ -157,7 +157,8 @@ symbol bound. Still to do: a run on an NVIDIA host confirming the detection node
    per 60-tile frame), less end to end. When CUDA fails to start, the session must be retried on
    DirectML before the CPU: ONNX Runtime's own fallback after a failed session goes straight to the
    CPU, and only one GPU provider fits in a session.
-2. **OpenVINO on Intel GPUs, as a second add-on, decided by EXP-DEV-6.** Its provider DLL is a
+2. **OpenVINO on Intel GPUs, as a second add-on** (EXP-DEV-6: 1.35x DirectML on Iris Xe, an 18 s
+   first compile, more delay to other GPU work). Its provider DLL is a
    plugin library too. It needs a matching OpenVINO runtime: onnxruntime-openvino 1.24.1 loads only
    with openvino 2025.4.x (2026.0 does not load; 2026.5 fails on a missing entry point). That is about
    +236 MB, Intel only, and a version pair to keep in step.

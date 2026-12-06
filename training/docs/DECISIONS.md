@@ -72,6 +72,11 @@ Measured on the shipped heatmap model (EXP-DEV-2):
 | Iris Xe laptop (i7-1270P), s per detected frame | 26.2 | 4.9 | n/a |
 | GTX 1060, s per tile (product tile) | 2.44 (i5-7600K CPU) | 0.49 | 0.29 |
 
+Under sustained load (EXP-DEV-6, Iris Xe, 180 s per runtime) DirectML ran 5.5x the CPU provider
+with CPU use at 23% against 59%, and the PC stayed responsive: 0.8% of 60 Hz CPU-side ticks were
+late, against 17% on the CPU provider. OpenVINO was 1.35x DirectML there, but compiled for 18 s
+first and delayed other GPU work more, so it stays a later add-on.
+
 DirectML takes about 1.6-1.7x CUDA's time for inference on the 1060 (hn4 above; B: 2,860 against
 1,755 ms per 60-tile frame, EXP-BALL-74). End to end the gap is smaller, because decode and tiling
 are the same either way. Customers never had the CUDA speed: the bundle could not load it.
@@ -82,7 +87,8 @@ are the same either way. Customers never had the CUDA speed: the bundle could no
   cuDNN 9 DLLs on the path. The NVIDIA device itself is untested. Needs one GTX 1060 run once the
   GPU server is free. Then an NVIDIA PC downloads the provider plus CUDA 12.9 / cuDNN 9.5.1 (option
   D) and prefers it.
-- **OpenVINO on Intel GPUs** stays a later add-on, decided by EXP-DEV-6. It needs openvino
+- **OpenVINO on Intel GPUs** stays a later add-on (EXP-DEV-6: 1.35x DirectML on Iris Xe, 18 s
+  first compile). It needs openvino
   2025.4.x exactly with onnxruntime-openvino 1.24.1, adds about 236 MB, and helps Intel only.
 - Plan per vendor and device: `.claude/plans/hardware-acceleration/PLAN.md`.
 
