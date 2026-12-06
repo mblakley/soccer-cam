@@ -277,9 +277,12 @@ def main() -> None:
     geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
     if not geom.valid:
         raise SystemExit("game geometry has no valid homography")
+    # truth = a person's labels only (game files also hold model-sourced rows)
     balls, _ = dd.load_human_labels(
-        gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"])
+        gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
     )
+    if not balls:
+        raise SystemExit("no human ball labels")
     raw, stride = load_dump(Path(a.dump_dir))
     frames = gate(raw, geom)
     ef = sorted(frames)

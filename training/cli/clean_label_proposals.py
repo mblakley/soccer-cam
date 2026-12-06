@@ -31,9 +31,11 @@ detector at native resolution or upscaled (``--scale``). Run on the GPU box (vid
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import math
+import os
 import time
 from collections import Counter
 from pathlib import Path
@@ -211,12 +213,15 @@ YOLOX_INPUT = (
 )
 
 
-def build_yolox(weights: str | None = None, coco_init: str | None = None):
+def build_yolox(blob: bytes | None = None, *, trained: bool, name: str = ""):
     """YOLOX-Tiny (the official ``yolox`` package, Apache-2.0) with ONE class, ball.
 
-    ``weights``: a checkpoint from ``detr_arms train-yolox`` (``{"model": state_dict}``).
-    ``coco_init``: the official COCO ``yolox_tiny.pth``; every tensor whose shape matches is
-    loaded (the 80-class head's class branch is not). Returns ``(model, info)``."""
+    ``blob``: the checkpoint's bytes (the caller hashes the same bytes). ``trained``: a
+    checkpoint from ``detr_arms train-yolox``, which must match every tensor; otherwise the
+    official COCO ``yolox_tiny.pth``, of which every tensor whose shape matches is loaded (the
+    80-class head's class branch is not). Returns ``(model, info)``."""
+    import io  # noqa: PLC0415
+
     import torch  # noqa: PLC0415
     from yolox.exp import get_exp  # noqa: PLC0415
 
@@ -224,24 +229,41 @@ def build_yolox(weights: str | None = None, coco_init: str | None = None):
     exp.num_classes = 1
     model = exp.get_model()
     info: dict = {"exp": "yolox-tiny", "num_classes": 1}
-    src = weights or coco_init
-    if src:
-        sd = torch.load(src, map_location="cpu", weights_only=False)
-        sd = sd.get("model", sd)
+    if blob is not None:
+        ck = torch.load(io.BytesIO(blob), map_location="cpu", weights_only=False)
+        sd = ck.get("model", ck)
         own = model.state_dict()
         keep = {k: v for k, v in sd.items() if k in own and own[k].shape == v.shape}
         skipped = sorted(set(own) - set(keep))
-        if weights and skipped:
-            raise SystemExit(
-                f"{weights}: {len(skipped)} tensors do not match YOLOX-Tiny/1"
-            )
+        if trained and (skipped or len(keep) != len(sd)):
+            raise SystemExit(f"{name}: tensors do not match YOLOX-Tiny/1 exactly")
         model.load_state_dict(keep, strict=False)
-        info |= {"init": src, "loaded": len(keep), "not_loaded": skipped}
+        info |= {"init": name, "loaded": len(keep), "not_loaded": skipped}
+        if trained:
+            info["meta"] = ck.get("meta")
     return model, info
 
 
+def yolox_checkpoint(weights: str) -> tuple[bytes, str]:
+    """A finished ``train-yolox`` checkpoint's bytes and sha256, read once. Refuses a file that
+    its run's completion record (``train_log.json`` beside it, ``complete``) does not name."""
+    w = Path(weights)
+    log_path = w.parent / "train_log.json"
+    if not log_path.exists():
+        raise SystemExit(
+            f"{w}: no train_log.json beside it; not a finished train-yolox run"
+        )
+    log = json.loads(log_path.read_text(encoding="utf-8"))
+    blob = w.read_bytes()
+    sha = hashlib.sha256(blob).hexdigest()
+    if not log.get("complete") or log.get("best_sha256") != sha:
+        raise SystemExit(f"{w}: not the checkpoint its finished run recorded")
+    return blob, sha
+
+
 class YOLOXLabeler:
-    """A YOLOX-Tiny ball model trained by ``detr_arms train-yolox`` (one class, ball)."""
+    """A YOLOX-Tiny ball model trained by ``detr_arms train-yolox`` (one class, ball). Takes
+    square tiles of one size (the product's 560 px), resized to ``YOLOX_INPUT``."""
 
     def __init__(self, floor: float, weights: str | None, device: str | None = None):
         import torch  # noqa: PLC0415
@@ -250,11 +272,30 @@ class YOLOXLabeler:
             raise SystemExit(
                 "the yolox labeler needs --weights (a train-yolox checkpoint)"
             )
+        if device is None and not torch.cuda.is_available():
+            # never fall back to the CPU silently: a dump's timing and run plan assume the GPU
+            raise SystemExit("the yolox labeler found no CUDA device")
         self.torch = torch
-        self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.model, _ = build_yolox(weights)
+        self.dev = device or "cuda"
+        blob, sha = yolox_checkpoint(weights)
+        self.model, info = build_yolox(blob, trained=True, name=weights)
         self.model.to(self.dev).eval()
         self.floor = floor
+        tm = (info.get("meta") or {}).get("tile_manifest") or {}
+        self.tile_px = int(tm.get("tile", 0))
+        self.input_px = int((info.get("meta") or {}).get("input", 0))
+        if self.input_px != YOLOX_INPUT or not self.tile_px:
+            raise SystemExit(
+                f"{weights}: trained at input {self.input_px} on {self.tile_px} px tiles; "
+                f"this labeler serves input {YOLOX_INPUT}"
+            )
+        self.provenance = {
+            "weights": str(weights),
+            "weights_sha256": sha,
+            "train_meta": info.get("meta"),
+            "input": YOLOX_INPUT,
+            "device": self.dev,
+        }
 
     def detect(self, imgs):
         import cv2  # noqa: PLC0415
@@ -262,13 +303,19 @@ class YOLOXLabeler:
         out = []
         if not imgs:
             return out
-        h0 = imgs[0].shape[0]
-        s = YOLOX_INPUT / h0
-        # YOLOX (legacy=False) takes BGR 0-255 floats, no mean/std
+        shapes = {im.shape for im in imgs}
+        if len(shapes) != 1 or imgs[0].shape[0] != imgs[0].shape[1]:
+            raise SystemExit(
+                f"yolox labeler needs square tiles of one size, got {shapes}"
+            )
+        s = YOLOX_INPUT / imgs[0].shape[0]
+        # YOLOX (legacy=False) takes BGR 0-255 floats, no mean/std; INTER_LINEAR as in training
         x = np.stack(
             [
                 cv2.resize(
-                    cv2.cvtColor(im, cv2.COLOR_RGB2BGR), (YOLOX_INPUT, YOLOX_INPUT)
+                    cv2.cvtColor(im, cv2.COLOR_RGB2BGR),
+                    (YOLOX_INPUT, YOLOX_INPUT),
+                    interpolation=cv2.INTER_LINEAR,
                 )
                 for im in imgs
             ]
@@ -527,21 +574,70 @@ def cmd_propose(a) -> None:
         if a.max_frames:
             frames = frames[: a.max_frames]
     out = Path(a.out)
+    meta_path = Path(str(out) + ".meta.json")
+    lab = LABELERS[a.labeler](a.floor, a.weights, a.variant)
+    if getattr(lab, "tile_px", None) and (a.tile != lab.tile_px or a.scale != 1.0):
+        # train/serve parity: cut the tiles the model was trained on, at scale 1
+        raise SystemExit(
+            f"--tile {a.tile} --scale {a.scale}: this model was trained on {lab.tile_px} px "
+            "tiles at scale 1"
+        )
+    # what produced this file; a resume must match it exactly, and consumers check it
+    meta = {
+        "schema": "proposals/1",
+        "game_id": gj["game_id"],
+        "labeler": a.labeler,
+        "variant": a.variant,
+        "producer": getattr(lab, "provenance", None),
+        "args": {k: v for k, v in vars(a).items() if k not in ("out",)},
+        "n_frames": len(frames),
+        "complete": False,
+    }
     done: set[int] = set()
-    if out.exists():  # resumable
-        for ln in out.read_text().splitlines():
+    if out.exists():  # resumable, only by the same producer with the same arguments
+        old = (
+            json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta_path.exists()
+            else None
+        )
+        if old is not None and {k: v for k, v in old.items() if k != "complete"} != {
+            k: v for k, v in meta.items() if k != "complete"
+        }:
+            raise SystemExit(
+                f"{out} was written by another producer or other arguments"
+            )
+        if old is None and a.labeler == "yolox":
+            raise SystemExit(f"{out} has no {meta_path.name}; it cannot be resumed")
+        # keep only whole frames: drop rows after the last _frame marker (cut off mid-write)
+        lines = out.read_text().splitlines()
+        last = max(
+            (
+                i
+                for i, ln in enumerate(lines)
+                if ln.strip() and "_frame" in json.loads(ln)
+            ),
+            default=-1,
+        )
+        if last < len(lines) - 1:
+            print(
+                f"{out}: dropping {len(lines) - 1 - last} partial-frame row(s)",
+                flush=True,
+            )
+            out.write_text("".join(f"{ln}\n" for ln in lines[: last + 1]))
+        for ln in lines[: last + 1]:
             if ln.strip():
                 r = json.loads(ln)
                 if "_frame" in r:
                     done.add(int(r["_frame"]))
+    meta_path.write_text(json.dumps(meta, indent=1))
     todo = [g for g in frames if g not in done]
     print(
         f"{gj['game_id']}: {len(frames)} frames ({len(done)} done) labeler={a.labeler}",
         flush=True,
     )
     if not todo:
+        _finish_proposals(out, meta_path, meta, frames)
         return
-    lab = LABELERS[a.labeler](a.floor, a.weights, a.variant)
     verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
     rect = field_band_rect(gj["field_polygon"], w, h)
@@ -612,6 +708,25 @@ def cmd_propose(a) -> None:
         f"done {n} frames in {time.time() - t0:.0f}s ({len(tl)} tiles/frame)",
         flush=True,
     )
+    _finish_proposals(out, meta_path, meta, frames)
+
+
+def _finish_proposals(out: Path, meta_path: Path, meta: dict, frames) -> None:
+    """Completion record: every requested frame has its marker; the file's sha256 (hashed from
+    the bytes checked). Written last, atomically; consumers require ``complete``."""
+    blob = out.read_bytes()
+    marked = {
+        int(json.loads(ln)["_frame"])
+        for ln in blob.decode("utf-8").splitlines()
+        if ln.strip() and "_frame" in ln
+    }
+    lacking = set(frames) - marked
+    if lacking:
+        raise SystemExit(f"{out}: {len(lacking)} requested frames have no marker")
+    meta |= {"complete": True, "jsonl_sha256": hashlib.sha256(blob).hexdigest()}
+    tmp = meta_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta, indent=1))
+    os.replace(tmp, meta_path)
 
 
 def load_props(path: Path, offsets: dict[str, int], field: str = "conf"):

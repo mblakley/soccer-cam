@@ -122,7 +122,8 @@ def load_human_labels(
     """
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
-    with open(jsonl_path) as fh:
+    # a path, or an already-open text stream (so a caller can hash the bytes it parses)
+    with open(jsonl_path) if isinstance(jsonl_path, str | Path) else jsonl_path as fh:
         for line in fh:
             line = line.strip()
             if not line:
