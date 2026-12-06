@@ -10,7 +10,7 @@ layer never imports plugin modules.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -40,6 +40,10 @@ class PipelineConfig(BaseModel):
     community_plugins_enabled: bool = False
     gpu_concurrency: int = 1
     ram_heavy_concurrency: int = 1
+    # The process priority while a step runs. ``below_normal`` keeps the camera
+    # manager's PC responsive under heavy steps, but a step then yields to every
+    # other app and takes longer on a busy PC (DECISIONS 2026-12-06, proposed).
+    step_priority: Literal["normal", "below_normal"] = "normal"
     steps: list[str] = Field(default_factory=list)
     step_specs: dict[str, PipelineStepSpec] = Field(default_factory=dict)
 

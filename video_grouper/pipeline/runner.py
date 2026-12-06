@@ -34,6 +34,7 @@ from video_grouper.integrations.recordings import StepReport
 from video_grouper.pipeline import create_step, get_step_meta
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.utils.process_priority import below_normal_priority
 
 if TYPE_CHECKING:
     from video_grouper.integrations.recordings import IRecordingSink
@@ -109,8 +110,10 @@ class PipelineRunner:
         resource_manager: ResourceManager | None = None,
         recordings: IRecordingSink | None = None,
         pipeline_preset: str | None = None,
+        step_priority: str = "normal",
     ):
         self.specs = list(specs)
+        self.step_priority = step_priority
         self.runtime = runtime
         self.resource_manager = resource_manager
         # Where step progress is reported (None: nowhere).
@@ -317,8 +320,18 @@ class PipelineRunner:
         """
         if self.resource_manager is not None and step.resources:
             async with self.resource_manager.acquire(step.resources):
-                return await step.run(manifest, ctx)
-        return await step.run(manifest, ctx)
+                return await self._run_at_priority(step, manifest, ctx)
+        return await self._run_at_priority(step, manifest, ctx)
+
+    async def _run_at_priority(
+        self, step, manifest: PipelineManifest, ctx: StepContext
+    ) -> bool:
+        """``[PIPELINE].step_priority``, held only while the step itself runs
+        (not while it waits for a resource)."""
+        if self.step_priority != "below_normal":
+            return await step.run(manifest, ctx)
+        with below_normal_priority(f"step {step.name}"):
+            return await step.run(manifest, ctx)
 
     def _recorded_outputs_valid(self, manifest: PipelineManifest, step_id: str) -> bool:
         return all(_nonempty_file(p) for p in manifest.produced_paths(step_id).values())

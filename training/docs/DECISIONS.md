@@ -28,6 +28,41 @@ chains: they decide, the product step doesn't.
 Automated training and gate chains check those records and hard-fail when they cannot accept
 them.
 
+## 2026-12-06 (PROPOSED, for Mark): pipeline steps at below-normal priority, and decoding ahead on the CPU
+
+**Status: proposed. Nothing changes until Mark decides;** `[PIPELINE] step_priority` defaults to
+`normal`.
+
+**Context.** Pipeline steps share the camera manager's own PC. CPU inference fills every core
+for the whole game. Measured on a 16-thread laptop (i7-1270P), 8K HEVC, 200 frames at stride 4,
+the heatmap model on the CPU at a 1920-wide band, with a 10 ms timer in a separate
+normal-priority process as the "PC stays usable" measure. Other sessions held the laptop at
+about 50% CPU throughout, so it was a busy PC.
+
+| | wall | timer lateness, median / p99 / max (ms) |
+|---|---|---|
+| idle | - | 0.4-0.6 / 6-12 / 13-21 |
+| today: serial decode, normal priority (3 runs) | 135-175 s | 0.7-12 / 76-111 / 214-357 |
+| decoding ahead, normal priority (5 runs) | 113-147 s | 27-28 / 72-163 / 201-382 |
+| serial decode, below-normal priority | 407 s | 0.6 / 21 / 96 |
+| decoding ahead (4 threads), below-normal priority | 714 s | 1.0 / 32 / 418 |
+
+Detections were byte-identical in every run.
+
+**The choice.**
+- **A (today):** steps at normal priority, serial decode on the CPU. The PC stays usable at the
+  median, but the 99th percentile is 76-111 ms: the model takes every core.
+- **B:** `step_priority = below_normal`, and `ball_detect` `decode_threads = 4` on the CPU.
+  Other apps come first: median about 1 ms, p99 20-30 ms. Processing yields to them, so on an
+  idle PC it should lose nothing, but on a busy PC a game takes 2.5-5.5x longer. That was not
+  measured on an idle PC: the laptop was never idle.
+
+**How to apply B.** Set `[PIPELINE] step_priority = below_normal`, and `decode_threads = 4` in
+the `ball_detect` step's section, or make them the defaults. The priority is the process's
+(Windows only: on Linux a niceness can't be raised back without privileges). It is held only
+while a step runs, not while it waits for a resource, and is reference-counted for steps that
+overlap.
+
 ## 2026-12-05: ball_detect decodes ahead only when inference runs on a GPU
 
 **Context.** `ball_detect` can now decode on its own thread with the decoder's frame threads,
