@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.cli.kill_test_selector import HELD_OUT_TOKENS
+from training.cli.kill_test_selector import game_id_of
 
 
 def load_viewport(game_dir: Path, offs: dict) -> dict[int, tuple[float, float]]:
@@ -198,7 +198,11 @@ def main() -> None:
     def wpt(p):
         return geom.image_to_world(np.asarray([p], float))[0]
 
-    is_eval_only = any(t in str(gd).lower() for t in HELD_OUT_TOKENS)
+    from training.data_prep.reference_label_dataset import (
+        HELD_OUT_GAMES,  # noqa: PLC0415
+    )
+
+    is_eval_only = game_id_of(str(gd)) in HELD_OUT_GAMES
     print(
         f"{gd.name}: {len(ef)} frames, {len(hb)} human labels"
         f"{' [HELD-OUT: eval-only]' if is_eval_only else ''}, "

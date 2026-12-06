@@ -173,7 +173,8 @@ def main() -> None:
         # the store mined on top of must pass the trainer's check
         dd.require_store_exclusions(wrapper, f"store {args.from_store} (before mining)")
 
-        holdout, val = set(args.holdout), set(args.val)
+        # the held-out games always, by canonical ID, whatever --holdout names
+        holdout, val = set(args.holdout) | set(dd.HELD_OUT_GAMES), set(args.val)
         cfgs = [c for c in find_configs(args.roots) if c["game_id"] not in holdout]
         if args.camera:
             cfgs = [c for c in cfgs if c.get("camera") == args.camera]

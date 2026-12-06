@@ -16,7 +16,7 @@ store being built, from the whole of the current verdicts, and the build publish
 directory. A set adds all of its crops or none: its frames are decoded strictly, its crops are
 written under temporary names and renamed only when every planned crop exists. A set that adds
 nothing is named in the round's ``sets_skipped``. The three gate games are held out by their
-canonical game IDs (``detr_arms.GATE_GAMES``), beside the ``exclude`` regex of set names.
+canonical game IDs (``reference_label_dataset.HELD_OUT_GAMES``), never by name.
 
     python -m training.train_v4_heatmap --out <new store> --human-crops-from <far-label dir> ...
 """
@@ -98,7 +98,9 @@ def plan_crops(labels, poly, rng) -> tuple[dict[int, tuple[float, float, bool]],
     return want, skipped
 
 
-DEFAULT_EXCLUDE = r"spc|0615|irondequoit|Spencerport|2026\.05\.31|2026\.06\.15"
+# held-out games go by canonical ID (dd.HELD_OUT_GAMES); this only narrows a build by set
+# name, and holds nothing out
+DEFAULT_EXCLUDE = None
 
 
 def main() -> None:
@@ -115,7 +117,7 @@ def add_human_crops(
     *,
     crop: int = 256,
     far_margin: float = 400.0,
-    exclude: str = DEFAULT_EXCLUDE,
+    exclude: str | None = DEFAULT_EXCLUDE,
     hwaccel: bool = True,
     stabilize: bool = False,
 ) -> dict:
@@ -126,7 +128,6 @@ def add_human_crops(
     the round record written into the index."""
     import cv2
 
-    from training.cli.detr_arms import GATE_GAMES
     from training.data_prep import reference_label_dataset as dd
     from training.data_prep import store_versions as sv
     from training.data_prep.heatmap_dataset import (
@@ -162,7 +163,7 @@ def add_human_crops(
     # the exclusion list applies to these clicks too (they bypass load_human_labels);
     # its record goes into the index and is checked by the trainer (DECISIONS 2026-12-05 (g))
     targets = dd.TargetExclusions()
-    excl = re.compile(exclude)
+    excl = re.compile(exclude) if exclude else None
     half = crop // 2
     fld = Path(far_label_dir)
     totals = {"pos": 0, "neg": 0}
@@ -171,7 +172,7 @@ def add_human_crops(
     # a set that should have added crops and could not: the build refuses to publish
     sets_failed: dict[str, str] = {}
     for sd in sorted(fld.iterdir()):
-        if not sd.is_dir() or excl.search(sd.name):
+        if not sd.is_dir() or (excl is not None and excl.search(sd.name)):
             continue
         man, lab = sd / "manifest.json", sd / "labels.json"
         if not (man.exists() and lab.exists()):
@@ -207,10 +208,8 @@ def add_human_crops(
         # every set that contributes crops: its game from inside its files, its clicks checked
         # against the exclusion list (unresolvable game = hard fail)
         set_name, game_id = targets.set_identity(sd, m)
-        if (
-            game_id in GATE_GAMES
-        ):  # held out by its canonical ID, whatever the set is named
-            sets_skipped[sd.name] = f"gate game {game_id} (held out)"
+        if game_id in dd.HELD_OUT_GAMES:  # by canonical ID, whatever the set is named
+            sets_skipped[sd.name] = f"held-out game {game_id}"
             continue
         labels = targets.filter_set_clicks(set_name, game_id, labels)
         if not labels:

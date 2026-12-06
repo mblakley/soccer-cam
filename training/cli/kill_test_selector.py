@@ -29,21 +29,34 @@ from pathlib import Path
 
 import numpy as np
 
-# Spencerport 05.31 + Irondequoit 06.15 are EVAL-ONLY, never trained (plan §6).
-# Matched against the label file's game_dir (lowercased). "irondequoit" alone is NOT
-# a held-out token — Irondequoit 06.04 is a legitimate training game.
-HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
+
+def game_id_of(game_dir: str) -> str | None:
+    """The canonical game ID in ``game_dir``'s game.json, or None."""
+    gj = Path(game_dir) / "game.json" if game_dir else None
+    if gj is None or not gj.is_file():
+        return None
+    try:
+        return json.loads(gj.read_text(encoding="utf-8")).get("game_id") or None
+    except (OSError, ValueError):
+        return None
 
 
-def check_not_held_out(dump_path: str, game_dir: str) -> None:
-    """Refuse a training pair whose dump/game matches a held-out token."""
-    for hay in (dump_path.lower(), game_dir.lower()):
-        for t in HELD_OUT_TOKENS:
-            if t in hay:
-                raise SystemExit(
-                    f"HELD-OUT game in training set ({t!r}): {dump_path} — "
-                    "Spencerport 05.31 / Irondequoit 06.15 are eval-only"
-                )
+def check_not_held_out(dump_path: str, game_dir: str, payload=None) -> None:
+    """Refuse a training pair whose game is held out (the gate games, Irondequoit 06.15:
+    ``reference_label_dataset.HELD_OUT_GAMES``), by the canonical ID in its game dir's
+    game.json, never by a token in a path. A game that cannot be resolved is refused too."""
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    gid = game_id_of(game_dir)
+    if gid is None:
+        raise SystemExit(
+            f"{dump_path}: its game cannot be resolved (no game.json with a game_id in "
+            f"{game_dir!r}); refusing it as training data"
+        )
+    if gid in dd.HELD_OUT_GAMES:
+        raise SystemExit(
+            f"HELD-OUT game in training set ({gid}): {dump_path}; it is eval-only"
+        )
 
 
 def split_train_pair(pair: str) -> tuple[str, str]:
@@ -192,7 +205,7 @@ def main() -> None:
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
         payload = json.loads(open(labels_path, encoding="utf-8").read())
-        check_not_held_out(dump_path, str(payload.get("game_dir", "")))
+        check_not_held_out(dump_path, str(payload.get("game_dir", "")), payload)
         # selector labels must be built against the CURRENT exclusion list (DECISIONS
         # 2026-12-05 (g)); labels from before it are refused, never reused
         from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415

@@ -4,6 +4,8 @@ Synthetic trapezoid field (parallel touchlines + linear spacing = exact affine
 homography). Net tests skip when torch isn't installed (it's an optional extra;
 training runs on the GPU box)."""
 
+import json
+
 import numpy as np
 import pytest
 
@@ -634,16 +636,24 @@ class TestLoadDumpAndGuards:
         assert len(frames) == 2 and frames[0][0].score == 0.9
         assert frames[0][0].size_px is None  # padded, reads as "size unknown"
 
-    def test_held_out_guard(self):
+    def test_held_out_guard(self, tmp_path):
+        # review round 9: by the canonical ID in the game dir's game.json, not path tokens
         from training.cli.kill_test_selector import check_not_held_out
+        from training.data_prep.reference_label_dataset import HELD_OUT_GAMES
 
-        with pytest.raises(SystemExit, match="HELD-OUT"):
-            check_not_held_out(
-                "G:/x/fullgame/spc", "F:/Heat_2012s/2026.05.31 - vs Spencerport"
-            )
-        with pytest.raises(SystemExit, match="HELD-OUT"):
-            check_not_held_out("G:/x/dump.pkl", "F:/x/2026.06.15 - vs Irondequoit")
-        # Irondequoit 06.04 is a legitimate training game — must NOT trip the guard
+        def gdir(name, gid):
+            d = tmp_path / name
+            d.mkdir()
+            (d / "game.json").write_text(json.dumps({"game_id": gid}))
+            return str(d)
+
+        for i, gid in enumerate(HELD_OUT_GAMES):  # Niagara and Chili included
+            with pytest.raises(SystemExit, match="HELD-OUT"):
+                check_not_held_out("dump.pkl", gdir(f"innocuous_{i}", gid))
+        # Irondequoit 06.04 is a legitimate training game, whatever its folder says
         check_not_held_out(
-            "G:/x/fullgame/iron0604", "F:/Heat_2012s/2026.06.04 - vs Irondequoit (away)"
+            "dump.pkl",
+            gdir("2026.06.15 - vs Irondequoit", "heat__2026.06.04_vs_Irondequoit_away"),
         )
+        with pytest.raises(SystemExit, match="cannot be resolved"):
+            check_not_held_out("dump.pkl", str(tmp_path / "no_game_json"))

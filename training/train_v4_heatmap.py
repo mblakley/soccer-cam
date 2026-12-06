@@ -29,30 +29,18 @@ from training.data_prep.heatmap_dataset import HeatmapCropDataset
 DEFAULT_POLY_0527 = "D:/detect_work/field_polygon_autocam.json"
 DEFAULT_POLY_IRON = "D:/detect_work/v4_test_clips/irondequoit_field_polygon.json"
 
-# The held-out eval set — NEVER allowed into training. Any far-label set whose
-# name/clip is Spencerport is the evaluation ground truth (spc_normal* = NORMAL
-# split, spc_clip*/spc_diverge = HARD far split); training on it would leak the
-# eval and silently inflate every recall number. Enforced by assert below.
-# Iron 06.15 is ALSO held-out: `heat_0615_*` and `iron_ourloss_spans` are both the
-# 2026.06.15-vs-Irondequoit game — the clip token `2026.06.15` catches them via the
-# manifest clip path (06.04 Irondequoit stays trainable), `0615` catches the set names.
-HELD_OUT_TOKENS = ("spc", "spencerport", "2026.06.15", "0615")
+# The held-out games (the gate's three, Irondequoit 06.15) are NEVER allowed into training:
+# assemble_games skips them by the canonical ID in the game.json beside each set's clip
+# (reference_label_dataset.HELD_OUT_GAMES), never by a token in a set or clip name.
 
 # Per-far-label-set field polygons keyed by a token in the set's dir name. A set
 # whose name contains one of these keys uses the mapped human-verified polygon;
 # anything else falls back to DEFAULT_POLY_0527. This is the generic "wire a new
 # game in as a training set" hook — add a (token, polygon_path) pair to onboard a
-# game. (``heat_0615_*`` was mapped here, but 6/15 Irondequoit is HELD-OUT eval —
-# see HELD_OUT_TOKENS — so those sets are excluded before this map is consulted.)
+# game. (6/15 Irondequoit is held out by its game ID before this map is consulted.)
 SET_POLYGONS = {
     "irondequoit": DEFAULT_POLY_IRON,
 }
-
-
-def _is_held_out(name: str, clip: str = "") -> bool:
-    n = name.lower()
-    c = (clip or "").lower()
-    return any(t in n or t in c for t in HELD_OUT_TOKENS)
 
 
 def _ball_labels(
@@ -115,15 +103,18 @@ def assemble_games(
                 f"{d}: review set is on the exclusion list; refusing to train on it"
             )
         m = json.loads(man.read_text())
-        if _is_held_out(d.name, m.get("clip", "")):
-            # CRITICAL eval-leak guard: spc_normal1 (+ any Spencerport set) is the
-            # held-out evaluation GT and must never be trained on.
+        # CRITICAL eval-leak guard: a held-out game (the gate games, Irondequoit 06.15) is
+        # skipped by its canonical ID, read from the game.json beside its clip, whatever the
+        # set or clip is called (unresolvable game = hard fail, in set_identity)
+        _name, game_id = excl.set_identity(d, m)
+        if game_id in dd.HELD_OUT_GAMES:
             continue
         labels = _ball_labels(d / "labels.json", excl, m)
         if not labels:
             continue
         games.append(
             {
+                "canonical_game_id": game_id,
                 "game_id": d.name,
                 "video": m["clip"],
                 "polygon": _set_polygon(d.name),
@@ -131,9 +122,8 @@ def assemble_games(
                 "split": "train",
             }
         )
-    assert not any(_is_held_out(g["game_id"], g["video"]) for g in games), (
-        "held-out set leaked into training games (Spencerport 05.31 / Iron 06.15)"
-    )
+    for g in games:
+        dd.require_not_held_out(g["canonical_game_id"], f"far-label set {g['game_id']}")
     return games
 
 

@@ -2083,7 +2083,7 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
         -1
     ]
-    assert rec["items_added"] == 0 and "gate game" in rec["sets_skipped"][sd.name]
+    assert rec["items_added"] == 0 and "held-out game" in rec["sets_skipped"][sd.name]
 
 
 def test_a_click_with_one_coordinate_is_refused(tmp_path):
@@ -2494,3 +2494,61 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
         'if rec.get("lineage") != dd.CLEAN:',
     ):
         assert needle in src
+
+
+class _Stop(Exception):
+    pass
+
+
+def test_held_out_games_are_dropped_by_canonical_id_in_every_builder(
+    tmp_path, monkeypatch
+):
+    # Codex round 8 blocker: the base heatmap build held out only by name tokens
+    # ("spc", "0615"...), so a Niagara or Chili set under any other name trained. Every
+    # builder now holds out dd.HELD_OUT_GAMES by the canonical game ID.
+    from training import train_v4_heatmap as tv
+    from training.cli import detr_arms as da
+
+    assert set(da.GATE_GAMES) <= set(dd.HELD_OUT_GAMES)  # one list
+    assert "heat__2026.06.15_vs_Irondequoit_away" in dd.HELD_OUT_GAMES
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", []))
+    for i, gid in enumerate(dd.HELD_OUT_GAMES):  # Niagara, Chili: names say nothing
+        _far_set(tmp_path, f"heat_0101_near_{i}", game_id=gid, clicks=_CLICKS)
+    trainable = "heat__2026.06.04_vs_Irondequoit_away"
+    _far_set(tmp_path, "heat_0615_iron_named_like_the_eval", trainable, clicks=_CLICKS)
+    monkeypatch.setattr(tv, "_set_polygon", lambda n: [])
+    games = tv.assemble_games(str(tmp_path / "far"), excl=ex)
+    assert [g["canonical_game_id"] for g in games] == [trainable]
+    with pytest.raises(dd.ExcludedTargetError, match="held out"):
+        dd.require_not_held_out(dd.GATE_GAMES[1], "x")
+
+    # the --holdout builders drop them even when --holdout names none of them
+    cfgs = [
+        {"game_id": g, "camera": "reolink"} for g in (*dd.HELD_OUT_GAMES, trainable)
+    ]
+    from training.cli import build_reference_label_dataset as brl
+
+    seen = {}
+
+    def capture(c, **k):
+        seen["cfgs"] = [x["game_id"] for x in c]
+        raise _Stop
+
+    monkeypatch.setattr(brl, "find_configs", lambda *a, **k: list(cfgs))
+    monkeypatch.setattr(dd, "build_reference_label_games", capture)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "x",
+            "--roots",
+            "r",
+            "--out",
+            str(tmp_path / "s"),
+            "--allow-reference-track",
+        ],
+    )
+    with pytest.raises(_Stop):
+        brl.main()
+    assert seen["cfgs"] == [trainable]
+    src = Path("training/cli/mine_hard_negatives.py").read_text(encoding="utf-8")
+    assert "set(args.holdout) | set(dd.HELD_OUT_GAMES)" in src

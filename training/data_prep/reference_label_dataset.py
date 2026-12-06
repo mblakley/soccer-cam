@@ -1330,6 +1330,27 @@ def reference_model_track(
 # verdicts on all three frames of the crop, never centred on a hint (prov5 stores may hold
 # hint-centred negatives: EXP-PROV-4).
 CLEAN = "CLEAN:prov6"
+
+# The games no training or validation split may contain, by canonical game ID (the
+# registry's), never by a token in a set, clip or directory name: a name can be anything.
+# The ball gate's three games (EXP-BALL-75/-79), and Irondequoit 06.15, the other eval-only
+# game (held out by name tokens until review round 9).
+GATE_GAMES = (
+    "heat__2026.05.31_vs_Spencerport_gold_2_away",
+    "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
+    "heat__2026.07.06_vs_Chili_Vortex_away",
+)
+HELD_OUT_GAMES = (*GATE_GAMES, "heat__2026.06.15_vs_Irondequoit_away")
+
+
+def require_not_held_out(game_id: str, what: str) -> None:
+    """Hard-fail if ``game_id`` is one of :data:`HELD_OUT_GAMES`."""
+    if game_id in HELD_OUT_GAMES:
+        raise ExcludedTargetError(
+            f"{what}: game {game_id} is held out of all training (HELD_OUT_GAMES); refusing"
+        )
+
+
 NON_CLEAN = "NON_CLEAN"
 _OLDER_CLEAN = ("CLEAN", "CLEAN:prov5")
 ALLOW_REFERENCE_TRACK_HELP = (

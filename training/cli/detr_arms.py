@@ -38,6 +38,10 @@ from pathlib import Path
 
 import numpy as np
 
+# the ball gate's three games (EXP-BALL-75/-79): never in any training or validation
+# split; one list, defined beside the other held-out game
+from training.data_prep.reference_label_dataset import GATE_GAMES
+
 TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
 MANIFEST = "build_manifest.json"
 # what ``train_on_unchanged_tiles`` leaves behind a run it did not publish: its staging
@@ -228,14 +232,6 @@ def checked_model_source(src: str) -> Iterator[str]:
         )
     with checked_weights(src) as (path, _digest):
         yield path
-
-
-# the ball gate's three games (EXP-BALL-75/-79): never in any training or validation split
-GATE_GAMES = (
-    "heat__2026.05.31_vs_Spencerport_gold_2_away",
-    "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
-    "heat__2026.07.06_vs_Chili_Vortex_away",
-)
 
 
 def _check_gate_holdout(games, val, holdout) -> None:

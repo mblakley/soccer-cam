@@ -206,7 +206,8 @@ def main() -> None:
             "which needs --allow-reference-track (output NON_CLEAN)"
         )
 
-    holdout, val = set(args.holdout), set(args.val)
+    # the held-out games always, by canonical ID, whatever --holdout names
+    holdout, val = set(args.holdout) | set(dd.HELD_OUT_GAMES), set(args.val)
     det_dir = Path(args.detections_dir) if args.detections_dir else None
     cfgs = [
         c
