@@ -17,6 +17,22 @@ from training.tasks import register_task
 logger = logging.getLogger(__name__)
 
 
+TRAIN_TASK_REFUSAL = (
+    "train task REFUSED: it trains YOLO on the games' tile packs, past every provenance guard "
+    "(no exclusion list, no CLEAN lineage, no held-out games, no hashed inputs; DECISIONS "
+    "2026-12-06, round 11). It runs again only once it trains from a verified CLEAN store "
+    "(store_versions.load_verified_store); until then train with training/train_v4_heatmap.py "
+    "or training/cli/detr_arms.py"
+)
+
+
+def require_trainable_payload(payload: dict) -> None:
+    """The gate at this task's entry: refuses unconditionally (see TRAIN_TASK_REFUSAL).
+    A RuntimeError, not SystemExit: the worker records an Exception's text as the task's
+    failure (worker.py ``api.fail``), while SystemExit would end the worker itself."""
+    raise RuntimeError(TRAIN_TASK_REFUSAL)
+
+
 @register_task("train")
 def run_train(
     *,
@@ -27,6 +43,7 @@ def run_train(
 ) -> dict:
     """Build training set from TRAINABLE games and train YOLO model."""
     payload = item.get("payload") or {}
+    require_trainable_payload(payload)
 
     from training.pipeline.config import load_config
 

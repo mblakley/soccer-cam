@@ -124,6 +124,11 @@ def main() -> None:
     ap.add_argument("--thresh", type=float, default=0.6)
     ap.add_argument("--penalty", type=float, default=0.2)
     ap.add_argument("--hit-px", type=float, default=40.0)
+    from training.data_prep.label_sets import (  # noqa: PLC0415
+        LEGACY_REFILTER_HELP,
+    )
+
+    ap.add_argument("--legacy-refilter", action="store_true", help=LEGACY_REFILTER_HELP)
     args = ap.parse_args()
 
     dd_ = Path(args.dump_dir)
@@ -131,7 +136,9 @@ def main() -> None:
     hits_post: dict[str, dict[int, bool]] = {}
     for arm in args.arms:
         d = pickle.loads((dd_ / f"cands_{args.inst}_{arm}.pkl").read_bytes())
-        balls = d["balls"]
+        from training.data_prep import label_sets as _dd  # noqa: PLC0415
+
+        balls = _dd.dump_truth(d, f"dump {arm}", legacy_refilter=args.legacy_refilter)
         hits_pre[arm] = _top1_hits(d["cands"], balls, args.hit_px)
         filt = filter_cands(d["cands"], args.radius, args.thresh, args.penalty)
         hits_post[arm] = _top1_hits(filt, balls, args.hit_px)

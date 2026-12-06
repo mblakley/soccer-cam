@@ -162,6 +162,3122 @@ numbers equal the checkpoint's.
 **Conclusion:** v3 replaces v2. Human-set polygons are enough, and frames with no pitch are what
 teach the gate to refuse a frame without a field.
 
+## EXP-GATE-SPC-CHECK: is B's first gate score (Spencerport 61/176 = 0.347) real? (2026-12-06)
+
+Information only: the score came from the pre-round-7 gate_score (server gate repo e30c64a0) and
+nothing below was tuned on, or will feed back into, any gate truth set. Read-only runs on the
+existing chain outputs; per-frame data kept with the steward's run notes, not in the repo.
+
+**Scorer.** No error. Clicks and the output outline are both in source pixels (7680x2160,
+rotation 0); in/out recomputed with the scorer's own code matched the score file on 9/9 drawn
+frames; detection candidates near the clicks peak within +-3 frames of the expected global->local
+mapping (g - g_offset, the renderer's own indexing) and fall to about a third at shifts of 32-200;
+the "out" frames really show the camera elsewhere.
+
+**Where the 115 misses come from.**
+
+| Class (definition) | Frames |
+|---|---|
+| Selection: a candidate within 60 px of the click, trajectory more than 150 px away | 87 |
+| Detection: no candidate within 60 px of the click | 28 |
+| Planning: trajectory on the ball, camera elsewhere | 0 |
+
+The selection misses are not teleports. Over the 1 s before each miss, the selected track's
+fastest per-frame step has a median of 0.07 m per source frame. Only 3 exceed 1.5 m per frame
+(none exceed the tracker's 2.5). No stride-4 step is over 30 m, and no re-acquisition jumps more
+than 60 m. Instead the track sits on a near-static object a median 86.6 m from the ball
+(p25 68.9 m). Player positions are not in the chain outputs, so distance from the players was not
+measured.
+
+**The field polygon as an in-field test.** 80 of the 176 scored ball clicks lie outside the
+game.json field polygon (47 by more than 30 px). Drawn on the frames, the polygon is aligned:
+its near corners sit on the corner flags and the camera does not move. Mark's reading of these
+frames: the ball is outside the outline because it was kicked out of bounds (beyond the far
+touchline near the trees, or past an end line), and he labelled it "ball". The steward's first
+reading, that the straight-edged polygon was too tight at the goals, was wrong.
+
+So the ball is out of bounds on a large share of sampled frames. A hard in-field rule on
+selection would drop the real ball whenever it leaves the field. Of the 87 selection misses,
+the selected point was outside the polygon on 65 (and on 23 of the 61 in-frames). That count
+alone does not separate a distractor from an out-of-bounds ball.
+
+**Constraints in the shipped selection stack** (ball_select + ball_tracker; behaviour identical
+at e30c64a0 and current main):
+
+- Learned selector with an `infield` signed-distance feature.
+- Out-of-bounds pin `oob_w=2.0`. The hard off-field gate `offfield_gate` is off.
+- Speed-priced transitions: `ball_vmax_mpf=2.5` plus depth noise; hops beyond 3x are forbidden.
+- `static_w=2.0` static-persistence penalty and the aerial bridge.
+- Re-acquisition: soft cost beyond 6 m, hard cap 60 m.
+- Kalman smoother.
+- The player-density prior (`action_density_prior`) exists but is not wired into `ball_select`.
+- The planner has no in-field or speed rule of its own.
+
+**Render finding (separate from the gate metric; customers see it).** The product renderer's own
+warp (`render._warp_frame`, cv2 backend, set up as `_render_video` does) shows black wedges where
+the view leaves the panorama. On frames 79379, 78367 and 4411 they cover 22%, 18% and 20% of the
+output. Over every 50th frame of both halves (818 each):
+
+| Black share of the output | Frames |
+|---|---|
+| median | 16-17% |
+| more than 1% | 91% |
+| more than 10% | 65-68% |
+| more than 25% | 7% |
+
+Cause: the yaw limits (field lateral extent plus 8 degrees, clamped to half the source HFOV)
+reach +-90 degrees here, and at large yaw the cylindrical view's corners map outside the source.
+The planner's command x is outside 0..7680 on 4727 (h1) and 2221 (h2) frames. Not fixed here; it
+needs its own change with a comparison video.
+
+## EXP-PROV-4: did arm A or B train on a negative a model placed? (2026-12-06)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** The Review gate (round 5) found that `build_human_crops` made every non-`ball` verdict a
+negative crop. That included `none` (only decoys marked, the game ball unjudged) and `obscured`
+(the ball hidden but present at the point). With no point from the person, the crop was centred
+on the manifest's AutoCam hint, so a model's output chose a CLEAN training target. Did any such
+negative reach the two pre-ruling arms?
+
+**Method.** Read the code that made each arm's negatives, then checked the data read-only on the
+server against it:
+- arm A: `cleanlab/crops_link/index_v1.json`, the version its checkpoint records;
+- B: `cleanlab/tiles_link` train and valid COCO files, with the jpg count on disk.
+
+**How each arm's negatives are made.**
+- Hint-centred negatives come only from `build_human_crops`, and only as `human_*` items.
+- A (`heatmap_dataset.py:377-390`): `neg{k}` crops at a random in-field position, emitted only on
+  a frame where a person's ball positive was emitted, at least 0.6 crop from that point.
+- B (`detr_arms.py:364-374`): one empty tile per positive frame at a random position in the
+  field band, at least 40 px clear of the person's ball.
+- The linker (`clean_label_proposals.apply_verdicts`, `:1738-1739`): `none`, `obscured`,
+  out-of-play and decoy-only verdicts remove a frame's label. None becomes a target.
+
+**Result.**
+
+| Arm | Items | Model-placed negatives |
+|---|---|---|
+| A, `crops_link` v1 | 2,817 `pos` + 1,945 `neg0`; **0 `human_*`**. All 1,945 negatives on a frame with a positive in the same game | **0** |
+| B, `tiles_link` train | 5,170 images = 2,585 annotated + 2,585 empty; every empty tile on a frame with an annotated tile | **0** |
+| B, `tiles_link` valid | 832 = 416 + 416, all Cleveland Force; same | **0** |
+
+A's negatives by game (train unless noted):
+
+| Game | Negatives |
+|---|---|
+| Lakefront 06.07 | 380 |
+| Chili Vortex 05.27 | 361 |
+| Pittsford 05.07 | 342 |
+| Cleveland Force (val) | 276 |
+| Fairport 05.30 | 131 |
+| BU15 | 118 |
+| Pittsford 06.01 | 62 |
+| Cuyahoga, Upper 90 | 47 each |
+| W NY Flash | 44 |
+| Fairport 05.28 | 43 |
+| Lakefront 06.10 | 40 |
+| Irondequoit, Hilton | 20 each |
+| Chili 2024 | 7 |
+| RNYFC | 4 |
+| NY Rush | 3 |
+
+**Verdict.** Neither A's nor B's training used a negative a model placed. Every negative in both
+is a random background location on a frame a person labelled with a ball, kept clear of that
+ball. The A and B verdicts (EXP-PROV-1, EXP-PROV-3) stand.
+
+**Fix (same day).**
+- `build_human_crops` never reads a hint.
+- A negative is made only from `not_visible`: no game ball visible in the frame. It is centred
+  on the person's point if given, otherwise on a random point inside the field polygon.
+- `none`, `obscured`, `out_of_play` and a `ball` with no point are skipped and counted in the
+  round's record (`verdicts_skipped_per_action`). `out_of_play` is skipped too: during a
+  stoppage the ball can lie on the field, so the verdict does not assert an empty crop.
+- **Stores affected:** any store holding `human_*` items built before this fix, e.g. hn4's
+  `crops_reolink`, which is already not clean (DECISIONS 2026-12-05 (b)).
+
+---
+
+## EXP-PROV-3: the reference tool's rows inside the canonical ball_labels.jsonl (2026-12-06, overnight)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** The archived overnight selector recipes appended far-label clicks to `ball_labels.jsonl`
+as `src: "human"` with an integer `ts`, with no source check (Review gate, round 3). The far-label
+sets hold reference-tool rows (EXP-PROV-2). Did any land in the canonical store disguised as a
+person's?
+
+**Method.** Read-only on the server: every game in `F:/training_data/game_registry.json` with a
+`ball_labels.jsonl`. Each row carrying a `set` was matched back to that set's `labels.json` row,
+to get the set row's `source`:
+- by verdict time (`ts` == `submitted_at`) for ISO rows;
+- otherwise by action and point within 0.5 px, or, for rows with no point, by the frame through
+  game.json offsets.
+
+**Result.**
+
+| Rows | Count | What they are |
+|---|---|---|
+| Integer `ts`, `src: "human"` (the recipes' rows: ts 2026-07-11, 07-12 and 07-30) | 816 | All a person's verdict. 778 match a `source: "human"` set row by point; the 38 with no point match one by frame. **0 reference rows disguised as human.** |
+| Integer `ts` 1783890969, set no longer exists | 21 | The 21 bulk-ts entries already on the exclusion list |
+| ISO `ts`, `src: "human"`, matched by time | 5,170 | All `source: "human"` |
+| ISO `ts`, set no longer exists | 24 | 21 are on the exclusion list. The other 3 (Spencerport 05.31, set `__disagree`, gone) are **traceable**: each has an identical twin row (seg/f, point, verdict time to the microsecond) under a surviving set, and that set's `labels.json` holds the verdict as `source: "human"`: `spc_lastwindows_spans` (not_visible 07-09T12:53:23.557, ball 07-09T12:34:37.815) and `spc_true_agree_spans` (ball 07-06T20:35:41.229). Not listed: a listed verdict time would also drop the surviving twins. |
+| **`src: "autocam"`, `ts: null`** | **549** | The reference tool's positions, saved by the labeller from its hints and honestly marked. Cleveland 104 (`__seg12` 91, `__seg4` 13), Pittsford 05.07 179 (`__seg14` 28, `__seg4` 151), Chili 170 (`heat_0527_b/c/d/segA`), Spencerport 82 (`__seg3`, held out), Fairport 06.06 2, Lakefront 06.07 12. They sit among people's June–July rows, before the recipes ran. |
+
+The census also met 12 rows with no `src` and no `ts`: line 0 of each of the 12 files, the
+`{"_meta": {"schema": "ball_labels/1", ...}}` header. Nothing a person or a model made;
+`load_human_labels` skips `_meta` rows before any check.
+
+**Where the 549 reached.** `load_human_labels` dropped them only when a caller passed
+`src="human"`; a caller that left `src` out read them as a person's labels.
+
+| Consumer | `src` | Reached? |
+|---|---|---|
+| B's training data (`--human-src human`, EXP-PROV-1's 2,073 + 416 human-GT targets) | human | **No** |
+| Arm A's `crops_link` (same selection as B) | human | **No** |
+| The gate's human-only selector labels (`gate/selA/*_humanonly.json`, `human_only: true`) and EXP-BALL-81's planned set (`--human-only`) | human | **No** |
+| `eval_detector` truth, `tile_policy_sim`, `tile_runtime_bench`, `roi_tracking_sim` | human | **No** |
+| The gate's truth sets (`*__render_gate_truth`) | own sets, no labels yet | **No** |
+| Selector labels v6, v7, v8, v8base and `*_full` (`G:\ballresearch\selector`, July; all `human_only` null) | none | **Yes:** up to 467 rows in five training games could be gold (weight 20). Exact count not computed. The v7 selector is the gate's `V7` (B, champion, C and B_cal arms, information only). |
+| `build_viewport_benchmark` (human tier), `replay_fullgame`, `render_camera_path`, `validate_tracker`, `mine_hard_negatives`, `mine_static_distractors`, `gt_near_far`, `build_far_label_queue`, `build_viewport_label_queue` | none | Yes, as truth or labels wherever they ran on those games |
+
+**Past numbers flagged (Orchestrator).** Viewport-benchmark "human tier" results (LABELING_LOG
+2026-07-19, the frozen v1 benchmark) and any `replay_fullgame` scores on the five games above
+(and Spencerport) may have counted reference-tool rows as a person's labels. They are flagged
+for recompute, not trusted as they stand.
+
+**Fix.** `load_human_labels` now drops every row whose `src` is not `human`, whatever the caller
+passes, logged `NOT A PERSON'S LABEL` and counted per game
+(`non_human_label_rows_dropped_per_game`). Any other `src` argument is refused. No list entry is
+needed: the rows are dropped by their recorded provenance, and F: is not edited.
+
+**Conclusion.** B: unaffected (its human GT was read with `src="human"`). A: unaffected (same).
+The v6/v7/v8 selectors, already not clean end to end, also trained on reference rows as gold.
+
+**Correction (same night):** a first version of this entry called the 3 Spencerport rows
+untraceable, and the Orchestrator asked to list them. Checking their twins showed every one is
+a surviving person's verdict, so they stay off the list (Orchestrator informed).
+
+**Addendum (2026-12-06): how many listed targets the two pre-ruling arms trained on.** Mark's
+ruling keeps the excluded targets in models trained before it, and excludes them from all
+future training (DECISIONS 2026-12-05). This count lets the gate report state the exposure next
+to each verdict. It was taken read-only on the server, against the committed list (42 entries,
+sha256 `97e277e9c9ae330e…`).
+
+- **What the list holds.** 40 ball rows and 2 `not_visible` rows. The 40 ball rows are **20
+  clicks**: each click was saved twice at the identical point, once with the bulk `ts`
+  1783890969 on frame f and once as the verdict on frame f+1 or f+2. That is the list's
+  "22 rows B trained on + 18 rows sharing a frame with a surviving set's row" (EXP-PROV-1
+  counted the 22 rows with no surviving set; the 18 others traced to one). By game: Cleveland
+  Force 05.09 11 clicks, Fairport 05.30 7, Pittsford 05.07 (18.28) 1, Irondequoit 06.04 1.
+- **B** (`cleanlab/tiles_link`): an annotation counts when its ball centre (tile origin from
+  the file name + box centre) is on a listed row's frame and within 1 px (the list's
+  `match_px`) of its point.
+- **Arm A** (`cleanlab/crops_link`, `index_v1.json`, the version its checkpoint records): a
+  crop file names its game and frame but not its origin, so a positive crop counts when it is
+  on a listed ball row's frame. Those frames hold no other ball target: every other person row
+  on a listed frame is a copy of the same click.
+
+| Game | Listed clicks (rows) | B train | B valid | A train | A val |
+|---|---|---|---|---|---|
+| Cleveland Force 05.09 (validation game) | 11 (22) | 0 | 11 clicks (22 annotations) | 0 | 9 clicks (18 crops) |
+| Fairport 05.30 | 7 (14) | 7 clicks (14) | 0 | 7 clicks (14) | 0 |
+| Pittsford 05.07 (18.28) | 1 (2) | 1 (2) | 0 | 1 (2) | 0 |
+| Irondequoit 06.04 | 1 (2) | 1 (2) | 0 | 1 (2) | 0 |
+| **Total** | **20 (40)** | **9 clicks (18)** | **11 clicks (22)** | **9 clicks (18)** | **9 clicks (18)** |
+
+- **Train vs validation.** Training weights were fit on 9 listed clicks in each arm: B's 2,585
+  train annotations hold 18 of them, and A's 4,098 train crops hold 18. The Cleveland clicks are
+  in validation only, which picks the checkpoint (B: RF-DETR's best-EMA checkpoint on `valid`;
+  A: best validation recall with patience, `train_v4_heatmap.py:550-683`) and fits no weights.
+  B's `test` split is a copy of `valid`.
+- A's 2 missing Cleveland clicks (global frames 52184/52186 and 91424/91426) have no crop in
+  the store. The store records 28 Cleveland positives skipped by the detection mask
+  (`masked_positives_skipped`); this count does not show which reason applies to these two.
+- Neither arm has a tile or crop on the 2 listed `not_visible` frames.
+- **Gate games:** none of the four is a gate game (Spencerport 05.31, Niagara Falls 07.12,
+  Chili Vortex 07.06), so the gate's truth never scores a listed click.
+
+**Reading.** Both arms are exposed to the same 9 listed clicks in training (Fairport 7,
+Pittsford 1, Irondequoit 1). B also selected its checkpoint on 11 listed clicks, and A on 9.
+Under Mark's ruling both are compliant as trained. Every later build drops all 20 clicks and
+the 2 `not_visible` rows.
+
+---
+
+## EXP-PROV-2: did the reference tool's rows in far-label sets reach any heatmap checkpoint? (2026-12-05, overnight)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** `train_v4_heatmap._ball_labels` takes every positioned `ball` click of a far-label set,
+whatever its `source`. On the 133 sets copied from `D:\training_data\far_label`, 12 sets it would
+read hold `source: "autocam"` ball rows: positions from the reference tool, with no
+`submitted_at`, on frames no person reviewed. Those sets are:
+- Cleveland `__seg12` 91, `__seg4` 13;
+- `heat_0527_b` 27, `_c` 44, `_d` 84, `_segA` 15;
+- Pittsford 05.07 `__seg14` 28, `__seg4` 151;
+- Fairport 06.06 `__seg8` 2;
+- Lakefront 06.07 `__seg12` 8, `__seg4` 4.
+
+Spencerport `__seg3` (82) is held out. Example: Pittsford `__seg4` has 151 reference rows and 29
+human rows, with no frame in common. `irondequoit` has 177 rows with no `source`.
+
+**Method.** Read-only on the server (gate scripts, checkpoint metadata, store indexes).
+- `train_v4_heatmap` reads far-label sets only when it builds a store (`--rebuild`, or no
+  `index.json`), through `assemble_games`. That function names each game after its set directory,
+  so its crops would be named `<set>_f<frame>_…`.
+- Every heatmap store index on G:, D: and F: was scanned (about 80 files, every version) for
+  crops named after a set.
+- `build_human_crops` names its crops `human_<set>…` and keeps only `source == "human"` rows
+  (`build_human_crops.py:87`). That filter has been there since the file's first commit
+  (fd89bdf5, 2026-07-02).
+
+**Result: 0 reference rows from far-label sets reached any checkpoint.** No store has a crop named
+after a set; the only set-named crops are `human_*`, built through the source filter.
+
+| Checkpoint | Trainer and inputs | Set rows that reached training | Verdict |
+|---|---|---|---|
+| Arm A, `cleanlab/arms/A_heatmap/best.pt` (the gate's `CKPT["A"]`, `gate_run.py:28`) | `train_v4_heatmap --out crops_link` (`chain2.ps1:136`). The checkpoint records store `crops_link`, index v1, sha `253f6c8a…`. The store was built by the reference-label store builder (`build_reference_label_dataset` under its old module name) with `--human-src human --direct-labels` (`chain2.ps1:88`) from `dets_link_k1b6s15m0.7g15_reviewed` (`link --verdicts`, `:80`): B's inputs. 4,762 crops, all named after the 17 canonical games. | 0 | Not affected. A_selA is as selectable as before this finding. |
+| hn4, `runs\hm_reolink_hn4\best.pt` in the server's research tree (champion, shipped) | `crops_reolink` (EXPERIMENTS hn4 entry). Every version of that store holds about 5,000 reference-tool crops per game, plus `human_*` and `gtneg_*` crops; none is named after a set. | 0 | Not affected by this path. It already fails the rule through its reference-tool store, so it is scored for information only (DECISIONS 2026-12-05 (b)). |
+| MASK-1 control and M1 (`mask1/crops_control`, `crops_M1`; queue 051, held) | Arm A's recipe (`mask1_common.ps1`: same `--human-src human --direct-labels` selection over the reviewed linked labels). `train_v4_heatmap --out crops_<arm>` on existing stores (`051`), so there is no set read. | 0 | Not affected. |
+| Every other heatmap store on G:/D:/F: (`crops_reolink*`, `cur_store`, `stab_store`, `mg_*`, `safe_geo_store`, `crops_humanonly`, …) | Scanned | 0 set-named crops | Not affected by this path. They are reference-tool stores, with the provenance they already had. |
+
+**Conclusion.** The hazard was latent: any new store built by `train_v4_heatmap`
+(`assemble_games`) would have trained on the reference tool's positions. The set readers now keep
+only `source == "human"` rows (DECISIONS 2026-12-05 (g), overnight addendum).
+
+**Limitations.** hn4's checkpoint records only its epoch, so its store comes from the
+documentation and the dates. Every `crops_reolink` version is clean of set crops, so the answer
+holds whichever version it used. Stores that were deleted could not be checked.
+
+**Correction (2026-12-06, round 12).** The scan above missed the research trees `G:\v4bench` and
+`G:\ballresearch`. A rescan of 128 store indexes (G:, `D:\training_data`, `F:\training_data`,
+`F:\archive`) finds 24,044 crops named after far-label sets in 8 stores, all built 2026-06-15 to
+06-17: `G:\v4bench\{hm_smoke, hm_proof, hm_crops_c128, hm_crops_c128_fm430_combined,
+…_tw7680_np8, …_tw7680_np1, …_tw7680_np1_hn1}` and `G:\ballresearch\hm_ds_v2` (counted for the
+13 single-segment sets below; other sets were not counted). They were read before the
+`source == "human"` filter existed, so they may hold reference-tool rows. Checkpoints trained on
+them (the `hn1` store lineage) fail the rule on that ground; hn4 already fails it through
+`crops_reolink` and is scored for information only, so no verdict here changes. Whether a current
+arm descends from these stores by warm start was not checked.
+
+**Wrong-frame decode (found and fixed in round 12).** From commit 572d6bd7 (2026-12-04) the
+heatmap base build decoded a far-label set whose clip is one game segment as game-wide frames
+whenever all raw segments existed: a `__seg12` label at frame 64 was cut from segment 0's frame
+64. Verified on the server: the Cleveland `__seg12` strips differ from their own local frames by a
+mean of 0.25-0.26 grey levels and from the game-wide reading by 10.7-13.1. 1,127 human ball
+positives in 13 sets were exposed. No store was built from far-label sets after 2026-12-04, and
+earlier code decoded the clip itself (June: `av.open` of the clip; July on: one local segment),
+so no store or checkpoint holds a wrong-frame crop. `build_human_crops` decoded these sets
+clip-locally in every version. The fix is one shared `segment_decode.FrameBasis`.
+
+---
+
+## EXP-PROV-1: B's training data against the clean-provenance rule, checked on the server data (2026-12-05)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Method.** Read-only on the server. Copies were made to `G:\pipeline_work\test\prov_audit\` and
+analysed inline; the gate, its queue, labels and checkpoints were not touched. What was copied:
+- the 34 `*__cleanlink_play` / `*__cleanlink_nearmid` review sets (manifests + verdicts);
+- `cleanlab/dets_link_k1b6s15m0.7g15_reviewed`;
+- the stage-3 proposal files (`cleanlab/out/multi`, 18 games);
+- the `tiles_link` COCO files;
+- every game's `game.json` + `ball_labels.jsonl`;
+- the 42 surviving review sets behind the human labels;
+- the chain scripts and logs, and B_conv's `training_config.json`.
+
+The checked identities match STATUS:
+- directory sha256 (sorted name + bytes) 35bdfe3852c42314;
+- train b7c9daebcdd4293c;
+- valid f5344f5568b4c2c8.
+
+**1. The 512 linked labels: each one is a person's verdict. 0 exceptions.**
+- 561 queued frames over 17 games (386 play + 175 near/mid, matching LABELING_LOG).
+- Every frame has exactly one verdict row with `source: human` and a timestamp (13:25-17:06 UTC
+  12-04). No frame was reviewed in two sets, no verdict exists for an unqueued frame, and no queued
+  frame lacks a verdict.
+- 5 sets queued 0 frames (Kenmore both; their files are empty). The val game
+  (Cleveland Force) has no sets and an empty file.
+- In the far-label UI a verdict is written only on a key or a click (C = hint correct, a click =
+  ball here, N / O / B = not visible / out of play / obscured). Next, previous and skip write
+  nothing, and nothing is timed. Committed history of `far-label.html` has no bulk accept.
+- `apply_verdicts` (the same code from dcc0f040 to HEAD) refuses a run in which any linked label
+  was never reviewed.
+
+| outcome | play | near/mid | total | in the 512 |
+|---|---|---|---|---|
+| accept (exact hint) | 2 | 0 | 2 | 2 |
+| ball clicked, ≤5 px from hint | 219 | 94 | 313 | 313 |
+| ball clicked, 5-30 px | 1 | 22 | 23 | 23 |
+| ball moved, >30 px | 126 | 48 | 174 | 174 |
+| reject (not visible 20, obscured 22, out of play 7) | 38 | 11 | 49 | 0 |
+
+- Every one of the 512 rows is `src: human` and sits at its verdict's x/y (within 0.05 px).
+- No row lies on a rejected frame, and every ball verdict produced a row.
+- Orphans: 0. Clicks at ≤5 px are effectively confirms; the label is the click, not the hint.
+
+**2. Hint lineage of the 512: public pretrained open detectors only. Nothing from the reference
+tool, nothing from a model we trained.**
+- All 18 stage-3 proposal runs (`chain1b.ps1`, `chain1.log` lines 82-116) are
+  `propose --labeler rfdetr --verify-with owlv2 gdino`, with no `--weights`. So:
+  - RF-DETR Base, COCO-pretrained, "sports ball" class. The library's own `rf-detr-base.pth`
+    passed its MD5 check (log); sha256 D8F70210E425A4A4.
+  - OWLv2 `google/owlv2-base-patch16-ensemble`, HF revision cfd3195b.
+  - Grounding DINO `IDEA-Research/grounding-dino-tiny`, revision a2bb814d.
+  - All three are Apache-2.0 for code and weights.
+- All 561 manifest hints appear verbatim (±0.05 px) in those proposal files: verifier agreement
+  k=3 for 370, k=2 for 110, k=1 for 81.
+- The burst linker uses `rerank`, a hand-written tracker with no learned weights.
+
+**3. B's tiles, annotation by annotation.** Each annotation's ball centre (tile origin + box
+centre, from the file name) was matched against the label sources.
+
+| split | images | annotations | human GT | linked (move / accept) | unmatched |
+|---|---|---|---|---|---|
+| train | 5,170 | 2,585 | 2,073 | 510 / 2 | 0 |
+| valid (= test) | 832 | 416 | 416 | 0 | 0 |
+
+- **Rejected hints:** none appears. No annotation lies on a rejected frame or on a human
+  no-ball frame.
+- **Moved hints:** each lies at the reviewed point, never at the hint. One frame (Upper 90
+  41355) has its click 0.1-0.4 px from the hint, so both points pass the tolerance.
+- **Non-human rows:** the `ball_labels.jsonl` files hold 549 across all 78 games (465 in B's
+  17 games, all the reference tool's seeded rows that no one judged; the review sets' verdict
+  files hold the same 465 under that source). None is a target: every human-GT annotation
+  matches a `src: human` row within 0.2 px.
+- **Gate games:**
+  - `heat__2026.05.31_vs_Spencerport_gold_2_away`, `heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away`
+    and `heat__2026.07.06_vs_Chili_Vortex_away` appear in no train, valid or test image (negatives
+    included).
+  - Train covers 16 games and valid 1 (Cleveland Force).
+  - `heat__2026.05.27_vs_Chili_Vortex_away` is a different, May game.
+- **Checkpoint:**
+  - B_conv's `training_config.json`: `dataset_dir` cleanlab\tiles_link, `pretrain_weights`
+    the library's public `rf-detr-small.pth` (sha256 D81979A9213A2109), `resume` null.
+  - The tile files (12-04 13:44) predate B's training (12-05).
+  - B_conv = B_final `checkpoint_best_ema.pth` (DD4B2C01F09D0CB9); B.onnx 0207B0C170C69EFB.
+
+**Exception: the 2,489 human-GT targets were judged on hints from models (2,073 train + 416 val).**
+Every one is a person's verdict. But the June-July review queues they came from were seeded from
+the reference tool's detections and from `hm_reolink_hn2`, our earlier heatmap model. That model
+was itself trained on the reference tool's outputs. Tracing each target to its set's verdict row,
+by coordinates, within 0.6 px:
+
+| hint shown on the frame | exact accept | ≤5 px | 5-30 px | >30 px | total |
+|---|---|---|---|---|---|
+| reference tool's detection (manifest's seeded flag) | 281 | 543 | 157 | 494 | 1,475 |
+| set built with `hm_reolink_hn2` candidates (no seeded flag) | 0 | 55 | 6 | 359 | 420 |
+| other / unrecorded (gap frames, frame-centre placeholder) | 7 | 1 | 32 | 500 | 540 |
+| verdict found, frame ambiguous (repeated point) or not in manifest | | | | | 32 |
+| set no longer on the server (`Cleveland __diverge` 12, `Fairport 05.30 __diverge` 7, `Irondequoit __disagree` 2, `Pittsford 18.28 __disagree` 1) | | | | | 22 |
+
+- Of the 2,467 that have a review record, 2,435 matched a `source: human` verdict with a timestamp
+  (2026-06-16 to 07-12); the other 32 are the ambiguous / not-in-manifest row above.
+- 873 of those sets' verdicts predate 2026-07-02, when the deployed far-label UI was first
+  committed (#99). The UI code those verdicts were made with cannot be read from git.
+- **Reading under the rule's text:** every target is a person's decision, and a model's hint is
+  allowed when a person confirms it. So by the letter, B complies.
+- **But** the hint lineage of the human GT does reach the reference tool and a model we trained.
+  The "public open detectors only" statement holds for the 512 linked labels, not for the 2,489
+  human-GT targets. The 22 targets whose review sets are gone trace to a person only through their
+  own `src: human` row, not through a verdict record.
+
+**Evidence (copies in `G:\pipeline_work\test\prov_audit\`; zips `prov_audit.zip` sha256
+1415df90690f9553e39a62d081206d79cff685f66c447602277664c2b90014f8 and `prov_audit_hset.zip`
+ac164f269b8abbd3c7ab7a9bcc3dcea8405bebb471be19a3df05ea9436984692):**
+
+| sha256 | file |
+|---|---|
+| b7c9daebcdd4293c8db0f21b6f4943e1b2fe3423521e2cfbe095dd5b88838d31 | tiles_link/train/_annotations.coco.json |
+| f5344f5568b4c2c85fba89c7b755e68568369c471e2d1ee2a2767f63a3ee06f4 | tiles_link/valid (and test)/_annotations.coco.json |
+| 35bdfe3852c423142fca9ed60ffa00b96a1d377a38d5eba8a46d8814830108ce | dets_link_k1b6s15m0.7g15_reviewed (dir: sorted name + bytes) |
+| e8ce5da07daf6302e49ffd72943f6b17c41f5caa9048d73bd9c601ffa56c88f0 | the 34 cleanlink review sets (dir hash, 79 JSON files) |
+| 23f6a55ba1cff0a6c8852dc4802760c2d7ca4af789a21276acb12e86fd2bc8b3 | out/multi proposal files (dir hash, 18) |
+| 1dcfad8220dcca3e7ad5e166d082b396f5f153a577040d2f2a1266eff0c04520 | the 42 human-GT review sets (dir hash, 86 JSON files) |
+| e9c211e81f6127d5d6399f18ca988fea727b7d4b5df86f27f7ef182732e56e88 | gate/B_conv/training_config.json |
+| d443f8c3da99e93aa31aa03f2688740aa4fb0d2abe895005de34a6bf0dad9fe3 | cleanlab/chain1b.ps1 |
+| 292eea5482801efc0ef6f451064ae26bbeade7268dee122a10c56802552024ee | cleanlab/chain2.ps1 |
+| 036c8baffe46289029e8109e664d0ea06c125009e9365428446775053843541d | cleanlab/logs/chain1.log |
+| D8F70210E425A4A4234D547737F57500BCC4AC24A333B99E33D9D5A371E0B80F | rf-detr-base.pth (proposer) |
+| D81979A9213A2109345158CE9232668DF4C1AE52E9B8DB3F2EC0A8CBAD959B33 | rf-detr-small.pth (B's init) |
+| DD4B2C01F09D0CB96E673B935769ECEC846A9EE04A2CA5F83754F74697CBA839 | gate/B_conv = B_final checkpoint_best_ema.pth |
+| 0207B0C170C69EFB44C5A5179F52CF92DB1BB3F7CC86777B816C4F0DADF8CE30 | gate/models/B.onnx |
+
+Dir hashes = sha256 over the sorted relative paths and bytes of every file.
+
+**Conclusion.**
+- The 512 linked labels pass cleanly: each is a person's verdict, on hints from public pretrained
+  open detectors only. No rejected hint is kept, and no moved hint stays at its proposed point.
+- The tiles contain only human-sourced targets: 0 unmatched, 0 of the 549 non-human rows, no gate
+  game.
+- The open question for the go/no-go is the 2,489 human-GT targets. They are person verdicts on
+  hints from the reference tool and from a model we trained:
+  - 281 are exact accepts of a reference-tool hint;
+  - 22 have no surviving review record.
+- Whether person-confirmed hints from those sources satisfy the rule is Mark's call. Nothing was
+  changed.
+
+---
+
+## Chain 2: ball detectors trained on clean labels, five arms on Spencerport (2026-12-05)
+
+**Arms** (all on the same clean-label tiles; none uses any earlier model's labels):
+
+| arm | what |
+|---|---|
+| A0 | heatmap, human labels only |
+| A | heatmap, clean labels |
+| B | RF-DETR Small, clean labels, about 3 epochs |
+| C | D-FINE Small, clean labels, 86 min (about 7 epochs; val recall peaked at epoch 5) |
+| D | RF-DETR Base, zero-shot |
+| E | the current model, the baseline |
+
+**Correction (2026-12-05 ~11:00).** The SPC-18k, SPC-134 and FAIR-6k runs scored only the labelled
+frames (`eval_detector --gt-frames-only`, about 20 frames apart on SPC-18k). `eval_detector` itself
+warns that tracker rows are not meaningful in that mode: the tracker sees no frames between labels.
+Their candidate ceiling and top-1 rows are valid. Their "tracker" rows are not, so they appear in
+italics below and are not used. This write-up first led with those rows, and an earlier version read
+the jump from them to the dense stride-8 window as a "stride-8 effect". That jump is the same
+artifact: every arm rises once the tracker sees consecutive frames. The meaningful tracker
+comparison is the dense stride-8 window below.
+
+**Tracker on a dense window: SPC g 3397-9382, every 8th frame (749 frames, 134 human labels),
+R5m / R10m / R15m:**
+
+| arm | tracker | candidate ceiling | top-1 |
+|---|---|---|---|
+| A0 | .201 / .321 / .500 | .754 / .896 / .948 | .172 / .194 / .239 |
+| A | .164 / .328 / .582 | .836 / .903 / .948 | .269 / .306 / .358 |
+| E (current model) | .269 / .373 / .433 | .701 / .940 / .963 | .381 / .418 / .440 |
+| D | .455 / .672 / .843 | .694 / .896 / .948 | .291 / .425 / .485 |
+| **B** | **.597 / .701 / .784** | .851 / .955 / .963 | .448 / .507 / .619 |
+| C | .493 / .701 / .858 | .836 / .940 / .955 | .388 / .425 / .530 |
+
+On 134 labels one label is 0.7 points. B and C lead the tracker. B leads at 5 m, and C and D lead at
+15 m. All three box models are far ahead of the heatmap models, the current model included
+(R10m .70 against .37).
+
+**Detector tier, SPC-18k (g 5473-23473, 905 human labels, labelled frames only), R5m / R10m / R15m:**
+
+| arm | *tracker (not meaningful)* | candidate ceiling | top-1 |
+|---|---|---|---|
+| A0 | *.157 / .266 / .351* | | |
+| A | *.254 / .330 / .420* | | |
+| E | *.293 / .385 / .476* | | |
+| D | *.232 / .330 / .414* | | |
+| B | *.536 / .655 / .723* | .807 / .913 / .952 | .442 / .492 / .538 |
+| C | *.388 / .499 / .582* | .683 / .856 / .917 | .172 / .235 / .281 |
+
+The referee's per-stratum tracker rows on SPC-18k come from the same labelled-frames runs, so they are
+not used either.
+
+**Referee (`compose_verdict`) hierarchy walk.** It prints a **DISQUALIFIER** for B against A:
+"decisive primary-family regression (SPC-18k ceil d=-0.018)", with events 8 against 17 and
+pm = 0.027. B's top-1 is decisively better on every instrument: SPC-18k +.179, SPC-134 +.231,
+FAIR-6k +.646. C gets the same flag (ceiling -.053), and A against E is disqualified for FAIR-6k
+top-1 -.583. B beats D decisively on SPC-18k (ceiling +.145, top-1 +.233).
+
+**Why B goes to the release gate anyway (Orchestrator, 2026-12-05).** The referee's rules were
+written for promoting one detector over another on detector rows. The release gate (DECISIONS
+2026-12-04: rendered in-frame share of active play, 90% on the pooled point estimate, as
+confirmed in DECISIONS 2026-12-05; this line first said the Wilson lower bound) now decides
+what ships. A 1.8-point ceiling dip within noise (8 against 17 events) does not outweigh an
+18-65 point top-1 gain. The verdict is recorded here and not overridden silently.
+
+**Aim, the whole Spencerport game** (5,985 frames, 133 human ball labels; agreement and distance
+are against the camera aim of a reference broadcast of the same game):
+
+| arm | agree within 600 px | median abs dx (px) | labelled ball in view |
+|---|---|---|---|
+| B | .598 | 455 | .970 |
+| C | .609 | 490 | .962 |
+| D | .547 | 536 | .977 |
+| E (current model) | .495 | 623 | **.571** |
+| A | .387 | 793 | .962 |
+| A0 | .327 | 922 | .752 |
+
+The current model keeps the labelled ball in view only 57% of the time. Every model trained on clean
+labels except A0 keeps it in view 96-98%.
+
+**Cost on the GTX 1060** (PyTorch, ms per frame, CUDA / CPU): heatmap 1,138-1,157 / about
+15,000; B 1,755 / 13,969; C 1,692 / 16,947; D 2,909 / 22,039. B costs about 1.5x the heatmap
+on CUDA.
+
+**FAIR-6k in play only.** FAIR-6k (g 47640-53640) is mostly half-time: 126 of its 175 labelled balls
+fall between the halves (Fairport 06.06 halves g 0-48388 and 54571-96419, human-set). Re-scored on
+the 49 in-play labels (ceiling and top-1, R5m / R10m / R15m; with n = 49, one label is 2 points):
+
+| arm | ceiling, all 175 | top-1, all 175 | ceiling, in play | top-1, in play |
+|---|---|---|---|---|
+| A0 | .903 / .914 / .914 | .171 / .200 / .206 | .918 / .959 / .959 | .429 / .469 / .490 |
+| A | .977 / .994 / .994 | .143 / .154 / .154 | .939 / .980 / .980 | .408 / .449 / .449 |
+| B | .960 / .966 / .971 | .800 / .800 / .800 | .857 / .878 / .898 | .551 / .551 / .551 |
+| C | .954 / .960 / .960 | .691 / .697 / .714 | .857 / .878 / .878 | .531 / .551 / .612 |
+| D | .954 / .960 / .977 | .834 / .834 / .869 | .837 / .857 / .918 | .469 / .469 / .592 |
+| E | .994 / .994 / 1.000 | .714 / .714 / .737 | .980 / .980 / 1.000 | .449 / .449 / .531 |
+
+Half-time is what made FAIR-6k's top-1 look decisive (A against E -.583, B against A +.646). In play,
+the arms sit within about 0.16 of each other on 49 labels, and E has the highest ceiling. FAIR-6k
+counts as a half-time stress test, not a measure of play. The referee's FAIR-6k rows above use all
+175 labels.
+
+**What the detection mask hides (EXP-MASK-1).** The production mask hides 41 of SPC-18k's 905
+labelled balls. That caps any arm's SPC-18k candidate ceiling at 0.955, and B's 0.952 at R15 is at
+the cap. Only one of those events is in play: a corner kick with the ball on the line, about 0.4% of
+the labels. The rest are balls behind the goal lines or at the top edge of the frame, so the cap
+barely matters for in-play coverage. SPC-134 loses 1 of 134 and FAIR-6k none.
+
+**Human-only selector (EXP-BALL-73).** Trained on arm A's candidates. Its result is in EXP-BALL-73.
+
+**Decision.** B goes to the release gate first, after training to convergence (EXP-BALL-74).
+**Fallback order if B fails (pre-declared 2026-12-05):** B, then the better of C and D by dense-window
+tracker R10m (C, .701 against .672), then the current model, then A. The second dense-window
+follow-up first planned for the "stride-8 jump" is dropped, because that jump was the
+labelled-frames artifact.
+
+---
+
+## EXP-BALL-73: a selector trained only on human labels, on arm A's candidates (pre-declared, 2026-12-04)
+
+**Why:** in chain 2, arm A (heatmap detector on clean labels) puts the ball among its candidates more
+often than arm E (SPC-18k candidate ceiling R5m .800 vs .693, median 0.6 m vs 1.7 m) but ranks it worse
+(top-1 R5m .255 vs .312; FAIR-6k .143 vs .714). The product picks with the selector, and the current
+selector (v7, EXP-BALL-44) was trained on labels snapped from the reference model's track
+(`build_selector_labels` without `--human-only`). So v7 is not a clean-label component, and it was fitted
+to another detector's candidates. This arm retrains it on arm A's candidates from human labels alone.
+
+**Data:** the 12 non-held-out games with human labels in `ball_labels.jsonl` (2,529 human ball labels,
+plus their human not-visible frames). Held out, never trained on: Spencerport 05.31, Irondequoit 06.15,
+the chain-2 eval games (West Seneca 05.31 14.40, Fairport 06.06, Lakefront Sullivan 06.06) and the
+release-gate games (07.06, 07.12).
+
+**Method:** for each game, `eval_detector --gt-frames-only --also-novis --dump-cands` with arm A's
+checkpoint over the whole labelled span (A's candidates on every human-labelled frame), then
+`build_selector_labels --human-only` (gold balls snap to a candidate within 2 m, not-visible frames
+become "none", nothing else is supervised), then `kill_test_selector` (same recipe as v7), then
+`export_ball_selector`. GPU for the dumps (~1.5 h, after chain 2); the selector trains on CPU in minutes.
+`eval_detector` now reads only `src=human` rows as ground truth; `ball_labels.jsonl` also holds
+model-sourced rows (82 on Spencerport), which earlier runs counted.
+
+**Pre-declared comparison (A + v7 vs A + this selector):**
+1. Primary: the release-gate in-frame % (DECISIONS 2026-12-04) on the three gate games.
+2. Secondary: detector→tracker R10m on the SPC stride-8 window (arm A's dump).
+Adopt this selector for the clean chain if (1) is at least A + v7's and (2) is no more than 0.02 worse.
+If it loses, the clean chain still cannot ship v7 as "clean"; the next step is more human selection labels.
+
+**Result (2026-12-05 02:02): selector trained; the pre-declared comparison is still pending.**
+Arm A's candidates were dumped on all 12 games, giving 2,452 training frames (527 of them
+not-visible). The selector trained to a best validation loss of 2.199 at 60 epochs (T = 1.00) and
+was exported as `gate\selA\selector_humanonly_A.{pt,npz}` on the GPU server.
+Diagnostic only, not a pre-declared measure: on arm A's held-out SPC-18k dump the learned argmax
+reaches R15 .403 against the raw-score argmax's .358 (far .435 against .339; near .211 against
+.474). The pre-declared measures come from arm A's gate chains with this selector (queue item 030,
+skipped if a model passes) and the SPC stride-8 tracker R10m.
+
+---
+
+## EXP-FIELD-1: field detection on the release-gate games — one of two finds no field (2026-12-04)
+
+**Why:** the release gate (DECISIONS 2026-12-04) scores the ball model through the product chain on
+held-out recent games. Two of its three games (2026.07.12 vs Niagara Falls, 2026.07.06 vs Chili Vortex)
+had never been processed, so their field polygon came from the product's own `field_detect` step, the
+one a camera manager's install runs.
+
+**Method:** `video_grouper.pipeline.steps.field_detect._detect_field_polygon` with the default
+`FieldDetectStepConfig` (12 frames across the middle 80%, keypoint floor 0.5, at least 6 confident
+keypoints) on each game's `combined.mp4`, CPU, with the published `field_outline_v2.onnx`. The
+polygon was drawn on a mid-game frame and checked by eye.
+
+**Result:**
+
+| game | confident keypoints | mean score | polygon |
+|---|---|---|---|
+| heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away | 6/10 | 0.557 | 10 points; follows both touchlines and the end corners |
+| heat__2026.07.06_vs_Chili_Vortex_away | 3/10 | — | none (below the 6-keypoint floor) |
+
+Chili Vortex is an ordinary daylight game at Parma Town Hall Park with clear white lines; nothing
+about the footage explains the miss.
+
+**Conclusion:** on a game like this the shipped chain gets no polygon, and ball detection, which
+needs a complete ten-point outline, does not run. The gate uses a hand-drawn polygon for this game.
+Follow-up after the gate: find why the field model misses this venue and fix it (more training
+venues, or a softer floor with a check), then re-run this table.
+
+---
+
+## EXP-BALL-81: a light detector, trained on human labels only, chooses where B looks (pre-declared 2026-12-05, before any run; needs the independent go/no-go review first)
+
+**Question.** YOLOX-Tiny (5.1M parameters, Apache-2.0) costs 5.8x less per pixel than B on the Iris
+Xe, and has a published phone-NPU build (EXP-BALL-75, measurement (ii)). Trained on the same human
+labels as B, can it pick the tiles B runs on, cheaply enough to cut the hours per game while the
+ball stays in the rendered frame?
+
+**Data: B's tile recipe, rebuilt under Mark's exclusion ruling (DECISIONS 2026-12-05 (g)).**
+B trained on `cleanlab/tiles_link` (train 5,170 tiles / 2,585 balls, sha256 `b7c9daebcdd4293c...`;
+valid 832 / 416, Cleveland Force 05.09, `f5344f5568b4c2c8...`; 3,001 of 3,001 annotations traced
+to human-sourced labels, STATUS "B's provenance"). That set contains some of the 22 targets now
+excluded from all future training: the 12 Cleveland `__diverge` targets are in its validation
+split, others are from Fairport 05.30, Irondequoit 06.04 and Pittsford 05.07. B keeps them,
+because it was trained before the ruling; YOLOX must not. So:
+- **The tiles are rebuilt** with `detr_arms tiles`, using B's games, validation game, hold-outs
+  and label source (`dets_link_k1b6s15m0.7g15_reviewed`, `--direct-labels`).
+  - The build goes through `build_reference_label_games`, which drops every row in
+    `training/data_prep/excluded_targets.json` explicitly (`TargetExclusions`). Each dropped row
+    is logged.
+  - The build hard-fails if the list is unusable, a listed row is missing or a match is ambiguous.
+    The append-only `ball_labels.jsonl` stores are never edited (DECISIONS 2026-12-05 (g)
+    addendum; this replaced the first guard, which hard-failed on presence).
+  - It writes `build_manifest.json`: build arguments, the games, the exclusion list's sha256 and
+    count with the rows dropped per game, the per-split annotation sha256s and the counts.
+- **The trainer checks the manifest.** `train-yolox` refuses a tile set unless:
+  - its manifest exists;
+  - the manifest's exclusion record (`TargetExclusions.summary`, checked by
+    `require_exclusion_record`) names the repository's current list and says rows went through
+    it (`applied`). So a set built before a revision of the list, including any set built before
+    7bfee491, is refused;
+  - the annotation files still hash as the build wrote them.
+
+  `tests/test_detr_arms_manifest.py` covers each refusal. The manifest goes into the checkpoint's
+  `meta`.
+- **The pins are set at the build.** The rebuild runs on the server after the review's GO, before
+  training. Its train and valid sha256s are then written here, in a dated amendment, before
+  training starts. A production `train-yolox` refuses unless it gets all four pins: the full
+  train and valid sha256s (`--expect-train-sha`, `--expect-valid-sha`) and the exact game set of
+  each split (`--expect-train-games`, `--expect-val-games`, compared with the `game_id` inside
+  every image record).
+- **The list, as of 4621a750:**
+  - It has 42 entries: the 22 ball targets, 18 further ball rows and 2 `not_visible` rows (40
+    ball rows in all). Its sha256 is
+    `225dc5f1...` (it was `1e571e05...` at 7bfee491; a tile set built against any earlier list is refused).
+  - Builders drop every listed row, and every final label on a listed frame; a linked pick no
+    longer stands in for a dropped verdict. Each drop is logged.
+  - The manifest records the per-game counts (rows dropped, final labels dropped, duplicates).
+- **So the B comparison is on a smaller dataset than B's.** At most the listed frames' labels are
+  missing, and the exact difference is the rebuild's per-game record against B's counts.
+  - Cleveland's validation loses its 12, so validation numbers are not comparable
+    number-for-number with B's.
+  - The decision instrument (whole Spencerport, Mark's labels) is not on the list. The replay
+    still runs its truth through the same loader and records the per-game record in
+    `<out>.inputs.json`.
+- **Train games:** the same 16 as B (Pittsford 05.07 and 06.01, Chili Vortex 05.27,
+  Chili 2024.06.20, Fairport 05.28 and 05.30, Western NY Flash 05.30, Irondequoit 06.04, BU15
+  Flaitz 06.07, Lakefront 06.07 and 06.10, Hilton 06.08, RNYFC 2024.05.01, NY Rush 2024.05.10,
+  Cuyahoga 03.21 and Upper 90 05.10).
+- **Gate games, by canonical ID** (`detr_arms.GATE_GAMES`):
+  - `tiles` refuses unless each of the three is in `--holdout` exactly once and none is in
+    `--games` or `--val`.
+  - Every image record carries its `game_id` and frame; identity is never read from the file
+    name.
+  - The trainers re-check both the manifest's hold-outs and every image's `game_id`.
+- **What the manifest binds:**
+  - the exclusion record, read once before the build and re-checked after it (the build refuses
+    if the list changed while it ran);
+  - the sha256 of each game's label-source files;
+  - a digest over each split's image files;
+  - the annotation sha256s;
+  - the tile size;
+  - the built game set, which must equal the requested set (a game that yields no labels
+    refuses the build instead of vanishing).
+- **All three trainers check it.** `train-yolox`, `train-rfdetr` and `train-dfine` all call
+  `verify_tile_manifest`. So no future arm can train on a set built before the ruling, including
+  `tiles_link`.
+- **Done (7bfee491, the provenance audit):** the exclusion is explicit.
+  - The listed rows stay in F:'s append-only `ball_labels.jsonl`; the loader drops them for every
+    caller.
+  - The tile manifest carries the builder's per-game record, and `verify_tile_manifest` checks it.
+
+**Train/serve parity.**
+- The checkpoint records its input size (640) and the manifest's tile size (560).
+- `YOLOXLabeler` refuses a checkpoint trained at another input. `propose --labeler yolox` refuses
+  unless `--tile` equals the trained tile size and `--scale` is 1.
+- The labeler refuses crops that are not square and of one size.
+- Training and serving both resize 560 to 640 with bilinear interpolation, and both feed BGR
+  0-255.
+- One difference remains: training reads JPEG (quality 95) tiles, while serving gets decoded
+  frames. B was trained the same way.
+- Training decodes the tiles from the bytes `verify_tile_manifest` hashed (held in memory), never
+  from a second read of the files, and refuses a tile that does not decode to 560 x 560.
+- The ONNX / OpenVINO export for the Iris Xe and the phone NPUs is a later, separate step, with
+  its own parity check before any device-hour figure is final.
+
+**Outputs bound to their inputs.**
+- `train-yolox`:
+  - refuses a non-empty `--out`;
+  - writes `best.pth` atomically, as a temp file then `os.replace`;
+  - finishes with a completion record (`train_log.json`: `complete`, `best_sha256`,
+    `stopped_by_time_cap`, and every input hash).
+- `YOLOXLabeler` loads only a checkpoint whose bytes hash to that record.
+  - It refuses a `partial` run (a `--max-images` smoke subset or one stopped by the time cap,
+    i.e. an unfinished schedule) unless `--allow-partial-checkpoint` is given.
+  - That choice is written into the dump's producer record, and the replay refuses such a dump
+    for any decision.
+- `propose` writes a producer record beside its dump (`.meta.json`: labeler, weights sha256,
+  arguments).
+  - It refuses to resume under a different producer.
+  - It truncates a frame cut off mid-write before resuming, including a final line cut off
+    mid-JSON. A corrupt line among finished frames refuses.
+  - A dump with no record (an older gate dump) can still be resumed, but it is marked
+    `legacy_resumed` with no producer. It is never certified as this run's.
+  - It marks the dump complete only when every requested frame is present, with the file's
+    sha256.
+- **Amended 2026-12-06, after the independent review's NO-GO at 20afae80, before any run:**
+  - a proposal dump is certified complete only if it holds exactly the requested frames, row by
+    row: one `_frame` marker per frame, each marker's `n` equal to the rows before it, every row
+    of that frame and of a segment of this game, no trailing rows (`check_proposal_rows`);
+  - its record binds the frame list's sha256 and `game.json`'s sha256;
+  - a fresh dump can be resumed (the resume check compared `legacy_resumed` on one side only),
+    and a finished dump whose bytes changed since its record is never resumed;
+  - RF-DETR and D-FINE dumps now carry a producer record too (weights sha256, variant, floor,
+    device, tile).
+- `tile_policy_sim --lowres` needs `--expect-lowres-weights-sha` (the trained checkpoint's
+  sha256, set here once training finishes) and `--expect-grid 4`. It refuses a proposal dump
+  that:
+  - was not made with `--frames active --stride 4 --ko-guard-s 15`, no bursts and no frame cap,
+    or against another `game.json`;
+  - does not hold exactly that frame grid (`check_proposal_rows` against `active_grid`);
+  - has no completion record;
+  - is `legacy_resumed`, or has no producer;
+  - was not made by `yolox` with that checkpoint, or was made by a partial checkpoint;
+  - is of another game, or has changed since.
+- `tile_policy_sim` also:
+  - refuses if `--out`, `<out>.complete.json` or `<out>.inputs.json` already exists;
+  - with `--expect-grid 4` (every decision run), binds B's `--cands` to its expected files
+    (`--expect-cands-sha`, one sha256 per file) and every source to the declared frame grid
+    (the in-play halves at stride 4; frames outside them are dropped and logged, a missing or
+    extra in-play frame refuses), so a truncated B dump cannot shorten the game;
+  - hashes `game.json`, each clip's metadata (one clip per half, of this game) and the selector
+    from the bytes it reads; in-frame scoring refuses without `--selector` (no default);
+  - reads policy rows only from finished runs of this game (each file's `.complete.json` must
+    name its bytes);
+  - writes `<out>.inputs.json` with the sha256 of every input, after the run, then
+    `<out>.complete.json` last.
+- Scoring truth is `src: human` rows only. Spencerport's file also holds 82 `src: autocam` ball
+  rows; see the EXP-BALL-75 amendment.
+
+**Limitations.**
+- B's `tiles` command line is in the audited copy of `cleanlab/chain2.ps1` (sha256 `292eea54...`,
+  EXP-PROV-1 evidence): `--human-src human --direct-labels --base-stride 1`, the 17 games of
+  `games_multi.txt` plus Cleveland in `--games`, `--val` Cleveland, five hold-outs, and the
+  builder's defaults otherwise. The rebuild uses the same, except:
+  - Kenmore 2024.10.13 is left out: its linked file was empty and it gave B no tile (B's tiles
+    hold 16 games, checked on `tiles_link`), and the builder now refuses a game that yields no
+    labels;
+  - the hold-outs add Niagara Falls 07.12 and Chili Vortex 07.06, the two gate games B's list
+    did not name.
+- **The window credit is approximate (review finding 5).** A full-band dump merges candidates
+  across overlapping tiles before saving them, so it does not record which tile produced each.
+  The replay credits a candidate to any selected tile containing its centre. The error can go
+  either way (amended 2026-12-06, review round 2). In an overlap, a confident detection from a
+  tile that was not run can be credited to a selected neighbour, where the run tile would have
+  given a weaker one or none; this favours windows. In the other direction, the full-frame dump
+  keeps only the top 20 candidates per frame across all tiles, so a ball that a selected tile
+  alone would have kept can be cut by stronger candidates elsewhere; this disfavours windows.
+  Full frame and every arm share the same dump; the first error is confined to overlap strips
+  (64 px of each 560 px tile), the second to frames with more than 20 candidates.
+  It is reported beside every adopted setting; per-tile dumps would remove it and are not
+  made.
+- **The device hours other than the Iris Xe are extrapolations.** The proposal pass's cost is
+  16 B-tile units, measured as a ratio on the Iris Xe. The GTX 1060, X Elite and 8 Gen 3 hours
+  apply the same ratio. They are reported as such.
+- **Decoding.** The YOLOX dump decodes with `--no-hwaccel` (software only), so no decoder
+  fallback can occur. B's dumps used hardware decoding with a software fallback. The YOLOX
+  dump only chooses tiles; it never supplies the candidates that are scored.
+- `train-rfdetr` hands the tile directory to the rfdetr library, which reads the files itself.
+  The manifest is verified first, but not on the same read.
+- B's own candidate dumps (gate items 008d and 008e, running now on the older code) have no
+  producer record. They are checked by frame coverage only.
+- Other tools load `ball_labels.jsonl` without a source filter (the review gate's list):
+  - `clean_label_proposals --frames grid` (frame choice);
+  - `gt_near_far`;
+  - `validate_tracker`;
+  - `replay_fullgame`.
+
+  No number in this experiment comes from them: the dumps use the in-play stride frames, and
+  scoring is `tile_policy_sim`, which now filters. The gate scores from its truth set's own
+  labels, not from this file.
+- The gate's truth (`render_gate` and `tile_policy_sim --truth-labels`) comes from
+  `render_gate truth-set`: uniform in-play frames with no hint, which a person labels fresh in a
+  separate set. Its loader (`render_gate.load_truth_set`) applies the exclusion list too
+  (corrected 2026-12-06, review round 3; this line said it did not). No truth set is on the list
+  (DECISIONS 2026-12-05 (g), overnight addendum).
+
+**Model and training (`detr_arms train-yolox`).**
+- Init: the official COCO `yolox_tiny.pth` (YOLOX release 0.1.1rc0, sha256 `9de513de589ac98b...`).
+  Every tensor except the 80-class head branch is loaded.
+- One class, ball. The 560 px tiles are resized to a 640 input.
+- Augmentation: HSV jitter and horizontal flip. Mosaic and mixup are off, because they shrink or
+  blend a 4-8 px ball.
+- Optimiser, as YOLOX's recipe: SGD (lr 0.01 per 64 images), quadratic warm-up over 5 epochs (at
+  least 1,000 steps), cosine decay, EMA. 40 epochs, batch 16, capped at 240 min.
+- **Checkpoint criterion** (amended 2026-12-05 ~23:55, before any run, on the review gate's
+  finding that recall at 0.3 over positives alone rewards a model that fires everywhere).
+  The best EMA epoch is the one with the highest validation recall at a fixed false-fire
+  budget, computed as follows:
+  - Take each negative validation tile's top score.
+  - The threshold `t` is the lowest at which at most 10% of the negative tiles have any
+    detection >= `t`.
+  - Recall is then the share of validation balls with a detection >= `t` within 8 px. That is
+    Euclidean distance in tile pixels from the ball's centre; it was a square window before this
+    amendment.
+
+  Recall at 0.3 and `t` are logged alongside, for information only (`val_recall_at_budget`,
+  `val_recall_at_0.3`, `budget_threshold` in `train_log.json`).
+- Input: BGR 0-255 with no mean or std, as the COCO weights expect. Checked on real tiles: the
+  untouched COCO model's median top score is 0.87 this way and 0.02 with the legacy
+  normalisation.
+- Hard stops: a non-finite loss, a non-finite validation output, or more than half the
+  validation tiles' top detection lying outside the tile (divergence).
+- **No CPU fallback.** YOLOX 0.3.0 catches a CUDA out-of-memory error during target assignment
+  and retries on the CPU. `train-yolox` refuses that retry (`_forbid_cpu_assignment`).
+- **The time cap.** It is checked before every training step, so no step starts past it, and
+  again after each epoch's validation (amended 2026-12-06, review round 2): a run whose last
+  step or validation ends past 240 min is capped, even on its final epoch. A capped run writes
+  its record as `partial` and exits non-zero; the labeler refuses that checkpoint. The
+  after-validation check has no unit test (the trainer needs YOLOX, not installed in CI).
+- The log keeps the exact threshold and recall, and the counts behind them (positives hit,
+  positives, negatives firing, negatives), beside the rounded figures.
+- Runs in its own venv on the server (`yolox==0.3.0 --no-deps` plus loguru, thop, tabulate on the
+  gate's torch 2.14 cu126), never the gate's venv.
+
+**GPU cost on the 1060 (estimates; measured in the run).**
+- Tile rebuild (decode and crop, CPU): about 1 h, before training.
+- Training: about 2-3 h (about 15 GFLOPs forward per 640 image, about 5,170 images per epoch). The first
+  epoch's minutes are logged, and the 240-min cap holds regardless.
+- Candidate dump, whole Spencerport at stride 4 (17,450 active-play frames, 60 tiles each;
+  `clean_label_proposals propose --labeler yolox`): about 3-4 h, decode included.
+- Both run only after the gate frees the GPU (after B's verdict, about 12:30 12-08). Nothing enters
+  the gate queue before that.
+
+**Third-party downloads, pinned (all fetched once, on the GPU server, into its own venv).**
+
+| what | exact source | sha256 | licence |
+|---|---|---|---|
+| COCO YOLOX-Tiny weights | https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.pth | `9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0` | Apache-2.0 (YOLOX repository LICENSE) |
+| `yolox==0.3.0`, installed `--no-deps` (PyPI has only the sdist) | yolox-0.3.0.tar.gz | `1b8ee68846434408c40074f0806259fe3b9387181e562dbc435ea666533d8d08` | Apache-2.0 |
+| `loguru==0.8.0` | loguru-0.8.0-py3-none-any.whl | `e0fba09d6f76ba2d2f4bd1757122942f5a670c702e988b5efaeab99dacba0069` | MIT |
+| `thop==0.1.1.post2209072238` | thop-0.1.1.post2209072238-py3-none-any.whl | `01473c225231927d2ad718351f78ebf7cffe6af3bed464c4f1ba1ef0f7cdda27` | MIT |
+| `tabulate==0.10.0` | tabulate-0.10.0-py3-none-any.whl | `f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3` | MIT |
+| `win32-setctime==1.2.1` (loguru's Windows dependency; added 2026-12-06, review round 2) | win32_setctime-1.2.1-py3-none-any.whl | `a9edc685b35414bec69392c866ed82456ad125ac4a6a4b703ec1d8b462d4f477` | MIT |
+| `colorama==0.4.6` (loguru's Windows dependency; added 2026-12-06) | colorama-0.4.6-py2.py3-none-any.whl | `4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6` | BSD-3-Clause |
+| `av==19.0.2` (the gate venv's version; step 4 decodes with it; added 2026-12-06, review round 3) | av-19.0.2-cp312-abi3-win_amd64.whl | `3ce5a1d7b916d13c16ac58f1756f0fee4af2d53f02bc1403e18550b50d375a22` | BSD-3-Clause |
+
+- The install is `pip install --require-hashes` against these.
+- torch, torchvision, numpy and opencv are the gate venv's versions (torch 2.14.1+cu126,
+  torchvision 0.29.1+cu126, numpy 2.5.5, opencv-python-headless 5.1.0.95; read 2026-12-06), not
+  newly chosen. The install is `pip install --require-hashes --no-deps --no-build-isolation`
+  after them (yolox builds against the installed torch).
+- Before training, an import check of every module steps 3 and 4 load, in this venv, with the
+  repository on PYTHONPATH:
+  `$py -c "import training.cli.detr_arms, training.cli.clean_label_proposals, av, yolox; from training.data_prep.segment_decode import iter_frames_from_segments; from training.data_prep.warped_dataset import apply_display_rotation"`
+  then `Must`. Checked locally on 2026-12-06 in a copy of this venv built from these pins with
+  CPU torch 2.14.1.
+- The weights' sha256 is checked by `train-yolox` and written into the checkpoint's `meta`.
+
+**Run order on the server, after the review's GO and after B's gate verdict frees the GPU
+(added 2026-12-06; rewritten 2026-12-06 after the review's NO-GO at 20afae80, before any run).**
+Every command is written out with every flag. Each step hard-fails on a guard; none is skipped.
+`$py` is the soccer-cam venv's python (steps 1, 2 and 5) or the YOLOX venv's (steps 3 and 4);
+`$C` is `G:\pipeline_work\test\cleanlab`; `$Y` is `G:\pipeline_work\test\yolox`.
+
+0. **Frame counts of the decision and confirmation games (CPU, demux only; added 2026-12-06,
+   review round 3).** Spencerport, Niagara Falls and Chili Vortex are held out of the tiles
+   build, so its pre-step does not cover them. Before anything else:
+
+   ```
+   $py -m training.cli.detr_arms frame-counts --out $C\frame_counts_decision_games.json
+     --game-dirs 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
+                 'F:\Heat_2012s\2026.07.12 - vs Niagara Falls Soccer Club (away)'
+                 'F:\Heat_2012s\2026.07.06 - vs Chili Vortex (away)'
+   ```
+
+   It refuses, naming every mismatched segment, unless each clip's frame count is game.json's.
+1. **Re-link with verdicts (CPU, minutes), for each of the 16 training games.** The pins are in
+   `training/experiments/exp_ball_81_relink_pins.tsv`. They were read on the server on 2026-12-06,
+   and every proposal file and review-set file equals its audited copy in `prov_audit` (0
+   differences over 16 proposal files and 32 sets).
+
+   ```
+   $py -m training.cli.clean_label_proposals link --props $C\out\multi\<game>.jsonl
+     --game-dir <the game's video dir> --out $C\dets_link_k1b6s15m0.7g15_verdicts\<game>.jsonl
+     --min-k 1 --min-backed 6 --static-px 15 --min-moving-frac 0.7 --ko-guard-s 15
+     --verdicts D:\training_data\far_label\<game>__cleanlink_play
+                D:\training_data\far_label\<game>__cleanlink_nearmid
+     --expect-props-sha <props_sha256>
+     --expect-set-sha <game>__cleanlink_play=<play_set_sha256>
+                      <game>__cleanlink_nearmid=<nearmid_set_sha256>
+   ```
+
+   `link` refuses on a hash mismatch, a frame with two verdicts, a verdict for a frame the set
+   never queued, a set whose clip is of another game, or any unreviewed label. It writes the file
+   atomically, then `<game>.jsonl.link.json` (the file's, the proposals' and the sets' sha256s).
+   Cleveland gets an empty `<game>.jsonl` (its validation targets are its human GT only, as in B's
+   chain). The label counts are reported against the old directory for information; the guards
+   above, not that comparison, decide.
+2. **Frame-count pre-step, then rebuild the tiles (CPU, about 1 h).** First, the same command
+   with `--frame-counts-only` (added 2026-12-06, review round 3): it demuxes every segment of
+   every game the build uses (no decode, no GPU) and refuses, naming every mismatch, unless each
+   clip's frame count is game.json's. Its output, `$C\tiles_link_verdicts.frame_counts.json`,
+   is part of the record. Strict decoding refuses a mismatched segment anyway; this finds it
+   before the build. The build repeats the check and stores the counts in its manifest
+   (`segment_frame_counts`).
+
+   ```
+   $py -m training.cli.detr_arms tiles --roots F:/Heat_2012s F:/Flash_2013s
+     --detections-dir $C\dets_link_k1b6s15m0.7g15_verdicts --human-src human --direct-labels
+     --base-stride 1 --max-per-game 2500 --neg-per-frame 1 --min-box 8
+     --games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away flash__2026.05.09_vs_Cleveland_Force_SC_White_home
+     --val flash__2026.05.09_vs_Cleveland_Force_SC_White_home
+     --holdout heat__2026.05.31_vs_Spencerport_gold_2_away heat__2026.05.31_vs_West_Seneca_Sc_away_14.40 heat__2026.06.06_vs_Fairport_away heat__2026.06.06_vs_Lakefront_SC_Sullivan_away heat__2026.06.15_vs_Irondequoit_away heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away heat__2026.07.06_vs_Chili_Vortex_away
+     --expect-link-pins <checkout>\training\experiments\exp_ball_81_relink_pins.tsv
+     --expect-link-recipe min_k=1,min_backed=6,static_px=15,min_moving_frac=0.7,ko_guard_s=15
+     --out $C\tiles_link_verdicts
+   ```
+
+   `tiles` refuses a linked file without its matching `.link.json`, or a label source that
+   changed during the build. With the two `--expect-link-*` flags (added 2026-12-06, review
+   round 2) it also refuses a record from other proposals, other review sets or another link
+   recipe, and a set of linked games other than the 16 pinned ones. Its train and valid annotation sha256s are then written here, in a
+   dated amendment, before step 3.
+3. **Install the pinned venv** (`pip install --require-hashes`, the table above), then **train**:
+
+   ```
+   $py -m training.cli.detr_arms train-yolox --device cuda --tiles $C\tiles_link_verdicts
+     --out $Y\run1 --coco-init $Y\yolox_tiny.pth
+     --expect-init-sha 9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0
+     --input 640 --epochs 40 --batch 16 --lr-scale 1.0 --warmup-epochs 5 --max-minutes 240
+     --expect-train-sha <step 2's train sha256> --expect-valid-sha <step 2's valid sha256>
+     --expect-train-games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away
+     --expect-val-games flash__2026.05.09_vs_Cleveland_Force_SC_White_home
+   ```
+4. **Dump the Spencerport candidates (GPU, 3-4 h):**
+
+   ```
+   $py -m training.cli.clean_label_proposals propose --labeler yolox --weights $Y\run1\best.pth
+     --game-dir 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
+     --frames active --stride 4 --ko-guard-s 15 --burst 1 --grid-anchor segment
+     --tile 560 --overlap 64 --scale 1 --floor 0.05 --top-k 20 --no-hwaccel --device cuda
+     --expect-weights-sha <step 3's best_sha256>
+     --out $Y\spc_active_s4_yolox.jsonl
+   ```
+   `--device cuda` (added 2026-12-06, rehearsal): the YOLOX labeler takes `--device` like
+   rfdetr and dfine, and propose refuses unless the model's parameters are on the GPU; the
+   producer record stores where they are. Without it the labeler refuses a machine with no
+   CUDA device (never a silent CPU fallback).
+   The output must not exist beforehand: a dump without a producer record is never resumed
+   (`--allow-legacy-resume` is not passed). B's 1120 and 1680 px dumps add `--device cuda
+   --expect-weights-sha dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839`
+   (`gate\B_final\checkpoint_best_ema.pth`, read 2026-12-06); propose refuses unless the
+   model's parameters are on the GPU.
+   rfdetr 1.12.1 keeps the model on the CPU until its first prediction (its own
+   `_build_model_context` docstring), so the labeler makes one throwaway prediction on a blank
+   image before any dump frame, then checks the device by type (`cuda:0` is cuda) and records
+   it. It also refuses a checkpoint rfdetr reports as loaded only partly, a half with no frame
+   past the kickoff guard, a tile batch with a missing result, and a decoded frame whose size
+   is not the tiles' (amended 2026-12-06, deploy review round 2). Checked locally with the real
+   rfdetr 1.12.1 on the CPU on one Spencerport frame: `--device cuda` refused before any frame
+   with no output; `--device cpu` recorded `cpu` and wrote exactly one frame marker.
+   With weights given, the loaded network must also hold exactly the checkpoint's `model` state
+   (same keys, every tensor equal; `check_loaded_state`), which does not depend on logging; the
+   log check stays as a second guard, with the rf-detr logger's level, `disabled` flag and any
+   global `logging.disable` lifted for the load. B's checkpoint passes (488 keys, all equal; read
+   locally with rfdetr 1.12.1, 2026-12-06). Two human-marked first halves are refused, and
+   strict decoding refuses a clip whose frame count is not game.json's (round 3).
+   **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
+   every 4th frame of each half's clip, and the clip starts at the first frame of the segment
+   holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
+   stride at the guarded kickoff instead. On Spencerport the two differ by one frame in the first
+   half (gate chain 3688, 3692, ...; `active` 3685, 3689, ...) and agree in the second, so the
+   replay's exact-grid check would have refused every decision run. `--grid-anchor segment`
+   gives the gate chain's phase; every whole-game dump of this experiment (YOLOX here; B's 1120
+   and 1680 px dumps, gate items 008e and 008d) uses it, and the replay checks it
+   (`--grid-anchor segment`, its default, recorded in each dump's arguments).
+5. **Replay and decide (CPU), every command exactly (rewritten 2026-12-06, review round 3).**
+   `$py` is the soccer-cam venv; `$G` is `G:\pipeline_work\test\gate\chain\B`; `$R` is
+   `$Y\replay`; `$SPC` is `'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'`;
+   `$H1`/`$H2` are `$G\heat__2026.05.31_vs_Spencerport_gold_2_away__h1`/`__h2`;
+   `<h1sha>,<h2sha>` are the two detection files' sha256s and `<best>` is step 3's
+   `best_sha256`, both written here in a dated amendment before this step; `<selsha>` is the
+   sha256 of B_selB's selector (`selB\selector_humanonly_B.npz`, the steward's human-only
+   selector; never v7, which DECISIONS excludes), recorded the same way. `$COMMON` is:
+
+   ```
+   --game-dir $SPC --cands det:$H1\detections.json@0,$H2\detections.json@40900
+   --expect-grid 4 --ko-guard-s 15 --grid-anchor segment --expect-cands-sha <h1sha>,<h2sha>
+   ```
+   and `$LOWRES` is `--lowres props:$Y\spc_active_s4_yolox.jsonl --expect-lowres-weights-sha <best>`.
+
+   ```
+   5a $py -m training.cli.tile_policy_sim $COMMON --out $R\tracked.jsonl
+   5b $py -m training.cli.tile_policy_sim $COMMON $LOWRES --lr-modes replace_sweeps every_frame
+        --lr-ps 1 3 6 --lr-confs 0.1 0.25 --lr-pfulls 10 1e9 --lr-propose-only --lr-cost 16
+        --policies-from $R\tracked.jsonl --policies-n 10 --out $R\proposal.jsonl
+   5c $py -m training.cli.tile_policy_sim $COMMON $LOWRES --recall-by-size --out $R\ceilings.jsonl
+   5d $py -m training.cli.tile_policy_sim $COMMON $LOWRES --lr-propose-only --lr-cost 16
+        --inframe-policies $R\tracked.jsonl $R\proposal.jsonl --inframe-n 40
+        --selector <selB selector> --clip-meta $H1\gate_clip.json $H2\gate_clip.json
+        --inframe-work $R\inframe_work --out $R\inframe.jsonl
+   5e $py -m training.cli.tile_policy_sim decide --ceilings $R\ceilings.jsonl
+        --proposals $R\proposal.jsonl --inframe-rows $R\inframe.jsonl
+        --expect-selector-sha <selsha> --decision $R\decision.json
+   ```
+
+   `decide` applies the frozen rules below to the three finished stages and writes
+   `decision.json`. It refuses unless every stage has its completion record, all were run on
+   the same game, gate-chain files, YOLOX checkpoint, grid and kickoff guard, and the in-frame
+   step used the pinned selector. K1 reads exactly one `band far, input_px all` ceiling row for
+   source `B` and one for `yolox` (both at 560 px tiles) and stops if either is absent. K3 and
+   Adopt read the in-frame rows' own `iris_s_raw` and `tiles_raw` (no join). The decision is
+   the record's `stopped_by` or its `adopted` setting.
+6. **Confirmation on Niagara Falls and Chili Vortex (only if `decision.json` adopts a
+   setting).** For each game `<G>` (its dir `$GD`, its gate-chain dirs `$G\<G>__h1`/`__h2`, its
+   second half's offset `<off2>` from its game.json): step 4's command with `--game-dir $GD
+   --out $Y\<G>_active_s4_yolox.jsonl`, then
+
+   ```
+   $py -m training.cli.tile_policy_sim --game-dir $GD
+     --cands det:$G\<G>__h1\detections.json@<off1>,$G\<G>__h2\detections.json@<off2>
+     --expect-grid 4 --ko-guard-s 15 --grid-anchor segment --expect-cands-sha <its two sha256s>
+     --lowres props:$Y\<G>_active_s4_yolox.jsonl --expect-lowres-weights-sha <best>
+     --lr-propose-only --lr-cost 16 --inframe-settings $R\decision.json
+     --selector <selB selector> --clip-meta $G\<G>__h1\gate_clip.json $G\<G>__h2\gate_clip.json
+     --inframe-work $R\<G>_work --out $R\confirm_<G>.jsonl
+   $py -m training.cli.tile_policy_sim confirm --decision $R\decision.json
+     --inframe-rows $R\confirm_<G>.jsonl
+   ```
+
+   `--inframe-settings` replays exactly `decision.json`'s two settings, full frame and the
+   adopted one, with no tracker step and no re-selection. `confirm` refuses rows not replayed
+   from that record, and reports `confirmed` only if the adopted setting is within 2 points of
+   that game's full frame overall and in every band. One `false` on either game fails the
+   experiment. The gate chain's files for both games come from gate item 010 (`gate_run.py B`
+   runs all three gate games).
+
+   **Local rehearsal of steps 0-6 (2026-12-06, at 56978ece, before any run).** Every command
+   above was run as written, in its own venv, on a small synthetic fixture with the real file
+   formats: six games of 2x600 frames at 3840x1080 (Spencerport's field outline, halved), a
+   moving white ball, review sets made by `review-set` with stand-in verdicts, and the three
+   held-out games under their real ids (the tiles build requires them). Exit codes: step 0: 0;
+   step 1 (both train games): 0, 0; step 2 frame counts, then tiles: 0, 0; step 3 install,
+   import check, train: 0, 0, 0; step 4 (Spencerport id): 0; 5a-5e: 0 each; step 6 on the
+   real decision record: 1, refusing it as not adopting (correct; the plan runs step 6 only
+   on an adopting record); step 6 replay and `confirm` on a copy of that record with a
+   proposal setting forced in as adopted (marked synthetic): 0, 0, with exactly the two
+   settings replayed and `confirmed: false`. Step 4 on the Niagara and Chili ids passed (0)
+   at ebad84c5 and cf33f856.
+   Deviations, this PC having no GPU and about 4 GB to spare: step 2 decoded in software;
+   steps 3 and 4 ran with `--device cpu`; step 3 ran batch 2, 2 epochs, 1 warm-up epoch.
+   Three fixture versions stopped at K3, K2 and K1 in turn, so each stop and step 6's refusal
+   ran for real. Not covered, and the guard for each: CUDA placement (`require_device`); GPU
+   memory at batch 16 (an out-of-memory error exits non-zero, nothing is published); 40
+   epochs (the 240-min cap marks the run partial, which the labeler refuses); hardware decode
+   (strict decoding refuses a short result); real data volume and time.
+   Found and fixed: the one-class tile detector's labeler had no `--device` (step 4 now passes `--device cuda`).
+
+   **Amended 2026-12-06 (review round 2), before any run.**
+   - `--expect-cands-sha` takes B's two gate-chain files in order (`det:<h1>@0,<h2>@40900`).
+     Each file's `@offset`, frame count and stride must be its half clip's (the first frame of
+     the kickoff's segment; the segments up to half-time; stride 4), checked against game.json.
+     Half 1's file, read on the server: `n_frames` 40900 (its 7 segments), stride 4, frames
+     0, 4, ..., 40896.
+   - **Step-5 precondition, both halves: the decoded frame count.** Each gate-chain file's
+     `n_frames` is the count of frames the detector decoded from its clip (`ball_detector.py`,
+     `n_frames = idx + 1` per decoded frame). Every decision run refuses a file whose count is
+     not its clip's segment total in game.json (h1 and h2: 40900 each), and refuses one whose
+     in-play frames are not exactly the declared grid (`grid_check`). A clip that lost or
+     gained a frame in decoding therefore stops the replay; it is not a one-off check.
+   - Each `--clip-meta` record must equal the one game.json defines (`render_gate.
+     half_clip_metas`: play range, segments, first offset, frame count). Half 1's record on the
+     server equals it (play 3385-38398, offset 0, 40900 frames, 7 segments); half 2's expected
+     record is play 44912-79689, offset 40900, 40900 frames, 7 segments.
+   - Tracker-step ties break on the setting's own values as sorted JSON, never on measured
+     results.
+   - The in-frame shortlist takes the 40 cheapest qualifying B-only settings and, separately,
+     the 40 cheapest qualifying proposal settings, so K3 always has its B-only reference. The
+     in-frame step therefore scores up to 81 settings, not 41.
+   - The selector is read once: the bytes hashed are the bytes the selection loads.
+   - A proposal row whose local frame index lies outside its segment is refused (it would
+     alias a frame of the next segment).
+
+**Where and how much.**
+- Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
+  `G:\pipeline_work\test\yolox\venv`, and only after B's gate verdict frees the GPU (about
+  12:30 on 12-08). Nothing enters the gate queue before that, and nothing runs before the review's
+  GO.
+- GPU-hours, all estimates measured in the run:
+
+  | step | GPU-h |
+  |---|---|
+  | training | 2-3, hard cap 4 |
+  | Spencerport candidate dump | 3-4 |
+  | Niagara and Chili Vortex dumps, only if Spencerport passes the adopt rule | 6-8 |
+
+  So 5-7 GPU-h to the Spencerport decision. The replays run on CPU.
+
+**Arms (CPU replay, `tile_policy_sim`, whole Spencerport, Mark's labels).**
+1. **Proposal only (the candidate product).** YOLOX's top-P detections choose B's tiles (within
+   3 m), plus the tracked windows. YOLOX's own candidates never reach the tracker or the selector
+   (`--lr-propose-only`), so B_selB stays valid.
+   - Cost: YOLOX's pass is 60 tiles x 17.2 / 64 = 16 B-tile units on the Iris Xe (`--lr-cost 16`).
+   - Modes `replace_sweeps` and `every_frame`; P {1, 3, 6}; conf {0.1, 0.25}; full sweep every
+     {10 s, never}; on the 10-setting tracked shortlist.
+2. **YOLOX alone.** Diagnostic only: tracker R and the candidate ceiling, by band. No in-frame
+   score, because no selector exists for its candidates.
+
+**Instruments (all by band):**
+- in frame with B_selB (the decision);
+- the proposal hit rate, R5 and R15;
+- the candidate ceiling (`--recall-by-size`);
+- hours per game on the Iris Xe, the GTX 1060, the X Elite and the 8 Gen 3. YOLOX's own NPU time is
+  not measured; Qualcomm's published profile is cited as a pointer only.
+
+**Decision rules, frozen before any run (amended 2026-12-06 on the review's finding 7).** Every
+comparison uses integer counts and their denominators from the replay rows (`h_*`, `n_*`,
+`*_h*`, `*_track_n`, `prop_h_*`, `prop_n_*`), never a rounded share. A band whose denominator
+is 0 stops the decision; it is not skipped.
+- **Tracker R counts an untracked truth frame as a miss** (changed 2026-12-06). Before, a truth
+  frame with no track estimate was dropped from that arm's denominator, so two arms could be
+  scored on different label sets. Every arm is now scored on the same labels. Earlier window
+  figures used the old rule and are not comparable number for number.
+- **The tracked shortlist.** `tracker_qualifying`: the full-frame row, and the tracked settings
+  whose tracker R10 and R15, on all GT and on far GT, are each at most 3 points below full
+  frame's (inclusive: 100 h n_ref >= (100 h_ref - 3 n_ref) n). Ordered by unrounded
+  `iris_s_raw`, ties by `tiles_raw`, then by the setting written as sorted JSON. The 10 cheapest
+  are the proposal grid's base (`--policies-n 10`). The in-frame step takes the 40 cheapest B-only
+  settings and, separately, the 40 cheapest proposal settings (`--inframe-n 40` each; amended
+  2026-12-06, review round 2: one shared list could hold proposal settings only and leave K3 with
+  no B-only comparator).
+- **K1 (strict):** stop if YOLOX's far-band candidate ceiling R5 (`h_ceil_R5 / n`, source
+  `yolox`, band far) is more than 10 points below B's 560 tiles' (source `B`) on the same labels:
+  100 h_Y n_B < (100 h_B - 10 n_B) n_Y.
+- **K2 (inclusive):** stop unless some proposal setting's far-band hit rate reaches 0.80:
+  100 prop_h_far >= 80 prop_n_far.
+- **K3 (strict):** the reference is the cheapest B-only tracked setting (lowest unrounded
+  `iris_s_raw`, same tie-break) whose in-frame share with B_selB is within 2 points of full
+  frame's (inclusive), overall and in each band. Stop if no proposal-only setting has a strictly
+  lower `iris_s_raw`. If no B-only setting holds the in-frame share, there is no reference and
+  the experiment stops at K3 (defined 2026-12-06, review round 3).
+- **Adopt:** the cheapest proposal-only setting whose in-frame share with B_selB is at most 2
+  points below full frame's, overall and in each of the near, mid and far bands (inclusive:
+  100 h n_ref >= (100 h_ref - 2 n_ref) n), and whose `iris_s_raw` is strictly lower than K3's
+  reference. Ties as above.
+- **Confirmation on Niagara Falls and Chili Vortex.** The adopted setting is frozen. On each
+  game, its in-frame share must be at most 2 points below that game's full frame, overall and in
+  each band, on that game's own truth. One failure on either game is a failure; there is no
+  re-tuning and no second candidate.
+- **Kill (any one stops it, no further GPU):** K1, K2 or K3 as above.
+
+**Review.** Under Mark's rule, the plan, the training code and the replay change go to the
+independent review for go/no-go before any GPU time.
+
+**Disclosure: runs made before the review (they broke that rule; recorded so the reviewer sees
+them).** These were discarded CPU smoke tests, not part of the experiment; the experiment's own
+runs are the server steps above, none of which has run. On 2026-12-05 the trainer was
+smoke-tested on this PC's CPU:
+- 12 epochs on synthetic tiles;
+- about 15 minutes and then 3 epochs on 144 real tiles copied from `tiles_link` (stopped by the
+  Orchestrator);
+- a 6-step probe.
+
+None used the server GPU or produced anything kept: every checkpoint and the copied tiles were
+deleted. What they showed is already folded into the code above:
+- A warm-up of one short epoch diverged; it is now quadratic over at least 1,000 steps, with the
+  divergence stop.
+- The input format was confirmed.
+- The `yolox.data` module is avoided, because it pulls in the evaluators.
+
+## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:22, before any run)
+
+**Guiding principle (Mark, 2026-12-05; recorded at 20:02 before any result):** "in the end, I really
+don't care exactly where the ball is, as long as it is within the frame that we render." The
+in-frame share decides every step here. R15, exact-pick and rank figures are diagnostics only.
+(DECISIONS 2026-12-05 (d).)
+
+**ON HOLD (2026-12-05 19:23, Mark via the Orchestrator), before any run or result.** The ideas
+are being reviewed first: is this the right direction, and what is the most efficient experiment?
+Only Step 0's CPU classification runs. Nothing else below runs until the review reports. Its
+changes come as dated amendments, before any result.
+
+**Amendment 1 (2026-12-05 ~19:54, before any result; Orchestrator, adopting the design review).
+This replaces the plan below. The original stays for the record but no longer applies.**
+- **Step 0 (CPU, 12-06, after `b_arm_choose`).** A miss table of B_selB's misses on B's two
+  EXP-BALL-79 folds (selection / detector / planning, as defined below). The track-context arms
+  run only if the track context is within 8 m of the labelled ball on at least 9 labels.
+- **Step 1 (CPU, 12-07).**
+  - First, a noise floor: the selector recipe trained with 5 seeds.
+  - Then (b1): soft targets over candidates within 8 m.
+  - The window-knockout arm is no longer here: it is covered by EXP-BALL-79 amendment 2.
+  - At most one arm survives, and it must beat B_selB by more than 2 noise SDs.
+- **Step 2 (the decision).** 400 time-uniform truth labels that Mark adds on the two fit games,
+  after his gate labels. The surviving arm is adopted only with at least +0.03 in-frame and an
+  exact paired p < .05. It is for the next model only.
+- **Step 3 (gated on step 2).**
+  - Players, through a leave-one-game-out re-rank test first.
+  - A CPU refit of the chain's weights.
+  - B bursts on the training games only if those earn them.
+- **No GPU before step 3.** The person-box export from 008b's decode is not done, and 008b is
+  unchanged.
+- The adopt rule above (> +0.03 pooled on the folds) is replaced by step 2's rule. The provenance
+  clause stands: human labels are the only targets.
+- The review's exact procedures (noise-floor SD, the test, the truth-label sampling and the re-rank
+  test) are added as a further dated amendment, before step 1 runs.
+
+**Amendment 2 (2026-12-05 ~19:55, before any result): the review's exact procedures.** Items
+marked *(review addition)* pin down points amendment 1 left open.
+
+*Common terms.*
+- **Fit games:** Fairport 05.30 and BU15 06.07, each scored with selectors trained without it
+  (EXP-BALL-79's folds). No gate game is read at any step.
+- **Base:** B's gate selector recipe, as EXP-BALL-79 amendment 2 picks it, at seed 0.
+- **In frame:** EXP-BALL-79's path. **Screen labels:** the ~284 human ball labels in the fit games'
+  active play.
+- **Distances** are world metres. A label's detected frame is the dumped frame nearest the label,
+  at most 4 source frames away.
+- Every target is a human label. Candidates, the chain's own track and person boxes are inputs
+  only.
+
+*Step 0 (CPU, ~15 min, once `b_arm_choose` has written the folds).*
+- **Precondition:** the replay reproduces `b_arm`'s B_selB in-frame k/n on both fit games exactly,
+  or it stops.
+- **Miss table, per label.** Reported per game, pooled, and by band (near / mid / far thirds of
+  the polygon's height):
+  - hit: the label is in frame;
+  - detector: out of frame, and no candidate within 8 m at its detected frame;
+  - planning: out of frame, a candidate within 8 m, and the `ball_select` trajectory point at the
+    label's frame within 8 m;
+  - selection: out of frame, a candidate within 8 m, and the trajectory point more than 8 m away
+    or absent.
+- **Picks** are the Viterbi's output (`rerank`, before the aerial bridge and the Kalman smoother).
+- **Bidirectional context at frame j:** linear interpolation, in metres, between the nearest picks
+  before and after j, leaving out j's own pick. It is defined only when those two picks are at most
+  64 source frames apart.
+- **Causal context at frame j:** the last pick before j, moved at the constant velocity of the two
+  picks before j when they are at most 16 frames apart (otherwise held still). It is defined only
+  when that last pick is at most 32 frames before j.
+- **Gates:**
+  - N_track = selection misses whose bidirectional or causal context is within 8 m. a1/a2 are
+    eligible only if N_track is at least 3% of scored labels (9 of 284).
+  - N_virtual = detector misses whose bidirectional context is within 8 m. b2 is eligible only if
+    it is at least 3%.
+- **Also reported, no threshold:**
+  - the true candidate's selector rank on selection misses;
+  - how long a wrong track stays within 8 m of itself;
+  - the share of human ball labels in 008b's dumps whose nearest candidate is 2-8 m away;
+  - how often the fold selector's top pick changes between window features from the
+    labelled-frame dump and from the dense dump.
+
+*Step 1 (CPU, from 008b's labelled-frame dumps).*
+- **Noise floor:** the base recipe at `kill_test_selector --seed` 0-4 in each fold. The seed sets
+  the initialisation and the train/validation split, and nothing else. Statistic: pooled in-frame
+  share over both folds on the screen labels, one number per seed. SD = the sample SD (n - 1) of
+  the five.
+- **Arms, five seeds each:**
+  - W, the other window setting from the base. For information; it goes on to step 2 only if it
+    is also the winner.
+  - V (b1): the base recipe with soft targets. On a human ball frame, every candidate within 8 m is
+    a positive with weight ∝ exp(−d²/(2·4²)), normalised to 1; the none target is 0. A frame is
+    supervised when any candidate is within 8 m. Not-visible frames stay "none". Cross-entropy
+    against that distribution, gold weight 20.
+- **Screen:** delta = an arm's five-seed mean minus the base's. An arm survives if delta is more
+  than 2 x SD. At most one goes on: the largest delta, or within 0.01, the one with fewer inputs.
+  *(Review addition)* step 2 compares the survivor's seed 0 against the base's seed 0.
+
+*Step 2 (the decision).*
+- **Truth sets:** `render_gate truth-set --n 200 --seed 0` on each fit game, over `b_arm`'s active
+  play (human-set halves, 15 s kickoff guard). That is 400 frames in the far-ball labeller, full
+  frame, no hint: ball / not visible / out of play. Only ball frames are scored. About 25-30 min,
+  after the 600 gate labels.
+- **Paired test, pooled:** b = frames where the survivor is in frame and the base is not; c = the
+  reverse; n = scored frames. Delta = (b − c)/n, and p = the exact two-sided sign test of b against
+  c. Adopt (next model only) if delta is at least +0.03 and p < .05. Per-game rows are reported.
+- **Top-up**, only if delta is +0.01 to +0.05 and p is at least .05:
+  - *(review addition)* a frame is divergent when the two planned view centres differ by more than
+    600 px horizontally or 300 px vertically;
+  - 150 frames are drawn (seed 0) from the divergent active-play frames not already labelled, and
+    labelled the same way (~10 min);
+  - estimate = D·(b−c)/n over the labelled divergent frames + (1−D)·(b−c)/n over the truth sets'
+    non-divergent frames, where D is the divergent share of active play;
+  - adopt if the estimate is at least +0.03 and the sign test on the divergent frames has p < .05.
+
+*Step 3 (gated; every adoption goes through step 2's rule).*
+- **Window features fed as in use.**
+  - *(Review addition)* runs only if the with-window recipe beats the knockout by more than 2 x SD:
+    either in step 1 on B's folds, or on the existing dense candidate dumps of the earlier detector
+    (`G:\ballresearch\selector\fullgame`, stride 8, 12 training + 2 fit games; human-only labels,
+    five seeds, CPU).
+  - The run: `propose --frames gtburst --burst 5 --burst-step 4` on the 12 training games, i.e.
+    the label and 4 and 8 frames either side. About 10 GPU-h, after `040`.
+- **Players (c).**
+  - Person boxes: the shipped person model on the frame at 1/3 scale, cut into two 1280-wide
+    tiles, each letterboxed to 1280, confidence 0.30, person class. A box counts when its foot
+    point is inside the field polygon or within 60 source px of it.
+  - Test frames: the fit games' ball labels in active play that have a B candidate within 8 m. The
+    positive is the nearest candidate.
+  - Features: the four in the original plan (centroid distance 50 m when there are no players).
+  - The test: a within-frame softmax regression on the selector's log P alone, against the same
+    plus the four features. Fit on one fit game, test on the other, both ways. Statistic: the
+    share of test frames whose top candidate is within 8 m.
+  - (c) runs only if that share rises by at least 5 points on both games, and only if it meets the
+    cost rule (at most 0.25 h per game on the Iris Xe).
+- **Chain weights.**
+  - Grid: `select_emission_weight` {0.5, 1, 2} x `select_pnone_scale` {0.5, 1, 2}.
+  - Cross-fit: the best cell on one fit game is applied to the other, both ways, and the two
+    applied scores are pooled.
+  - It survives at more than 2 x SD above the default cell.
+- **a1, a2, b2:** as in the original plan, only if step 0's gates pass on B. They alone need the
+  9-frame bursts.
+
+**Amendment 3 (2026-12-05 ~20:02, before any result; Orchestrator, from Mark's principle).**
+- **Step 0 adds a headroom check: framing that knows when it is unsure.** It is CPU only, on the
+  base's fold chains.
+  - For each selection miss, take the selector's top-k candidates at the label's detected frame
+    (k = 2 and k = 3).
+  - The test view: centred on the middle of those candidates' horizontal and vertical extent,
+    with the smallest horizontal field of view that holds all k with 5% margin each side. The cap
+    is the planner's widest view, 58° (`zoom_max_deg`, `missing_hfov_deg`). If the k candidates do
+    not fit inside 58°, the label is not recovered.
+  - The miss is recovered if the labelled ball projects inside that view (the render's own maps,
+    as `in_view`).
+  - The trigger is selector uncertainty: P(top-1) < τ, for τ in {0.3, 0.5, 0.7, 1.0}.
+  - Reported for each k and τ:
+    - selection misses recovered;
+    - cost: the share of hit labels where the trigger fires, so the view would widen although
+      top-1 was already right;
+    - the median field of view of the widened views.
+  - **Gate:** if any (k, τ) recovers at least 9 labels (3% of 284), a gated step-3 arm follows:
+    "frame the plausible candidates when the selector is uncertain". It would be a planner change,
+    measured by in-frame share through step 2's rule, like every other arm. The (k, τ) it uses is
+    the one with the most recoveries among those that widen on at most 20% of hits. That cap is
+    fixed now, because widening costs picture quality that the in-frame share does not see. (The
+    Orchestrator confirmed the cap at ~20:05.) The chosen (k, τ)'s median widened field of view
+    is reported with the result, so Mark's side-by-side render check can judge the zoom-out.
+
+*Why (the review's measurement, read-only, on the only dense chain the fit games have today: the
+current detector + v7).*
+- Of 284 labels, 182 were in frame. The misses were selection 71, detector 30, planning 1.
+- N_track was 2 (0 of 64 bidirectional, 2 of 62 causal), and N_virtual 0 of 29.
+- 56 labels have their nearest candidate 2-8 m away.
+- The screen labels all come from hard-frame sets, which is why they screen and the truth sets
+  decide.
+
+**Why (Mark).** "Would it be better to train the selector to return the frame that it thinks
+contains the ball instead of the selected ball? It could take the previous frame's location and
+guess at ball position as inputs." And: "Could take player positions too, if we detect them, and
+use them as a cluster around the ball."
+
+Today the selector (`video_grouper/inference/ball_selector.py`) scores each candidate from local
+features only: score ranks, geometry, persistence, and the nearest-candidate distances at t±1 and
+t±2. The track comes afterwards, from the Viterbi + Kalman in `ball_select`. The selector design
+note records why it has no track-history features: exposure bias. In training the history would
+be clean, while in use it is the chain's own imperfect track. This experiment tests that idea
+again with the bias designed out.
+
+**This never changes the release gate.** The gate's arms, models and schedule are untouched. GPU
+work runs only after `040`, the last gate item. An arm that wins goes to the NEXT model only.
+
+**Provenance (for signing).** Every training target is a human label, held out exactly as in
+EXP-BALL-78. B's candidates, the chain's own first-pass track and the person detector's boxes are
+inputs only, never targets. The person model is the public COCO-pretrained person detector that
+`phase_detect` already ships.
+
+**Step 0 (CPU, decides which arms run).** It runs on EXP-BALL-79's held-out folds, once
+`b_arm_choose` has written them (evening of 12-06). Each B_selB fold miss in the in-frame result is
+put into one of three classes:
+- **selection:** B had a candidate within 8 m of the labelled ball, and the pick was more than
+  8 m away;
+- **detector:** B had no candidate within 8 m;
+- **planning:** the pick was within 8 m, but the ball was still out of frame.
+
+An arm can only fix the misses its class covers. Arms (a), (b1) and (c) are run only if selection
+misses are at least 3% of the scored labels. Arm (b2) is run only if detector misses are.
+Otherwise none of them can clear the adopt rule's +0.03.
+
+**Data.**
+- **Held out:** the same two folds as EXP-BALL-79 (Fairport 05.30, BU15 06.07). Each fold uses B's
+  dense stride-8 active-play dump from 008c. The baseline is that fold's B_selB
+  (`b_arm/selB_fold_<game>.npz`), trained without the held-out game.
+- **Training:** B's candidates in bursts on the 12 training games (`clean_label_proposals propose
+  --frames gtburst --burst 9 --burst-step 4`, i.e. ±16 frames around human-labelled frames). The
+  dense context features need neighbouring frames, which the labelled-frame-only dumps (008b) lack.
+  The estimated cost is up to about 20 GPU-h at 2.87 s per frame. If the plan comes to more than
+  20 GPU-h, the bursts are cut to 5 frames (±8). Every human label (ball or not visible) inside a
+  burst is supervised.
+- **Person boxes (arm c):** the shipped person model on every 10th frame (about 2 Hz) of the same
+  bursts and held-out dumps. Each candidate uses the nearest sampled frame, with no interpolation.
+  A 1 Hz variant is read by thinning the same dump.
+- **Context window.** All track context is computed inside ±16 frames, on training bursts and on
+  held-out games alike, so the train and held-out context have the same length.
+
+**Arms (all trained with `kill_test_selector`, v7's recipe, human labels only).**
+- **(a1) causal track.** Pass 1 = the base selector and `ball_select`'s Viterbi + Kalman. The
+  forward Kalman one-step prediction at t comes from pass-1 picks before t. New features per
+  candidate:
+  - distance to that prediction, in metres per frame, log-scaled like `cont_*`;
+  - the cosine between the candidate's offset and the predicted velocity;
+  - frames since the last pass-1 pick.
+  Pass 2 is the new selector.
+  - *Feedback trap:* on training games, pass 1 uses a selector cross-fitted without that game
+    (leave-one-game-out inside the fold). On held-out games it uses the fold's base selector.
+    Context never comes from labels.
+- **(a2) bidirectional track.** As (a1), but the context is pass 1's smoothed position at t,
+  interpolated from the nearest pass-1 picks before and after t. Frame t's own pick is left out.
+- **(b1) viewport objective.** Base features, but the training target counts every candidate
+  within 8 m of the human ball as the ball, rather than only the one within 2 m (`--snap-m`).
+  Mass is spread over them by exp(−d²/2·(4 m)²). It rewards picks that keep the view on the ball.
+- **(b2) virtual candidate.** On top of the better of (a1) and (a2): one extra candidate per
+  frame at pass 1's bidirectional position, flagged `is_virtual`. It is the target only when no
+  real candidate is within 2 m and it is within 8 m. This lets the chain follow the ball through
+  a detector miss.
+- **(c) player context.** Base features plus person features from the boxes:
+  - players within 8 m (count / 10);
+  - log distance to the centroid of the players within 15 m (the cluster);
+  - log distance to the nearest foot point;
+  - `on_person`: the candidate lies inside a box, above its bottom 15%. These are the head and
+    limb distractors of EXP-BALL-47.
+- **(a+c)** the better of (a1) and (a2), together with (c).
+
+New features are appended to `FEATURE_NAMES` (append-only, so shipped selectors still load).
+They are computed inside `ball_select` behind a config switch. The in-frame measure therefore
+runs through the product step itself.
+
+**Measures.**
+- **Primary:** in-frame share through `ball_select` + `plan_camera` + the render view on the two
+  held-out folds, pooled (about 284 human labels). This is EXP-BALL-79's path (`tile_policy_sim
+  --inframe-policies`).
+- **Secondary:** `kill_test_selector`'s held-out top-1 R15, split near / mid / far.
+- **Cost (c):** the person model's ms per sampled frame on the GTX 1060 (CUDA and DirectML) and
+  on the Iris Xe laptop, if it is available. Added hours per game are reported at 2 Hz and 1 Hz.
+  (c) is adoptable only if it adds at most 0.25 h per game on the Iris Xe at its cadence, so it
+  cannot undo the speed work (EXP-BALL-75, EXP-DEV-4/5).
+
+**Adopt rule (fixed now).** An arm replaces B_selB for the next model only if its pooled held-out
+in-frame share beats B_selB's by more than 0.03. If several arms clear it, the highest wins; within
+0.01 of each other, the one with fewer new inputs wins. Per-fold rows are reported. It never
+changes this gate.
+
+**Schedule.**
+- Step 0: CPU, evening of 12-06.
+- Feature code: CPU, 12-06 to 12-07.
+- GPU bursts and person dumps: after `040`, about 12-10 (about 20 GPU-h plus the person pass).
+- Results: about 12-11.
+
+**Result:** pending.
+
+---
+
+## EXP-BALL-79: B's gate arm, chosen on training games: score calibration or B's own selector (pre-declared 2026-12-05 ~13:00)
+
+**Why. B with selector v7 on B's raw scores is not a valid gate arm.** On the dense SPC window
+(g 3397-9382, every 8th frame), the product's `ball_select` (v7) + `plan_camera` + the render
+step's per-frame view were scored on 133 human labels in active play (`tile_policy_sim
+--inframe-policies`). The current model's (hn4) candidates give .918 in frame. B's raw candidates
+give .135, and the trajectory sits at x 6351-7649 while the labelled ball spans x 2357-7274.
+B's scores multiplied by 1.8 give .850. (Found by the tracked-tiles work; .1353 and .8496
+reproduced independently from B's chain-2 grid dump.) v7 was fitted to heatmap-scale scores. On
+that window the per-frame top-1 medians are:
+
+| model | top-1 median | p25-p75 |
+|---|---|---|
+| hn4 | .854 | .83-.89 |
+| C | .734 | .65-.79 |
+| B | .467 | .39-.52 |
+| D | .451 | .36-.62 |
+
+So every box model is off v7's scale. B's gate detections (`gate/chain/B`) are unaffected and
+are reused. Only `ball_select` + `plan_camera` re-run, on CPU. The B (raw + v7) gate rows will be
+scored and reported, but as this known-invalid arm, not as B's verdict.
+
+**Arms (both re-select B's saved gate detections, on CPU):**
+- **B_cal + v7.** Every candidate's score goes through a monotone map onto hn4's scale. The map
+  is quantile matching of B's per-frame top-1 score to hn4's on the same frames (nearest hn4
+  frame, at most 2 apart): 21 quantiles, with (0, 0) and (1, 1) ends, piecewise linear. It is
+  stored as `{"breakpoints": [[raw, cal], ...]}`, `gate/B_cal/score_map.json`.
+- **B_selB.** B's raw scores with EXP-BALL-78's selector: trained only on human labels, on B's
+  candidates on the 12 training games' labelled frames.
+
+**Fit games.** Fairport 05.30 and BU15 06.07. They are the only training games with both a dense
+hn4 dump (`cand_hn4`, stride 4, the calibration reference) and enough human labels: 141 and 143
+in active play. WNY Flash 05.30 also has a dense hn4 dump but only 34 labels, so it is not used.
+B runs on their human-set active play (15 s kickoff guard) at stride 8: 8,515 + 10,262 frames,
+about 10 GPU-hours. In-frame needs dense candidates, for the same reason as the chain 2
+correction. The labels are about one per 400 frames, so short windows hold too few.
+
+**Choice rule (frozen now, before any B gate-game score exists).** Two folds, each leaving one
+fit game out:
+1. Fit the calibration on the other fit game, and train B_selB on the 11 other training games.
+2. Score both arms' in-frame share on the held-out game through the product chain
+   (`tile_policy_sim --inframe-policies`: `ball_select` + `plan_camera` + the render step's view,
+   human labels in active play).
+3. Pool over both folds (about 284 labels), with a Wilson 95% interval for each arm.
+4. **B's gate arm is B_selB only if its pooled in-frame beats B_cal's by more than 0.03. Within
+   ±0.03 the tie rule picks B_cal** (the simpler change: v7 unchanged, one monotone map).
+
+The same runs also report hn4 + v7 and B raw + v7 on the same frames. hn4 + v7 is the regression
+check on this dense path, computed before any GPU was spent: Fairport 05.30, 109 of 141 = .773,
+and BU15 06.07, 73 of 143 = .511 (pooled 182 of 284 = .641). BU15 is well below hn4's .918 on
+the SPC window and below Fairport. It is a game noted before as truncated with a no-play plateau.
+It was then diagnosed on CPU, before 008c (2026-12-05 ~13:30). **It is genuine hn4 + v7 behaviour,
+not a path or label artifact, so BU15 stays unchanged.**
+- **Labels.** Labels and frames line up: 6 of 12 rendered missed frames were checked by eye, and
+  the ball sits under the label at the labelled frame (e.g. g 373, at a player's foot; g 54473,
+  at #5's feet on the near touchline). The field outline matches the touchlines, and the active
+  play is the human-set halves.
+- **Misses.** By band, near 1 of 19 in frame, mid 32 of 53, far 37 of 67, above the far line 3
+  of 4 (Fairport: near 25 of 35). By half, 32 of 61 and 41 of 82. All 70 misses are 100 px or
+  more from the chosen trajectory point. In 25 of them hn4 had a candidate within 30 px of the
+  ball, so the selector picked another candidate. In 45 it had none near the ball, so the
+  detector missed it. hn4 has a candidate near 85 of 143 BU15 labels, against 111 of 141 on
+  Fairport.
+- **Rendered frames.** The selector holds a spurious far-touchline or midfield candidate while
+  the ball is near the camera or by a goal, and the view stays high. Near balls fall below it.
+
+Both arms are scored on the same frames and path, so the comparison stays like for like. After the choice, the gate's calibration is fitted on both fit games and the gate's B_selB is
+trained on all 12 training games. The choice is written to `gate/b_arm/choice.json` with its
+timestamp, before the B_cal and B_selB gate chains run. Both arms' gate rows are scored. The
+frozen primary arm is B's gate verdict, and the other is reported alongside. Runner:
+`gate/b_arm.py` (plan / detect / choose).
+
+**Fallback models.** C and D get the same procedure, frozen here: quantile-matched calibration
+fitted on their own candidates on the same fit games' active play. It runs only if the fallback
+is needed.
+
+**Amendment (2026-12-05 ~19:30, before any result of this experiment exists; Mark, via the
+Orchestrator).** Mark 2026-12-05: the release model must be clean end to end for signing; v7 was
+not trained on clean labels. **B's gate arm is therefore B_selB, whatever the comparison shows.**
+The choice rule above no longer picks the arm. The folds still run, and their pooled rows and the
+pick the original rule would have made go into `choice.json` (`original_rule_pick`), for
+information only. B_cal's gate rows are scored for information only and cannot pass. `b_arm.py
+choose` writes `"primary": "B_selB"`. Recorded in DECISIONS 2026-12-05.
+
+**Amendment 2 (2026-12-05 ~19:53, before any result of this experiment exists; Orchestrator,
+applying Mark's "I want something that will work"): the selector recipe.**
+- **The problem.** The human-only selector recipe (EXP-BALL-73, EXP-BALL-78) trains on candidate
+  dumps of labelled frames only. Its four window features (`cont_p1`, `cont_m1`, `cont_p2`,
+  `cont_m2`) therefore measure the distance to the next labelled frame, not the next detected
+  frame. In the 12 training games' dumps the median gap per game is 8-56 frames on the four
+  densely labelled games, and 292-5,392 on the rest. About 37% of frames have a labelled
+  neighbour within 8 frames, and none at 4, the product's stride. `ball_select` computes the same
+  features over the dense detection grid. Found by a design review; gaps checked on the server.
+- **The rule.** B_selB is built in two recipes:
+  - the current one;
+  - a window knockout: `kill_test_selector --knockouts window`, whose exported keep mask drops
+    the four features at inference too.
+
+  On each fold both are scored through the product path, next to the other arms.
+  **The gate's B_selB uses the knockout, unless the current recipe beats it by more than 0.03
+  pooled fold in-frame.** The knockout wins ties, because it is the same in training and in use by
+  construction. `b_arm.py choose` builds both full selectors, copies the chosen one to
+  `selB/selector_humanonly_B.npz`, and records `selB_recipe` in `choice.json`.
+- **Arm A.** A has no candidates on the fit games, so it has no folds and gets the knockout.
+  `selA/selector_humanonly_A.npz` was rebuilt as the knockout on the same dumps and labels at
+  19:52 on 12-05. It drops exactly the four features, and the export parity is 2.4e-07. The
+  previous file is kept as `selector_humanonly_A_current.npz`. A plumbing run through `ball_select`
+  + `plan_camera` on a fit game completed.
+
+**Amendment 3 (2026-12-05 22:19, before any fold result exists): train/serve parity and guarded
+inputs. These are parity and integrity fixes, not tuning choices.**
+- **Blob size.** The product's `ball_select` passes no blob size to the selector by default
+  (`select_use_blob_size=False`): the selector's size feature reads "unknown" in use. The
+  human-only selectors (EXP-BALL-73 A, EXP-BALL-78 B) were trained on dumps that carry real
+  sizes. Both selectable arms are now trained with `kill_test_selector --size-unknown`, which
+  drops sizes in training as the product does in use. Found by a code review. A_selA (the
+  knockout, 19:52) is rebuilt the same way, on the same dumps and labels: `selB_run.py rebuild
+  --arm A`.
+- **Bound labels.** A selector label file records its dump's sha256 and its game. The game is
+  proven by the dump's own `game_id` (new dumps) and by the dump's GT balls equalling the game's
+  person-made ball labels (all 12 of A's existing dumps match exactly). Training refuses a stale,
+  unbound or empty file, any game outside the 12-game allowlist, and any fold other than 11/1. All
+  three gate games are refused everywhere. Person-made frames must be on the dump grid exactly
+  (no snapping to a nearby frame). On A's 12 dumps, the guarded build gives the same label count
+  per game as before.
+- **Fold scoring.** It scores person-made labels only, on integer counts. The two B_selB recipes
+  must score identical labelled rows, and the recipe rule is "more than 0.03" in exact integer
+  arithmetic. An exact 0.03 tie went to the current recipe under the old float comparison; it
+  now goes to the knockout, as the rule says.
+- **Excluded labels.** The labels the provenance review excludes from training are also left out
+  of the fold scoring truth, through the same exclusion list, with the counts logged. Labels that
+  cannot be traced do not decide the recipe either.
+- **Outputs.** `b_arm.py choose` stages everything under `b_arm/runs/<id>`. It validates the
+  export with the product's loader and publishes the selector and score map atomically, then
+  writes a completion record. Publication is one-shot. The gate items run `b_arm.py verify` before
+  they read anything.
+
+**Amendment 4 (2026-12-06 ~01:20, before any choose result exists): one fixed decoder and device;
+B_cal and hn4_v7 dropped from this round.**
+- **Why.** Hardware (NVDEC) and software decoding can differ in pixels, and CUDA and CPU
+  inference differ in precision paths. Either can flip detections near the 0.05 floor, so arms
+  are comparable only when made with the same decoder and device (review, 2026-12-06).
+- **Fixed and recorded.** Every proposal dump the arms are compared on is made with the software
+  decoder on cuda: `propose --no-hwaccel --device cuda --expect-weights-sha <B ckpt>` (B) and
+  `eval_detector --ckpt --require-cuda --no-hwaccel` (A). The decoder and device are in each dump's
+  production record, and a dump whose record differs is not reused. Each queue item checks its
+  checkpoint's sha256.
+- **hn4's whole-game dumps.** They were made with `dump_game_candidates`' defaults (NVDEC with a
+  software fallback, cuda when available) and record neither the decoder nor the device. They
+  feed only B_cal's score map and the hn4_v7 row, both information only (the pick is B_selB by
+  the 2026-12-05 amendment). This round therefore drops B_cal and hn4_v7: `b_arm.py` reads no
+  hn4 dump, fits and publishes no score map, and scores B_selB, its window knockout and B+v7.
+  A later round re-dumps hn4 on the two fit games with the fixed decoder and device recorded;
+  `hn4_frames` refuses any other dump.
+- **B's gate chains.** The product's detection step decodes in software (PyAV), and each chain
+  logged the CUDA provider in its own process. h1's 10,225 inferences took 8 h, a CUDA rate (CPU
+  measured 8.7 s per frame). These chains stand.
+
+**Amendment 5 (2026-12-06 ~02:50, before any choose result exists): every in-play person label
+on the dump grid; `--device` held out of propose.**
+- **Coverage.** The human-only label build requires every in-play ball frame and every in-play
+  not-visible verdict on the dump's grid. Before, a not-visible verdict counted only inside the
+  ball labels' span, and `eval_detector --gt-frames-only --also-novis` dumped only those. With an
+  explicit span (the arms pass 0..1e9) it now dumps every verdict in that span. On the 12 games
+  this adds 6 in-play verdicts the old dumps left out: Pittsford 05.07 2, Fairport 05.30 1,
+  Irondequoit 1, Cleveland 2. The old dumps of those games are refused and rebuilt.
+- **Device.** Amendment 4's `propose --device cuda` is not passed this round. rfdetr 1.12.1 moves
+  the model to its device on the first predict, after propose's device check. B's dumps record
+  the device propose observes. A's `--require-cuda` stands.
+- **Frame counts.** Before 008b/008c, every segment of the 12 games must hold the frames game.json
+  declares (dry run 2026-12-06: 209 of 209).
+
+**Amendment 6 (2026-12-06 ~04:30, before any comparison runs): binding B's gate chains made
+without a chain record ("evidence+resample"); the release truth rule.**
+- **Why.** Queue item 010 runs B's gate chains with a `gate_run.py` that writes no
+  `chain_inputs.json`, so all six B halves (Spencerport, Niagara, Chili) are unbound. No hash of
+  their inputs was recorded when they were made, so they cannot be checked by comparing digests.
+  B_selB, B_cal and B_heur start from these detections. The old silent "adopt" is removed: an
+  unbound chain is exit 3 unless `bind-legacy` below binds it.
+- **Snapshot.** The sha256 of `B.onnx`, the export's own copy, selector v7, every half clip and
+  its record, every non-video file in `chain\B` and the three `game.json` files, taken read-only at
+  2026-12-06 03:57 (`gate\bundles\legacy_B_inputs_20261206_035711.json`, sha256 7775543C...AB0D;
+  gate repo e30c64a0). It is taken again when 010 ends. Any difference in an input refuses every
+  half that used it.
+- **Evidence (each required, per half).**
+  - The chain log shows ok=True for ball_detect, ball_select and plan_camera.
+  - `detections.json` names `gate\models\B.onnx` and has stride 4 and the clip's n_frames.
+  - Every input file is older than the log's first line, and its size is unchanged.
+  - `B.onnx` has the same sha256 as `models\B_export\rfdetr-small.onnx` (0207b0c1...).
+- **Resample.**
+  - **Frames.** 50 frames per half, drawn from that half's `detections.json` frame keys (sorted)
+    with `numpy.random.default_rng(20261206).choice(keys, 50, replace=False)`, a new generator
+    per half.
+  - **Detector.** Re-detected on the server GPU, after 010 ends and before the gate checkout
+    moves.
+    - Same `B.onnx`, with `CUDAExecutionProvider` required.
+    - Same decode: PyAV, sequential, `bgr24`.
+    - Same detector code: `video_grouper/inference` and `steps/ball_detect.py` are byte-identical
+      between e30c64a0 and the deploy commit (checked; refused otherwise).
+    - Default `BallDetectStepConfig`, and the chain's own `field_polygon.json`.
+- **Tolerance (stated before running).**
+  - **Rule.** Same candidate count per frame. Rows are paired after sorting by score, then x.
+    Each pair must agree to |dx|, |dy| <= 0.5 px (source pixels), |dsize| <= 0.5 px and
+    |dscore| <= 1e-3.
+  - **Why these values.** Same model, runtime and decode: only GPU kernel order differs, about
+    1e-5 relative on logits. A wrong model, clip or frame moves candidates by tens of pixels or
+    more.
+  - **Boundary exception.** A count may differ by rows whose score lies within 1e-3 of the floor
+    (`detect_confidence` 0.1) or of the top-k cut.
+- **Refusal.** Any frame out of tolerance, any missing evidence or any snapshot change: that half
+  is NOT bound and is re-run under the pinned code.
+- **Record.** A bound half's `chain_inputs.json` carries `"bound_by": "evidence+resample"`, the
+  evidence, the sampled frames, the maximum differences and the snapshot hashes. Scores over it
+  show this.
+- **Truth rule (render_gate).** DECISIONS 2026-12-04, as written: "200 frames per game drawn at
+  random (fixed seed) from active play ... Not-visible and out-of-play frames are reported and not
+  scored." A release score needs the 200-frame sample with a verdict on every frame (less frames the
+  exclusion list removes). It scores in-frame over the frames with a ball point. The code had
+  required 200 scorable rows, which a sample with any not-visible verdict can never reach.
+
+**Amendment 6 correction (2026-12-06 ~05:00, before any resample has run).**
+- **Floor and top-k.** The boundary exception's floor and top-k are the detector's own, not the
+  step config's. B's box-query detector logs "floor=0.05 top_k=20" (`detr_detector.SCORE_FLOOR` /
+  `TOP_K`; chain log 2026-12-05 11:42:52), so for B they are 0.05 and 20. The bound record
+  stores them.
+- **Chain start.** It is the `gate_run.log` line "RUN chain_<model>_<half>". The chain log's
+  step lines carry no timestamp. `field_polygon.json` is written by the chain's first step from
+  game.json, so it is exempt from the "older than the start" check. It must still match both
+  snapshots.
+- **Which halves.** 010 yielded at 04:04 after Spencerport, as pre-declared. Niagara and Chili
+  run again as item 009. If the round-5 code is deployed before 009, only Spencerport's two
+  halves are bound this way; otherwise all six are.
+
+**Amendment 6, second correction (2026-12-06 ~08:00, before any resample has run; review round 6).**
+These rules are stricter, not looser.
+- **Snapshots are never merged.** Each chain input (detector, clip and its record, field polygon,
+  game.json, v7) must be in every snapshot with the same bytes and size. Before, a file first
+  seen in a later snapshot became its own baseline.
+- **Outputs are checked too.** field_polygon.json (the chain writes it from game.json as its first
+  step, so it is an output of the chain), detections.json, trajectory.json and camera_path.json must be in
+  the latest snapshot, equal to every snapshot that holds them, equal now, and last written
+  between the chain's "RUN" line and its "EXIT 0" line in `gate_run.log`. A half with no
+  "EXIT 0" line is refused. The 03:57 snapshot predates h2's outputs, because h2 was still
+  running, so they are checked against the later snapshot and the time window.
+- **Frame keys.** The detections' frame map must hold at least 50 keys, each a canonical frame
+  number inside the clip ("12", never "012" or "12.0"). The resample refuses any row with a
+  value that is not a finite number.
+- **Both halves by name.** Every game the model ran on must have h1 and h2, each either recorded
+  by the chain or bound now. A half with no clip or no camera path is refused, never skipped.
+  Any refusal is exit 3; other halves that pass are still bound.
+
+**Amendment 6, third correction (2026-12-06 ~09:45, before any resample has run; review round 7).**
+Stricter again.
+- **Every gate game.** Each of the three gate games must have h1 and h2 for the model, whether
+  or not a chain dir exists. A game the model never ran on is refused, not skipped.
+- **Existing records are checked.** A half that already has chain_inputs.json must still match
+  its inputs and outputs, or it is refused.
+- **No change during the resample.** After the re-detection, every input and output is hashed
+  again; any difference from the snapshot-checked digest refuses the half. The binding records
+  the snapshot-checked digests, never a second read.
+- **The detector is read once.** The resample builds its session from the ONNX bytes whose digest
+  was checked against the snapshots, as the gate's chains now do (training/gate/pinned_chain.py).
+- **Every row is finite.** Every detection row of the half, not only the 50 resampled, must be
+  finite numbers.
+
+**Amendment 7: the fold detection runs at the gate's density (2026-12-06 ~12:40, before 008c has
+run, so before any fold detection, B_cal map or recipe comparison exists; decided by the
+Orchestrator; review round 7).**
+- **Why.** The gate chains detect every 4th frame (the product's `detect_frame_interval=4`). The
+  pre-declared fold detection (008c, `b_arm.py detect`) ran at every 8th. That would have
+  measured the arms, and made the with-window vs knockout recipe choice, on a different candidate
+  density from the one the gate scores.
+- **Change.** 008c's fold detection runs at stride 4 (`b_arm.STRIDE`). This covers
+  `propose --stride`, the plan's frame grid, and the plan and detect records, which name the
+  stride. Everything that follows from it runs on those stride-4 proposals: the B_cal map, the
+  fold in-frame scores and the recipe choice.
+  - The hn4 regression row reads hn4's own stride-4 dump with no subsampling.
+  - Proposals recorded at stride 8 are refused (detect aborts) and never reused.
+  - **Same frames, not just the same density (review round 7, 2026-12-06 ~15:00).** Stride 4
+    alone still left a different phase and window: the fold grid started at the kickoff after a
+    15 s trim (frames 151, 155, ...), while a gate chain detects clip frames 0, 4, 8, ... from the
+    first frame of the segment holding the kickoff (152, 156, ...), and the gate truth has no
+    trim. The fold detection now uses the gate's exact grid (`active_grid(gj, 4, 0.0,
+    "segment")`: no kickoff trim, the gate clip's phase), the plan records it (`ko_guard_s`,
+    `grid_anchor`, a digest of the grid), and fold in-frame scoring checks that B's proposals
+    are exactly that grid (`--expect-grid 4 --grid-anchor segment --ko-guard-s 0`) and are the
+    bytes hashed when it was launched.
+  - **The whole clip, not only its in-play part (review round 8, 2026-12-06 ~14:40).** A gate
+    chain detects every 4th frame of each half's clip, and the clip starts at the first frame
+    of the segment holding the kickoff, so ball_select and plan_camera see frames before the
+    kickoff (650 on Fairport h2 and 1,447 on BU15 h2, by the review's count). The folds now
+    detect on exactly those frames (`active_grid(gj, 4, 0.0, "clip")`: every 4th frame of each
+    half's clip, pre-kickoff and post-whistle included), so a track set up before the kickoff
+    carries into the scored view as it does live. The fold still scores in-play labels only,
+    and now every in-play label inside its clip, including those between the kickoff and the
+    first candidate (`tile_policy_sim.in_play_labels`; before, a bound on the dump's first and
+    last frame dropped them).
+- **Unchanged.** The recipe rule (knockout unless the with-window recipe beats it by more than
+  0.03 pooled fold in-frame, on integer counts over an identical frame set), the fit games and
+  the folds. The 15 s kickoff guard is dropped from the fold frames (above), so they match the
+  gate's own truth window.
+- **What a rehearsal had already shown, and when.** Before this amendment was written, the gate steward ran the
+  whole arm once end to end on a development machine to check the plumbing (05:38-07:23 on 12-06, at
+  the old stride 8). Its data were real fit-game data, but very little of it: three 260-frame
+  segments (780 frames) cut from the Cuyahoga Valley 03.21 home game, with that game's three
+  human ball labels in play. Both "fit games" in the rehearsal were this same clip and the same
+  three labels under two game IDs, so the two folds are one measurement twice. It logged
+  (`b_arm.log`, 07:21-07:22, and its `choice.json`): every arm in frame 3/3 in each fold (B_selB,
+  B_selB_window_ko, B_raw_v7), pooled 6/6 each, and the recipe `window_ko`, chosen because the
+  with-window recipe was not ahead (a tie; the knockout wins ties). The steward saw these lines at the
+  time, before writing this amendment (12:14). They carry no information about either recipe:
+  three labels, all hit by every arm. The amendment does not depend on them in any case. Its
+  rule is to measure on the frames the gate scores, which holds whichever way the result goes,
+  and the recipe rule itself is unchanged.
+- **Status: disclosed, not blind (Orchestrator, 2026-12-06).** This amendment was written after
+  the rehearsal's fold results had been seen, so it is not a blind pre-registration. It is
+  accepted as disclosed: the rehearsal had 3 labels, every arm tied, and it was uninformative.
+- **Operational amendment, 2026-12-06: where the dense fit-game detection runs (a device
+  change, not a method change).** The release score waits on the selector, and the selector
+  waits on the dense detection on the two fit games. On the GPU server (a GTX 1060) that
+  detection is estimated at about 22 h, after the B gate chains finish: Fairport 19,215 frames
+  × 45 tiles and BU15 22,220 × 75, at the rate of this morning's two Spencerport tile runs. It
+  now runs on a second machine's GPU (an RTX 3060 Ti), in its free weekday windows, alongside
+  the gate chains.
+  - **The method is unchanged.** It is the same propose command with the same arguments: the
+    PyTorch checkpoint pinned by digest, 560-px tiles, overlap 64, the whole-clip stride-4
+    grid, software decode, cuda. It runs on the same game.json bytes, so the same frames.
+  - **One GPU for all of it.** Different GPU generations compute differently: Ampere runs
+    cuDNN convolutions in TF32 by default and Pascal in fp32. So scores differ in their low
+    bits, and a candidate at the 0.05 floor can appear on one and not the other. Every fold
+    arm reads the same candidates, so the comparison is valid when ALL of the dense detection
+    comes from one device. It is never mixed across machines.
+  - **No TF32 (Review gate, 2026-12-06).** The folds pick the recipe that the gate then scores on
+    the server's fp32 chain. So the second machine runs propose with `--no-tf32`: full fp32,
+    as on the Pascal card. It undoes rfdetr's import-time `set_float32_matmul_precision("high")`
+    and cuDNN's default TF32. detect passes the same flag (no effect on Pascal), and the import
+    requires it (`DETECT_ARGS`). Results still differ across GPUs in rounding order, but not
+    in precision.
+  - **Windows.** Each window resumes the same run. propose resumes only a dump written by the
+    same producer with the same arguments, and drops a frame cut off mid-write. Each frame's
+    rows depend only on that frame's pixels (each segment decodes on its own, and batches are
+    one frame's tiles), so the resumed run's rows are the rows of one uninterrupted run on that
+    GPU. No chunk files and no merge.
+  - **Import.** `b_arm.py import-detect <dir> <gpu name>` adopts the finished dumps only when
+    each is a complete propose run with detect's arguments (`DETECT_ARGS`), on the server's
+    game.json (`game_json_sha256`) and the server plan's grid (`frames_sha256`), from B's
+    pinned checkpoint, on cuda, from the same recordings by content (each segment's
+    `store_versions.video_identity` sha256, recorded by propose and compared with the server's).
+    It then writes the same inputs and completion records detect
+    writes, plus `B_<gid>.produced_on.json` naming the GPU. Then 008c's `detect` keeps them and
+    `choose` runs as declared.
+- **Known mismatches that remain, disclosed rather than corrected:**
+  - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
+    candidates at the human-labelled frames of the 12 training games (008b,
+    `propose --frames gt`). Their spacing, measured on the server 2026-12-06 (3022 frames): gap
+    p10/50/90 = 8/56/712 frames. 3% are within 4 frames, 37% within 8 (nearly all exactly 8),
+    44% are over 100. The window features (cont_p1/m1/p2/m2) are scaled to metres per frame, but
+    at the gate every neighbour is 4 frames away, a spacing training rarely sees. The knockout
+    recipe, which drops them, stays the default.
+  - **persistence and pct_depth depend on the frame set.** They are computed over the dump's
+    frames: sparse labelled frames across a game in training, a dense stride-4 half at the gate.
+    Not measured.
+  - **v7 is pre-existing.** v7 was trained on stride-8 dumps and runs at stride 4 in every v7 arm
+    (B, B_cal, the champion). This predates the gate; the `ef` normalisation was added for it.
+- **Cost.** 008c's detection is about twice the declared GPU time. It is timed when it runs, and
+  the gate ETA is updated from the measurement.
+
+**Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
+about 02:00-04:00 on 12-06).
+
+---
+
+## EXP-BALL-78: a selector trained only on human labels, on B's candidates (pre-declared 2026-12-05)
+
+**Why.** The gate runs B with the current selector (v7), which was not trained on clean labels and
+was fitted to another detector's candidates (see EXP-BALL-73). B's scores are distributed
+differently from the heatmap models', so v7 may rank B's candidates poorly. B's top-1 (dense SPC
+window R15m .619) sits far below its candidate ceiling (.963), so the choice among candidates is
+where B loses the ball.
+
+**Method.** EXP-BALL-73's recipe, with the detector swapped. B's gate checkpoint
+(`gate/B_final`, EXP-BALL-74's choice) proposes candidates on every human-labelled frame (balls and
+not-visible) of the same 12 training games, with chain 2's tile geometry (560 px tiles, floor 0.05).
+Then `eval_detector --cands-jsonl --gt-frames-only --also-novis --dump-cands`, then
+`build_selector_labels --human-only`, `kill_test_selector` (v7's recipe), and `export_ball_selector`.
+Held out as in EXP-BALL-73. The selector's held-out diagnostics use B's own dumps from item 012
+(dense SPC stride-8 window and SPC-18k). About 1.5 GPU-hours (queue item 013).
+
+**Measure (pre-declared).** Primary: the release gate on the three gate games. B's gate-chain
+detections are re-selected with this selector (`gate_run.py B_selB`: ball_select and plan_camera
+only, the same detections; queue item 014) and scored like every gate model. **Superseded
+2026-12-05 ~13:00 by EXP-BALL-79:** B with v7 on raw scores is not a valid arm, so this
+selector is compared with B_cal + v7 on held-out training games, and that rule picks B's gate
+arm before any gate score exists. The adopt rule below was the original wording:
+**Adopt** this selector with B if its pooled in-frame share is at least B with v7's. The pooled Wilson lower bound against
+0.90 decides whether B_selB passes the gate, as for any model. **Amended 2026-12-05 (Mark):** B_selB
+is B's gate arm (EXP-BALL-79's amendment). It passes when its pooled in-frame point estimate over the
+three gate games is at least 0.90 (DECISIONS 2026-12-05); the Wilson interval is reported only. `kill_test_selector`'s held-out rows
+are reported as diagnostics only. If it loses, B ships with v7 only if B with v7 passes. v7's
+labelling provenance is then recorded as a known gap, as in EXP-BALL-73.
+
+**Result:** pending.
+
+---
+
+## EXP-BALL-74: train arm B (RF-DETR Small, clean labels) to convergence before the release gate (pre-declared 2026-12-04)
+
+**Why.** In chain 2, arm B beat every other arm on every Spencerport instrument after only about
+3 epochs. Its training stopped at the chain's equal 90-minute cap (val EMA mAP50 .200, .257, .303,
+.291 at epochs 0-3). Detector + tracker R5m/R10m/R15m on the dense SPC stride-8 window:
+.597/.701/.784 against the current model's .269/.373/.433. (The SPC-18k tracker figures first quoted
+here, .536/.655/.723 against .293/.385/.476, came from labelled-frames-only runs, where tracker rows
+are not meaningful. See the chain 2 correction.) Gating an undertrained B
+would spend about 50 GPU-hours on a model that is not finished.
+
+**Run (pre-declared).** Same tiles (`tiles_link`), variant (Small, 512), batch 4 x accum 4, lr
+1e-4, val set and seed as chain 2's B. Fresh start. Budget 40 epochs (about 18 min each on the
+GTX 1060, so at most about 12 h). Early stop on val mAP50-95 (rfdetr's default monitor), patience
+5 epochs, min delta 0.001.
+
+**Converged** = the early stop fires inside the budget. If the budget runs out first, B is
+reported as not converged and its best EMA checkpoint still goes to the gate, flagged.
+
+**Then.** Same three detector-tier instruments and the stride-8 window as chain 2, so the change
+from 3 epochs is measured. The best EMA checkpoint is exported to ONNX at 512 and gated through the
+product chain. The product's box-query detector reproduces chain 2's geometry for B: 560 px
+native-resolution tiles over the field band, resized to 512, floor 0.05, 12 px merge, top 20.
+On CPU it matches all 40 of B's top-5 PyTorch candidates on 8 Spencerport frames within 3 px
+(median 0.09 px; confidence within 0.031).
+
+**Result (2026-12-05 11:40): converged; the gate uses stage 1's epoch 18.**
+
+| run | best val EMA mAP50-95 | at epoch | last epoch |
+|---|---|---|---|
+| **stage 1** (`gate/B_conv`) | **0.1292** | 18 | 23 (early stop) |
+| stage 2, LR / 10 (`gate/B_conv2`) | 0.1240 | 1 | 6 (early stop) |
+| chain 2's B (`cleanlab/arms/B_rfdetr_small`) | 0.1159 | 2 | 3 (time cap) |
+
+- Stage 1 climbed 0.1085, 0.1104, 0.1184, 0.1213 to 0.1292 at epoch 18, then stopped after 5 flat
+  epochs. Stage 2 stopped inside its budget, so B is converged by the pre-declared definition.
+- The 10x LR drop did not help. Every stage-2 epoch (0.120 to 0.124) sat below stage 1's best.
+- Stage 1's epoch 18 beats chain 2's 3-epoch B by +0.013 val mAP50-95. Whether that helps on the
+  pitch is measured by item 012, B on chain 2's instruments.
+- Export: `gate/models/B.onnx` was exported from that checkpoint at 512. Torch against ONNX: 10 of
+  10 top-5 candidates within 3 px and 0.05 confidence.
+- Speed on the GTX 1060 with DirectML: 2,860 ms per 4K frame (60 tiles, 42 ms per tile, peak
+  539 MB). On CUDA it was 1,755 ms. The ship requirement is about 1.1 s per detected frame on a
+  laptop without a dedicated GPU, so B at this size is about 2.6x too slow even on the 1060. Speed
+  is a separate track (EXP-DEV-3, EXP-BALL-75/76); the gate measures accuracy first.
+
+
+**Checkpoint rule (pre-declared 2026-12-05, before epoch 6's metric; Orchestrator).** Chain 2's B
+peaked at val mAP50-95 0.116 (epoch 2), on the same val set. If this run ends with its best val
+mAP50-95 below that, the gate uses whichever of the two checkpoints has the higher val mAP50-95
+(chain 2's `arms\B_rfdetr_small\checkpoint_best_ema.pth`, or this run's). The ONNX export and
+parity step follow the chosen checkpoint, and the write-up says which one it was. Status at the
+time of writing: epochs 0-5 gave 0.075, 0.088, 0.1085, 0.1084, 0.105, and epoch 6 was running.
+
+**LR schedule finding and stage 2 (pre-declared 2026-12-05 ~03:55, before epoch 6's metric).**
+This run uses rfdetr 1.12.1's managed `step` schedule with no `lr_drop` set. The default is
+`lr_drop = 100` epochs, past the 40-epoch budget. No warm-up, so the LR is a constant 1e-4 (encoder
+1.5e-4) for the whole run, confirmed per epoch in `metrics.csv` (`train/lr` 1e-4, epochs 0-5).
+The step schedule's only decay is 10x at `lr_drop`. A plateau at a constant LR is therefore not
+convergence, and stopping early would skip the decay that usually gives the last gain.
+
+Fix (the Orchestrator's second option: move the drop to the plateau):
+- **Stage 1** is this run as it stands. Its early stop marks the plateau.
+- **Stage 2** fine-tunes from stage 1's best EMA checkpoint at a tenth of the LR: 1e-5, encoder
+  1.5e-5. That is the same 10x decay the step schedule would have applied. Same tiles and val set,
+  patience 5, min delta 0.001, budget 15 epochs.
+- **Converged** means stage 2's early stop fires inside its budget.
+- **Gate checkpoint:** stage 1's best, stage 2's best and chain 2's B are ranked by best val
+  `val/mAP_50_95` on the same val set. The highest goes to the gate, and that extends the checkpoint
+  rule above. The write-up names the chosen checkpoint and all three values.
+- **Ranking metric (amended about 04:00, still before epoch 6's metric).** Each run saves
+  `checkpoint_best_ema.pth`, chosen by the EMA model's val mAP, and that file is what would ship.
+  So the three runs are ranked by their best `val/ema_mAP_50_95`, the number that belongs to the
+  saved file. `val/mAP_50_95` is reported next to it. This also replaces `val/mAP_50_95` in the
+  checkpoint rule above (chain 2's 0.116 is the non-EMA number).
+---
+
+## EXP-DEV-5: where a game's time goes end to end on an integrated-GPU laptop, and what overlapping work on the decoded frame buys (pre-declared and run 2026-12-05): detection is GPU-bound; the render was 5.1 h and drops to 0.85 h
+
+**Question (Mark):** "Can we stream/use libraries/do multiple operations on the decoded frame? How
+do we speed this up?" The target is DECISIONS 2026-12-04 (a 90-minute game in about 8 h on a laptop
+with no dedicated GPU). EXP-DEV-4 owns what one frame of tiles costs and EXP-BALL-75 owns which
+tiles run. This experiment owns everything around them: decode, colour conversion, tiling, upload,
+post-processing, selection, camera planning and the render, and whether those can share or overlap
+work.
+
+**Machine:** the same i7-1270P / Iris Xe laptop as EXP-DEV-4 (on mains, same venv: OpenVINO 2026.5,
+PyAV 19.0.2, whose FFmpeg has the d3d11va and qsv hwaccels). **Model:** B's 3-epoch checkpoint as
+EXP-DEV-4's static batch-4 export (`b4.onnx`, the weights behind `gate/models/b_dev`). **Clip:** a
+real 5-minute 8K HEVC segment of Spencerport gold 2 (2026-05-31, 7680x2160, 19.5 fps, 20 Mbps,
+`RecM09_..._101244`, first half), not the 10 s bench clip.
+
+**What the code does today (read before measuring):** the homegrown preset decodes the whole game in
+`ball_detect` (every frame converted to BGR, though 3 of 4 are skipped at stride 4) and again in
+`render` (every frame to RGB, CPU remap, libx264 1080p). Both run as a single serial loop with
+PyAV's default decoder threading. `stitch_correct`, when the install has a stitch profile, adds a
+third full decode and an 8K re-encode. `field_detect` (7 frames) and `phase_detect` (one seek every
+12 s) each decode a small part.
+
+**Measurements.** Each is wall-clock plus CPU utilisation: process CPU seconds over wall seconds,
+out of 16 logical cores. GPU utilisation comes from the Windows GPU-engine counters. A game hour is
+70,200 frames; a 90-min game is 105,300 frames, 26,325 detected at stride 4 and 13,163 at stride 8.
+1. **Stage profile,** per frame and per game hour:
+   - decode, with the decoder threading the product sets and with frame threads;
+   - colour conversion, on every frame and on sampled frames only;
+   - tiling, upload, inference (EXP-DEV-4's stack) and post-processing;
+   - `ball_select` and `plan_camera` on a whole-game candidates file;
+   - the render: decode, conversion, warp (cv2 and OpenCL), encode (libx264 and the hardware H.264
+     encoders);
+   - `stitch_correct`'s 8K re-encode, when enabled.
+2. **Hardware HEVC decode** on the Iris Xe through PyAV (d3d11va, qsv), with frames to system memory
+   as NV12, against software decode. Reported: decode fps for 8K and the CPU it frees. Then end to
+   end, seconds per detected frame at 12 and 60 tiles (stride 4), for three inputs:
+   - (a) EXP-DEV-4's stack: software decode, RGB conversion, CPU tiling;
+   - (b) the same without the full-frame RGB conversion: tiles cut from the decoder's own YUV planes
+     and converted in the GPU graph;
+   - (c) hardware decode feeding (b).
+
+   Zero-copy GPU frames (OpenVINO remote tensors) are checked for reachability from Python on
+   Windows. On an iGPU the "upload" is a copy within the same DRAM, so its cost is measured, not
+   assumed.
+3. **Overlap:** decode, tile preparation and inference on separate threads (as in EXP-DEV-4's
+   bench); decoder and OpenVINO thread and stream counts; whether the render can share the detection
+   decode.
+
+**Shared decode, assessed on numbers.** A render needs the camera path, which `ball_select` (a
+whole-game Viterbi + RTS smoother) and `plan_camera` produce only after detection. A lookahead
+buffer is costed in RAM (decoded 8K frames held for the lookahead) against the 6 GB budget. A
+two-pass design is costed as the second decode's measured cost.
+
+**Adopt rule (fixed before any run).** A change is adopted if it lowers the measured end-to-end time
+per detected frame (or the render's per frame) by at least 5% and either:
+- leaves detection output identical (candidates within 1 px and 0.01 score of the reference on the
+  same frames; colour conversion in the graph is checked this way), or
+- leaves the render visually the same (for encoder changes: same bitrate, checked by eye on saved
+  frames).
+
+Reported: each stage's time per game hour, each change's measured gain, and the projected hours per
+90-minute game with tracked tiles (10-14) at stride 4 and 8 (detection plus render plus selection
+and planning).
+
+**Tool:** `training/cli/tile_runtime_bench.py`: new subcommands `decode` and `render`, and `e2e`
+options for the YUV and hardware-decode inputs.
+
+**Result (2026-12-05, all measured on this laptop, the Spencerport segment unless stated).**
+
+**1. Stage profile.** Per frame, and per game hour (70,200 frames; 17,550 detected at stride 4):
+
+| stage | how it runs | per frame | per game hour | CPU |
+|---|---|---|---|---|
+| decode, 8K HEVC | product default (PyAV slice threads) | 61.7 ms | 1.20 h | 0.7 cores |
+| | frame threads (`thread_type AUTO`) | 25.0 ms | 0.49 h | 1.2 |
+| | d3d11va, every frame to system memory | 22.5 ms | 0.44 h | 0.08 |
+| | d3d11va, frames left on the GPU, every 4th downloaded | 11.6 ms | 0.23 h | 0.2 |
+| | d3d11va, nothing downloaded (decode alone) | 4.1 ms | 0.08 h | 0.07 |
+| colour conversion | BGR on every frame (product `ball_detect`) | +7.7 ms (slice) | +0.15 h | |
+| | on sampled frames only | ~0 (hidden) | | |
+| tiling + upload (uint8 tiles) | prep thread, 12 / 60 tiles | 11 / 50 ms per detected frame | 0.05 / 0.24 h | overlapped |
+| inference (EXP-DEV-4 stack) | 12 / 60 tiles | 0.74-0.80 / 3.6-3.9 s per detected frame | 3.6 / 18 h | GPU-bound |
+| post-processing (decode + merge) | callback, 12 / 60 tiles | 2 / 11 ms per detected frame | 0.01 / 0.05 h | |
+| `ball_select` + `plan_camera` | synthetic whole game, 26,325 frames x 20 candidates, learned selector | 104 s + 3 s per 90-min game | 0.02 h | 0.7 |
+| `phase_detect` sampling decode | seek every 12 s, decode to target (person model not counted) | 1.07 s per sample | 0.09 h | |
+| render, product (`_render_video`, cv2) | serial: decode 82 + encode (libx264) 44 + warp 12 + RGB in/out 11 ms | 175 ms | 3.41 h | 1.4 |
+| `stitch_correct` (only with a stitch profile) | 8K re-encode, libx265 at the source bitrate | 459 ms (encode alone) | 8.9 h | 7.0 |
+| | the same, hevc_qsv | 52 ms | 1.0 h | 0.1 |
+
+- **The game is decoded twice in full** (`ball_detect`, then `render`), three times with a stitch
+  profile, plus `phase_detect`'s 450 seeks.
+- **Measured product baseline:** `detect_video_candidates` with B batch 1 on DirectML runs 10.19 s
+  per detected frame at 60 tiles (74 h per game). The render is 175 ms per frame (5.1 h per game).
+  Both run decode serially with inference or warp; `ball_detect` converts all 4 frames to BGR for
+  the 1 it runs.
+
+**2. Hardware decode.** PyAV's own d3d11va hwaccel decodes this stream; nothing beyond PyAV is
+needed. (qsv as an hwaccel finds no compatible stream; `hevc_qsv` as an encoder works.)
+- Frames to system memory: 44.5 fps at 0.08 cores, against 40 fps on 1.2 cores for frame-threaded
+  software. Most of that is the download: left on the GPU, the decode alone runs at 245 fps.
+- Candidates are identical with hardware and software decode.
+- **End to end, seconds per detected frame (stride 4, the EXP-DEV-4 stack):**
+
+| input | 12 tiles | 60 tiles | CPU (12 tiles) |
+|---|---|---|---|
+| (a) software frame-threaded decode, RGB, CPU tiling | 0.744 / 0.762 | 3.67 / 3.91 | 0.8 cores |
+| (b) software decode, YUV planes tiled, RGB in the GPU graph | 0.805 / 0.750 | | 0.6-0.9 |
+| (c) d3d11va + (b) (NV12) | 0.755 / 0.743 | 3.66 | 0.37 |
+| d3d11va, RGB | 0.750 / 0.759 | 3.62 | 0.44-0.55 |
+
+- **Not adopted for detection:** every input runs within noise of (a). Detection is GPU-bound at
+  64 ms per tile; decode (0.12-0.22 s busy per detected frame) is hidden behind inference on its
+  own thread. Hardware decode frees about 0.5 core and nothing else.
+- YUV in the graph also fails the identity check against RGB: median score -0.009, max 0.06,
+  2.6 px (a colour-matrix difference).
+- **Zero-copy GPU frames are not reachable from Python on Windows.** PyAV's GPU-resident d3d11
+  frames have no DLPack or handle. OpenVINO's Python API offers only `VAContext` (Linux VA-API) for
+  shared surfaces. On this iGPU, system memory and "GPU memory" are the same DRAM anyway.
+
+**3. Overlap on the decoded frame.**
+- **Detection:** decode, tile prep and inference on separate threads (EXP-DEV-4's bench) is what
+  hides decode. The product's serial loop pays 4 x 69 ms = 0.28 s of decode + BGR per detected frame
+  on top of inference (about 2 h per game at stride 4).
+- **Render (adopted; this is the big gain).** Same geometry and warp (`_frame_view`,
+  `_project_maps`), 400 frames:
+
+| render | ms per frame | h per 90-min game | CPU |
+|---|---|---|---|
+| product (serial, slice decode, RGB, cv2 remap, libx264) | 175 | 5.1 | 1.4 |
+| threads: decode / warp / encode, frame-threaded decode, libx264 | 71 | 2.1 | 5.9 |
+| + h264_qsv encode | 44-51 | 1.3-1.5 | 2.6-3.9 |
+| + warp the YUV planes directly (no RGB round trip) | 35-37 | 1.0-1.1 | 2.8-3.8 |
+| **+ d3d11va decode** (d3d11va + YUV warp + h264_qsv, 1-2 warp threads) | **28-30** | **0.82-0.87** | **1.5-2.5** |
+
+  - **Quality:** PSNR against a lossless render of the product warp is 33.6 dB for libx264
+    (product), 35.5 dB for h264_qsv and 34.9 dB for h264_qsv with the YUV warp. The YUV warp alone
+    is 42.9 dB from the RGB warp. All are at 8 Mbps.
+  - By eye: same framing; libx264 keeps slightly more grass grain.
+  - Vertical-stack comparison (top product, bottom adopted):
+    `G:\pipeline_work\test\dev5\dev5_render_compare.mp4` on the server.
+  - Moving the RGB conversion into the warp threads made it slower (60 ms): it contends for the
+    GIL. The conversion stays on the decode thread, or (better) disappears with the YUV warp.
+- **Running the render alongside detection** (a chunked selection would allow it): detection slows
+  0.75 to 1.12 s per frame (0.67x), the render to about 0.54x. They share the package power, memory
+  bandwidth and media engine. That saves about 0.3 h per game (under 5%), so it is not adopted.
+- **One shared decode for detection and render is not worth it.**
+  - A lookahead buffer costs 22 MB per held 8K frame (measured), so 1 GB holds 2.3 s of video and
+    6 GB holds 14 s. `ball_select` is a whole-game Viterbi + RTS smoother, so no bounded lookahead
+    reproduces it.
+  - The second decode costs 0.08-0.44 h per game hour with d3d11va; the shared design would save
+    at most that.
+  - A two-pass design (detect, select, plan, then render with a hardware decode) is the cheap one.
+- **`stitch_correct`, when enabled, should not re-encode the game.** Its per-row dx shift can be
+  folded into the render's warp map and into the tile cut; that is no extra decode and no 8K encode.
+  With the re-encode kept, hevc_qsv takes it from about 13.4 h to 1.5 h per game. Whether customer
+  installs have a profile is not measured here.
+
+**Backfill (Mark: "go back a few frames if we miss a ball"; asked via the orchestrator).** Making
+the last K (4-12) skipped frames available again after a miss. GOP is 20 frames (1 s), no B-frames.
+- **(a) Ring buffer of decoded frames:** holding references, with no copy.
+  - RAM: +0.26 GB for 12 full 8K frames (22 MB each, measured). The field band alone would need a
+    copy per frame, about 17 MB each.
+  - Cost per backfilled frame: no decode, only the tile cut or conversion (6-20 ms) plus inference.
+  - **Recommended.**
+- **(b) Packets kept (5 MB for 2 GOPs), re-decoded from the previous keyframe by a second decoder.**
+  - Each miss decodes 14-21 frames.
+  - Per miss: d3d11va 0.50 / 0.59 / 0.67 s; frame-threaded software 0.67 / 0.79 / 0.88 s; slice
+    0.76 / 1.11 / 1.24 s (K = 4 / 8 / 12).
+  - That is 0.055-0.19 s per backfilled frame.
+- **(c) Frames held on the GPU (d3d11va, `is_hw_owned`):**
+  - 12 frames hold fine; the decoder's surface pool runs out at about 20.
+  - Same DRAM as (a).
+  - OpenVINO can't take them from Python, so each backfilled frame needs a 36-40 ms download.
+  - No gain over (a).
+
+**Projected hours per 90-minute game.** Adopted stack: EXP-DEV-4's detection (threaded decode)
+plus the adopted render, sequential, plus selection and planning (0.03 h) and `phase_detect`'s
+decode (0.13 h; its person model is not measured). Tracked tiles at 10-12 run as 12 (0.74-0.85 s per
+detected frame, this experiment and EXP-DEV-4). At 14 they run as 16 (1.09-1.21 s, EXP-DEV-4).
+
+| | detection | render | total, stride 4 | total, stride 8 |
+|---|---|---|---|---|
+| product today, full frame (measured parts) | 74 h | 5.1 h | ~80 h | ~43 h |
+| adopted, 10-12 tracked tiles | 5.4-6.2 h (s4), 2.7-3.1 h (s8) | 0.85 h | **6.4-7.2 h** | **3.7-4.1 h** |
+| adopted, 14 tracked tiles (runs as 16) | 8.0-8.9 h (s4), 4.0-4.4 h (s8) | 0.85 h | **9.0-9.9 h** | **5.0-5.4 h** |
+
+**Conclusions:**
+1. **Detection time is GPU inference (64 ms per tile).** Decode, conversion, tiling, upload and
+   post-processing are hidden behind it once decode runs on its own thread. Hardware decode and YUV
+   tiles only free CPU. The levers stay with EXP-DEV-4 (batching) and EXP-BALL-75 (fewer tiles).
+2. **The render was the hidden cost:** 5.1 h per game, more than half the 8 h budget.
+   - Adopted for the product: d3d11va decode, the warp done on the YUV planes, h264_qsv encode, and
+     decode / warp / encode on separate threads. That takes 175 ms to 28-30 ms per frame (0.85 h per
+     game) at equal or better PSNR.
+   - Each step needs a hard failure, not a silent fallback, when the GPU path is missing (a
+     no-Intel-GPU laptop falls back to frame threads + libx264, measured at 71 ms).
+3. **`ball_detect`'s loop** should decode on its own thread with frame threads (or d3d11va) and
+   convert only sampled frames: 0.28 s per detected frame, about 2 h per game at stride 4.
+4. **8 h is projected, if tracked tiles hold in frame (EXP-BALL-75, not yet measured), at stride 4
+   with 10-12 tracked tiles (6.4-7.2 h), and at stride 8 with up to 14 (5.0-5.4 h).** 14 tiles at stride 4 (9.0-9.9 h) misses it.
+5. **Backfill:** a ring of the last 12 decoded frames, +0.26 GB.
+6. `stitch_correct` with a profile would cost 13.4 h per game as built. Fold the shift into the
+   render map and the tiles instead.
+
+---
+
+## EXP-DEV-4: running B's tiles more efficiently on an integrated-GPU laptop (pre-declared and run 2026-12-05): batching and on-GPU pre-processing give 1.5x; 8 h needs tracked tiles too
+
+**Question (Mark):** "I'm more worried about inference time per frame - can you run other
+experiments using the original B model locally to see if we can improve inference time by using
+the model on tiles more efficiently?" The target is DECISIONS 2026-12-04: a 90-minute game in about
+8 h on a laptop with no dedicated GPU, about 1.1 s per detected frame all in. The machine is that
+laptop: i7-1270P, Iris Xe (96 EU), 32 GB, no NPU, on mains power, High performance plan.
+EXP-BALL-75 owns which tiles run (tracked tiles, near-tile routing); this experiment owns what one
+tile, or one frame's worth of tiles, costs.
+
+**Model.** B's 3-epoch EMA checkpoint (the one behind `gate/models/b_dev`, written 2026-12-04
+20:07), at RF-DETR Small 512. Every variant is exported from that checkpoint, so the accuracy
+deltas are paired. Speed does not depend on training.
+
+**Measurements.** Each is reported as **ms per frame at 60-tile equivalent** (the product geometry:
+the field band in 560 px tiles, overlap 64, each resized to 512; 60 tiles on the bench frame),
+median over at least 5 frames after 2 warm-up frames, on the Iris Xe and on the CPU where it
+applies:
+1. **Runtime and precision on the Iris Xe:** OpenVINO GPU fp16 and fp32; ONNX Runtime DirectML;
+   ONNX Runtime with the OpenVINO EP (if a wheel for this Python exists).
+2. **Batching and pipelining:** batch 1/2/4/8/16; asynchronous inference with several requests in
+   flight; the CPU and the GPU running tiles at the same time.
+3. **int8 that compiles on the iGPU:** NNCF settings that avoid the failing 1x1-convolution
+   pattern (weight-only compression; excluding those layers from quantization; other presets).
+4. **Tile geometry:** non-square strips (one input per row of tiles, e.g. 512x1536 or 640x2048),
+   if the model exports at those shapes; less overlap; a smaller input (448, 384) with native-scale
+   tiles; tiles that do not meet the field polygon are dropped.
+5. **Model side:** fewer decoder queries (300 to 100 or 50) and fewer decoder layers at export;
+   no post-processing on tiles with nothing above the floor.
+6. **End to end on this laptop:** PyAV HEVC decode of 8K frames, tiling, inference and
+   post-processing, overlapped, for the real seconds per detected frame.
+
+**Accuracy instruments (paired against fp32 at the product geometry, same checkpoint):**
+- **Tile set** (for 1-3 and 5): the 400 validation tiles EXP-DEV-3 used (even image ids, all
+  with a ball), each 560 px tile resized to the input. Top-1 and top-5 within 10 px at the product
+  floor .05.
+- **Frame set** (for 4, and for the final stack): 300 frames of Spencerport gold 2 (2026-05-31,
+  held out of B's training), spread evenly over its human ball labels inside the field band. Each
+  frame is cut and merged the way the variant does it (`detr_detector.merge`, 12 px, top 20). Top-1
+  and top-5 within 10 px of the label.
+
+**Adopt rule (fixed before any run).** A change is adopted if it is faster and loses at most 1
+point of top-5 (and is reported with its top-1) on its instrument against the fp32 reference. The
+best combined stack is the adopted changes together, re-measured together on the frame set and on
+the bench frame. Reported: ms per frame on the Iris Xe, and hours per 90-minute game at stride 4
+(26,285 detected frames) and stride 8 (13,143), full frame and with EXP-BALL-75's tracked-tile
+reduction (about 10-14 tiles per frame), using the end-to-end per-frame cost, not inference alone.
+
+**Tool:** `training/cli/tile_runtime_bench.py` (`export`, `frames`, `acc`, `e2e`). OpenVINO 2026.5,
+ONNX Runtime 1.24, rfdetr 1.12.1. Per-inference times are medians after a 4 s warm-up. The first
+run after the GPU idles reads up to 2x slow, so short warm-ups overstate the cost. EXP-DEV-3's "91 ms"
+was close to warm.
+
+**Result 1: runtime, precision, batching (Iris Xe unless stated, ms per 512 tile).**
+
+| setting | ms per tile | per frame (60 tiles) | tile-set top-1 / top-5 |
+|---|---|---|---|
+| fp32 reference (OV CPU or GPU f32) | 145 (GPU f32) | 8.7 s | .533 / .683 |
+| OV GPU fp16, batch 1 (the product today, through OV) | 87-88 | 5.2 s | .538 / .683 |
+| OV GPU fp16, 2 or 4 async requests, batch 1 | 81-88 | 4.9-5.3 s | |
+| **OV GPU fp16, batch 4** (static batch at export) | **63-65** | **3.8 s** | same graph |
+| batch 2 / 8 / 16 | 68 / 64 / 68 | | |
+| ORT + OpenVINO EP, GPU FP16, batch 4 | 65 | 3.9 s | |
+| ORT DirectML, batch 1 / 4 | 155 / 161 | 9.3 s | |
+| weight-only int8 (NNCF), GPU fp16 | 92 | 5.5 s | .530 / .673 |
+| int8 (NNCF PTQ, projector 1x1 convs left in float), GPU fp16 | 70 | | **.003 / .003 (broken)** |
+| same int8, GPU f32 | 112 | | .528 / .665 |
+| same int8, CPU | | | .528 / .680 |
+| GPU fp16 batch 4 + CPU int8 (4 or 8 threads) at once | 66-68 combined | | |
+
+- **Batching is the runtime lever: 87 to 64 ms per tile (-27%), at no accuracy cost** (same
+  weights, same graph). It needs a static-batch export; OpenVINO cannot reshape this graph's batch
+  (the class-token concat is batch 1).
+- **fp16 costs nothing:** frame set top-5 .397 against fp32 .390 (+2 frames, -0).
+- **int8 does not help on the Iris Xe.** Leaving the projector's 1x1 convolutions in float
+  avoids EXP-DEV-3's compile failure (`ConvertWeightCompressedConv1x1ToMatmul`), but the model is
+  no faster than fp16 (70 against 65 ms). With fp16 activations its output is garbage, and with fp32
+  activations it is as slow as fp32. Weight-only int8 is slower. Calibrating took 43 min on the CPU,
+  so the broken layer was not narrowed down: even when it works, it is not faster.
+- **The CPU and the iGPU do not add up.** They share the package's power and memory bandwidth: with
+  the CPU running int8 tiles, the GPU slows from 65 to 77-88 ms, for 66-68 ms per tile combined.
+- **Fewer decoder queries or layers buy nothing:** 300 to 100 or 50 queries 84-86 ms, 3 to 1 or 2
+  layers 83-90 ms, against 84-88 (batch 1). The ViT backbone is the cost.
+- **ORT's OpenVINO EP matches native OpenVINO,** but on Windows it silently runs on the CPU (1.4 s
+  per tile, provider list "CPU" only) unless `onnxruntime.tools.add_openvino_win_libs` puts the
+  OpenVINO DLLs on the path. Any product use must hard-fail on that fallback.
+
+**Result 2: cost scales with input pixels.** At batch 4: 512 px 63 ms, 448 px 48, 384 px 37, which
+is about 0.24 µs per input pixel at every size. Strips are no cheaper per pixel (batch 1: 512x1024
+168 ms, 512x1536 316, 512x2048 447, 640x2048 583, against 2 x 84, 3 x 84, 4 x 84). So the only geometry
+levers are fewer tiles or a lower scale.
+
+**Result 3: geometry on the frame set** (300 Spencerport frames, fp16, top-1 and top-5 within 10 px;
+lost/gained = frames whose top-5 hit changed against fp32):
+
+| geometry | tiles | top-1 | top-5 | lost / gained | top-5 within 20 px |
+|---|---|---|---|---|---|
+| fp32, product (560, overlap 64, 15 x 4) | 60 | .220 | .390 | | .480 |
+| fp16, product, resize + normalise on the GPU | 60 | .220 | .390 | 0 / 0 | .477 |
+| control: 15 x 4 spread evenly (same count, other placement) | 60 | .200 | .387 | 14 / 13 | .473 |
+| 14 x 4, polygon filter | 54 | .233 | .363 | 18 / 10 | .447 |
+| 16 x 3 | 48 | .233 | .367 | 16 / 9 | .457 |
+| 14 x 3 (fit, overlap >= 48; band 1579 px tall) | 42 | .220 | .363 | 16 / 8 | .447 |
+| 14 x 3, polygon filter | 40 | .220 | .363 | 16 / 8 | .447 |
+| 640 px tiles to 512 (scale 0.8), 12 x 3 | 36 | .230 | .347 | 20 / 7 | .430 |
+| 560 px tiles to 448 (scale 0.8), product grid | 60 (77% of the pixels) | .210 | .353 | 17 / 6 | .437 |
+
+- **No geometry change meets the adopt rule.** Every one loses 2.3-4.3 points of top-5, while
+  top-1 holds or rises. The placement control shows the churn is large (27 of 300 frames change
+  either way at equal tile count, net 0). The fewer-tile settings all net -7 or -8 frames, and scale 0.8 nets -11 to -13 (42 tiles:
+  16 against 8, p about 0.15 alone, but every variant points the same way).
+- The product tiler spends a fourth row of tiles on 27 px of band (1579 px tall against
+  3 x 496 + 64). An even 3-row fit covers it with 42 tiles at about 50 px overlap, but loses the
+  2.7 points above. The polygon filter drops only 2-3 tiles on this game, the bands being mostly field.
+- Scale 0.8 (both ways) loses more (3.7-4.3 points). It is not a lever.
+
+**Result 4: end to end on this laptop** (PyAV HEVC 8K decode of every frame, tiling, inference,
+merge; threads overlap; seconds per detected frame, steady state, bench clip):
+
+| stack | tiles | stride 4 | stride 8 |
+|---|---|---|---|
+| batch 1, CPU resize/normalise (the product's way) | 60 | 6.04 s | |
+| batch 4, CPU resize/normalise | 60 | 4.81 | 4.54 |
+| **batch 4, resize/normalise on the GPU, 2 requests in flight** | 60 | **3.64-4.03** | **3.82** |
+| same | 10 (runs as 12: batch padding) | 0.82 | 0.82 |
+| same | 12 | 0.85 | |
+| same | 14 (runs as 16) | 1.21 | 1.09 |
+
+Decode is not the bottleneck: decode + tiling alone runs at 0.41 s per detected frame with CPU
+normalisation and 0.13 s with GPU normalisation, overlapped. The CPU normalisation (60 float tiles) was
+costing the GPU through the shared power budget: 4.81 against 4.03 s.
+
+**Hours per 90-minute game on the Iris Xe laptop** (26,285 detected frames at stride 4, 13,143 at
+stride 8; end-to-end cost, nothing added):
+
+| stack | stride 4 | stride 8 |
+|---|---|---|
+| today's way (batch 1, CPU pre-processing), full frame | 44 h | 22 h |
+| **best stack, full frame (60 tiles)** | **27-29 h** | **14 h** |
+| best stack + EXP-BALL-75 tracked tiles (10-14 tiles) | 6.0-8.8 h | 3.0-4.0 h |
+
+**Conclusions:**
+1. **Adopted:** a static batch-4 export, resize and normalisation inside the GPU graph (uint8 tiles
+   in), and 2 requests in flight. That is 1.5x end to end at no accuracy cost (frame set 0 lost / 0
+   gained). Full frame is still about 3.5x over the 8 h budget.
+2. **Not adopted:** int8 on the iGPU (not faster; broken at fp16), CPU+GPU split (no gain), fewer
+   queries or decoder layers (no gain), strips (no gain per pixel), fewer or larger tiles and scale
+   0.8 (2.3-4.3 points of top-5).
+3. **The 8 h laptop requirement is projected only with EXP-BALL-75's tracked tiles on this stack, if
+   tracked tiles hold in frame (not yet measured):** about
+   10-12 tiles per frame at stride 4 (6-6.2 h), or up to 14 at stride 8 (4 h). Tile counts should be
+   rounded to the batch (4), or the tracked path should use a batch-2 export (68 ms per tile), since a
+   10-tile frame runs as 12.
+4. **For the product** (`detr_detector` runs batch 1 through ORT): run B through OpenVINO (native,
+   or the ORT EP with its DLLs loaded and a hard failure on CPU fallback) with a batch-4 export and
+   on-device pre-processing. DirectML is 2.4x slower than OpenVINO on this GPU.
+
+---
+
+## EXP-BALL-75: tracked tiles and near-tile routing for B (pre-declared 2026-12-05)
+
+**Question.** Can B run on far fewer tiles per frame at nearly full-frame accuracy, enough to
+bring a 90-minute game inside 8 h (DECISIONS 2026-12-04) on an integrated-GPU laptop, a
+Snapdragon X Elite or a 2024+ phone? Two ideas from Mark, tested alone and together:
+1. **Tracked tiles:** "see how well it works with tiles close to the previous ball location,
+   using time since previous detection to determine when to do a full frame sweep."
+2. **Near-tile routing:** "maybe use a faster model for the closer tiles, and a slower+more
+   detailed one for far tiles when we need to."
+
+**Method (CPU replay, no GPU).** `training/cli/tile_policy_sim.py`. B is a tiled box model
+(`detr_detector`: the field band in 560 px tiles, overlap 64, each resized to 512, 60 tiles on
+Spencerport). Detection in one tile does not depend on the others, so a run on a subset of tiles
+yields the full-frame candidates inside those tiles. The replay keeps only those candidates per
+frame. Caveat: the dumps are merged across tiles and cut to the top 20 per frame, so a small
+window can miss a weak duplicate it would have kept; the replay is very slightly pessimistic.
+It then scores the production tracker (`track_ball`) against human GT in meters (R5/R10/R15,
+the same gates as `roi_tracking_sim`/`eval_detector`, near/far split at an expected 8 px ball).
+Cost is tiles run per detected frame, with a routed tile counted at its cheap model's cost.
+
+- **Tracked-tile policy (causal).** Up to `k` ball hypotheses. Each one is the last confident
+  detection (score >= `conf`), its velocity and the time since that detection, `dt`. Between
+  sweeps, only the tiles that intersect a disk of `r0 + v*dt` meters run, centred on the
+  constant-velocity prediction (meters to px through the expected ball size there). A full sweep
+  runs when the freshest hypothesis is older than `t_sweep`, and at least every `p_sweep`.
+  With no hypothesis, a sweep runs every `backoff` seconds and nothing runs in between (dead
+  ball, ball out of view). A hypothesis unconfirmed past `t_sweep` is dropped at the sweep; the
+  strongest free candidates seed new ones (a replacement needs +0.15 score).
+- **Grid (tracking):** `conf` {0.25, 0.4} x `r0` {3, 6} m x `v` {10, 25} m/s x `t_sweep`
+  {0.5, 1, 2} s x `p_sweep` {2, 5 s, none} (only above `t_sweep`) x `backoff` {0, 1 s} x `k`
+  {1, 2}: 256 settings.
+- **Routing:** a tile whose expected ball diameter at its centre is at least `near_px` {10, 12,
+  14} takes its candidates from a cheaper model. Cheap models: (i) hn4 (the current heatmap
+  model; whole-game Spencerport stride-4 dump exists), cost 0.45 B tiles per 560 px tile on the
+  Iris Xe (EXP-DEV-3: hn4 627 ms per 1552x2560 strip against B's 91-131 ms per tile; not
+  measured on NPUs). Its scores run about twice B's (median top-1 .85 against .47), so it is
+  scaled by {0.5, 0.35} before tracking. (ii) B on 1120 px source tiles resized to 512 (half
+  resolution, a quarter of the tiles, so cost 0.25), from two GPU dumps queued for this
+  (the SPC stride-8 window, about 02:00 on 12-05; whole Spencerport at stride 4 with converged B,
+  about 12-07).
+- **Combined:** the tracking grid crossed with the best routing setting for each cheap model
+  (chosen by the routing-alone rule below).
+
+**Instruments.**
+1. **Decides:** Spencerport gold 2 (2026-05-31, held out of B's training), all active play at
+   stride 4 with converged B. Source: B's release-gate chain `detections.json` (about 23:30 on
+   12-05), and hn4's whole-game dump on the same frame grid. GT: the game's human ball labels.
+2. **Confirms the chosen setting:** the product chain's in-frame share (`ball_select` +
+   `plan_camera` from the policy's `detections.json`, then `render_gate`'s per-frame view) on
+   Spencerport, and on Niagara Falls and Chili Vortex once their gate chains and truth sets exist.
+3. **Preliminary, decides nothing:** the SPC stride-8 window (g 3392-9388, 3-epoch B, 133 GT;
+   the full-frame replay reproduces chain 2's tracker .597/.701/.784 as .602/.707/.789). At
+   stride 8 a hypothesis ages twice as fast per detected frame.
+
+**Hours per game.** Tiles per frame x ms per tile x 1.15 (pre/post) x 26,285 detected frames,
+with EXP-DEV-3's per-tile times: Iris Xe 91-131 ms, X Elite NPU 32-39, Snapdragon 8 Gen 3 29,
+8 Elite 15-21. The 8 h budget allows about 7-10 tiles per frame on the Iris Xe, 24-30 on the
+X Elite, 33 on an 8 Gen 3 phone, and the full 60 on 2025 phones. Decode (about 1.1 h per game on
+the laptop CPU) runs beside the accelerator and is not added.
+
+**Adopt rule (fixed before any run).** On instrument 1, the adopted setting is the cheapest one
+(tiles per frame) whose tracker R10 and R15, on all GT and on far GT, are each within 3 points of
+full-frame B on the same frames. It must then hold on instrument 2: an in-frame share within 2
+points of full-frame B's on each game where it can be measured. If it fails, the next cheapest
+qualifying setting is tried. The Pareto front (tiles against R15) is reported for tracking
+alone, routing alone and both. The adopted setting's hours per game are reported per device; a
+device meets the requirement only if they are at most 8 h.
+
+**Added 2026-12-05 02:40, before any whole-game run.**
+- The setting chosen on Spencerport is frozen. Niagara Falls and Chili Vortex confirm it with no
+  re-tuning.
+- Stride is half the speed budget, so the chosen setting and full frame are also scored at stride
+  8, on every second frame of the stride-4 gate dump: the tracker R10/R15 and the product chain's
+  in-frame share. Until Mark has labelled the 200-frame truth sets, in-frame uses Spencerport's
+  existing human ball labels in active play. Those labels are not a time-uniform sample, so the
+  figure is used only for the paired comparison against full frame.
+
+**Added 2026-12-05, after EXP-DEV-4 and before any whole-game run: the Iris Xe cost is measured,
+not estimated.** EXP-DEV-4's best stack (OpenVINO GPU fp16, static batch 4, pre-processing on the
+GPU) runs a frame's tiles in batches of 4, so each frame's count rounds up to a multiple of 4. The
+tool reports `iris_s`, the mean over frames of 0.08 + 0.064 x (tiles rounded up to 4) seconds, or
+0.13 s (decode only) for a frame that runs no tile. That fits EXP-DEV-4's measured end-to-end 12 /
+16 / 60 tiles = 0.85 / 1.09-1.21 / 3.64-4.03 s (fit: 0.85 / 1.10 / 3.92). `iris_h` is that times the
+game's detected frames. **"Cheapest" in the adopt rule now means lowest `iris_s`**, not mean tiles.
+The NPU and phone hours stay on EXP-DEV-3's per-tile figures, with no batching assumed.
+
+Preliminary window, re-costed this way (stride 8, so 13,143 detected frames per game): full frame
+3.92 s per frame, 14.3 h. Tracked pick 1.08 s, 3.9 h. Tracked + B at 1120 on near tiles 0.82 s,
+3.0 h. Stride 4 doubles the frame count; whether the per-frame cost then falls (each window covers
+half the motion) is measured on the whole game.
+
+**Added 2026-12-05 (Mark: "Yes, keep experimenting!"), before any whole-game run: graded
+scales and a near-band model.**
+- **Graded scales.** Each 560 px tile of the product grid gets a source scale from the expected
+  ball size at its centre. It runs at the largest source tile in {560, 840, 1120, 1680} (each
+  resized to 512) that keeps the ball at least `m` px at the model input (ball px x 512 / source
+  px). Grid: `m` {4.5, 5.5, 7}, alone and with the tracked grid. Cost per 560 tile is (560 /
+  source px)^2: 1, 0.44, 0.25, 0.11. On Spencerport the 4 tile rows have median expected balls of
+  about 6 / 10 / 15 / 16 px (ranges 4.6-9.2, 8.5-14.5, 13.2-20.4, 13.5-20.7). The replay takes
+  each scale's candidates from a whole-band dump at that scale, inside the 560 tiles assigned to it.
+  **GPU dumps needed** (3-epoch B, SPC stride-8 window, same producer as 1120 with the overlap
+  scaled): 840 px / overlap 96 (20 tiles per frame, about 10 min) and 1680 px / overlap 192
+  (5 tiles, about 3 min). The whole-game versions with the final B are queued only if the window
+  shows a gain over the 560/1120 split.
+- **Near-band model, bound first (CPU, now).** The same replay with the near tiles (>= 12 px)
+  free: B at 1120's candidates at cost 0. Any cheaper near-band model is worth at most this saving
+  at B-at-1120 accuracy. If the bound saves less than 0.1 s per frame on the tracked pick, the
+  near-band model is not pursued for speed.
+- **Near-band model (EXP-BALL-76's family, if the bound is worth it).** A small heatmap model or
+  detector at reduced resolution, run only on the near tiles, owned by EXP-BALL-76. It replaces B
+  at 1120 on those tiles if it costs less and loses no more than 1 point of near R15 and none of
+  all R15 in the replay. **Amended 2026-12-05 (wording only; nothing was trained):** this entry
+  first said the model was trained on B's outputs plus human labels. Under the clean-label rule,
+  any near- or far-band model is trained on human labels only. Other models may propose hints
+  that a person confirms, as in the 2026-12-04 review, but no model is trained on B's outputs as
+  targets.
+- **Bound result (window, stride 8):** making the near tiles free takes the tracked pick from 0.824
+  to 0.729 s per frame (3.0 to 2.7 h at stride 8), a 0.095 s saving. That is under the 0.1 s bar, so
+  **a near-band model is not pursued for speed on the tracked path.** Most tracked frames run a
+  window of a few tiles, which batch padding rounds up anyway. Without tracking it would matter:
+  full frame with B at 1120 on near tiles takes 2.38 s, and with the near tiles free 1.87 s.
+
+**Added 2026-12-05 (Mark, via the Orchestrator), before any whole-game run: adaptive stride.**
+The tracked policy also picks the next detected frame. After a frame where a hypothesis was
+confirmed and the ball moves slower than `v_slow` m/s (its velocity through the local px per
+meter), the next detection is `gap_slow` frames later. Otherwise it is the base stride of 4.
+The replay runs on the stride-4 dump, so "fast" cannot go below 4. Grid: `gap_slow` {8, 12} x
+`v_slow` {3, 8} m/s, crossed with the 10 cheapest tracked settings that meet the adopt rule at
+stride 4 on Spencerport (or the 10 best-R15 ones, if fewer than 10 qualify). Scoring:
+- **Tracker:** each GT frame is scored at the nearest detected frame within the largest gap. This is
+  pessimistic for sparse frames, since the product interpolates between them.
+- **Product chain:** `ball_select` upsamples to every frame, so the in-frame share scores stride
+  fairly. It decides between the chosen fixed-stride and adaptive settings.
+- **Cost:** `iris_s` per detected frame times the detected frames, with decode (0.13 s per stride-4
+  frame) as the floor.
+The same adopt rule picks the setting. It is reported with tracked and routing as the best
+combined setting in hours per game.
+
+Plumbing check on the stride-8 window (gaps 16 and 24 frames, so 0.8-1.2 s; decides nothing):
+the results are erratic. Tracked + B at 1120 on near tiles, `gap_slow` 16, `v_slow` 3: R15 .835
+(unchanged), 65% of frames detected, 2.3 h against 3.0 h at stride 8. The other three adaptive
+variants of the same setting score R15 .65-.67. Tracked alone swings from .33 to .71. Each
+detection also costs more, because the windows grow with the longer `dt`. On 133 labels and gaps
+this long, nothing can be read from it. Spencerport at stride 4 (gaps 8 and 12) and the in-frame
+share decide.
+
+**Added 2026-12-05 (Mark: "I would be ok with being able to go back a few frames if we miss a
+ball"), before any whole-game run: backfill.** The trigger is a detection after a skipped
+stretch: the previous detected frame confirmed the ball and this one does not. The policy then
+goes back and detects skipped stride-4 frames, up to `K` frames before the miss. It uses windows
+only, seeded from the last confirmed position, and their radius grows with the time since it.
+- **Sequential** runs forward from the last confirmed frame and stops at the first frame that
+  does not confirm (the moment of loss).
+- **Bisection** probes the middle skipped frame. If that frame confirms, it moves to the later
+  half; if not, to the earlier half.
+The state then carries forward from the last confirmed frame, re-applying the miss frame's
+candidates (no new inference), and the policy continues. Each backfilled frame costs its tiles
+(EXP-DEV-4 model) plus a re-decode/buffer cost per frame, `--backfill-extra-s`. That cost is not
+measured yet (the pipeline-profile worker is measuring it). Until then rows are reported at 0 and
+0.2 s, and the decision uses the measured value.
+Grid: `K` {4, 8, 12} frames x {sequential, bisection} plus no backfill. Because backfill is what
+makes long gaps safe, `gap_slow` gains {16, 24} (the full set is {8, 12, 16, 24}), x `v_slow` {3,
+8}. All of this is crossed with the same 10-setting tracked shortlist and picked by the same rule.
+
+Plumbing check on the stride-8 window (decides nothing):
+- The restructured replay reproduces every earlier row exactly.
+- Backfill detects 2-7% extra frames.
+- Sequential and bisection are identical, because only 1-2 frames are skipped per miss.
+- Accuracy is erratic: each variant moves R15 by -30 to +20 points depending on `gap_slow` and
+  `v_slow`. One example: tracked + B at 1120 on near tiles, `gap_slow` 24, `v_slow` 8, backfill 16
+  frames, detects 43% of the frames at R15 .835 (unchanged), 1.9 h per game at stride 8 against
+  3.0 h at fixed stride 8.
+- The tracker on 133 labels swings with a few frame choices, so only the whole game can rank these.
+
+**Finding while testing the in-frame instrument (2026-12-05): selector v7 mis-selects on B's raw
+scores.** Setup: the SPC stride-8 window (133-134 human labels in active play), with the product's
+`ball_select` (`selector_v7.npz`), `plan_camera` and the render view at defaults, on full-frame
+candidates:
+
+| candidates | in frame |
+|---|---|
+| hn4 | .918 |
+| B (3-epoch), raw scores | **.135** |
+| B, scores x 1.8 | .850 |
+| B, scores x 2.5 | .887 |
+
+With raw scores the selected trajectory stays at x 6351-7649, while the labelled ball spans x
+2357-7274. v7 was fitted on heatmap-scale scores (median top-1 .85, against B's .47), so it needs
+B's scores calibrated, or a selector of its own, before any B in-frame number means anything. The
+detector is not at fault: on the same window B's tracker R15 is .789. B's gate chains run with v7
+(raised with the Orchestrator and the gate worker). Their detections stay valid; only `ball_select`
+and `plan_camera` need re-running. EXP-BALL-75's in-frame comparisons are paired, and they use
+whatever selector the gate settles on.
+
+**The tracker metric does not predict the product chain for windowed policies (window, v7
+with B's scores x 2.5 as a stand-in calibration, 133 labels):**
+
+| policy | tiles | tracker R15 | in frame |
+|---|---|---|---|
+| full frame | 60 | .789 | .887 |
+| tracked pick | 14.2 | .835 | **.737** |
+| tracked + B at 1120 on near tiles | 10.2 | .835 | .805 |
+| same + `gap_slow` 24, `v_slow` 8, backfill 16 | 6.9 | .835 | .865 |
+
+`track_ball` gains from windows that hide distractors, but `ball_select` loses up to 15 points.
+So the in-frame step of the adopt rule is the binding one. **Added before any whole-game run:**
+the in-frame confirmation walks the tracker-qualifying settings from cheapest, up to 40 of them.
+If none passes, it runs on the tracker Pareto front instead, and the cheapest setting within 2
+points of full frame in frame is reported, marked as found by this fallback. Until the gate
+freezes B's selector arm (B_cal + v7 or B_selB), in-frame is reported for both.
+**Amended 2026-12-05, before any whole-game run:** the gate ships B_selB only (DECISIONS
+2026-12-05). EXP-BALL-75's adopt decision therefore uses B_selB in frame. B_cal + v7 is reported
+for information only, since v7 was trained on another model's track.
+
+**Added 2026-12-05 after the program review, before any whole-game run: the instrument is the whole
+game.**
+- **The 5-minute window decides nothing.** Window results, including the low-resolution pass's
+  first numbers, are reported only as "directional".
+- **The decision run is whole Spencerport on Mark's labels (CPU, 12-07).**
+  - Inputs: B's gate-chain detections (the full-detail 560 tiles), the 1120 dump (item 011) and
+    the 1680 dump (item 040).
+  - Arms, each through the adopt rule:
+    - tracking;
+    - routing (near tiles to 1120, graded scales);
+    - the low-resolution proposal pass;
+    - stride 8 against 4;
+    - adaptive stride with backfill.
+  - Scoring: in frame with B_selB is the decision instrument; the tracker R-values are a
+    diagnostic.
+- **Every arm's result is split by band (near / mid / far by field depth, thirds of the
+  near-to-far line).** This shows directly whether the low-resolution pass proposes only near
+  balls: at 1680 px tiles a far ball is about 1.4-2.8 px at the 512 input. The band split
+  covers the proposal hit rate (a proposal within 3 m of the label), tracker R15 and in-frame.
+
+**Measurement (i), CPU, pre-declared: B's recall against the ball's size at the model input, by
+band.**
+- Data: the window dumps of the 3-epoch B at 560, 840, 1120 and 1680 px tiles (each resized to
+  512), scored against the window's human labels.
+- Per label, the expected ball diameter at the model input is the ball's source diameter at the
+  label, from the field geometry (0.22 m), times 512 over the tile size.
+- Reported per scale and band, in input-diameter bins (< 3, 3-5, 5-8, 8-12, >= 12 px):
+  - the candidate ceiling, any candidate within 1, 3 and 5 m;
+  - top-1 within 5 m among candidates scoring >= 0.25.
+- Use: it sets each band's scale. The coarsest scale whose ceiling R5 is within 3 points of 560's
+  in that band can serve that band; a far or coarse model must reach the far bins.
+- It is re-run on the whole game when 011 and 040 land.
+
+**Measurement (ii), speed only, pre-declared: a light public-pretrained convolutional detector on
+the Iris Xe.**
+- No training and no labels.
+- Models: two licence-compatible (Apache-2.0) COCO-pretrained light detectors, YOLOX-Tiny and
+  NanoDet-Plus-m, exported to ONNX.
+- Settings: OpenVINO GPU fp16 at batch 1 and 4, inputs 416, 512 and 640, zero input
+  (`device_bench tile`). B is measured in the same session at 512 batch 4 as the reference.
+- Reported: ms per tile, and ms per megapixel of model input against B.
+- Constraints: about 10 minutes, with at least 3 GB free on the laptop, under the heavy-run lock.
+- Follow-up: if a model is at least 3x cheaper per megapixel than B, a training on human labels
+  only (far or coarse band) is proposed, not run: with B on mixed source scales, about 7-8 GPU-h
+  after the gate.
+
+**EXP-DEV-1 check (D-FINE on the Iris Xe).** Result 1 lists D-FINE-S at 59 ms per tile but 8.33 s
+per frame. 60 tiles x 59 ms is 3.5 s, and pre/post is 10-17% of the frame on every device, so
+the two cannot both hold. Every other model's pair is consistent: RF-DETR-S is 60 x 131 ms = 7.9
+s against 10.67 s, and the 1060 D-FINE is 1.56 s against 1.88 s. EXP-DEV-1's raw output files are
+not recorded. D-FINE is re-measured in measurement (ii)'s session (`device_bench run` and `tile`,
+same model and settings) and the wrong cell is corrected here.
+
+**Result of measurement (ii) (2026-12-05, 21:28-21:35, i7-1270P / Iris Xe, OpenVINO 2026.5 GPU
+plugin, fp16 by default; held the heavy-run lock).**
+- Method: each setting is its own process, 4 s of warm-up then 20 s sustained on random input.
+  Load was sampled once a second (Windows counters, plus the process tree's working set).
+- B and C are the gate's exports (`gate/models/B.onnx`, `C.onnx`). The two light detectors are
+  their official COCO ONNX releases.
+- GPU % is the bench process's 3D-engine utilisation. Temperature is the ACPI zone THM0, the only
+  one exposed: 86-89 C throughout, so it does not separate the settings. Windows exposes no
+  package power here (the Power Meter counter reads 0).
+
+| model, input, batch | ms per call | **ms per tile** | **ms per input MP** | GPU % mean (max) | CPU total % mean / busiest core % mean (peak) | process RAM peak MB | GPU shared MB |
+|---|---|---|---|---|---|---|---|
+| B (RF-DETR-S), 512, 1 | 92.0 | **92.0** | **351** | 79 (90) | 9.8 / 29 (51) | 604 | 1,292 |
+| B, 512, 4 (EXP-DEV-4's static batch-4 export) | | 63-65 | about 244 | | | | |
+| D-FINE-S (C), 640, 1 | 43.5 | **43.5** | **106** | 67 (73) | 10.8 / 43 (61) | 606 | 1,297 |
+| D-FINE-S (C), 640, 4 | 179.7 | 44.9 | 110 | 83 (97) | 11.9 / 44 (89) | 1,179 | 1,862 |
+| YOLOX-Tiny, 416, 1 | 10.6 | 10.6 | 61 | 53 (58) | 10.4 / 49 (77) | 394 | 1,219 |
+| YOLOX-Tiny, 416, 4 | 40.9 | 10.2 | 59 | 66 (77) | 16.5 / 65 (100) | 460 | 1,280 |
+| YOLOX-Tiny, 512, 1 | 13.3 | 13.3 | 51 | 56 (61) | 10.9 / 43 (80) | 364 | 1,180 |
+| **YOLOX-Tiny, 512, 4** | 44.1 | **11.0** | **42** | 68 (75) | 11.1 / 33 (61) | 532 | 1,344 |
+| YOLOX-Tiny, 640, 1 | 18.8 | 18.8 | 46 | 60 (65) | 10.8 / 37 (77) | 373 | 1,194 |
+| **YOLOX-Tiny, 640, 4** | 68.8 | **17.2** | **42** | 70 (78) | 10.6 / 38 (61) | 643 | 1,480 |
+| NanoDet-Plus-m, 416, 1 | 9.6 | 9.6 | 56 | 43 (47) | 10.3 / 40 (67) | 344 | 1,197 |
+
+- **Shapes that failed:**
+  - NanoDet-Plus-m's release export has its head reshapes fixed at 416 and batch 1, so other
+    shapes need a re-export.
+  - B's static export does not reshape to batch 4 (EXP-DEV-4 exported a separate batch-4
+    model).
+- **System load:** CPU stays at about 10% of the machine (one core 30-65% busy feeding the GPU)
+  for every model, so a detector of any of these sizes leaves the CPU free for decoding.
+  - The light models do not fill the GPU at batch 1 (43-60%); batch 4 lifts them to 66-70%.
+  - System free RAM never fell below 5.3 GB.
+- **Per input pixel, YOLOX-Tiny costs 5.8x less than batch-4 B, and 8.3x less than B in the same
+  session.**
+  - That passes the pre-declared 3x bar.
+  - On product tiles, 560 px tiles resized to 640 keep a far ball at about 5 px. That costs 17.2
+    ms per tile against B's 63-65: 3.7x per tile. A 60-tile frame is about 1.0 s of inference on
+    the Iris Xe, against B's 3.9 s, before any tracking.
+  - D-FINE-S is 2.2-3.3x cheaper than B per pixel, under the bar.
+- **Phone paths (checked 2026-12-05):**
+  - Qualcomm AI Hub publishes NPU (QNN) builds of YOLOX, with a Snapdragon 8 Gen 3 profile on the
+    NPU (https://huggingface.co/qualcomm/Yolo-X).
+  - It also publishes D-FINE (https://huggingface.co/qualcomm/D-FINE) and RF-DETR, B's
+    architecture (https://huggingface.co/qualcomm/RF-DETR).
+  - NanoDet-Plus documents only an ncnn route (CPU or Vulkan GPU, `demo_android_ncnn`); no NPU
+    path was found.
+  - Core ML is not checked for any of them.
+  - So YOLOX-Tiny, not NanoDet, is the light candidate for the phone case too.
+- **What this leaves open:** accuracy. These are speed-only numbers on COCO weights. Measurement
+  (i) shows that far balls need about 4-5 px at the model input, so a light model would have to
+  find 4-5 px balls on human labels alone. That is the question a training run answers. It is
+  proposed below the line, not run.
+
+**Proposed, not run (pre-declared 2026-12-05, gated on Mark):** YOLOX-Tiny (Apache-2.0) trained on
+human labels only, on the clean-label training games. It would run on product 560 px tiles at 640
+input as the far or coarse model, and B would keep the tiles where it is needed. Its adopt test is
+the same instrument as everything else: whole-Spencerport in frame with the gate's selector, by
+band, plus hours per game on the Iris Xe and the phone NPUs.
+
+**EXP-DEV-1 check, resolved: the 8.33 s D-FINE cell is wrong.** Re-measured with the same
+`device_bench run` and `tile` on the same laptop (OpenVINO GPU), D-FINE-S takes 43.4 ms per tile
+inside the frame and 3.23 s per 60-tile frame (median of 4; inference is 83% of the frame).
+`tile` alone gives 42.6 ms. The frame time follows from the tile time, as it does for every other
+model. B in the same session takes 6.02 s per frame and 83.7 ms per tile (EXP-DEV-1 listed 10.67 s
+and 131 ms, measured at fp32 where today's plugin defaults to fp16, as EXP-DEV-4 found). Even
+EXP-DEV-1's own 59 ms per tile implies about 4.3 s per frame, so 8.33 s cannot be right. The
+D-FINE row of EXP-DEV-1's Result 1 is annotated below its table.
+
+**Added 2026-12-05 (Mark: get much nearer the reference tool's speed), before any whole-game run:
+a low-resolution proposal pass.**
+- **Speed reference.** A reference broadcast tool runs one detector pass per frame on the whole
+  panorama at 1600 px wide. Measured from its own log on the GTX 1060 server, a full 8K Reolink
+  game is 6,900.6 s for 114,720 frames: 60 ms per frame, or 1.75 h per 90-minute game at every
+  frame. On the Iris Xe laptop only 60 s 8K clips exist: 300-380 ms per frame including startup,
+  very roughly 9 h per game. Its far-ball recall is the weak point this project exists to fix.
+- **Arm.** B on 1680 px source tiles (5 tiles across the band, about 2,200 px of frame width
+  per 512 input) is the cheap whole-frame pass. Its candidates above `conf_p` are proposals. B's
+  full-detail 560 tiles then run only where needed: within 3 m of the top `P` proposals, plus
+  the tracked windows.
+  - `replace_sweeps`: the low-resolution pass plus proposal tiles stand in for every full sweep.
+  - `every_frame`: the low-resolution pass runs on every detected frame, and full sweeps run only
+    every `p_full` seconds.
+- **Grid:** mode {`replace_sweeps`, `every_frame`} x `P` {1, 3, 6} x `conf_p` {0.1, 0.25} x
+  `p_full` {10 s, none}, crossed with the same 10-setting tracked shortlist. Same adopt rule,
+  in-frame confirmation included.
+- **Cost.**
+  - The low-resolution pass is costed as 4 tiles. A product layout would cut the 1,579 px band
+    into 4 tiles of about 1,790 px in one row; the replay's 5-tile 1680 dump is its accuracy
+    stand-in.
+  - Iris Xe: the EXP-DEV-4 model with batch-4 rounding on the frame's total tiles.
+  - GTX 1060: B's gate chain measured 2.87 s per detected frame for 60 tiles, so 48 ms per tile,
+    taken as linear. Its per-frame overhead at small tile counts is not measured, so 1060 hours
+    for windowed policies are a lower bound.
+  - Hours per game are reported for both devices against the reference tool's 1.75 h on the 1060.
+- **Dumps.** The SPC stride-8 window at 1680 is already queued (item 008). The decision on the
+  whole game needs B at 1680 over all of Spencerport's active play at stride 4 with the final B:
+  about 1.5-2 GPU-h, queued after the gate chains with item 011.
+
+**Addendum, pre-declared 2026-12-05 01:10 before its dump exists: half-resolution sweeps.**
+Sweeps run on B at 1120 px tiles (cost 0.25 per 560 px tile), windows on B at 560
+(`--sweep-cheap`). This is Mark's "slower and more detailed model only when we need it" applied
+to the sweep. Same tracking grid, same adopt rule.
+
+**Preliminary result (SPC stride-8 window, 3-epoch B, 133 GT; decides nothing).** Hours per game
+are at stride 8 (13,143 detected frames), because the window was dumped at stride 8.
+
+| setting | tiles per frame | R10 | R15 | far R15 | Iris Xe h | X Elite h | 8 Gen 3 h |
+|---|---|---|---|---|---|---|---|
+| full frame | 60 | .707 | .789 | .763 | 23-33 | 8.0-9.8 | 7.3 |
+| tracked, cheapest within 3 points (conf .25, r0 3 m, v 10 m/s, sweep after 2 s and every 5 s, k 2) | 14.2 | .782 | .835 | .825 | 5.4-7.8 | 1.9-2.3 | 1.7 |
+| tracked, 9.8 tiles (k 1, sweep after 1 s) | 9.8 | .586 | .737 | .746 | 3.7-5.4 | | |
+| full frame + hn4 on near tiles (>= 12 px, scores x 0.35) | 41.9* | .699 | .789 | .763 | | | |
+| tracked + hn4 near tiles | 12.9* | .805 | .865 | .842 | 4.9-7.1* | | |
+
+\* Iris Xe cost units (hn4 at 0.45 of a B tile); hn4 is not measured on NPUs.
+
+- **Tracked tiles cost about a quarter of the tiles at no loss on this window.** The best settings
+  score above full frame, because the windows hide distractors from the tracker. That is the top
+  of a 256-setting grid on 133 labels, so it is partly selection: the median setting at 10-20
+  tiles scores R15 .53-.69. Two hypotheses (k 2) beat one (median R15 .74 against .69).
+- **hn4 on near tiles needs score calibration.** Unscaled, its scores (median top-1 .85 against
+  B's .47) pull the tracker onto near-field distractors (R15 .789 to .15 at >= 10 px). Scaled by
+  0.35 it costs nothing at >= 12 px, but saves only 30% of the Iris Xe cost.
+- **Stride.** On this window, stride 16 against stride 8: full frame R15 .774 against .789, R10
+  .684 against .707. The cheapest tracked setting within 3 points at stride 16 uses 16.9 tiles.
+
+**Preliminary, part 2 (same window; B at 1120 px tiles dumped 02:11 on 12-05, same 749 frames).**
+
+| setting | tiles per frame | R10 | R15 | far R15 | Iris Xe h (stride 8) |
+|---|---|---|---|---|---|
+| full frame, B at 560 | 60 | .707 | .789 | .763 | 23-33 |
+| full frame, all tiles at 1120 (half resolution) | 15 | .271 | .331 | .342 | |
+| B at 1120 on near tiles (>= 12 px), 560 elsewhere | 35.3 | .699 | .789 | .763 | 13-19 |
+| tracked, sweeps at 1120 (cheapest at R15 >= .75) | 10.2 | .684 | .759 | .746 | 3.9-5.6 |
+| **tracked + B at 1120 on near tiles** (same setting as the tracked-only pick) | **10.2** | **.759** | **.835** | **.833** | **3.9-5.6** |
+
+- **Half resolution only works on near tiles.** On every tile it loses the far balls (far
+  ceiling R15 .965 to .640). On tiles where the ball is 12 px or more it costs nothing, and the
+  tile count falls to 0.59x on every device, because the cheap model is B itself.
+- **Half-resolution sweeps fail.** A sweep is what finds a far ball again, so it needs full detail.
+  Median R15 is .13-.16 at 8-16 tiles.
+- **Tracking and near-tile routing combine.** The tracked-only pick runs at 10.2 tiles instead of
+  14.2 with the same accuracy. Across the grid the medians rise too: R15 .67-.68 at 8-16 tiles,
+  against .48-.56 for tracking alone.
+
+**Amendment 2026-12-05 ~23:30: the replay's truth included 82 AutoCam rows.**
+- Spencerport's `ball_labels.jsonl` holds 1,312 `src: human` ball rows and 82 `src: autocam`
+  ball rows (checked on the server).
+- `tile_policy_sim` and `roi_tracking_sim` loaded every ball row as truth. So the window results
+  above (in-frame, tracker R*, recall by size) scored some frames against an AutoCam row. Both
+  tools now load `src: human` rows only and refuse a game with none.
+- The window numbers above are recomputed before they are used. Until then they stay
+  "directional only", as already marked.
+- The whole-game decision runs have not run yet, so they use only human rows.
+
+**Result:** pending.
+
+---
+
+## EXP-BALL-75 and EXP-BALL-76: meeting the overnight-on-a-laptop requirement at B's accuracy (backlog, pre-declared 2026-12-04)
+
+Both run once B has converged (EXP-BALL-74), against DECISIONS 2026-12-04 (ship requirement:
+about 1.1 s per detected frame on an integrated-GPU laptop). One line each until B's numbers are
+in:
+
+- **EXP-BALL-75, B windowed:** taken over and extended below. See "EXP-BALL-75: tracked tiles
+  and near-tile routing for B" (pre-declared 2026-12-05).
+- **EXP-BALL-76, a fast model trained on B's outputs.** B labels many unlabelled games, and a
+  heatmap model trains on those labels plus the human labels. EXP-DEV-3 measured that on the
+  Iris Xe the cost follows pixels, not architecture. The current model at product settings is 31 h
+  per game. A 1552x2560 band strip takes 627 ms and a 776x2560 strip 333 ms. So the model has to
+  run on about a quarter of the pixels: a half-resolution band (`target_width` 3840), about 8 h
+  full frame and about 4 h windowed. There the ball is about 5-8 px. **Step 1 (cheap, decides
+  feasibility):** the current recipe at half resolution, scored on chain 2's instruments by ball
+  size. **Then:** adopted only if it meets the speed requirement on the Iris Xe and its gate in-frame
+  result is no more than 3 points below B's.
+  **Superseded by Mark's clean-provenance rule (2026-12-05):** no model is trained on another
+  model's outputs; a fast model is trained on human labels only (hints from a model are allowed
+  only when a person confirms them). The original text is kept above for the record.
+
+---
+
+## EXP-MASK-1: how many labelled balls the detection mask hides, and a pre-declared margin A/B (2026-12-04)
+
+**Question.** The detector only sees pixels inside the field mask (the field polygon, with the far
+side lifted `FAR_MARGIN_PX` = 400; `BOUNDARY_MARGIN_PX` = 0). A ball on the near touchline or at a
+corner sits on the polygon edge. How much recall does that cost, and what causes it?
+
+**Method.** For every human ball label, the signed distance from the ball to the mask, in ball
+diameters at that spot (from the field geometry: 2–18 px, median ~5). Eval sets as in the detector
+tier: SPC-18k (g 5473–23473), SPC-134 (g 3392–9388), FAIR-6k (g 47640–53640). Training set: the 12
+clean-label chain games with human labels. Frames rendered and inspected for the SPC-18k cases.
+
+**Result.**
+
+| set | labelled balls | outside mask | ceiling | ≤0.5 d | ≤1 d | 1–3 d | >3 d |
+|---|---|---|---|---|---|---|---|
+| SPC-18k | 905 | 41 | 95.5% | 4 | 8 | 21 | 12 |
+| SPC-134 | 134 | 1 | 99.3% | 0 | 0 | 0 | 1 |
+| FAIR-6k | 175 | 0 | 100% | 0 | 0 | 0 | 0 |
+| training games | 2954 | 158 | 94.7% | 24 | 37 | — | 91 |
+
+Training games by edge: near touchline 90 (≤1 d: 21, >3 d: 51), left end line 40, right end line 19,
+far side 9 (all >3 d). Every masked ball lies outside the raw polygon. These counts are the games'
+existing human labels only. The clean-label review added 512 accepted balls, and the crop builder
+skipped 34 of them (6.6%) as outside the mask, against 150 of the 2489 human labels it used.
+
+On the frames, SPC-18k's 41 masked balls are about four events, and one is in play: a corner kick
+with the ball on the line at the flag (4 frames, ~0.4% of the labels). The rest are behind the goal
+lines (balls being fetched, a ball in the bushes) or at the top edge of the frame. The eval sets
+contain no masked near-touchline ball, so they cannot show the touchline case; the training games
+can (e.g. a ball on the painted near touchline, half outside the polygon).
+
+**Cause.** The polygon is drawn on the lines: its corners sit on the corner flags, and its edges
+follow the goal line and the painted touchline. A ball on a line has its centre on or just past
+the edge, so it is half masked. The far-margin lift does not erode anything: lifting the far points
+rotates each end-line edge outward, adding a wedge behind the goal line toward the far corner
+(~170 px at SPC's right end). Balls fetched there read as only 0–4 diameters outside.
+
+**Margin.** A perspective-scaled margin of 1 ball diameter on the near touchline and end lines
+recovers +8 on SPC-18k (ceiling 96.4%) and +37 in the training games. At 2 diameters most of the
+additional balls are out of play behind the end lines. The seated near-side crowd at SPC is
+~4–5 diameters below the line, judged by eye. EXP-BALL-38 showed that a blanket +250 px margin
+lets that crowd fill the candidate list (ball-in-viewport .915 → .600).
+
+**Pre-declared A/B (runs after the clean-label chain, on its winning arm, GPU sequential).**
+- control: today's mask.
+- M1: +1 ball diameter, perspective-scaled, on the near touchline and both end lines only.
+- M1w: M1, plus clipping the lifted far points so the end-line edges do not rotate outward behind
+  the goal (removes the wedge).
+
+Instruments: the detector tier on SPC-18k, SPC-134 and FAIR-6k, plus the training-game near-line
+count above. **Adopted only if** it is no worse on the SPC-18k and SPC-134 detector metrics
+**and** recovers on-line balls. If both variants pass, M1w wins (it removes the wedge). The
+winner is implemented.
+
+**M1w is out before any training (2026-12-04, CPU).** `detection_mask_polygon` implements both
+variants (commits 238948bf, 762f1432). Counting human-labelled balls outside each mask:
+
+| set | human balls | control | M1 | M1w |
+|---|---|---|---|---|
+| SPC-18k | 823 | 41 | 33 | 228 |
+| SPC-134 | 134 | 1 | 1 | 19 |
+| training games | 2489 | 153 | 116 | 467 |
+
+M1 recovers what the counts above predicted (+8, +37). M1w masks 187 more SPC-18k balls than the
+control. On the frames they are goal-mouth play at the far goal, about 3.5 ball diameters past the
+drawn end line. Lens curvature bends the real goal line outward there, while the outline's end-line
+edge is straight. The wedge the far-margin lift adds behind the goal is therefore not only fetched
+balls: it is what keeps far goal-mouth play detectable. M1w would cut SPC-18k's ceiling by about 23
+points, which fails the pre-declared "no worse" condition, so it is not trained. The far end line
+needs a curved (or lens-aware) edge before any clip can work.
+
+**Result of the A/B (control vs M1):** pending. Both stores are built with the gate checkout's code
+and trained with arm A's recipe; it runs on the GPU queue after the gate chains.
+
+---
+
+## EXP-DEV-3: does arm B run on a laptop or phone NPU, and which devices meet the overnight requirement (2026-12-04)
+
+**Question:** arm B (RF-DETR Small, 512) takes 2.6 s per 8K frame on the GTX 1060. Does it run on
+a modern NPU (Intel Core Ultra, AMD Ryzen AI, Qualcomm Snapdragon X and phones, Apple Neural
+Engine), and which device classes meet DECISIONS 2026-12-04 (a 90-minute game in about 8 h)?
+
+**Budget.** 90 min at 19.47 fps is 105,138 frames, or 26,285 detected frames at stride 4. 8 h is
+28,800 s, so the budget is **1.10 s per detected frame, all in**. Every frame is decoded (a keyframe
+every 40). Software HEVC decode of the 8K smoke clip (`tiny__h1.mp4`, PyAV 19, threads auto) ran at
+26.5 fps on the i7-1270P, with another CPU job running. That is about 1.1 h per game, or 0.15 s per
+detected frame, and it can run beside GPU or NPU inference. Pre/post is 10–17% of frame time
+(EXP-DEV-1). That leaves **about 0.9 s per frame of inference, or about 15 ms per tile at 60 tiles**.
+
+**Model.** B's best EMA checkpoint from chain 2's arm B run (written at 20:07, best at epoch 2, while training was still running at about epoch 4; EXP-BALL-74 had not started), copied from the server,
+whose GPU was not used), exported at 512 with `rfdetr` 1.12.1 the way `device_bench export` does:
+`RFDETRSmall(resolution=512, pretrain_weights=..., num_classes=1).export(shape=(512, 512))`.
+The model has opset 17, 1,537 nodes and 28.5M parameters: 121 MB in fp32, 31 MB in int8. It is a
+ViT-S backbone plus 3 decoder layers. The deformable attention exports as 3 standard `GridSample`
+nodes (4-D, bilinear, zeros padding, `align_corners=0`, one 32x32 level), not as a custom
+multi-scale op. Other ops to watch: `TopK` (300 of 1024), `GatherElements`, `Erf`,
+`LayerNormalization`, `Sin`/`Cos`. Shapes after the TopK are left symbolic by ONNX shape
+inference.
+
+**Result 1: op support per NPU stack.**
+
+| stack | B runs? | evidence |
+|---|---|---|
+| Intel NPU (OpenVINO, Core Ultra) | **yes, whole graph** | Measured: OpenVINO 2026.5 compiled the whole graph offline into one NPU blob with its built-in compiler, `compile_model(m, "NPU", {"NPU_PLATFORM": "NPU3720" or "NPU4000", "NPU_COMPILER_TYPE": "PLUGIN"})`. Meteor Lake and Lunar Lake: fp16, 25 s, 90 / 102 MB, 450 MB RSS, the runtime model is one NPU subgraph. Speed is not measured (no Core Ultra machine) |
+| Qualcomm Hexagon (QNN, Snapdragon X and phones) | **yes, published for this model** | https://huggingface.co/qualcomm/RF-DETR: RF-DETR-small, 512x512, 28.5M params, compute unit NPU (Result 3). The ONNX Runtime QNN EP table (https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html) lists `GridSample` and `TopK` but not `GatherElements` or `Erf`, which would run on the CPU through ORT |
+| AMD XDNA (Ryzen AI, Vitis AI EP) | **partly, from the docs; not measured** | https://ryzenai.docs.amd.com/en/latest/ops_support.html: `GridSample` is BF16 only, `LayerNormalization` is XINT8 only, so no one precision covers the graph. https://ryzenai.docs.amd.com/en/latest/modelrun.html: "The remaining subgraph(s) are executed on the CPU." |
+| Apple Neural Engine (Core ML) | **unknown** | https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html: `GridSample` supported (MLProgram, 4-D, linear/zeros); `TopK` and `GatherElements` not listed. Apple documents nothing on `resample` on the ANE; https://developer.apple.com/forums/thread/741232 reports it on the CPU. Settling it needs Xcode's performance report on a Mac |
+| DirectML on an NPU | **no path** | https://learn.microsoft.com/en-us/windows/ai/directml/dml: "DirectML is in sustained engineering". Its NPU support stayed an Intel-only developer preview. Windows ML reaches NPUs through the OpenVINO, VitisAI and QNN providers (https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers), so the rows above apply |
+
+Qualcomm also publishes Deformable DETR (multi-scale deformable attention, 480 px) at 2,795 ms on the
+X Elite (https://huggingface.co/qualcomm/DeformableDETR). B's single-level `GridSample` form is the
+cheap one: 32–39 ms per tile.
+
+**Result 2: int8.** NNCF 3.5 post-training quantization (`nncf.quantize(..., model_type=TRANSFORMER)`)
+on 300 of B's own validation tiles (`tiles_link/valid`, odd image ids), scored on 400 other
+validation tiles (even ids, all with a ball). Each 560 px tile is resized to 512, run on OpenVINO
+CPU, and counted a hit when a candidate is within 10 px of the label centre:
+
+| threshold | fp32 top-1 / top-5 | int8 top-1 / top-5 |
+|---|---|---|
+| 0.05 (product floor) | **0.532 / 0.682** | **0.525 / 0.677** |
+| 0.3 | 0.453 top-1 | 0.427 top-1 |
+| 0.5 | 0.287 top-1 | 0.195 top-1 |
+
+int8 costs 0.7 points at the product floor. Scores shrink (median top-1 difference 0.034, p90
+0.072), so any threshold above the floor would need re-tuning. int8 is **2.3x faster on the CPU**
+(4 threads: 127 against 296 ms per tile). The OpenVINO **GPU plugin fails to compile the int8
+model** (`ConvertWeightCompressedConv1x1ToMatmul`), so int8 does not help on the Iris Xe today.
+This is B mid-training, so the absolute recall is not B's final level; the fp32 against int8 gap is the
+quantity.
+
+**Result 3: hours per 90-minute game** for B, full frame (60 tiles) and windowed (EXP-DEV-1 K=6,
+0.42x tiles, about −8 points R15 measured on hn4's scores). Computed as tiles x ms per tile x 1.15
+x 26,285 frames. The Iris Xe and CPU per-tile times are measured; the Snapdragon times are Qualcomm's
+published per-inference figures (huggingface.co/qualcomm/RF-DETR).
+
+| device | B ms per tile | full | windowed | meets 8 h? |
+|---|---|---|---|---|
+| Iris Xe (i7-1270P), OpenVINO GPU | 91 (today, random input) – 131 (EXP-DEV-1) | 51–78 h | 22–33 h | no. Stride 8 on top: about 11–16 h |
+| i7-1270P CPU, int8, 4 threads | 127–138 | about 60 h | about 26 h | no |
+| Snapdragon X Elite NPU | 32 (w8a16) – 39 (fp) | 17–20 h | 8–9 h | borderline, windowed only |
+| Snapdragon X2 Elite NPU | 15 (w8a16) – 19 (fp) | 9–10 h | 4–5 h | yes |
+| Snapdragon 8 Elite / 8 Elite Gen 5 phones (2025) | 15–21 | 8–11 h | 4–5 h | yes |
+| Snapdragon 8 Gen 3 phones (2024) | 29 (fp) | about 15 h | about 7 h | windowed only |
+| Core Ultra NPU | compiles, not measured | | | |
+| Snapdragon 8 Gen 2 (S23), Pixel 8 (Tensor, no QNN), iPhone 15, iPad | not measured | | | |
+
+Also not measured: phone hardware decode of 8K HEVC at 19.47 fps, and thermal throttling over 8 h.
+
+**Result 4: the other levers, measured on the Iris Xe (OpenVINO GPU, median of 10 after 3 warm-up
+runs, random input).**
+- **RF-DETR Nano is not a lever.** It has the same ViT-S backbone and a 114 MB ONNX, and runs at
+  48 ms per tile at its 384 input. Covering the field band at native resolution takes about 128
+  tiles of 384, which is no cheaper than Small's 60 tiles (CPU: 161 ms per tile).
+- **On an integrated-GPU laptop, pixels per frame matter more than architecture.** hn4 at product
+  settings is already 31 h per game on the Iris Xe (EXP-DEV-1: 20.6 h per video hour). Its cost
+  scales with pixels: a 1552x2560 strip takes 627 ms, a 776x2560 strip 333 ms. A heatmap model at
+  hn4 size meets the budget on the Iris Xe only on about a quarter of the pixels (a half-resolution
+  band): about 8 h full frame, about 4 h windowed. At half resolution the ball is about 5–8 px; how
+  well a model finds it there is not tested.
+
+**Conclusions:**
+1. **B fits a modern NPU.** It compiles whole for the Intel NPU and runs on the Qualcomm NPU at
+   about GTX 1060 speed (X Elite) or 2x it (X2 Elite, 2025 phone chips). AMD runs part of it on the
+   CPU; Apple's Neural Engine is unknown.
+2. **B meets the overnight requirement only on 2025+ Snapdragon chips, or on an X Elite with
+   windowing.** It does not meet it on an integrated-GPU laptop (Iris Xe) in any setting measured.
+3. **For EXP-BALL-76:** a fast model trained on B's outputs meets the budget on the Iris Xe only
+   with reduced-resolution input (about a quarter of the pixels, a half-resolution band), not only
+   at hn4 size. Its accuracy has to be checked on 5–8 px balls.
+   **Superseded by Mark's clean-provenance rule (2026-12-05):** no model is trained on another
+   model's outputs; a fast model is trained on human labels only (hints from a model are allowed
+   only when a person confirms them). The original text is kept above for the record.
+4. **For EXP-BALL-75:** windowing is what brings the X Elite inside the budget. Re-run the sweep on
+   B's own full-frame candidates, since B's top-1 may be more reliable than hn4's.
+5. **int8 is nearly free** (−0.7 points at the floor, 2.3x on the CPU, about 20% on the Qualcomm
+   NPU). On the Iris Xe it is blocked by the OpenVINO GPU compile error.
+
+---
+
+## EXP-DEV-1: what the ball-detector candidates cost on real user hardware, and what windowed (scan + track) detection buys (2026-12-04)
+
+**Question:** inference runs on the camera manager's own machine. How long does each
+architecture from the clean-labels bake-off take per hour of video on a desktop GPU, a laptop
+with integrated graphics and an Android phone? Can a cheaper pipeline, with full-frame scans
+only occasionally and windows around the tracked ball in between, close the gap, and what
+does it cost in accuracy?
+
+**Models (ONNX, fp32; pretrained weights, since speed does not depend on training):** hn4
+heatmap (`hm_reolink_hn4/best.pt`, gray3, 4.3 MB); D-FINE small (COCO, 640 px input,
+41.9 MB); RF-DETR Small (512 px, its native and only exportable size, 122 MB); RF-DETR Base
+(560 px, 115 MB). D-FINE needed its encoder's float64 sine position embedding baked in as a
+constant: onnxruntime has no double `Cos` kernel. RF-DETR Small refuses export at 560 (patch
+16 x 2 windows needs a multiple of 32), so arm B now trains at 512 (a6ffa46).
+
+**Workload:** one 7680x2160 Reolink frame from the Spencerport eval game. Heatmap: the
+product `HeatmapDetector` (iso dewarp band 1552x7680, 3-frame stack, `infer_band` 2560/256
+gives 4 band tiles, peaks). Box arms: `field_band_rect` tiled at 560/64 overlap, which gives
+**60 tiles per frame**, then RGB, normalise and top-k decode. Times are end to end per frame
+with decode excluded. **Production rate:** the footage runs at 19.47 fps (game.json segments,
+5,840 frames per 5 min) and `ball_detect` runs at `detect_frame_interval = 4`, so
+**17,523 detected frames per hour of video**. Every frame is still decoded, and the heatmap
+also dewarps every frame. That decode cost is not in these numbers.
+
+**Tools:** `training/cli/device_bench.py` (export, `run` full frame, `tile` per tile) and
+`training/tools/ort_bench_android/ort_bench.cpp` (NDK binary on the ORT 1.32 Android AAR:
+CPU, XNNPACK, NNAPI, WebGPU).
+
+**Result 1: full frame, best execution provider per device.** Each cell gives seconds per 8K
+frame and **compute hours per hour of video** at stride 4.
+
+| device / EP | hn4 heatmap | D-FINE-S | RF-DETR-S | RF-DETR-B |
+|---|---|---|---|---|
+| GTX 1060 6 GB, ORT CUDA | 1.14 s / **5.5 h** | 1.88 / **9.2 h** | 2.60 / **12.7 h** | 3.32 / **16.2 h** |
+| Iris Xe (i7-1270P), OpenVINO GPU | 4.24 / **20.6 h** | 8.33 / **40.5 h** | 10.67 / **51.9 h** | 16.66 / **81.1 h** |
+| Iris Xe, ORT DirectML | 7.67* / 37 h | 9.27 / 45 h | 11.81 / 57 h | 16.42 / 80 h |
+| i7-1270P CPU, 4 threads (OV/ORT) | ~19 / ~94 h | 28.0 / 136 h | ~45 / ~218 h | ~83 / ~406 h |
+| Pixel 5a (SD 765G), ORT CPU 4 thr | ~49 / ~237 h | ~48 / ~235 h | ~89 / ~432 h | ~163 / ~792 h |
+| Pixel 9 | not yet measured | | | |
+
+**Amended 2026-12-05:** the Iris Xe OpenVINO D-FINE-S cell (8.33 s / 40.5 h) is wrong. A
+re-measure with the same tool on the same laptop gives 3.23 s per frame (43 ms per tile, fp16;
+EXP-BALL-75, measurement (ii)). Its own 59 ms per tile implied about 4.3 s.
+
+\* DirectML heatmap was run at 1024-wide band tiles (10 per frame) to stay inside the laptop's
+memory limit. `~` marks an estimate: measured per-tile time x tiles / the measured
+inference share. The phone row is inference only.
+
+Per tile (ms): 1060 CUDA heatmap 2560 strip 273, D-FINE 26, RF-DETR-S 36, RF-DETR-B 47. Iris
+Xe OV-GPU heatmap 1024 strip 498, D-FINE 59, RF-DETR-S 131, RF-DETR-B 170. Pixel 5a CPU:
+heatmap 1024 strip 5,890, D-FINE 805, RF-DETR-S 1,481, RF-DETR-B 2,713. On the 5a, NNAPI
+(fp32 or fp16) and XNNPACK were slower than plain CPU for every model. WebGPU was slower too
+for the box models, and lost the device on the heatmap.
+
+**Peak host memory:** heatmap at the product 2560 tile is 5.3 GB on CPU EP and 2.6 GB on
+OpenVINO GPU, a real problem for 8 GB laptops; box models use 0.4–0.8 GB. On the phone it is
+1.4 GB for the heatmap 1024 strip and 0.3–0.6 GB for box models.
+
+**Pre/post** is 10–17% of the frame time (8K colour convert, crops, normalisation) on every
+device.
+
+**Result 2: windowed detection, accuracy.** `training/cli/roi_tracking_sim.py` replays a causal
+policy over full-frame hn4 stride-4 candidate dumps. Both detector families are local, so a
+window yields the full-frame candidates inside it, up to heatmap border effects (16 px edge
+dropped). It then scores the production `track_ball` against human GT in meters, using
+`eval_detector`'s gates and bands. Policy: scan the full frame every `rescan` sampled frames
+or when every track is lost. Otherwise run K windows (W x W source px) around
+constant-velocity predictions, seed tracks from the strongest scan candidates not already
+covered, and drop a track after 2 misses. **Games:** the 4 with existing full-game hn4 dumps
+and human GT (Pittsford 05-07, Chili 05-27, Fairport 05-30, Lakefront 06-07; 2,064 GT pooled).
+**These are hn4 training games**, so absolute levels are flattered. The full-vs-smart *drop*
+is the paired quantity. SPC-18k and IRON-18k have no hn4 full-frame dump (one 18k-window
+re-dump is about 1.5 GPU-hours).
+
+| policy (W px, rescan, K) | box tiles/frame (x full) | track R5 | track R15 | far R15 | cand. ceiling R15 |
+|---|---|---|---|---|---|
+| **full frame** | 60 (1.00) | **0.403** | **0.509** | **0.508** | 0.883 |
+| 1120, every 10 (0.5 s), K=12 | 32 (0.53) | 0.373 | 0.469 | 0.483 | 0.842 |
+| 1120, every 5, K=6 | 30 (0.50) | 0.347 | 0.434 | 0.454 | 0.833 |
+| 1680, every 10, K=6 | 49 (0.82) | 0.355 | 0.443 | 0.446 | 0.830 |
+| 1120, every 10, K=6 | 25 (0.42) | 0.338 | 0.430 | 0.448 | 0.812 |
+| 1120, every 20, K=6 | 21 (0.36) | 0.317 | 0.403 | 0.422 | 0.778 |
+| 1120, every 40, K=6 | 18 (0.29) | 0.281 | 0.360 | 0.379 | 0.728 |
+| 560, every 10, K=6 | 10.5 (0.18) | 0.278 | 0.367 | 0.374 | 0.742 |
+| 1120, every 10, K=3 | 16 (0.27) | 0.246 | 0.321 | 0.342 | 0.705 |
+| 1120, every 10, K=1 | 10 (0.17) | 0.178 | 0.261 | 0.280 | 0.379 |
+
+The trade-off is smooth and steep: every halving of compute costs about 4–8 points of R15.
+Single-window tracking (K=1) halves accuracy, because hn4's top-1 score often picks a
+distractor between rescans. Rescanning on *any* lost track (Fairport, K=6) pushed scans to
+21% of frames for no gain over "only when all are lost". On the heatmap, windows save less
+than on box arms: a 1152² crop costs 92 ms on the 1060, a third of a 2560-wide strip, so
+K=6 of them is about 0.5x the full frame.
+
+**Result 3: time per hour of video, full frame vs windowed** (K=6, 1120 px, rescan 0.5 s; the
+K=12 setting gives about 1.25x these numbers):
+
+| device | heatmap full → windowed | D-FINE-S full → windowed | RF-DETR-S full → windowed |
+|---|---|---|---|
+| GTX 1060 | 5.5 h → ~2.7 h | 9.2 h → ~3.8 h | 12.7 h → ~5.3 h |
+| Iris Xe (OV-GPU) | 20.6 h → ~10.4 h | 40.5 h → ~17 h | 51.9 h → ~22 h |
+| Pixel 5a CPU | ~237 h → ~138 h | ~235 h → ~99 h | ~432 h → ~182 h |
+
+**Conclusions:**
+1. **Nothing is real time.** That needs at most 0.21 s per 8K frame at stride 4; the best is
+   1.14 s (heatmap on a 1060).
+2. **Only a discrete NVIDIA GPU makes a game an overnight job:** heatmap on a 1060 is about
+   8 h per 90-minute game.
+3. **Laptop iGPUs are multi-day per game** (heatmap about 31 h per 90 min).
+4. **Phones are not viable** for full-game detection with any candidate: more than 1 week of
+   compute per game on a 5a.
+5. **The heatmap is the cheapest candidate on every device** except the phone, where it ties
+   D-FINE. Its 13 MP band is fewer pixels than the box arms' 60 tiles (19 MP of source).
+6. **Box arms rank by cost D-FINE-S < RF-DETR-S < RF-DETR-B on every device.**
+7. **Windowed detection buys about 2x for about 8 points of R15 at the hn4 score quality.**
+   It does not change any device's class: the laptop iGPU goes from multi-day to about
+   10 h per video hour.
+8. **Not recommended now.** The bigger levers are fewer pixels per frame (a lower-resolution
+   or decimated band) and a detector whose top-1 is reliable, which is what makes narrow
+   windows safe.
+9. **Revisit windowed detection** if a bake-off arm's score ordering is much better than
+   hn4's: re-run the sweep on that arm's full-frame dump.
+
+**Runtime hazards found:**
+1. `onnxruntime-gpu` 1.32's `[cuda,cudnn]` extras pull CUDA 13, which has no Pascal support.
+2. cuDNN 9.29 fails to initialise on the 1060.
+3. Both are silent: ORT logs an "EP_FAIL ... falling back to CPU" warning and retries the
+   whole session on CPU, so the provider list still reads CUDA.
+4. The working combination was ORT 1.24.4 + CUDA 12.9 + cuDNN 9.5.1.
+5. `device_bench` now hard-fails on such a fallback. The product's `create_session` only logs the
+   providers at load, before any run, so it would not catch this.
+
+---
 
 ## EXP-ENC-15: how high the recorder can go, and for how long — 35 Mbps is the default; no rate was free of missing frames (2026-11-29)
 

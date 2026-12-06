@@ -336,6 +336,390 @@ installer and the Docker image no longer carry it. See DECISIONS.md (2026-12-03)
 - ONNX Runtime telemetry events are disabled at startup and before the app
   creates any model session. PRIVACY.md is updated to match.
 
+## 2026-12-06 15:25 — Release gate: the release candidate is built; 008c moves to a second GPU
+
+- **Queue.** 009 is on Niagara h1: 8,200 of 10,290 sampled frames at 14:35, at a steady 0.35
+  frames/s. Niagara h1 ends about 16:15. All of 009 ends about Mon 12-07 22:15 (39,375 frames
+  left at 14:35).
+- **Scope (Mark, 2026-12-06).** Safeguards cover correctness bugs and accidental held-out leaks
+  only. Human inputs (labels, polygons, phases, game metadata) are correct and frozen
+  (DECISIONS 2026-12-06).
+- **The release candidate P** (`gate/verdict-binding-with-clean-labels`) merges the gate's
+  branch with the clean-labels branch and is in review. B_selB stays the only release arm.
+- **The B_selB score needs no new detection on the gate games.** 014 re-selects 009's B
+  detections on the CPU. What remains on GPUs is 008b (server, after 009) and 008c, the dense
+  detection on the two fit games. 008c is about 22 h on the server's GTX 1060, so it runs
+  instead on the second machine's RTX 3060 Ti, in its weekday windows from Monday, in full
+  fp32, then is imported (EXP-BALL-79 operational amendment).
+- **Fold frames fixed.** The recipe folds now see the whole gate clip, pre-kickoff frames
+  included, as the live chain does (round 8).
+- **Waiting on:** reviews of round 10 and P, and the clean-labels branch's GO.
+
+## 2026-12-06 12:00 — Release gate: round 7 in review; B's first score checked
+
+- **Queue.** 009 has been on Niagara h1 since 07:58 (old code), with h1 due about 16:00. 050
+  follows; 060 and the selector items stay held until the reviewed code is deployed.
+- **Round 7** (`fix/gate-verdict-binding` @ 43461f3a) is with the review gate. It answers all
+  round-6 findings:
+  - all six halves are bound by name, and existing records are re-verified;
+  - the detector ONNX is read once (`training/gate/pinned_chain.py`);
+  - B's checkpoint is compared from its checked bytes;
+  - the choose step runs once.
+  Real rehearsal complete; full suite 3524 passed.
+- **Spencerport is labelled** (200 frames). B scores 61/176 = 0.347 under the old scorer,
+  information only. It was checked visually and the score is real: of the 115 misses, 87 are
+  selection, 28 detection, 0 camera planning. Details in EXPERIMENTS EXP-GATE-SPC-CHECK, which
+  also records the black wedges in the rendered output. Niagara and Chili are next for Mark to
+  label.
+
+## 2026-12-06 07:45 — Release gate: the reviewed code missed the window; B's chains resume as queued
+
+- **Queue.** 008e (B at 1120 px tiles over Spencerport) ends about 08:00. 009 then resumes
+  B's chains on Niagara and Chili with the code already on the server, about 32 h. 050 follows;
+  060 (the champion chains) is held.
+- **All six B halves are bound afterwards** by evidence and a 50-frame re-detection
+  (EXP-BALL-79 amendment 6 and both corrections), or re-run. Each Niagara and Chili half is
+  checked directly as it finishes (both halves present, detections cover the clip's frames).
+- **No release verdict comes from the code running now.** Anything its scorer prints while the
+  labels arrive is information only. The verdict is taken after the reviewed code is deployed.
+- **The review found more to fix, and it is fixed** (in review now):
+  - A's checkpoint is pinned by digest like B's, and the detector ONNX files are used only as
+    their pinned bytes.
+  - A release score needs the game's exact fixed-seed sample. The three truth sets are exactly
+    that sample (checked on the server), so labelling them stays valid.
+  - Binding a legacy chain checks every snapshot and the chain's outputs, and needs both halves.
+  - A score over a release selector needs its publication under the current exclusion list.
+- **Waiting on:** the truth labels (Mark can label today).
+
+## 2026-12-06 04:40 — Release gate: B's chains yielded after Spencerport; how the rest resume
+
+- **Queue.**
+  - At 04:04, as pre-declared, B's gate chains stopped after Spencerport. Both halves ran at about 8 h each, and Spencerport's partial Niagara h1 was set aside.
+  - 007 and 008 have run; 008d (B at 1680 px tiles over Spencerport) has run since 04:20 at 0.22 s/frame.
+  - 008e follows. Then 009 resumes B's chains on Niagara and Chili, about 32 h.
+- **Spencerport's two B halves have no chain record**, because the code that made them predates it. They are not adopted silently any more: an unbound chain stops the run (exit 3).
+  - They are bound only by evidence and a 50-frame re-detection, under rules declared before any comparison (EXPERIMENTS, EXP-BALL-79 amendment 6 and its correction).
+  - Otherwise they are re-run.
+- **If the reviewed code is deployed before 009:** 008f binds Spencerport, and 009 makes Niagara and Chili with records.
+- **Otherwise:** 009 runs as queued, and all six halves go through the same binding.
+- **Release truth.** As DECISIONS 2026-12-04 states, a release score needs the complete 200-frame sample with a verdict on every frame, scored over the frames with a ball point.
+- **Waiting on:** the truth labels for Spencerport, Niagara and Chili (Spencerport 0/200 at 04:08).
+
+## 2026-12-05 late — B's provenance audited on the server data; Mark: compliant, 22 targets excluded
+
+- EXP-PROV-1 traced every target B trained on:
+  - the 512 linked labels: each a person's verdict, on hints from public open detectors;
+  - the 2,489 human-GT targets: person verdicts on hints from the reference tool and from
+    `hm_reolink_hn2`;
+  - no gate game anywhere.
+- Mark ruled B compliant (DECISIONS 2026-12-05 (g)). B and its gate run stay.
+- `training/data_prep/excluded_targets.json` lists the 42 rows of the four review sets that no
+  longer exist: the 22 targets, 2 `not_visible` rows and 18 overridden ball rows.
+- `load_human_labels` drops them explicitly for every caller, builders and evaluation truth alike:
+  - each dropped row is logged;
+  - a click saved twice under two set names (19 such) is one target, all copies dropped;
+  - the list's sha256 and per-game counts go into the build's output manifest, and the trainers
+    refuse an output built without the current list;
+  - it hard-fails if the list is unusable, a listed row is missing (drift) or copies differ.
+- **Correction:** the first version matched on the set name and let 19 excluded points through as
+  their twins (DECISIONS 2026-12-05 (g), correction). It was pushed only to
+  `exp/b-provenance-audit` (61f45c7c) and never merged into `experiment/clean-ball-labels`.
+- Builders also drop every final label on a listed frame (linked or reference-track picks), and
+  far-label set clicks at a listed point or with a listed verdict's time (22 on the copied sets).
+- Overnight (2026-12-05, review gate and Orchestrator; DECISIONS (g) overnight addendum):
+  - every linked label must carry a recorded person verdict (`verdict: {set, ts}`), or a
+    `--direct-labels` build stops. **Existing linked files must be re-made with
+    `link --verdicts`.**
+  - `review-set --carry-from` carries a verdict only onto the same hint.
+  - Selector labels, partial heatmap stores, candidate dumps, `tile_runtime_bench` and
+    `clip_eval` all go through the list.
+- The list (schema 3, each entry with its `ts`) has a new sha256. **Every heatmap store, tile set,
+  selector-label file and candidate dump built before it is refused until rebuilt.** That
+  includes EXP-BALL-81's tiles. A candidate dump with no record is refused; evaluation tools may
+  opt in with `--legacy-refilter` (training never).
+- **Correction (overnight):** 2 listed Cleveland verdicts sat in `ball_labels.jsonl` under
+  `__seg12` at another seg/f (a ball target and a `not_visible`). They are now dropped by
+  verdict time (DECISIONS (g) overnight addendum, correction).
+- `ball_labels.jsonl` on F: is never edited (DECISIONS 2026-12-05 (g) addendum).
+- The gate's repo copy on the server is not updated by this commit.
+- **2026-12-06, overnight** (DECISIONS (g) overnight decisions):
+  - 12 far-label sets hold the reference tool's rows, and `train_v4_heatmap` read sets without
+    checking `source`. None of those rows reached a checkpoint (EXP-PROV-2: arm A, hn4, MASK-1,
+    every store). Set readers now keep only a person's verdicts.
+  - Builds are human-only by default. The reference tool's track needs
+    `--allow-reference-track`, and its output is marked `NON_CLEAN`, which every selectable
+    trainer refuses. **Stores, tile sets and selector labels without a `provenance` record are
+    refused until rebuilt.**
+  - `--legacy-refilter` is diagnostic only: it saves no net and composes no verdict.
+  - The two overnight selector recipes no longer write into `ball_labels.jsonl`.
+
+## 2026-12-05 20:50 — Release gate: queue re-sequenced; what ships must also clear 0.90; two information-only arms
+
+Orchestrator, adopting the program review under Mark's "make it work" and "efficiency". Fixed before
+any gate score exists. The arms, the 0.90 pass rule and the selector rule are unchanged.
+
+- **New GPU order** (queue files renamed; nothing reads them by name):
+  1. 007, 008, 008b, 008c (Spencerport is done ~04:00 12-06, then the yield), then `b_arm_choose`
+     (~15:40 12-06).
+  2. `008d` = the 1680-px tile dump (was 040, ~1.5-2 h).
+  3. `008e` = the 1120-px tile dump (was 011, ~4 h).
+  4. `009` B's gate chains resume on Niagara and Chili (~38 GPU-h).
+  5. `014` B_selB, `014b` B_cal, `014c` the information-only arms: all CPU (ball_select +
+     plan_camera on B's saved detections), so they follow Chili's detections directly.
+  6. `050` B's instruments (was 012), `051` MASK-1 (was 015), `052` arm A (was 030; skipped if
+     B_selB passes).
+  7. `060` the current model + v7 (was 020), Niagara and Chili only, last.
+- **B verdict still ~12:30 12-08.** About 5.5-6 h of tile dumps move ahead of B's last two games,
+  and the 011 + 012 block (~6 h) that sat between them and 014 moves out. The dumps' durations are
+  estimates.
+- **Shipping-configuration rule (DECISIONS 2026-12-05 (e)).** A pass also needs the configuration
+  that ships (tracked tiles and stride, as EXP-BALL-75 adopts them) to score at least 0.90 pooled
+  in frame on the same three truth sets before release.
+- **Information-only arms** (DECISIONS 2026-12-05 (f)), CPU, scored by `gate_score`, cannot pass:
+  - `B_heur`: B's detections with no learned selector (ball_select's in-field heuristic; B.onnx
+    ships no selector);
+  - `B_selB_z100/z110/z120`: B_selB's trajectories re-planned at `zoom_scale` 1.0, 1.1 and 1.2
+    (the product's 0.90 is B_selB itself), so Mark can see what a wider view buys.
+- `gate_run.py` and `gate_score.py` are updated on the server (backups `gate_run.v1.py`,
+  `gate_score.v6.py`). `run_pipeline_chain` gained `--plan-zoom-scale`. The scorer now finishes once
+  B and B_selB are scored on all three games, since the current model no longer runs on Spencerport.
+- **Early warning.** When `b_arm_choose` has built B_selB (evening 12-06), B_selB's Spencerport
+  chain runs on CPU (the same files 014 would write; 014 then skips them) and is scored on whatever
+  Spencerport truth labels exist, for information.
+- **The current model's Spencerport reference for that early warning, without GPU time (`hn4dump_v7`,
+  built 20:54, information only, not a gate arm).** The current model's whole-game Spencerport
+  candidates, already dumped at stride 4 for EXP-BALL-75, were run through `ball_select` with v7 and
+  `plan_camera` on the gate's half clips. Its decode settings equal the product's `ball_detect`
+  defaults (top 24, floor 0.1, peak spacing 3, 2,560-px tiles with 256 overlap).
+  - The dump covers active play only; every frame lands on the chain's stride-4 grid.
+  - It was made from the PyTorch checkpoint, not the ONNX export.
+  - Gate truth labels are drawn from active play.
+
+## 2026-12-05 19:20 — Release gate: Mark's two decisions are in force; B's provenance is traced
+
+- **Selector recipe (DECISIONS 2026-12-05 (c), EXP-BALL-79 amendment 2).** B_selB is built both
+  with and without the window features. The knockout is the gate's unless keeping the features
+  wins by more than 0.03 on the folds. A_selA is now the knockout (rebuilt 19:52, previous file
+  kept). `b_arm.py` and `selB_run.py` are updated on the server; backups `b_arm.v2.py` and
+  `selB_run.v1.py`.
+- **EXP-BALL-80 re-planned (amendment 1, 19:54; drafted 19:22, held 19:23; Mark's ideas; never touches this gate).** Step 0 miss table (CPU 12-06); step 1 noise floor + soft targets (CPU 12-07); step 2 decides on 400 new truth labels on the fit games (after the gate labels); step 3 gated. No GPU before step 3. The original arm list below is replaced. Arms for the next
+  model's selector: track context (causal, bidirectional), a viewport objective, a virtual
+  candidate on the track, and nearby players. All are trained on human labels only. Step 0
+  (CPU, the evening of 12-06) decides which arms are worth running. GPU work runs only after `040`.
+
+- **Pass rule (DECISIONS 2026-12-05).** A model passes on its pooled in-frame point estimate over
+  the three games: k/n >= 0.90. `gate_score.py` was changed to match and restarted at 19:14. The
+  Wilson 95% interval is still logged, for information. This replaces the "Wilson lower bound"
+  wording below and in EXP-BALL-78.
+- **B's gate arm is B_selB** (EXP-BALL-79 amendment, DECISIONS 2026-12-05). `b_arm.py choose`
+  writes `"primary": "B_selB"`, and records the original tie rule's pick for information only.
+  B_cal (v7, not clean end to end) and B raw + v7 are scored for information.
+- **Only B_selB and A_selA can pass** (DECISIONS 2026-12-05 (b)). The current model (`champion`),
+  A_v7, C, B_cal and B raw are scored for information and never write a PASS flag
+  (`gate_score.py` `SELECTABLE`, restarted 19:18). So arm A is skipped only if B_selB passes. If B_selB
+  fails, A's run detects once and A_selA is its verdict. A's human-only selector exists
+  (`gate/selA/selector_humanonly_A.npz`, 02:02 on 12-05).
+- **B's provenance, labels to checkpoint (checked on the server 2026-12-05):**
+  1. **Labels.**
+     - Each game's `ball_labels.jsonl` rows with `src: human`. The model-sourced rows (549
+       across all games' files, 465 in B's 17 games) are filtered out by `--human-src human`.
+       **Corrected 2026-12-05 (EXP-PROV-1):** these human-GT targets (2,073 train + 416 val) were
+       judged by a person on hints from the reference tool's detections and from
+       `hm_reolink_hn2`, a model we trained. Every traceable one was confirmed by a person
+       (281 + 7 exact accepts). 22 have no surviving review set. Mark ruled B compliant and
+       ordered those 22 excluded from all future training (DECISIONS 2026-12-05 (g),
+       `training/data_prep/excluded_targets.json`, dropped explicitly and recorded by every
+       target builder).
+     - Plus 512 linked labels in `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` (directory sha256
+       prefix 35bdfe3852c42314), all `src: human`. Each was placed or confirmed by Mark in the
+       2026-12-04 reviews (LABELING_LOG: 386 + 175 verdicts). For these 512 linked labels only,
+       public pretrained open-vocabulary detectors alone proposed the hints he judged. Hints he
+       rejected or moved were not kept as proposed.
+     - `--direct-labels` uses those labels as they are, with no tracker pass. A game with no file
+       in the labels directory is dropped, never filled from another source
+       (`build_reference_label_dataset.game_config`).
+  2. **Training tiles** (`cleanlab/tiles_link`, `detr_arms tiles`).
+     - Every annotation was traced back to a label: 2,585 train (2,073 human ball labels + 512
+       reviewed linked labels) and 416 validation (human).
+     - All 3,001 match a human-sourced label at the same game and frame within 0.2 px; 0 are
+       unmatched.
+     - Annotation file sha256 prefixes: train b7c9daebcdd4293c, valid f5344f5568b4c2c8.
+  3. **Checkpoint.**
+     - `detr_arms train-rfdetr --tiles tiles_link`, fine-tuned from the public pretrained
+       RF-DETR Small weights (the library's default; no other init).
+     - Stage 1 `gate/B_conv` epoch 18 was chosen over stage 2 and chain 2's B by val EMA
+       mAP50-95 and copied to `gate/B_final` (sha256 prefix DD4B2C01F09D0CB9, identical to
+       B_conv's).
+     - Exported to `gate/models/B.onnx` (0207B0C170C69EFB).
+  4. **Selector.** B_selB's selector is trained only on human labels (EXP-BALL-78, `selB_run.py`:
+     `build_selector_labels --human-only`) on B's candidates. It is not built yet; `b_arm_choose`
+     builds it the evening of 12-06.
+
+
+## 2026-12-05 19:15 — Release gate: measured schedule; the truth labels are the only thing the verdict waits on
+
+- **Running:** B's gate chain, Spencerport half 1, 9,200 of 10,225 detected frames at 19:02
+  (2.87 s per frame, steady since 11:42; GPU 80-85%). The chain detects every 4th frame of the
+  whole half clip, not only active play, so a half is `n_frames` / 4 detected frames.
+- **Schedule (measured rate; estimates):**
+
+  | step | GPU-h | ends about |
+  |---|---|---|
+  | Spencerport h1 + h2 (B) | 8.2 left | 04:05 12-06 |
+  | yield: 007 hn4 DirectML bench, 008 graded tiles, 008b B on the training games' labelled frames, 008c B dense on the two fit games | ~11.5 | 15:40 12-06 |
+  | arm choice (`b_arm_choose`, CPU, EXP-BALL-79): writes `B_cal/score_map.json`, `selB/selector_humanonly_B.npz`, `b_arm/choice.json` | CPU, beside 009 | evening 12-06 |
+  | 009 B resumes: Niagara Falls (2 x 10,290 frames) + Chili Vortex (13,500 + 13,495) | ~38 | 05:30 12-08 |
+  | 011 B at 1120 px over Spencerport, 012 converged B on chain 2's instruments | ~6 | 11:30 12-08 |
+  | 014 B_selB and 014b B_cal re-select B's detections (no detector) | <1 | ~12:30 12-08 |
+  | 015 EXP-MASK-1, 020 current model (baseline), 030 arm A (skipped if a model passed), 040 B at 1680 px | ~45 | 12-10 |
+
+- **Truth labels: 0 of 600.** The scorer needs 200 labels on each gate game's
+  `render_gate_truth` set. They hold up no GPU work, only the verdict. The B (raw + v7) row,
+  known-invalid, can be scored from about 04:00 on 12-06 once Spencerport is labelled. B's
+  verdict (B_selB, all three games) can be computed from about 12:30 on 12-08. If B
+  passes but the labels are not in by about 11:00 on 12-09, arm A's ~20 GPU-h run starts anyway,
+  because its skip reads the PASS flag.
+- **The far-ball labeller was down** from about 19:56 on 12-04 (its scheduled task had been
+  stopped). Restarted 19:07 on 12-05 on port 8642. All three truth sets load and serve frames.
+- **Pass rule:** settled by Mark on 12-05, see the entry above.
+
+## 2026-12-05 — Ball-detector speed: a low-resolution proposal pass queued (EXP-BALL-75)
+
+- Mark asked for detection much nearer the reference broadcast tool's speed. That tool takes 60 ms
+  per frame on the GTX 1060 server, 1.75 h per game (measured from its own log). EXP-BALL-75 now
+  includes, pre-declared, an arm where B on 1680 px tiles makes a cheap whole-band pass and the
+  full-detail tiles run only around its proposals and the tracked ball.
+- Its input is queued as the LAST server GPU item, `040_B_tile1680_spc_full.ps1`: final B at 1680
+  px tiles over Spencerport's active play at stride 4, about 1.5-2 GPU-h. It is behind every gate
+  item and delays none of them. It runs after `030_A_gate`, so its ETA depends on the gate items
+  ahead of it.
+- Selector finding (EXP-BALL-75): tracked-tile windows that help `track_ball` can cost
+  `ball_select` up to 15 points of in-frame share, so the product-chain in-frame check decides
+  EXP-BALL-75.
+
+## 2026-12-05 — A game end to end on the Iris Xe laptop: detection is GPU-bound, the render was 5.1 h (EXP-DEV-5)
+
+- Detection is GPU inference (64 ms per tile). Decode, tiling, upload and post-processing hide
+  behind it on their own threads. Hardware decode (PyAV d3d11va) and YUV tiles only free CPU.
+- The render was the hidden cost: 175 ms per frame, 5.1 h per game. With d3d11va decode, the warp
+  on the YUV planes, h264_qsv encode and threads it takes 28-30 ms (0.85 h), at equal or better
+  PSNR. Selection + planning take 0.03 h.
+- Projected totals, if tracked tiles hold in frame (EXP-BALL-75, not yet measured), with 10-12
+  tracked tiles: 6.4-7.2 h at stride 4, 3.7-4.1 h at stride 8. With 14 tiles:
+  9.0-9.9 h at stride 4 (over 8 h), 5.0-5.4 h at stride 8.
+- Product follow-ups:
+  - the render pipeline above;
+  - `ball_detect` decoding on its own thread with frame threads, converting only sampled frames
+    (about 2 h per game today);
+  - `stitch_correct` folding its shift into the warp and tiles instead of an 8K libx265 re-encode
+    (13.4 h per game as built).
+- Backfill after a miss: a ring of the last 12 decoded frames costs +0.26 GB; re-decoding from
+  the keyframe costs 0.5-0.9 s per miss.
+
+## 2026-12-05 — B on the Iris Xe laptop: 1.5x from batching and on-GPU pre-processing (EXP-DEV-4)
+
+- Best stack: static batch-4 export, resize + normalise inside the OpenVINO GPU graph, 2 requests in
+  flight. End to end (8K decode included) 3.6-4.0 s per detected frame at 60 tiles, against 6.0 s the
+  product's way. No accuracy cost. A 90-min game takes 27-29 h at stride 4 and 14 h at stride 8.
+- With EXP-BALL-75's tracked tiles (10-14 per frame) it takes 6.0-8.8 h at stride 4 and 3-4 h at
+  stride 8. That is the only way found to the 8 h laptop budget: projected, if tracked tiles hold in
+  frame.
+- Ruled out on this laptop: int8 (compiles once the projector stays float, but is no faster and
+  breaks at fp16), CPU+GPU split, fewer queries or decoder layers, strips, fewer tiles and 0.8 scale
+  (-2.3 to -4.3 top-5).
+- Product follow-up: `detr_detector` should run B batched through OpenVINO, hard-failing on a silent
+  CPU fallback. DirectML is 2.4x slower on this GPU.
+
+## 2026-12-04 — Release gate: truth sets ready, runs queued (plan with dates)
+
+- **Truth sets:** 200 time-uniform active-play frames per game, on all three gate games, built and
+  loadable in the far-ball labeler, waiting for Mark's labels.
+- **Measurement:** `render_gate score` (DECISIONS 2026-12-04). The product chain (ball_detect at interval
+  4, ball_select, plan_camera, defaults) runs on each human half. Each half clip is whole segments,
+  so its frame 0 is a segment's global offset. The truth frames map through that offset; a chain
+  that decoded a different frame count is refused.
+- **GPU plan (revised 22:10 after chain 2's arm B result; one GPU, back to back, never waiting on
+  labels; times are estimates):**
+  1. Chain 2 finishes about 01:30 on 12-05; the human-only selector's candidate dumps (EXP-BALL-73)
+     run to about 03:00.
+  2. Done 11:40 on 12-05 (EXP-BALL-74): B converged. The gate uses stage 1's epoch 18 (val EMA
+     mAP50-95 0.1292). Stage 2 at LR / 10 peaked at 0.1240, and chain 2's B scored 0.1159.
+  3. Done 11:42: `B.onnx` exported, torch-vs-ONNX parity 10 of 10, DirectML on the 1060 2,860 ms
+     per frame. The current model's DirectML bench failed on a `device_bench` bug (fixed in
+     2c04d4f3) and re-runs as item 007 after B's gate chains.
+  4. B's gate chains started 11:42 on 12-05. Measured 2.87 s per detected frame (100 frames per
+     4.8 min, steady). About 68k frames is about 54 h, so all three games are done around 18:00
+     on 12-07. Spencerport goes first.
+  5. B on chain 2's instruments, so the gain from training to convergence is measured: about 2 h.
+  5b. B's gate arm (EXP-BALL-79, pre-declared 12-05 ~13:00). Selector v7 cannot run on B's raw
+     scores (in frame .135 on the SPC window, .850 with the scores x 1.8). At the
+     Spencerport-to-Niagara boundary (about 02:00 on 12-06) B's gate chains yield to: 008 (graded
+     tiles, ~15 min), 008b (B's candidates on the 12 training games' labelled frames, ~1.2 h), and
+     008c (B dense on Fairport 05.30 + BU15 06.07 active play, ~10 h). Then the gate chains resume.
+     On CPU, the arm choice (B_cal + v7 against B_selB, held out) is frozen. After the gate
+     chains, both arms re-select B's detections (B_cal, B_selB: no detector run). The boundary
+     pushes B's chains to about 06:00 on 12-08.
+  6. EXP-MASK-1, control vs M1: about 2.5 h, to about 14:00 on 12-07.
+  7. The current model's gate chains (the baseline), about 20 GPU-h: to about 10:00 on 12-08.
+  8. Arm A's gate chains, skipped if any model has passed: to about 06:00 on 12-09.
+- **Fallback order if B fails the gate (pre-declared 2026-12-05, Orchestrator):** B (with v7 or its
+  own human-only selector) -> the better of C and D by dense-window tracker R10m (C .701, D .672, so
+  **C**) -> the current model -> A. C and D were close to B on the dense SPC window (C's R15m .858
+  is above B's .784), so they come before A.
+  - C's gate run is queued only if B and B_selB both fail. It runs ahead of A, and the current
+    model's run stays as the baseline either way.
+  - C is ready for the gate (2026-12-05 11:20). The box-query detector now accepts D-FINE's
+    logits-first export and its 0-1 input scaling. Parity on 8 Spencerport frames against chain
+    2's C proposals: 40 of 40 top-5 candidates within 3 px (median 0.08 px, max |dconf| .094), at
+    21.8 s per frame on the server CPU (60 tiles). Its gate item (`025_C_gate`) is staged but
+    not queued, and goes in only if B and B_selB both fail.
+  - D would also need a class filter, because it is COCO zero-shot, and the product's box-query
+    decoder counts every class as ball.
+  - C and D are off v7's score scale as well (top-1 medians on the SPC window: C .734, D .451,
+    hn4 .854). If either is needed, it gets EXP-BALL-79's calibration procedure first.
+  9. The gate winner's write-up also records whether its ONNX runs under onnxruntime's DirectML
+     provider and how fast: the GTX 1060, and the Iris Xe if available. Shipping detection will
+     probably use onnxruntime-directml on any DX12 GPU (Mark; the choice waits on the new
+     detector). It also says whether EXP-DEV-1's windowed scan-and-track policy applies to a box
+     model.
+- **The product can now run a box-query (DETR-family) detector.** `ball_detect` cuts the field
+  band into 560 px native-resolution tiles, resizes each to the model input and merges across
+  tiles. Before this, its only box path took one YOLO output and halved the frame first. On
+  Spencerport frames it matches B's own predict within 3 px on every top-5 candidate.
+- **Scoring is a separate CPU task.** Every 10 minutes it scores each model and game whose chain
+  output and 200 labels both exist, and logs per-game and pooled results. Every chain's outputs
+  stay on disk, so a score never needs a GPU re-run. If a selectable model's pooled in-frame share
+  over the three games reaches 0.90, the scorer marks it passed; arm A's gate run is then skipped.
+  (This said "Wilson lower bound" until 2026-12-05; see DECISIONS 2026-12-05.)
+- **Setup finding:** in the chain venv, onnxruntime's CUDA provider needs CUDA 12 and cuDNN 9 DLLs on
+  PATH. Without them `ball_detect` silently ran on the CPU (8.7 s per detected frame on a test clip).
+  The runs put torch's bundled DLLs (cuDNN 9.10) on PATH: 0.95 s per tile on CUDA against 1.75 s on
+  CPU, measured while the GPU was shared. The driver refuses to start if the CUDA provider does not
+  load.
+
+
+## 2026-12-04 — Release-gate games; field detection misses one
+
+- The release gate scores three held-out games that no compared model trained on: 2026.05.31 vs Spencerport
+  gold 2, 2026.07.12 vs Niagara Falls, 2026.07.06 vs Chili Vortex (three venues, normal light). The two
+  July games are registered (`trainable: false`) and have a `game.json`; their halves come from a person.
+- **Product finding (EXP-FIELD-1):** `field_detect` finds only 3/10 keypoints on Chili Vortex, so the
+  shipped chain would get no field polygon and ball detection would not run. Niagara Falls is fine (6/10,
+  polygon checked). Follow-up after the gate: fix the field model on this venue.
+
+## 2026-12-04 — Ball-detector inference cost per device; windowed detection evaluated
+
+Per hour of video at the production stride (4, 19.47 fps), full 8K frame, best runtime:
+- hn4 heatmap: 5.5 h on a GTX 1060, about 21 h on an Iris Xe iGPU (OpenVINO), about 240 h on
+  a Pixel 5a CPU.
+- The box candidates (D-FINE-S, RF-DETR-S/B) are 1.7–3x the heatmap's cost on GPUs.
+- Nothing runs in real time. Only a discrete NVIDIA GPU makes a game an overnight job.
+
+Windowed scan + track detection halves the compute and costs about 8 points of R15 on the
+tracker at hn4's score quality, so it is not adopted. Do not take onnxruntime-gpu's CUDA 13
+or cuDNN 9.29 builds on Pascal: they fail and silently fall back to CPU. Details and tools:
+EXP-DEV-1.
+
 ## 2026-12-02 — First-recording guide after setup
 
 Finishing setup for the first time opens `/setup/getting-started`: four illustrated

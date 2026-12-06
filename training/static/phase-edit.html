@@ -54,6 +54,7 @@ async function loadList() {
 
 async function load(gid) {
   GID = gid; document.getElementById('title').textContent = gid;
+  history.replaceState(null, '', '?game=' + encodeURIComponent(gid));
   document.querySelectorAll('#side .g').forEach(e => e.classList.toggle('sel', e.dataset.gid === gid));
   const m = await (await fetch('/api/phasesv2/' + encodeURIComponent(gid))).json();
   FPS = m.fps || 25; TOTAL = m.total_frames || 0; B = {};
@@ -94,7 +95,14 @@ async function save() {
   document.getElementById('msg').textContent = r.ok ? ('✓ saved verified (' + j.phases + ' phases)') : 'save failed';
   if (r.ok) loadList();
 }
-loadList();
+// ?game=<game_id> opens that game directly; the list still works as usual
+loadList().then(() => {
+  const gid = new URLSearchParams(location.search).get('game');
+  if (!gid) return;
+  const row = document.querySelector('#side .g[data-gid="' + CSS.escape(gid) + '"]');
+  if (row) { load(gid); row.scrollIntoView({ block: 'center' }); }
+  else document.getElementById('title').textContent = 'No such game: ' + gid;
+});
 </script>
 </body>
 </html>

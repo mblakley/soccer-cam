@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -91,9 +92,22 @@ def load_clip(peaks_path: str):
 
 
 def load_gt(labels_path: str) -> list[tuple[int, float, float]]:
-    """Far-label ``labels.json`` → positioned GT ``[(frame, x, y)]`` (``ball`` only)."""
-    with open(labels_path) as f:
+    """Far-label ``labels.json`` → positioned GT ``[(frame, x, y)]`` (``ball`` only).
+
+    Evaluation truth obeys the exclusion list (DECISIONS 2026-12-05 (g)): the set's identity
+    and game come from its own files (``manifest.json`` beside ``labels.json``), a listed set
+    is refused and listed clicks are dropped."""
+    from training.data_prep import label_sets as dd  # noqa: PLC0415
+
+    lp = Path(labels_path)
+    with open(lp, encoding="utf-8") as f:
         labels = json.load(f)
+    manifest = json.loads((lp.parent / "manifest.json").read_text(encoding="utf-8"))
+    ex = dd.TargetExclusions()
+    labels = ex.filter_set_clicks(
+        *ex.set_identity(lp.parent, manifest), labels, dd.set_frame_map(manifest)
+    )
+    print(json.dumps({"truth": str(lp), "exclusions": ex.summary()}), flush=True)
     gt = []
     for e in labels:
         if (

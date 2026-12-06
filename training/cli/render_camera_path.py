@@ -291,15 +291,9 @@ def main() -> None:
     # human GT ball labels (truth): exact per-frame -> green arrow when labeled
     gt: dict[int, tuple[float, float]] = {}
     if not args.no_gt_overlay:
-        from training.data_prep import game_sidecars as dd
+        from training.data_prep import label_sets as dd
 
-        hb, _ = (
-            dd.load_human_labels(
-                gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"])
-            )
-            if (gd / "ball_labels.jsonl").exists()
-            else ({}, set())
-        )
+        hb, _ = dd.load_game_person_labels(gd, gj)
         gt = {int(k): (float(v[0]), float(v[1])) for k, v in hb.items()}
 
     want = set(range(args.start_g, args.end_g))
