@@ -49,6 +49,10 @@ from training.data_prep import reference_label_dataset as dd  # noqa: E402
 
 PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
 CKPT = GATE / "B_final" / "checkpoint_best_ema.pth"
+# B's checkpoint, pinned by digest in the code (Codex exclusion round 7 #3: an item that read
+# whatever digest it found let a replacement with a valid published.json through): B_conv's
+# checkpoint_best_ema.pth, detr_arms.PRE_PUBLICATION_WEIGHTS
+B_CKPT_SHA256 = "dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839"
 V7 = r"G:\ballresearch\selector\selector_v7.npz"
 OUT = GATE / "b_arm"
 # one fixed decoder and device for every dump an arm is compared on, recorded with the dump (decode
@@ -211,6 +215,20 @@ def plan():
             )
 
 
+def ckpt_sha() -> str:
+    """B's checkpoint digest, refused (exit 3) unless it is the pinned one."""
+    if not CKPT.exists():
+        fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
+    got = sg.sha256_file(CKPT)
+    if got != B_CKPT_SHA256:
+        fail(
+            f"PRECONDITION FAILED: {CKPT} is {got[:12]}, not B's pinned checkpoint "
+            f"{B_CKPT_SHA256[:12]}",
+            3,
+        )
+    return got
+
+
 def detect_record(gid, ck, plan_sha):
     return {
         "game_id": gid,
@@ -247,7 +265,7 @@ def detect_done_problems(gid, want) -> list[str]:
 def detect():
     if not CKPT.exists():
         fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
-    ck = sg.sha256_file(CKPT)
+    ck = ckpt_sha()
     plan()
     for gid, gdir in FIT.items():
         out = OUT / f"B_{gid}.jsonl"
@@ -545,7 +563,7 @@ def _choose():
     check_fit_games()
     if not CKPT.exists():
         fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
-    ck = sg.sha256_file(CKPT)
+    ck = ckpt_sha()
     check_detect_inputs(ck)
     run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     run_dir = OUT / "runs" / run_id
@@ -788,7 +806,9 @@ def verify_problems() -> list[str]:
             probs.append("choice.json names another selector source")
     if not CKPT.exists():
         probs.append(f"{CKPT} missing")
-    elif sg.sha256_file(CKPT) != r.get("checkpoint_sha256"):
+    elif sg.sha256_file(CKPT) != r.get("checkpoint_sha256") or (
+        r.get("checkpoint_sha256") != B_CKPT_SHA256
+    ):
         probs.append("B's checkpoint changed since the run")
     if not probs and has_map:
         probs += score_map_problems(MAP_GATE)

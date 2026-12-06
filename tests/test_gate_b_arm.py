@@ -78,6 +78,8 @@ def arm(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "FIT", fit)
     (gate / "B_final").mkdir(parents=True)
     (gate / "B_final" / "ckpt.pth").write_bytes(b"ckpt")
+    # the fixture's checkpoint stands in for B's pinned one
+    monkeypatch.setattr(m, "B_CKPT_SHA256", hashlib.sha256(b"ckpt").hexdigest())
     (gate / "b_arm").mkdir(parents=True)
     monkeypatch.setattr(
         "video_grouper.inference.ball_selector.load_selector",
@@ -1434,3 +1436,26 @@ def test_framecounts_is_a_fail_closed_pre_step_over_the_twelve_games(
     counted.clear()
     selb.framecounts()
     assert counted == ["g3"]
+
+
+def test_b_checkpoint_is_pinned_by_digest_in_the_code(arm, selb, monkeypatch, tmp_path):
+    """Codex exclusion round 7 #3 (on B's path): detect and props pinned whatever digest they
+    found, so a replaced checkpoint with a valid published.json reached the run. B's digest
+    is now fixed in the code; anything else is exit 3, and verify refuses a record of it."""
+    assert arm.ckpt_sha() == arm.B_CKPT_SHA256
+    arm.CKPT.write_bytes(b"a replacement")
+    with pytest.raises(SystemExit) as e:
+        arm.ckpt_sha()
+    assert e.value.code == 3
+    real = tmp_path / "B_final" / "checkpoint_best_ema.pth"
+    real.parent.mkdir()
+    real.write_bytes(b"a replacement")
+    monkeypatch.setattr(selb, "ARMS", {**selb.ARMS, "B": (real, tmp_path)})
+    monkeypatch.setattr(selb, "CKPT", real)
+    with pytest.raises(SystemExit) as e:
+        selb.ckpt_sha()
+    assert e.value.code == 3
+    monkeypatch.setattr(
+        selb, "B_CKPT_SHA256", hashlib.sha256(b"a replacement").hexdigest()
+    )
+    assert selb.ckpt_sha() == selb.B_CKPT_SHA256
