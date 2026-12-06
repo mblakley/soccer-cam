@@ -93,6 +93,9 @@ def require_resumable(ck, what, store_digest: str) -> None:
     dd.require_exclusion_record(
         ck.get("excluded_targets"), f"--resume checkpoint {what}"
     )
+    dd.require_held_out_record(
+        ck.get("held_out_games_sha256"), f"--resume checkpoint {what}"
+    )
     if ck.get("store_record_sha256") != store_digest:
         raise SystemExit(
             f"--resume {what}: trained on store record {ck.get('store_record_sha256')!r}, "
@@ -214,6 +217,8 @@ def assemble_games(
                 "canonical_game_id": game_id,
                 "game_id": d.name,
                 "set_dir": str(d),
+                # the folder whose game.json named the game: the clip must be in it
+                "game_dir": str(Path(m["clip"]).parent),
                 "video": m["clip"],
                 "polygon": _set_polygon(d.name),
                 "labels": labels,
@@ -927,6 +932,7 @@ def main():
                     # what it was trained on and from (a later --resume checks these)
                     "lineage": dd.CLEAN,
                     "excluded_targets": store_summary.get("excluded_targets"),
+                    "held_out_games_sha256": dd.held_out_digest(),
                     "store_record_sha256": store_record_digest(rec),
                     "warm_start": warm_start,
                 },

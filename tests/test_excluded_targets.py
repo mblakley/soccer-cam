@@ -2706,9 +2706,13 @@ def test_heatmap_training_takes_no_model_targets_and_warm_starts_only_from_clean
     ok = {
         "lineage": dd.CLEAN,
         "excluded_targets": _dump_rec()["excluded_targets"],
+        "held_out_games_sha256": dd.held_out_digest(),
         "store_record_sha256": "S",
     }
     tv.require_resumable(ok, "run/best.pt", "S")
+    # round 11: a checkpoint trained under an older held-out list is no warm start
+    with pytest.raises(dd.ExcludedTargetError, match="held-out list"):
+        tv.require_resumable({**ok, "held_out_games_sha256": "0" * 64}, "r", "S")
     # Codex round 9 #6: a checkpoint trained on other data (another store, or this store
     # before a verdict was corrected: a new store record) is refused
     with pytest.raises(SystemExit, match="not this run's"):
@@ -3254,3 +3258,98 @@ def test_review_round_10_store_fixes(tmp_path):
     )  # never unpickled unless it is the labels' dump
     bsl = Path("training/cli/build_selector_labels.py").read_text(encoding="utf-8")
     assert 'if dgid != gj["game_id"]:' in bsl
+
+
+# --- round 11 (Review gate round 10 NO-GO) -----------------------------------------------------
+
+
+def test_a_game_never_decodes_another_games_recordings(tmp_path, monkeypatch):
+    # V1: a trainable game.json whose combined_video points into Niagara's folder trained
+    # Niagara frames under the trainable id
+    import os
+
+    from training.cli import build_reference_label_dataset as brl
+    from training.data_prep import heatmap_dataset as hd
+    from training.data_prep.segment_decode import (
+        require_in_game_dir,
+        segment_frame_counts,
+    )
+
+    niagara = tmp_path / "Niagara"
+    niagara.mkdir()
+    (niagara / "combined.mp4").write_bytes(b"niagara frames")
+    (niagara / "game.json").write_text(json.dumps({"game_id": dd.GATE_GAMES[1]}))
+    mine = tmp_path / "Trainable"
+    mine.mkdir()
+    (mine / "autocam_detections.jsonl").write_text("")
+    (mine / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": "heat__2026.06.04_vs_Irondequoit_away",
+                "field_polygon": [[0, 0], [1, 0], [1, 1]],
+                "segments": [{"seg": "s1", "global_offset": 0, "frames": 1}],
+                "combined_video": str(niagara / "combined.mp4"),
+            }
+        )
+    )
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        brl.game_config(mine)
+    require_in_game_dir(niagara / "combined.mp4", niagara)
+    # a folder reached through a junction is its own real folder: fine
+    try:
+        os.symlink(niagara, tmp_path / "via", target_is_directory=True)
+    except OSError:
+        import _winapi
+
+        _winapi.CreateJunction(str(niagara), str(tmp_path / "via"))
+    require_in_game_dir(tmp_path / "via" / "combined.mp4", tmp_path / "via")
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        require_in_game_dir(tmp_path / "via" / "combined.mp4", mine)
+    # the crop builder refuses before opening anything
+    opened = []
+    monkeypatch.setattr(hd, "resolve_video_rotation", lambda *a: opened.append(a) or 0)
+    g = {
+        "game_id": "heat__2026.06.04_vs_Irondequoit_away",
+        "game_dir": str(mine),
+        "video": str(niagara / "combined.mp4"),
+        "polygon": [[0, 0]],
+        "labels": {"1": (1.0, 1.0)},
+    }
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        hd.build_heatmap_crops([g], tmp_path / "store", crop=32)
+    assert opened == []
+    # a segment that is a link into another folder is refused by the decoder itself
+    try:
+        os.symlink(niagara / "combined.mp4", mine / "s1.mp4")
+    except OSError:
+        pass  # no file-symlink privilege; the decoder's check is the same function
+    else:
+        with pytest.raises(SystemExit, match="outside its game folder"):
+            segment_frame_counts(mine, [{"seg": "s1"}])
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert 'require_in_game_dir(gm["video"], cfg["game_dir"]' in src
+
+
+def test_stores_and_runs_name_the_held_out_list_they_were_built_under(tmp_path):
+    # round 11 #2: a store built while Irondequoit 06.15 was still trainable is not trained
+    # from; every published store names the list, and the loader re-checks it
+    import numpy as np
+
+    from training.data_prep import store_versions as sv
+
+    st = sv.staging_for(tmp_path / "s")
+    (st / "crops").mkdir()
+    np.save(st / "crops" / "a.npy", np.zeros((3, 2, 2), np.uint8))
+    (st / "index.json").write_text('{"items": [{"file": "a.npy"}]}')
+    sv.publish_store(st, tmp_path / "s", {"lineage": dd.CLEAN})
+    rp = tmp_path / "s" / sv.STORE_RECORD
+    rec = json.loads(rp.read_text())
+    assert rec["held_out_games_sha256"] == dd.held_out_digest()
+    sv.load_verified_store(tmp_path / "s")
+    rp.write_text(
+        json.dumps({k: v for k, v in rec.items() if k != "held_out_games_sha256"})
+    )
+    with pytest.raises(dd.ExcludedTargetError, match="held-out list"):
+        sv.load_verified_store(tmp_path / "s")
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert '"held_out_games_sha256": held_out_digest(),' in src

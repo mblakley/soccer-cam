@@ -56,6 +56,11 @@ def game_config(
             video = str(raws[0]) if raws else None
     if not video:
         return None
+    # the video must be this game's own (a combined_video pointing into another game's
+    # folder would train that game's frames under this id): refused, not skipped
+    from training.data_prep.segment_decode import require_in_game_dir  # noqa: PLC0415
+
+    require_in_game_dir(video, vdir, f"{vdir / 'game.json'} video")
     gc = {
         "game_dir": str(vdir),
         "game_id": gj["game_id"],

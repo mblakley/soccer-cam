@@ -249,6 +249,12 @@ def add_human_crops(
         # that one clip. Corruption-isolated per segment; a missing frame just drops that one label.
         clip_p2 = Path(clip)
         game_dir = clip_p2.parent
+        from training.data_prep.segment_decode import (
+            require_in_game_dir,  # noqa: PLC0415
+        )
+
+        # the clip is in the folder whose game.json named its game (links resolved)
+        require_in_game_dir(clip_p2, game_dir, f"{sd.name} clip")
         gjp = game_dir / "game.json"
         if clip_p2.name == "combined.mp4" and gjp.exists():
             segments = json.loads(gjp.read_text())["segments"]

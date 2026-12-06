@@ -29,6 +29,21 @@ from pathlib import Path
 import numpy as np
 
 
+def require_in_game_dir(path, game_dir, what: str = "") -> None:
+    """Refuse a recording that is not in the game's OWN folder: its real path (links and
+    junctions resolved) must sit directly in the game folder's real path. A game.json whose
+    video, or a segment, resolves into another game's folder would train that game's frames
+    under this game's id (Review gate round 10)."""
+    import os  # noqa: PLC0415
+
+    real = Path(os.path.realpath(path))
+    home = Path(os.path.realpath(game_dir))
+    if real.parent != home:
+        raise SystemExit(
+            f"{what or path}: resolves to {real}, outside its game folder {home}; refusing"
+        )
+
+
 def iter_frames_from_segments(
     game_dir,
     segments: list[dict],
@@ -80,6 +95,8 @@ def iter_frames_from_segments(
         if not local:
             continue
         clip = game_dir / f"{s['seg']}.mp4"
+        if clip.exists():
+            require_in_game_dir(clip, game_dir, f"segment {s['seg']}")
         if not clip.exists():
             print(
                 f"  segment {s['seg']}: raw clip missing, skipping {len(local)} frames",
@@ -116,6 +133,7 @@ def segment_frame_counts(game_dir, segments) -> dict[str, int | None]:
         if not clip.exists():
             out[s["seg"]] = None
             continue
+        require_in_game_dir(clip, game_dir, f"segment {s['seg']}")
         with av.open(str(clip)) as c:
             v = c.streams.video[0]
             out[s["seg"]] = sum(1 for p in c.demux(v) if p.pts is not None)

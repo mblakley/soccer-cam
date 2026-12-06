@@ -40,7 +40,11 @@ import numpy as np
 
 # the ball gate's three games (EXP-BALL-75/-79): never in any training or validation
 # split; one list, defined beside the other held-out game
-from training.data_prep.reference_label_dataset import GATE_GAMES, HELD_OUT_GAMES
+from training.data_prep.reference_label_dataset import (
+    GATE_GAMES,
+    HELD_OUT_GAMES,
+    held_out_digest,
+)
 
 TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
 MANIFEST = "build_manifest.json"
@@ -220,6 +224,11 @@ def require_published_run(
 
     dd.require_exclusion_record(
         rec.get("excluded_targets"), f"published run {run} (weights {weights})"
+    )
+    # and under the CURRENT held-out list: a run published before Irondequoit 06.15 was
+    # held out may have trained on it, so it is no seed and no labeler
+    dd.require_held_out_record(
+        rec.get("held_out_games_sha256"), f"published run {run} (weights {weights})"
     )
     for f, digest in got.items():
         rel = f.relative_to(run).as_posix()
@@ -643,6 +652,7 @@ def cmd_tiles(a) -> None:
     from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
+        require_in_game_dir,
     )
     from training.data_prep.warped_dataset import (  # noqa: PLC0415
         resolve_video_rotation,
@@ -769,8 +779,9 @@ def cmd_tiles(a) -> None:
         poly = np.asarray(gm["polygon"], float)
         y_lo, y_hi = int(poly[:, 1].min()) - 160, int(poly[:, 1].max()) + 60
         print(f"{gm['game_id']} [{split}]: {len(frames)} labelled frames", flush=True)
+        require_in_game_dir(gm["video"], cfg["game_dir"], f"{gm['game_id']} video")
         for g, bgr in iter_frames_from_segments(
-            Path(gm["video"]).parent,
+            Path(cfg["game_dir"]),
             cfg["segments"],
             frames,
             resolve_video_rotation(gm["video"], cfg.get("video_rotation")),
@@ -1743,6 +1754,8 @@ def train_on_unchanged_tiles(train, a) -> None:
                     "checkpoints": cks,
                     # the list its tiles were built under (the reader re-checks it)
                     "excluded_targets": before.get("excluded_targets"),
+                    # its tiles passed the current held-out check (_check_gate_holdout)
+                    "held_out_games_sha256": held_out_digest(),
                     "private_paths": {"tiles": str(copy), "out": str(staging)},
                 },
                 indent=1,

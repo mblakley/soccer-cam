@@ -151,6 +151,7 @@ def _publish(run):
         "out": str(run),
         "checkpoints": da.checkpoint_digests(run),
         "excluded_targets": _applied(),
+        "held_out_games_sha256": dd.held_out_digest(),
     }
     (run / "published.json").write_text(json.dumps(rec))
 
@@ -766,6 +767,7 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path, monkeypatch):
             "out": out or str(d),
             "checkpoints": da.checkpoint_digests(d),
             "excluded_targets": _applied(),
+            "held_out_games_sha256": dd.held_out_digest(),
             **extra,
         }
         (d / "published.json").write_text(json.dumps(rec))
@@ -1437,6 +1439,17 @@ def test_a_published_run_loads_only_under_the_current_exclusion_list(tmp_path):
             json.dumps({**rec, "excluded_targets": bad})
         )
         with pytest.raises(dd.ExcludedTargetError):
+            da.require_published_run(run / "best.pth")
+    # round 11: a run published under an older held-out list (before Irondequoit 06.15 was
+    # held out, so it may have trained on it), or recording none, is no seed and no labeler
+    import hashlib as _h
+
+    old_list = _h.sha256(json.dumps(sorted(dd.GATE_GAMES)).encode()).hexdigest()
+    for bad in (None, old_list):
+        (run / "published.json").write_text(
+            json.dumps({**rec, "held_out_games_sha256": bad})
+        )
+        with pytest.raises(dd.ExcludedTargetError, match="held-out list"):
             da.require_published_run(run / "best.pth")
     (run / "best.pth").write_bytes(b"")
     _publish(run)

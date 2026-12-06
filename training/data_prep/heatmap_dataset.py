@@ -238,6 +238,15 @@ def build_heatmap_crops(
         labels = {int(k): v for k, v in g["labels"].items()}
         if not labels:
             continue
+        # the game's own folder (from its identity), never the video's: a video or segment
+        # resolving anywhere else is refused before anything opens it
+        from training.data_prep.segment_decode import (  # noqa: PLC0415
+            require_in_game_dir,
+        )
+
+        video_p = Path(str(g["video"]))
+        game_dir = Path(str(g.get("game_dir") or video_p.parent))
+        require_in_game_dir(video_p, game_dir, f"{gid} video")
         # PyAV ignores the container's display-rotation; resolve it (explicit else game.json).
         # Rotation is applied INSIDE iter_frames_from_segments — frames arrive corrected.
         vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
@@ -283,8 +292,7 @@ def build_heatmap_crops(
         # whatever file ``video`` names: a ``*-raw.mp4`` or ``combined_rotated.mp4`` fallback
         # has its own frame basis (and the latter is already rotated, so ``vrot`` would turn
         # it twice).
-        video_p = Path(str(g["video"]))
-        gjp = video_p.parent / "game.json"
+        gjp = game_dir / "game.json"
         gsegs = (
             json.loads(gjp.read_text(encoding="utf-8", errors="ignore")).get("segments")
             if gjp.exists()
@@ -292,7 +300,7 @@ def build_heatmap_crops(
         )
         if gsegs and (
             video_p.name == "combined.mp4"
-            or all((video_p.parent / f"{s['seg']}.mp4").exists() for s in gsegs)
+            or all((game_dir / f"{s['seg']}.mp4").exists() for s in gsegs)
         ):
             segments = gsegs
         else:
@@ -344,7 +352,7 @@ def build_heatmap_crops(
         stab = BandStabilizer() if stabilize else None
         shifts: dict[int, tuple[float, float]] = {}
         for idx, img in iter_frames_from_segments(
-            video_p.parent, segments, sorted(need), vrot, hwaccel=hwaccel, strict=True
+            game_dir, segments, sorted(need), vrot, hwaccel=hwaccel, strict=True
         ):
             warped[idx] = _dewarp_mask_gray(img, warp, mask, stab)
             if stab is not None:

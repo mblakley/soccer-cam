@@ -1375,6 +1375,25 @@ GATE_GAMES = (
 HELD_OUT_GAMES = (*GATE_GAMES, "heat__2026.06.15_vs_Irondequoit_away")
 
 
+def held_out_digest() -> str:
+    """sha256 of the sorted :data:`HELD_OUT_GAMES`: recorded by every store and published
+    run, so one built while a game now held out was still trainable is refused."""
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(json.dumps(sorted(HELD_OUT_GAMES)).encode()).hexdigest()
+
+
+def require_held_out_record(value, what: str) -> None:
+    """Hard-fail unless ``value`` is :func:`held_out_digest` of the CURRENT list: weights,
+    checkpoints and stores built under an older held-out list (before Irondequoit 06.15 was
+    held out) are never trained from or seeded from (Review gate round 10)."""
+    if value != held_out_digest():
+        raise ExcludedTargetError(
+            f"{what}: built under held-out list {str(value)[:16]!r}, not the current "
+            f"{held_out_digest()[:16]} ({', '.join(HELD_OUT_GAMES)}); rebuild it"
+        )
+
+
 def require_not_held_out(game_id: str, what: str) -> None:
     """Hard-fail if ``game_id`` is one of :data:`HELD_OUT_GAMES`."""
     if game_id in HELD_OUT_GAMES:
@@ -1567,6 +1586,7 @@ def build_reference_label_games(
             "game_id": gid,
             "provenance": prov,
             "video": gc["video"],
+            "game_dir": gc.get("game_dir"),
             "polygon": polygon,
             "labels": labels,
             "split": gc.get("split", "train"),

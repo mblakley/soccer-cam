@@ -385,7 +385,11 @@ def publish_store(staging, final, record: dict) -> None:
     import os  # noqa: PLC0415
     import shutil  # noqa: PLC0415
 
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
     staging, final = Path(staging), Path(final)
+    # every store names the held-out list it was built under (the loader re-checks it)
+    record = {**record, "held_out_games_sha256": dd.held_out_digest()}
     try:
         blob = (staging / "index.json").read_bytes()
         (staging / "index_v1.json").write_bytes(blob)
@@ -440,6 +444,9 @@ def load_verified_store(store) -> dict:
         )
     rec = json.loads(rp.read_text(encoding="utf-8"))
     _require_published_name(store, rec)
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    dd.require_held_out_record(rec.get("held_out_games_sha256"), f"store {store}")
     blob = (store / "index.json").read_bytes()
     sha = hashlib.sha256(blob).hexdigest()
     if rec.get("index_sha256") != sha:
