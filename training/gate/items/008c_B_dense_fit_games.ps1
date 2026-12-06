@@ -1,4 +1,4 @@
-# EXP-BALL-79: B dense (stride 8) on the active play of the two fit games, Fairport 05.30 + BU15
+# EXP-BALL-79: B dense (stride 4, the gate chains' density; amendment 7) on the active play of the two fit games, Fairport 05.30 + BU15
 # 06.07, bound to B's checkpoint. Then the CPU arm choice starts as its own task (b_arm_choose) so
 # the GPU goes back to B's gate chains.
 . G:\pipeline_work\test\gpuq\items\_env.ps1

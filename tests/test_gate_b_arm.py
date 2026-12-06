@@ -784,6 +784,41 @@ def test_detect_never_resumes_proposals_of_another_plan(arm, monkeypatch):
     assert runs == []
 
 
+def test_fold_detection_runs_at_the_gate_density_and_refuses_stride_8(arm, monkeypatch):
+    """EXP-BALL-79 amendment 7: the fold detection (and so the recipe choice) runs at stride 4,
+    the gate chains' own density. Proposals recorded at stride 8 are refused (detect aborts
+    without proposing), never reused; with no earlier output, propose runs at stride 4."""
+    assert arm.STRIDE == 4
+    monkeypatch.setattr(arm, "plan", lambda: None)
+    seen = []
+    monkeypatch.setattr(
+        arm, "run", lambda args, name, env=None: seen.append(list(args))
+    )
+    ck = arm.sg.sha256_file(arm.CKPT)
+    for gid in arm.FIT:
+        plan = arm.OUT / f"plan_{gid}.json"
+        plan.write_text(json.dumps({"ranges": [[0, 100]], "stride": 4}))
+        want = arm.detect_record(gid, ck, arm.sg.sha256_file(plan))
+        assert want["stride"] == 4
+        (arm.OUT / f"B_{gid}.jsonl").write_text("{}" + chr(10))
+        arm.sg.write_json_atomic(
+            arm.OUT / f"B_{gid}.inputs.json", {**want, "stride": 8}
+        )
+    with pytest.raises(SystemExit):
+        arm.detect()
+    assert seen == []
+
+    for gid in arm.FIT:  # nothing earlier: propose at stride 4
+        (arm.OUT / f"B_{gid}.jsonl").unlink()
+        (arm.OUT / f"B_{gid}.inputs.json").unlink()
+    try:
+        arm.detect()
+    except (SystemExit, FileNotFoundError):
+        pass
+    props = [a for a in seen if a[0] == "training.cli.clean_label_proposals"]
+    assert props and all(_flag(a, "--stride") == "4" for a in props)
+
+
 def test_score_map_problems(arm, tmp_path):
     p = tmp_path / "m.json"
     p.write_text(json.dumps({"breakpoints": [[0, 0], [0.5, 0.4], [1, 1]]}))
@@ -1271,7 +1306,7 @@ def test_plan_without_the_hn4_arms_reads_no_hn4_dump(arm, monkeypatch):
     arm.plan()
     for gid in arm.FIT:
         p = json.loads((arm.OUT / f"plan_{gid}.json").read_text())
-        assert p["hn4_dump_sha256"] is None and p["frames_stride8"] > 0
+        assert p["hn4_dump_sha256"] is None and p["stride"] == 4 and p["frames"] > 0
 
 
 def test_fold_clip_records_are_the_ones_tile_policy_sim_accepts(arm):

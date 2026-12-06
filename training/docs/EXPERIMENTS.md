@@ -1734,6 +1734,38 @@ Stricter again.
 - **Every row is finite.** Every detection row of the half, not only the 50 resampled, must be
   finite numbers.
 
+**Amendment 7: the fold detection runs at the gate's density (2026-12-06 ~12:40, before 008c has
+run, so before any fold detection, B_cal map or recipe comparison exists; decided by the
+Orchestrator; review round 7).**
+- **Why.** The gate chains detect every 4th frame (the product's `detect_frame_interval=4`). The
+  pre-declared fold detection (008c, `b_arm.py detect`) ran at every 8th. That would have
+  measured the arms, and made the with-window vs knockout recipe choice, on a different candidate
+  density from the one the gate scores.
+- **Change.** 008c's fold detection runs at stride 4 (`b_arm.STRIDE`). This covers
+  `propose --stride`, the plan's frame grid, and the plan and detect records, which name the
+  stride. Everything that follows from it runs on those stride-4 proposals: the B_cal map, the
+  fold in-frame scores and the recipe choice.
+  - The hn4 regression row reads hn4's own stride-4 dump with no subsampling.
+  - Proposals recorded at stride 8 are refused (detect aborts) and never reused.
+- **Unchanged.** The recipe rule (knockout unless the with-window recipe beats it by more than
+  0.03 pooled fold in-frame, on integer counts over an identical frame set), the fit games, the
+  folds, the kickoff guard and every other step.
+- **Known mismatches that remain, disclosed rather than corrected:**
+  - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
+    candidates at the human-labelled frames of the 12 training games (008b,
+    `propose --frames gt`). Their spacing, measured on the server 2026-12-06 (3022 frames): gap
+    p10/50/90 = 8/56/712 frames. 3% are within 4 frames, 37% within 8 (nearly all exactly 8),
+    44% are over 100. The window features (cont_p1/m1/p2/m2) are scaled to metres per frame, but
+    at the gate every neighbour is 4 frames away, a spacing training rarely sees. The knockout
+    recipe, which drops them, stays the default.
+  - **persistence and pct_depth depend on the frame set.** They are computed over the dump's
+    frames: sparse labelled frames across a game in training, a dense stride-4 half at the gate.
+    Not measured.
+  - **v7 is pre-existing.** v7 was trained on stride-8 dumps and runs at stride 4 in every v7 arm
+    (B, B_cal, the champion). This predates the gate; the `ef` normalisation was added for it.
+- **Cost.** 008c's detection is about twice the declared GPU time. It is timed when it runs, and
+  the gate ETA is updated from the measurement.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 
