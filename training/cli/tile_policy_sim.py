@@ -45,6 +45,7 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.roi_tracking_sim import RADII, gate, score
+from training.cli.selector_guard import frames_digest
 
 BALL_M = 0.22  # ball diameter in meters, turns expected ball px into px per meter
 GAME_FRAMES = 105_138  # a 90-minute game at 19.47 fps
@@ -677,6 +678,10 @@ def inframe(
                 None if res["in_frame"] is None else round(res["in_frame"], 4)
             )
             row[f"n_{name}"] = res["scored"]
+            # integer counts and the exact scored frames, so arms compare on counts over an
+            # identical frame set (training.cli.selector_guard)
+            row[f"k_{name}"] = res["counts"]["in"]
+            row[f"frames_sha256_{name}"] = frames_digest(f["g"] for f in res["frames"])
             for b, lo, hi in DEPTH_BANDS:
                 sub = [
                     r
@@ -835,7 +840,8 @@ def main() -> None:
     src_w, src_h = int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"])
     tiles = Tiles(poly, src_w, src_h, geom)
     depth = depth_fn(poly)
-    balls, _ = dd.load_human_labels(gd / "ball_labels.jsonl", seg_off)
+    # person-made labels only (src == "human"): a model-sourced row is never truth
+    balls, _ = dd.load_human_labels(gd / "ball_labels.jsonl", seg_off, src="human")
 
     raw, stride = load_source(a.cands, seg_off)
     if a.range:

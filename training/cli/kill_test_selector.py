@@ -35,8 +35,14 @@ import numpy as np
 HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
 
 
-def check_not_held_out(dump_path: str, game_dir: str) -> None:
-    """Refuse a training pair whose dump/game matches a held-out token."""
+def check_not_held_out(dump_path: str, game_dir: str, game_id: str = "") -> None:
+    """Refuse a training pair whose dump/game matches a held-out token or a release-gate game."""
+    from training.cli.selector_guard import is_gate_game
+
+    if is_gate_game(dump_path, game_dir, game_id):
+        raise SystemExit(
+            f"RELEASE-GATE game in training set: {game_id or game_dir or dump_path}"
+        )
     for hay in (dump_path.lower(), game_dir.lower()):
         for t in HELD_OUT_TOKENS:
             if t in hay:
@@ -149,7 +155,24 @@ def main() -> None:
         "near ball). Up-weights the rare near band so it learns confidence there.",
     )
     ap.add_argument("--depth-bands", type=int, default=4)
+    ap.add_argument(
+        "--require-human-only",
+        action="store_true",
+        help="every label file must be bound to its dump (dump_sha256), name its game, and be "
+        "built from person-made labels only (params.human_only); any mismatch aborts",
+    )
+    ap.add_argument(
+        "--allowlist",
+        default=None,
+        help='json {"games": [...]}: the training set must be exactly these games, or these '
+        "minus --exclude-game (a fold); requires --require-human-only",
+    )
+    ap.add_argument("--exclude-game", default=None, help="the fold's held-out game")
     args = ap.parse_args()
+    if (args.allowlist or args.exclude_game) and not args.require_human_only:
+        raise SystemExit("--allowlist / --exclude-game need --require-human-only")
+    if args.exclude_game and not args.allowlist:
+        raise SystemExit("--exclude-game needs --allowlist")
 
     from training.cli.sweep_tracker import (
         _ceiling,
@@ -177,15 +200,41 @@ def main() -> None:
         runs = [[]]
 
     # ---- load training pairs once -------------------------------------------------
+    from training.cli import selector_guard as sg
+
     train_sets = []
+    train_ids: list[str] = []
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
         payload = json.loads(open(labels_path, encoding="utf-8").read())
-        check_not_held_out(dump_path, str(payload.get("game_dir", "")))
+        check_not_held_out(
+            dump_path,
+            str(payload.get("game_dir", "")),
+            str(payload.get("game_id") or ""),
+        )
+        if args.require_human_only:
+            probs = sg.check_label_payload(payload, dump_path, human_only=True)
+            if probs:
+                raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))
+            train_ids.append(payload["game_id"])
         d, frames, geom = _load_dump(dump_path)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
         print(f"train {dump_path}: {len(lab)} labeled frames")
+    if args.allowlist:
+        allow = json.loads(open(args.allowlist, encoding="utf-8").read())["games"]
+        probs = sg.check_training_set(train_ids, allow, args.exclude_game)
+        if probs:
+            raise SystemExit("REFUSED training set: " + "; ".join(probs))
+        print(
+            f"training set = allowlist ({len(allow)})"
+            + (f" minus {args.exclude_game}" if args.exclude_game else "")
+            + f": {len(train_ids)} games"
+        )
+    if args.require_human_only:
+        for p in args.eval:
+            if sg.is_gate_game(p):
+                raise SystemExit(f"RELEASE-GATE game as a diagnostic eval: {p}")
     evals = [(p, *_load_dump(p)) for p in args.eval]
 
     def line(name, det, near, far):
