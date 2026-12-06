@@ -9,7 +9,7 @@ Need-File "$repo\training\gate\b_arm.py"
 Need-File "$repo\training\cli\selector_guard.py"
 Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--ko-guard-s','--stride')
 # every segment of the 12 games holds the frames game.json declares (fail-closed, exit 3;
-# counted by demuxing, recounted only where a game.json or clip changed)
+# counted by demuxing, every time)
 & $py -u "$repo\training\gate\selB_run.py" framecounts
 if ($LASTEXITCODE -ne 0) { Stamp "PRECONDITION FAILED: segment frame counts (selB_run.py framecounts)"; exit 3 }
 & $py -u "$repo\training\gate\b_arm.py" detect

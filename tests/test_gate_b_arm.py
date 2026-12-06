@@ -1397,8 +1397,8 @@ def test_framecounts_is_a_fail_closed_pre_step_over_the_twelve_games(
 ):
     """Codex round 3 #3: the frame-count pre-step was a reported dry run with no executable
     handoff. It now runs over exactly games() (the 12-game allowlist, or abort), exits 3 on
-    any segment whose clip holds other than its declared frames, and recounts only changed
-    games."""
+    any segment whose clip holds other than its declared frames, every time
+    (no cache)."""
     from training.data_prep import segment_decode
 
     monkeypatch.setattr(selb, "GATE", tmp_path)
@@ -1427,15 +1427,14 @@ def test_framecounts_is_a_fail_closed_pre_step_over_the_twelve_games(
         "MISMATCH " + selb.ALLOWLIST[3] + " s0: game.json declares 10, clip holds 9"
         in log
     )
-    # the clip is replaced with a good one: only that game is counted again
+    # the clip is replaced with a good one: every game is counted again (no cache)
     monkeypatch.setattr(
         segment_decode, "segment_frame_counts",
         lambda d, segs: counted.append(Path(d).name) or {"s0": 10},
     )  # fmt: skip
-    (tmp_path / "g3" / "s0.mp4").write_bytes(b"xy")
     counted.clear()
     selb.framecounts()
-    assert counted == ["g3"]
+    assert len(counted) == 12
 
 
 def test_b_checkpoint_is_pinned_by_digest_in_the_code(arm, selb, monkeypatch, tmp_path):

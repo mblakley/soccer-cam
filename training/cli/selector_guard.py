@@ -287,6 +287,19 @@ def check_human_coverage(
     return sorted(g for g in need if in_play(g) and g not in grid)
 
 
+def out_of_play_grid(
+    ef: Iterable[int], play_ranges: list[tuple[int, int]]
+) -> list[int]:
+    """Grid frames outside active play (sorted). A selector dump holds in-play frames only:
+    an out-of-play frame feeds its in-play neighbours' window features in the trainer
+    (Codex round 4 (8): coverage accepted a cached grid with extra out-of-play frames)."""
+    if not play_ranges:
+        return []
+    return sorted(
+        int(g) for g in ef if not any(lo <= int(g) < hi for lo, hi in play_ranges)
+    )
+
+
 def proposals_production(
     jsonl: str | Path, device: str, decoder: str, weights_sha256: str
 ) -> tuple[dict, list[str]]:

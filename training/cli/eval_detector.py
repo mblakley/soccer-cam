@@ -162,8 +162,9 @@ def gt_eval_frames(
     person's label, and the human-only selector build requires it on the grid; with no span,
     the GT span ``lo..hi``. ``play`` (half ranges, ``lo <= g < hi``) keeps only in-play
     verdicts: an out-of-play frame on the grid would feed a neighbouring in-play frame's window
-    features in the selector trainer."""
-    frames = set(balls)
+    features in the selector trainer. It applies to ball frames too (Codex round 4 (8): a
+    halftime ball click survived the filter)."""
+    frames = {g for g in balls if play is None or any(a <= g < b for a, b in play)}
     if also_novis:
         if span_lo is not None or span_hi is not None:
             nlo = span_lo if span_lo is not None else -(10**12)
@@ -463,7 +464,9 @@ def main() -> None:
         vrot = resolve_video_rotation(video, gj.get("video_rotation"))
         from training.data_prep.segment_decode import iter_frames_from_segments
 
-        game_dir = Path(video).parent
+        # the raw clips of the game directory itself: the one the frame-count pre-step counted
+        # (gj's combined_video may sit elsewhere; Codex round 4 should-fix)
+        game_dir = Path(vdir)
         segments = gj["segments"]
         want = set(eval_frames)
         # Stream the 3-frame band ({f-2,f-1,f}) for each eval frame from the RAW per-segment clips instead

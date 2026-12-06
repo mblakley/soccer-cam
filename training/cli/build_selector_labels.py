@@ -347,6 +347,12 @@ def main() -> None:
                 f"{len(missing)} human-labelled in-play frames are not in the dump "
                 f"(first {missing[:5]}): rebuild the dump on exactly the labelled frames"
             )
+        extra = sg.out_of_play_grid(d["ef"], play)
+        if extra:
+            raise SystemExit(
+                f"{len(extra)} dump grid frames are out of play (first {extra[:5]}): they "
+                "would feed in-play frames' window features; rebuild the dump"
+            )
     if human_only:
         reference_model: dict[int, tuple[float, float]] = {}
     else:

@@ -159,45 +159,29 @@ def framecounts() -> None:
     """Fail-closed pre-step for every item that decodes the 12 games (008b, 008c, 051a):
     each segment's clip must hold exactly the frames game.json declares (strict decoding
     refuses a mismatch mid-run; this finds it before any GPU time). Counted by demuxing only
-    (segment_decode.segment_frame_counts). The record binds each game.json's bytes and each
-    clip's size and mtime, so a later item recounts only what changed. Exit 3 on any
-    mismatch or missing clip."""
+    (segment_decode.segment_frame_counts), every time: no cache (Codex round 4: a cache keyed
+    on size and mtime trusts a rewritten clip). The record binds each game.json's bytes and
+    what was counted. Exit 3 on any mismatch or missing clip."""
     from training.data_prep.segment_decode import segment_frame_counts
 
-    rp = GATE / FRAMECOUNTS
-    old = json.loads(rp.read_text(encoding="utf-8")) if rp.exists() else {}
     rec, bad = {}, []
     for gid, d, _n in games():  # exactly the 12 allowlisted games, or abort
         gb = (Path(d) / "game.json").read_bytes()
         segs = json.loads(gb)["segments"]
-        stat = {}
-        for sgm in segs:
-            c = Path(d) / f"{sgm['seg']}.mp4"
-            stat[sgm["seg"]] = (
-                [c.stat().st_size, c.stat().st_mtime_ns] if c.exists() else None
-            )
-        gsha = hashlib.sha256(gb).hexdigest()
-        prev = old.get(gid) or {}
-        if prev.get("game_json_sha256") == gsha and prev.get("clips") == stat:
-            counts = prev["demuxed"]
-            log(f"framecounts {gid}: unchanged since {prev.get('counted')}")
-        else:
-            counts = segment_frame_counts(d, segs)
-            log(f"framecounts {gid}: counted {len(segs)} segments")
+        counts = segment_frame_counts(d, segs)
+        log(f"framecounts {gid}: counted {len(segs)} segments")
         for sgm in segs:
             if counts.get(sgm["seg"]) != int(sgm["frames"]):
                 bad.append(
                     (gid, sgm["seg"], int(sgm["frames"]), counts.get(sgm["seg"]))
                 )
         rec[gid] = {
-            "game_json_sha256": gsha,
-            "clips": stat,
+            "game_dir": str(d),
+            "game_json_sha256": hashlib.sha256(gb).hexdigest(),
             "demuxed": counts,
-            "counted": prev.get("counted")
-            if counts is prev.get("demuxed")
-            else time.strftime("%Y-%m-%d %H:%M:%S"),
+            "counted": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
-    sg.write_json_atomic(rp, rec)
+    sg.write_json_atomic(GATE / FRAMECOUNTS, rec)
     if bad:
         for gid, seg, declared, got in bad:
             log(
@@ -309,12 +293,17 @@ def coverage_problems(gid: str, d, dump: Path) -> list[str]:
         game_id=gid,
     )
     pre, _h = sg.read_dump(dump)
-    missing = sg.check_human_coverage(pre["ef"], hb, hn, in_play_ranges(gj, 0.0))
+    play = in_play_ranges(gj, 0.0)
+    probs = []
+    missing = sg.check_human_coverage(pre["ef"], hb, hn, play)
     if missing:
-        return [
+        probs.append(
             f"{len(missing)} in-play person labels off its grid (first {missing[:3]})"
-        ]
-    return []
+        )
+    extra = sg.out_of_play_grid(pre["ef"], play)
+    if extra:
+        probs.append(f"{len(extra)} grid frames out of play (first {extra[:3]})")
+    return probs
 
 
 def record_produced(gid: str, dump: Path, want: dict, props_jsonl: Path | None = None):
