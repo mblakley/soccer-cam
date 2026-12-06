@@ -77,6 +77,26 @@ def label_rows_digest(rows: Iterable[tuple[int, float, float]]) -> str:
     return hashlib.sha256(s.encode()).hexdigest()
 
 
+def balls_digest(balls: dict) -> str:
+    """Digest of a dump's embedded GT balls {frame: (x, y)}: a game's person-made ball labels
+    identify it (frames and coordinates), so this proves which game a dump was built on."""
+    return label_rows_digest(
+        (int(g), float(xy[0]), float(xy[1])) for g, xy in balls.items()
+    )
+
+
+def dump_identity(dump: dict, payload: dict) -> str | None:
+    """The game a dump holds: its recorded ``game_id``, or for a legacy dump without one, the label
+    file's game when the dump's GT balls are exactly the balls the label builder verified against
+    that game's labels (``dump_balls_sha256``). None = unproven."""
+    if dump.get("game_id"):
+        return dump["game_id"]
+    rec = payload.get("dump_balls_sha256")
+    if rec and "balls" in dump and balls_digest(dump["balls"]) == rec:
+        return payload.get("game_id")
+    return None
+
+
 def is_gate_game(*names: str) -> bool:
     """True if any of the given game ids / directory names / paths names a gate game."""
     for n in names:

@@ -266,9 +266,19 @@ def main() -> None:
             )
         if args.fullgame_dir:
             raise SystemExit("--human-only needs a --dump pickle (it is bound by hash)")
-        if d.get("game_id") != gj.get("game_id"):
+        if d.get("game_id") is not None and d.get("game_id") != gj.get("game_id"):
             raise SystemExit(
                 f"dump {args.dump} is of {d.get('game_id')!r}, not {gj.get('game_id')!r}"
+            )
+        # identity by content: the dump's embedded GT balls must be exactly this game's
+        # person-made ball labels (frames and coordinates); legacy dumps record no game_id
+        dump_balls = {
+            int(g): (float(xy[0]), float(xy[1])) for g, xy in d.get("balls", {}).items()
+        }
+        if dump_balls != {g: (float(x), float(y)) for g, (x, y) in hb.items()}:
+            raise SystemExit(
+                f"dump {args.dump}: its GT balls are not {gj.get('game_id')}'s person-made "
+                "ball labels (a dump of another game, or the labels changed since the dump)"
             )
         # every person-made frame in active play must be ON the dump grid (no snapping to a
         # nearby frame)
@@ -313,6 +323,7 @@ def main() -> None:
         "game_id": gj.get("game_id"),
         "dump": str(src_name),
         "dump_sha256": src_hash,
+        "dump_balls_sha256": sg.balls_digest(d["balls"]) if args.human_only else None,
         "game_dir": str(gd),
         "params": {
             "snap_m": args.snap_m,

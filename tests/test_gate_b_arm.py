@@ -6,6 +6,7 @@ the server (training, tile_policy_sim) are replaced by stubs."""
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -449,3 +450,63 @@ def test_train_refuses_candidates_from_another_checkpoint(selb, monkeypatch, tmp
     with pytest.raises(SystemExit, match="1"):
         selb.train(a)
     assert "another checkpoint" in (tmp_path / "selB.log").read_text()
+
+
+@pytest.fixture
+def sela(tmp_path, monkeypatch):
+    m = _load("selB_run")
+    ck = tmp_path / "A.pt"
+    ck.write_bytes(b"ckA")
+    monkeypatch.setattr(m, "ARMS", {"A": (ck, tmp_path / "selA"), "B": m.ARMS["B"]})
+    m.set_arm("A")
+    (tmp_path / "selA").mkdir()
+    monkeypatch.setattr(m, "games", lambda: [(g, tmp_path, 1) for g in m.ALLOWLIST])
+    return m
+
+
+def _old(path, older_than):
+    st = older_than.stat()
+    os.utime(path, (st.st_atime - 100, st.st_mtime - 100))
+
+
+def test_adopt_refuses_a_dump_older_than_the_checkpoint(sela, monkeypatch):
+    for g in sela.ALLOWLIST:
+        (sela.OUT / f"cands_{g}.pkl").write_bytes(b"d")
+    _old(sela.OUT / f"cands_{sela.ALLOWLIST[0]}.pkl", sela.CKPT)
+    monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
+    with pytest.raises(SystemExit):
+        sela.adopt_legacy_dumps()
+
+
+def test_rebuild_a_adopts_relabels_trains_and_publishes(sela, monkeypatch):
+    for g in sela.ALLOWLIST:
+        (sela.OUT / f"cands_{g}.pkl").write_bytes(b"d")
+    old = sela.OUT / "selector_humanonly_A.npz"
+    old.write_bytes(b"old selector")
+    labelled, trained = [], []
+    monkeypatch.setattr(
+        sela, "ensure_labels", lambda gid, d, dump: labelled.append(gid)
+    )
+
+    def train(a):
+        trained.append(a)
+        Path(a.out).write_bytes(b"new selector")
+
+    monkeypatch.setattr(sela, "train", train)
+    sela.rebuild_a()
+    assert labelled == list(sela.ALLOWLIST)
+    assert all(
+        json.loads((sela.OUT / f"props_{g}.inputs.json").read_text())[
+            "adopted_legacy_dump"
+        ]
+        for g in sela.ALLOWLIST
+    )
+    (a,) = trained
+    assert a.knockouts == ["window"] and a.exclude is None
+    assert old.read_bytes() == b"new selector"
+    assert [
+        p.read_bytes() for p in sela.OUT.glob("selector_humanonly_A.npz.superseded_*")
+    ] == [b"old selector"]
+    rec = json.loads((sela.OUT / "selector_humanonly_A.complete.json").read_text())
+    assert rec["size_unknown"] and rec["selector_source"] == a.out
+    assert "ADOPT legacy dump" in sela.LOG.read_text()

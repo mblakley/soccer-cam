@@ -394,7 +394,7 @@ def test_write_json_atomic(tmp_path):
 # ---- build_selector_labels --human-only end to end --------------------------------------------
 
 
-def _game(tmp_path, gid, dump_gid, ef):
+def _game(tmp_path, gid, dump_gid, ef, balls=None):
     poly = np.concatenate(
         [
             np.column_stack([np.linspace(100.0, 1900.0, 5), np.full(5, 1000.0)]),
@@ -422,7 +422,10 @@ def _game(tmp_path, gid, dump_gid, ef):
     dump.write_bytes(
         pickle.dumps(
             {
-                "game_id": dump_gid,
+                **({"game_id": dump_gid} if dump_gid else {}),
+                "balls": balls
+                if balls is not None
+                else {8: (1000.0, 900.0), 16: (1000.0, 900.0)},
                 "polygon": poly,
                 "ef": ef,
                 "cands": {g: [(1000.0, 900.0, 0.9, 4.0)] for g in ef},
@@ -472,6 +475,47 @@ def test_builder_refuses_a_dump_off_the_labelled_frames(tmp_path, monkeypatch):
     gd, dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 12])  # frame 16 missing
     with pytest.raises(SystemExit, match="not in the dump"):
         _build(monkeypatch, gd, dump, tmp_path / "labels.json")
+
+
+def test_builder_binds_a_legacy_dump_by_its_gt_balls(tmp_path, monkeypatch):
+    gd, dump = _game(
+        tmp_path, ALLOW[0], None, [8, 16]
+    )  # a dump from before dumps named a game
+    out = tmp_path / "labels.json"
+    _build(monkeypatch, gd, dump, out)
+    p = json.loads(out.read_text())
+    d, h = sg.read_dump(dump)
+    assert sg.dump_identity(d, p) == ALLOW[0]
+    assert (
+        sg.check_label_payload(
+            p, dump, human_only=True, dump_hash=h, dump_game_id=sg.dump_identity(d, p)
+        )
+        == []
+    )
+
+
+def test_builder_refuses_a_legacy_dump_of_another_game(tmp_path, monkeypatch):
+    # same frames, but the GT balls sit elsewhere: another game's dump
+    gd, dump = _game(
+        tmp_path,
+        ALLOW[0],
+        None,
+        [8, 16],
+        balls={8: (500.0, 950.0), 16: (1000.0, 900.0)},
+    )
+    with pytest.raises(SystemExit, match="GT balls are not"):
+        _build(monkeypatch, gd, dump, tmp_path / "labels.json")
+
+
+def test_dump_identity_needs_matching_balls():
+    balls = {8: (1000.0, 900.0)}
+    payload = {"game_id": ALLOW[0], "dump_balls_sha256": sg.balls_digest(balls)}
+    assert sg.dump_identity({"balls": balls}, payload) == ALLOW[0]
+    assert sg.dump_identity({"balls": {8: (1000.0, 901.0)}}, payload) is None
+    assert (
+        sg.dump_identity({"balls": balls}, {"game_id": ALLOW[0]}) is None
+    )  # nothing recorded
+    assert sg.dump_identity({"game_id": ALLOW[3], "balls": balls}, payload) == ALLOW[3]
 
 
 def test_builder_refuses_a_gate_game(tmp_path, monkeypatch):
