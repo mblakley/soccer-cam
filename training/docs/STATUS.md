@@ -2,6 +2,29 @@
 
 *Last updated: 2026-12-06 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
 
+## 2026-12-06 — Dev builds carry their own version, so an install can update to one locally without a loop
+
+Every dev build was stamped 0.0.0, and the updater compares only that: an install could not
+tell the dev build it runs from one it is offered, so serving any build above 0.0.0 to test an
+upgrade offered the updated install the same build again. Mark: "We need to figure out how to
+update locally without getting into a loop".
+
+- A dev build is now the next patch release after the newest `vX.Y.Z` tag plus its commit
+  count, and the app reports `X.Y.Z.devN` (`scripts/stamp_version.py`,
+  `video_grouper/version.py: app_version_string`): above the last release, below the next, in
+  commit order between dev builds. Tag builds are unchanged. The installer's version resource
+  stays numeric (`X.Y.Z.N`).
+- The updater also reads `vX.Y.Z.devN` tags. GitHub only ever gets release tags, so what an
+  install takes from GitHub is unchanged, and a dev install still takes the next release.
+- CI writes `version.json` beside `SoccerCamSetup.exe` in the build artifact;
+  `scripts/serve_test_release.py` advertises the installer under that version only (a
+  different `--version` is refused), so after the update the next check finds nothing newer.
+  `--legacy-bootstrap` serves it once as `v0.0.1` to an install from before this change.
+- How to: `docs/DEVELOPMENT.md` "Testing an upgrade locally". Tests:
+  `tests/test_dev_build_version.py`.
+- Side effect: a dev build now reports `X.Y.Z` (the release it leads up to) instead of `0.0.0`
+  where the plain version is used: device health (`__version__`) and the model licence
+  request's `pipeline_version`.
 ## 2026-12-06 — A camera that is turned off can be turned back on from the dashboard
 
 A camera set to `enabled = False` in `config.ini` was invisible in the dashboard: the service

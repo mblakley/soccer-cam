@@ -64,13 +64,14 @@ jobs:
     - name: Extract version information
       id: version
       run: |
-        if ($env:GITHUB_REF -like 'refs/tags/*') {
-          $VERSION = $env:GITHUB_REF -replace 'refs/tags/v', ''
-          $BUILD_NUMBER = '0'
-        } else {
-          $VERSION = '0.0.0'
-          $BUILD_NUMBER = git rev-list --count HEAD
-        }
+        # A tag build is that release (build number 0). Any other build is a dev
+        # build of the next patch release, numbered by its commit count; the app
+        # reports it as VERSION.devBUILD_NUMBER (scripts/stamp_version.py).
+        $stamp = uv run python scripts/stamp_version.py
+        if ($LASTEXITCODE -ne 0) { throw "stamp_version.py failed" }
+        $VERSION = (($stamp | Select-String '^VERSION=') -replace '^VERSION=', '').Trim()
+        $BUILD_NUMBER = (($stamp | Select-String '^BUILD_NUMBER=') -replace '^BUILD_NUMBER=', '').Trim()
+        if (-not $VERSION -or -not $BUILD_NUMBER) { throw "stamp_version.py printed no version" }
         echo "VERSION=$VERSION" >> $env:GITHUB_ENV
         echo "BUILD_NUMBER=$BUILD_NUMBER" >> $env:GITHUB_ENV
         echo "version=$VERSION" >> $env:GITHUB_OUTPUT
@@ -422,12 +423,23 @@ jobs:
         if ($status -ne "Valid") { throw "the installer came back with signature status $status" }
         Copy-Item $signed video_grouper\dist\SoccerCamSetup.exe -Force
 
+    # The installer's own version, beside it: scripts/serve_test_release.py
+    # advertises exactly this, so a local upgrade test never offers an install
+    # the build it already runs.
+    - name: Record the installer's version
+      shell: pwsh
+      run: |
+        uv run python -c "import json; from video_grouper import version as v; json.dump({'version': v.get_version(), 'base_version': v.VERSION, 'build_number': v.BUILD_NUMBER}, open('video_grouper/dist/version.json', 'w'))"
+        if ($LASTEXITCODE -ne 0) { throw "could not write version.json" }
+        Get-Content video_grouper/dist/version.json
+
     - name: Upload artifacts
       uses: actions/upload-artifact@v7
       with:
         name: SoccerCam-${{ env.VERSION }}-${{ env.BUILD_NUMBER }}
         path: |
           video_grouper/dist/SoccerCamSetup.exe
+          video_grouper/dist/version.json
 
   release:
     name: Create Release

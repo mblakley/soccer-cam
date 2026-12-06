@@ -175,6 +175,34 @@ loaded only when `SOCCERCAM_CAMERA_ADDON` names a firmware checkout
 a profile, and says how to enable applying. The contract with the firmware,
 including the `build.txt` manifest, is in `docs/CUSTOM_FIRMWARE.md`.
 
+## Testing an upgrade locally
+
+Every CI build of `build-windows-service.yml` uploads an artifact,
+`SoccerCam-<VERSION>-<BUILD_NUMBER>`, holding `SoccerCamSetup.exe` and the `version.json`
+it was built as. A tag build is that release. Any other build is a dev build of the next
+patch release after the newest `vX.Y.Z` tag, numbered by its commit count, and reports
+`X.Y.Z.devN` (for example `0.5.15.dev1438`): above the last release, below the next, and in
+commit order between dev builds (`scripts/stamp_version.py`).
+
+To have an install update itself to such a build through its real updater (download,
+digest check, silent install as the service, so no administrator prompt):
+
+1. Download the artifact into an empty folder:
+   `gh run download <run-id> -n SoccerCam-<VERSION>-<BUILD_NUMBER> -D <folder>`.
+2. Serve it: `uv run python scripts/serve_test_release.py --exe <folder>/SoccerCamSetup.exe`.
+   It advertises the installer under its own version from `version.json`, and refuses a
+   `--version` that differs.
+3. On the install's dashboard, Settings -> APP -> `update_api_url`:
+   `http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest`. With automatic
+   updates on, the next check installs it.
+4. After it installs, its next check logs `No update needed`: it runs the version it is
+   offered. Clear `update_api_url` and stop the server.
+
+An install from before dev builds carried their own version reports `0.0.0` and reads only
+`vX.Y.Z` tags. Serve its first update with `--legacy-bootstrap`, which advertises the build as
+`v0.0.1`: that install takes it once, and the build it installs reports its own dev version,
+which is above `0.0.1`.
+
 ## Release checklist
 
 - An app release is a `vX.Y.Z` tag; `build-windows-service.yml` builds it and publishes
