@@ -73,3 +73,20 @@ def test_frame_counts_are_checked_for_every_game_before_refusing(tmp_path):
         SystemExit, match="1 segments differ.*b/s0: clip 4, game.json 5"
     ):
         da.check_frame_counts(cfg)
+
+
+def test_frame_counts_command_for_held_out_games(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    from training.cli import detr_arms as da
+
+    (tmp_path / "g").mkdir()
+    _clip(tmp_path / "g" / "s0.mp4", 5)
+    gj = {"game_id": "g", "segments": [{"seg": "s0", "global_offset": 0, "frames": 5}]}
+    (tmp_path / "g" / "game.json").write_text(json.dumps(gj))
+    out = tmp_path / "fc.json"
+    argv = ["x", "frame-counts", "--game-dirs", str(tmp_path / "g"), "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    da.main()
+    assert json.loads(out.read_text())["games"] == {"g": {"s0": 5}}
