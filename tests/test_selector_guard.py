@@ -893,3 +893,18 @@ def test_selector_dumps_take_only_in_play_verdicts():
     assert gt_eval_frames(balls, novis, 100, 200, 0, 10**9, True, play) == [
         50, 100, 150, 200, 450
     ]  # fmt: skip
+
+
+def test_selector_grids_hold_no_out_of_play_frame_ball_or_cached():
+    """Codex round 4 (8): a halftime ball click survived the in-play filter (it applied to
+    not-visible verdicts only), and coverage accepted a cached grid with extra out-of-play
+    frames. Both are out of the grid now; a cached grid with one is refused."""
+    from training.cli.eval_detector import gt_eval_frames
+
+    play = [(40, 260), (400, 500)]
+    balls = {100: (1, 1), 300: (3, 3)}  # 300: a click at halftime
+    assert gt_eval_frames(balls, {150}, 100, 300, 0, 10**9, True, play) == [100, 150]
+    # without a play filter (no explicit span) every ball frame stays, as before
+    assert gt_eval_frames(balls, set(), 100, 300, None, None, False) == [100, 300]
+    assert sg.out_of_play_grid([100, 150, 300, 450], play) == [300]
+    assert sg.out_of_play_grid([100, 450], play) == []
