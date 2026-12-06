@@ -142,8 +142,10 @@ class _SessionNotingHttp:
     ``before_put``: called right before EVERY request on the session (each chunk, a chunk sent
     again after YouTube kept none of it, a status query googleapiclient makes after an error),
     for a new session or a resumed one. It may raise (UploadAbortedError) and that request
-    isn't sent. Nothing below this wrapper sends a request again: the transport under it
-    (``_without_auth_replay``) neither re-sends after a 401 nor retries a PUT on its own."""
+    isn't sent. Below this wrapper no PUT is sent twice: the transport under it
+    (``_without_auth_replay``) doesn't re-send after a 401, and sends each PUT once. Other
+    methods (the POST that opens a session) keep httplib2's own retry: a repeated POST only
+    opens a session that is never used."""
 
     def __init__(
         self,
@@ -227,8 +229,9 @@ class _OneTryHttp(httplib2.Http):
 def _one_try(http):
     """``http`` (an httplib2.Http) as a ``_OneTryHttp`` that follows no redirect (a redirect
     would send the body again too). It keeps ``http``'s settings (timeout, proxy, certificates)
-    but has a connection pool of its own, so an upload never shares a socket with the client's
-    other calls (httplib2 isn't thread-safe)."""
+    and has a connection pool of its own, so an upload never shares a socket with the client's
+    other calls (httplib2 isn't thread-safe). ``copy.copy`` already gives it an empty pool
+    (``Http.__setstate__``); the assignment below only says so where it is relied on."""
     if not isinstance(http, httplib2.Http) or isinstance(http, _OneTryHttp):
         return http
     one = copy.copy(http)
