@@ -59,6 +59,42 @@ def check_not_held_out(dump_path: str, game_dir: str) -> None:
         )
 
 
+def read_training_dump(dump_path: str, payload: dict) -> tuple[dict, str]:
+    """A training pair's dump, from ONE read of its bytes, checked against its label file:
+    the dump's own recorded ``game_id`` (never a path) is the label file's game, is not held
+    out, and the dump's sha256 is the ``dump_sha256`` the label file was built from. A dump
+    directory is refused (it cannot be bound by one read). Returns (dump, sha256)."""
+    import hashlib  # noqa: PLC0415
+
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    p = Path(dump_path)
+    if p.is_dir():
+        raise SystemExit(
+            f"{dump_path}: a directory dump cannot be bound to its labels; train from a "
+            "--dump-cands pickle"
+        )
+    raw = p.read_bytes()
+    h = hashlib.sha256(raw).hexdigest()
+    d = pickle.loads(raw)
+    gid = d.get("game_id") if isinstance(d, dict) else None
+    if not gid:
+        raise SystemExit(f"{dump_path}: the dump records no game_id; refusing it")
+    if gid in dd.HELD_OUT_GAMES:
+        raise SystemExit(f"HELD-OUT game dump ({gid}): {dump_path}; it is eval-only")
+    if payload.get("game_id") != gid:
+        raise SystemExit(
+            f"{dump_path}: the dump is game {gid!r}, its labels are "
+            f"{payload.get('game_id')!r}; refusing the pair"
+        )
+    if payload.get("dump_sha256") != h:
+        raise SystemExit(
+            f"{dump_path}: not the dump its labels were built from (dump_sha256 "
+            f"{payload.get('dump_sha256')!r}, the dump is {h}); rebuild the labels"
+        )
+    return d, h
+
+
 def split_train_pair(pair: str) -> tuple[str, str]:
     """Split a ``dump;labels`` CLI pair. The separator is ``;`` (never ``:``) because
     Windows paths contain drive colons — a ``:`` separator split inside ``G:\\...``."""
@@ -68,15 +104,17 @@ def split_train_pair(pair: str) -> tuple[str, str]:
     return a, b
 
 
-def _load_dump(path):
+def _load_dump(path, pre=None):
     """Load an ``eval_detector --dump-cands`` pickle OR a ``dump_game_candidates``
     output DIRECTORY (marathon artifact; polygon comes from the game.json its
-    meta.json points at)."""
+    meta.json points at). ``pre``: the dump already read (and checked) from its bytes."""
     from training.world_model.geometry import build_field_geometry
     from training.world_model.tbd import Candidate
 
     p = Path(path)
-    if p.is_dir():
+    if pre is not None:
+        d = pre
+    elif p.is_dir():
         from training.cli.build_selector_labels import load_fullgame_candidates
 
         ef, cands, meta = load_fullgame_candidates(p)
@@ -225,7 +263,14 @@ def main() -> None:
                 f"selector labels {labels_path}: gold_tol "
                 f"{(payload.get('params') or {}).get('gold_tol')!r}, not 0; rebuild them"
             )
-        d, frames, geom = _load_dump(dump_path)
+        # the labels' game (from its game.json) is the one they record, and the dump's own
+        if game_id_of(str(payload.get("game_dir", ""))) != payload.get("game_id"):
+            raise SystemExit(
+                f"selector labels {labels_path}: game_dir's game.json is not the recorded "
+                f"game {payload.get('game_id')!r}; rebuild them"
+            )
+        pre, _dump_sha = read_training_dump(dump_path, payload)
+        d, frames, geom = _load_dump(dump_path, pre)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
         print(f"train {dump_path}: {len(lab)} labeled frames")

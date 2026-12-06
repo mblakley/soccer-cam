@@ -22,7 +22,10 @@ from training.data_prep import reference_label_dataset as dd
 
 
 def game_config(
-    vdir: Path, detections_dir: Path | None = None, human_src: str | None = None
+    vdir: Path,
+    detections_dir: Path | None = None,
+    human_src: str | None = None,
+    gj_bytes: bytes | None = None,
 ) -> dict | None:
     """Build a ``build_reference_label_games`` config from a game's F: video dir, or None if unusable.
 
@@ -30,9 +33,8 @@ def game_config(
     (same ``{seg,f,x,y,conf}`` schema) instead of the video's ``autocam_detections.jsonl``.
     ``human_src`` keeps only ball labels with that provenance."""
     try:
-        gj = json.loads(
-            (vdir / "game.json").read_text(encoding="utf-8", errors="ignore")
-        )
+        raw = gj_bytes if gj_bytes is not None else (vdir / "game.json").read_bytes()
+        gj = json.loads(raw.decode("utf-8", errors="ignore"))
     except Exception:  # noqa: BLE001
         return None
     dets = (
@@ -248,13 +250,22 @@ def main() -> None:
     # every file the build reads, by identity: hashed BEFORE any is read and again after the
     # build, and recorded so a trainer refuses the store once any of them changes
     def inputs_of(cs):
-        paths = [dd.EXCLUDED_TARGETS_PATH]
+        paths, blobs = [dd.EXCLUDED_TARGETS_PATH], {}
         for c in cs:
-            paths += [Path(c["game_dir"]) / "game.json", c["detections"], c["video"]]
+            gjp = Path(c["game_dir"]) / "game.json"
+            # game.json read once: the bytes hashed must give the config discovery made
+            gb = gjp.read_bytes()
+            again = game_config(Path(c["game_dir"]), det_dir, args.human_src, gb)
+            if again is None or any(c.get(k) != v for k, v in again.items()):
+                raise SystemExit(
+                    f"{gjp}: changed since the game was discovered; refusing the build"
+                )
+            blobs[gjp] = gb
+            paths += [gjp, c["detections"], c["video"]]
             paths += sv.clip_input_paths(c["video"])  # the per-segment clips it decodes
             if c.get("human_labels"):
                 paths.append(c["human_labels"])
-        return sv.file_inputs(paths)
+        return sv.file_inputs(paths, blobs=blobs)
 
     inputs = inputs_of(cfgs)
     excl = dd.TargetExclusions()

@@ -23,6 +23,7 @@ Noise handling (reference_model errors cluster at its track-loss events):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pickle
 from pathlib import Path
@@ -197,6 +198,16 @@ def snap_reference_model_to_candidates(
     return out, stats
 
 
+def _dir_dump_sha256(p: Path) -> str:
+    """A ``dump_game_candidates`` directory's fingerprint: sha256 over its meta.json and part
+    files (name + content hash, sorted)."""
+    rows = [
+        f"{q.name}:{hashlib.sha256(q.read_bytes()).hexdigest()}"
+        for q in [p / "meta.json", *sorted(p.glob("part_*.pkl"))]
+    ]
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
 def load_fullgame_candidates(fullgame_dir: Path) -> tuple[list[int], dict, dict]:
     """Load a `dump_game_candidates` artifact -> (ef, cands, meta). Candidate rows are
     padded to the 4-tuple shape the snapper expects (size_px unknown -> None).
@@ -262,11 +273,19 @@ def main() -> None:
         ef, cands_by_g, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
         d = {"ef": ef, "cands": cands_by_g, "polygon": gj["field_polygon"]}
         src_name = args.fullgame_dir
+        dump_hash = _dir_dump_sha256(Path(args.fullgame_dir))
     else:
-        with open(args.dump, "rb") as fh:
-            d = pickle.load(fh)
+        # one read: the recorded digest is of the candidates these labels are built from
+        raw = Path(args.dump).read_bytes()
+        dump_hash = hashlib.sha256(raw).hexdigest()
+        d = pickle.loads(raw)
         # a training builder: a dump must carry the current exclusion record (no legacy path)
         dd.dump_truth(d, f"dump {args.dump}")
+        if d.get("game_id") != gj["game_id"]:
+            raise SystemExit(
+                f"{args.dump}: the dump is game {d.get('game_id')!r}, --game-dir is "
+                f"{gj['game_id']!r}; refusing"
+            )
         src_name = args.dump
     geom = build_field_geometry(np.asarray(d["polygon"], float))
     if not geom.valid:
@@ -352,6 +371,8 @@ def main() -> None:
     payload = {
         "schema": "selector_labels/1",
         "dump": str(src_name),
+        "dump_sha256": dump_hash,
+        "game_id": gj["game_id"],
         "game_dir": str(gd),
         "params": {
             "snap_m": args.snap_m,

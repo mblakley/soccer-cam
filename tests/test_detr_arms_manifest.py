@@ -109,7 +109,7 @@ def test_missing_split_refused(tmp_path):
 
 
 def test_gate_game_image_refused(tmp_path):
-    with pytest.raises(SystemExit, match="gate game"):
+    with pytest.raises(SystemExit, match="held-out game"):
         da.verify_tile_manifest(_tiles(tmp_path, image_game=da.GATE_GAMES[0]))
 
 
@@ -134,6 +134,8 @@ def _loadable(monkeypatch):
     """Publication loads every weights file (require_loadable_weights); here any non-empty
     file stands for one tensor, since torch and safetensors are not in the dev env."""
     real = da.require_loadable_weights
+    # the product loaders (rfdetr, transformers, yolox) are not in the dev env either
+    monkeypatch.setattr(da, "require_product_loads", lambda a, run, cks: None)
     monkeypatch.setattr(
         da,
         "require_loadable_weights",
@@ -569,9 +571,9 @@ def _fake_rfdetr(monkeypatch):
     cache = Path(tempfile.mkdtemp())
     (cache / "rf-detr-small.pth").write_bytes(b"default small")
     monkeypatch.setitem(
-        da.PRE_PUBLICATION_WEIGHTS,
-        hashlib.sha256(b"default small").hexdigest(),
-        "rf-detr-small.pth (test stand-in)",
+        da.RFDETR_DEFAULT_WEIGHTS,
+        "Small",
+        ("rf-detr-small.pth", hashlib.sha256(b"default small").hexdigest()),
     )
     mw = types.ModuleType("rfdetr.assets.model_weights")
     mw.get_model_cache_dir = lambda: str(cache)
@@ -818,9 +820,9 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path, monkeypatch):
         clp.weights_sha256(str(ck(tmp_path / "B_copy", b"B but changed")))
     # the other RF-DETR entry points take weights through the same guard
     for mod, needle in (
-        ("training/cli/detr_arms.py", "checked_weights(init)"),
+        ("training/cli/detr_arms.py", "checked_weights(a.init_weights)"),
         ("training/cli/tile_runtime_bench.py", "checked_weights(a.weights)"),
-        ("training/cli/device_bench.py", "checked_weights(src)"),
+        ("training/cli/device_bench.py", "checked_weights(a.weights)"),
     ):
         assert needle in Path(mod).read_text(encoding="utf-8"), mod
 
@@ -1587,21 +1589,42 @@ def test_default_initializers_are_pinned_by_digest(tmp_path, monkeypatch):
     (cache / "rf-detr-small.pth").write_bytes(b"not the pinned small")
     path = da.rfdetr_default_weights("Small")
     assert path == str(cache / "rf-detr-small.pth")
-    with pytest.raises(SystemExit, match="not a known pre-publication"):
-        with da.checked_weights(path):
+    with pytest.raises(SystemExit, match="not RF-DETR Small's pinned default"):
+        with da.checked_default_weights("Small"):
             pass
+    # Codex round 9 #4: a PUBLISHED checkpoint copied into the cache under the default's name
+    # passed the publication rule; the default path takes only the pinned bytes
+    run = tmp_path / "pubrun"
+    run.mkdir()
+    (run / "rf-detr-small.pth").write_bytes(b"published, not the default")
+    (cache / "rf-detr-small.pth").write_bytes(b"published, not the default")
+    with pytest.raises(SystemExit, match="pinned default"):
+        with da.checked_default_weights("Small"):
+            pass
+    monkeypatch.setitem(
+        da.RFDETR_DEFAULT_WEIGHTS,
+        "Small",
+        (
+            "rf-detr-small.pth",
+            hashlib.sha256(b"published, not the default").hexdigest(),
+        ),
+    )
+    with da.checked_default_weights("Small") as (p, digest):
+        assert Path(p).read_bytes() == b"published, not the default"
+        assert Path(p) != cache / "rf-detr-small.pth"  # a private copy
+    assert not Path(p).exists()
     for f, needle in (
         (
             "training/cli/detr_arms.py",
-            "a.init_weights or rfdetr_default_weights(a.variant)",
+            "else checked_default_weights(a.variant)",
         ),
         (
             "training/cli/clean_label_proposals.py",
-            "weights or rfdetr_default_weights(variant)",
+            "checked_weights(weights) if weights else checked_default_weights(variant)",
         ),
         (
             "training/cli/device_bench.py",
-            "a.weights or rfdetr_default_weights(variant)",
+            "else checked_default_weights(variant)\n        )\n        with cm as",
         ),
         (
             "training/cli/device_bench.py",

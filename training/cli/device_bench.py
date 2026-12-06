@@ -66,13 +66,18 @@ def cmd_export(a) -> None:
     # come from train_v4_heatmap, whose store checks guard their training.
     if a.arm.startswith("rfdetr"):
         from training.cli.detr_arms import (  # noqa: PLC0415
+            checked_default_weights,
             checked_weights,
-            rfdetr_default_weights,
         )
 
         variant = {"rfdetr-small": "Small", "rfdetr-base": "Base"}[a.arm]
-        src = a.weights or rfdetr_default_weights(variant)  # never an unchecked default
-        with checked_weights(src) as (path, _digest):
+        # never an unchecked default: the pinned default bytes, or a published run
+        cm = (
+            checked_weights(a.weights)
+            if a.weights
+            else checked_default_weights(variant)
+        )
+        with cm as (path, _digest):
             _export(
                 argparse.Namespace(
                     **{**vars(a), "weights": path, "pretrained_default": not a.weights}

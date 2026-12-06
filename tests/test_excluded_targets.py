@@ -337,6 +337,7 @@ def test_selector_builder_records_the_exclusion(tmp_path, monkeypatch):
                 "ef": [20],
                 "cands": {20: [(1.0, 1.0, 0.9, None)]},
                 "polygon": poly,
+                "game_id": GAME,
                 **_dump_rec(),
             }
         )
@@ -613,7 +614,15 @@ def test_selector_never_labels_a_listed_frame_real_snapper(tmp_path, monkeypatch
     }
     dump = tmp_path / "d.pkl"
     dump.write_bytes(
-        pickle.dumps({"ef": ef, "cands": cand, "polygon": [[0, 0]], **_dump_rec()})
+        pickle.dumps(
+            {
+                "ef": ef,
+                "cands": cand,
+                "polygon": [[0, 0]],
+                "game_id": GAME,
+                **_dump_rec(),
+            }
+        )
     )
     out = tmp_path / "sel.json"
     argv = ["x", "--dump", str(dump), "--game-dir", str(gd), "--out", str(out)]
@@ -1426,8 +1435,10 @@ def test_kill_test_checks_its_eval_dumps_before_training(tmp_path, monkeypatch):
         )
     )
     monkeypatch.setattr(kts, "check_not_held_out", lambda *a: None)
+    monkeypatch.setattr(kts, "read_training_dump", lambda *a: ({}, "h"))
+    monkeypatch.setattr(kts, "game_id_of", lambda *a: None)
     monkeypatch.setattr(
-        kts, "_load_dump", lambda p: ({"balls": {1: (1.0, 1.0)}}, [], None)
+        kts, "_load_dump", lambda p, pre=None: ({"balls": {1: (1.0, 1.0)}}, [], None)
     )
 
     def trained(*a, **k):
@@ -2536,10 +2547,13 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
     ):
         rec = tv.far_label_inputs(tv.far_label_set_dirs(str(fl)))
         keys = set(rec)
-        assert str((real / "labels.json").resolve()) in keys  # through the link
-        assert str((gdir / "game.json").resolve()) in keys
-        assert str(dd.EXCLUDED_TARGETS_PATH.resolve()) in keys
-        assert rec[str((gdir / "clip.mp4").resolve())]["size"] == 5  # video by identity
+        # keyed by the path as discovered, with the target it resolved to (round 9 #1)
+        lab_key = os.path.abspath(fl / "set1" / "labels.json")
+        assert rec[lab_key]["resolved"] == os.path.realpath(real / "labels.json")
+        assert os.path.abspath(gdir / "game.json") in keys
+        assert os.path.abspath(dd.EXCLUDED_TARGETS_PATH) in keys
+        clip_rec = rec[os.path.abspath(gdir / "clip.mp4")]
+        assert clip_rec["size"] == 5 and len(clip_rec["sha256"]) == 64  # full hash
         sv.require_inputs_unchanged(rec, "store")
         # two spellings of one directory are one set of inputs
         assert tv.far_label_inputs(tv.far_label_set_dirs(str(fl) + "/.")) == rec
@@ -2559,7 +2573,7 @@ def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
         'sv.require_inputs_unchanged(rec.get("inputs"), f"crop store {out}")',
         "verified = sv.load_verified_store(out)",
         'if rec.get("lineage") != dd.CLEAN:',
-        "sv.require_same_inputs(\n                before, far_label_inputs(used)",
+        "after = far_label_inputs_by_set(used, required=True)",
     ):
         assert needle in src
     ref = Path("training/cli/build_reference_label_dataset.py").read_text(
@@ -2618,6 +2632,8 @@ def test_held_out_games_are_dropped_by_canonical_id_in_every_builder(
         raise _Stop
 
     monkeypatch.setattr(brl, "find_configs", lambda *a, **k: list(cfgs))
+    # discovery is re-run on the hashed game.json bytes; these configs stand for it
+    monkeypatch.setattr(brl, "game_config", lambda *a, **k: {})
     monkeypatch.setattr(dd, "build_reference_label_games", capture)
     monkeypatch.setattr(
         "sys.argv",
@@ -2682,8 +2698,18 @@ def test_heatmap_training_takes_no_model_targets_and_warm_starts_only_from_clean
     # person confirming them; --resume took any checkpoint and recorded none of it
     from training import train_v4_heatmap as tv
 
-    ok = {"lineage": dd.CLEAN, "excluded_targets": _dump_rec()["excluded_targets"]}
-    tv.require_resumable(ok, "run/best.pt")
+    ok = {
+        "lineage": dd.CLEAN,
+        "excluded_targets": _dump_rec()["excluded_targets"],
+        "store_record_sha256": "S",
+    }
+    tv.require_resumable(ok, "run/best.pt", "S")
+    # Codex round 9 #6: a checkpoint trained on other data (another store, or this store
+    # before a verdict was corrected: a new store record) is refused
+    with pytest.raises(SystemExit, match="not this run's"):
+        tv.require_resumable(ok, "run/best.pt", "T")
+    with pytest.raises(SystemExit, match="not this run's"):
+        tv.require_resumable({**ok, "store_record_sha256": None}, "run/best.pt", "S")
     for bad, why in (
         (
             {"model": {}},
@@ -2694,7 +2720,7 @@ def test_heatmap_training_takes_no_model_targets_and_warm_starts_only_from_clean
         ({}, "not a"),
     ):
         with pytest.raises((SystemExit, dd.ExcludedTargetError), match=why):
-            tv.require_resumable(bad, "run/best.pt")
+            tv.require_resumable(bad, "run/best.pt", "S")
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
     assert "--person-sidecar trains on a detector's person boxes" in src
     assert "rck = torch.load(_io.BytesIO(rblob)" in src  # read once
@@ -2702,6 +2728,8 @@ def test_heatmap_training_takes_no_model_targets_and_warm_starts_only_from_clean
         '"lineage": dd.CLEAN,',
         '"warm_start": warm_start,',
         '"excluded_targets": store_summary',
+        '"store_record_sha256": store_record_digest(rec),',
+        "require_resumable(rck, args.resume, store_record_digest(rec))",
     ):
         assert key in src
 
@@ -2805,7 +2833,10 @@ def test_build_inputs_are_hashed_before_reading_and_name_the_segments_decoded(tm
     }
     assert sv.clip_input_paths("combined.mp4") == []  # relative: nothing to resolve
     before = sv.file_inputs(got)
-    assert sv.require_same_inputs(before, sv.file_inputs(got[:2]), "s")
+    assert sv.require_same_inputs(before, sv.file_inputs(got), "s")
+    # exact membership (round 9 #1): a member that vanished from the re-hash is a change
+    with pytest.raises(SystemExit, match="changed while it was built"):
+        sv.require_same_inputs(before, sv.file_inputs(got[:2]), "s")
     (g / "game.json").write_text("{}")
     with pytest.raises(SystemExit, match="changed while it was built"):
         sv.require_same_inputs(before, sv.file_inputs(got), "s")
@@ -2813,7 +2844,7 @@ def test_build_inputs_are_hashed_before_reading_and_name_the_segments_decoded(tm
         sv.require_same_inputs({}, sv.file_inputs(got[:1]), "s")
     tv_src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
     # hashed before assemble_games reads a label; recorded only for the sets used
-    assert tv_src.index("before = far_label_inputs(") < tv_src.index(
+    assert tv_src.index("before = far_label_inputs_by_set(") < tv_src.index(
         "games = assemble_games(\n"
     )
     assert 'used = [g["set_dir"] for g in games]' in tv_src
@@ -2859,3 +2890,293 @@ def test_human_crops_fail_on_an_unpinned_identity_less_set(tmp_path, monkeypatch
     monkeypatch.setattr(dd, "require_store_exclusions", lambda *a, **k: None)
     with pytest.raises(dd.UnresolvedGameError, match="not one of the pinned"):
         bhc.add_human_crops(store, tmp_path / "fl", hwaccel=False)
+
+
+# --- round 10 (Codex / Review gate round 9 NO-GO) ---------------------------------------------
+
+IRON_0615 = "heat__2026.06.15_vs_Irondequoit_away"
+
+
+def test_box_detector_splits_hold_out_irondequoit_0615_too():
+    # V1: the box-detector builder and tile verifier enforced only the three gate games, so
+    # reviewed Irondequoit 06.15 labels could train with --games naming it
+    from training.cli import detr_arms as da
+
+    trainable = "heat__2026.06.04_vs_Irondequoit_away"
+    da._check_gate_holdout([trainable], [], list(dd.GATE_GAMES))
+    for games, val in (([trainable, IRON_0615], []), ([trainable], [IRON_0615])):
+        with pytest.raises(SystemExit, match="held-out game"):
+            da._check_gate_holdout(games, val, list(dd.GATE_GAMES))
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "bad = set(ids) & set(HELD_OUT_GAMES)" in src
+
+
+def test_selector_training_binds_each_dump_to_its_labels(tmp_path):
+    # V2: the trainer checked the labels' game, then trained on whatever dump was paired
+    # with them (a Niagara dump with a trainable game's labels trained on gate features)
+    import pickle
+
+    from training.cli import kill_test_selector as kts
+
+    trainable = "heat__2026.06.04_vs_Irondequoit_away"
+
+    def dump(name, gid):
+        p = tmp_path / name
+        p.write_bytes(pickle.dumps({"game_id": gid, "ef": [], "cands": {}}))
+        return p, hashlib.sha256(p.read_bytes()).hexdigest()
+
+    ok, ok_sha = dump("ok.pkl", trainable)
+    d, h = kts.read_training_dump(
+        str(ok), {"game_id": trainable, "dump_sha256": ok_sha}
+    )
+    assert d["game_id"] == trainable and h == ok_sha
+    gate, gate_sha = dump("gate.pkl", dd.GATE_GAMES[1])
+    with pytest.raises(SystemExit, match="HELD-OUT"):
+        kts.read_training_dump(
+            str(gate), {"game_id": trainable, "dump_sha256": gate_sha}
+        )
+    other, other_sha = dump("other.pkl", "heat__2026.05.28_vs_Fairport_away")
+    with pytest.raises(SystemExit, match="refusing the pair"):
+        kts.read_training_dump(
+            str(other), {"game_id": trainable, "dump_sha256": other_sha}
+        )
+    with pytest.raises(SystemExit, match="not the dump its labels were built from"):
+        kts.read_training_dump(str(ok), {"game_id": trainable, "dump_sha256": "0" * 64})
+    with pytest.raises(SystemExit, match="not the dump its labels were built from"):
+        kts.read_training_dump(str(ok), {"game_id": trainable})  # labels from before
+    nogame, ng_sha = dump("nogame.pkl", None)
+    with pytest.raises(SystemExit, match="records no game_id"):
+        kts.read_training_dump(
+            str(nogame), {"game_id": trainable, "dump_sha256": ng_sha}
+        )
+    with pytest.raises(SystemExit, match="directory dump"):
+        kts.read_training_dump(str(tmp_path), {"game_id": trainable})
+    src = Path("training/cli/kill_test_selector.py").read_text(encoding="utf-8")
+    assert "pre, _dump_sha = read_training_dump(dump_path, payload)" in src
+    bsl = Path("training/cli/build_selector_labels.py").read_text(encoding="utf-8")
+    assert '"dump_sha256": dump_hash,' in bsl and '"game_id": gj["game_id"],' in bsl
+
+
+def test_reference_discovery_is_bound_to_the_hashed_game_json(tmp_path, monkeypatch):
+    # round 9 #1: discovery parsed game.json before the first hash, so a game.json changed in
+    # between was recorded while the build used the old game id and polygon
+    from training.cli import build_reference_label_dataset as brl
+
+    files = tmp_path / "ref"
+    files.mkdir()
+    for n in ("game.json", "det.jsonl", "v.mp4"):
+        (files / n).write_text("{}")
+    gid = "heat__2026.06.04_vs_Irondequoit_away"
+    cfg = {
+        "game_id": gid,
+        "camera": "reolink",
+        "game_dir": str(files),
+        "detections": str(files / "det.jsonl"),
+        "video": str(files / "v.mp4"),
+    }
+    monkeypatch.setattr(brl, "find_configs", lambda *a, **k: [dict(cfg)])
+    seen = []
+
+    def rediscover(vdir, det, src, gj_bytes):
+        seen.append(gj_bytes)
+        return {"game_id": "heat__2026.06.04_vs_Somebody_else_away"}
+
+    monkeypatch.setattr(brl, "game_config", rediscover)
+
+    def never(*a, **k):
+        raise AssertionError("built from a config the hashed bytes do not give")
+
+    monkeypatch.setattr(dd, "build_reference_label_games", never)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["x", "--roots", "r", "--out", str(tmp_path / "s"), "--allow-reference-track"],
+    )
+    with pytest.raises(SystemExit, match="changed since the game was discovered"):
+        brl.main()
+    assert seen == [b"{}"]  # re-derived from the very bytes hashed
+
+
+def test_a_retargeted_link_is_a_changed_input(tmp_path):
+    # round 9 #1: inputs were keyed by the resolved target, so a junction re-pointed at a
+    # corrected verdict tree kept validating the old target
+    import os
+
+    from training.data_prep import store_versions as sv
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+        (d / "labels.json").write_text("[]")  # same bytes in both
+    link = tmp_path / "set1"
+
+    def relink():
+        if link.is_symlink():
+            os.remove(link)
+            os.symlink(b, link, target_is_directory=True)
+        else:
+            import _winapi
+
+            os.rmdir(link)
+            _winapi.CreateJunction(str(b), str(link))
+
+    try:
+        os.symlink(a, link, target_is_directory=True)
+    except OSError:  # no symlink privilege on Windows: a junction
+        import _winapi
+
+        _winapi.CreateJunction(str(a), str(link))
+    rec = sv.file_inputs([link / "labels.json"])
+    key = os.path.abspath(link / "labels.json")
+    assert rec[key]["resolved"] == os.path.realpath(a / "labels.json")
+    sv.require_inputs_unchanged(rec, "store")
+    relink()
+    with pytest.raises(SystemExit, match="changed since it was built"):
+        sv.require_inputs_unchanged(rec, "store")
+
+
+def test_a_recording_is_identified_by_its_full_hash_computed_once(
+    tmp_path, monkeypatch
+):
+    # round 9 #7 (Orchestrator's decision): size + mtime alone let a same-size replacement
+    # pass. The full sha256 is computed once into the game dir's append-only
+    # media_sha256.jsonl; later checks read size, mtime and a sampled hash; any mismatch
+    # forces a full re-hash, and a changed full hash is refused
+    import os
+
+    from training.data_prep import store_versions as sv
+
+    monkeypatch.setattr(sv, "SAMPLE_BYTES", 4)
+    g = tmp_path / "game"
+    g.mkdir()
+    v = g / "seg1.mp4"
+    v.write_bytes(b"0123456789abcdefghij")
+    full = []
+    real_full = sv._full_sha256
+    monkeypatch.setattr(sv, "_full_sha256", lambda f: full.append(f) or real_full(f))
+    first = sv.video_identity(v)
+    assert first["sha256"] == hashlib.sha256(v.read_bytes()).hexdigest()
+    rows = [json.loads(x) for x in (g / sv.MEDIA_DIGESTS).read_text().splitlines()]
+    assert [r["file"] for r in rows] == ["seg1.mp4"] and len(full) == 1
+    assert (
+        sv.video_identity(v)["sha256"] == first["sha256"] and len(full) == 1
+    )  # no re-hash
+    os.utime(v, ns=(1, 1))  # touched, same bytes: re-hashed, the same, accepted
+    assert sv.video_identity(v)["sha256"] == first["sha256"] and len(full) == 2
+    st = v.stat()
+    # same size, mtime put back, a sampled byte changed (the middle chunk). A change only in
+    # bytes no sample reads, with size and mtime restored, is the scheme's stated limit
+    v.write_bytes(b"01234567X9abcdefghij")
+    os.utime(v, ns=(st.st_atime_ns, st.st_mtime_ns))
+    with pytest.raises(SystemExit, match="recording changed"):
+        sv.video_identity(v)
+    with pytest.raises(SystemExit, match="recording changed"):
+        sv.file_inputs([v])
+    try:
+        os.symlink(v, g / "linked.mp4")
+    except OSError:
+        pass  # no symlink privilege here: the source check below stands for it
+    else:
+        with pytest.raises(SystemExit, match="linked recording"):
+            sv.video_identity(g / "linked.mp4")
+    src = Path("training/data_prep/store_versions.py").read_text(encoding="utf-8")
+    assert (
+        "if f.is_symlink() or real.parent != Path(os.path.realpath(f.parent)):" in src
+    )
+
+
+def test_dfine_private_copy_holds_only_the_pinned_files(tmp_path, monkeypatch):
+    # round 9 #5: an unpinned processor_config.json in the cache was copied beside the
+    # pinned files, where a transformers version could prefer it
+    from training.cli import detr_arms as da
+
+    hub = da.DFINE_HUB_BASE
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    pins = {}
+    for name in da.PRETRAINED_HUB_MODELS[hub]["sha256"]:
+        (snap / name).write_bytes(name.encode())
+        pins[name] = hashlib.sha256(name.encode()).hexdigest()
+    (snap / "processor_config.json").write_text('{"image_processor": {}}')
+    monkeypatch.setitem(da.PRETRAINED_HUB_MODELS[hub], "sha256", pins)
+    monkeypatch.setattr(da, "_hub_snapshot", lambda src: snap)
+    monkeypatch.chdir(tmp_path)
+    with da.checked_model_source(hub) as got:
+        assert sorted(p.name for p in Path(got).iterdir()) == sorted(pins)
+
+
+def test_publication_loads_each_checkpoint_into_its_model(tmp_path, monkeypatch):
+    # round 9 #8: "holds tensors" passed a state dict of unrelated tensors; publication now
+    # uses the consumers' strict loaders for the arm
+    import sys
+    import types
+    from types import SimpleNamespace as NS
+
+    from training.cli import clean_label_proposals as clp
+    from training.cli import detr_arms as da
+
+    (tmp_path / "best.pth").write_bytes(b"w")
+    cks = {"best.pth": "x", "train_log.json": "y"}
+    calls = []
+
+    def strict(blob, trained, name):
+        calls.append((blob, trained))
+        raise SystemExit(f"{name}: tensors do not match YOLOX-Tiny/1 exactly")
+
+    monkeypatch.setattr(clp, "build_yolox", strict)
+    with pytest.raises(SystemExit, match="do not match"):
+        da.require_product_loads(NS(cmd="train-yolox"), tmp_path, cks)
+    assert calls == [(b"w", True)]
+    loads = []
+
+    def fake_load(self, cls, kw, weights, path, floor, device):
+        loads.append((cls, path))
+
+    monkeypatch.setattr(clp.RFDETRLabeler, "_load", fake_load)
+    rf = types.ModuleType("rfdetr")
+    rf.RFDETRSmall = object
+    monkeypatch.setitem(sys.modules, "rfdetr", rf)
+    da.require_product_loads(NS(cmd="train-rfdetr", variant="Small"), tmp_path, cks)
+    assert loads == [(object, str(tmp_path / "best.pth"))]
+    tr = types.ModuleType("transformers")
+
+    class AM:
+        @staticmethod
+        def from_pretrained(p, output_loading_info=False):
+            return None, {
+                "missing_keys": ["head.w"],
+                "unexpected_keys": [],
+                "mismatched_keys": [],
+            }
+
+    tr.AutoModelForObjectDetection = AM
+    monkeypatch.setitem(sys.modules, "transformers", tr)
+    with pytest.raises(ValueError, match="loads only partly"):
+        da.require_product_loads(NS(cmd="train-dfine"), tmp_path, cks)
+    with pytest.raises(ValueError, match="no product loader"):
+        da.require_product_loads(NS(cmd="train-other"), tmp_path, cks)
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "require_product_loads(a, staging, cks)" in src
+    assert "except (Exception, SystemExit) as e:" in src
+
+
+def test_mining_refuses_an_inherited_crop_changed_after_it_was_checked(tmp_path):
+    # round 9 should-fix: a base crop changed after stage_from (through the hard link) was
+    # given a fresh digest at publication
+    import numpy as np
+
+    from training.data_prep import store_versions as sv
+
+    base = tmp_path / "base"
+    st = sv.staging_for(base)
+    (st / "crops").mkdir()
+    np.save(st / "crops" / "a.npy", np.zeros((3, 4, 4), np.uint8))
+    (st / "index.json").write_text('{"items": [{"file": "a.npy"}]}')
+    sv.publish_store(st, base, {"lineage": dd.CLEAN})
+    ok = sv.stage_from(base, tmp_path / "mined_ok")
+    sv.publish_store(ok, tmp_path / "mined_ok", {"lineage": dd.NON_CLEAN})
+    assert not (tmp_path / "mined_ok" / sv.INHERITED_DIGESTS).exists()
+    staged = sv.stage_from(base, tmp_path / "mined")
+    np.save(staged / "crops" / "a.npy", np.ones((3, 4, 4), np.uint8))  # after the check
+    with pytest.raises(SystemExit, match="inherited crop"):
+        sv.publish_store(staged, tmp_path / "mined", {"lineage": dd.NON_CLEAN})
+    assert not (tmp_path / "mined").exists()

@@ -71,9 +71,19 @@ def _set_polygon(name: str) -> list:
     return json.loads(Path(DEFAULT_POLY_0527).read_text())["polygon"]
 
 
-def require_resumable(ck, what) -> None:
+def store_record_digest(rec: dict) -> str:
+    """A verified store's identity: sha256 of its completion record (index and crop digests,
+    build inputs, exclusion record), canonical JSON."""
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(json.dumps(rec, sort_keys=True).encode()).hexdigest()
+
+
+def require_resumable(ck, what, store_digest: str) -> None:
     """A warm start only from this trainer's own CLEAN checkpoint, trained under the current
-    exclusion list: an arbitrary checkpoint can carry excluded targets or a model's."""
+    exclusion list ON THE STORE THIS RUN TRAINS ON (``store_digest``: the verified store's
+    record, whose inputs this run has just re-checked): a checkpoint from other data, or from
+    this store before a verdict was corrected (a new store), is refused."""
     if not isinstance(ck, dict) or ck.get("lineage") != dd.CLEAN:
         raise SystemExit(
             f"--resume {what}: not a {dd.CLEAN} checkpoint of this trainer (lineage "
@@ -83,31 +93,51 @@ def require_resumable(ck, what) -> None:
     dd.require_exclusion_record(
         ck.get("excluded_targets"), f"--resume checkpoint {what}"
     )
+    if ck.get("store_record_sha256") != store_digest:
+        raise SystemExit(
+            f"--resume {what}: trained on store record {ck.get('store_record_sha256')!r}, "
+            f"not this run's ({store_digest}); refusing to warm-start from other data"
+        )
 
 
-def far_label_inputs(set_dirs) -> dict:
-    """Every file a far-label store build reads for ``set_dirs``, by identity
-    (store_versions.file_inputs): each set's labels.json and manifest.json, its clip with the
-    game.json beside it and the per-segment clips it lists (store_versions.clip_input_paths),
-    the field polygons and the exclusion list."""
+def far_label_inputs_by_set(set_dirs, required: bool = False) -> dict:
+    """Every file a far-label store build reads, by identity (store_versions.file_inputs),
+    grouped: ``""`` the field polygons and the two committed lists, and per set directory its
+    labels.json and manifest.json (the manifest read once: the bytes hashed are the bytes
+    parsed for its clip), its clip, the game.json beside it and the per-segment clips that
+    lists (store_versions.clip_input_paths). ``required``: a set without its manifest or labels
+    is an error (a set the build used cannot drop out of the comparison)."""
     from training.data_prep import store_versions as sv  # noqa: PLC0415
 
-    paths = {
+    common = [
         dd.EXCLUDED_TARGETS_PATH,
         dd.IDENTITY_LESS_SETS_PATH,
         Path(DEFAULT_POLY_0527),
         *map(Path, SET_POLYGONS.values()),
-    }
+    ]
+    out = {"": sv.file_inputs(p for p in common if p.is_file())}
     for d in map(Path, set_dirs):
         man, lab = d / "manifest.json", d / "labels.json"
-        if not man.is_file():
-            continue
-        paths.add(man)
-        if lab.is_file():
-            paths.add(lab)
-        clip = json.loads(man.read_text(encoding="utf-8")).get("clip")
-        paths.update(sv.clip_input_paths(clip))
-    return sv.file_inputs(p for p in paths if p.is_file())
+        if not (man.is_file() and lab.is_file()):
+            if required:
+                raise SystemExit(
+                    f"{d}: a set the build used has no manifest.json or labels.json"
+                )
+            if not man.is_file():
+                continue
+        mb = man.read_bytes()
+        paths = [man, *([lab] if lab.is_file() else [])]
+        paths += sv.clip_input_paths(json.loads(mb).get("clip"))
+        out[str(d)] = sv.file_inputs(paths, blobs={man: mb})
+    return out
+
+
+def far_label_inputs(set_dirs) -> dict:
+    """:func:`far_label_inputs_by_set`, flattened: the inputs record a store keeps."""
+    flat: dict = {}
+    for group in far_label_inputs_by_set(set_dirs).values():
+        flat.update(group)
+    return dict(sorted(flat.items()))
 
 
 def far_label_set_dirs(root, include_sets=None) -> list[Path]:
@@ -581,7 +611,7 @@ def main():
         excl = dd.TargetExclusions()
         # every file the build may read, hashed BEFORE any is read; what the build used is
         # hashed again after it and must match (store_versions.require_same_inputs)
-        before = far_label_inputs(
+        before = far_label_inputs_by_set(
             far_label_set_dirs(args.far_label_dir, args.include_sets)
             + far_label_set_dirs(args.human_crops_from)
         )
@@ -634,10 +664,14 @@ def main():
             built = json.loads((staging / "index.json").read_text())
             dd.require_store_exclusions(built, f"crop store {out} (as built)")
             sv.require_uniform_crops(staging)
-            # what the build used, hashed again: each the bytes hashed before it read them
-            inputs = sv.require_same_inputs(
-                before, far_label_inputs(used), f"crop store {out}"
-            )
+            # what the build used, hashed again: per set, exactly what was hashed before it
+            # read them (no member gone, none new, none changed)
+            after = far_label_inputs_by_set(used, required=True)
+            for k, group in after.items():
+                sv.require_same_inputs(
+                    before.get(k, {}), group, f"crop store {out} ({k or 'lists'})"
+                )
+            inputs = {f: v for group in after.values() for f, v in group.items()}
             dd.require_clean(
                 (built.get("summary") or {}).get("provenance"),
                 f"crop store {out} (as built)",
@@ -812,7 +846,7 @@ def main():
         }
         rck = torch.load(_io.BytesIO(rblob), map_location=dev)
         del rblob
-        require_resumable(rck, args.resume)
+        require_resumable(rck, args.resume, store_record_digest(rec))
         rck_enc = rck.get("encoding", "gray3") if "model" in rck else "gray3"
         if rck_enc != args.input_encoding:
             raise SystemExit(
@@ -892,6 +926,7 @@ def main():
                     # what it was trained on and from (a later --resume checks these)
                     "lineage": dd.CLEAN,
                     "excluded_targets": store_summary.get("excluded_targets"),
+                    "store_record_sha256": store_record_digest(rec),
                     "warm_start": warm_start,
                 },
                 runs / "best.pt",

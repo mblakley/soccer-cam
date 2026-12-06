@@ -48,6 +48,7 @@ import numpy as np
 from training.cli.detr_arms import (  # the writer's guard
     DFINE_HUB_BASE,
     PRETRAINED_HUB_MODELS,
+    checked_default_weights,
     checked_model_source,
     checked_weights,
     require_published_run,
@@ -155,7 +156,8 @@ def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
     """Producer record for a labeler whose library loads ``weights`` itself: hashed before and
     after the load (the bytes cannot be hashed on the library's own read), refused if they
     differ."""
-    if weights_sha256(weights) != sha_before:
+    # (no weights: a pinned default, loaded from a private copy of its checked bytes)
+    if weights and weights_sha256(weights) != sha_before:
         raise SystemExit(f"{weights}: changed while the model loaded")
     return {
         "labeler": labeler,
@@ -253,15 +255,18 @@ class RFDETRLabeler:
         # weights = the variant's default from rfdetr's cache, through the same check
         src = weights or rfdetr_default_weights(variant)
         stack = ExitStack()
-        path, sha = stack.enter_context(checked_weights(src))
+        path, sha = stack.enter_context(
+            checked_weights(weights) if weights else checked_default_weights(variant)
+        )
         try:
             self._load(cls, kw, weights, path, floor, device)
         finally:
             stack.close()
         self.provenance = library_weights_record(
-            src,
+            weights,
             sha,
             "rfdetr",
+            default_weights=None if weights else src,
             pretrained_default=not weights,
             variant=variant,
             floor=floor,

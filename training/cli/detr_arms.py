@@ -40,7 +40,7 @@ import numpy as np
 
 # the ball gate's three games (EXP-BALL-75/-79): never in any training or validation
 # split; one list, defined beside the other held-out game
-from training.data_prep.reference_label_dataset import GATE_GAMES
+from training.data_prep.reference_label_dataset import GATE_GAMES, HELD_OUT_GAMES
 
 TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
 MANIFEST = "build_manifest.json"
@@ -94,6 +94,40 @@ def require_loadable_weights(path, loader=None) -> int:
     if n == 0:
         raise ValueError(f"{path.name}: holds no tensors")
     return n
+
+
+def require_product_loads(a, run: Path, cks) -> None:
+    """Every checkpoint of a run loads into the model its consumers build, with the strict
+    loaders they use (not just "holds tensors": a state dict of unrelated tensors fails):
+    YOLOX-Tiny/1 (``build_yolox(trained=True)``: every tensor, exact shapes), RF-DETR
+    ``a.variant`` (the labeler's load: no partial load, every tensor equal to the file's),
+    D-FINE (``from_pretrained`` with no missing, unexpected or mismatched key)."""
+    from training.cli import clean_label_proposals as clp  # noqa: PLC0415
+
+    weights = [run / k for k in cks if Path(k).suffix in WEIGHT_SUFFIXES]
+    if a.cmd == "train-yolox":
+        for f in weights:
+            if f.suffix == ".pth":
+                clp.build_yolox(f.read_bytes(), trained=True, name=str(f))
+    elif a.cmd == "train-rfdetr":
+        import rfdetr  # noqa: PLC0415
+
+        cls = getattr(rfdetr, f"RFDETR{a.variant}")
+        for f in weights:
+            if f.suffix == ".pth":
+                lab = clp.RFDETRLabeler.__new__(clp.RFDETRLabeler)
+                lab._load(cls, {}, str(f), str(f), 0.0, None)
+    elif a.cmd == "train-dfine":
+        from transformers import AutoModelForObjectDetection  # noqa: PLC0415
+
+        _m, info = AutoModelForObjectDetection.from_pretrained(
+            str(run), output_loading_info=True
+        )
+        bad = {k: v for k, v in info.items() if v}
+        if bad:
+            raise ValueError(f"{run.name}: D-FINE loads only partly: {bad}")
+    else:
+        raise ValueError(f"{a.cmd}: no product loader to validate its checkpoints")
 
 
 def checkpoint_digests(run: Path) -> dict[str, str]:
@@ -254,9 +288,18 @@ PRETRAINED_HUB_MODELS = {
     },
 }
 
-# RF-DETR's default initial weights (a variant built without pretrain_weights), by file name in
-# its cache; only these two, whose digests are in PRE_PUBLICATION_WEIGHTS, load
-RFDETR_DEFAULT_WEIGHTS = {"Base": "rf-detr-base.pth", "Small": "rf-detr-small.pth"}
+# RF-DETR's default initial weights (a variant built without pretrain_weights): file name in its
+# cache and the only sha256 accepted there (never a published run's checkpoint by that name)
+RFDETR_DEFAULT_WEIGHTS = {
+    "Base": (
+        "rf-detr-base.pth",
+        "d8f70210e425a4a4234d547737f57500bcc4ac24a333b99e33d9d5a371e0b80f",
+    ),
+    "Small": (
+        "rf-detr-small.pth",
+        "d81979a9213a2109345158ce9232668df4c1ae52e9b8db3f2ec0a8cbad959b33",
+    ),
+}
 
 
 def rfdetr_default_weights(variant: str) -> str:
@@ -265,7 +308,7 @@ def rfdetr_default_weights(variant: str) -> str:
     :func:`checked_weights` instead of letting the library open (or fetch) it unchecked."""
     from rfdetr.assets.model_weights import get_model_cache_dir  # noqa: PLC0415
 
-    name = RFDETR_DEFAULT_WEIGHTS.get(variant)
+    name = (RFDETR_DEFAULT_WEIGHTS.get(variant) or (None,))[0]
     if name is None:
         raise SystemExit(
             f"RF-DETR {variant}: no pinned default weights (only "
@@ -278,6 +321,30 @@ def rfdetr_default_weights(variant: str) -> str:
             "file there (its sha256 is in PRE_PUBLICATION_WEIGHTS)"
         )
     return str(p)
+
+
+@contextmanager
+def checked_default_weights(variant: str) -> Iterator[tuple[str, str]]:
+    """RF-DETR ``variant``'s default weights from its cache, read once, accepted only when
+    they are the pinned bytes (RFDETR_DEFAULT_WEIGHTS: not the publication rule, which would
+    take any published checkpoint copied under the default's name), as a private copy:
+    ``(private path, sha256)``."""
+    name, want = RFDETR_DEFAULT_WEIGHTS.get(variant) or (None, None)
+    src = Path(rfdetr_default_weights(variant))
+    blob = src.read_bytes()
+    got = hashlib.sha256(blob).hexdigest()
+    if got != want:
+        raise SystemExit(
+            f"{src}: not RF-DETR {variant}'s pinned default weights (sha256 {got}); refusing"
+        )
+    tmp = Path(tempfile.mkdtemp(prefix="rfdetr-default.checked-"))
+    try:
+        dst = tmp / name
+        dst.write_bytes(blob)
+        del blob
+        yield str(dst), got
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _hub_snapshot(src: str) -> Path:
@@ -300,13 +367,17 @@ def checked_model_source(src: str) -> Iterator[str]:
                 "its place; refusing"
             )
         snap = _hub_snapshot(src)
-        blobs = {f: f.read_bytes() for f in sorted(snap.rglob("*")) if f.is_file()}
+        # only the pinned files are copied: nothing unpinned in the cache (another processor
+        # config, say) can be read by the loader in their place
+        blobs = {}
         for name, want in PRETRAINED_HUB_MODELS[src]["sha256"].items():
-            got = blobs.get(snap / name)
+            f = snap / name
+            got = f.read_bytes() if f.is_file() else None
             if got is None or hashlib.sha256(got).hexdigest() != want:
                 raise SystemExit(
                     f"{src}@{snap.name}: {name} is not the pinned bytes; refusing"
                 )
+            blobs[f] = got
         tmp = Path(tempfile.mkdtemp(prefix="hub.checked-"))
         try:
             for f, b in blobs.items():
@@ -328,12 +399,14 @@ def checked_model_source(src: str) -> Iterator[str]:
 
 
 def _check_gate_holdout(games, val, holdout) -> None:
-    """Every gate game is held out exactly once, and none is a train or validation game."""
+    """Every gate game is held out exactly once, and no held-out game (the gate games and
+    Irondequoit 06.15: HELD_OUT_GAMES) is a train or validation game."""
     for g in GATE_GAMES:
         if list(holdout).count(g) != 1:
             raise SystemExit(f"--holdout must name {g} exactly once")
-        if g in set(games) | set(val):
-            raise SystemExit(f"gate game {g} is in --games/--val")
+    bad = sorted(set(HELD_OUT_GAMES) & (set(games) | set(val)))
+    if bad:
+        raise SystemExit(f"held-out game(s) {bad} in --games/--val")
 
 
 def _sha256(path: Path) -> str:
@@ -438,10 +511,10 @@ def verify_tile_manifest(
                     f"{tiles}/{split}: games {sorted(set(ids) ^ want_games)} differ from "
                     "the declared set"
                 )
-        bad = set(ids) & set(GATE_GAMES)
+        bad = set(ids) & set(HELD_OUT_GAMES)  # the gate games and Irondequoit 06.15
         if bad:
             raise SystemExit(
-                f"{tiles}/{split}: gate game(s) {sorted(bad)} in the tiles"
+                f"{tiles}/{split}: held-out game(s) {sorted(bad)} in the tiles"
             )
         if not any(True for _ in d["annotations"]):
             raise SystemExit(f"{tiles}/{split}: no ball annotations")
@@ -824,8 +897,11 @@ def cmd_train_rfdetr(a) -> None:
         # a pretrained base or a published run, from its private checked copy: train() reads
         # the initial weights again, and must read the checked bytes. Omitted: the variant's
         # default from rfdetr's cache, through the same check (never opened unchecked)
-        init = a.init_weights or rfdetr_default_weights(a.variant)
-        path, _digest = stack.enter_context(checked_weights(init))
+        path, _digest = stack.enter_context(
+            checked_weights(a.init_weights)
+            if a.init_weights
+            else checked_default_weights(a.variant)
+        )
         kw["pretrain_weights"] = path
         _train_rfdetr(rfdetr, a, kw)
 
@@ -1637,7 +1713,9 @@ def train_on_unchanged_tiles(train, a) -> None:
                 for k in cks:
                     if Path(k).suffix in WEIGHT_SUFFIXES:
                         require_loadable_weights(staging / k)
-            except Exception as e:  # noqa: BLE001
+                # and into the model its consumers build, with their strict loaders
+                require_product_loads(a, staging, cks)
+            except (Exception, SystemExit) as e:  # noqa: BLE001 (loaders refuse via SystemExit)
                 why, err = f"a checkpoint does not load: {e}", e
     if why:
         shutil.rmtree(copy, ignore_errors=True)

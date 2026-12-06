@@ -581,6 +581,43 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     build, so a newly added set cannot silently vanish from training. The D-FINE pin covers its two config
     files. Recorded paths are resolved absolute paths: a store is used on the machine (and
     drive spelling) it was built on.
+- **Review gate round 10 (2026-12-06): round 9 NO-GO fixed.**
+  - **Box-detector splits** hold out every `HELD_OUT_GAMES` game (Irondequoit 06.15 too) in
+    `--games`/`--val` and in the tile verifier; `--holdout` still names exactly the three gate
+    games.
+  - **Selector training binds each dump to its labels.** The dump is read once; its own
+    recorded `game_id` must be the labels' `game_id` (which must be their game_dir's), not
+    held out, and its sha256 must be the labels' `dump_sha256`; a directory dump is refused
+    for training. `build_selector_labels` records `game_id` and `dump_sha256` (field names as
+    the gate branch's) and refuses a dump of another game.
+  - **Inputs bind the bytes used.** Keys are paths as discovered, each with its resolved
+    target (a retargeted link is a change); a manifest or game.json is read once and the
+    hashed bytes are the parsed bytes (reference discovery is re-derived from the hashed
+    game.json bytes and must match); after the build, each used set's inputs must be
+    exactly the before-set (a vanished or new member is a change).
+  - **Recordings by full sha256, computed once (Orchestrator's decision).** Kept per game
+    directory in the append-only `media_sha256.jsonl` beside the segments; each check reads
+    size, mtime and a sampled hash (first, middle, last 4 MiB); any mismatch forces a full
+    re-hash and a changed full hash is refused; the full sha is in the store's inputs.
+    Stated limit: a change confined to unsampled bytes with size and mtime restored passes
+    until the next full hash. Linked recordings are refused.
+  - **Default initializers.** RF-DETR's cache default is accepted only as its pinned bytes
+    (not by the publication rule); D-FINE's private copy holds only the pinned files.
+  - **Resume** only from a checkpoint trained on the store this run trains on
+    (`store_record_sha256`, the verified store's record digest). Field copies cannot be
+    excluded cryptographically; binding them to a store that re-verifies is the check.
+  - **Publication** loads every checkpoint into its arm's model with the consumers' strict
+    loaders (YOLOX exact tensors, RF-DETR no partial load and equal tensors, D-FINE no
+    missing/unexpected/mismatched key).
+  - **Mining** refuses an inherited crop whose bytes changed after its base was checked.
+- **Mark's decisions relayed by the Orchestrator (2026-12-06):**
+  - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
+    f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
+    A plan (tool, presentation, storage as person verdicts, builder counting) goes to review
+    before any code.
+  - Viewport benchmark: "Only when next used": the flagged numbers stay flagged; whoever
+    next relies on the benchmark recomputes it on human-only truth first.
+  - The chain-2 eval games stay per-experiment holdouts ("really per-experiment").
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the

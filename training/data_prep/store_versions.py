@@ -103,19 +103,108 @@ CROP_DIGESTS = "crops_sha256.json"
 VIDEO_SUFFIXES = (".mp4", ".dav", ".mkv", ".avi")
 
 
-def file_inputs(paths) -> dict:
-    """The identity of every file a build reads: ``{resolved path: sha256}``, or for a video
-    ``{"size", "mtime_ns"}``. Paths are resolved, so two spellings of one file are one key."""
+# per game directory, append-only: each recording's full sha256, computed once (a JSONL
+# sidecar beside the segments, like the game's other per-game records)
+MEDIA_DIGESTS = "media_sha256.jsonl"
+SAMPLE_BYTES = 4 << 20  # first, middle and last 4 MiB
+
+
+def _sampled_sha256(f: Path, size: int) -> str:
+    h = hashlib.sha256(str(size).encode())
+    with open(f, "rb") as fh:
+        for off in sorted(
+            {0, max(0, size // 2 - SAMPLE_BYTES // 2), max(0, size - SAMPLE_BYTES)}
+        ):
+            fh.seek(off)
+            h.update(fh.read(SAMPLE_BYTES))
+    return h.hexdigest()
+
+
+def _full_sha256(f: Path) -> str:
+    h = hashlib.sha256()
+    with open(f, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 22), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def video_identity(path) -> dict:
+    """A recording's identity: its full sha256, computed ONCE and kept in the game dir's
+    append-only ``media_sha256.jsonl``; each later check reads only size, mtime and a sampled
+    hash (first, middle, last 4 MiB). Any mismatch with the recorded entry forces a full
+    re-hash, and a changed full hash is refused (the recording is not the one recorded). A
+    symlinked recording, or one whose resolved directory is not its directory's, is refused:
+    the decoder would read media from elsewhere while the game is read from here."""
+    import os  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    f = Path(os.path.abspath(path))
+    real = Path(os.path.realpath(f))
+    if f.is_symlink() or real.parent != Path(os.path.realpath(f.parent)):
+        raise SystemExit(f"{f}: a linked recording ({real}); refusing")
+    st = f.stat()
+    sampled = _sampled_sha256(f, st.st_size)
+    side = f.parent / MEDIA_DIGESTS
+    rec = None
+    if side.is_file():
+        for line in side.read_text(encoding="utf-8").splitlines():
+            row = json.loads(line) if line.strip() else {}
+            if row.get("file") == f.name:
+                rec = row  # the last entry wins
+    same = rec is not None and (
+        rec.get("size"),
+        rec.get("mtime_ns"),
+        rec.get("sampled"),
+    ) == (st.st_size, st.st_mtime_ns, sampled)
+    if same:
+        sha = rec["sha256"]
+    else:
+        sha = _full_sha256(f)
+        if rec is not None and rec.get("sha256") != sha:
+            raise SystemExit(
+                f"{f}: the recording changed since its full sha256 was recorded in {side} "
+                f"({rec.get('sha256')} -> {sha}); refusing"
+            )
+        row = {
+            "file": f.name,
+            "size": st.st_size,
+            "mtime_ns": st.st_mtime_ns,
+            "sampled": sampled,
+            "sha256": sha,
+            "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        }
+        with open(side, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    return {
+        "resolved": str(real),
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "sha256": sha,
+    }
+
+
+def file_inputs(paths, blobs: dict | None = None) -> dict:
+    """The identity of every file a build reads, keyed by the path as discovered (absolute,
+    not resolved): ``{"resolved", "sha256"}``, the resolved target included so a link
+    retargeted later is caught; a recording by :func:`video_identity`. ``blobs``: bytes the
+    caller already read (and parsed) for a path, hashed instead of read again."""
+    import os  # noqa: PLC0415
+
+    got = {os.path.abspath(k): v for k, v in (blobs or {}).items()}
     out = {}
     for p in paths:
-        f = Path(p).resolve()
+        key = os.path.abspath(p)
+        f = Path(key)
         if not f.is_file():
             raise SystemExit(f"{p}: a build input that is not a file; refusing")
         if f.suffix.lower() in VIDEO_SUFFIXES:
-            st = f.stat()
-            out[str(f)] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+            out[key] = video_identity(f)
         else:
-            out[str(f)] = hashlib.sha256(f.read_bytes()).hexdigest()
+            b = got[key] if key in got else f.read_bytes()
+            out[key] = {
+                "resolved": os.path.realpath(f),
+                "sha256": hashlib.sha256(b).hexdigest(),
+            }
     return dict(sorted(out.items()))
 
 
@@ -146,10 +235,23 @@ def clip_input_paths(clip) -> list[Path]:
     return out
 
 
+def _identity(v):
+    """What decides that an input is the same file: its content digest and resolved target
+    (a recording's size and mtime only decide whether its full hash is recomputed)."""
+    return (v.get("resolved"), v.get("sha256")) if isinstance(v, dict) else v
+
+
 def require_same_inputs(before: dict, after: dict, what: str) -> dict:
-    """``after`` (the inputs a finished build used, hashed again) must each have been hashed,
-    unchanged, in ``before`` (taken before the build read anything). Returns ``after``."""
-    changed = sorted(k for k in after if before.get(k) != after[k])
+    """``after`` (the inputs a finished build used, hashed again) must be exactly ``before``
+    (taken before the build read anything): the same members, each unchanged; a file that
+    vanished or appeared is a change. Returns ``after``."""
+    changed = sorted(
+        k
+        for k in set(before) | set(after)
+        if k not in before
+        or k not in after
+        or _identity(before[k]) != _identity(after[k])
+    )
     if changed:
         raise SystemExit(
             f"{what}: {len(changed)} build input(s) changed while it was built (first: "
@@ -164,7 +266,7 @@ def require_inputs_unchanged(inputs: dict, what: str) -> None:
     if not isinstance(inputs, dict) or not inputs:
         raise SystemExit(f"{what}: records no build inputs; build a new store")
     now = file_inputs(inputs)
-    changed = sorted(k for k in inputs if now.get(k) != inputs[k])
+    changed = sorted(k for k in inputs if _identity(now.get(k)) != _identity(inputs[k]))
     if changed:
         raise SystemExit(
             f"{what}: {len(changed)} build input(s) changed since it was built (first: "
@@ -206,10 +308,19 @@ def stage_from(base, final) -> Path:
             except OSError:
                 shutil.copy2(f, staging / "crops" / f.name)
         (staging / "index.json").write_bytes(checked["index_bytes"])
+        # the base's checked digests: publication refuses an inherited crop whose bytes
+        # changed since (a hard link shares any later write to the base's file)
+        (staging / INHERITED_DIGESTS).write_text(
+            json.dumps(checked["crop_digests"], sort_keys=True)
+        )
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return staging
+
+
+# staging only (removed before publication): the crop digests a derived store inherited
+INHERITED_DIGESTS = "inherited_sha256.json"
 
 
 def publish_store(staging, final, record: dict) -> None:
@@ -235,6 +346,16 @@ def publish_store(staging, final, record: dict) -> None:
             if crops.is_dir()
             else {}
         )
+        inh = staging / INHERITED_DIGESTS
+        if inh.is_file():
+            want = json.loads(inh.read_text(encoding="utf-8"))
+            changed = sorted(n for n, d in want.items() if digests.get(n) != d)
+            if changed:
+                raise SystemExit(
+                    f"{final}: {len(changed)} inherited crop(s) changed since the base was "
+                    f"checked (first: {changed[0]}); refusing"
+                )
+            inh.unlink()
         dblob = json.dumps(digests, sort_keys=True).encode("utf-8")
         (staging / CROP_DIGESTS).write_bytes(dblob)
         rec = {
