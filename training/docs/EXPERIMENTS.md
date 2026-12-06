@@ -484,10 +484,14 @@ because it was trained before the ruling; YOLOX must not. So:
   `tests/test_detr_arms_manifest.py` covers each refusal. The manifest goes into the checkpoint's
   `meta`.
 - **The pins are set at the build.** The rebuild runs on the server after the review's GO, before
-  training. Its train and valid sha256s are then written here and passed as
-  `--expect-train-sha`; they replace B's hashes as this experiment's pins.
+  training. Its train and valid sha256s are then written here, in a dated amendment, before
+  training starts. A production `train-yolox` refuses unless it gets all four pins: the full
+  train and valid sha256s (`--expect-train-sha`, `--expect-valid-sha`) and the exact game set of
+  each split (`--expect-train-games`, `--expect-val-games`, compared with the `game_id` inside
+  every image record).
 - **The list, as of 4621a750:**
-  - It has 42 entries: the 22 ball targets plus the 20 untraceable non-ball rows. Its sha256 is
+  - It has 42 entries: the 22 ball targets, 18 further ball rows and 2 `not_visible` rows (40
+    ball rows in all). Its sha256 is
     `225dc5f1...` (it was `1e571e05...` at 7bfee491; a tile set built against any earlier list is refused).
   - Builders drop every listed row, and every final label on a listed frame; a linked pick no
     longer stands in for a dropped verdict. Each drop is logged.
@@ -535,6 +539,8 @@ because it was trained before the ruling; YOLOX must not. So:
   0-255.
 - One difference remains: training reads JPEG (quality 95) tiles, while serving gets decoded
   frames. B was trained the same way.
+- Training decodes the tiles from the bytes `verify_tile_manifest` hashed (held in memory), never
+  from a second read of the files, and refuses a tile that does not decode to 560 x 560.
 - The ONNX / OpenVINO export for the Iris Xe and the phone NPUs is a later, separate step, with
   its own parity check before any device-hour figure is final.
 
@@ -558,25 +564,65 @@ because it was trained before the ruling; YOLOX must not. So:
     `legacy_resumed` with no producer. It is never certified as this run's.
   - It marks the dump complete only when every requested frame is present, with the file's
     sha256.
+- **Amended 2026-12-06, after the independent review's NO-GO at 20afae80, before any run:**
+  - a proposal dump is certified complete only if it holds exactly the requested frames, row by
+    row: one `_frame` marker per frame, each marker's `n` equal to the rows before it, every row
+    of that frame and of a segment of this game, no trailing rows (`check_proposal_rows`);
+  - its record binds the frame list's sha256 and `game.json`'s sha256;
+  - a fresh dump can be resumed (the resume check compared `legacy_resumed` on one side only),
+    and a finished dump whose bytes changed since its record is never resumed;
+  - RF-DETR and D-FINE dumps now carry a producer record too (weights sha256, variant, floor,
+    device, tile).
 - `tile_policy_sim --lowres` needs `--expect-lowres-weights-sha` (the trained checkpoint's
-  sha256, set here once training finishes). It refuses a proposal dump that:
+  sha256, set here once training finishes) and `--expect-grid 4`. It refuses a proposal dump
+  that:
+  - was not made with `--frames active --stride 4 --ko-guard-s 15`, no bursts and no frame cap,
+    or against another `game.json`;
+  - does not hold exactly that frame grid (`check_proposal_rows` against `active_grid`);
   - has no completion record;
   - is `legacy_resumed`, or has no producer;
   - was not made by `yolox` with that checkpoint, or was made by a partial checkpoint;
   - is of another game, or has changed since.
 - `tile_policy_sim` also:
   - refuses if `--out`, `<out>.complete.json` or `<out>.inputs.json` already exists;
-  - writes `<out>.inputs.json` with the sha256 of every input, each hashed from the bytes it
-    parsed;
-  - writes `<out>.complete.json` last.
+  - with `--expect-grid 4` (every decision run), binds B's `--cands` to its expected files
+    (`--expect-cands-sha`, one sha256 per file) and every source to the declared frame grid
+    (the in-play halves at stride 4; frames outside them are dropped and logged, a missing or
+    extra in-play frame refuses), so a truncated B dump cannot shorten the game;
+  - hashes `game.json`, each clip's metadata (one clip per half, of this game) and the selector
+    from the bytes it reads; in-frame scoring refuses without `--selector` (no default);
+  - reads policy rows only from finished runs of this game (each file's `.complete.json` must
+    name its bytes);
+  - writes `<out>.inputs.json` with the sha256 of every input, after the run, then
+    `<out>.complete.json` last.
 - Scoring truth is `src: human` rows only. Spencerport's file also holds 82 `src: autocam` ball
   rows; see the EXP-BALL-75 amendment.
 
 **Limitations.**
-- B's exact `tiles` command line is not recorded beside `tiles_link`. The rebuild's arguments
-  are B's as far as STATUS records them (labels directory, `--direct-labels`, games); the rest are
-  the builder's defaults. Any difference shows in the counts against B's 5,170 / 832. The
-  rebuild records its own arguments in the manifest.
+- B's `tiles` command line is in the audited copy of `cleanlab/chain2.ps1` (sha256 `292eea54...`,
+  EXP-PROV-1 evidence): `--human-src human --direct-labels --base-stride 1`, the 17 games of
+  `games_multi.txt` plus Cleveland in `--games`, `--val` Cleveland, five hold-outs, and the
+  builder's defaults otherwise. The rebuild uses the same, except:
+  - Kenmore 2024.10.13 is left out: its linked file was empty and it gave B no tile (B's tiles
+    hold 16 games, checked on `tiles_link`), and the builder now refuses a game that yields no
+    labels;
+  - the hold-outs add Niagara Falls 07.12 and Chili Vortex 07.06, the two gate games B's list
+    did not name.
+- **The window credit is approximate (review finding 5).** A full-band dump merges candidates
+  across overlapping tiles before saving them, so it does not record which tile produced each.
+  The replay credits a candidate to any selected tile containing its centre. In an overlap, a
+  confident detection from a tile that was not run can therefore be credited to a selected
+  neighbour, where the run tile would have given a weaker one or none. This favours windows
+  (tracked and proposal settings) over full frame, never the reverse. Full frame and every arm
+  share the same dump, so the bias is confined to overlap strips (64 px of each 560 px tile).
+  It is reported beside every adopted setting; per-tile dumps would remove it and are not
+  made.
+- **The device hours other than the Iris Xe are extrapolations.** The proposal pass's cost is
+  16 B-tile units, measured as a ratio on the Iris Xe. The GTX 1060, X Elite and 8 Gen 3 hours
+  apply the same ratio. They are reported as such.
+- **Decoding.** The YOLOX dump decodes with `--no-hwaccel` (software only), so no decoder
+  fallback can occur. B's dumps used hardware decoding with a software fallback. The YOLOX
+  dump only chooses tiles; it never supplies the candidates that are scored.
 - `train-rfdetr` hands the tile directory to the rfdetr library, which reads the files itself.
   The manifest is verified first, but not on the same read.
 - B's own candidate dumps (gate items 008d and 008e, running now on the older code) have no
@@ -619,8 +665,15 @@ because it was trained before the ruling; YOLOX must not. So:
 - Input: BGR 0-255 with no mean or std, as the COCO weights expect. Checked on real tiles: the
   untouched COCO model's median top score is 0.87 this way and 0.02 with the legacy
   normalisation.
-- Hard stops: a non-finite loss, or more than half the validation tiles' top detection lying
-  outside the tile (divergence).
+- Hard stops: a non-finite loss, a non-finite validation output, or more than half the
+  validation tiles' top detection lying outside the tile (divergence).
+- **No CPU fallback.** YOLOX 0.3.0 catches a CUDA out-of-memory error during target assignment
+  and retries on the CPU. `train-yolox` refuses that retry (`_forbid_cpu_assignment`).
+- **The time cap.** It is checked before every training step, so no step starts past it. A run
+  stopped by it writes its record as `partial` and exits non-zero; the labeler refuses that
+  checkpoint.
+- The log keeps the exact threshold and recall, and the counts behind them (positives hit,
+  positives, negatives firing, negatives), beside the rounded figures.
 - Runs in its own venv on the server (`yolox==0.3.0 --no-deps` plus loguru, thop, tabulate on the
   gate's torch 2.14 cu126), never the gate's venv.
 
@@ -649,34 +702,89 @@ because it was trained before the ruling; YOLOX must not. So:
 - The weights' sha256 is checked by `train-yolox` and written into the checkpoint's `meta`.
 
 **Run order on the server, after the review's GO and after B's gate verdict frees the GPU
-(added 2026-12-06, before any run).** Every step hard-fails on a guard; none is skipped.
-1. **Re-link with verdicts (CPU, minutes).** Since 4621a750, a `--direct-labels` build refuses
-   any linked row without a recorded person verdict (`load_confirmed_labels`).
-   `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` predates that: its rows have `src: human` but no
-   `verdict`. So, for each of the 16 training games plus Cleveland:
-   - run `clean_label_proposals link --props cleanlab/out/multi/<game>.jsonl --game-dir <game
-     dir> --min-k 1 --min-backed 6 --static-px 15 --min-moving-frac 0.7 --ko-guard-s 15
-     --verdicts D:/training_data/far_label/<game>__cleanlink_play
-     D:/training_data/far_label/<game>__cleanlink_nearmid`;
-   - write the output to a new directory, `cleanlab/dets_link_k1b6s15m0.7g15_verdicts/`.
-   - The parameters are B's, from `cleanlab/link_params.txt` (`1 6 15 0.7 15`); the props are
-     the 18 `out/multi` files.
+(added 2026-12-06; rewritten 2026-12-06 after the review's NO-GO at 20afae80, before any run).**
+Every command is written out with every flag. Each step hard-fails on a guard; none is skipped.
+`$py` is the soccer-cam venv's python (steps 1, 2 and 5) or the YOLOX venv's (steps 3 and 4);
+`$C` is `G:\pipeline_work\test\cleanlab`; `$Y` is `G:\pipeline_work\test\yolox`.
 
-   Before it runs:
-   - the props directory must hash to `23f6a55b...` (EXP-PROV-1 evidence table);
-   - the 34 canonical review sets on D: must hash to the audited copies' `e8ce5da0...`.
+1. **Re-link with verdicts (CPU, minutes), for each of the 16 training games.** The pins are in
+   `training/experiments/exp_ball_81_relink_pins.tsv`. They were read on the server on 2026-12-06,
+   and every proposal file and review-set file equals its audited copy in `prov_audit` (0
+   differences over 16 proposal files and 32 sets).
 
-   If either differs, stop and report; do not re-link. After it runs, compare with the old
-   directory, label by label (seg, f, point): every difference must be a frame the exclusion
-   list names. Report the count; any other difference stops the run.
-2. **Rebuild the tiles (CPU, about 1 h).** `detr_arms tiles --detections-dir
-   cleanlab/dets_link_k1b6s15m0.7g15_verdicts --direct-labels`, with B's games, `--val`
-   Cleveland and `--holdout` the three gate games, into a new directory. Record its annotation
-   sha256s here as the pins (`--expect-train-sha`).
-3. **Install the pinned venv**, then **train** (`train-yolox`, GPU, 2-3 h, cap 4).
-4. **Dump the Spencerport candidates** (`propose --labeler yolox --tile 560`, GPU, 3-4 h).
-5. **Replay** (`tile_policy_sim --lowres ... --expect-lowres-weights-sha <best_sha256>
-   --lr-propose-only --lr-cost 16`, CPU).
+   ```
+   $py -m training.cli.clean_label_proposals link --props $C\out\multi\<game>.jsonl
+     --game-dir <the game's video dir> --out $C\dets_link_k1b6s15m0.7g15_verdicts\<game>.jsonl
+     --min-k 1 --min-backed 6 --static-px 15 --min-moving-frac 0.7 --ko-guard-s 15
+     --verdicts D:\training_data\far_label\<game>__cleanlink_play
+                D:\training_data\far_label\<game>__cleanlink_nearmid
+     --expect-props-sha <props_sha256>
+     --expect-set-sha <game>__cleanlink_play=<play_set_sha256>
+                      <game>__cleanlink_nearmid=<nearmid_set_sha256>
+   ```
+
+   `link` refuses on a hash mismatch, a frame with two verdicts, a verdict for a frame the set
+   never queued, a set whose clip is of another game, or any unreviewed label. It writes the file
+   atomically, then `<game>.jsonl.link.json` (the file's, the proposals' and the sets' sha256s).
+   Cleveland gets an empty `<game>.jsonl` (its validation targets are its human GT only, as in B's
+   chain). The label counts are reported against the old directory for information; the guards
+   above, not that comparison, decide.
+2. **Rebuild the tiles (CPU, about 1 h).**
+
+   ```
+   $py -m training.cli.detr_arms tiles --roots F:/Heat_2012s F:/Flash_2013s
+     --detections-dir $C\dets_link_k1b6s15m0.7g15_verdicts --human-src human --direct-labels
+     --base-stride 1 --max-per-game 2500 --neg-per-frame 1 --min-box 8
+     --games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away flash__2026.05.09_vs_Cleveland_Force_SC_White_home
+     --val flash__2026.05.09_vs_Cleveland_Force_SC_White_home
+     --holdout heat__2026.05.31_vs_Spencerport_gold_2_away heat__2026.05.31_vs_West_Seneca_Sc_away_14.40 heat__2026.06.06_vs_Fairport_away heat__2026.06.06_vs_Lakefront_SC_Sullivan_away heat__2026.06.15_vs_Irondequoit_away heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away heat__2026.07.06_vs_Chili_Vortex_away
+     --out $C\tiles_link_verdicts
+   ```
+
+   `tiles` refuses a linked file without its matching `.link.json`, or a label source that
+   changed during the build. Its train and valid annotation sha256s are then written here, in a
+   dated amendment, before step 3.
+3. **Install the pinned venv** (`pip install --require-hashes`, the table above), then **train**:
+
+   ```
+   $py -m training.cli.detr_arms train-yolox --device cuda --tiles $C\tiles_link_verdicts
+     --out $Y\run1 --coco-init $Y\yolox_tiny.pth
+     --expect-init-sha 9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0
+     --input 640 --epochs 40 --batch 16 --lr-scale 1.0 --warmup-epochs 5 --max-minutes 240
+     --expect-train-sha <step 2's train sha256> --expect-valid-sha <step 2's valid sha256>
+     --expect-train-games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away
+     --expect-val-games flash__2026.05.09_vs_Cleveland_Force_SC_White_home
+   ```
+4. **Dump the Spencerport candidates (GPU, 3-4 h):**
+
+   ```
+   $py -m training.cli.clean_label_proposals propose --labeler yolox --weights $Y\run1\best.pth
+     --game-dir 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
+     --frames active --stride 4 --ko-guard-s 15 --burst 1 --grid-anchor segment
+     --tile 560 --overlap 64 --scale 1 --floor 0.05 --top-k 20 --no-hwaccel
+     --out $Y\spc_active_s4_yolox.jsonl
+   ```
+   **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
+   every 4th frame of each half's clip, and the clip starts at the first frame of the segment
+   holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
+   stride at the guarded kickoff instead. On Spencerport the two differ by one frame in the first
+   half (gate chain 3688, 3692, ...; `active` 3685, 3689, ...) and agree in the second, so the
+   replay's exact-grid check would have refused every decision run. `--grid-anchor segment`
+   gives the gate chain's phase; every whole-game dump of this experiment (YOLOX here; B's 1120
+   and 1680 px dumps, gate items 008e and 008d) uses it, and the replay checks it
+   (`--grid-anchor segment`, its default, recorded in each dump's arguments).
+5. **Replay (CPU).** The tracked grid first, then the proposal grid on its shortlist, then the
+   in-frame step, each into a new `--out`, all with `--expect-grid 4 --ko-guard-s 15
+   --expect-cands-sha <B's gate-chain detection files' sha256s, recorded when the chain
+   finishes>`. The proposal runs add `--lowres props:$Y\spc_active_s4_yolox.jsonl
+   --expect-lowres-weights-sha <best_sha256> --lr-modes replace_sweeps every_frame
+   --lr-ps 1 3 6 --lr-confs 0.1 0.25 --lr-pfulls 10 1e9 --lr-propose-only --lr-cost 16
+   --policies-from <the tracked grid's out> --policies-n 10`. The in-frame step takes
+   `--inframe-policies <both grids' outs> --inframe-n 40 --selector <B_selB's selector>
+   --clip-meta <h1> <h2> --inframe-work <new dir>` plus the same `--lowres`,
+   `--expect-lowres-weights-sha`, `--lr-cost 16` and `--lr-propose-only`. K1's candidate
+   ceilings are a separate run with the same inputs and `--recall-by-size`, which reports B's
+   560 tiles (source `B`) and YOLOX (source `yolox`, at its 640 input) by band.
 
 **Where and how much.**
 - Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
@@ -710,22 +818,46 @@ because it was trained before the ruling; YOLOX must not. So:
 - hours per game on the Iris Xe, the GTX 1060, the X Elite and the 8 Gen 3. YOLOX's own NPU time is
   not measured; Qualcomm's published profile is cited as a pointer only.
 
-**Kill (any one stops it, no further GPU):**
-- K1: YOLOX's far-band candidate ceiling R5 on whole Spencerport is more than 10 points below B's
-  (560 tiles).
-- K2: no setting's far-band proposal hit rate reaches 0.80.
-- K3: no proposal-only setting is cheaper on the Iris Xe than the best B-only tracked setting that
-  passes EXP-BALL-75's adopt rule.
-
-**Adopt.** The cheapest proposal-only setting whose in-frame share is within 2 points of
-full-frame B, overall and in each band, and cheaper than K3's reference. It is then confirmed on
-Niagara and Chili Vortex with no re-tuning once their gate chains and YOLOX dumps exist.
+**Decision rules, frozen before any run (amended 2026-12-06 on the review's finding 7).** Every
+comparison uses integer counts and their denominators from the replay rows (`h_*`, `n_*`,
+`*_h*`, `*_track_n`, `prop_h_*`, `prop_n_*`), never a rounded share. A band whose denominator
+is 0 stops the decision; it is not skipped.
+- **Tracker R counts an untracked truth frame as a miss** (changed 2026-12-06). Before, a truth
+  frame with no track estimate was dropped from that arm's denominator, so two arms could be
+  scored on different label sets. Every arm is now scored on the same labels. Earlier window
+  figures used the old rule and are not comparable number for number.
+- **The tracked shortlist.** `tracker_qualifying`: the full-frame row, and the tracked settings
+  whose tracker R10 and R15, on all GT and on far GT, are each at most 3 points below full
+  frame's (inclusive: 100 h n_ref >= (100 h_ref - 3 n_ref) n). Ordered by unrounded
+  `iris_s_raw`, ties by `tiles_raw`, then by the setting written as sorted JSON. The 10 cheapest
+  are the proposal grid's base (`--policies-n 10`); the 40 cheapest, from both grids, go through
+  the in-frame step (`--inframe-n 40`).
+- **K1 (strict):** stop if YOLOX's far-band candidate ceiling R5 (`h_ceil_R5 / n`, source
+  `yolox`, band far) is more than 10 points below B's 560 tiles' (source `B`) on the same labels:
+  100 h_Y n_B < (100 h_B - 10 n_B) n_Y.
+- **K2 (inclusive):** stop unless some proposal setting's far-band hit rate reaches 0.80:
+  100 prop_h_far >= 80 prop_n_far.
+- **K3 (strict):** the reference is the cheapest B-only tracked setting (lowest unrounded
+  `iris_s_raw`, same tie-break) whose in-frame share with B_selB is within 2 points of full
+  frame's (inclusive), overall and in each band. Stop if no proposal-only setting has a strictly
+  lower `iris_s_raw`.
+- **Adopt:** the cheapest proposal-only setting whose in-frame share with B_selB is at most 2
+  points below full frame's, overall and in each of the near, mid and far bands (inclusive:
+  100 h n_ref >= (100 h_ref - 2 n_ref) n), and whose `iris_s_raw` is strictly lower than K3's
+  reference. Ties as above.
+- **Confirmation on Niagara Falls and Chili Vortex.** The adopted setting is frozen. On each
+  game, its in-frame share must be at most 2 points below that game's full frame, overall and in
+  each band, on that game's own truth. One failure on either game is a failure; there is no
+  re-tuning and no second candidate.
+- **Kill (any one stops it, no further GPU):** K1, K2 or K3 as above.
 
 **Review.** Under Mark's rule, the plan, the training code and the replay change go to the
 independent review for go/no-go before any GPU time.
 
 **Disclosure: runs made before the review (they broke that rule; recorded so the reviewer sees
-them).** On 2026-12-05 the trainer was smoke-tested on this PC's CPU:
+them).** These were discarded CPU smoke tests, not part of the experiment; the experiment's own
+runs are the server steps above, none of which has run. On 2026-12-05 the trainer was
+smoke-tested on this PC's CPU:
 - 12 epochs on synthetic tiles;
 - about 15 minutes and then 3 epochs on 144 real tiles copied from `tiles_link` (stopped by the
   Orchestrator);

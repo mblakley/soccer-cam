@@ -228,10 +228,8 @@ def load_confirmed_labels(
                 )
             g = offsets[o["seg"]] + int(o["f"])
             out[g] = [(float(o["x"]), float(o["y"]), 1.0)]
-    if not meta_seen:
-        raise ExcludedTargetError(
-            f"{jsonl_path}: empty, with no {LINKED_SCHEMA} producer record; re-run link"
-        )
+    # a file with no lines at all supplies no target (a game used on its person labels only,
+    # e.g. the validation game's empty linked file); one with rows needs the record
     return out
 
 

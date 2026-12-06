@@ -1053,9 +1053,9 @@ def test_direct_labels_refuse_a_verdict_the_list_names(tmp_path, monkeypatch):
         dd.build_reference_label_games([cfg], direct=True, report=False)
 
 
-def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatch):
-    # a review set made before the list skipped the listed frame as "human"; with the row now
-    # excluded, re-running link --verdicts must drop that label, not stop as "never reviewed"
+def _link_case(tmp_path, monkeypatch, verdicts=None, clip_game=GAME):
+    """A one-game ``link --verdicts`` run on a review set made before the list (frame 10
+    listed); returns (args, out path). ``verdicts`` replaces the set's verdict rows."""
     from types import SimpleNamespace
 
     from training.cli import clean_label_proposals as clp
@@ -1066,12 +1066,14 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     )
     v = {"frame_idx": 20, "action": "ball", "x": 5.0, "y": 6.0, "source": "human"}
     v["submitted_at"] = "2026-07-20T00:00:20+00:00"
-    sd, m = _review_set(tmp_path, GAME + "__cleanlink_play", (5.0, 6.0), [v])
+    sd, m = _review_set(
+        tmp_path, GAME + "__cleanlink_play", (5.0, 6.0), verdicts or [v]
+    )
     m["frames"][0].update(frame_idx=20, f=20)
     (sd / "manifest.json").write_text(json.dumps(m))
     gdir = Path(m["clip"])
     gj = {
-        "game_id": GAME,
+        "game_id": clip_game,
         "segments": [{"seg": SEG, "global_offset": 0}],
         "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
     }
@@ -1086,11 +1088,28 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     monkeypatch.setattr(clp, "link_bursts", lambda *a, **k: (dict(linked), {}))
     monkeypatch.setattr(clp, "filter_in_play", lambda r, f, rng: (r, f, 0))
     monkeypatch.setattr(clp, "in_play_ranges", lambda *a: [])
+    monkeypatch.setattr(clp, "load_game", lambda d: gj | {"game_id": GAME})
+    props = tmp_path / "p.jsonl"
+    props.write_bytes(b"")
+    set_sha = clp.review_set_sha(
+        (sd / "manifest.json").read_bytes(), (sd / "labels.json").read_bytes()
+    )
     out = tmp_path / "linked.jsonl"
     a = SimpleNamespace(
-        game_dir=str(gdir), props="p", min_k=1, min_backed=1, static_px=1.0,
+        game_dir=str(gdir), props=str(props), min_k=1, min_backed=1, static_px=1.0,
         min_moving_frac=0.0, ko_guard_s=0.0, verdicts=[str(sd)], out=str(out),
+        expect_props_sha=hashlib.sha256(b"").hexdigest(),
+        expect_set_sha=[f"{GAME}__cleanlink_play={set_sha}"],
     )  # fmt: skip
+    return a, out
+
+
+def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatch):
+    # a review set made before the list skipped the listed frame as "human"; with the row now
+    # excluded, re-running link --verdicts must drop that label, not stop as "never reviewed"
+    from training.cli import clean_label_proposals as clp
+
+    a, out = _link_case(tmp_path, monkeypatch)
     clp.cmd_link(a)
     rows = [json.loads(ln) for ln in out.read_text().splitlines()]
     assert rows[0] == dd.linked_meta(GAME, True)
@@ -1105,6 +1124,50 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     assert dd.load_confirmed_labels(out, {SEG: 0}, game_id=GAME) == {
         20: [(5.0, 6.0, 1.0)]
     }
+
+    rec = json.loads(Path(str(out) + ".link.json").read_text())
+    assert (
+        rec["complete"]
+        and rec["out_sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
+    )
+
+
+def _v(f, **kw):
+    return {"frame_idx": f, "action": "ball", "x": 5.0, "y": 6.0, "source": "human",
+            "submitted_at": "2026-07-20T00:00:00+00:00"} | kw  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "case,match",
+    [
+        ({"verdicts": [_v(20), _v(20, x=9.0)]}, "two verdicts"),
+        ({"verdicts": [_v(20), _v(30)]}, "never queued"),
+        ({"clip_game": "heat__2026.01.01_vs_Other_home"}, "its clip is of"),
+        ({"set_sha": "0" * 64}, "not the audited"),
+        ({"props_sha": "0" * 64}, "not the audited proposals"),
+        ({"no_pins": True}, "needs --expect-props-sha"),
+    ],
+)
+def test_link_refuses_unaudited_or_ambiguous_verdicts(
+    tmp_path, monkeypatch, case, match
+):
+    from training.cli import clean_label_proposals as clp
+
+    a, out = _link_case(
+        tmp_path,
+        monkeypatch,
+        verdicts=case.get("verdicts"),
+        clip_game=case.get("clip_game", GAME),
+    )
+    if "set_sha" in case:
+        a.expect_set_sha = [f"{GAME}__cleanlink_play={case['set_sha']}"]
+    if "props_sha" in case:
+        a.expect_props_sha = case["props_sha"]
+    if case.get("no_pins"):
+        a.expect_props_sha = None
+    with pytest.raises(SystemExit, match=match):
+        clp.cmd_link(a)
+    assert not out.exists() and not Path(str(out) + ".link.json").exists()
 
 
 # --- legacy candidate dumps: evaluation may opt in, training never (Orchestrator, 2026-12-05) ---
@@ -1417,6 +1480,10 @@ def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypa
     )
     with pytest.raises(dd.ExcludedTargetError, match="WITHOUT --verdicts"):
         dd.load_confirmed_labels(unchecked, {SEG: 0}, game_id=GAME)
+    # a 0-byte file (the validation game's, detr_arms) supplies no target and needs no record
+    empty = tmp_path / "empty.jsonl"
+    empty.write_bytes(b"")
+    assert dd.load_confirmed_labels(empty, {SEG: 0}, game_id=GAME) == {}
 
 
 # --- review gate round 3 (2026-12-06) -----------------------------------------------------------
@@ -1564,3 +1631,24 @@ def test_human_only_selector_refuses_a_grid_that_misses_the_labels(
     )
     assert (st["human_labels"], st["human_labels_anchored"]) == (3, 0)
     assert bsl.MIN_ANCHORED_FRAC > 0
+
+
+def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
+    # tile_policy_sim's scoring truth: model-sourced rows never score; a listed row and the
+    # final label on a listed frame are dropped (review should-fix: entry-point coverage)
+    from training.cli import tile_policy_sim as tps
+
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "e.json", [_ball_entry(f=10)]),
+    )
+    rows = [
+        _row(f=10),  # listed
+        _row(f=20, x=40.0, y=20.0),
+        {**_row(f=30, x=50.0, y=25.0), "src": "autocam"},  # the reference tool's row
+    ]
+    _labels(tmp_path / "ball_labels.jsonl", rows)
+    balls, ex = tps.load_truth(tmp_path, {"game_id": GAME}, {SEG: 0})
+    assert balls == {20: (40.0, 20.0)}
+    assert ex.summary()["applied"]
