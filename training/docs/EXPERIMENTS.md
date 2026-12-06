@@ -1324,6 +1324,75 @@ s against 10.67 s, and the 1060 D-FINE is 1.56 s against 1.88 s. EXP-DEV-1's raw
 not recorded. D-FINE is re-measured in measurement (ii)'s session (`device_bench run` and `tile`,
 same model and settings) and the wrong cell is corrected here.
 
+**Result of measurement (ii) (2026-12-05, 21:28-21:35, i7-1270P / Iris Xe, OpenVINO 2026.5 GPU
+plugin, fp16 by default; held the heavy-run lock).**
+- Method: each setting is its own process, 4 s of warm-up then 20 s sustained on random input.
+  Load was sampled once a second (Windows counters, plus the process tree's working set).
+- B and C are the gate's exports (`gate/models/B.onnx`, `C.onnx`). The two light detectors are
+  their official COCO ONNX releases.
+- GPU % is the bench process's 3D-engine utilisation. Temperature is the ACPI zone THM0, the only
+  one exposed: 86-89 C throughout, so it does not separate the settings. Windows exposes no
+  package power here (the Power Meter counter reads 0).
+
+| model, input, batch | ms per call | **ms per tile** | **ms per input MP** | GPU % mean (max) | CPU total % mean / busiest core % mean (peak) | process RAM peak MB | GPU shared MB |
+|---|---|---|---|---|---|---|---|
+| B (RF-DETR-S), 512, 1 | 92.0 | **92.0** | **351** | 79 (90) | 9.8 / 29 (51) | 604 | 1,292 |
+| B, 512, 4 (EXP-DEV-4's static batch-4 export) | | 63-65 | about 244 | | | | |
+| D-FINE-S (C), 640, 1 | 43.5 | **43.5** | **106** | 67 (73) | 10.8 / 43 (61) | 606 | 1,297 |
+| D-FINE-S (C), 640, 4 | 179.7 | 44.9 | 110 | 83 (97) | 11.9 / 44 (89) | 1,179 | 1,862 |
+| YOLOX-Tiny, 416, 1 | 10.6 | 10.6 | 61 | 53 (58) | 10.4 / 49 (77) | 394 | 1,219 |
+| YOLOX-Tiny, 416, 4 | 40.9 | 10.2 | 59 | 66 (77) | 16.5 / 65 (100) | 460 | 1,280 |
+| YOLOX-Tiny, 512, 1 | 13.3 | 13.3 | 51 | 56 (61) | 10.9 / 43 (80) | 364 | 1,180 |
+| **YOLOX-Tiny, 512, 4** | 44.1 | **11.0** | **42** | 68 (75) | 11.1 / 33 (61) | 532 | 1,344 |
+| YOLOX-Tiny, 640, 1 | 18.8 | 18.8 | 46 | 60 (65) | 10.8 / 37 (77) | 373 | 1,194 |
+| **YOLOX-Tiny, 640, 4** | 68.8 | **17.2** | **42** | 70 (78) | 10.6 / 38 (61) | 643 | 1,480 |
+| NanoDet-Plus-m, 416, 1 | 9.6 | 9.6 | 56 | 43 (47) | 10.3 / 40 (67) | 344 | 1,197 |
+
+- **Shapes that failed:**
+  - NanoDet-Plus-m's release export has its head reshapes fixed at 416 and batch 1, so other
+    shapes need a re-export.
+  - B's static export does not reshape to batch 4 (EXP-DEV-4 exported a separate batch-4
+    model).
+- **System load:** CPU stays at about 10% of the machine (one core 30-65% busy feeding the GPU)
+  for every model, so a detector of any of these sizes leaves the CPU free for decoding.
+  - The light models do not fill the GPU at batch 1 (43-60%); batch 4 lifts them to 66-70%.
+  - System free RAM never fell below 5.3 GB.
+- **Per input pixel, YOLOX-Tiny costs 5.8x less than batch-4 B, and 8.3x less than B in the same
+  session.**
+  - That passes the pre-declared 3x bar.
+  - On product tiles, 560 px tiles resized to 640 keep a far ball at about 5 px. That costs 17.2
+    ms per tile against B's 63-65: 3.7x per tile. A 60-tile frame is about 1.0 s of inference on
+    the Iris Xe, against B's 3.9 s, before any tracking.
+  - D-FINE-S is 2.2-3.3x cheaper than B per pixel, under the bar.
+- **Phone paths (checked 2026-12-05):**
+  - Qualcomm AI Hub publishes NPU (QNN) builds of YOLOX, with a Snapdragon 8 Gen 3 profile on the
+    NPU (https://huggingface.co/qualcomm/Yolo-X).
+  - It also publishes D-FINE (https://huggingface.co/qualcomm/D-FINE) and RF-DETR, B's
+    architecture (https://huggingface.co/qualcomm/RF-DETR).
+  - NanoDet-Plus documents only an ncnn route (CPU or Vulkan GPU, `demo_android_ncnn`); no NPU
+    path was found.
+  - Core ML is not checked for any of them.
+  - So YOLOX-Tiny, not NanoDet, is the light candidate for the phone case too.
+- **What this leaves open:** accuracy. These are speed-only numbers on COCO weights. Measurement
+  (i) shows that far balls need about 4-5 px at the model input, so a light model would have to
+  find 4-5 px balls on human labels alone. That is the question a training run answers. It is
+  proposed below the line, not run.
+
+**Proposed, not run (pre-declared 2026-12-05, gated on Mark):** YOLOX-Tiny (Apache-2.0) trained on
+human labels only, on the clean-label training games. It would run on product 560 px tiles at 640
+input as the far or coarse model, and B would keep the tiles where it is needed. Its adopt test is
+the same instrument as everything else: whole-Spencerport in frame with the gate's selector, by
+band, plus hours per game on the Iris Xe and the phone NPUs.
+
+**EXP-DEV-1 check, resolved: the 8.33 s D-FINE cell is wrong.** Re-measured with the same
+`device_bench run` and `tile` on the same laptop (OpenVINO GPU), D-FINE-S takes 43.4 ms per tile
+inside the frame and 3.23 s per 60-tile frame (median of 4; inference is 83% of the frame).
+`tile` alone gives 42.6 ms. The frame time follows from the tile time, as it does for every other
+model. B in the same session takes 6.02 s per frame and 83.7 ms per tile (EXP-DEV-1 listed 10.67 s
+and 131 ms, measured at fp32 where today's plugin defaults to fp16, as EXP-DEV-4 found). Even
+EXP-DEV-1's own 59 ms per tile implies about 4.3 s per frame, so 8.33 s cannot be right. The
+D-FINE row of EXP-DEV-1's Result 1 is annotated below its table.
+
 **Added 2026-12-05 (Mark: get much nearer the reference tool's speed), before any whole-game run:
 a low-resolution proposal pass.**
 - **Speed reference.** A reference broadcast tool runs one detector pass per frame on the whole
@@ -1647,6 +1716,10 @@ frame and **compute hours per hour of video** at stride 4.
 | i7-1270P CPU, 4 threads (OV/ORT) | ~19 / ~94 h | 28.0 / 136 h | ~45 / ~218 h | ~83 / ~406 h |
 | Pixel 5a (SD 765G), ORT CPU 4 thr | ~49 / ~237 h | ~48 / ~235 h | ~89 / ~432 h | ~163 / ~792 h |
 | Pixel 9 | not yet measured | | | |
+
+**Amended 2026-12-05:** the Iris Xe OpenVINO D-FINE-S cell (8.33 s / 40.5 h) is wrong. A
+re-measure with the same tool on the same laptop gives 3.23 s per frame (43 ms per tile, fp16;
+EXP-BALL-75, measurement (ii)). Its own 59 ms per tile implied about 4.3 s.
 
 \* DirectML heatmap was run at 1024-wide band tiles (10 per frame) to stay inside the laptop's
 memory limit. `~` marks an estimate: measured per-tile time x tiles / the measured
