@@ -2778,7 +2778,7 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
     # verdicts whose clip is missing fails the build (it should have added crops)
     store = tmp_path / "hc"
     (store / "crops").mkdir(parents=True)
-    (store / "index.json").write_text(
+    (tmp_path / "hc_index.json").write_text(
         json.dumps(
             {
                 "summary": {},
@@ -2787,6 +2787,7 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
             }
         )
     )
+    (store / "index.json").write_text((tmp_path / "hc_index.json").read_text())
     fld = tmp_path / "fl"
     gdir = tmp_path / "game"
     gdir.mkdir()
@@ -2796,7 +2797,11 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
     nog = tmp_path / "nogame"
     nog.mkdir()
     for name, rows, clip in (
-        ("no_rows", [{"frame_idx": 1, "action": "ball", "source": "model"}], "x.mp4"),
+        (
+            "no_rows",
+            [{"frame_idx": 1, "action": "ball", "source": "model"}],
+            str(gdir / "x.mp4"),
+        ),
         (
             "no_clip",
             [{"frame_idx": 1, "action": "ball", **_human(1)}],
@@ -2820,6 +2825,20 @@ def test_round_9_store_should_fixes(tmp_path, monkeypatch):
         "spc_clip1": "game unresolvable (a pinned identity-less set)",
     }
     assert list(rec["sets_failed"]) == ["no_clip"] and rec["sets_used"] == []
+    # round 11: identity comes first. An unpinned set whose game cannot be resolved fails
+    # even when it has no human rows, or its name is excluded by the regex
+    bad = fld / "unpinned_x"
+    bad.mkdir()
+    (bad / "manifest.json").write_text(
+        json.dumps({"set": "unpinned_x", "clip": "x.mp4"})
+    )
+    (bad / "labels.json").write_text(json.dumps([]))
+    for i, ex in enumerate((None, "unpinned")):
+        st2 = tmp_path / f"hc{i}"
+        (st2 / "crops").mkdir(parents=True)
+        (st2 / "index.json").write_text((store.parent / "hc_index.json").read_text())
+        with pytest.raises(dd.UnresolvedGameError, match="not one of the pinned"):
+            bhc.add_human_crops(st2, fld, exclude=ex)
 
 
 def test_build_inputs_are_hashed_before_reading_and_name_the_segments_decoded(tmp_path):
@@ -3305,9 +3324,8 @@ def test_a_game_never_decodes_another_games_recordings(tmp_path, monkeypatch):
     require_in_game_dir(tmp_path / "via" / "combined.mp4", tmp_path / "via")
     with pytest.raises(SystemExit, match="outside its game folder"):
         require_in_game_dir(tmp_path / "via" / "combined.mp4", mine)
-    # the crop builder refuses before opening anything
-    opened = []
-    monkeypatch.setattr(hd, "resolve_video_rotation", lambda *a: opened.append(a) or 0)
+    # the crop builder refuses before opening anything (the bytes are no video: an open
+    # would fail differently)
     g = {
         "game_id": "heat__2026.06.04_vs_Irondequoit_away",
         "game_dir": str(mine),
@@ -3317,7 +3335,6 @@ def test_a_game_never_decodes_another_games_recordings(tmp_path, monkeypatch):
     }
     with pytest.raises(SystemExit, match="outside its game folder"):
         hd.build_heatmap_crops([g], tmp_path / "store", crop=32)
-    assert opened == []
     # a segment that is a link into another folder is refused by the decoder itself
     try:
         os.symlink(niagara / "combined.mp4", mine / "s1.mp4")
@@ -3353,3 +3370,66 @@ def test_stores_and_runs_name_the_held_out_list_they_were_built_under(tmp_path):
         sv.load_verified_store(tmp_path / "s")
     src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
     assert '"held_out_games_sha256": held_out_digest(),' in src
+
+
+def test_a_build_parses_only_the_bytes_it_hashed(tmp_path, monkeypatch):
+    # round 11 #3: game.json (and each set's manifest and labels) are read once, at the
+    # pre-build hash; the build parses those bytes and never reopens the files, so a change
+    # made and undone during the build is neither trained on nor missed. After sealing, a file
+    # not hashed first refuses. A relative clip's segments are listed (as the decoder opens).
+    import os
+
+    from training import train_v4_heatmap as tv
+    from training.data_prep import heatmap_dataset as hd
+    from training.data_prep import store_versions as sv
+
+    g = tmp_path / "g"
+    g.mkdir()
+    (g / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": "heat__2026.06.04_vs_Irondequoit_away",
+                "segments": [{"seg": "s1", "global_offset": 0, "frames": 5}],
+            }
+        )
+    )
+    (g / "combined.mp4").write_bytes(b"v")
+    (g / "s1.mp4").write_bytes(b"s")
+    far = tmp_path / "far"
+    d = far / "set1"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(
+        json.dumps({"set": "set1", "clip": str(g / "combined.mp4")})
+    )
+    (d / "labels.json").write_text(
+        json.dumps([{"frame_idx": 2, "action": "ball", "x": 1, "y": 1, **_human(1)}])
+    )
+    monkeypatch.setattr(tv, "_set_polygon", lambda name: [[0, 0], [9, 0], [9, 9]])
+    blobs = sv.ReadOnce()
+    before = tv.far_label_inputs_by_set([d], blobs=blobs)
+    blobs.seal()
+    hashed = (g / "game.json").read_bytes()
+    # changed after the hash (and it would be restored before the "after" hash)
+    (g / "game.json").write_text(json.dumps({"game_id": "flash__x", "segments": []}))
+    (d / "labels.json").write_text("[]")
+    games = tv.assemble_games(str(far), excl=dd.TargetExclusions(), blobs=blobs)
+    assert [x["labels"] for x in games] == [{2: (1.0, 1.0)}]
+    assert games[0]["game_json"] == json.loads(hashed)
+    assert str(g / "s1.mp4") in set(before[str(d)])
+    # a file not hashed before the build refuses once sealed
+    with pytest.raises(SystemExit, match="not hashed before"):
+        blobs.read(tmp_path / "other.json")
+    # the decoder takes its segments from the parsed game.json only: none given, refused
+    with pytest.raises(SystemExit, match="no game.json parsed"):
+        hd.build_heatmap_crops(
+            [{**games[0], "game_json": None}], tmp_path / "st", crop=32
+        )
+    # a relative clip: resolved from the working directory, as the decoder opens it
+    (g / "game.json").write_bytes(hashed)
+    cwd = os.getcwd()
+    try:
+        os.chdir(tmp_path)
+        got = sv.clip_input_paths("g/combined.mp4")
+    finally:
+        os.chdir(cwd)
+    assert {p.name for p in got} == {"combined.mp4", "game.json", "s1.mp4"}

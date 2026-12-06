@@ -120,6 +120,7 @@ def add_human_crops(
     exclude: str | None = DEFAULT_EXCLUDE,
     hwaccel: bool = True,
     stabilize: bool = False,
+    blobs=None,
 ) -> dict:
     """Add every far-label set's human crops to ``store``, a store being BUILT (its staging
     directory, never a published one): the whole of the current verdicts, once. ``exclude``:
@@ -139,7 +140,6 @@ def add_human_crops(
         iter_frames_from_segments,
         segment_frame_counts,
     )
-    from training.data_prep.warped_dataset import resolve_video_rotation
     from video_grouper.inference.iso_warp import BandStabilizer
 
     out = Path(store)
@@ -173,28 +173,40 @@ def add_human_crops(
     sets_failed: dict[str, str] = {}
     sets_used: list[str] = []  # the sets whose crops were committed: the build's inputs
     pinned = dd.identity_less_sets()
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    # a store build's sealed ReadOnce: every manifest, labels.json and game.json parsed here
+    # is the bytes it hashed before the build
+    read = sv.reader(blobs)
     for sd in sorted(fld.iterdir()):
-        if not sd.is_dir() or (excl is not None and excl.search(sd.name)):
-            continue
         man, lab = sd / "manifest.json", sd / "labels.json"
-        if not (man.exists() and lab.exists()):
-            sets_skipped[sd.name] = "no manifest.json or labels.json"
-            continue
-        m = json.loads(man.read_text())
-        labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
-        if not labels:
-            sets_skipped[sd.name] = "no human verdicts"
-            continue
-        # its game from inside its files, before anything else: a held-out game is skipped by
-        # canonical ID whatever the set is called (even with its clip gone), and a set whose
-        # game is unresolvable is left out whole (its clicks cannot be checked)
+        if not sd.is_dir() or not man.exists():
+            continue  # not a set
+        m = json.loads(read(man).decode("utf-8"))
+        # its game from inside its files, before anything else (the name regex, its labels):
+        # a held-out game is skipped by canonical ID whatever the set is called (even with
+        # its clip gone), and a set whose game is unresolvable is left out whole only when
+        # pinned (any other fails here, whatever else would have skipped it)
         try:
-            set_name, game_id = targets.set_identity(sd, m)
+            set_name, game_id = targets.set_identity(sd, m, read)
         except dd.UnresolvedGameError as e:
             sets_skipped[sd.name] = dd.leave_out_unresolved(sd.name, e, pinned)
             continue
         if game_id in dd.HELD_OUT_GAMES:
             sets_skipped[sd.name] = f"held-out game {game_id}"
+            continue
+        if excl is not None and excl.search(sd.name):
+            continue
+        if not lab.exists():
+            sets_skipped[sd.name] = "no manifest.json or labels.json"
+            continue
+        labels = [
+            r
+            for r in json.loads(read(lab).decode("utf-8"))
+            if r.get("source") == "human"
+        ]
+        if not labels:
+            sets_skipped[sd.name] = "no human verdicts"
             continue
         clip = m["clip"]
         clip_p = Path(clip)
@@ -256,8 +268,9 @@ def add_human_crops(
         # the clip is in the folder whose game.json named its game (links resolved)
         require_in_game_dir(clip_p2, game_dir, f"{sd.name} clip")
         gjp = game_dir / "game.json"
+        gjson = json.loads(read(gjp).decode("utf-8")) if gjp.exists() else {}
         if clip_p2.name == "combined.mp4" and gjp.exists():
-            segments = json.loads(gjp.read_text())["segments"]
+            segments = gjson["segments"]
         else:
             seg = {"seg": clip_p2.stem, "global_offset": 0}
             n_frames = segment_frame_counts(game_dir, [seg]).get(clip_p2.stem)
@@ -265,7 +278,8 @@ def add_human_crops(
                 sets_failed[sd.name] = f"clip {clip} unreadable"
                 continue
             segments = [{**seg, "frames": n_frames}]
-        vrot = resolve_video_rotation(clip, m.get("video_rotation"))
+        # explicit, else the game.json read above (never reopened)
+        vrot = int(m.get("video_rotation") or gjson.get("video_rotation") or 0)
         band_globals: set[int] = set()
         for f in want:
             band_globals.update((max(0, f - 2), max(0, f - 1), f))

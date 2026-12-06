@@ -32,7 +32,6 @@ from training.data_prep.segment_decode import iter_frames_from_segments
 from training.data_prep.warped_dataset import (
     CropIsoWarp,  # noqa: F401  (re-export for existing callers)
     field_band_from_polygon,  # noqa: F401
-    resolve_video_rotation,
 )
 from video_grouper.inference.iso_warp import (
     detection_mask_polygon,
@@ -247,9 +246,17 @@ def build_heatmap_crops(
         video_p = Path(str(g["video"]))
         game_dir = Path(str(g.get("game_dir") or video_p.parent))
         require_in_game_dir(video_p, game_dir, f"{gid} video")
+        # the game.json the build hashed, parsed once by the assembler: never reopened here
+        # (a file changed and restored during the build is not what was hashed)
+        gjson = g.get("game_json")
+        if not isinstance(gjson, dict):
+            raise SystemExit(
+                f"{gid}: no game.json parsed at build start (game_json); refusing to read "
+                "one the inputs record does not hold"
+            )
         # PyAV ignores the container's display-rotation; resolve it (explicit else game.json).
         # Rotation is applied INSIDE iter_frames_from_segments — frames arrive corrected.
-        vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
+        vrot = int(g.get("video_rotation") or gjson.get("video_rotation") or 0)
         with av.open(str(g["video"])) as _probe:
             _vs = _probe.streams.video[0]
             sw = _vs.codec_context.width
@@ -292,12 +299,7 @@ def build_heatmap_crops(
         # whatever file ``video`` names: a ``*-raw.mp4`` or ``combined_rotated.mp4`` fallback
         # has its own frame basis (and the latter is already rotated, so ``vrot`` would turn
         # it twice).
-        gjp = game_dir / "game.json"
-        gsegs = (
-            json.loads(gjp.read_text(encoding="utf-8", errors="ignore")).get("segments")
-            if gjp.exists()
-            else None
-        )
+        gsegs = gjson.get("segments")
         if gsegs and (
             video_p.name == "combined.mp4"
             or all((game_dir / f"{s['seg']}.mp4").exists() for s in gsegs)

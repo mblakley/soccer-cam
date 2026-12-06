@@ -47,15 +47,18 @@ def _ball_labels(
     labels_path: Path,
     excl: dd.TargetExclusions | None = None,
     manifest: dict | None = None,
+    read=None,
 ) -> dict[int, tuple[float, float]]:
+    """``read``: a build's store_versions.ReadOnce reader (the bytes it hashed)."""
     if not labels_path.exists():
         return {}
     out = {}
-    clicks = json.loads(labels_path.read_text())
+    raw = read(labels_path) if read is not None else labels_path.read_bytes()
+    clicks = json.loads(raw.decode("utf-8"))
     if excl is not None:
         # a set's clicks bypass load_human_labels: drop listed clicks saved here too; the set's
         # identity comes from its manifest
-        name, game_id = excl.set_identity(labels_path.parent, manifest or {})
+        name, game_id = excl.set_identity(labels_path.parent, manifest or {}, read)
         clicks = excl.filter_set_clicks(name, game_id, clicks)
     for label in clicks:
         if label.get("action") == "ball" and label.get("x") is not None:
@@ -103,13 +106,15 @@ def require_resumable(ck, what, store_digest: str) -> None:
         )
 
 
-def far_label_inputs_by_set(set_dirs, required: bool = False) -> dict:
+def far_label_inputs_by_set(set_dirs, required: bool = False, blobs=None) -> dict:
     """Every file a far-label store build reads, by identity (store_versions.file_inputs),
     grouped: ``""`` the field polygons and the two committed lists, and per set directory its
     labels.json and manifest.json (the manifest read once: the bytes hashed are the bytes
     parsed for its clip), its clip, the game.json beside it and the per-segment clips that
     lists (store_versions.clip_input_paths). ``required``: a set without its manifest or labels
-    is an error (a set the build used cannot drop out of the comparison)."""
+    is an error (a set the build used cannot drop out of the comparison). ``blobs``: a
+    store_versions.ReadOnce that keeps the bytes hashed, for the build to parse (sealed
+    after this, it is all the build may read)."""
     from training.data_prep import store_versions as sv  # noqa: PLC0415
 
     common = [
@@ -119,6 +124,7 @@ def far_label_inputs_by_set(set_dirs, required: bool = False) -> dict:
         *map(Path, SET_POLYGONS.values()),
     ]
     out = {"": sv.file_inputs(p for p in common if p.is_file())}
+    blobs = blobs if blobs is not None else sv.ReadOnce()
     for d in map(Path, set_dirs):
         man, lab = d / "manifest.json", d / "labels.json"
         if not (man.is_file() and lab.is_file()):
@@ -128,9 +134,11 @@ def far_label_inputs_by_set(set_dirs, required: bool = False) -> dict:
                 )
             if not man.is_file():
                 continue
-        mb = man.read_bytes()
-        blobs = {man: mb}
-        paths = [man, *([lab] if lab.is_file() else [])]
+        mb = blobs.read(man)
+        paths = [man]
+        if lab.is_file():
+            blobs.read(lab)
+            paths.append(lab)
         paths += sv.clip_input_paths(json.loads(mb).get("clip"), blobs)
         out[str(d)] = sv.file_inputs(paths, blobs=blobs)
     return out
@@ -162,6 +170,7 @@ def assemble_games(
     excl: dd.TargetExclusions | None = None,
     left_out: dict | None = None,
     identity_less: dict | None = None,
+    blobs=None,
 ) -> list[dict]:
     """Build game specs from the far-label sets.
 
@@ -173,8 +182,13 @@ def assemble_games(
     The exclusion list applies to every set's clicks (``excl``; pass one to record it).
     A set whose game cannot be resolved (no game.json beside its clip) is left out whole and
     named in ``left_out`` when it is one of the pinned identity-less sets (``identity_less``,
-    dd.identity_less_sets()); any other such set hard-fails.
+    dd.identity_less_sets()); any other such set hard-fails. ``blobs``: the sealed
+    store_versions.ReadOnce of the pre-build hash: every manifest, labels.json and game.json
+    is parsed from the bytes hashed (a file not hashed before refuses).
     """
+    from training.data_prep import store_versions as sv  # noqa: PLC0415
+
+    read = sv.reader(blobs)
     excl = excl if excl is not None else dd.TargetExclusions()
     pinned = identity_less if identity_less is not None else dd.identity_less_sets()
     root = Path(far_label_dir)
@@ -193,9 +207,7 @@ def assemble_games(
             raise dd.ExcludedTargetError(
                 f"{d}: review set is on the exclusion list; refusing to train on it"
             )
-        if not (d / "labels.json").is_file():
-            continue
-        m = json.loads(man.read_text())
+        m = json.loads(read(man).decode("utf-8"))
         # CRITICAL eval-leak guard: a held-out game (the gate games, Irondequoit 06.15) is
         # skipped by its canonical ID, read from the game.json beside its clip, whatever the
         # set or clip is called; a set whose game is unresolvable is left out whole
@@ -209,9 +221,15 @@ def assemble_games(
             continue
         if game_id in dd.HELD_OUT_GAMES:
             continue
-        labels = _ball_labels(d / "labels.json", excl, m)
+        # identity first, then the rest: a set without labels is skipped only once its game
+        # is known (an unpinned unresolvable set fails above whatever else it lacks)
+        if not (d / "labels.json").is_file():
+            continue
+        labels = _ball_labels(d / "labels.json", excl, m, read)
         if not labels:
             continue
+        gjp = dd.set_game_json_path(m)
+        gjson = json.loads(read(gjp).decode("utf-8"))
         games.append(
             {
                 "canonical_game_id": game_id,
@@ -220,6 +238,7 @@ def assemble_games(
                 # the folder whose game.json named the game: the clip must be in it
                 "game_dir": str(Path(m["clip"]).parent),
                 "video": m["clip"],
+                "game_json": gjson,
                 "polygon": _set_polygon(d.name),
                 "labels": labels,
                 "split": "train",
@@ -617,10 +636,13 @@ def main():
         excl = dd.TargetExclusions()
         # every file the build may read, hashed BEFORE any is read; what the build used is
         # hashed again after it and must match (store_versions.require_same_inputs)
+        blobs = sv.ReadOnce()
         before = far_label_inputs_by_set(
             far_label_set_dirs(args.far_label_dir, args.include_sets)
-            + far_label_set_dirs(args.human_crops_from)
+            + far_label_set_dirs(args.human_crops_from),
+            blobs=blobs,
         )
+        blobs.seal()  # the build parses only what was hashed
         left_out: dict[str, str] = {}
         identity_less = dd.identity_less_sets()
         games = assemble_games(
@@ -629,6 +651,7 @@ def main():
             excl=excl,
             left_out=left_out,
             identity_less=identity_less,
+            blobs=blobs,
         )
         if args.include_sets:
             got = {g["game_id"] for g in games}
@@ -658,7 +681,11 @@ def main():
                 from training.cli.build_human_crops import add_human_crops
 
                 hc = add_human_crops(
-                    staging, Path(args.human_crops_from), crop=args.crop, **hc_opts
+                    staging,
+                    Path(args.human_crops_from),
+                    crop=args.crop,
+                    blobs=blobs,
+                    **hc_opts,
                 )
                 # asked for human crops: a set that failed, or none at all, stops the build
                 if hc["sets_failed"] or not hc["items_added"]:

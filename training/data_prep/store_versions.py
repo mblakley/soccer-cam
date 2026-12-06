@@ -250,24 +250,55 @@ def file_inputs(paths, blobs: dict | None = None) -> dict:
     return dict(sorted(out.items()))
 
 
-def clip_input_paths(clip, blobs: dict | None = None) -> list[Path]:
+class ReadOnce(dict):
+    """The bytes of each small build input (game.json, manifest.json, labels.json), keyed by
+    absolute path, read at most ONCE: what is hashed into the inputs record is what the build
+    parses. After :meth:`seal` (the pre-build hash is done), a path not read before refuses:
+    nothing enters a build without being hashed first (Review gate round 10)."""
+
+    sealed = False
+
+    def read(self, path) -> bytes:
+        import os  # noqa: PLC0415
+
+        k = os.path.abspath(path)
+        if k not in self:
+            if self.sealed:
+                raise SystemExit(
+                    f"{path}: read by the build but not hashed before it; refusing"
+                )
+            self[k] = Path(k).read_bytes()
+        return self[k]
+
+    def seal(self) -> ReadOnce:
+        self.sealed = True
+        return self
+
+
+def reader(blobs: ReadOnce | None):
+    """``blobs.read``, or a plain file read when the caller keeps no :class:`ReadOnce`."""
+    return blobs.read if blobs is not None else (lambda p: Path(p).read_bytes())
+
+
+def clip_input_paths(clip, blobs: ReadOnce | None = None) -> list[Path]:
     """The files a crop build may decode for one ``clip``: the clip, the ``game.json``
     beside it, and every per-segment ``{seg}.mp4`` that game.json lists (the builders decode
-    those in place of the clip when they are present). Only files that exist. ``blobs``:
-    receives the game.json bytes parsed here, for :func:`file_inputs` to hash (read once)."""
+    those in place of the clip when they are present). Only files that exist. A relative
+    clip is taken from the working directory, as the decoder opens it. ``blobs``: the
+    game.json bytes are read through it, for :func:`file_inputs` to hash and the build to
+    parse (read once)."""
     import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
 
-    cp = Path(str(clip or ""))
-    if not cp.is_absolute():
+    if not clip:
         return []
+    cp = Path(os.path.abspath(str(clip)))
     gdir = cp if cp.is_dir() else cp.parent
     out = [cp] if cp.is_file() else []
     gj = gdir / "game.json"
     if gj.is_file():
         out.append(gj)
-        gb = gj.read_bytes()
-        if blobs is not None:
-            blobs[gj] = gb
+        gb = reader(blobs)(gj)
         try:
             segs = json.loads(gb.decode("utf-8", errors="ignore")).get("segments")
         except ValueError:

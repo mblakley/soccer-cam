@@ -902,12 +902,13 @@ class TargetExclusions:
         self.final_dropped[game_id] = len(gone)
         return {f: v for f, v in labels.items() if f not in listed}
 
-    def set_identity(self, set_dir: Path, manifest: dict) -> tuple[str, str]:
+    def set_identity(self, set_dir: Path, manifest: dict, read=None) -> tuple[str, str]:
         """A far-label set's ``(name, game_id)``, both read from inside its files, never from
         the directory name: the name is the manifest's ``set``; the game is the ``game_id`` of
         the ``game.json`` beside the manifest's ``clip`` (in the clip's directory, or in the
         clip itself when it is a recording directory). Hard-fails if the manifest names another
-        set, or the game cannot be resolved, so no set's clicks pass through unchecked."""
+        set, or the game cannot be resolved, so no set's clicks pass through unchecked.
+        ``read``: reads the game.json (a build's store_versions.ReadOnce: the bytes it hashed)."""
         name = manifest.get("set")
         if not name or name != Path(set_dir).name:
             raise ExcludedTargetError(
@@ -915,16 +916,12 @@ class TargetExclusions:
                 "read its clicks without a verified identity"
             )
         clip = str(manifest.get("clip") or "")
-        cp = Path(clip)
-        gj = (
-            (cp if cp.is_dir() else cp.parent) / "game.json"
-            if cp.is_absolute()
-            else None
-        )
+        gj = set_game_json_path(manifest)
         game_id = None
         if gj is not None and gj.is_file():
             try:
-                game_id = json.loads(gj.read_text(encoding="utf-8")).get("game_id")
+                raw = read(gj) if read is not None else gj.read_bytes()
+                game_id = json.loads(raw.decode("utf-8")).get("game_id")
             except (OSError, ValueError) as e:
                 raise ExcludedTargetError(f"{set_dir}: {gj} unreadable ({e})") from e
         if not game_id:
@@ -1394,6 +1391,15 @@ def require_held_out_record(value, what: str) -> None:
         )
 
 
+def set_game_json_path(manifest: dict) -> Path | None:
+    """The game.json that names a far-label set's game: beside its manifest's absolute
+    ``clip`` (or inside the clip when that is a recording directory)."""
+    cp = Path(str(manifest.get("clip") or ""))
+    if not cp.is_absolute():
+        return None
+    return (cp if cp.is_dir() else cp.parent) / "game.json"
+
+
 def require_not_held_out(game_id: str, what: str) -> None:
     """Hard-fail if ``game_id`` is one of :data:`HELD_OUT_GAMES`."""
     if game_id in HELD_OUT_GAMES:
@@ -1587,6 +1593,8 @@ def build_reference_label_games(
             "provenance": prov,
             "video": gc["video"],
             "game_dir": gc.get("game_dir"),
+            # the game.json parsed from the bytes the build hashed (the decoder's segments)
+            "game_json": gc.get("game_json"),
             "polygon": polygon,
             "labels": labels,
             "split": gc.get("split", "train"),

@@ -73,6 +73,7 @@ def game_config(
         "video_rotation": gj.get("video_rotation", 0),
         "game_state": gj.get("game_state"),
         "human_src": human_src,
+        "game_json": gj,
     }
     if (vdir / "ball_labels.jsonl").exists():
         gc["human_labels"] = str(vdir / "ball_labels.jsonl")
@@ -255,17 +256,17 @@ def main() -> None:
     # every file the build reads, by identity: hashed BEFORE any is read and again after the
     # build, and recorded so a trainer refuses the store once any of them changes
     def inputs_of(cs):
-        paths, blobs = [dd.EXCLUDED_TARGETS_PATH], {}
+        paths, blobs = [dd.EXCLUDED_TARGETS_PATH], sv.ReadOnce()
         for c in cs:
             gjp = Path(c["game_dir"]) / "game.json"
             # game.json read once: the bytes hashed must give the config discovery made
-            gb = gjp.read_bytes()
+            # (the config carries the parsed game.json: the decoder never reopens it)
+            gb = blobs.read(gjp)
             again = game_config(Path(c["game_dir"]), det_dir, args.human_src, gb)
             if again is None or any(c.get(k) != v for k, v in again.items()):
                 raise SystemExit(
                     f"{gjp}: changed since the game was discovered; refusing the build"
                 )
-            blobs[gjp] = gb
             paths += [gjp, c["detections"], c["video"]]
             # the per-segment clips it decodes (a game.json beside the video: parsed bytes kept)
             paths += sv.clip_input_paths(c["video"], blobs)

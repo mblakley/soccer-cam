@@ -654,9 +654,6 @@ def cmd_tiles(a) -> None:
         iter_frames_from_segments,
         require_in_game_dir,
     )
-    from training.data_prep.warped_dataset import (  # noqa: PLC0415
-        resolve_video_rotation,
-    )
     from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
 
     _check_gate_holdout(a.games, a.val, a.holdout)
@@ -784,7 +781,7 @@ def cmd_tiles(a) -> None:
             Path(cfg["game_dir"]),
             cfg["segments"],
             frames,
-            resolve_video_rotation(gm["video"], cfg.get("video_rotation")),
+            int(cfg.get("video_rotation") or 0),  # from the game.json read once
             strict=True,
         ):
             h, w = bgr.shape[:2]
