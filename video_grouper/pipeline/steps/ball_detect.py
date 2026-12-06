@@ -144,6 +144,7 @@ def _run_detection_with_session(
     """
     placement: dict | None = None
     reported: bool | None = None  # gpu_fallback as last sent to on_status
+    trace_read = False  # profiling ended by the failure path below
 
     def progress(n_sampled: int, seconds: float) -> None:
         nonlocal placement, reported
@@ -177,12 +178,20 @@ def _run_detection_with_session(
             on_progress=progress,
         )
     except Exception:
-        # ONNX Runtime may have moved the session to the CPU before the run
-        # failed (before any progress report): that fallback is still reported.
+        # ONNX Runtime may have moved the session to the CPU, or run its nodes
+        # there, before the run failed (before any progress report): that
+        # fallback is still reported. The trace is read before it is discarded.
+        if placement is None:
+            trace_read = True
+            try:
+                placement = node_placement(session)  # ends profiling
+            except Exception:  # noqa: BLE001 - the run's own error propagates
+                placement = None
         _report_before_failing(session, use_gpu, placement, reported, on_status)
         raise
     finally:
-        node_placement(session)  # ends profiling + deletes its trace if not read
+        if not trace_read:
+            node_placement(session)  # ends profiling + deletes its trace if not read
     artifact = {
         # candidates/2: rows are (x, y, score, size_px) — size feeds the
         # tracker's size-continuity term + selector size features. ball_select

@@ -231,7 +231,12 @@ class CudaOnlySession:
         try:
             out = self._session.run(*args, **kwargs)
         finally:
-            active = self._session.get_providers()
+            # None after a failed CPU rebuild: read as no provider, so the
+            # labeling stop below is raised, not a TypeError.
+            try:
+                active = list(self._session.get_providers() or ())
+            except Exception:  # noqa: BLE001 - a broken session has no providers
+                active = []
             if "CUDAExecutionProvider" not in active:
                 raise RuntimeError(
                     "labeling stopped: ONNX Runtime moved the session from CUDA to "

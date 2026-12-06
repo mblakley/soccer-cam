@@ -23,13 +23,23 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
-from video_grouper.inference.providers import session_providers, session_status
+from video_grouper.inference.providers import (
+    import_onnxruntime,
+    session_providers,
+    session_status,
+)
+
+if TYPE_CHECKING:
+    import onnxruntime as ort
+else:
+    # The installed build, or a stand-in that names the fix on first use.
+    ort = import_onnxruntime()
 
 disable_ort_telemetry(ort)
 

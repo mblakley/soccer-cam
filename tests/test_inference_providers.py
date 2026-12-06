@@ -292,7 +292,10 @@ def test_phase_sessions_never_run_concurrently(monkeypatch):
     session = _Session()
     frame = np.zeros((64, 128, 3), np.uint8)
     threads = [
-        threading.Thread(target=phase_detector.persons, args=(frame, session))
+        # Daemon: a failing run must not leave a worker that blocks the exit.
+        threading.Thread(
+            target=phase_detector.persons, args=(frame, session), daemon=True
+        )
         for _ in range(2)
     ]
     for t in threads:
@@ -627,7 +630,7 @@ async def test_a_cancelled_alert_is_sent_again_on_the_next_run(monkeypatch, tmp_
     task = asyncio.create_task(
         gpu_fallback.report(_fallback_ctx(tmp_path, stuck), "phase", _FALLBACK, "a")
     )
-    await started.wait()
+    await asyncio.wait_for(started.wait(), 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -720,3 +723,22 @@ def test_a_field_session_whose_cpu_rebuild_failed_is_a_fallback(monkeypatch):
 
     status = prov.session_status("field outline", Broken(), DIRECTML_BUILD)
     assert status["gpu_fallback"] is True and status["providers"] == []
+
+
+@pytest.mark.parametrize("raise_on_run", [False, True])
+def test_labeling_stops_cleanly_after_a_failed_cpu_rebuild(raise_on_run):
+    """get_providers() is None after ONNX Runtime's CPU rebuild failed: labeling
+    stops with its own message, not a TypeError."""
+    from training.distributed import label_job
+
+    class _Broken:
+        def run(self, *_a, **_k):
+            if raise_on_run:
+                raise RuntimeError("provider failed")
+            return []
+
+        def get_providers(self):
+            return None
+
+    with pytest.raises(RuntimeError, match="labeling stopped"):
+        label_job.CudaOnlySession(_Broken()).run(None, {})

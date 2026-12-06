@@ -60,12 +60,19 @@ outline asked only for CUDA and the phase model only for DirectML.
   dropped, so the next recording gets a fresh one; so is one whose CPU rebuild failed after a
   GPU failure (ONNX Runtime then reports no providers at all, read as a fallback, and the run's
   own error is the one raised), and one made for a video that could not be read or sampled (its
-  profiling folder is deleted). Ball detection reports a fallback seen before a run that then
+  profiling folder is deleted, but only once no other caller holds the shared session: callers
+  borrow and return it, so one that is about to run still reads its placement). Ball detection reports a fallback seen before a run that then
   raised. The phase step writes, saves and pushes its phases first and alerts last (in a
   `finally`, so a decode that raised is reported too): an alert waits on the network, and the
-  step does not hold its phases back for it. An alert is bounded as a whole (30 s: a server
+  step does not hold its phases back for it. The field step does the same: its polygon is
+  written and in the manifest before the alert, so a cancel during the alert keeps it. An alert is bounded as a whole (30 s: a server
   that trickles its answer must not hold the step or a shutdown), and one that failed, timed
   out or was cancelled leaves its cause unmarked, so a later run sends it.
+- **No ONNX Runtime fails loudly.** On Windows ONNX Runtime is not a base dependency: its
+  DirectML and CUDA builds cannot be installed together, so it comes from uv's default group, the
+  `directml` extra or the `cuda` extra. A plain `pip install .` on Windows therefore has none.
+  The app still starts, and the first detection session raises an error naming the fix
+  (`soccer-cam[directml]` or `soccer-cam[cuda]`); nothing falls back silently.
 - **Phase-model inference is serialized.** The cached person-model session is shared by the
   pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
   at a time per session (the CPU provider did not care).

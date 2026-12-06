@@ -637,3 +637,99 @@ async def test_field_detect_with_its_nodes_on_the_cpu_is_a_fallback(
     written = json.loads((tmp_path / "field_polygon.json").read_text())
     assert written["execution"]["gpu_fallback"] is True
     assert written["execution"]["cause"] == "nodes_on_cpu"
+
+
+def _cpu_field_step(monkeypatch):
+    """A field step whose model's nodes ran on the CPU (a fallback to alert)."""
+    from video_grouper.inference import field_detector
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    class _Session:
+        def get_providers(self):
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    monkeypatch.setattr(
+        field_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        lambda *_a, **_k: _Session(),
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.node_placement",
+        lambda _s: {
+            "nodes": {"CPUExecutionProvider": 25},
+            "kernel_us": {},
+            "cpu_compute_nodes": 25,
+            "cpu_compute_share": 1.0,
+        },
+    )
+    polygon = [[float(i * 100), float(100 + (i % 5))] for i in range(10)]
+
+    def fake_detect(*args):
+        args[-1]()  # after_run
+        return polygon, 0.8
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon", fake_detect
+    )
+    return create_step("field_detect", {"model_path": "f.onnx"})
+
+
+@pytest.mark.asyncio
+async def test_field_detect_publishes_its_polygon_before_it_alerts(
+    tmp_path, monkeypatch
+):
+    """The alert waits on the network: the polygon is written and in the
+    manifest first, so a cancel or shutdown during the alert keeps it."""
+    import asyncio
+
+    step = _cpu_field_step(monkeypatch)
+    manifest = _manifest(tmp_path)
+    at_alert: dict = {}
+    entered = asyncio.Event()
+
+    async def notify(title, message):
+        at_alert["polygon"] = (tmp_path / "field_polygon.json").exists()
+        at_alert["manifest"] = manifest.get("field_polygon_path")
+        entered.set()
+        await asyncio.Event().wait()  # a shutdown cancels it here
+
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    run = asyncio.create_task(step.run(manifest, ctx))
+    await asyncio.wait_for(entered.wait(), 5)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert at_alert["polygon"] is True
+    assert at_alert["manifest"] == str(tmp_path / "field_polygon.json")
+    assert (tmp_path / "field_polygon.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_field_detect_reports_a_fallback_when_no_polygon_is_found(
+    tmp_path, monkeypatch
+):
+    """The run raised (no 10-point polygon): its fallback is still alerted."""
+    step = _cpu_field_step(monkeypatch)
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
+        lambda *args: (args[-1](), None)[1],
+    )
+    sent = []
+
+    async def notify(title, message):
+        sent.append(title)
+        return True
+
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    with pytest.raises(RuntimeError, match="10-point field polygon"):
+        await step.run(_manifest(tmp_path), ctx)
+    assert sent == ["Field outline is running on the CPU"]
