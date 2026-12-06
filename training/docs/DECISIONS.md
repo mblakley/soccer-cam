@@ -79,6 +79,18 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-05 (d): The rendered frame is the objective for selector and planner work (Mark)
+
+**Mark:** "in the end, I really don't care exactly where the ball is, as long as it is within the
+frame that we render."
+
+For every selector and planner experiment, the in-frame share through the product chain decides.
+Exact-pick, R15 and rank figures are diagnostics only and never decide an adoption. This
+restates the 2026-07-24 (k) principle (viewport match is the objective) for the release-gate
+era.
+
+---
+
 ## 2026-12-05 (c): The gate's human-only selectors drop the window features unless keeping them wins by more than 0.03 (Orchestrator, applying Mark's "make it work")
 
 The human-only selectors are trained on labelled frames only. Their window features measured the

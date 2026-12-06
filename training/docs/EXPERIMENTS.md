@@ -192,6 +192,11 @@ venues, or a softer floor with a check), then re-run this table.
 
 ## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:22, before any run)
 
+**Guiding principle (Mark, 2026-12-05; recorded at 20:02 before any result):** "in the end, I really
+don't care exactly where the ball is, as long as it is within the frame that we render." The
+in-frame share decides every step here. R15, exact-pick and rank figures are diagnostics only.
+(DECISIONS 2026-12-05 (d).)
+
 **ON HOLD (2026-12-05 19:23, Mark via the Orchestrator), before any run or result.** The ideas
 are being reviewed first: is this the right direction, and what is the most efficient experiment?
 Only Step 0's CPU classification runs. Nothing else below runs until the review reports. Its
@@ -325,6 +330,29 @@ marked *(review addition)* pin down points amendment 1 left open.
   - It survives at more than 2 x SD above the default cell.
 - **a1, a2, b2:** as in the original plan, only if step 0's gates pass on B. They alone need the
   9-frame bursts.
+
+**Amendment 3 (2026-12-05 ~20:02, before any result; Orchestrator, from Mark's principle).**
+- **Step 0 adds a headroom check: framing that knows when it is unsure.** It is CPU only, on the
+  base's fold chains.
+  - For each selection miss, take the selector's top-k candidates at the label's detected frame
+    (k = 2 and k = 3).
+  - The test view: centred on the middle of those candidates' horizontal and vertical extent,
+    with the smallest horizontal field of view that holds all k with 5% margin each side. The cap
+    is the planner's widest view, 58° (`zoom_max_deg`, `missing_hfov_deg`). If the k candidates do
+    not fit inside 58°, the label is not recovered.
+  - The miss is recovered if the labelled ball projects inside that view (the render's own maps,
+    as `in_view`).
+  - The trigger is selector uncertainty: P(top-1) < τ, for τ in {0.3, 0.5, 0.7, 1.0}.
+  - Reported for each k and τ:
+    - selection misses recovered;
+    - cost: the share of hit labels where the trigger fires, so the view would widen although
+      top-1 was already right;
+    - the median field of view of the widened views.
+  - **Gate:** if any (k, τ) recovers at least 9 labels (3% of 284), a gated step-3 arm follows:
+    "frame the plausible candidates when the selector is uncertain". It would be a planner change,
+    measured by in-frame share through step 2's rule, like every other arm. The (k, τ) it uses is
+    the one with the most recoveries among those that widen on at most 20% of hits. That cap is
+    fixed now, because widening costs picture quality that the in-frame share does not see.
 
 *Why (the review's measurement, read-only, on the only dense chain the fit games have today: the
 current detector + v7).*
