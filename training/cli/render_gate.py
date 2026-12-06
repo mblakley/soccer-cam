@@ -496,26 +496,50 @@ def cmd_score(a) -> None:
         RenderStepConfig,
         _command_for,
         _frame_view,
-        _load_commands,
         _project_maps,
         _resolve_geometry,
     )
 
     release = release_arm(a.model)
     game_dir, truth = Path(a.game_dir), Path(a.truth_dir)
-    gj = load_game(game_dir)
+    # every file the score is computed from is read ONCE and parsed from those bytes; their
+    # digests must be the fingerprint's (round-7 review V2: game.json and the camera paths were
+    # read separately from the fingerprint, so a replace-and-restore while scoring passed)
+    read_sha: dict = {}
+    gj_bytes = (game_dir / "game.json").read_bytes()
+    read_sha["game_json_sha256"] = hashlib.sha256(gj_bytes).hexdigest()
+    gj = json.loads(gj_bytes)
     segs = gj["segments"]
     src_w, src_h = int(segs[0]["w"]), int(segs[0]["h"])
     # Each chain ran on a half clip; its frame index is clip-local. The truth frames are
     # segment-global, so map through the clip's offset, and refuse unless the chain decoded
     # exactly the clip's segment frames.
     chains = []
+    paths = {}
+    halves_seen: list[int] = []
     for w in a.work_dir:
         work = Path(w)
-        meta = json.loads((work / CLIP_META).read_text(encoding="utf-8"))
+        mb = (work / CLIP_META).read_bytes()
+        db = (work / "detections.json").read_bytes()
+        cb = (work / "camera_path.json").read_bytes()
+        read_sha[work.name] = {
+            "gate_clip_sha256": hashlib.sha256(mb).hexdigest(),
+            "detections_sha256": hashlib.sha256(db).hexdigest(),
+            "camera_path_sha256": hashlib.sha256(cb).hexdigest(),
+        }
+        meta = json.loads(mb)
         if meta["game_id"] != gj["game_id"]:
             raise SystemExit(f"{work} is a chain for {meta['game_id']}")
-        det = json.loads((work / "detections.json").read_text(encoding="utf-8"))
+        # each half exactly once, in the work dir named for it (round-7 review V1: two dirs
+        # whose records both claimed h1 were scored as the whole game)
+        half_no = int(meta.get("half", 0))
+        if work.name != f"{gj['game_id']}__h{half_no}":
+            raise SystemExit(
+                f"{work}: its clip record is half {half_no}, not the half its name says; "
+                "refusing"
+            )
+        halves_seen.append(half_no)
+        det = json.loads(db)
         if int(det["n_frames"]) != int(meta["n_frames"]):
             raise SystemExit(
                 f"frame basis mismatch in {work}: chain decoded {det['n_frames']} frames, "
@@ -530,6 +554,16 @@ def cmd_score(a) -> None:
                 f"{work / CLIP_META}: {meta} is not game.json's half record {want}; refusing"
             )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
+        art = json.loads(cb)
+        if not art.get("frames"):
+            raise SystemExit(f"{work}: camera path has no commands")
+        paths[work] = (art["frames"], int(art.get("g_start", 0)))
+    want_halves = sorted(m["half"] for m in half_clip_metas(gj))
+    if sorted(halves_seen) != want_halves:
+        raise SystemExit(
+            f"halves {sorted(halves_seen)} given; the game has {want_halves}, each exactly "
+            "once; refusing"
+        )
     labels, truth_record, manifest = read_truth_set(
         truth, gj["game_id"], gj["segments"], gj=gj
     )
@@ -557,6 +591,20 @@ def cmd_score(a) -> None:
             "recorded outputs/selector; refusing to score"
         )
     require_chains_of(a.model, inputs)
+    # the bytes parsed above are the bytes fingerprinted, and so is the truth read_truth_set
+    # hashed while parsing it
+    have = {"game_json_sha256": inputs.get("game_json_sha256")} | {
+        name: {k: (inputs["halves"].get(name) or {}).get(k) for k in v}
+        for name, v in read_sha.items()
+        if name != "game_json_sha256"
+    }
+    if have != read_sha or (
+        truth_record["truth_manifest_sha256"],
+        truth_record["truth_labels_sha256"],
+    ) != (inputs.get("truth_manifest_sha256"), inputs.get("labels_sha256")):
+        raise SystemExit(
+            "the files scored are not the fingerprinted ones (changed while scoring); refusing"
+        )
     cfg = RenderStepConfig()
     out_w, out_h = cfg.render_output_width, cfg.render_output_height
     polygon = np.asarray(gj["field_polygon"], dtype=np.float32)
@@ -565,9 +613,6 @@ def cmd_score(a) -> None:
     half = geom.src_hfov_deg / 2.0
     yaw_min = max(yaw_min - cfg.render_yaw_padding_deg, -half)
     yaw_max = min(yaw_max + cfg.render_yaw_padding_deg, half)
-    paths = {
-        work: _load_commands(str(work / "camera_path.json")) for _, _, work in chains
-    }
 
     def view_for(g: int):
         hit = [(off, work) for off, n, work in chains if off <= g < off + n]

@@ -226,7 +226,17 @@ def score_one(model, gid, cur):
         )
         tmp.unlink(missing_ok=True)
         return False
-    rec["inputs"], rec["scorer_sha256"] = cur, SCORER_SHA
+    # the child's own fingerprint is kept, never overwritten: it must be the one this parent
+    # computed before and after scoring, or the score was made from other inputs (round-7
+    # review V2)
+    if rec.get("inputs") != cur:
+        log(
+            f"FAIL score {model} {gid}: the scorer's fingerprint is not the parent's "
+            f"({gv.describe_mismatch(cur, rec.get('inputs') or {})})"
+        )
+        tmp.unlink(missing_ok=True)
+        return False
+    rec["scorer_sha256"] = SCORER_SHA
     tmp.write_text(json.dumps(rec, indent=1))
     os.replace(tmp, out)
     log("SCORE " + lf.read_text(encoding="utf-8").strip().splitlines()[-1])

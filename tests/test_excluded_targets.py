@@ -2708,6 +2708,60 @@ def test_scorer_reads_truth_as_score_does_and_retries_a_failure_once_the_truth_c
     )
 
 
+def test_scorer_keeps_the_childs_fingerprint_and_refuses_a_disagreeing_one(
+    tmp_path, monkeypatch
+):
+    """Round-7 review V2: gate_score overwrote the score's own fingerprint with the parent's
+    (`rec["inputs"] = cur`), so a child that scored other inputs still published. A score is
+    published only when the child's fingerprint is the parent's, and it keeps its own."""
+    from types import SimpleNamespace
+
+    from training.cli import render_gate as rg
+
+    src = (Path(rg.__file__).parents[1] / "gate" / "gate_score.py").read_text(
+        encoding="utf-8"
+    )
+    gate = (
+        'GATE = Path(r"G:' + chr(92).join(["", "pipeline_work", "test", "gate"]) + '")'
+    )
+    src = src.replace(gate, f"GATE = Path(r{str(tmp_path / 'gate')!r})")
+    ns = {
+        "__name__": "gate_score_defs",
+        "__file__": str(Path(rg.__file__).parents[1] / "gate" / "gate_score.py"),
+    }
+    exec(compile(src.split(chr(10) + "done = {}")[0], "gate_score.py", "exec"), ns)
+    (tmp_path / "gate").mkdir(exist_ok=True)
+    ns["SCORES"].mkdir(parents=True, exist_ok=True)
+    cur = {"halves": {"h1": {"camera_path_sha256": "c1"}}}
+    child = {}
+
+    def run(args, **k):
+        out = Path(args[args.index("--out") + 1])
+        out.write_text(
+            json.dumps({"model": "B", "game_id": GAME, "inputs": child["inputs"]})
+        )
+        return SimpleNamespace(returncode=0)
+
+    ns["subprocess"] = SimpleNamespace(run=run, STDOUT=-2)
+    ns["truth_labels_sha"] = lambda gid: "l"
+    ns["INPUTS_FOR"] = lambda m, g: cur
+    ns["GDIR"] = {GAME: str(tmp_path)}
+    out = ns["SCORES"] / ns["gv"].score_filename("B", GAME)
+    child["inputs"] = {"halves": {"h1": {"camera_path_sha256": "other"}}}
+    assert ns["score_one"]("B", GAME, cur) is False and not out.exists()
+    lf = ns["GATE"] / "logs" / f"score_B_{GAME}.log"
+    lf.write_text("B: in frame 1/1" + chr(10))
+    child["inputs"] = cur
+    ns["subprocess"] = SimpleNamespace(
+        run=lambda args, **k: (lf.write_text("B: in frame 1/1" + chr(10)), run(args))[
+            1
+        ],
+        STDOUT=-2,
+    )
+    assert ns["score_one"]("B", GAME, cur) is True
+    assert json.loads(out.read_text())["inputs"] == cur
+
+
 def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
     # review round 8 (Orchestrator): append mode is gone. A build stages a private directory,
     # publishes it with a completion record, and a published store is never changed.

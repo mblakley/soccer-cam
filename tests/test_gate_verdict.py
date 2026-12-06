@@ -732,13 +732,14 @@ def test_score_refuses_a_clip_record_that_is_not_game_jsons(tmp_path, monkeypatc
     from training.cli import render_gate as rg
 
     want = {"game_id": SPC, "half": 1, "g_offset": 0, "n_frames": 4}
-    monkeypatch.setattr(
-        rg, "load_game", lambda d: {"game_id": SPC, "segments": [{"w": 8, "h": 4}]}
+    (tmp_path / "game.json").write_text(
+        json.dumps({"game_id": SPC, "segments": [{"w": 8, "h": 4}]})
     )
     monkeypatch.setattr(rg, "half_clip_metas", lambda gj: [want])
-    wd = tmp_path / "wd"
+    wd = tmp_path / f"{SPC}__h1"
     wd.mkdir()
     (wd / "detections.json").write_text(json.dumps({"n_frames": 4}))
+    (wd / "camera_path.json").write_text(json.dumps({"frames": [[1, 1, 50]]}))
     a = SimpleNamespace(
         model="B", min_labels=1, game_dir=str(tmp_path), truth_dir=str(tmp_path / "t"),
         work_dir=[str(wd)],
@@ -749,6 +750,103 @@ def test_score_refuses_a_clip_record_that_is_not_game_jsons(tmp_path, monkeypatc
     (wd / rg.CLIP_META).write_text(json.dumps(want))
     with pytest.raises(FileNotFoundError, match="manifest.json"):
         rg.cmd_score(a)  # past the clip check, to the truth set (absent here)
+
+
+def test_score_needs_each_half_exactly_once_in_its_own_dir(tmp_path, monkeypatch):
+    """Round-7 review V1: two work dirs whose records both claimed h1 were scored as the whole
+    game (a 100/100 release score). Each half once, in the dir named for it."""
+    from types import SimpleNamespace
+
+    from training.cli import render_gate as rg
+
+    metas = [
+        {"game_id": SPC, "half": 1, "g_offset": 0, "n_frames": 4},
+        {"game_id": SPC, "half": 2, "g_offset": 4, "n_frames": 4},
+    ]
+    (tmp_path / "game.json").write_text(
+        json.dumps({"game_id": SPC, "segments": [{"w": 8, "h": 4}]})
+    )
+    monkeypatch.setattr(rg, "half_clip_metas", lambda gj: metas)
+    wds = []
+    for h in (1, 2):
+        wd = tmp_path / f"{SPC}__h{h}"
+        wd.mkdir()
+        (wd / "detections.json").write_text(json.dumps({"n_frames": 4}))
+        (wd / "camera_path.json").write_text(json.dumps({"frames": [[1, 1, 50]]}))
+        (wd / rg.CLIP_META).write_text(json.dumps(metas[0]))  # both claim h1
+        wds.append(str(wd))
+    a = SimpleNamespace(
+        model="B_selB", min_labels=1, game_dir=str(tmp_path), truth_dir=str(tmp_path / "t"),
+        work_dir=wds,
+    )  # fmt: skip
+    with pytest.raises(SystemExit, match="not the half its name says"):
+        rg.cmd_score(a)
+    a.work_dir = [wds[0], wds[0]]  # the h1 dir twice
+    with pytest.raises(SystemExit, match="each exactly once"):
+        rg.cmd_score(a)
+    a.work_dir = [wds[0]]  # one half standing for the game
+    with pytest.raises(SystemExit, match="each exactly once"):
+        rg.cmd_score(a)
+    (Path(wds[1]) / rg.CLIP_META).write_text(json.dumps(metas[1]))
+    a.work_dir = wds
+    with pytest.raises(FileNotFoundError, match="manifest.json"):
+        rg.cmd_score(
+            a
+        )  # both halves once: past the check, to the truth set (absent here)
+
+
+def test_score_refuses_files_other_than_the_fingerprinted_bytes(tmp_path, monkeypatch):
+    """Round-7 review V2: render_gate read game.json and the camera paths separately from the
+    fingerprint, so a file replaced and restored while scoring left the fingerprint unchanged.
+    The bytes parsed are hashed and must be the fingerprint's."""
+    from types import SimpleNamespace
+
+    from training.cli import render_gate as rg
+
+    meta = {"game_id": SPC, "half": 1, "g_offset": 0, "n_frames": 4}
+    (tmp_path / "game.json").write_text(
+        json.dumps({"game_id": SPC, "segments": [{"w": 8, "h": 4}]})
+    )
+    monkeypatch.setattr(rg, "half_clip_metas", lambda gj: [meta])
+    wd = tmp_path / f"{SPC}__h1"
+    wd.mkdir()
+    (wd / "detections.json").write_text(json.dumps({"n_frames": 4}))
+    (wd / "camera_path.json").write_text(json.dumps({"frames": [[1, 1, 50]]}))
+    (wd / rg.CLIP_META).write_text(json.dumps(meta))
+    rec = {"truth_manifest_sha256": "m", "truth_labels_sha256": "l", "scorable_rows": 1}
+    monkeypatch.setattr(rg, "read_truth_set", lambda *a, **k: ([], rec, {}))
+    monkeypatch.setattr(rg, "validate_truth_rows", lambda rows, m: (rows, {}))
+    monkeypatch.setattr(rg, "require_chains_of", lambda m, i: None)
+    sha = lambda p: gv.sha256_file(p)  # noqa: E731
+    good = {
+        "game_json_sha256": sha(tmp_path / "game.json"),
+        "truth_manifest_sha256": "m",
+        "labels_sha256": "l",
+        "halves": {
+            wd.name: {
+                "gate_clip_sha256": sha(wd / rg.CLIP_META),
+                "detections_sha256": sha(wd / "detections.json"),
+                "camera_path_sha256": sha(wd / "camera_path.json"),
+            }
+        },
+    }
+    a = SimpleNamespace(
+        model="B", min_labels=1, game_dir=str(tmp_path), truth_dir=str(tmp_path / "t"),
+        work_dir=[str(wd)], out=str(tmp_path / "out.json"),
+    )  # fmt: skip
+    for key in ("game_json_sha256", "camera_path_sha256", "labels_sha256"):
+        bad = json.loads(json.dumps(good))
+        if key == "camera_path_sha256":
+            bad["halves"][wd.name][key] = "0" * 64
+        else:
+            bad[key] = "0" * 64
+        monkeypatch.setattr(gv, "score_inputs", lambda *a, _b=bad: _b)
+        with pytest.raises(SystemExit, match="not the fingerprinted ones"):
+            rg.cmd_score(a)
+    monkeypatch.setattr(gv, "score_inputs", lambda *a: good)
+    # the fingerprinted bytes: past the check, into the render geometry (no polygon here)
+    with pytest.raises(KeyError, match="field_polygon"):
+        rg.cmd_score(a)
 
 
 def test_legacy_resample_frames_and_tolerance_are_as_declared():
