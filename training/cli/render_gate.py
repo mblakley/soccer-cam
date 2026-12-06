@@ -57,7 +57,11 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
     manifest = json.loads(mb)
     require_truth_manifest(manifest, game_id, truth)
     lp = truth / "labels.json"  # written by the labeler on the first label
-    lb = lp.read_bytes() if lp.exists() else b"[]"
+    if not lp.is_file():
+        raise SystemExit(
+            f"{truth.name}: no labels.json (nobody has labelled this set yet)"
+        )
+    lb = lp.read_bytes()
     rows = json.loads(lb)
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         raise SystemExit(f"{lp}: not a list of label rows (objects)")
@@ -81,8 +85,20 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
             f"{truth.name}: {len(outside)} row(s) on frames the manifest did not sample "
             f"(e.g. {outside[0]}); refusing"
         )
+    scorable = sum(
+        r.get("action") in SCORED_ACTIONS
+        and r.get("x") is not None
+        and r.get("y") is not None
+        for r in out
+    )
+    if not scorable:
+        raise SystemExit(
+            f"{truth.name}: {len(out)} row(s), none scorable (a ball or obscured verdict with a "
+            "point); a score from it would carry no truth"
+        )
     record = {
         "truth_set": manifest["set"],
+        "scorable_rows": scorable,
         "truth_manifest_sha256": hashlib.sha256(mb).hexdigest(),
         "truth_labels_sha256": hashlib.sha256(lb).hexdigest(),
         "excluded_targets": excl.summary(),
@@ -363,10 +379,10 @@ def cmd_score(a) -> None:
             )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
     labels, truth_record = load_truth_set(truth, gj["game_id"])
-    if len(labels) < a.min_labels:
+    if truth_record["scorable_rows"] < a.min_labels:
         raise SystemExit(
-            f"{truth.name}: {len(labels)} labels < --min-labels {a.min_labels}; not scoring "
-            "a partly labelled set"
+            f"{truth.name}: {truth_record['scorable_rows']} scorable labels < --min-labels "
+            f"{a.min_labels}; not scoring a partly labelled set"
         )
     cfg = RenderStepConfig()
     out_w, out_h = cfg.render_output_width, cfg.render_output_height
@@ -412,10 +428,50 @@ def cmd_score(a) -> None:
     )
 
 
+def require_poolable(scores: list[tuple[str, dict]]) -> None:
+    """Pooled scores must each carry the truth record (``load_truth_set``) under the current
+    exclusion list, one score per model and game, and every model on a game must have been
+    scored against the same truth bytes: never an old score or a mix of truth revisions."""
+    from training.data_prep import reference_label_dataset as dd
+
+    seen: set[tuple[str, str]] = set()
+    truth_of: dict[str, str] = {}
+    for p, r in scores:
+        t = r.get("truth")
+        if not isinstance(t, dict) or not t.get("truth_labels_sha256"):
+            raise SystemExit(
+                f"{p}: no truth record (scored before it was recorded); re-score"
+            )
+        dd.require_exclusion_record(t.get("excluded_targets"), f"score {p}")
+        key = (r["model"], r["game_id"])
+        if key in seen:
+            raise SystemExit(f"{p}: a second score of {key[0]} on {key[1]}")
+        seen.add(key)
+        sha = truth_of.setdefault(r["game_id"], t["truth_labels_sha256"])
+        if sha != t["truth_labels_sha256"]:
+            raise SystemExit(
+                f"{p}: scored against other truth bytes for {r['game_id']} than the other "
+                "scores; re-score every model on the current truth"
+            )
+        if not r.get("scored"):
+            raise SystemExit(f"{p}: no scored frame")
+    # every model on the same games: a model scored only on easier games is not comparable
+    games: dict[str, set[str]] = {}
+    for _p, r in scores:
+        games.setdefault(r["model"], set()).add(r["game_id"])
+    every = set().union(*games.values()) if games else set()
+    for model, gs in games.items():
+        if gs != every:
+            raise SystemExit(
+                f"{model} has no score on {sorted(every - gs)}; pool every model on the same games"
+            )
+
+
 def cmd_pool(a) -> None:
     by_model: dict[str, list[dict]] = {}
-    for p in a.scores:
-        r = json.loads(Path(p).read_text(encoding="utf-8"))
+    loaded = [(p, json.loads(Path(p).read_text(encoding="utf-8"))) for p in a.scores]
+    require_poolable(loaded)
+    for _p, r in loaded:
         by_model.setdefault(r["model"], []).append(r)
     for model, rs in by_model.items():
         k = sum(r["counts"]["in"] for r in rs)

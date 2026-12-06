@@ -1777,7 +1777,7 @@ def apply_verdicts(
             raise SystemExit(
                 f"{sd.name}: its clip is of {ident[1]}, not {gj['game_id']}"
             )
-        fr = [int(r["frame_idx"]) for r in rows]
+        fr = [dd.frame_of(r, sd.name) for r in rows]
         if len(fr) != len(set(fr)):
             raise SystemExit(f"{sd.name}: a frame has two verdicts")
         if stray := sorted(set(fr) - q):

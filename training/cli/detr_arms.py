@@ -78,6 +78,28 @@ def _images_digest(
     return h.hexdigest()
 
 
+def require_link_records(m: dict, tiles) -> None:
+    """Every game whose linked label file went into a CLEAN tile set has the record of a
+    finished ``link --verdicts`` run naming exactly those bytes; only a validation game's
+    empty file is recorded as ``{"empty": true}``."""
+    recs = m.get("link_records")
+    if not isinstance(recs, dict):
+        raise SystemExit(
+            f"tiles {tiles}: no link_records (built before they were required)"
+        )
+    val = set(m["args"].get("val", []))
+    for gid, src in (m.get("label_sources_sha256") or {}).items():
+        if "detections" not in src:
+            continue
+        r = recs.get(gid) or {}
+        if r.get("empty") is True and gid in val:
+            continue
+        if r.get("out_sha256") != src["detections"] or not r.get("review_set_sha256"):
+            raise SystemExit(
+                f"tiles {tiles}: {gid}'s linked labels have no matching link record"
+            )
+
+
 def verify_tile_manifest(
     tiles: Path, expect: dict | None = None, images: dict | None = None
 ) -> tuple[dict, dict[str, dict]]:
@@ -101,6 +123,7 @@ def verify_tile_manifest(
     m = json.loads(mf.read_text(encoding="utf-8"))
     dd.require_exclusion_record(m.get("excluded_targets"), f"tiles {tiles}")
     dd.require_clean(m.get("provenance"), f"tiles {tiles}")
+    require_link_records(m, tiles)
     _check_gate_holdout(
         m["args"].get("games", []), m["args"].get("val", []), m["args"]["holdout"]
     )
@@ -1176,29 +1199,84 @@ def main() -> None:
 
 
 def train_on_unchanged_tiles(train, a) -> None:
-    """Run a trainer, then verify the tile set again: the trainers read images (RF-DETR also
-    annotations) from the directory after the first check, so a tile set changed during
-    training would go unseen. The manifest, every annotation hash and every image digest must
-    be what they were before training, or the run fails and its checkpoint is not to be used."""
-    before, _ = verify_tile_manifest(Path(a.tiles))
-    train(a)
-    try:
-        after, _ = verify_tile_manifest(Path(a.tiles))
-        why = None if after == before else "its manifest changed"
-    except SystemExit as e:
-        why = str(e)
-    if why:
-        out = Path(a.out)
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "REJECTED.txt").write_text(
-            f"the tile set {a.tiles} changed during training ({why}); do not use any "
-            "checkpoint in this directory\n",
-            encoding="utf-8",
-        )
+    """Train on a private, verified copy of the tile set and publish only a verified run.
+
+    1. Verify the tile set (``before``: the manifest and its pinned hashes).
+    2. Copy it into the run's staging directory and verify the COPY against ``before``: the
+       trainers (RF-DETR reads its dataset directory throughout) read only bytes that match the
+       manifest, and nothing outside the run can change them.
+    3. Train with ``--out`` pointed at staging. Every checkpoint, log and completion record is
+       written there, never at the requested path.
+    4. Verify the copy again; any failure (a changed or missing file, any error) rejects the
+       run: staging is renamed ``<out>.REJECTED`` and the requested ``--out`` never exists.
+    5. Otherwise the copy is removed and staging is renamed to ``--out`` in one step."""
+    import shutil  # noqa: PLC0415
+
+    final = Path(a.out)
+    if final.exists():
         raise SystemExit(
-            f"{a.tiles}: the tile set changed during training ({why}); the checkpoint in "
-            f"{a.out} must not be used (REJECTED.txt written)"
+            f"{final} exists; use a new --out (a run is published only once)"
         )
+    staging = final.with_name(f"{final.name}.staging-{os.getpid()}")
+    # the tile copy sits BESIDE staging, never in it: a trainer may require an empty --out
+    copy = final.with_name(f"{final.name}.tiles-{os.getpid()}")
+    for p in (staging, copy):
+        if p.exists():
+            shutil.rmtree(p)
+    tiles = Path(a.tiles)
+    before, _ = verify_tile_manifest(tiles)
+    try:
+        shutil.copytree(tiles, copy)
+        copied, _ = verify_tile_manifest(copy)
+        if copied != before:
+            raise SystemExit(f"{tiles}: changed while it was copied; refusing")
+        staging.mkdir(parents=True)
+    except BaseException:
+        shutil.rmtree(
+            copy, ignore_errors=True
+        )  # nothing of a refused setup stays behind
+        raise
+    try:
+        train(_with(a, tiles=str(copy), out=str(staging)))
+        after, _ = verify_tile_manifest(copy)
+        why = None if after == before else "its manifest changed"
+    except BaseException as e:  # any failure, even a missing file, rejects the run
+        why = f"{type(e).__name__}: {e}"
+        err: BaseException | None = e
+    else:
+        err = None
+    shutil.rmtree(copy, ignore_errors=True)
+    if why:
+        rejected = final.with_name(f"{final.name}.REJECTED-{os.getpid()}")
+        (staging / "REJECTED.txt").write_text(
+            f"rejected ({why}); no checkpoint here may be used\n", encoding="utf-8"
+        )
+        staging.replace(rejected)
+        raise SystemExit(
+            f"training on {tiles} rejected ({why}); nothing published at {final} "
+            f"(the run is in {rejected})"
+        ) from err
+    # the trainers recorded the private paths: name the real ones beside them
+    (staging / "published.json").write_text(
+        json.dumps(
+            {
+                "tiles": str(tiles),
+                "out": str(final),
+                "trained_on_verified_copy_of_tiles": True,
+                "manifest_annotations_sha256": before.get("annotations_sha256"),
+                "manifest_images_sha256": before.get("images_sha256"),
+                "private_paths": {"tiles": str(copy), "out": str(staging)},
+            },
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+    staging.replace(final)
+
+
+def _with(a, **kw):
+    """A copy of the argparse namespace with ``kw`` set (the caller's ``a`` is unchanged)."""
+    return argparse.Namespace(**(vars(a) | kw))
 
 
 if __name__ == "__main__":

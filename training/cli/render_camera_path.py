@@ -340,13 +340,7 @@ def main() -> None:
     if not args.no_gt_overlay:
         from training.data_prep import reference_label_dataset as dd
 
-        hb, _ = (
-            dd.load_human_labels(
-                gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
-            )
-            if (gd / "ball_labels.jsonl").exists()
-            else ({}, set())
-        )
+        hb, _ = dd.load_game_person_labels(gd, gj)
         gt = {int(k): (float(v[0]), float(v[1])) for k, v in hb.items()}
 
     want = set(range(args.start_g, args.end_g))

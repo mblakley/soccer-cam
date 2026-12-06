@@ -111,10 +111,12 @@ def test_listed_rows_are_dropped_logged_and_counted(tmp_path, capsys):
 
 def test_a_ball_entry_needs_the_same_point(tmp_path):
     rows = [_row(f=10, x=100.0), _row(f=10, x=150.0, set_=SET)]
-    # the 150 px row is a different label on that frame: not the listed one
+    # the 150 px row is a different label on that frame: not the listed one (total 1). It is
+    # still no label: nothing on a listed frame is (round 5)
     (balls, _), ex = _load(tmp_path, rows, [_ball_entry(f=10, x=100.0)])
-    assert balls == {1010: (150.0, 200.0)}
+    assert balls == {}
     assert ex.summary()["total"] == 1
+    assert ex.summary()["listed_frame_labels_dropped_per_game"] == {GAME: 1}
 
 
 def test_other_games_are_untouched(tmp_path):
@@ -317,7 +319,7 @@ def test_selector_builder_records_the_exclusion(tmp_path, monkeypatch):
 
     def fake_snap(ef, cands, ref, hb, hn, geom, play, **kw):
         seen["hb"] = dict(hb)
-        return {}, dict.fromkeys(("ball", "none", "gold", "skip_unstable", "skip_missed", "skip_nocover", "skip_outofplay"), 0)  # fmt: skip
+        return {0: (0, 20.0)}, dict.fromkeys(("ball", "none", "gold", "skip_unstable", "skip_missed", "skip_nocover", "skip_outofplay"), 0)  # fmt: skip
 
     class _Geom:
         valid = True
@@ -338,7 +340,7 @@ def test_selector_builder_records_the_exclusion(tmp_path, monkeypatch):
                 "game_id": GAME,
                 "balls": {10: (100.0, 200.0), 20: (40.0, 20.0)},
                 "ef": [20],
-                "cands": {20: []},
+                "cands": {20: [(1.0, 1.0, 0.9, None)]},
                 "polygon": poly,
             }
         )
@@ -700,9 +702,20 @@ def test_each_round_record_accounts_for_the_items_it_added(tmp_path, monkeypatch
     ok = _applied_now(tmp_path, monkeypatch)
     mined = [{"file": f"m{i}", "mine_x": 1} for i in range(3)]
     one = {**ok, "items_added": 2}
+    last = {
+        **ok,
+        "items_added": 1,
+        "items_after_sha256": dd.store_items_sha256(mined, "mining"),
+    }
     dd.require_store_exclusions(
-        _store(ok, mined, mining_excluded_targets=[one, {**ok, "items_added": 1}]), "s"
+        _store(ok, mined, mining_excluded_targets=[one, last]), "s"
     )
+    # one item swapped for another: same count, not the items the last round left
+    swapped = [*mined[:2], {"file": "m9", "mine_x": 1}]
+    with pytest.raises(dd.ExcludedTargetError, match="not the ones its last round"):
+        dd.require_store_exclusions(
+            _store(ok, swapped, mining_excluded_targets=[one, last]), "s"
+        )
     # a second round appended with no record of its own: counts no longer sum
     with pytest.raises(dd.ExcludedTargetError, match="account for 2 items"):
         dd.require_store_exclusions(
@@ -1397,7 +1410,11 @@ def test_kill_test_checks_its_eval_dumps_before_training(tmp_path, monkeypatch):
             {
                 "game_dir": "x",
                 "labels": {},
-                "params": {"excluded_targets": rec, "provenance": "CLEAN"},
+                "params": {
+                    "excluded_targets": rec,
+                    "provenance": dd.CLEAN,
+                    "gold_tol": 0,
+                },
             }
         )
     )
@@ -1542,7 +1559,8 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
     )
     bad = {
         "not a person's": [ok, {**ok, "frame_idx": 200, "source": "autocam"}],
-        "two verdicts": [ok, {**ok, "frame_idx": "100", **_human(2)}],
+        "two verdicts": [ok, {**ok, **_human(2)}],
+        "not an integer frame": [{**ok, "frame_idx": "100"}],
         "did not sample": [{**ok, "frame_idx": 150}],
     }
     for i, (msg, rs) in enumerate(bad.items()):
@@ -1552,11 +1570,18 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
 
 def test_set_frames_compare_as_integers_and_verdict_times_must_parse(tmp_path):
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
-    with pytest.raises(dd.ExcludedTargetError, match="two verdicts"):
-        ex.filter_set_clicks(
-            GAME + "__x", GAME, [_CLICKS[0], {**_CLICKS[1], "frame_idx": "7"}]
-        )
-    for t in ("", "T20", "yesterday"):
+    for f in ("7", 7.0, 10.9, True, None):
+        with pytest.raises(dd.ExcludedTargetError, match="not an integer frame"):
+            ex.filter_set_clicks(GAME + "__x", GAME, [{**_CLICKS[1], "frame_idx": f}])
+    # a date alone, no offset (it would never equal a listed time), another offset
+    for t in (
+        "",
+        "T20",
+        "yesterday",
+        "2026-07-02",
+        "2026-07-02T10:00:00",
+        "2026-07-02T12:00:00+02:00",
+    ):
         c = {**_CLICKS[1], "submitted_at": t}
         with pytest.raises(dd.ExcludedTargetError, match="no submitted_at"):
             ex.filter_set_clicks(GAME + "__x", GAME, [c])
@@ -1570,8 +1595,9 @@ def test_benchmark_consumers_never_skip_or_write_first():
 
     src = inspect.getsource(pcp.main)
     assert src.index("read_benchmark(") < src.index("save_camera_path(")
+    assert "--no-score" in inspect.getsource(pcp.main)
     src = inspect.getsource(rf.main)
-    assert "does not exist" in src and "benchmark scores are NOT computed" in src
+    assert "does not exist" in src and "--no-benchmark to" in src
 
 
 def test_the_heatmap_trainer_trains_on_the_index_it_checked():
@@ -1616,26 +1642,6 @@ def test_review_round_4_nits(tmp_path, monkeypatch):
         dd.load_confirmed_labels(bad, {SEG: 0}, game_id=GAME)
 
 
-def test_rejected_tiles_mark_the_checkpoint_dir(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    from training.cli import detr_arms as da
-
-    calls = iter([({"m": 1}, {})])
-
-    def verify(p):
-        try:
-            return next(calls)
-        except StopIteration:
-            raise SystemExit("tile images changed since the build") from None
-
-    monkeypatch.setattr(da, "verify_tile_manifest", verify)
-    a = SimpleNamespace(tiles=str(tmp_path), out=str(tmp_path / "run"))
-    with pytest.raises(SystemExit, match="images changed.*must not be used"):
-        da.train_on_unchanged_tiles(lambda a: None, a)
-    assert (tmp_path / "run" / "REJECTED.txt").exists()
-
-
 def test_human_only_selector_refuses_a_grid_that_misses_the_labels(
     tmp_path, monkeypatch
 ):
@@ -1657,7 +1663,15 @@ def test_human_only_selector_refuses_a_grid_that_misses_the_labels(
         ef, cands, {}, human, set(), _Geom(), [], gold_tol=0
     )
     assert (st["human_labels"], st["human_labels_anchored"]) == (3, 0)
-    assert bsl.MIN_ANCHORED_FRAC > 0
+    # main() refuses such a build before snapping: every in-play labelled frame must be on
+    # the grid (and a not-visible one inside the ball span); a truncated dump cannot hide one
+    assert bsl.human_frames_off_grid(ef, human, set(), []) == [4, 12, 20]
+    assert bsl.human_frames_off_grid([4, 12], {4: (1, 1), 12: (1, 1)}, {8, 99}, []) == [
+        8
+    ]
+    assert (
+        bsl.human_frames_off_grid([0], {4: (1, 1)}, set(), [(0, 3)]) == []
+    )  # out of play
 
 
 def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
@@ -1679,3 +1693,154 @@ def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
     balls, ex = tps.load_truth(tmp_path, {"game_id": GAME}, {SEG: 0})
     assert balls == {20: (40.0, 20.0)}
     assert ex.summary()["applied"]
+
+
+@pytest.mark.parametrize(
+    "params,match",
+    [
+        ({"provenance": "CLEAN", "gold_tol": 0}, "before lineage"),  # pre-prov5
+        ({"provenance": dd.CLEAN, "gold_tol": 4}, "gold_tol 4"),  # 4-frame snaps
+        ({"provenance": dd.CLEAN}, "gold_tol None"),
+    ],
+)
+def test_selector_labels_from_before_the_lineage_are_refused(
+    tmp_path, monkeypatch, params, match
+):
+    from training.cli import kill_test_selector as kts
+
+    lab = tmp_path / "sel.json"
+    rec = _applied_now(tmp_path, monkeypatch)
+    lab.write_text(
+        json.dumps(
+            {
+                "game_dir": "x",
+                "labels": {},
+                "params": {"excluded_targets": rec, **params},
+            }
+        )
+    )
+    monkeypatch.setattr(kts, "check_not_held_out", lambda *a: None)
+    monkeypatch.setattr(
+        "sys.argv", ["x", "--train", f"{tmp_path / 'd.pkl'};{lab}", "--eval", "e.pkl"]
+    )
+    with pytest.raises((SystemExit, dd.ProvenanceError), match=match):
+        kts.main()
+
+
+def test_release_truth_must_exist_and_score_and_pool_only_recorded_scores(
+    tmp_path, monkeypatch
+):
+    from training.cli import render_gate as rg
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    d = _truth_set(tmp_path / "a", [])
+    (d / "labels.json").unlink()
+    with pytest.raises(SystemExit, match="no labels.json"):
+        rg.load_truth_set(d, GAME)
+    with pytest.raises(SystemExit, match="none scorable"):
+        rg.load_truth_set(_truth_set(tmp_path / "b", []), GAME)
+    nv = {"frame_idx": 100, "action": "not_visible", "x": None, "y": None, **_human(1)}
+    with pytest.raises(SystemExit, match="none scorable"):
+        rg.load_truth_set(_truth_set(tmp_path / "c", [nv]), GAME)
+    ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
+    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
+    s = {"model": "A", "game_id": GAME, "scored": 1, "truth": rec}
+    rg.require_poolable([("a", s), ("b", {**s, "model": "B"})])
+    # a model scored on fewer games than another is not pooled beside it
+    s2 = {**s, "game_id": "heat__2026.02.02_vs_X_home"}
+    with pytest.raises(SystemExit, match="no score on"):
+        rg.require_poolable([("a", s), ("a2", s2), ("b", {**s, "model": "B"})])
+    for bad, match in (
+        ([("a", {k: v for k, v in s.items() if k != "truth"})], "no truth record"),
+        ([("a", s), ("b", s)], "second score"),
+        (
+            [
+                ("a", s),
+                (
+                    "b",
+                    {**s, "model": "B", "truth": {**rec, "truth_labels_sha256": "x"}},
+                ),
+            ],
+            "other truth bytes",
+        ),
+        ([("a", {**s, "scored": 0})], "no scored frame"),
+    ):
+        with pytest.raises(SystemExit, match=match):
+            rg.require_poolable(bad)
+
+
+def test_resolve_index_returns_the_snapshot_it_names(tmp_path, monkeypatch):
+    # index.json replaced after freeze_index pinned it: the data must still be the pinned
+    # version's, so (data, version, sha) always agree
+    from training.data_prep import store_versions as sv
+
+    (tmp_path / "index.json").write_text(json.dumps({"items": [1]}))
+    real = sv.freeze_index
+
+    def freeze_then_swap(store):
+        n, sha = real(store)
+        (tmp_path / "index.json").write_text(json.dumps({"items": [2]}))
+        return n, sha
+
+    monkeypatch.setattr(sv, "freeze_index", freeze_then_swap)
+    data, v, sha = sv.resolve_index(tmp_path)
+    assert data == {"items": [1]} and v == 1 and sha == sv.canonical_sha(data)
+
+
+def test_no_label_survives_on_a_listed_frame(tmp_path):
+    # the listed row is dropped, and so is an older row on the same frame: neither is truth
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry(f=10)]))
+    p = _labels(
+        tmp_path / "b.jsonl",
+        [_row(f=10, x=999.0), _row(f=10), _row(f=20, x=400.0)],  # the older row first
+    )
+    balls, novis = dd.load_human_labels(p, {SEG: 0}, exclusions=ex, game_id=GAME)
+    assert balls == {20: (400.0, 200.0)} and novis == set()
+    assert ex.summary()["listed_frame_labels_dropped_per_game"] == {GAME: 1}
+
+
+def test_the_benchmark_autocam_tier_never_scores_a_listed_frame(tmp_path, monkeypatch):
+    # Codex round 4: an AutoCam-tier row was scored at an excluded frame
+    from training.cli import build_viewport_benchmark as bvb
+
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "excl.json", [_ball_entry(f=10)]),
+    )
+    gd = tmp_path / "g"
+    gd.mkdir()
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": GAME,
+                "segments": [{"seg": SEG, "frames": 100, "global_offset": 0}],
+            }
+        )
+    )
+    _labels(gd / "ball_labels.jsonl", [_row(f=10), _row(f=20, x=400.0)])
+    monkeypatch.setattr(
+        bvb,
+        "autocam_self_consistency",
+        lambda *a, **k: {10: (1.0, 1.0), 30: (2.0, 2.0)},
+    )
+    monkeypatch.setattr("sys.argv", ["x", "--game-dir", str(gd)])
+    bvb.main()
+    rows = bvb.read_benchmark(gd / "viewport_benchmark.jsonl", gd)
+    assert [(r["g"], r["tier"]) for r in rows] == [(20, "human"), (30, "autocam")]
+    # the record certifies exactly the bytes on disk (hashed from memory, written atomically)
+    meta = json.loads(bvb.meta_path(gd / "viewport_benchmark.jsonl").read_text())
+    import hashlib
+
+    data = (gd / "viewport_benchmark.jsonl").read_bytes()
+    assert meta["sha256"] == hashlib.sha256(data).hexdigest()
+    assert not list(gd.glob("*.tmp*"))
+
+
+def test_the_label_digest_sees_any_change():
+    # Codex round 4: 100.0499 -> 100.0501 left a 3-decimal digest unchanged
+    a = dd.human_labels_digest({1: (100.0499, 5.0)}, set())
+    b = dd.human_labels_digest({1: (100.0501, 5.0)}, set())
+    assert a != b

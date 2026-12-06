@@ -256,6 +256,12 @@ def main() -> None:
             (payload.get("params") or {}).get("provenance"),
             f"selector labels {labels_path}",
         )
+        # a person's label is gold only on its own frame (gold_tol 0, prov5)
+        if (payload.get("params") or {}).get("gold_tol") != 0:
+            raise SystemExit(
+                f"selector labels {labels_path}: gold_tol "
+                f"{(payload.get('params') or {}).get('gold_tol')!r}, not 0; rebuild them"
+            )
         pre = None
         if args.require_human_only:
             # one read of the dump: the hash checked is the hash of the candidates trained on

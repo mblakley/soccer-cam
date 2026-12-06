@@ -2,7 +2,9 @@
 
 import io
 import json
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -10,6 +12,9 @@ from training.cli import clean_label_proposals as clp
 from training.cli import detr_arms as da
 from training.cli import tile_policy_sim as tps
 from training.data_prep import reference_label_dataset as dd
+
+# the real functions, taken before conftest's autouse mock_file_system patches them
+_REAL_MAKEDIRS, _REAL_EXISTS = os.makedirs, os.path.exists
 
 GAMES = ["heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28"]
 VAL = ["flash__2026.05.09_vs_Cleveland_Force_SC_White_home"]
@@ -27,7 +32,16 @@ def _tiles(tmp_path, record=None, holdout=da.GATE_GAMES, image_game=None):
         "tile": da.TILE,
         "args": {"games": GAMES, "val": VAL, "holdout": list(holdout)},
         "excluded_targets": record or _applied(),
-        "provenance": "CLEAN",
+        "provenance": dd.CLEAN,
+        # one training game's linked file, with the record of the finished link run
+        "label_sources_sha256": {GAMES[0]: {"detections": "d" * 64}},
+        "link_records": {
+            GAMES[0]: {
+                "out_sha256": "d" * 64,
+                "props_sha256": "p",
+                "review_set_sha256": {"s": "x"},
+            }
+        },
         "annotations_sha256": {},
         "images_sha256": {},
     }
@@ -595,18 +609,57 @@ def test_a_finished_dump_whose_bytes_changed_is_not_resumed(tmp_path):
     clp.check_resumable(out, rec, rec)  # an unfinished dump records no hash yet
 
 
-def test_tiles_changed_during_training_fail_the_run(tmp_path, monkeypatch):
+def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
+    # trainers read a private verified copy; the requested --out appears only after the final
+    # check, and any failure (a changed copy, a missing file, an error) publishes nothing
     from types import SimpleNamespace
 
-    states = iter([({"m": 1}, {}), ({"m": 2}, {})])
-    monkeypatch.setattr(da, "verify_tile_manifest", lambda p: next(states))
-    ran = []
-    a = SimpleNamespace(tiles=str(tmp_path), out=str(tmp_path / "run"))
-    with pytest.raises(SystemExit, match="changed during training"):
-        da.train_on_unchanged_tiles(lambda a: ran.append(1), a)
-    assert ran == [1]
-    states = iter([({"m": 1}, {}), ({"m": 1}, {})])
-    da.train_on_unchanged_tiles(lambda a: ran.append(2), a)
+    monkeypatch.setattr(os, "makedirs", _REAL_MAKEDIRS)  # copytree needs the real ones
+    monkeypatch.setattr(os.path, "exists", _REAL_EXISTS)
+    (tmp_path / "tiles").mkdir()
+    tiles = _tiles(tmp_path / "tiles")
+    seen = []
+
+    def train(b):
+        seen.append(b.tiles)
+        assert Path(b.out).name.startswith("run.staging-")
+        assert not any(Path(b.out).iterdir())  # YOLOX refuses a non-empty --out
+        (Path(b.out) / "checkpoint.pth").write_bytes(b"w")
+
+    out = tmp_path / "run"
+    a = SimpleNamespace(tiles=str(tiles), out=str(out))
+    da.train_on_unchanged_tiles(train, a)
+    assert (out / "checkpoint.pth").exists() and not (out / "_tiles").exists()
+    assert seen[0] != str(tiles) and a.out == str(
+        out
+    )  # a copy; caller's args unchanged
+    with pytest.raises(SystemExit, match="exists"):
+        da.train_on_unchanged_tiles(train, a)
+
+    def tamper(b):
+        (Path(b.out) / "checkpoint.pth").write_bytes(b"w")
+        (Path(b.tiles) / "train" / "a.jpg").unlink()  # even a missing file rejects
+
+    out2 = tmp_path / "run2"
+    with pytest.raises(SystemExit, match="rejected"):
+        da.train_on_unchanged_tiles(
+            tamper, SimpleNamespace(tiles=str(tiles), out=str(out2))
+        )
+    assert not out2.exists()
+    (rej,) = tmp_path.glob("run2.REJECTED-*")
+    assert (rej / "REJECTED.txt").exists()
+    assert not list(tmp_path.glob("run2.tiles-*"))  # the private copy is gone
+    assert (tiles / "train" / "a.jpg").exists()  # the original was never touched
+
+    def boom(b):
+        raise RuntimeError("cuda died")
+
+    out3 = tmp_path / "run3"
+    with pytest.raises(SystemExit, match="RuntimeError"):
+        da.train_on_unchanged_tiles(
+            boom, SimpleNamespace(tiles=str(tiles), out=str(out3))
+        )
+    assert not out3.exists()
 
 
 def test_policy_rows_from_an_older_grid_refused(tmp_path):
@@ -679,6 +732,21 @@ def test_segment_anchored_grid_is_the_gate_chain_grid():
     h2 = [g for g in seg if g >= 40900]
     assert all(g % 4 == 0 for g in h1) and all((g - 40900) % 4 == 0 for g in h2)
     assert h2[0] == 45212 and seg[-1] <= 40900 + 38789
+
+
+def test_tiles_from_before_the_current_lineage_are_refused(tmp_path):
+    # a tile set built before prov5 (plain "CLEAN", or no link records) never trains
+    t = _tiles(tmp_path)
+    m = json.loads((t / da.MANIFEST).read_text())
+    for bad, match in (
+        ({**m, "provenance": "CLEAN"}, "before lineage"),
+        ({k: v for k, v in m.items() if k != "link_records"}, "no link_records"),
+        ({**m, "link_records": {}}, "no matching link record"),
+        ({**m, "link_records": {GAMES[0]: {"empty": True}}}, "no matching link record"),
+    ):
+        (t / da.MANIFEST).write_text(json.dumps(bad))
+        with pytest.raises((SystemExit, dd.ProvenanceError), match=match):
+            da.verify_tile_manifest(t)
 
 
 class _Lab:

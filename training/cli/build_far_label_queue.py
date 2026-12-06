@@ -708,6 +708,7 @@ def main() -> None:
     poly = gj["field_polygon"]
     poly_np = np.array(poly, np.float32)
     offs = dd.seg_offsets(gj["segments"])
+    excl = dd.TargetExclusions()  # its record goes into the set's manifest
     dets = (
         dd.load_detections(vdir / "autocam_detections.jsonl", offs)
         if (vdir / "autocam_detections.jsonl").exists()
@@ -739,11 +740,7 @@ def main() -> None:
         geom = build_field_geometry(np.asarray(poly, float))
         if not geom.valid:
             raise SystemExit("field polygon does not fit a valid homography")
-        hb, hn = (
-            dd.load_human_labels(vdir / "ball_labels.jsonl", offs)
-            if (vdir / "ball_labels.jsonl").exists()
-            else ({}, set())
-        )
+        hb, hn = dd.load_game_person_labels(vdir, gj, excl)
     if args.criteria == "near":
         if not args.sel_labels:
             raise SystemExit("--criteria near needs --sel-labels")
@@ -1023,6 +1020,8 @@ def main() -> None:
         "n_frames": len(kept),
         "n_autocam": sum(1 for e in kept if e["autocam"]),
         "frames": kept,
+        # only when person labels went through the list for this set
+        **({"excluded_targets": excl.summary()} if excl.applied else {}),
     }
     if args.priority is not None:
         manifest["priority"] = int(args.priority)
