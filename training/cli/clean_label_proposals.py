@@ -102,6 +102,37 @@ def tiles(rect, tile: int, overlap: int):
 # ---------------------------------------------------------------------------
 
 
+def weights_sha256(weights: str | None) -> str | None:
+    """sha256 of a weights file, or of a directory (sorted relative names, then bytes)."""
+    if not weights:
+        return None
+    p = Path(weights)
+    h = hashlib.sha256()
+    if p.is_dir():
+        for f in sorted(q for q in p.rglob("*") if q.is_file()):
+            h.update(f.relative_to(p).as_posix().encode())
+            h.update(f.read_bytes())
+    else:
+        h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
+    """Producer record for a labeler whose library loads ``weights`` itself: hashed before and
+    after the load (the bytes cannot be hashed on the library's own read), refused if they
+    differ."""
+    if weights_sha256(weights) != sha_before:
+        raise SystemExit(f"{weights}: changed while the model loaded")
+    return {
+        "labeler": labeler,
+        "weights": str(weights) if weights else None,
+        "weights_sha256": sha_before,
+        # no weights: the library's own COCO-pretrained default
+        "pretrained_default": not weights,
+        **kw,
+    }
+
+
 class RFDETRLabeler:
     """COCO-pretrained RF-DETR ("sports ball" class), or a fine-tuned checkpoint
     (``weights``; every class counts as ball). ``variant`` = rfdetr class suffix."""
@@ -118,6 +149,7 @@ class RFDETRLabeler:
 
         cls = getattr(rfdetr, f"RFDETR{variant}")
         kw = {"device": device} if device else {}
+        sha = weights_sha256(weights)
         if weights:
             self.model = cls(pretrain_weights=weights, **kw)
             self.ball_ids = None
@@ -125,6 +157,15 @@ class RFDETRLabeler:
             self.model = cls(**kw)
             self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
         self.floor = floor
+        self.provenance = library_weights_record(
+            weights,
+            sha,
+            "rfdetr",
+            variant=variant,
+            floor=floor,
+            device=str(getattr(self.model, "device", device)),
+            library_version=getattr(rfdetr, "__version__", None),
+        )
 
     def detect(self, imgs):
         dets = self.model.predict(list(imgs), threshold=self.floor)
@@ -163,6 +204,7 @@ class DFINELabeler:
         )
 
         src = weights or "ustc-community/dfine-small-coco"
+        sha = weights_sha256(weights)
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.proc = AutoImageProcessor.from_pretrained(src)
@@ -174,6 +216,14 @@ class DFINELabeler:
             None if weights else {int(k) for k, v in id2.items() if v == "sports ball"}
         )
         self.floor = floor
+        self.provenance = library_weights_record(
+            weights,
+            sha,
+            "dfine",
+            source=src,
+            floor=floor,
+            device=self.dev,
+        )
 
     def detect(self, imgs):
         imgs = list(imgs)
@@ -607,7 +657,13 @@ def cmd_propose(a) -> None:
         "game_id": gj["game_id"],
         "labeler": a.labeler,
         "variant": a.variant,
-        "producer": getattr(lab, "provenance", None),
+        # the model and the tiles it was run on
+        "producer": (
+            None
+            if getattr(lab, "provenance", None) is None
+            else lab.provenance
+            | {"tile": a.tile, "overlap": a.overlap, "scale": a.scale}
+        ),
         "args": {k: v for k, v in vars(a).items() if k not in ("out",)},
         "n_frames": len(frames),
         "complete": False,
@@ -625,11 +681,8 @@ def cmd_propose(a) -> None:
             # an older dump with no producer record (e.g. a gate item started before records
             # existed): resumable, but never certified as produced by this run
             meta |= {"legacy_resumed": True, "producer": None}
-        elif not resume_matches(old, meta):
-            raise SystemExit(
-                f"{out} was written by another producer or other arguments"
-            )
         else:
+            check_resumable(out, old, meta)
             meta["legacy_resumed"] = old.get("legacy_resumed", False)
         done = _resume_whole_frames(out)
     meta_path.write_text(json.dumps(meta, indent=1))
@@ -717,6 +770,19 @@ def cmd_propose(a) -> None:
 def _resume_key(m: dict) -> dict:
     """The fields a resumed dump's producer record must match."""
     return {k: v for k, v in m.items() if k not in ("complete", "jsonl_sha256")}
+
+
+def check_resumable(out: Path, old: dict, meta: dict) -> None:
+    """Refuse to resume ``out`` (producer record ``old``) under ``meta`` unless the producer
+    and arguments match and, when ``old`` records a completed file's sha256, the bytes are
+    still exactly that file: a finished dump whose bytes changed is never re-certified."""
+    if not resume_matches(old, meta):
+        raise SystemExit(f"{out} was written by another producer or other arguments")
+    if old.get("complete") or old.get("jsonl_sha256"):
+        if hashlib.sha256(out.read_bytes()).hexdigest() != old.get("jsonl_sha256"):
+            raise SystemExit(
+                f"{out} changed since its completion record; it cannot be resumed"
+            )
 
 
 def resume_matches(old: dict, meta: dict) -> bool:
@@ -1347,9 +1413,15 @@ def in_play_ranges(gj: dict, ko_guard_s: float) -> list[tuple[int, int]]:
         )
     fps = float(gj.get("fps") or 20.0)
     guard = int(round(ko_guard_s * fps))
-    return [
-        (lo + guard, hi) for lo, hi in dd.active_play_ranges(gj["segments"], halves)
-    ]
+    ranges = dd.active_play_ranges(gj["segments"], halves)
+    if len(ranges) != 2:
+        # a half whose start or end names a segment not in this game is dropped by the
+        # resolver; losing a half silently is not allowed
+        raise SystemExit(
+            f"{gj['game_id']}: {len(ranges)} of the 2 human-set halves resolve to frames "
+            "(a phase names a segment not in this game?); refusing"
+        )
+    return [(lo + guard, hi) for lo, hi in ranges]
 
 
 def filter_in_play(
