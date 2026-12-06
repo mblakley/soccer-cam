@@ -128,6 +128,18 @@ def _full_sha256(f: Path) -> str:
     return h.hexdigest()
 
 
+def _append_row(side: Path, row: dict) -> None:
+    """Append one JSON row on a line of its own (after a half-written row a killed append
+    left, a newline first: the new row is never glued onto it)."""
+    with open(side, "ab") as fh:
+        if fh.tell() > 0:
+            with open(side, "rb") as rd:
+                rd.seek(-1, 2)
+                if rd.read(1) != b"\n":
+                    fh.write(b"\n")
+        fh.write((json.dumps(row) + "\n").encode("utf-8"))
+
+
 def video_identity(path) -> dict:
     """A recording's identity: its full sha256, computed ONCE and kept in the game dir's
     append-only ``media_sha256.jsonl``; each later check reads only size, mtime and a sampled
@@ -148,8 +160,11 @@ def video_identity(path) -> dict:
     rec = None
     if side.is_file():
         for line in side.read_text(encoding="utf-8").splitlines():
-            row = json.loads(line) if line.strip() else {}
-            if row.get("file") == f.name:
+            try:
+                row = json.loads(line) if line.strip() else {}
+            except ValueError:
+                continue  # a row a killed append left half-written: no entry, a full re-hash
+            if isinstance(row, dict) and row.get("file") == f.name:
                 rec = row  # the last entry wins
     same = rec is not None and (
         rec.get("size"),
@@ -163,7 +178,8 @@ def video_identity(path) -> dict:
         if rec is not None and rec.get("sha256") != sha:
             raise SystemExit(
                 f"{f}: the recording changed since its full sha256 was recorded in {side} "
-                f"({rec.get('sha256')} -> {sha}); refusing"
+                f"({rec.get('sha256')} -> {sha}); refusing. If the change is deliberate, "
+                "re-attest it (store_versions.reattest_recording)"
             )
         row = {
             "file": f.name,
@@ -173,14 +189,40 @@ def video_identity(path) -> dict:
             "sha256": sha,
             "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         }
-        with open(side, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
+        _append_row(side, row)
     return {
         "resolved": str(real),
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
         "sha256": sha,
     }
+
+
+def reattest_recording(path, reason: str) -> dict:
+    """An operator's deliberate acceptance of a recording whose bytes changed (re-combined,
+    re-trimmed): appends its new full sha256 to ``media_sha256.jsonl`` with ``reason``.
+    Stores built from the old bytes stay refused (their recorded sha differs); new builds
+    read the new bytes. Run by hand, never by a build:
+    ``uv run python -c "from training.data_prep.store_versions import reattest_recording as
+    r; r('<video>', '<why>')"``."""
+    import os  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    if not reason:
+        raise SystemExit("a re-attestation needs its reason")
+    f = Path(os.path.abspath(path))
+    st = f.stat()
+    row = {
+        "file": f.name,
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "sampled": _sampled_sha256(f, st.st_size),
+        "sha256": _full_sha256(f),
+        "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "reattested": reason,
+    }
+    _append_row(f.parent / MEDIA_DIGESTS, row)
+    return row
 
 
 def file_inputs(paths, blobs: dict | None = None) -> dict:
@@ -208,10 +250,11 @@ def file_inputs(paths, blobs: dict | None = None) -> dict:
     return dict(sorted(out.items()))
 
 
-def clip_input_paths(clip) -> list[Path]:
+def clip_input_paths(clip, blobs: dict | None = None) -> list[Path]:
     """The files a crop build may decode for one ``clip``: the clip, the ``game.json``
     beside it, and every per-segment ``{seg}.mp4`` that game.json lists (the builders decode
-    those in place of the clip when they are present). Only files that exist."""
+    those in place of the clip when they are present). Only files that exist. ``blobs``:
+    receives the game.json bytes parsed here, for :func:`file_inputs` to hash (read once)."""
     import json  # noqa: PLC0415
 
     cp = Path(str(clip or ""))
@@ -222,10 +265,11 @@ def clip_input_paths(clip) -> list[Path]:
     gj = gdir / "game.json"
     if gj.is_file():
         out.append(gj)
+        gb = gj.read_bytes()
+        if blobs is not None:
+            blobs[gj] = gb
         try:
-            segs = json.loads(gj.read_text(encoding="utf-8", errors="ignore")).get(
-                "segments"
-            )
+            segs = json.loads(gb.decode("utf-8", errors="ignore")).get("segments")
         except ValueError:
             segs = None
         for s in segs or []:
@@ -265,6 +309,11 @@ def require_inputs_unchanged(inputs: dict, what: str) -> None:
     list, a moved polygon, a re-encoded video): the store was built from other data."""
     if not isinstance(inputs, dict) or not inputs:
         raise SystemExit(f"{what}: records no build inputs; build a new store")
+    if any(not isinstance(v, dict) or "resolved" not in v for v in inputs.values()):
+        raise SystemExit(
+            f"{what}: its inputs record is from before round 10 (no resolved targets or "
+            "full recording hashes); build a new store"
+        )
     now = file_inputs(inputs)
     changed = sorted(k for k in inputs if _identity(now.get(k)) != _identity(inputs[k]))
     if changed:
@@ -302,7 +351,10 @@ def stage_from(base, final) -> Path:
     staging = staging_for(final)
     try:
         (staging / "crops").mkdir()
-        for f in (base / "crops").iterdir():
+        # only the crops the base's record names (a file added to its crops/ later is not
+        # part of the verified base, and is not inherited)
+        for name in sorted(checked["crop_digests"]):
+            f = base / "crops" / name
             try:
                 os.link(f, staging / "crops" / f.name)
             except OSError:

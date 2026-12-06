@@ -2475,14 +2475,19 @@ def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
     def no_link(*a, **k):
         raise OSError("no links")
 
-    base = tmp_path / "mined"  # published; a directory among its crops cannot be copied
-    (base / "crops" / "zz_dir").mkdir()
+    import shutil as _sh
+
+    real_copy = _sh.copy2
+    base = tmp_path / "mined"  # published; neither linking nor copying works
+    (base / "crops" / "zz_dir").mkdir()  # not in its record: never inherited
     try:
         _os.link = no_link
+        _sh.copy2 = no_link
         with pytest.raises(OSError):
             sv.stage_from(base, tmp_path / "half")
     finally:
         _os.link = real_link
+        _sh.copy2 = real_copy
     assert not list(tmp_path.glob("half.staging-*"))
 
 
@@ -2855,7 +2860,7 @@ def test_build_inputs_are_hashed_before_reading_and_name_the_segments_decoded(tm
     assert ref.index("inputs = inputs_of(cfgs)") < ref.index(
         "games = dd.build_reference_label_games("
     )
-    assert 'paths += sv.clip_input_paths(c["video"])' in ref
+    assert 'paths += sv.clip_input_paths(c["video"], blobs)' in ref
 
 
 def test_replay_marks_an_unresolvable_game_like_a_held_out_one():
@@ -3115,7 +3120,7 @@ def test_publication_loads_each_checkpoint_into_its_model(tmp_path, monkeypatch)
     from training.cli import detr_arms as da
 
     (tmp_path / "best.pth").write_bytes(b"w")
-    cks = {"best.pth": "x", "train_log.json": "y"}
+    cks = {"best.pth": "x", "train_log.json": "y", "best/config.json": "z"}
     calls = []
 
     def strict(blob, trained, name):
@@ -3152,6 +3157,35 @@ def test_publication_loads_each_checkpoint_into_its_model(tmp_path, monkeypatch)
     monkeypatch.setitem(sys.modules, "transformers", tr)
     with pytest.raises(ValueError, match="loads only partly"):
         da.require_product_loads(NS(cmd="train-dfine"), tmp_path, cks)
+    # review: train-dfine saves to best/; the loader reads that directory, not the run root
+    seen = []
+
+    class AMok:
+        @staticmethod
+        def from_pretrained(p, output_loading_info=False):
+            seen.append(p)
+            return None, {
+                "missing_keys": [],
+                "unexpected_keys": [],
+                "mismatched_keys": [],
+            }
+
+    tr.AutoModelForObjectDetection = AMok
+    da.require_product_loads(NS(cmd="train-dfine"), tmp_path, cks)
+    assert seen == [str(tmp_path / "best")]
+    with pytest.raises(ValueError, match="no save_pretrained directory"):
+        da.require_product_loads(NS(cmd="train-dfine"), tmp_path, {"best.pth": "x"})
+    # and RF-DETR is built at the run's --resolution
+    loads.clear()
+    monkeypatch.setattr(
+        clp.RFDETRLabeler,
+        "_load",
+        lambda self, cls, kw, w, p, fl, dev: loads.append(kw),
+    )
+    da.require_product_loads(
+        NS(cmd="train-rfdetr", variant="Small", resolution=560), tmp_path, cks
+    )
+    assert loads == [{"resolution": 560}]
     with pytest.raises(ValueError, match="no product loader"):
         da.require_product_loads(NS(cmd="train-other"), tmp_path, cks)
     src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
@@ -3180,3 +3214,43 @@ def test_mining_refuses_an_inherited_crop_changed_after_it_was_checked(tmp_path)
     with pytest.raises(SystemExit, match="inherited crop"):
         sv.publish_store(staged, tmp_path / "mined", {"lineage": dd.NON_CLEAN})
     assert not (tmp_path / "mined").exists()
+
+
+def test_review_round_10_store_fixes(tmp_path):
+    # own review of round 10: a half-written sidecar row, a deliberate re-attestation, an
+    # inputs record from before round 10, and a file added to a published base's crops/
+    import numpy as np
+
+    from training.data_prep import store_versions as sv
+
+    g = tmp_path / "g"
+    g.mkdir()
+    v = g / "s.mp4"
+    v.write_bytes(b"abc")
+    (g / sv.MEDIA_DIGESTS).write_text('{"file": "s.mp4", "si')  # a killed append
+    first = sv.video_identity(v)
+    assert first["sha256"] == hashlib.sha256(b"abc").hexdigest()
+    v.write_bytes(b"abd")
+    with pytest.raises(SystemExit, match="re-attest"):
+        sv.video_identity(v)
+    with pytest.raises(SystemExit, match="reason"):
+        sv.reattest_recording(v, "")
+    row = sv.reattest_recording(v, "re-combined after a corrupt segment")
+    assert row["reattested"] and sv.video_identity(v)["sha256"] == row["sha256"]
+    with pytest.raises(SystemExit, match="from before round 10"):
+        sv.require_inputs_unchanged({str(v): "0" * 64}, "store")
+    base = tmp_path / "base"
+    st = sv.staging_for(base)
+    (st / "crops").mkdir()
+    np.save(st / "crops" / "a.npy", np.zeros((3, 2, 2), np.uint8))
+    (st / "index.json").write_text('{"items": [{"file": "a.npy"}]}')
+    sv.publish_store(st, base, {"lineage": dd.CLEAN})
+    np.save(base / "crops" / "x.npy", np.ones((3, 2, 2), np.uint8))  # added later
+    staged = sv.stage_from(base, tmp_path / "mined")
+    assert sorted(p.name for p in (staged / "crops").iterdir()) == ["a.npy"]
+    src = Path("training/cli/kill_test_selector.py").read_text(encoding="utf-8")
+    assert src.index('if payload.get("dump_sha256") != h:') < src.index(
+        "d = pickle.loads(raw)"
+    )  # never unpickled unless it is the labels' dump
+    bsl = Path("training/cli/build_selector_labels.py").read_text(encoding="utf-8")
+    assert 'if dgid != gj["game_id"]:' in bsl

@@ -262,7 +262,8 @@ def main() -> None:
                 )
             blobs[gjp] = gb
             paths += [gjp, c["detections"], c["video"]]
-            paths += sv.clip_input_paths(c["video"])  # the per-segment clips it decodes
+            # the per-segment clips it decodes (a game.json beside the video: parsed bytes kept)
+            paths += sv.clip_input_paths(c["video"], blobs)
             if c.get("human_labels"):
                 paths.append(c["human_labels"])
         return sv.file_inputs(paths, blobs=blobs)

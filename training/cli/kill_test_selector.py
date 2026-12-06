@@ -76,6 +76,12 @@ def read_training_dump(dump_path: str, payload: dict) -> tuple[dict, str]:
         )
     raw = p.read_bytes()
     h = hashlib.sha256(raw).hexdigest()
+    # the digest first: a file that is not the labels' dump is never unpickled
+    if payload.get("dump_sha256") != h:
+        raise SystemExit(
+            f"{dump_path}: not the dump its labels were built from (dump_sha256 "
+            f"{payload.get('dump_sha256')!r}, the dump is {h}); rebuild the labels"
+        )
     d = pickle.loads(raw)
     gid = d.get("game_id") if isinstance(d, dict) else None
     if not gid:
@@ -86,11 +92,6 @@ def read_training_dump(dump_path: str, payload: dict) -> tuple[dict, str]:
         raise SystemExit(
             f"{dump_path}: the dump is game {gid!r}, its labels are "
             f"{payload.get('game_id')!r}; refusing the pair"
-        )
-    if payload.get("dump_sha256") != h:
-        raise SystemExit(
-            f"{dump_path}: not the dump its labels were built from (dump_sha256 "
-            f"{payload.get('dump_sha256')!r}, the dump is {h}); rebuild the labels"
         )
     return d, h
 

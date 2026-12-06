@@ -126,9 +126,10 @@ def far_label_inputs_by_set(set_dirs, required: bool = False) -> dict:
             if not man.is_file():
                 continue
         mb = man.read_bytes()
+        blobs = {man: mb}
         paths = [man, *([lab] if lab.is_file() else [])]
-        paths += sv.clip_input_paths(json.loads(mb).get("clip"))
-        out[str(d)] = sv.file_inputs(paths, blobs={man: mb})
+        paths += sv.clip_input_paths(json.loads(mb).get("clip"), blobs)
+        out[str(d)] = sv.file_inputs(paths, blobs=blobs)
     return out
 
 

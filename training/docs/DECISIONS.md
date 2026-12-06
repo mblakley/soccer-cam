@@ -600,7 +600,10 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     size, mtime and a sampled hash (first, middle, last 4 MiB); any mismatch forces a full
     re-hash and a changed full hash is refused; the full sha is in the store's inputs.
     Stated limit: a change confined to unsampled bytes with size and mtime restored passes
-    until the next full hash. Linked recordings are refused.
+    until the next full hash. Linked recordings are refused. A deliberate change (re-combined,
+    re-trimmed) is accepted only by an operator's re-attestation with a reason
+    (`store_versions.reattest_recording`, appended to the same file); stores built from the
+    old bytes stay refused. A half-written row (killed append) is skipped (a full re-hash).
   - **Default initializers.** RF-DETR's cache default is accepted only as its pinned bytes
     (not by the publication rule); D-FINE's private copy holds only the pinned files.
   - **Resume** only from a checkpoint trained on the store this run trains on
@@ -609,7 +612,11 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - **Publication** loads every checkpoint into its arm's model with the consumers' strict
     loaders (YOLOX exact tensors, RF-DETR no partial load and equal tensors, D-FINE no
     missing/unexpected/mismatched key).
-  - **Mining** refuses an inherited crop whose bytes changed after its base was checked.
+  - **Mining** refuses an inherited crop whose bytes changed after its base was checked, and
+    inherits only the crops its base's record names.
+  - Own review: D-FINE publication loads the run's `best/` save directory; RF-DETR is built
+    at the run's `--resolution`; a dump is unpickled only after its digest matches; an
+    inputs record from before round 10 is refused as such, not as "changed".
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.

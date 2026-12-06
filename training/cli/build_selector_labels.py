@@ -270,10 +270,26 @@ def main() -> None:
     play = dd.active_play_ranges(gj["segments"], gj.get("game_state"))
 
     if args.fullgame_dir:
-        ef, cands_by_g, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
+        # hashed before and after the load: the digest is of the candidates used
+        dump_hash = _dir_dump_sha256(Path(args.fullgame_dir))
+        ef, cands_by_g, meta = load_fullgame_candidates(Path(args.fullgame_dir))
+        if _dir_dump_sha256(Path(args.fullgame_dir)) != dump_hash:
+            raise SystemExit(
+                f"{args.fullgame_dir}: changed while it was read; refusing"
+            )
+        dgj = Path(str(meta.get("game_dir") or "")) / "game.json"
+        dgid = (
+            json.loads(dgj.read_text(encoding="utf-8")).get("game_id")
+            if dgj.is_file()
+            else None
+        )
+        if dgid != gj["game_id"]:
+            raise SystemExit(
+                f"{args.fullgame_dir}: the dump is game {dgid!r}, --game-dir is "
+                f"{gj['game_id']!r}; refusing"
+            )
         d = {"ef": ef, "cands": cands_by_g, "polygon": gj["field_polygon"]}
         src_name = args.fullgame_dir
-        dump_hash = _dir_dump_sha256(Path(args.fullgame_dir))
     else:
         # one read: the recorded digest is of the candidates these labels are built from
         raw = Path(args.dump).read_bytes()

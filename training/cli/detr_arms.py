@@ -113,19 +113,26 @@ def require_product_loads(a, run: Path, cks) -> None:
         import rfdetr  # noqa: PLC0415
 
         cls = getattr(rfdetr, f"RFDETR{a.variant}")
+        # built as the run was trained and as its consumers build it (its resolution)
+        kw = {"resolution": a.resolution} if getattr(a, "resolution", None) else {}
         for f in weights:
             if f.suffix == ".pth":
                 lab = clp.RFDETRLabeler.__new__(clp.RFDETRLabeler)
-                lab._load(cls, {}, str(f), str(f), 0.0, None)
+                lab._load(cls, kw, str(f), str(f), 0.0, None)
     elif a.cmd == "train-dfine":
         from transformers import AutoModelForObjectDetection  # noqa: PLC0415
 
-        _m, info = AutoModelForObjectDetection.from_pretrained(
-            str(run), output_loading_info=True
-        )
-        bad = {k: v for k, v in info.items() if v}
-        if bad:
-            raise ValueError(f"{run.name}: D-FINE loads only partly: {bad}")
+        # every save_pretrained directory of the run (train-dfine writes best/)
+        dirs = sorted({(run / k).parent for k in cks if Path(k).name == "config.json"})
+        if not dirs:
+            raise ValueError(f"{run.name}: no save_pretrained directory (config.json)")
+        for d in dirs:
+            _m, info = AutoModelForObjectDetection.from_pretrained(
+                str(d), output_loading_info=True
+            )
+            bad = {k: v for k, v in info.items() if v}
+            if bad:
+                raise ValueError(f"{d}: D-FINE loads only partly: {bad}")
     else:
         raise ValueError(f"{a.cmd}: no product loader to validate its checkpoints")
 
