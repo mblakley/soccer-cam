@@ -38,6 +38,7 @@ def iter_frames_from_segments(
     hwaccel: bool = True,
     cluster_gap: int = 30,
     strict: bool = False,
+    _check_count: bool = False,
 ) -> Iterator[tuple[int, np.ndarray]]:
     """Yield ``(global_frame, bgr_ndarray)`` for ``wanted_globals`` in ascending global order, read
     from the raw per-segment clips (``<segment.seg>.mp4`` beside the combined video). A segment whose
@@ -45,7 +46,9 @@ def iter_frames_from_segments(
 
     ``strict``: after the last frame, raise if any wanted frame was NOT yielded (missing clip,
     decode error, frame past the clip end) — for automated chains, where a silently shorter
-    dataset or eval is a wrong result, not a warning."""
+    dataset or eval is a wrong result, not a warning. It also refuses a segment whose clip
+    holds another number of frames than game.json declares: frame f is the clip's f-th frame
+    in presentation order, which names the declared frame only when the counts agree."""
     import av  # noqa: PLC0415
 
     game_dir = Path(game_dir)
@@ -53,7 +56,13 @@ def iter_frames_from_segments(
     if strict:
         got: set[int] = set()
         for g, img in iter_frames_from_segments(
-            game_dir, segments, wanted, vrot, hwaccel=hwaccel, cluster_gap=cluster_gap
+            game_dir,
+            segments,
+            wanted,
+            vrot,
+            hwaccel=hwaccel,
+            cluster_gap=cluster_gap,
+            _check_count=True,
         ):
             got.add(g)
             yield g, img
@@ -78,7 +87,17 @@ def iter_frames_from_segments(
             )
             continue
         try:
-            yield from _iter_one(av, str(clip), local, vrot, hwaccel, cluster_gap)
+            yield from _iter_one(
+                av,
+                str(clip),
+                local,
+                vrot,
+                hwaccel,
+                cluster_gap,
+                int(s["frames"]) if _check_count else None,
+            )
+        except FrameCountMismatch:
+            raise
         except Exception as e:  # noqa: BLE001 — corrupt/undecodable segment: isolate it
             print(
                 f"  segment {s['seg']}: decode error ({type(e).__name__}: {e})",
@@ -86,7 +105,28 @@ def iter_frames_from_segments(
             )
 
 
-def _iter_one(av, clip, local, vrot, hwaccel, cluster_gap):
+def segment_frame_counts(game_dir, segments) -> dict[str, int | None]:
+    """``{seg: frames}``: each raw clip's presentation-order frame count (packets with a PTS,
+    the count strict decoding compares), by demuxing only -- no decode. None: clip missing."""
+    import av  # noqa: PLC0415
+
+    out: dict[str, int | None] = {}
+    for s in segments:
+        clip = Path(game_dir) / f"{s['seg']}.mp4"
+        if not clip.exists():
+            out[s["seg"]] = None
+            continue
+        with av.open(str(clip)) as c:
+            v = c.streams.video[0]
+            out[s["seg"]] = sum(1 for p in c.demux(v) if p.pts is not None)
+    return out
+
+
+class FrameCountMismatch(RuntimeError):
+    """A clip holds another number of frames than its segment declares (strict decoding)."""
+
+
+def _iter_one(av, clip, local, vrot, hwaccel, cluster_gap, expect_n=None):
     from training.data_prep.warped_dataset import (  # noqa: PLC0415
         apply_display_rotation,
     )
@@ -97,6 +137,10 @@ def _iter_one(av, clip, local, vrot, hwaccel, cluster_gap):
     pmap = sorted(p.pts for p in c.demux(s) if p.pts is not None)
     c.close()
     n = len(pmap)
+    if expect_n is not None and n != expect_n:
+        raise FrameCountMismatch(
+            f"{Path(clip).name}: {n} frames in the clip, game.json declares {expect_n}"
+        )
     pts_to_f = {p: i for i, p in enumerate(pmap)}
 
     _hw = None

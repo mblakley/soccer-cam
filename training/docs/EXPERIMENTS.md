@@ -65,6 +65,51 @@ The v6/v7/v8 selectors, already not clean end to end, also trained on reference 
 untraceable, and the Orchestrator asked to list them. Checking their twins showed every one is
 a surviving person's verdict, so they stay off the list (Orchestrator informed).
 
+**Addendum (2026-12-06): how many listed targets the two pre-ruling arms trained on.** Mark's
+ruling keeps the excluded targets in models trained before it, and excludes them from all
+future training (DECISIONS 2026-12-05). This count lets the gate report state the exposure next
+to each verdict. It was taken read-only on the server, against the committed list (42 entries,
+sha256 `97e277e9c9ae330e…`).
+
+- **What the list holds.** 40 ball rows and 2 `not_visible` rows. The 40 ball rows are **20
+  clicks**: each click was saved twice at the identical point, once with the bulk `ts`
+  1783890969 on frame f and once as the verdict on frame f+1 or f+2. That is the list's
+  "22 rows B trained on + 18 rows sharing a frame with a surviving set's row" (EXP-PROV-1
+  counted the 22 rows with no surviving set; the 18 others traced to one). By game: Cleveland
+  Force 05.09 11 clicks, Fairport 05.30 7, Pittsford 05.07 (18.28) 1, Irondequoit 06.04 1.
+- **B** (`cleanlab/tiles_link`): an annotation counts when its ball centre (tile origin from
+  the file name + box centre) is on a listed row's frame and within 1 px (the list's
+  `match_px`) of its point.
+- **Arm A** (`cleanlab/crops_link`, `index_v1.json`, the version its checkpoint records): a
+  crop file names its game and frame but not its origin, so a positive crop counts when it is
+  on a listed ball row's frame. Those frames hold no other ball target: every other person row
+  on a listed frame is a copy of the same click.
+
+| Game | Listed clicks (rows) | B train | B valid | A train | A val |
+|---|---|---|---|---|---|
+| Cleveland Force 05.09 (validation game) | 11 (22) | 0 | 11 clicks (22 annotations) | 0 | 9 clicks (18 crops) |
+| Fairport 05.30 | 7 (14) | 7 clicks (14) | 0 | 7 clicks (14) | 0 |
+| Pittsford 05.07 (18.28) | 1 (2) | 1 (2) | 0 | 1 (2) | 0 |
+| Irondequoit 06.04 | 1 (2) | 1 (2) | 0 | 1 (2) | 0 |
+| **Total** | **20 (40)** | **9 clicks (18)** | **11 clicks (22)** | **9 clicks (18)** | **9 clicks (18)** |
+
+- **Train vs validation.** Training weights were fit on 9 listed clicks in each arm: B's 2,585
+  train annotations hold 18 of them, and A's 4,098 train crops hold 18. The Cleveland clicks are
+  in validation only, which picks the checkpoint (B: RF-DETR's best-EMA checkpoint on `valid`;
+  A: best validation recall with patience, `train_v4_heatmap.py:550-683`) and fits no weights.
+  B's `test` split is a copy of `valid`.
+- A's 2 missing Cleveland clicks (global frames 52184/52186 and 91424/91426) have no crop in
+  the store. The store records 28 Cleveland positives skipped by the detection mask
+  (`masked_positives_skipped`); this count does not show which reason applies to these two.
+- Neither arm has a tile or crop on the 2 listed `not_visible` frames.
+- **Gate games:** none of the four is a gate game (Spencerport 05.31, Niagara Falls 07.12,
+  Chili Vortex 07.06), so the gate's truth never scores a listed click.
+
+**Reading.** Both arms are exposed to the same 9 listed clicks in training (Fairport 7,
+Pittsford 1, Irondequoit 1). B also selected its checkpoint on 11 listed clicks, and A on 9.
+Under Mark's ruling both are compliant as trained. Every later build drops all 20 clicks and
+the 2 `not_visible` rows.
+
 ---
 
 ## EXP-PROV-2: did the reference tool's rows in far-label sets reach any heatmap checkpoint? (2026-12-05, overnight)
@@ -736,7 +781,13 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    Cleveland gets an empty `<game>.jsonl` (its validation targets are its human GT only, as in B's
    chain). The label counts are reported against the old directory for information; the guards
    above, not that comparison, decide.
-2. **Rebuild the tiles (CPU, about 1 h).**
+2. **Frame-count pre-step, then rebuild the tiles (CPU, about 1 h).** First, the same command
+   with `--frame-counts-only` (added 2026-12-06, review round 3): it demuxes every segment of
+   every game the build uses (no decode, no GPU) and refuses, naming every mismatch, unless each
+   clip's frame count is game.json's. Its output, `$C\tiles_link_verdicts.frame_counts.json`,
+   is part of the record. Strict decoding refuses a mismatched segment anyway; this finds it
+   before the build. The build repeats the check and stores the counts in its manifest
+   (`segment_frame_counts`).
 
    ```
    $py -m training.cli.detr_arms tiles --roots F:/Heat_2012s F:/Flash_2013s
@@ -789,6 +840,12 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    is not the tiles' (amended 2026-12-06, deploy review round 2). Checked locally with the real
    rfdetr 1.12.1 on the CPU on one Spencerport frame: `--device cuda` refused before any frame
    with no output; `--device cpu` recorded `cpu` and wrote exactly one frame marker.
+   With weights given, the loaded network must also hold exactly the checkpoint's `model` state
+   (same keys, every tensor equal; `check_loaded_state`), which does not depend on logging; the
+   log check stays as a second guard, with the rf-detr logger's level, `disabled` flag and any
+   global `logging.disable` lifted for the load. B's checkpoint passes (488 keys, all equal; read
+   locally with rfdetr 1.12.1, 2026-12-06). Two human-marked first halves are refused, and
+   strict decoding refuses a clip whose frame count is not game.json's (round 3).
    **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
    every 4th frame of each half's clip, and the clip starts at the first frame of the segment
    holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
