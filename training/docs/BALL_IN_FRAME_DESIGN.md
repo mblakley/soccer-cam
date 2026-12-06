@@ -942,9 +942,9 @@ Every design experiment runs here first. Only finalists reach the gate.
       until each of those writers reads the list.
     - Who builds it (Orchestrator, 2026-12-06): the clean-provenance work, as its own
       change off main once the exclusion-list branch has merged, covering all five writers
-      named above. It is code, outside this document. The project's status record is to
-      carry it as a precondition to any labelling on the development lists, and the change
-      is named in EXPERIMENTS before the manifest is built.
+      named above. It is code, outside this document. STATUS (2026-12-06) carries it as a
+      precondition: "No development-list labelling until the shared reserved-frame-id
+      check exists". The change is named in EXPERIMENTS before the manifest is built.
     - The list is built in two steps. *Draw:* a drawn id that is on another experiment's
       list, or already has a human label of any kind, is replaced by the next id in the
       same seeded sequence, and the replacement is recorded. *Validate:* the finished
