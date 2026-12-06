@@ -610,11 +610,14 @@ because it was trained before the ruling; YOLOX must not. So:
     did not name.
 - **The window credit is approximate (review finding 5).** A full-band dump merges candidates
   across overlapping tiles before saving them, so it does not record which tile produced each.
-  The replay credits a candidate to any selected tile containing its centre. In an overlap, a
-  confident detection from a tile that was not run can therefore be credited to a selected
-  neighbour, where the run tile would have given a weaker one or none. This favours windows
-  (tracked and proposal settings) over full frame, never the reverse. Full frame and every arm
-  share the same dump, so the bias is confined to overlap strips (64 px of each 560 px tile).
+  The replay credits a candidate to any selected tile containing its centre. The error can go
+  either way (amended 2026-12-06, review round 2). In an overlap, a confident detection from a
+  tile that was not run can be credited to a selected neighbour, where the run tile would have
+  given a weaker one or none; this favours windows. In the other direction, the full-frame dump
+  keeps only the top 20 candidates per frame across all tiles, so a ball that a selected tile
+  alone would have kept can be cut by stronger candidates elsewhere; this disfavours windows.
+  Full frame and every arm share the same dump; the first error is confined to overlap strips
+  (64 px of each 560 px tile), the second to frames with more than 20 candidates.
   It is reported beside every adopted setting; per-tile dumps would remove it and are not
   made.
 - **The device hours other than the Iris Xe are extrapolations.** The proposal pass's cost is
@@ -669,9 +672,11 @@ because it was trained before the ruling; YOLOX must not. So:
   validation tiles' top detection lying outside the tile (divergence).
 - **No CPU fallback.** YOLOX 0.3.0 catches a CUDA out-of-memory error during target assignment
   and retries on the CPU. `train-yolox` refuses that retry (`_forbid_cpu_assignment`).
-- **The time cap.** It is checked before every training step, so no step starts past it. A run
-  stopped by it writes its record as `partial` and exits non-zero; the labeler refuses that
-  checkpoint.
+- **The time cap.** It is checked before every training step, so no step starts past it, and
+  again after each epoch's validation (amended 2026-12-06, review round 2): a run whose last
+  step or validation ends past 240 min is capped, even on its final epoch. A capped run writes
+  its record as `partial` and exits non-zero; the labeler refuses that checkpoint. The
+  after-validation check has no unit test (the trainer needs YOLOX, not installed in CI).
 - The log keeps the exact threshold and recall, and the counts behind them (positives hit,
   positives, negatives firing, negatives), beside the rounded figures.
 - Runs in its own venv on the server (`yolox==0.3.0 --no-deps` plus loguru, thop, tabulate on the
@@ -695,6 +700,8 @@ because it was trained before the ruling; YOLOX must not. So:
 | `loguru==0.8.0` | loguru-0.8.0-py3-none-any.whl | `e0fba09d6f76ba2d2f4bd1757122942f5a670c702e988b5efaeab99dacba0069` | MIT |
 | `thop==0.1.1.post2209072238` | thop-0.1.1.post2209072238-py3-none-any.whl | `01473c225231927d2ad718351f78ebf7cffe6af3bed464c4f1ba1ef0f7cdda27` | MIT |
 | `tabulate==0.10.0` | tabulate-0.10.0-py3-none-any.whl | `f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3` | MIT |
+| `win32-setctime==1.2.1` (loguru's Windows dependency; added 2026-12-06, review round 2) | win32_setctime-1.2.1-py3-none-any.whl | `a9edc685b35414bec69392c866ed82456ad125ac4a6a4b703ec1d8b462d4f477` | MIT |
+| `colorama==0.4.6` (loguru's Windows dependency; added 2026-12-06) | colorama-0.4.6-py2.py3-none-any.whl | `4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6` | BSD-3-Clause |
 
 - The install is `pip install --require-hashes` against these.
 - torch, numpy and opencv are copied from the gate venv's versions (torch 2.14.1+cu126), not
@@ -738,11 +745,15 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
      --games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away flash__2026.05.09_vs_Cleveland_Force_SC_White_home
      --val flash__2026.05.09_vs_Cleveland_Force_SC_White_home
      --holdout heat__2026.05.31_vs_Spencerport_gold_2_away heat__2026.05.31_vs_West_Seneca_Sc_away_14.40 heat__2026.06.06_vs_Fairport_away heat__2026.06.06_vs_Lakefront_SC_Sullivan_away heat__2026.06.15_vs_Irondequoit_away heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away heat__2026.07.06_vs_Chili_Vortex_away
+     --expect-link-pins <checkout>\training\experiments\exp_ball_81_relink_pins.tsv
+     --expect-link-recipe min_k=1,min_backed=6,static_px=15,min_moving_frac=0.7,ko_guard_s=15
      --out $C\tiles_link_verdicts
    ```
 
    `tiles` refuses a linked file without its matching `.link.json`, or a label source that
-   changed during the build. Its train and valid annotation sha256s are then written here, in a
+   changed during the build. With the two `--expect-link-*` flags (added 2026-12-06, review
+   round 2) it also refuses a record from other proposals, other review sets or another link
+   recipe, and a set of linked games other than the 16 pinned ones. Its train and valid annotation sha256s are then written here, in a
    dated amendment, before step 3.
 3. **Install the pinned venv** (`pip install --require-hashes`, the table above), then **train**:
 
@@ -762,8 +773,14 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
      --game-dir 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
      --frames active --stride 4 --ko-guard-s 15 --burst 1 --grid-anchor segment
      --tile 560 --overlap 64 --scale 1 --floor 0.05 --top-k 20 --no-hwaccel
+     --expect-weights-sha <step 3's best_sha256>
      --out $Y\spc_active_s4_yolox.jsonl
    ```
+   The output must not exist beforehand: a dump without a producer record is never resumed
+   (`--allow-legacy-resume` is not passed). B's 1120 and 1680 px dumps add `--device cuda
+   --expect-weights-sha dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839`
+   (`gate\B_final\checkpoint_best_ema.pth`, read 2026-12-06); propose refuses unless the
+   model's parameters are on the GPU.
    **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
    every 4th frame of each half's clip, and the clip starts at the first frame of the segment
    holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
@@ -785,6 +802,20 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    `--expect-lowres-weights-sha`, `--lr-cost 16` and `--lr-propose-only`. K1's candidate
    ceilings are a separate run with the same inputs and `--recall-by-size`, which reports B's
    560 tiles (source `B`) and YOLOX (source `yolox`, at its 640 input) by band.
+
+   **Amended 2026-12-06 (review round 2), before any run.**
+   - `--expect-cands-sha` takes B's two gate-chain files in order (`det:<h1>@0,<h2>@40900`).
+     Each file's `@offset`, frame count and stride must be its half clip's (the first frame of
+     the kickoff's segment; the segments up to half-time; stride 4), checked against game.json.
+     Half 1's file, read on the server: `n_frames` 40900 (segment 0), stride 4.
+   - Tracker-step ties break on the setting's own values as sorted JSON, never on measured
+     results.
+   - The in-frame shortlist takes the 40 cheapest qualifying B-only settings and, separately,
+     the 40 cheapest qualifying proposal settings, so K3 always has its B-only reference. The
+     in-frame step therefore scores up to 81 settings, not 41.
+   - The selector is read once: the bytes hashed are the bytes the selection loads.
+   - A proposal row whose local frame index lies outside its segment is refused (it would
+     alias a frame of the next segment).
 
 **Where and how much.**
 - Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
@@ -830,8 +861,10 @@ is 0 stops the decision; it is not skipped.
   whose tracker R10 and R15, on all GT and on far GT, are each at most 3 points below full
   frame's (inclusive: 100 h n_ref >= (100 h_ref - 3 n_ref) n). Ordered by unrounded
   `iris_s_raw`, ties by `tiles_raw`, then by the setting written as sorted JSON. The 10 cheapest
-  are the proposal grid's base (`--policies-n 10`); the 40 cheapest, from both grids, go through
-  the in-frame step (`--inframe-n 40`).
+  are the proposal grid's base (`--policies-n 10`). The in-frame step takes the 40 cheapest B-only
+  settings and, separately, the 40 cheapest proposal settings (`--inframe-n 40` each; amended
+  2026-12-06, review round 2: one shared list could hold proposal settings only and leave K3 with
+  no B-only comparator).
 - **K1 (strict):** stop if YOLOX's far-band candidate ceiling R5 (`h_ceil_R5 / n`, source
   `yolox`, band far) is more than 10 points below B's 560 tiles' (source `B`) on the same labels:
   100 h_Y n_B < (100 h_B - 10 n_B) n_Y.
