@@ -16,6 +16,23 @@ from .tasks.ttt.ttt_job_task import TTTJobTask
 
 logger = logging.getLogger(__name__)
 
+_VIDEO_SUFFIXES = (".dav", ".mp4")
+
+
+def _has_footage(path: str) -> bool:
+    """A recording folder of this install's pipeline that still holds video."""
+    if not os.path.isfile(os.path.join(path, "state.json")):
+        return False
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return False
+    return any(
+        name.lower().endswith(_VIDEO_SUFFIXES)
+        and os.path.isfile(os.path.join(path, name))
+        for name in names
+    )
+
 
 class TTTJobProcessor(QueueProcessor):
     """Drains the processing-job queue.
@@ -60,10 +77,25 @@ class TTTJobProcessor(QueueProcessor):
             await self._process_job(item.payload)
 
     async def _process_job(self, job: dict) -> None:
-        """Process a single job through the pipeline."""
+        """Process a single job through the pipeline.
+
+        The footage is looked for **before** the claim: a job TTT lists to
+        several of the user's installs is left for the one that has it, never
+        claimed and failed here. TTT refuses (409) a job meant for another
+        install, which ``claim`` reports as ``None``.
+        """
         job_id = job["id"]
         work_item = WorkItem(PROCESS_RECORDING, job_id, job)
+        config = job.get("config", {})
+        claimed = None
         try:
+            group_dir = await self._resolve_or_create_group(job, config)
+            if not group_dir:
+                logger.info(
+                    "TTT_JOBS: Job %s: footage not on this install, leaving it", job_id
+                )
+                return
+
             # Claim the job
             try:
                 claimed = await self.work.claim(work_item)
@@ -71,23 +103,14 @@ class TTTJobProcessor(QueueProcessor):
                 logger.error("TTT_JOBS: Failed to claim job %s: %s", job_id, e)
                 return
             if claimed is None:
-                logger.info("TTT_JOBS: Job %s taken by another worker", job_id)
+                logger.info("TTT_JOBS: Job %s is for another install", job_id)
                 return
             logger.info("TTT_JOBS: Claimed job %s", job_id)
-
-            config = job.get("config", {})
 
             # Step 1: Report downloading status
             await self._update_progress(
                 work_item, "downloading", 0, "Starting download from camera"
             )
-
-            group_dir = await self._resolve_or_create_group(job, config)
-            if not group_dir:
-                await self._fail_job(
-                    work_item, "Could not resolve recording group directory"
-                )
-                return
 
             # Step 2: Wait for combine (or trigger it)
             await self._update_progress(
@@ -125,7 +148,8 @@ class TTTJobProcessor(QueueProcessor):
             logger.error(
                 "TTT_JOBS: Error processing job %s: %s", job_id, e, exc_info=True
             )
-            await self._fail_job(work_item, str(e))
+            if claimed is not None:  # only a job this install took is ours to fail
+                await self._fail_job(work_item, str(e))
 
     async def _update_progress(
         self, job: WorkItem, status: str, percent: int, message: str
@@ -145,14 +169,22 @@ class TTTJobProcessor(QueueProcessor):
             logger.error("TTT_JOBS: Failed to report failure for %s: %s", job.id, e)
 
     async def _resolve_or_create_group(self, job: dict, config: dict) -> str | None:
-        """Resolve or create the recording group directory for this job."""
+        """The job's recording folder, when its footage is on this install.
+
+        A folder counts only if this install's pipeline made it (it holds the
+        recording's ``state.json``) and its video is still there (a ``.dav`` or
+        ``.mp4``): an empty, stray or cleaned-up folder of the same name is not
+        footage, and claiming on it would take the job from the install that
+        has it.
+        """
         recording_dir = config.get("recording_group_dir")
         if recording_dir:
-            abs_path = os.path.join(self.storage_path, recording_dir)
-            if os.path.isdir(abs_path):
-                return abs_path
-            if os.path.isabs(recording_dir) and os.path.isdir(recording_dir):
-                return recording_dir
+            candidates = [os.path.join(self.storage_path, recording_dir)]
+            if os.path.isabs(recording_dir):
+                candidates.append(recording_dir)
+            for path in candidates:
+                if _has_footage(path):
+                    return path
 
         logger.warning("TTT_JOBS: No recording group dir found for job %s", job["id"])
         return None

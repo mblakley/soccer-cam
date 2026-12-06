@@ -213,7 +213,7 @@ class TTTWorkSource(IWorkSource):
         if kind == HIGHLIGHT_REEL:
             return self._pending_reels(), True
         if kind == PROCESS_RECORDING:
-            return self._client.get_pending_jobs(), True
+            return self._client.get_pending_jobs(self._machine()), True
         return self._client.get_reprocess_queue(self._machine()), True
 
     def _reprocess_status(
@@ -341,7 +341,16 @@ class TTTWorkSource(IWorkSource):
                 self._machine(),
             )
         if item.kind == PROCESS_RECORDING:
-            result = await asyncio.to_thread(self._client.claim_job, item.id)
+            # Sent with this install's id: a job is for one install. 409: it is
+            # another install's (or another install took it); 404: it is gone.
+            try:
+                result = await asyncio.to_thread(
+                    self._client.claim_job, item.id, self._machine()
+                )
+            except TTTApiError as exc:
+                if exc.status_code in (404, 409):
+                    return None
+                raise
             return result if isinstance(result, dict) else {}
         if item.kind == REPROCESS:
             # Sent with this install's id: TTT lets only the install that
@@ -429,7 +438,11 @@ class TTTWorkSource(IWorkSource):
             progress: dict[str, Any] = {} if pct is None else {"percent": pct}
             progress.update(detail or {})
             await asyncio.to_thread(
-                self._client.update_job_progress, item.id, step, progress
+                self._client.update_job_progress,
+                item.id,
+                step,
+                progress,
+                self._machine(),
             )
             return
         if item.kind == REPROCESS:
@@ -543,7 +556,9 @@ class TTTWorkSource(IWorkSource):
             )
             return
         if item.kind == PROCESS_RECORDING:
-            await asyncio.to_thread(self._client.complete_job, item.id, result)
+            await asyncio.to_thread(
+                self._client.complete_job, item.id, result, self._machine()
+            )
             return
         if item.kind == REPROCESS:
             outcome = (
@@ -565,7 +580,9 @@ class TTTWorkSource(IWorkSource):
             )
             return
         if item.kind == PROCESS_RECORDING:
-            await asyncio.to_thread(self._client.fail_job, item.id, error or "")
+            await asyncio.to_thread(
+                self._client.fail_job, item.id, error or "", self._machine()
+            )
             return
         if item.kind == REPROCESS:
             await self._reprocess_settle(item, "failed", error)

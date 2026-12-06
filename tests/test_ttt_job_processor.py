@@ -146,40 +146,69 @@ async def test_add_work_dedups_on_ttt_id(processor):
     assert processor._queue.qsize() == 2
 
 
+def _recording_folder(path: str) -> str:
+    """A recording folder this install's pipeline made (``state.json``) with its video."""
+    os.makedirs(path, exist_ok=True)
+    with open(os.path.join(path, "state.json"), "w") as f:
+        f.write('{"status": "downloaded", "files": {}}')
+    with open(os.path.join(path, "18.00.00-18.15.00[F][0@0][0].dav"), "wb") as f:
+        f.write(b"\x00")
+    return path
+
+
+def _game_dir(storage: str) -> dict:
+    """A job whose footage is on this install."""
+    _recording_folder(os.path.join(storage, "2025-01-01_game"))
+    return {"id": "job-1", "config": {"recording_group_dir": "2025-01-01_game"}}
+
+
 class TestProcessJob:
     """Tests for _process_job."""
 
     @pytest.mark.asyncio
-    async def test_process_job_claim_failure(self, processor, work):
+    async def test_process_job_claim_failure(self, processor, work, ttt_storage):
         work.errors["claim"] = Exception("Already claimed")
-        await processor._process_job({"id": "job-1", "config": {}})
+        await processor._process_job(_game_dir(ttt_storage))
         assert [c.verb for c in work.calls] == ["claim"]
 
     @pytest.mark.asyncio
-    async def test_process_job_lost_claim_is_skipped(self, processor, work):
+    async def test_job_for_another_install_is_skipped(
+        self, processor, work, ttt_storage
+    ):
+        """TTT refuses the claim (409, reported as None): nothing else is sent."""
         work.claims["job-1"] = None
-        await processor._process_job({"id": "job-1", "config": {}})
+        await processor._process_job(_game_dir(ttt_storage))
         assert [c.verb for c in work.calls] == ["claim"]
 
     @pytest.mark.asyncio
-    async def test_process_job_no_group_dir(self, processor, work):
-        job = {"id": "job-1", "config": {}}
-        await processor._process_job(job)
-        assert work.called("fail") == [
-            WorkCall(
-                "fail",
-                PROCESS_RECORDING,
-                "job-1",
-                ("Could not resolve recording group directory",),
-            )
-        ]
+    async def test_footage_not_here_is_left_unclaimed(self, processor, work):
+        """Another of the user's installs may hold it: never claim, never fail."""
+        await processor._process_job({"id": "job-1", "config": {}})
+        await processor._process_job(
+            {"id": "job-1", "config": {"recording_group_dir": "not-here"}}
+        )
+        assert work.calls == []
+
+    @pytest.mark.asyncio
+    async def test_error_before_the_claim_reports_nothing(self, processor, work):
+        processor._resolve_or_create_group = Mock(side_effect=RuntimeError("disk gone"))
+        await processor._process_job({"id": "job-1", "config": {}})
+        assert work.calls == []
+
+    @pytest.mark.asyncio
+    async def test_error_after_the_claim_fails_the_job(
+        self, processor, work, ttt_storage
+    ):
+        processor._wait_for_combined = Mock(side_effect=RuntimeError("disk gone"))
+        await processor._process_job(_game_dir(ttt_storage))
+        assert [c.verb for c in work.calls] == ["claim", "progress", "progress", "fail"]
+        assert work.called("fail")[0].args == ("disk gone",)
 
     @pytest.mark.asyncio
     async def test_process_job_success_reports_each_step_then_completes(
         self, processor, work, ttt_storage
     ):
-        group = os.path.join(ttt_storage, "2025-01-01_game")
-        os.makedirs(group)
+        group = _recording_folder(os.path.join(ttt_storage, "2025-01-01_game"))
         with open(os.path.join(group, "combined.mp4"), "wb") as f:
             f.write(b"\x00")
 
@@ -207,12 +236,6 @@ class TestProcessJob:
         ]
         # YouTube uploads are off in this config -> no URL in the result.
         assert work.called("complete")[0].args == ({},)
-
-    @pytest.mark.asyncio
-    async def test_process_job_error_fails_the_job(self, processor, work):
-        processor._resolve_or_create_group = Mock(side_effect=RuntimeError("disk gone"))
-        await processor._process_job({"id": "job-1", "config": {}})
-        assert work.called("fail")[0].args == ("disk gone",)
 
 
 # NOTE: ``_processing_jobs`` set is gone — QueueProcessor's
@@ -259,8 +282,7 @@ class TestResolveGroup:
     async def test_resolve_relative_dir(self, processor, ttt_storage):
         import os
 
-        group_dir = os.path.join(ttt_storage, "2025-01-01_game")
-        os.makedirs(group_dir, exist_ok=True)
+        group_dir = _recording_folder(os.path.join(ttt_storage, "2025-01-01_game"))
 
         result = await processor._resolve_or_create_group(
             {"id": "job-1"},
@@ -272,14 +294,39 @@ class TestResolveGroup:
     async def test_resolve_absolute_dir(self, processor, ttt_storage):
         import os
 
-        group_dir = os.path.join(ttt_storage, "abs_game")
-        os.makedirs(group_dir, exist_ok=True)
+        group_dir = _recording_folder(os.path.join(ttt_storage, "abs_game"))
 
         result = await processor._resolve_or_create_group(
             {"id": "job-1"},
             {"recording_group_dir": group_dir},
         )
         assert result == group_dir
+
+    @pytest.mark.asyncio
+    async def test_empty_folder_is_not_footage(self, processor, ttt_storage):
+        """A folder of the right name without the recording's state.json (stray
+        or emptied) must not let this install take the job."""
+        os.makedirs(os.path.join(ttt_storage, "2025-01-01_game"))
+        result = await processor._resolve_or_create_group(
+            {"id": "job-1"}, {"recording_group_dir": "2025-01-01_game"}
+        )
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_folder_whose_video_is_gone_is_not_footage(
+        self, processor, ttt_storage
+    ):
+        """state.json survives a clean-up of the video files: that install no
+        longer has the footage."""
+        group = _recording_folder(os.path.join(ttt_storage, "2025-01-01_game"))
+        for name in os.listdir(group):
+            if name.endswith(".dav"):
+                os.remove(os.path.join(group, name))
+        os.makedirs(os.path.join(group, "clip.mp4"))  # a folder, not a video
+        result = await processor._resolve_or_create_group(
+            {"id": "job-1"}, {"recording_group_dir": "2025-01-01_game"}
+        )
+        assert result is None
 
     @pytest.mark.asyncio
     async def test_resolve_missing_dir_returns_none(self, processor):
