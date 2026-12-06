@@ -809,6 +809,12 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
      the kickoff's segment; the segments up to half-time; stride 4), checked against game.json.
      Half 1's file, read on the server: `n_frames` 40900 (its 7 segments), stride 4, frames
      0, 4, ..., 40896.
+   - **Step-5 precondition, both halves: the decoded frame count.** Each gate-chain file's
+     `n_frames` is the count of frames the detector decoded from its clip (`ball_detector.py`,
+     `n_frames = idx + 1` per decoded frame). Every decision run refuses a file whose count is
+     not its clip's segment total in game.json (h1 and h2: 40900 each), and refuses one whose
+     in-play frames are not exactly the declared grid (`grid_check`). A clip that lost or
+     gained a frame in decoding therefore stops the replay; it is not a one-off check.
    - Each `--clip-meta` record must equal the one game.json defines (`render_gate.
      half_clip_metas`: play range, segments, first offset, frame count). Half 1's record on the
      server equals it (play 3385-38398, offset 0, 40900 frames, 7 segments); half 2's expected
