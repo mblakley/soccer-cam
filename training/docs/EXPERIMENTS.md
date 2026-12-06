@@ -760,10 +760,19 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    ```
    $py -m training.cli.clean_label_proposals propose --labeler yolox --weights $Y\run1\best.pth
      --game-dir 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
-     --frames active --stride 4 --ko-guard-s 15 --burst 1
+     --frames active --stride 4 --ko-guard-s 15 --burst 1 --grid-anchor segment
      --tile 560 --overlap 64 --scale 1 --floor 0.05 --top-k 20 --no-hwaccel
      --out $Y\spc_active_s4_yolox.jsonl
    ```
+   **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
+   every 4th frame of each half's clip, and the clip starts at the first frame of the segment
+   holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
+   stride at the guarded kickoff instead. On Spencerport the two differ by one frame in the first
+   half (gate chain 3688, 3692, ...; `active` 3685, 3689, ...) and agree in the second, so the
+   replay's exact-grid check would have refused every decision run. `--grid-anchor segment`
+   gives the gate chain's phase; every whole-game dump of this experiment (YOLOX here; B's 1120
+   and 1680 px dumps, gate items 008e and 008d) uses it, and the replay checks it
+   (`--grid-anchor segment`, its default, recorded in each dump's arguments).
 5. **Replay (CPU).** The tracked grid first, then the proposal grid on its shortlist, then the
    in-frame step, each into a new `--out`, all with `--expect-grid 4 --ko-guard-s 15
    --expect-cands-sha <B's gate-chain detection files' sha256s, recorded when the chain

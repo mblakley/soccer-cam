@@ -274,7 +274,7 @@ def grid_check(spec, raw, gj, seg_off, a, shas=None) -> dict:
             raise SystemExit(
                 f"{spec}: files are not the expected ones ({got} != {want})"
             )
-    grid = active_grid(gj, a.expect_grid, a.ko_guard_s)
+    grid = active_grid(gj, a.expect_grid, a.ko_guard_s, a.grid_anchor)
     kind, _, path = spec.partition(":")
     if kind == "props":
         try:
@@ -1040,6 +1040,12 @@ def _main():
     )
     ap.add_argument("--ko-guard-s", type=float, default=15.0)
     ap.add_argument(
+        "--grid-anchor",
+        choices=("kickoff", "segment"),
+        default="segment",
+        help="the declared grid's phase per half (segment = B's gate-chain detections)",
+    )
+    ap.add_argument(
         "--expect-cands-sha",
         default=None,
         help="sha256 of each file the --cands spec reads, comma-separated in order "
@@ -1377,6 +1383,7 @@ def _main():
             "stride": a.expect_grid,
             "burst": 1,
             "max_frames": None,
+            "grid_anchor": a.grid_anchor,
         }
         bad = {k: largs.get(k) for k, v in want.items() if largs.get(k) != v}
         if bad or float(largs.get("ko_guard_s", -1)) != a.ko_guard_s:

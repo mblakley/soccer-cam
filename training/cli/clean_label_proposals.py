@@ -635,7 +635,7 @@ def cmd_propose(a) -> None:
             ]
             print(f"bursts: {len(frames)} frames, period {period}", flush=True)
         else:
-            frames = active_grid(gj, a.stride, a.ko_guard_s)
+            frames = active_grid(gj, a.stride, a.ko_guard_s, a.grid_anchor)
         if a.max_frames:
             frames = frames[: a.max_frames]
     out = Path(a.out)
@@ -888,14 +888,30 @@ def _finish_proposals(
     os.replace(tmp, meta_path)
 
 
-def active_grid(gj: dict, stride: int, ko_guard_s: float) -> list[int]:
+def active_grid(
+    gj: dict, stride: int, ko_guard_s: float, anchor: str = "kickoff"
+) -> list[int]:
     """``propose --frames active --stride N`` frames (no bursts, no cap): every Nth frame of
-    the in-play halves, past each kickoff guard. The replay checks dumps against this."""
-    return [
-        g
-        for lo, hi in in_play_ranges(gj, ko_guard_s)
-        for g in range(lo, hi + 1, stride)
-    ]
+    the in-play halves, past each kickoff guard. The replay checks dumps against this.
+
+    ``anchor`` sets the stride's phase in each half: ``kickoff`` starts at the guarded kickoff;
+    ``segment`` keeps the phase of the half's clip, which starts at the first frame of the
+    segment holding the (unguarded) kickoff -- the frames ``ball_detect`` samples on a gate
+    clip (clip frame index % N == 0, ``render_gate half-clips``)."""
+    if anchor not in ("kickoff", "segment"):
+        raise SystemExit(f"--grid-anchor {anchor!r}: kickoff or segment")
+    out: list[int] = []
+    starts = [lo for lo, _ in in_play_ranges(gj, 0.0)]
+    for (lo, hi), lo0 in zip(in_play_ranges(gj, ko_guard_s), starts, strict=True):
+        if anchor == "segment":
+            off = max(
+                int(s["global_offset"])
+                for s in gj["segments"]
+                if int(s["global_offset"]) <= lo0
+            )
+            lo += (off - lo) % stride
+        out += range(lo, hi + 1, stride)
+    return out
 
 
 def load_props(path: Path, offsets: dict[str, int], field: str = "conf"):
@@ -2192,6 +2208,13 @@ def main() -> None:
         "grid = eval_detector's eval grid for --span-lo/--span-hi at --stride",
     )
     p.add_argument("--burst", type=int, default=1, help="active: frames per burst")
+    p.add_argument(
+        "--grid-anchor",
+        choices=("kickoff", "segment"),
+        default="kickoff",
+        help="active: the stride's phase per half; segment = the frames ball_detect samples on "
+        "the half's gate clip",
+    )
     p.add_argument("--burst-step", type=int, default=4)
     p.add_argument(
         "--ko-guard-s",

@@ -308,7 +308,7 @@ def test_replay_decision_flags_refused(monkeypatch, extra, match):
 
 
 def test_grid_check_det_source_must_cover_the_declared_grid(monkeypatch):
-    a = type("A", (), {"expect_grid": 4, "ko_guard_s": 1.0})()
+    a = type("A", (), {"expect_grid": 4, "ko_guard_s": 1.0, "grid_anchor": "kickoff"})()
     gj = {"game_id": "g"}
     monkeypatch.setattr(clp, "in_play_ranges", lambda g, k: [(120, 140), (320, 340)])
     grid = clp.active_grid(gj, 4, 1.0)
@@ -587,3 +587,29 @@ def test_link_pin_arguments_checked(kw, match, monkeypatch):
         setattr(a, k, v)
     with pytest.raises(SystemExit, match=match):
         clp.cmd_link(a)
+
+
+def test_segment_anchored_grid_is_the_gate_chain_grid():
+    # Spencerport's layout: half 1's guarded kickoff (3685) is 1 frame off the clip's stride-4
+    # phase (clip from frame 0); ball_detect samples clip frame % 4 == 0
+    gj = {
+        "game_id": "g",
+        "fps": 20.0,
+        "segments": [
+            {"seg": "s0", "global_offset": 0, "frames": 40900},
+            {"seg": "s1", "global_offset": 40900, "frames": 40000},
+        ],
+        "game_state": [
+            {"phase": "first_half", "source": "human", "start": ["s0", 3385],
+             "end": ["s0", 38398]},
+            {"phase": "second_half", "source": "human", "start": ["s1", 4012],
+             "end": ["s1", 38789]},
+        ],
+    }  # fmt: skip
+    kick = clp.active_grid(gj, 4, 15.0)
+    seg = clp.active_grid(gj, 4, 15.0, "segment")
+    assert kick[0] == 3685 and seg[0] == 3688
+    h1 = [g for g in seg if g < 40900]
+    h2 = [g for g in seg if g >= 40900]
+    assert all(g % 4 == 0 for g in h1) and all((g - 40900) % 4 == 0 for g in h2)
+    assert h2[0] == 45212 and seg[-1] <= 40900 + 38789
