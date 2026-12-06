@@ -247,6 +247,11 @@ def verify_tile_manifest(
             raise SystemExit(f"{tiles}/{split}: no ball annotations")
         data[split] = d
     test = tiles / "test" / "_annotations.coco.json"
+    if (tiles / "test").exists() and not test.is_file():
+        # a test/ the trainer may read is verified, never skipped for a missing file
+        raise SystemExit(
+            f"{tiles}/test: no _annotations.coco.json; refusing an unverified split"
+        )
     if test.exists():
         tb = test.read_bytes()
         if hashlib.sha256(tb).hexdigest() != m["annotations_sha256"]["valid"]:
@@ -1383,21 +1388,13 @@ def train_on_unchanged_tiles(train, a) -> None:
     tiles = Path(a.tiles)
     before, _ = verify_tile_manifest(tiles)
     try:
-        # test/ is the validation split again: hard-linked from the copy's own valid/ rather
-        # than copied a second time (a plain copy where links are not supported)
+        # test/ is the validation split again: copied from the copy's own verified valid/
+        # (its own files, so nothing done through one name changes the other)
         shutil.copytree(
             tiles, copy, ignore=lambda d, names: ["test"] if Path(d) == tiles else []
         )
         if (tiles / "test").is_dir():
-            (copy / "test").mkdir()
-            for f in (copy / "valid").iterdir():
-                if f.is_dir():
-                    shutil.copytree(f, copy / "test" / f.name)
-                    continue
-                try:
-                    os.link(f, copy / "test" / f.name)
-                except OSError:
-                    shutil.copy2(f, copy / "test" / f.name)
+            shutil.copytree(copy / "valid", copy / "test")
         copied, _ = verify_tile_manifest(copy)
         if copied != before:
             raise SystemExit(f"{tiles}: changed while it was copied; refusing")

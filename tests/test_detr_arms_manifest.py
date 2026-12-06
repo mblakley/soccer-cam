@@ -797,6 +797,10 @@ def test_the_test_split_images_must_be_the_validation_images(tmp_path):
     (t / "test" / "a.jpg").write_bytes(b"other")
     with pytest.raises(SystemExit, match="images are not the validation"):
         da.verify_tile_manifest(t)
+    # Codex round 6: without its annotation file, test/ used to be skipped, unverified
+    (t / "test" / "_annotations.coco.json").unlink()
+    with pytest.raises(SystemExit, match="unverified split"):
+        da.verify_tile_manifest(t)
 
 
 def test_policy_rows_from_an_older_grid_refused(tmp_path):

@@ -2268,3 +2268,61 @@ def test_a_withdrawn_row_sets_no_stratum(tmp_path, monkeypatch):
         [{**_row(f=10), "set": "x__hard"}, {**_row(f=20, x=400.0), "set": "x__hard"}],
     )
     assert cv._load_strata(gd) == {20: "HARD"}
+
+
+def test_bench_accuracy_records_the_exclusion_list_its_truth_went_through(
+    tmp_path, monkeypatch, capsys
+):
+    # Codex round 6: tile_runtime_bench acc checked the frames' record, then dropped it from
+    # both its JSON result and the printed score
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from training.cli import tile_runtime_bench as trb
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    ex = dd.default_exclusions()
+    ex.require_no_entries(GAME)
+    rec = ex.summary()
+    fd = tmp_path / "frames"
+    fd.mkdir()
+    meta = {"polygon": [], "frames": {"5": [1, 2]}, "excluded_targets": rec}
+    (fd / "meta.json").write_text(json.dumps(meta))
+
+    class _Req:
+        def infer(self, d):
+            return {0: None, 1: None}
+
+    class _CM:
+        outputs = [0, 1]
+
+        def create_infer_request(self):
+            return _Req()
+
+    monkeypatch.setattr(trb, "origins", lambda a, p: ((0, 0, 8, 8), [(0, 0)]))
+    monkeypatch.setattr(trb, "compile_b", lambda *a: (_CM(), 1, None, 0))
+    monkeypatch.setattr(trb.cv2, "imread", lambda p: np.zeros((8, 8, 3), np.uint8))
+    monkeypatch.setattr(trb, "tile_blobs", lambda *a: [np.zeros((1,))])
+    monkeypatch.setattr(trb, "rows_from", lambda *a: [])
+    monkeypatch.setattr(trb, "merge", lambda rows, r, k: [])
+    monkeypatch.setattr(trb, "score", lambda res, frames: {"hit": 0})
+    out = tmp_path / "acc.json"
+    a = SimpleNamespace(
+        frames=str(fd),
+        model="m",
+        device="CPU",
+        prec="f32",
+        tile=8,
+        ppp=1,
+        n=1,
+        out=str(out),
+    )
+    trb.cmd_acc(a)
+    assert json.loads(out.read_text())["excluded_targets"] == rec
+    assert (
+        json.loads(capsys.readouterr().out.strip().splitlines()[-1])["excluded_targets"]
+        == rec
+    )

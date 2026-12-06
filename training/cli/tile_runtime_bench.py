@@ -292,6 +292,8 @@ def cmd_acc(a) -> None:
         "args": vars(a),
         "tiles": len(org),
         "s_per_frame": (time.time() - t0) / len(res),
+        # the exclusion record the scored truth went through, in the result and the score
+        "excluded_targets": meta["excluded_targets"],
     }
     Path(a.out).write_text(json.dumps({**out, "cands": res}))
     print(json.dumps({**out, **score(res, meta["frames"])}))
