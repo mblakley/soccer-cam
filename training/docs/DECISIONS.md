@@ -731,6 +731,36 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - Relative far-label clips are refused (no game.json can be found for them). On the server
     only two of 133 sets have one (`spc_divergence`, `spc_gt_reconfirm`), both Spencerport,
     which is held out.
+- **Review gate round 13 (2026-12-06): round 12 NO-GO fixed (Orchestrator's orders).**
+  - **Only a person's click is a heatmap positive.** `_ball_labels` keeps rows with
+    `source == "human"` whoever calls it, so a model's positioned row never becomes a CLEAN
+    target.
+  - **Polygons are sealed.** The field polygons go through the build's one reader before the
+    seal, so a fresh base build parses the hashed bytes (r12 refused every fresh build). A
+    folder clip's whole recordings are recorded inputs. A test runs the real hash, seal and
+    assemble path on a fixture.
+  - **Proposals bind to their game.** A proposals jsonl whose producer record names another
+    game is refused; the bytes certified are the bytes parsed (one read).
+  - **Lineage `CLEAN:prov7`.** prov6 stores and label files (572d6bd7 to round 11, exposed to
+    the wrong frame basis) are refused and rebuilt. A read-only server check found none: every
+    artifact there predates lineage tagging. 008b, its selector training and 014 run on one
+    side of the deploy; scores written before it are re-scored (render_gate refuses an older
+    truth lineage).
+  - **Exempt openers.** `io_benchmark` runs optimizer steps on game frames, so it refuses.
+    The viewport queue and `phase_detect` open recordings through the resolver
+    (`open_recording(..., within=True)` for a trimmed upload in a subfolder). `warped_pack`'s
+    open is reachable only from the refused benchmark. render_gate's half-clips move to
+    `open_recording` in the steward's post-merge commit.
+  - **Dump resume.** The resume identity includes game.json's digest (polygon, offsets,
+    phases) and each segment recording's size and mtime; decoding is strict, so a missing
+    segment never yields a short part.
+  - **Base-build dispositions.** A segment clip is `<seg>.mp4`, matched without regard to case
+    (`s1.mov` is not one). A clip with no frame basis is left out and named. An unpinned
+    labels-only folder fails like any unresolvable set. Held-out, label-less and click-less
+    sets are recorded in the store's `sets_left_out`.
+  - **051 stays held (Orchestrator).** Its stores were built from linked, reviewed
+    detections. They are rebuilt as CLEAN only if the records show a person confirmed each
+    detection; otherwise that input is not CLEAN.
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
