@@ -757,3 +757,21 @@ def test_kill_test_refuses_a_training_dump_from_before_the_list(tmp_path, monkey
             monkeypatch,
             ["--train", pair, "--eval", pair.split(";")[0], "--require-human-only"],
         )
+
+
+def test_builder_fullgame_default_names_the_way_past(tmp_path, monkeypatch):
+    from training.cli import build_selector_labels as bsl
+
+    gd, _dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 16])
+    fg = tmp_path / "fullgame"
+    fg.mkdir()
+    monkeypatch.setattr(
+        bsl, "load_fullgame_candidates", lambda p: ([8, 16], {8: [], 16: []}, {})
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        ["x", "--fullgame-dir", str(fg), "--game-dir", str(gd), "--out",
+         str(tmp_path / "o.json")],
+    )  # fmt: skip
+    with pytest.raises(SystemExit, match="allow-reference-track"):
+        bsl.main()

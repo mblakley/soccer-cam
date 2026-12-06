@@ -285,7 +285,10 @@ def main() -> None:
                 f"{gj.get('game_id')}: a release-gate game is never trained on"
             )
         if args.fullgame_dir:
-            raise SystemExit("--human-only needs a --dump pickle (it is bound by hash)")
+            raise SystemExit(
+                "a human-only (CLEAN) build needs a --dump pickle (bound by hash); "
+                "--fullgame-dir needs --allow-reference-track and is NON_CLEAN"
+            )
         labels_digest = sg.human_labels_digest(hb, hn)
         # a dump that carries a current exclusion record (checked above) always names its game
         if d.get("game_id") != gj.get("game_id"):
