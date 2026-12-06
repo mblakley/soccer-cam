@@ -83,12 +83,15 @@ jobs:
           VERSION=${{ env.VERSION }}
           BUILD_NUMBER=${{ env.BUILD_NUMBER }}
 
-    # The image build itself fails if the CUDA provider has an unresolved
-    # library (Dockerfile). Report the image size so a change to it shows here.
-    - name: Report the image size
+    # The image build itself fails if the CUDA provider cannot load (Dockerfile).
+    # The size is capped so a change that grows the image fails here, on
+    # purpose: raise the cap in the same PR, saying why.
+    - name: Check the image size
       if: github.event_name == 'pull_request'
       run: |
-        docker image inspect -f '{{.Size}}' "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}" | awk '{printf "image size: %.2f GB\n", $1/1e9}'
+        size=$(docker image inspect -f '{{.Size}}' "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}")
+        echo "image size: $(awk -v s="$size" 'BEGIN {printf "%.2f", s/1e9}') GB (cap 2.10 GB)"
+        if [ "$size" -gt 2100000000 ]; then echo "::error::the image is over its 2.10 GB size cap"; exit 1; fi
 
     # The seam-calibration page (/stitch) imports its toolkit by name. Loading it
     # in the image we just built proves numpy / cv2 are installed and that the
