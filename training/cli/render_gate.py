@@ -46,6 +46,14 @@ SET_TAG = "render_gate_truth"
 def load_truth_set(
     truth_dir, game_id: str, segments: list[dict]
 ) -> tuple[list[dict], dict]:
+    """See :func:`read_truth_set`; the rows and the record only."""
+    rows, record, _manifest = read_truth_set(truth_dir, game_id, segments)
+    return rows, record
+
+
+def read_truth_set(
+    truth_dir, game_id: str, segments: list[dict]
+) -> tuple[list[dict], dict, dict]:
     """The one reader of a render-gate truth set, for every scorer (``cmd_score``,
     ``tile_policy_sim --truth-labels``). Each file is read once and its bytes hashed. Refused
     unless the manifest is this game's unhinted truth set; every row is a person's
@@ -54,7 +62,6 @@ def load_truth_set(
     game's own ``segments`` (game.json), and the exclusion list is applied through those: a
     manifest cannot move a listed frame. Returns the rows (frame_idx as int) and the record a
     score must carry."""
-    import hashlib
 
     from training.data_prep import reference_label_dataset as dd
 
@@ -157,7 +164,9 @@ def load_truth_set(
         "truth_labels_sha256": hashlib.sha256(lb).hexdigest(),
         "excluded_targets": excl.summary(),
     }
-    return out, record
+    # the manifest parsed from the bytes hashed above: callers validate against this, never
+    # a second read (checklist 3)
+    return out, record, manifest
 
 
 def require_truth_manifest(manifest: dict, game_id: str, where) -> None:
@@ -501,14 +510,21 @@ def cmd_score(a) -> None:
                 f"frame basis mismatch in {work}: chain decoded {det['n_frames']} frames, "
                 f"its segments hold {meta['n_frames']}; refusing to score"
             )
+        # the record must be the one game.json defines for its half: an edited offset with
+        # the same game and frame count would map truth frames to the wrong chain frames
+        # (Codex round 4 (3))
+        want = {m["half"]: m for m in half_clip_metas(gj)}.get(int(meta.get("half", 0)))
+        if want is None or {k: meta.get(k) for k in want} != want:
+            raise SystemExit(
+                f"{work / CLIP_META}: {meta} is not game.json's half record {want}; refusing"
+            )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
-    labels, truth_record = load_truth_set(truth, gj["game_id"], gj["segments"])
+    labels, truth_record, manifest = read_truth_set(
+        truth, gj["game_id"], gj["segments"]
+    )
     # one verdict per sampled frame, known classes, a point for every scored class: validated
-    # against the manifest bytes load_truth_set hashed (one read here, its sha256 must match)
-    mb = (truth / "manifest.json").read_bytes()
-    if hashlib.sha256(mb).hexdigest() != truth_record["truth_manifest_sha256"]:
-        raise SystemExit(f"{truth}: manifest.json changed while it was read; re-score")
-    labels, truth_summary = validate_truth_rows(labels, json.loads(mb))
+    # against the manifest read_truth_set parsed from the bytes it hashed (one read)
+    labels, truth_summary = validate_truth_rows(labels, manifest)
     # a release arm is scored only on the complete 200-frame sample (the rule is the code's,
     # never the caller's: Codex, "--min-labels 1" gave a 3/3 release PASS); --min-labels
     # applies to information arms only

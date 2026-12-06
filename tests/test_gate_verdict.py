@@ -616,3 +616,31 @@ def test_a_replaced_published_selector_makes_the_chain_stale(tmp_path):
     assert got is not None and got["excluded_targets_sha256"]
     pub.write_bytes(b"a replacement")
     assert gv.score_inputs(truth, [wd]) is None
+
+
+def test_score_refuses_a_clip_record_that_is_not_game_jsons(tmp_path, monkeypatch):
+    """Codex round 4 (3): score mapped truth frames through the chain dir's gate_clip.json, so
+    an edited offset with the same game and frame count was fingerprinted fresh and scored
+    the wrong frames. The record must equal game.json's half record."""
+    from types import SimpleNamespace
+
+    from training.cli import render_gate as rg
+
+    want = {"game_id": SPC, "half": 1, "g_offset": 0, "n_frames": 4}
+    monkeypatch.setattr(
+        rg, "load_game", lambda d: {"game_id": SPC, "segments": [{"w": 8, "h": 4}]}
+    )
+    monkeypatch.setattr(rg, "half_clip_metas", lambda gj: [want])
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    (wd / "detections.json").write_text(json.dumps({"n_frames": 4}))
+    a = SimpleNamespace(
+        model="B", min_labels=1, game_dir=str(tmp_path), truth_dir=str(tmp_path / "t"),
+        work_dir=[str(wd)],
+    )  # fmt: skip
+    (wd / rg.CLIP_META).write_text(json.dumps({**want, "g_offset": 40}))
+    with pytest.raises(SystemExit, match="not game.json's half record"):
+        rg.cmd_score(a)
+    (wd / rg.CLIP_META).write_text(json.dumps(want))
+    with pytest.raises(FileNotFoundError, match="manifest.json"):
+        rg.cmd_score(a)  # past the clip check, to the truth set (absent here)
