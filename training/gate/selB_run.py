@@ -1,0 +1,707 @@
+"""EXP-BALL-78 runner: a selector trained only on human labels, on one arm's candidates.
+
+--arm B (default): B's gate checkpoint (gate/B_final) as the detector.
+  props (GPU): B's candidates on every human-labelled frame (balls and not-visible) of the 12
+               training games, at chain 2's tile geometry; human-only selector labels, each bound
+               to its dump (dump_sha256), its game (the dump's own game_id, and its GT balls equal
+               to the game's person-made labels) and params.human_only.
+  train (CPU): kill_test_selector on exactly the 12 allowlisted games, or 11 of them for a fold
+               (--exclude), refusing any label file that is stale, unbound or not human-only, with
+               blob sizes dropped as the product's ball_select does (--size-unknown); then export,
+               and validate the export with the product loader. --eval-game is a training game's
+               dump, a diagnostic only.
+--arm A: arm A's selector (EXP-BALL-73), rebuilt the same guarded way.
+  rebuild (GPU, then CPU): fresh dumps of A's candidates (eval_detector --ckpt, the producer A's
+               selector was built with), each bound to A's checkpoint and carrying the current
+               exclusion record (dumps made before the list are moved aside, never reused);
+               guarded labels; the published recipe (window knockout) trained with --size-unknown
+               under selA/runs/<id>, validated, and published selector_humanonly_A.npz atomically
+               (the previous file kept as .superseded_<time>) with a completion record.
+A dump without a current exclusion record (DECISIONS 2026-12-05 (g)) is never used: props moves
+it aside (.superseded_<time>) and makes it again.
+Never touches a release-gate game. Hard-fails on any step error.
+
+Runs on the GPU server from the gate repo checkout: python training/gate/selB_run.py props"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+GATE = Path(r"G:\pipeline_work\test\gate")
+REPO = GATE / "repo"
+sys.path.insert(0, str(REPO))
+
+from training.cli import selector_guard as sg  # noqa: E402
+
+PY = r"G:\pipeline_work\test\cleanlab\repo\.venv\Scripts\python.exe"
+ARMS = {
+    "B": (GATE / "B_final" / "checkpoint_best_ema.pth", GATE / "selB"),
+    "A": (
+        Path(r"G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt"),
+        GATE / "selA",
+    ),
+}
+CKPT, OUT = ARMS["B"]
+LOG = OUT / "selB.log"
+A_RECIPE = [
+    "window"
+]  # the recipe of the published A selector (selector_humanonly_A.npz)
+
+
+def set_arm(arm: str) -> None:
+    global CKPT, OUT, LOG
+    CKPT, OUT = ARMS[arm]
+    LOG = OUT / f"sel{arm}_guarded.log" if arm == "A" else OUT / "selB.log"
+
+
+# The 12 training games of EXP-BALL-73 (reolink, field polygon, person-made ball labels, not held
+# out). Discovery must find exactly these; anything else aborts.
+ALLOWLIST = sg.TRAINING_ALLOWLIST
+HOLD = (
+    "2026.05.31_vs_Spencerport",
+    "2026.06.15_vs_Irondequoit",
+    "West_Seneca_Sc_away_14.40",
+    "2026.06.06_vs_Fairport",
+    "2026.06.06_vs_Lakefront",
+    "2026.07.",
+)
+ENV = {
+    "PYTHONPATH": str(REPO),
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONUTF8": "1",
+    "SystemRoot": r"C:\Windows",
+    "PATH": r"C:\Windows\System32;C:\Windows",
+    "HF_HOME": r"G:\pipeline_work\test\cleanlab\hf",
+}
+
+
+def log(m):
+    OUT.mkdir(parents=True, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {m}\n")
+    print(m, flush=True)
+
+
+def fail(m, code=1):
+    log(m)
+    sys.exit(code)
+
+
+def run(args, name, env=None, logdir=None):
+    log(f"RUN {name}")
+    t0 = time.time()
+    with open((logdir or OUT) / f"{name}.log", "w", encoding="utf-8") as fh:
+        r = subprocess.run(
+            [PY, "-u", "-m", *args],
+            cwd=REPO,
+            env={**ENV, **(env or {})},
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+        )
+    log(f"EXIT {r.returncode} {name} after {int(time.time() - t0)}s")
+    if r.returncode != 0:
+        fail(f"ABORT {name}", 3 if r.returncode == 3 else 1)
+
+
+def games():
+    probs = sg.check_allowlist(list(ALLOWLIST), expected_size=12)
+    if probs:
+        fail("ABORT allowlist: " + "; ".join(probs))
+    out = []
+    for root in (Path(r"F:\Heat_2012s"), Path(r"F:\Flash_2013s")):
+        for d in sorted(root.iterdir()):
+            gp, bp = d / "game.json", d / "ball_labels.jsonl"
+            if not (gp.exists() and bp.exists()):
+                continue
+            gj = json.loads(gp.read_text(encoding="utf-8", errors="ignore"))
+            gid = gj.get("game_id", "")
+            if (
+                gj.get("camera") != "reolink"
+                or any(h in gid for h in HOLD)
+                or sg.is_gate_game(gid, str(d))
+                or not gj.get("field_polygon")
+            ):
+                continue
+            n = sum(
+                1
+                for ln in bp.read_text(encoding="utf-8", errors="ignore").splitlines()
+                if '"src": "human"' in ln and '"a": "ball"' in ln
+            )
+            if n:
+                out.append((gid, d, n))
+    found = [g[0] for g in out]
+    probs = sg.check_training_set(found, list(ALLOWLIST), None)
+    if probs:
+        fail("ABORT discovered games != the 12-game allowlist: " + "; ".join(probs))
+    return out
+
+
+def ckpt_sha():
+    if not CKPT.exists():
+        fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
+    return sg.sha256_file(CKPT)
+
+
+def supersede(path: Path) -> None:
+    """Move an output aside (never delete it); logged."""
+    dst = path.with_name(f"{path.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
+    path.replace(dst)
+    log(f"SUPERSEDED {path.name} -> {dst.name}")
+
+
+def dump_problems(dump: Path, gid: str) -> list[str]:
+    """A candidate dump is usable only if it names this game and its truth went through the
+    CURRENT exclusion list (its excluded_targets record)."""
+    from training.data_prep import reference_label_dataset as dd
+
+    pre, _h = sg.read_dump(dump)
+    probs = []
+    if pre.get("game_id") != gid:
+        probs.append(f"names game {pre.get('game_id')!r}, not {gid}")
+    try:
+        dd.require_exclusion_record(pre.get("excluded_targets"), str(dump))
+    except dd.ExcludedTargetError as e:
+        probs.append(str(e))
+    return probs
+
+
+# fields a completion record adds to the inputs it was made with
+PRODUCED = ("dump_sha256", "props_jsonl_sha256")
+
+
+def done_path(gid: str) -> Path:
+    """A game's completion record: written only after its dump was produced and checked."""
+    return OUT / f"props_{gid}.done.json"
+
+
+def produced_problems(gid: str, dump: Path, want: dict | None = None) -> list[str]:
+    """Why ``dump`` is not the dump its producer recorded (empty: it is). Binds the dump's bytes
+    (and B's proposals' bytes) to the inputs they were made with, so a swapped pickle of the
+    same game, from another checkpoint or run, is refused."""
+    dp = done_path(gid)
+    if not dump.exists():
+        return [f"{dump.name} missing"]
+    if not dp.exists():
+        return [
+            f"no completion record {dp.name} (the dump was never recorded as produced)"
+        ]
+    rec = json.loads(dp.read_text(encoding="utf-8"))
+    bound = {k: v for k, v in rec.items() if k not in PRODUCED}
+    probs = []
+    if want is not None and bound != want:
+        probs.append("its completion record names other inputs")
+    if bound.get("game_id") != gid:
+        probs.append(f"its completion record is for {bound.get('game_id')!r}")
+    if bound.get("checkpoint_sha256") != ckpt_sha():
+        probs.append("made with another checkpoint")
+    if rec.get("dump_sha256") != sg.dump_sha256(dump):
+        probs.append("its bytes are not the ones its completion record names")
+    if "props_jsonl_sha256" in rec:
+        pj = OUT / f"props_{gid}.jsonl"
+        if not pj.exists() or sg.sha256_file(pj) != rec["props_jsonl_sha256"]:
+            probs.append("the proposals it was made from changed")
+    return probs + dump_problems(dump, gid)
+
+
+def record_produced(gid: str, dump: Path, want: dict, props_jsonl: Path | None = None):
+    rec = {**want, "dump_sha256": sg.dump_sha256(dump)}
+    if props_jsonl is not None:
+        rec["props_jsonl_sha256"] = sg.sha256_file(props_jsonl)
+    sg.write_json_atomic(done_path(gid), rec)
+
+
+def supersede_dump(gid: str, dump: Path) -> None:
+    for f in (dump, done_path(gid)):
+        if f.exists():
+            supersede(f)
+
+
+def props():
+    gs = games()
+    ck = ckpt_sha()
+    log(
+        f"props: {len(gs)} training games, {sum(g[2] for g in gs)} human ball labels, "
+        f"checkpoint {ck[:12]}: {[g[0] for g in gs]}"
+    )
+    for gid, d, _n in gs:
+        p = OUT / f"props_{gid}.jsonl"
+        dump = OUT / f"cands_{gid}.pkl"
+        rec = OUT / f"props_{gid}.inputs.json"
+        want = {"game_id": gid, "checkpoint_sha256": ck, "tile": 560, "floor": 0.05}
+        if rec.exists():
+            have = json.loads(rec.read_text(encoding="utf-8"))
+            if have != want:
+                # proposals resume from what is already written: never mix two checkpoints
+                fail(
+                    f"ABORT {gid}: existing proposals were made with {have}, not {want}"
+                )
+        elif p.exists() or dump.exists():
+            fail(f"ABORT {gid}: {p.name}/{dump.name} exist with no input record")
+        else:
+            sg.write_json_atomic(rec, want)
+        if dump.exists() and produced_problems(gid, dump, want):
+            log(
+                f"dump {gid}: not reusable ({'; '.join(produced_problems(gid, dump, want))})"
+            )
+            supersede_dump(gid, dump)
+        if not dump.exists():
+            # propose resumes from the frames it already wrote, so an interrupted run continues
+            run(
+                [
+                    "training.cli.clean_label_proposals",
+                    "propose",
+                    "--labeler",
+                    "rfdetr",
+                    "--variant",
+                    "Small",
+                    "--weights",
+                    str(CKPT),
+                    "--game-dir",
+                    str(d),
+                    "--frames",
+                    "gt",
+                    "--floor",
+                    "0.05",
+                    "--tile",
+                    "560",
+                    "--out",
+                    str(p),
+                ],
+                f"props_{gid}",
+            )
+            tmp = dump.with_name(dump.name + ".tmp")
+            run(
+                [
+                    "training.cli.eval_detector",
+                    "--cands-jsonl",
+                    str(p),
+                    "--game-dir",
+                    str(d),
+                    "--gt-frames-only",
+                    "--also-novis",
+                    "--stride",
+                    "1",
+                    "--dump-cands",
+                    str(tmp),
+                    "--no-infield-gate",
+                    "--no-size-gate",
+                    "--span-lo",
+                    "0",
+                    "--span-hi",
+                    "1000000000",
+                    "--max-frames",
+                    "1000000000",
+                ],
+                f"dump_{gid}",
+                env={"CUDA_VISIBLE_DEVICES": ""},
+            )
+            tmp.replace(dump)
+            probs = dump_problems(dump, gid)
+            if probs:
+                fail(f"ABORT {gid}: the new dump is not usable: " + "; ".join(probs))
+            record_produced(gid, dump, want, props_jsonl=p)
+        probs = produced_problems(gid, dump, want)
+        if probs:
+            fail(f"ABORT {gid}: " + "; ".join(probs))
+        ensure_labels(gid, d, dump)
+    log("DONE props")
+
+
+def props_a() -> None:
+    """Arm A's candidates, made fresh by A's own producer (eval_detector --ckpt on every
+    human-labelled frame), each bound to A's checkpoint and the current exclusion list. Dumps
+    from before (no input record, or a stale exclusion record) are moved aside, never reused."""
+    gs = games()
+    ck = ckpt_sha()
+    log(f"props A: {len(gs)} training games, checkpoint {ck[:12]}")
+    for gid, d, _n in gs:
+        dump = OUT / f"cands_{gid}.pkl"
+        rec = OUT / f"props_{gid}.inputs.json"
+        want = {
+            "game_id": gid,
+            "checkpoint_sha256": ck,
+            "producer": "eval_detector --ckpt",
+        }
+        have = json.loads(rec.read_text(encoding="utf-8")) if rec.exists() else None
+        if dump.exists() and (have != want or produced_problems(gid, dump, want)):
+            why = (
+                "no input record"
+                if have is None
+                else (
+                    "made with other inputs"
+                    if have != want
+                    else "; ".join(produced_problems(gid, dump, want))
+                )
+            )
+            log(f"dump {gid}: not reusable ({why})")
+            supersede_dump(gid, dump)
+            if rec.exists():
+                supersede(rec)
+        if not dump.exists():
+            sg.write_json_atomic(rec, want)
+            tmp = dump.with_name(dump.name + ".tmp")
+            run(
+                [
+                    "training.cli.eval_detector",
+                    "--ckpt",
+                    str(CKPT),
+                    "--require-cuda",
+                    "--game-dir",
+                    str(d),
+                    "--gt-frames-only",
+                    "--also-novis",
+                    "--dump-cands",
+                    str(tmp),
+                    "--no-infield-gate",
+                    "--no-size-gate",
+                    "--span-lo",
+                    "0",
+                    "--span-hi",
+                    "1000000000",
+                    "--max-frames",
+                    "1000000000",
+                ],
+                f"dump_{gid}",
+            )
+            tmp.replace(dump)
+            probs = dump_problems(dump, gid)
+            if probs:
+                fail(f"ABORT {gid}: the new dump is not usable: " + "; ".join(probs))
+            record_produced(gid, dump, want)
+        probs = produced_problems(gid, dump, want)
+        if probs:
+            fail(f"ABORT {gid}: " + "; ".join(probs))
+        ensure_labels(gid, d, dump)
+    log("DONE props A")
+
+
+def build_labels(gid, d, dump, out: Path, logdir: Path | None = None) -> None:
+    """The guarded human-only label builder, with the one recipe every label file is made by."""
+    run(
+        [
+            "training.cli.build_selector_labels",
+            "--dump",
+            str(dump),
+            "--game-dir",
+            str(d),
+            "--out",
+            str(out),
+            "--human-only",
+            "--gold-weight",
+            "20.0",
+        ],
+        f"labels_{gid}",
+        env={"CUDA_VISIBLE_DEVICES": ""},
+        **({"logdir": logdir} if logdir else {}),
+    )
+
+
+def check_labels_rederived(gid, d, dump, lab: Path, workdir: Path) -> None:
+    """Codex V5: the trainer trusts a label file's targets once its digests match. Rebuild the
+    targets from the dump and the person-made labels into ``workdir`` and require the label
+    table to be identical, so an edited target (a candidate turned into a target) is refused."""
+    again = workdir / f"rederived_{gid}.json"
+    if again.exists():
+        again.replace(
+            again.with_name(f"{again.name}.superseded_{time.strftime('%H%M%S')}")
+        )
+    build_labels(gid, d, dump, again, logdir=workdir)
+    have = json.loads(lab.read_text(encoding="utf-8")).get("labels")
+    want = json.loads(again.read_text(encoding="utf-8")).get("labels")
+    if have != want:
+        fail(
+            f"ABORT {gid}: {lab.name}'s targets are not the ones its dump and person-made "
+            f"labels give (rebuilt in {again})"
+        )
+
+
+def ensure_labels(gid, d, dump) -> None:
+    """(Re)build a game's human-only selector labels with the guarded builder unless the existing
+    file is already bound to this dump, this game and human-only labels."""
+    lab = OUT / f"sel_labels_{gid}_humanonly.json"
+
+    def problems():
+        payload = json.loads(lab.read_text(encoding="utf-8"))
+        pre, h = sg.read_dump(dump)
+        return sg.check_label_payload(
+            payload,
+            dump,
+            human_only=True,
+            dump_hash=h,
+            dump_game_id=sg.dump_identity(pre, payload),
+            labels_digest=sg.current_human_labels_digest(d),
+        )
+
+    stale = problems() if lab.exists() else ["missing"]
+    if stale:
+        log(f"labels {gid}: (re)build ({'; '.join(stale)})")
+        if lab.exists():
+            lab.replace(
+                lab.with_name(f"{lab.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
+            )
+        build_labels(gid, d, dump, lab)
+        probs = problems()
+        if probs:
+            fail(f"ABORT labels {gid}: " + "; ".join(probs))
+
+
+def a_selector() -> Path:
+    """A's published selector, the file 052's gate_run reads (OUT is A's dir under --arm A)."""
+    return OUT / "selector_humanonly_A.npz"
+
+
+A_STAGED_NAME = "selector_humanonly_A_window_ko.npz"
+
+
+def a_complete() -> Path:
+    """A's completion record, beside A's published selector."""
+    return ARMS["A"][1] / "selector_humanonly_A.complete.json"
+
+
+def rebuild_a() -> None:
+    """One locked rebuild of A's selector; the completion record is withdrawn before the
+    published file changes and written only after it verifies."""
+    lock = OUT / "rebuild.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        fail(
+            f"PRECONDITION FAILED: {lock} exists (another rebuild is running, or one died)",
+            3,
+        )
+    os.write(fd, f"{os.getpid()} {time.strftime('%Y-%m-%d %H:%M:%S')}".encode())
+    os.close(fd)
+    try:
+        _rebuild_a()
+    finally:
+        lock.unlink()
+
+
+def verify_a_problems() -> list[str]:
+    """A's published selector must be the one its completion record names, from a run whose
+    staged export it equals, trained on the current checkpoint, and loadable by the product."""
+    if not a_complete().exists():
+        return [f"no completion record {a_complete()}"]
+    r = json.loads(a_complete().read_text(encoding="utf-8"))
+    dst, staged = Path(r.get("selector", "")), Path(r.get("selector_source", ""))
+    probs = []
+    # only the canonical files count: 052's gate_run reads a_selector(), and the staged export
+    # must be this run's own (a record naming any two matching files proves nothing)
+    run_id = str(r.get("run_id") or "")
+    if dst != a_selector():
+        probs.append(f"the record names {dst}, not the published {a_selector()}")
+    if not run_id or staged != OUT / "runs" / run_id / A_STAGED_NAME:
+        probs.append(
+            f"the record's staged export {staged} is not runs/{run_id}/{A_STAGED_NAME}"
+        )
+    if probs:
+        return probs
+    for p in (dst, staged):
+        if not p.exists():
+            probs.append(f"{p} missing")
+        elif sg.sha256_file(p) != r.get("selector_sha256"):
+            probs.append(f"{p} does not match run {r.get('run_id')}")
+    if staged.parent.name != r.get("run_id"):
+        probs.append(f"{staged} is not in run {r.get('run_id')}")
+    if r.get("checkpoint_sha256") != ckpt_sha():
+        probs.append("A's checkpoint changed since the run")
+    if not probs:
+        try:
+            validate_export(dst, A_RECIPE)
+        except SystemExit as e:
+            probs.append(str(e))
+    return probs
+
+
+def _rebuild_a() -> None:
+    props_a()
+    run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
+    run_dir = OUT / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    staged = run_dir / A_STAGED_NAME
+    train(
+        argparse.Namespace(
+            out=str(staged), exclude=None, eval_game=ALLOWLIST[0], knockouts=A_RECIPE
+        )
+    )
+    dst = a_selector()
+    # withdraw the old record first: no record may name a file that is about to change
+    if a_complete().exists():
+        a_complete().replace(
+            a_complete().with_name(f"{a_complete().name}.superseded_{run_id}")
+        )
+    if dst.exists():
+        shutil.copyfile(dst, dst.with_name(f"{dst.name}.superseded_{run_id}"))
+    tmp = dst.with_name(f"{dst.name}.{run_id}.tmp")
+    shutil.copyfile(staged, tmp)
+    os.replace(tmp, dst)
+    if sg.sha256_file(dst) != sg.sha256_file(staged):
+        fail(f"ABORT {dst} does not match the staged export")
+    sg.write_json_atomic(
+        a_complete(),
+        {
+            "run_id": run_id,
+            "selector": str(dst),
+            "selector_sha256": sg.sha256_file(dst),
+            "selector_source": str(staged),
+            "recipe": "window_ko",
+            "size_unknown": True,
+            "checkpoint_sha256": ckpt_sha(),
+            "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+        },
+    )
+    probs = verify_a_problems()
+    if probs:
+        a_complete().replace(
+            a_complete().with_name(f"{a_complete().name}.failed_{run_id}")
+        )
+        fail("ABORT A's published selector does not verify: " + "; ".join(probs))
+    log(f"PUBLISHED {dst} from run {run_id}")
+
+
+def validate_export(npz: Path, knockouts) -> None:
+    """Load the export with the product's loader and check its feature mask is the recipe's."""
+    import numpy as np
+
+    from training.world_model.selector_features import feature_mask
+    from video_grouper.inference.ball_selector import load_selector
+
+    net = load_selector(npz)
+    want = np.asarray(feature_mask(list(knockouts)), bool)
+    keep = np.asarray(net.keep, bool)
+    if (
+        len(keep) < len(want)
+        or not np.array_equal(keep[: len(want)], want)
+        or keep[len(want) :].any()
+    ):
+        fail(
+            f"ABORT {npz}: exported keep mask does not match knockouts {list(knockouts)}"
+        )
+
+
+def train(a):
+    gs = games()
+    ck = ckpt_sha()
+    out = Path(a.out)
+    if out.exists():
+        fail(f"ABORT {out} exists: every training writes a fresh path")
+    if a.exclude is not None and a.exclude not in ALLOWLIST:
+        fail(f"ABORT --exclude {a.exclude} is not an allowlisted game")
+    if a.eval_game not in ALLOWLIST or a.eval_game == a.exclude:
+        fail(f"ABORT --eval-game {a.eval_game} must be a training game of this run")
+    pairs = []
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for gid, gdir, _n in gs:
+        if gid == a.exclude:
+            continue
+        dump, lab = OUT / f"cands_{gid}.pkl", OUT / f"sel_labels_{gid}_humanonly.json"
+        rec = OUT / f"props_{gid}.inputs.json"
+        if not (dump.exists() and lab.exists() and rec.exists()):
+            fail(
+                f"PRECONDITION FAILED: {dump.name} / {lab.name} / {rec.name} missing (run props)",
+                3,
+            )
+        if json.loads(rec.read_text(encoding="utf-8")).get("checkpoint_sha256") != ck:
+            fail(f"ABORT {gid}: candidates were made with another checkpoint")
+        probs = produced_problems(gid, dump)
+        if probs:
+            fail(f"ABORT {gid}: {dump.name}: " + "; ".join(probs))
+        check_labels_rederived(gid, gdir, dump, lab, out.parent)
+        pairs.append(f"{dump};{lab}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    allow = out.with_name(out.stem + ".allowlist.json")
+    sg.write_json_atomic(allow, {"games": list(ALLOWLIST)})
+    pt = out.with_suffix(".pt")
+    env = {"CUDA_VISIBLE_DEVICES": ""}
+    ko = ["--knockouts", *a.knockouts] if a.knockouts else []
+    fold = ["--exclude-game", a.exclude] if a.exclude else []
+    run(
+        [
+            "training.cli.kill_test_selector",
+            "--train",
+            *pairs,
+            "--eval",
+            str(OUT / f"cands_{a.eval_game}.pkl"),
+            "--save-net",
+            str(pt),
+            "--require-human-only",
+            # the product's ball_select passes no blob size to the selector by default
+            # (select_use_blob_size=False): train on what it will see
+            "--size-unknown",
+            "--allowlist",
+            str(allow),
+            *fold,
+            *ko,
+        ],
+        f"train_{out.stem}",
+        env,
+        logdir=out.parent,
+    )
+    tmp = out.with_name(out.stem + ".tmp.npz")
+    run(
+        ["training.cli.export_ball_selector", "--pt", str(pt), "--out", str(tmp)],
+        f"export_{out.stem}",
+        env,
+        logdir=out.parent,
+    )
+    validate_export(tmp, a.knockouts)
+    # the trainer's own record of the bytes it trained on (one read each), not a re-hash here
+    inputs = json.loads(Path(str(pt) + ".inputs.json").read_text(encoding="utf-8"))
+    if sorted(inputs["games"]) != sorted(g for g in ALLOWLIST if g != a.exclude):
+        fail(f"ABORT {out}: trained on {sorted(inputs['games'])}, not the fold's games")
+    labels = {g: v["labels_sha256"] for g, v in inputs["games"].items()}
+    dumps = {g: v["dump_sha256"] for g, v in inputs["games"].items()}
+    tmp.replace(out)
+    sg.write_json_atomic(
+        out.with_name(out.stem + ".record.json"),
+        {
+            "npz_sha256": sg.sha256_file(out),
+            "checkpoint_sha256": ck,
+            "excluded": a.exclude,
+            "knockouts": list(a.knockouts),
+            "games": sorted(labels),
+            "labels_sha256": labels,
+            "dumps_sha256": dumps,
+            "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+        },
+    )
+    log(f"DONE train {out} (excluded {a.exclude}, knockouts {a.knockouts or 'none'})")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=("props", "train", "rebuild", "verify"))
+    ap.add_argument("--arm", choices=("A", "B"), default="B")
+    ap.add_argument("--exclude", default=None)
+    ap.add_argument("--out", default=None, help="train: a fresh .npz path (required)")
+    ap.add_argument("--eval-game", default=None)
+    # feature families dropped in training AND at inference (the exported keep mask); 'window' =
+    # cont_p1/m1/p2/m2, which on labelled-frame-only dumps measure the next LABELLED frame
+    # (2026-12-05, recipe rule in EXP-BALL-79)
+    ap.add_argument("--knockouts", nargs="*", default=[])
+    a = ap.parse_args()
+    set_arm(a.arm)
+    if a.mode == "props":
+        props() if a.arm == "B" else props_a()
+    elif a.mode == "verify":
+        if a.arm != "A":
+            ap.error("verify here is arm A's (arm B: b_arm.py verify)")
+        probs = verify_a_problems()
+        if probs:
+            fail("PRECONDITION FAILED: A's selector: " + "; ".join(probs), 3)
+        log(
+            f"VERIFY ok: {json.loads(a_complete().read_text(encoding='utf-8'))['run_id']}"
+        )
+    elif a.mode == "rebuild":
+        if a.arm != "A":
+            ap.error("rebuild is arm A's (arm B is chosen and published by b_arm.py)")
+        rebuild_a()
+    else:
+        if not a.out or not a.eval_game:
+            ap.error("train needs --out and --eval-game")
+        train(a)

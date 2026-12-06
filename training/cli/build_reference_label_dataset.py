@@ -176,8 +176,13 @@ def main() -> None:
     ap.add_argument(
         "--direct-labels",
         action="store_true",
-        help="--detections-dir files are already-linked labels (clean_label_proposals link): "
-        "use them as-is, no whole-game reference_model track, no thinning",
+        help="the default (kept for existing scripts): --detections-dir files are "
+        "already-linked labels (clean_label_proposals link --verdicts), used as-is",
+    )
+    ap.add_argument(
+        "--allow-reference-track",
+        action="store_true",
+        help=dd.ALLOW_REFERENCE_TRACK_HELP,
     )
     ap.add_argument(
         "--mask-line-margin-balls",
@@ -192,6 +197,14 @@ def main() -> None:
         help="extend the end lines under the far-margin lift instead of rotating them (EXP-MASK-1)",
     )
     args = ap.parse_args()
+    if args.direct_labels and args.allow_reference_track:
+        raise SystemExit("--direct-labels and --allow-reference-track are exclusive")
+    if not args.detections_dir and not args.allow_reference_track:
+        raise SystemExit(
+            "a human-only build reads linked labels from --detections-dir (clean_label_proposals "
+            "link --verdicts); without it the build would use the reference tool's detections, "
+            "which needs --allow-reference-track (output NON_CLEAN)"
+        )
 
     holdout, val = set(args.holdout), set(args.val)
     det_dir = Path(args.detections_dir) if args.detections_dir else None
@@ -221,12 +234,14 @@ def main() -> None:
         flush=True,
     )
 
+    excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
         cfgs,
         base_stride=args.base_stride,
         max_per_game=args.max_per_game,
         report=True,
-        direct=args.direct_labels,
+        exclusions=excl,
+        allow_reference_track=args.allow_reference_track,
     )
     if not games:
         raise SystemExit("no games produced labels")
@@ -246,6 +261,8 @@ def main() -> None:
         geo_channel=args.geo_channel,
         mask_line_margin_balls=args.mask_line_margin_balls,
         mask_clip_far_wedge=args.mask_clip_far_wedge,
+        excluded_targets=excl.summary(),
+        provenance=dd.NON_CLEAN if args.allow_reference_track else dd.CLEAN,
     )
     print("\nDATASET:", summary, flush=True)
 

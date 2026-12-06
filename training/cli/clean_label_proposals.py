@@ -31,9 +31,11 @@ detector at native resolution or upscaled (``--scale``). Run on the GPU box (vid
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import math
+import os
 import time
 from collections import Counter
 from pathlib import Path
@@ -55,26 +57,18 @@ def load_game(game_dir: Path) -> dict:
     return gj
 
 
-def human_gt(game_dir: Path, offsets: dict[str, int]):
+def human_gt(game_dir: Path, offsets: dict[str, int], exclusions=None):
     """``(balls {g: (x, y)}, novis {g})`` from ``ball_labels.jsonl`` rows with ``src == "human"``
-    only — model-sourced rows are never used, as GT or as training input."""
-    balls: dict[int, tuple[float, float]] = {}
-    novis: set[int] = set()
+    only — model-sourced rows are never used, as GT or as training input. The shared loader
+    applies the exclusion list (DECISIONS 2026-12-05 (g))."""
+    ex = exclusions if exclusions is not None else dd.default_exclusions()
     p = game_dir / "ball_labels.jsonl"
     if not p.exists():
-        return balls, novis
-    for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-        if not ln.strip():
-            continue
-        o = json.loads(ln)
-        if "_meta" in o or o.get("src") != "human" or o.get("seg") not in offsets:
-            continue
-        g = offsets[o["seg"]] + int(o["f"])
-        if o.get("a") == "ball" and o.get("p") is not None:
-            balls[g] = (float(o["p"][0]), float(o["p"][1]))
-        elif o.get("a") in ("not_visible", "out_of_play"):
-            novis.add(g)
-    return balls, novis
+        ex.require_no_entries(load_game(game_dir)["game_id"])
+        return {}, set()
+    return dd.load_human_labels(
+        p, offsets, src="human", exclusions=ex, game_id=load_game(game_dir)["game_id"]
+    )
 
 
 def depth_band(xy, edges) -> str:
@@ -108,6 +102,37 @@ def tiles(rect, tile: int, overlap: int):
 # ---------------------------------------------------------------------------
 
 
+def weights_sha256(weights: str | None) -> str | None:
+    """sha256 of a weights file, or of a directory (sorted relative names, then bytes)."""
+    if not weights:
+        return None
+    p = Path(weights)
+    h = hashlib.sha256()
+    if p.is_dir():
+        for f in sorted(q for q in p.rglob("*") if q.is_file()):
+            h.update(f.relative_to(p).as_posix().encode())
+            h.update(f.read_bytes())
+    else:
+        h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def library_weights_record(weights, sha_before, labeler, **kw) -> dict:
+    """Producer record for a labeler whose library loads ``weights`` itself: hashed before and
+    after the load (the bytes cannot be hashed on the library's own read), refused if they
+    differ."""
+    if weights_sha256(weights) != sha_before:
+        raise SystemExit(f"{weights}: changed while the model loaded")
+    return {
+        "labeler": labeler,
+        "weights": str(weights) if weights else None,
+        "weights_sha256": sha_before,
+        # no weights: the library's own COCO-pretrained default
+        "pretrained_default": not weights,
+        **kw,
+    }
+
+
 class RFDETRLabeler:
     """COCO-pretrained RF-DETR ("sports ball" class), or a fine-tuned checkpoint
     (``weights``; every class counts as ball). ``variant`` = rfdetr class suffix."""
@@ -124,6 +149,7 @@ class RFDETRLabeler:
 
         cls = getattr(rfdetr, f"RFDETR{variant}")
         kw = {"device": device} if device else {}
+        sha = weights_sha256(weights)
         if weights:
             self.model = cls(pretrain_weights=weights, **kw)
             self.ball_ids = None
@@ -131,6 +157,15 @@ class RFDETRLabeler:
             self.model = cls(**kw)
             self.ball_ids = {k for k, v in COCO_CLASSES.items() if v == "sports ball"}
         self.floor = floor
+        self.provenance = library_weights_record(
+            weights,
+            sha,
+            "rfdetr",
+            variant=variant,
+            floor=floor,
+            device=str(getattr(self.model, "device", device)),
+            library_version=getattr(rfdetr, "__version__", None),
+        )
 
     def detect(self, imgs):
         dets = self.model.predict(list(imgs), threshold=self.floor)
@@ -169,6 +204,7 @@ class DFINELabeler:
         )
 
         src = weights or "ustc-community/dfine-small-coco"
+        sha = weights_sha256(weights)
         self.torch = torch
         self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.proc = AutoImageProcessor.from_pretrained(src)
@@ -180,6 +216,14 @@ class DFINELabeler:
             None if weights else {int(k) for k, v in id2.items() if v == "sports ball"}
         )
         self.floor = floor
+        self.provenance = library_weights_record(
+            weights,
+            sha,
+            "dfine",
+            source=src,
+            floor=floor,
+            device=self.dev,
+        )
 
     def detect(self, imgs):
         imgs = list(imgs)
@@ -203,6 +247,158 @@ class DFINELabeler:
                         ((a + c) / 2, (b + e) / 2, float(s), float(max(c - a, e - b)))
                     )
             out.append(rows)
+        return out
+
+
+YOLOX_INPUT = (
+    640  # product 560 px tiles are resized to this (a far ball stays about 5 px)
+)
+
+
+def build_yolox(blob: bytes | None = None, *, trained: bool, name: str = ""):
+    """YOLOX-Tiny (the official ``yolox`` package, Apache-2.0) with ONE class, ball.
+
+    ``blob``: the checkpoint's bytes (the caller hashes the same bytes). ``trained``: a
+    checkpoint from ``detr_arms train-yolox``, which must match every tensor; otherwise the
+    official COCO ``yolox_tiny.pth``, of which every tensor whose shape matches is loaded (the
+    80-class head's class branch is not). Returns ``(model, info)``."""
+    import io  # noqa: PLC0415
+
+    import torch  # noqa: PLC0415
+    from yolox.exp import get_exp  # noqa: PLC0415
+
+    exp = get_exp(None, "yolox-tiny")
+    exp.num_classes = 1
+    model = exp.get_model()
+    info: dict = {"exp": "yolox-tiny", "num_classes": 1}
+    if blob is not None:
+        ck = torch.load(io.BytesIO(blob), map_location="cpu", weights_only=False)
+        sd = ck.get("model", ck)
+        own = model.state_dict()
+        keep = {k: v for k, v in sd.items() if k in own and own[k].shape == v.shape}
+        skipped = sorted(set(own) - set(keep))
+        if trained and (skipped or len(keep) != len(sd)):
+            raise SystemExit(f"{name}: tensors do not match YOLOX-Tiny/1 exactly")
+        model.load_state_dict(keep, strict=False)
+        info |= {"init": name, "loaded": len(keep), "not_loaded": skipped}
+        if trained:
+            info["meta"] = ck.get("meta")
+    return model, info
+
+
+def yolox_checkpoint(
+    weights: str, allow_partial: bool = False
+) -> tuple[bytes, str, bool]:
+    """A finished ``train-yolox`` checkpoint's bytes, sha256 and ``partial`` flag, read once.
+    Refuses a file that its run's completion record (``train_log.json`` beside it,
+    ``complete``) does not name, and a smoke-subset or time-capped run (``partial``) unless
+    ``allow_partial``."""
+    w = Path(weights)
+    log_path = w.parent / "train_log.json"
+    if not log_path.exists():
+        raise SystemExit(
+            f"{w}: no train_log.json beside it; not a finished train-yolox run"
+        )
+    log = json.loads(log_path.read_text(encoding="utf-8"))
+    blob = w.read_bytes()
+    sha = hashlib.sha256(blob).hexdigest()
+    if not log.get("complete") or log.get("best_sha256") != sha:
+        raise SystemExit(f"{w}: not the checkpoint its finished run recorded")
+    partial = log.get("partial")
+    if partial is None:
+        raise SystemExit(f"{w}: its run record does not say whether it is partial")
+    if partial and not allow_partial:
+        raise SystemExit(
+            f"{w}: a smoke-subset or time-capped run (partial); not a production proposer "
+            "(--allow-partial-checkpoint to use it anyway)"
+        )
+    return blob, sha, bool(partial)
+
+
+class YOLOXLabeler:
+    """A YOLOX-Tiny ball model trained by ``detr_arms train-yolox`` (one class, ball). Takes
+    square tiles of one size (the product's 560 px), resized to ``YOLOX_INPUT``."""
+
+    def __init__(
+        self,
+        floor: float,
+        weights: str | None,
+        device: str | None = None,
+        allow_partial: bool = False,
+    ):
+        import torch  # noqa: PLC0415
+
+        if not weights:
+            raise SystemExit(
+                "the yolox labeler needs --weights (a train-yolox checkpoint)"
+            )
+        if device is None and not torch.cuda.is_available():
+            # never fall back to the CPU silently: a dump's timing and run plan assume the GPU
+            raise SystemExit("the yolox labeler found no CUDA device")
+        self.torch = torch
+        self.dev = device or "cuda"
+        blob, sha, partial = yolox_checkpoint(weights, allow_partial)
+        self.model, info = build_yolox(blob, trained=True, name=weights)
+        self.model.to(self.dev).eval()
+        self.floor = floor
+        tm = (info.get("meta") or {}).get("tile_manifest") or {}
+        self.tile_px = int(tm.get("tile", 0))
+        self.input_px = int((info.get("meta") or {}).get("input", 0))
+        if self.input_px != YOLOX_INPUT or not self.tile_px:
+            raise SystemExit(
+                f"{weights}: trained at input {self.input_px} on {self.tile_px} px tiles; "
+                f"this labeler serves input {YOLOX_INPUT}"
+            )
+        self.provenance = {
+            "weights": str(weights),
+            "weights_sha256": sha,
+            "partial_checkpoint": partial,
+            "partial_allowed": allow_partial,
+            "train_meta": info.get("meta"),
+            "input": YOLOX_INPUT,
+            "device": self.dev,
+        }
+
+    def detect(self, imgs):
+        import cv2  # noqa: PLC0415
+
+        out = []
+        if not imgs:
+            return out
+        shapes = {im.shape for im in imgs}
+        if len(shapes) != 1 or imgs[0].shape[0] != imgs[0].shape[1]:
+            raise SystemExit(
+                f"yolox labeler needs square tiles of one size, got {shapes}"
+            )
+        s = YOLOX_INPUT / imgs[0].shape[0]
+        # YOLOX (legacy=False) takes BGR 0-255 floats, no mean/std; INTER_LINEAR as in training
+        x = np.stack(
+            [
+                cv2.resize(
+                    cv2.cvtColor(im, cv2.COLOR_RGB2BGR),
+                    (YOLOX_INPUT, YOLOX_INPUT),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+                for im in imgs
+            ]
+        ).transpose(0, 3, 1, 2)
+        with self.torch.no_grad():
+            o = self.model(self.torch.from_numpy(x).float().to(self.dev)).cpu().numpy()
+        for p in o:  # [anchors, cx cy w h obj cls]
+            sc = p[:, 4] * p[:, 5]
+            keep = np.flatnonzero(sc >= self.floor)
+            keep = keep[np.argsort(-sc[keep])][:300]
+            out.append(
+                [
+                    (
+                        float(p[k, 0] / s),
+                        float(p[k, 1] / s),
+                        float(sc[k]),
+                        float(max(p[k, 2], p[k, 3]) / s),
+                    )
+                    for k in keep
+                ]
+            )
         return out
 
 
@@ -301,6 +497,9 @@ class GDINOLabeler(_HFTextLabeler):
 LABELERS = {
     "rfdetr": lambda floor, w=None, v="Base": RFDETRLabeler(floor, w, v),
     "dfine": lambda floor, w=None, v=None: DFINELabeler(floor, w),
+    "yolox": lambda floor, w=None, v=None, allow_partial=False: YOLOXLabeler(
+        floor, w, allow_partial=allow_partial
+    ),
     "owlv2": lambda floor, w=None, v=None: OWLv2Labeler(
         "google/owlv2-base-patch16-ensemble", floor
     ),
@@ -439,21 +638,62 @@ def cmd_propose(a) -> None:
         if a.max_frames:
             frames = frames[: a.max_frames]
     out = Path(a.out)
+    meta_path = Path(str(out) + ".meta.json")
+    lab = LABELERS[a.labeler](
+        a.floor,
+        a.weights,
+        a.variant,
+        **({"allow_partial": True} if a.allow_partial_checkpoint else {}),
+    )
+    if getattr(lab, "tile_px", None) and (a.tile != lab.tile_px or a.scale != 1.0):
+        # train/serve parity: cut the tiles the model was trained on, at scale 1
+        raise SystemExit(
+            f"--tile {a.tile} --scale {a.scale}: this model was trained on {lab.tile_px} px "
+            "tiles at scale 1"
+        )
+    # what produced this file; a resume must match it exactly, and consumers check it
+    meta = {
+        "schema": "proposals/1",
+        "game_id": gj["game_id"],
+        "labeler": a.labeler,
+        "variant": a.variant,
+        # the model and the tiles it was run on
+        "producer": (
+            None
+            if getattr(lab, "provenance", None) is None
+            else lab.provenance
+            | {"tile": a.tile, "overlap": a.overlap, "scale": a.scale}
+        ),
+        "args": {k: v for k, v in vars(a).items() if k not in ("out",)},
+        "n_frames": len(frames),
+        "complete": False,
+    }
     done: set[int] = set()
-    if out.exists():  # resumable
-        for ln in out.read_text().splitlines():
-            if ln.strip():
-                r = json.loads(ln)
-                if "_frame" in r:
-                    done.add(int(r["_frame"]))
+    if out.exists():  # resumable, only by the same producer with the same arguments
+        old = (
+            json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta_path.exists()
+            else None
+        )
+        if old is None:
+            if a.labeler == "yolox":
+                raise SystemExit(f"{out} has no {meta_path.name}; it cannot be resumed")
+            # an older dump with no producer record (e.g. a gate item started before records
+            # existed): resumable, but never certified as produced by this run
+            meta |= {"legacy_resumed": True, "producer": None}
+        else:
+            check_resumable(out, old, meta)
+            meta["legacy_resumed"] = old.get("legacy_resumed", False)
+        done = _resume_whole_frames(out)
+    meta_path.write_text(json.dumps(meta, indent=1))
     todo = [g for g in frames if g not in done]
     print(
         f"{gj['game_id']}: {len(frames)} frames ({len(done)} done) labeler={a.labeler}",
         flush=True,
     )
     if not todo:
+        _finish_proposals(out, meta_path, meta, frames)
         return
-    lab = LABELERS[a.labeler](a.floor, a.weights, a.variant)
     verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
     rect = field_band_rect(gj["field_polygon"], w, h)
@@ -524,6 +764,76 @@ def cmd_propose(a) -> None:
         f"done {n} frames in {time.time() - t0:.0f}s ({len(tl)} tiles/frame)",
         flush=True,
     )
+    _finish_proposals(out, meta_path, meta, frames)
+
+
+def _resume_key(m: dict) -> dict:
+    """The fields a resumed dump's producer record must match."""
+    return {k: v for k, v in m.items() if k not in ("complete", "jsonl_sha256")}
+
+
+def check_resumable(out: Path, old: dict, meta: dict) -> None:
+    """Refuse to resume ``out`` (producer record ``old``) under ``meta`` unless the producer
+    and arguments match and, when ``old`` records a completed file's sha256, the bytes are
+    still exactly that file: a finished dump whose bytes changed is never re-certified."""
+    if not resume_matches(old, meta):
+        raise SystemExit(f"{out} was written by another producer or other arguments")
+    if old.get("complete") or old.get("jsonl_sha256"):
+        if hashlib.sha256(out.read_bytes()).hexdigest() != old.get("jsonl_sha256"):
+            raise SystemExit(
+                f"{out} changed since its completion record; it cannot be resumed"
+            )
+
+
+def resume_matches(old: dict, meta: dict) -> bool:
+    """Whether a dump whose producer record is ``old`` may be resumed by a run whose record
+    is ``meta``. ``legacy_resumed`` absent means False on both sides: a fresh run's record does
+    not carry it, so comparing it on one side only refused every normal resume."""
+    flag = bool(old.get("legacy_resumed", False))
+    return _resume_key({"legacy_resumed": False} | old) == _resume_key(
+        {"legacy_resumed": False} | meta | {"legacy_resumed": flag}
+    )
+
+
+def _resume_whole_frames(out: Path) -> set[int]:
+    """Truncate ``out`` after its last ``_frame`` marker (a frame cut off mid-write, including
+    a final line cut off mid-JSON) and return the frames already done. A corrupt line before
+    the last marker is not a crash artefact: refuse."""
+    lines = out.read_text(encoding="utf-8").splitlines()
+    parsed: list[dict | None] = []
+    for ln in lines:
+        try:
+            parsed.append(json.loads(ln) if ln.strip() else {})
+        except json.JSONDecodeError:
+            parsed.append(None)
+    last = max((i for i, r in enumerate(parsed) if r and "_frame" in r), default=-1)
+    bad = [i for i, r in enumerate(parsed[: last + 1]) if r is None]
+    if bad:
+        raise SystemExit(f"{out}: unreadable line(s) {bad[:5]} among finished frames")
+    if last < len(lines) - 1:
+        print(
+            f"{out}: dropping {len(lines) - 1 - last} partial-frame line(s)", flush=True
+        )
+        out.write_text("".join(f"{ln}\n" for ln in lines[: last + 1]), encoding="utf-8")
+    return {int(r["_frame"]) for r in parsed[: last + 1] if r and "_frame" in r}
+
+
+def _finish_proposals(out: Path, meta_path: Path, meta: dict, frames) -> None:
+    """Completion record: every requested frame has its marker; the file's sha256 (hashed from
+    the bytes checked). Written last, atomically; consumers require ``complete``."""
+    blob = out.read_bytes()
+    marked = {
+        int(json.loads(ln)["_frame"])
+        for ln in blob.decode("utf-8").splitlines()
+        if ln.strip() and "_frame" in ln
+    }
+    lacking = set(frames) - marked
+    if lacking:
+        raise SystemExit(f"{out}: {len(lacking)} requested frames have no marker")
+    meta |= {"complete": True, "jsonl_sha256": hashlib.sha256(blob).hexdigest()}
+    tmp = meta_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta, indent=1))
+    os.replace(tmp, meta_path)
 
 
 def load_props(path: Path, offsets: dict[str, int], field: str = "conf"):
@@ -1103,9 +1413,15 @@ def in_play_ranges(gj: dict, ko_guard_s: float) -> list[tuple[int, int]]:
         )
     fps = float(gj.get("fps") or 20.0)
     guard = int(round(ko_guard_s * fps))
-    return [
-        (lo + guard, hi) for lo, hi in dd.active_play_ranges(gj["segments"], halves)
-    ]
+    ranges = dd.active_play_ranges(gj["segments"], halves)
+    if len(ranges) != 2:
+        # a half whose start or end names a segment not in this game is dropped by the
+        # resolver; losing a half silently is not allowed
+        raise SystemExit(
+            f"{gj['game_id']}: {len(ranges)} of the 2 human-set halves resolve to frames "
+            "(a phase names a segment not in this game?); refusing"
+        )
+    return [(lo + guard, hi) for lo, hi in ranges]
 
 
 def filter_in_play(
@@ -1199,7 +1515,11 @@ def link_bursts(
 
 
 def apply_verdicts(
-    labels: dict, set_dirs: list[Path], gj: dict, human_frames: set[int]
+    labels: dict,
+    set_dirs: list[Path],
+    gj: dict,
+    human_frames: set[int],
+    excl: dd.TargetExclusions | None = None,
 ):
     """Fold a person's review (one or more ``review-set`` dirs) into linked labels. Every
     label must have been reviewed: each queued frame needs a verdict, and a label survives only
@@ -1207,16 +1527,35 @@ def apply_verdicts(
     ``human``). "No game ball", out of play, obscured and decoy-only verdicts remove it. Frames
     covered by the game's own human GT get no label here (the dataset builder reads that GT).
     Hard-fails if any label was never reviewed, a queued frame has no verdict, or a reviewed
-    frame is not produced by this run: no machine label reaches training unseen."""
+    frame is not produced by this run: no machine label reaches training unseen.
+
+    A review set holds only a person's verdicts. A row that is not (``source`` other than
+    ``human``, or none) stops the run rather than being dropped: in a set made for review it
+    means the set itself is wrong (DECISIONS 2026-12-05 (g), overnight decisions).
+    """
+    excl = excl if excl is not None else dd.default_exclusions()
     queued: set[int] = set()
     verdict: dict[int, dict] = {}
+    set_of: dict[int, str] = {}
+    withdrawn: set[int] = (
+        set()
+    )  # verdicts the exclusion list removes: no label, not unreviewed
     for sd in set_dirs:
         m = json.loads((sd / "manifest.json").read_text())
         if m["game_id"] != gj["game_id"]:
             raise SystemExit(f"{sd.name}: verdicts are for {m['game_id']}")
         q = {int(f["frame_idx"]) for f in m["frames"]}
         lp = sd / "labels.json"
-        rows = json.loads(lp.read_text()) if lp.exists() else []
+        rows = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
+        if other := [r for r in rows if r.get("source") != "human"]:
+            raise SystemExit(
+                f"{sd.name}: {len(other)} verdict row(s) are not a person's (source "
+                f"{other[0].get('source')!r}, frame_idx {other[0].get('frame_idx')}); "
+                "refusing to write them as src human"
+            )
+        # a listed verdict (by point or by time) copied into this set is not a verdict here
+        kept = excl.filter_set_clicks(*excl.set_identity(sd, m), rows)
+        withdrawn |= {int(r["frame_idx"]) for r in rows if r not in kept}
         v = {int(r["frame_idx"]): r for r in rows}
         if missing := sorted(q - set(v)):
             raise SystemExit(f"{sd.name}: {len(missing)} queued frames have no verdict")
@@ -1224,6 +1563,7 @@ def apply_verdicts(
             raise SystemExit(f"{sd.name}: {len(dup)} frames reviewed in two sets")
         queued |= q
         verdict |= {g: v[g] for g in q}
+        set_of |= dict.fromkeys(q, m.get("set", sd.name))
     if extra := sorted(queued - set(labels)):
         raise SystemExit(
             f"{len(extra)} reviewed frames not produced by this link run "
@@ -1241,8 +1581,17 @@ def apply_verdicts(
             st["human_gt_frame"] += 1
             continue
         r = verdict[g]
+        if g in withdrawn:
+            st["verdict_excluded"] += 1
+            continue
         if r["action"] == "ball" and r.get("x") is not None:
-            out[g], src[g] = (float(r["x"]), float(r["y"]), 1.0), "human"
+            if not r.get("submitted_at"):
+                raise SystemExit(
+                    f"{set_of[g]} frame {g}: the ball verdict has no submitted_at; "
+                    "refusing a label with no recorded verdict"
+                )
+            out[g] = (float(r["x"]), float(r["y"]), 1.0)
+            src[g] = {"set": set_of[g], "ts": r["submitted_at"]}
             st["verdict_ball"] += 1
         else:
             st[f"verdict_drop_{r['action']}"] += 1
@@ -1277,11 +1626,19 @@ def cmd_link(a) -> None:
         "ko_guard_frames": dropped,
         "ko_guard_labels": len(all_labels) - len(labels),
     }
-    src = dict.fromkeys(labels, "auto")
+    # rows without a person's verdict are written as src "auto" with no verdict: every target
+    # builder refuses them (dd.load_confirmed_labels); they are for review-set, not training
+    src: dict = dict.fromkeys(labels)
     if a.verdicts:
-        balls, novis = human_gt(game_dir, offs)
+        excl = dd.TargetExclusions()
+        balls, novis = human_gt(game_dir, offs, excl)
+        # a listed frame (or a frame of a copy of a listed verdict) carries no label: drop it
+        # before the review check, since a set made before the list skipped it as human
+        listed = excl.listed_frames(offs)
+        st = st | {"listed_frame_labels": sum(g in listed for g in labels)}
+        labels = {g: v for g, v in labels.items() if g not in listed}
         labels, src, vst = apply_verdicts(
-            labels, [Path(d) for d in a.verdicts], gj, set(balls) | novis
+            labels, [Path(d) for d in a.verdicts], gj, set(balls) | novis, excl
         )
         st = st | vst
     dst = Path(a.out)
@@ -1297,7 +1654,8 @@ def cmd_link(a) -> None:
                         "x": round(x, 1),
                         "y": round(y, 1),
                         "conf": round(s, 4),
-                        "src": src[g],
+                        "src": "human" if src[g] else "auto",
+                        **({"verdict": src[g]} if src[g] else {}),
                     }
                 )
                 + "\n"
@@ -1449,6 +1807,44 @@ def cmd_restrip(a) -> None:
     print(json.dumps({"set": out.name, "frames": len(m["frames"]), "w": w, "h": h}))
 
 
+def carry_verdicts(old_dir: Path, manifest: dict) -> list[dict]:
+    """A person's verdicts from an earlier set that still apply to ``manifest``'s frames. A
+    verdict carries only on an exact identity match: same game, same hint source, same ``seg``/
+    ``f``, and the hint point within the exclusion list's ``match_px``. Any other frame goes back
+    to unreviewed (a verdict on a different hint is not a verdict on this one)."""
+    old_m = json.loads((old_dir / "manifest.json").read_text(encoding="utf-8"))
+    rows = json.loads((old_dir / "labels.json").read_text(encoding="utf-8"))
+    ex = dd.default_exclusions()
+    rows = ex.filter_set_clicks(*ex.set_identity(old_dir, old_m), rows)
+    if old_m.get("game_id") != manifest["game_id"] or old_m.get(
+        "hint_source"
+    ) != manifest.get("hint_source"):
+        print(f"carry-from {old_dir.name}: other game or hint source; nothing carried")
+        return []
+    tol = dd.default_exclusions().match_px
+    old_f = {int(r["frame_idx"]): r for r in old_m.get("frames", [])}
+    new_f = {int(r["frame_idx"]): r for r in manifest["frames"]}
+    keep, back = [], 0
+    for r in rows:
+        g = int(r["frame_idx"])
+        o, n = old_f.get(g), new_f.get(g)
+        if n is None:
+            continue
+        if (
+            o is not None
+            and (o.get("seg"), o.get("f")) == (n["seg"], n["f"])
+            and math.hypot(o["hint_x"] - n["hint_x"], o["hint_y"] - n["hint_y"]) <= tol
+        ):
+            keep.append(r)
+        else:
+            back += 1
+    if back:
+        print(
+            f"carry-from {old_dir.name}: {back} verdicts on changed hints not carried"
+        )
+    return keep
+
+
 def cmd_review_set(a) -> None:
     """Linked labels -> a set for the far-ball labeler (``annotation_server`` far-label API:
     ``<out-root>/<set>/manifest.json`` + ``strips/f<g>.jpg``). Every far-band label is queued
@@ -1574,12 +1970,11 @@ def cmd_review_set(a) -> None:
                 "context": ctxp,
             }
         )
-    want = {r["frame_idx"]: r for r in recs}
     _write_strips(game_dir, gj, out, recs)
     manifest = {
         "set": set_id,
         "game_id": gj["game_id"],
-        "clip": str(game_dir),
+        "clip": str(game_dir.resolve()),
         "frame_basis": "game.json segments global_offset + f",
         "fps": gj.get("fps"),
         "src_w": w,
@@ -1608,8 +2003,7 @@ def cmd_review_set(a) -> None:
     # a person's earlier verdicts on frames that are still queued carry over (never re-asked)
     carried = 0
     if a.carry_from and (Path(a.carry_from) / "labels.json").exists():
-        old = json.loads((Path(a.carry_from) / "labels.json").read_text())
-        keep = [r for r in old if int(r["frame_idx"]) in want]
+        keep = carry_verdicts(Path(a.carry_from), manifest)
         if keep:
             (out / "labels.json").write_text(json.dumps(keep, indent=2))
         carried = len(keep)
@@ -1690,7 +2084,15 @@ def main() -> None:
     p.add_argument("--span-lo", type=int, default=0)
     p.add_argument("--span-hi", type=int, default=10**9)
     p.add_argument(
-        "--weights", default=None, help="fine-tuned checkpoint (rfdetr / dfine arms)"
+        "--weights",
+        default=None,
+        help="fine-tuned checkpoint (rfdetr / dfine / yolox arms)",
+    )
+    p.add_argument(
+        "--allow-partial-checkpoint",
+        action="store_true",
+        help="yolox: accept a smoke-subset or time-capped train-yolox run (recorded in the "
+        "dump's producer record; never for a decision run)",
     )
     p.add_argument(
         "--variant", default="Base", help="rfdetr size: Nano/Small/Medium/Base"

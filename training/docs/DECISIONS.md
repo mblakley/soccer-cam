@@ -79,6 +79,316 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-05 (g): B's training data complies with the clean-provenance rule; 22 untraceable targets are excluded from all future training (Mark)
+
+**The rule (DECISIONS 2026-12-05):** "no model is trained on another model's outputs; a fast
+model is trained on human labels only (hints from a model are allowed only when a person confirms
+them)."
+
+**What the audit found (EXP-PROV-1, checked on the server data).**
+- The 512 linked labels are person verdicts on hints from public pretrained open detectors only.
+- B's 2,489 human-GT targets (2,073 train + 416 val) are person verdicts given on hints from the
+  reference tool's detections and from `hm_reolink_hn2`, a model we trained. Of these:
+  - **281** are exact accepts of a reference-tool hint;
+  - **7** are exact accepts of a hint of unrecorded origin;
+  - the rest were clicked or moved by the person.
+- **22** targets have no surviving review set, so no record of the person's verdict exists beyond
+  the label row itself.
+
+**Mark's ruling:** "Compliant; drop 22 later". Every traceable target was confirmed by a person,
+which meets the rule as written. B and its running gate stay.
+
+**The 22 are excluded from ALL future training**, detector and selector alike. They stay in B
+(already trained); "drop later" means the rows are removed from the games' `ball_labels.jsonl`
+before the next build. The list is committed as `training/data_prep/excluded_targets.json`.
+`assert_no_excluded_targets` hard-fails `build_reference_label_games` (the heatmap store, the
+detector tiles, hard-negative mining) and `build_selector_labels` if any of them appears: same
+game, `seg`/`f`, within 1 px. A builder never filters them silently. Until the rows are dropped,
+those builders refuse the four games below.
+
+| game | review set (no longer on the server) | segment, frame (`seg` / `f`) |
+|---|---|---|
+| `flash__2026.05.09_vs_Cleveland_Force_SC_White_home` (val) | `__diverge` | `RecM09_DST20260509_145111_145610_…2E666587` f4776; `…150111_150611_…2E6576FB` f4876; `…151611_152110_…2E3FA68C` f664; `…152111_152610_…2E3DF60B` f1268; `…153111_153611_…2E3C70C2` f4904; `…153611_154110_…2E417612` f2740; `…154111_154611_…2E8F93F2` f5592, f5594; `…154611_155110_…2E6555DA` f3348; `…160111_160610_…2E670AFC` f1492; `…160611_161110_…2E65A2B9` f2724, f5900 (12) |
+| `heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28` | `__disagree` | `…192300_192759_…2F11D116` f892 (1) |
+| `heat__2026.05.30_vs_Fairport_away` | `__diverge` | `…160139_160638_…2E503049` f2996; `…161139_161638_…2E4FCCC6` f1936; `…162139_162638_…2E5017DE` f2112; `…163639_164138_…2E78518E` f4600; `…165139_165639_…2E788FCD` f1304, f4528; `…170139_170639_…2E785E06` f4312 (7) |
+| `heat__2026.06.04_vs_Irondequoit_away` | `__disagree` | `…192408_192907_…2EBAAEC1` f2324, f2326 (2) |
+
+Full segment names and points: `excluded_targets.json`.
+
+**Addendum (2026-12-05, later; Orchestrator, Mark informed): rows added on the same basis, and
+the exclusion is explicit.**
+
+*More rows, same basis.* Every other row from the four missing sets is added, because none has a
+surviving review record. The list is now 42 rows:
+- the 22 ball targets above;
+- 2 `not_visible` rows (Cleveland Force `__diverge`, seg `…145111_145610_…2E666587` f4768 and
+  f4770). Human-only selector training uses these as negatives;
+- 18 ball rows that never became targets on their own. Each sits 1-2 frames after one of the 22,
+  at the identical point, and shares its frame with a row from a surviving set (`__near`, `__hard`
+  or `__diverge`), which the loader uses (the last row wins). Dropping them changes no target.
+
+The request was for "20 non-ball rows". There are only 2: the 20 came from subtracting the 22
+ball targets from the 42 rows.
+
+Also on one excluded frame (Cleveland f5594) a surviving `__disagree` row holds the same point
+with the same timestamp. After the exclusion that traceable row remains the target there. The
+identical points suggest the missing sets partly duplicate surviving verdicts; this is recorded,
+not acted on.
+
+*Explicit exclusion, not a hard fail on presence.* The per-game `ball_labels.jsonl` stores are
+canonical and append-only and are never edited, so "drop later" is done in code:
+- `TargetExclusions` (`reference_label_dataset.py`) drops the listed rows inside
+  `load_human_labels`. Match: game, set, `seg`, `f`, action and `src`, plus the point within 1 px
+  for a ball.
+- Each dropped row is logged (`EXCLUDED TARGET …`).
+- The list's sha256 and per-game counts go into the build's output:
+  - the heatmap store's `index.json` summary;
+  - the detector tiles' `build_manifest.json`;
+  - the selector labels' `params`;
+  - the mined store's index.
+- It hard-fails if:
+  - the list is missing or unparseable;
+  - a listed row is not found in a game the build loads (the data drifted);
+  - an entry matches more than one row.
+- Every builder of detector or selector targets applies it: `build_reference_label_games` (heatmap
+  store, detector tiles, hard-negative mining) and `build_selector_labels`.
+
+**Correction (2026-12-05, later still; gate steward found it, Orchestrator ruled): one click
+saved twice is one target, and the set name is no longer part of the match.**
+- A listed click is often also saved under a surviving set name, with the same timestamp and the
+  same point. On the 4 games' `ball_labels.jsonl` copies (22:15) that happens for 19 listed rows:
+  Cleveland Force 11 (10 `__near`, 1 `__disagree`), Fairport 05.30 7, Pittsford 05.07 1.
+- Matching on the set name dropped only the listed copy. **The twin passed through, so 19 excluded
+  points were still training targets under the rule above.** The claims "dropping them changes no
+  target" and "that traceable row remains the target" (f5594) were reasoned from set names; both
+  meant a listed point stayed in the targets. They are withdrawn.
+- Ruling (Orchestrator): copies of one target (same game, `seg`, `f`, action, `src`, point within
+  `match_px`) are that one target, so every copy is dropped. Each extra copy is logged
+  `EXCLUDED TARGET DUPLICATE` and counted. Copies that differ from each other by more than
+  `match_px` hard-fail, and so does a row that matches two entries.
+- The match is now game (by its segments), `seg`, `f`, action and `src`, plus the point for a
+  ball. The record adds `rows_dropped_per_game` and `duplicate_rows_per_game`.
+- On the copies, after the change: 42 targets applied, 61 rows dropped, 19 duplicates, and 0
+  listed points left among the targets. Human balls: Cleveland 394, Fairport 05.30 130, Pittsford
+  506, Irondequoit 7.
+- The same review also extended where the list applies:
+  - `load_human_labels` applies the committed list to every caller, evaluation truth included.
+    `eval_detector --json-out` records it.
+  - `train_v4_heatmap` refuses a far-label set on the list.
+  - Consumers refuse an output with no record of the current list, or a record of an older one:
+    the heatmap trainer (store and mined store), `kill_test_selector` (selector labels) and all
+    three `detr_arms` trainers (tiles).
+- A `/code-review` pass on that change found four more routes, now closed:
+  - **Final labels.** Without its listed row, a frame could still take a linked pick or a
+    reference-track pick. A frame that a listed `not_visible` used to suppress could too.
+    `build_reference_label_games` and `build_selector_labels` now drop every final label on a
+    listed frame, whatever its source (`final_labels_dropped_per_game`).
+  - **Far-label sets.** `train_v4_heatmap` and `build_human_crops` read `labels.json` directly.
+    A ball click in a listed game's surviving set, within `match_px` of a listed point, is now
+    dropped; a listed set hard-fails (`set_clicks_dropped_per_game`). Set frames are not
+    matched, because their indices do not reliably map to `seg`/`f`.
+    - On the copied sets this drops 21 clicks: Cleveland 13, Fairport 05.30 7, Pittsford 1.
+    - 20 of them have a listed click's timestamp.
+    - One (Cleveland `__disagree` frame_idx 30308, 07-09) is a later click at a listed point
+      (f664/666, 07-06). It is traceable but dropped anyway: over-exclusion is the safe side
+      (Orchestrator delegated; flagged).
+  - **Pinned stores.** The heatmap trainer checks the index it actually trains on, a pinned
+    `index_vN.json` included. Each mining round and human-crop append now adds its own record,
+    and every one must name the current list. Mined or human-crop items without a record are
+    refused, and so is a bare-list index.
+  - **Unapplied records.** A record must say `applied: true`: a list that was loaded, with no
+    data run through it, is refused.
+- The Review gate (same day) found that a far-label set's game came from its name prefix: a
+  set from a listed game without the prefix passed through unfiltered. Fixed:
+  - A set's game is now the `game_id` of the `game.json` beside its manifest's `clip`, and its
+    name is the manifest's `set`. Either one unresolved hard-fails the build.
+  - Census of all 133 sets on D:\training_data\far_label (copied read-only):
+    - 117 resolve to a game;
+    - `heat_0604_near_close` (Irondequoit 06.04, a listed game, no prefix) had been read
+      unchecked. It holds no copies.
+    - Both trainers read 82 sets each and drop 21 clicks. Per set: Cleveland `__near` 10,
+      `__disagree` 2, `__seg12` 1; Fairport 05.30 `__hard` 7; Pittsford 05.07 `__diverge` 1.
+  - Two sets the trainers read cannot be resolved, so they now stop the build:
+    - `guzzetta__2026.05.07_vs_Pittsford_Mustangs__queue`, whose clip is a raw recording
+      directory with no game.json;
+    - `irondequoit`, a test clip (train_v4_heatmap only).
+    Neither holds a listed point today. Leave them out with `train_v4_heatmap --include-sets`
+    or `build_human_crops --exclude`.
+  - `load_human_labels` now decodes strictly and hard-fails on a malformed row instead of
+    skipping it. The copied games have 0 such rows.
+  - Evaluation truth follows the targets' rule: `eval_detector` and `tile_policy_sim` both drop
+    truth on listed frames. Scoring a frame whose verdict is untraceable is the same risk as
+    training on it.
+- `_meta.match` in the list now states this rule. That changed the list's sha256 (now
+  `1e571e05…`), so every store, tile set and selector-label file built before it is refused
+  until rebuilt.
+
+**Addendum (2026-12-05, overnight; Review gate and Orchestrator, Mark asleep, decided by the
+Orchestrator): every target and every truth point traces to a person's verdict.** The
+Review gate's second pass found more routes, and the Orchestrator found two more:
+- **Linked labels need a recorded verdict (Orchestrator decision).**
+  - `clean_label_proposals link` writes `src: "human"` plus `verdict: {set, ts}` only for a
+    label the person accepted or clicked in a review set. A ball verdict with no
+    `submitted_at` stops the run.
+  - Without `--verdicts`, link writes `src: "auto"` and no verdict.
+  - A `--direct-labels` build (`build_reference_label_dataset`, `detr_arms`) now hard-fails on
+    any row without a recorded verdict. A linked file passed as reference detections
+    hard-fails too.
+  - On the copied sets, all 34 review-link sets carry a time on every verdict.
+  - Existing linked files have no `verdict` field. They are refused until `link --verdicts` is
+    re-run.
+- **Carried verdicts (Orchestrator decision).** `review-set --carry-from` used to copy a
+  verdict by frame number alone. It now carries one only when the game, the hint source, the
+  `seg`/`f` and the hint point (within `match_px`) all match. Otherwise the frame goes back to
+  unreviewed.
+- **Selector labels.** The reference track is interpolated across a dropped frame, and a
+  person's label up to 4 frames away snaps onto the grid. Either could put a label on a
+  listed frame. `build_selector_labels` now drops the label on any listed frame after snapping.
+- **Partial heatmap stores.** `index.partial.json` records the list's sha256 and a digest of
+  each finished game's labels. A resume against another list, or with changed labels, is
+  refused. A record must now carry `per_game`.
+- **Cached and read-direct truth.**
+  - `eval_detector --dump-cands` pickles record the list. `kill_test_selector --eval`,
+    `sweep_tracker`, `compose_verdict` and `static_persistence` check that record.
+  - A pickle from before records is refused (first written as a re-filter; changed below).
+  - `tile_runtime_bench` reads truth through `load_human_labels` and records the list in its
+    `meta.json`; scoring refuses frames with no record.
+  - `world_model/clip_eval` reads a set's clicks through `set_identity` and `filter_set_clicks`.
+- **Copied verdicts with no point.** Each list entry now carries its row's `ts`. A click in a
+  surviving set with the same verdict time is dropped whatever its action. This catches the
+  listed `not_visible` (Cleveland f4770) copied into `__seg12` frame_idx 4768. Both trainers now
+  drop 22 set clicks.
+  - Schema `excluded_targets/3`. The new sha256 refuses everything built before it.
+- **Correction: 2 listed verdicts were still in `ball_labels.jsonl` under another frame** (my
+  own `/code-review` pass led to it).
+  - Cleveland `__seg12` holds the two listed `__diverge` verdicts (ts 07-02T19:06:02.24 and
+    :06.19, identical to the microsecond) under segment `…2E685C2A`: a `not_visible` at f4768
+    and a ball at f4776 [5292.6, 438.3].
+  - The seg/f match missed both, and so did my earlier "0 leaked" check, which used the same
+    match. The ball was a training target and the `not_visible` a negative.
+  - **B's training data included both.** Mark's ruling is unchanged (Orchestrator): B was
+    trained before the ruling and keeps its listed targets ("drop later"). These 2 copies are the
+    same targets, so they are covered by it; future builds drop them.
+  - The two copies sit one segment-hour apart (`__diverge` on `…2E666587` f4770/f4778, `__seg12`
+    on `…2E685C2A` f4768/f4776), so one of the two frame mappings is wrong. That is documented,
+    not resolved (Orchestrator).
+  - The loader now also drops any row of the game whose `ts` equals a listed ISO verdict time,
+    logged `EXCLUDED TARGET TIME COPY` (`time_copies_per_game`: Cleveland 2). Its frame joins
+    the listed frames for final-label drops.
+  - The 21 entries with the integer `ts` 1783890969 (2026-07-12 21:16:09, one bulk write, not a
+    verdict time) are never matched by time. They match by seg/f and point only, as `_meta.ts`
+    states.
+- **Same pass, also closed:**
+  - `link --verdicts` passes each review set's verdicts through `set_identity` and
+    `filter_set_clicks`. A copied listed verdict is withdrawn, not a label; 0 on the 34 copied
+    review-link sets.
+  - `load_confirmed_labels` refuses a verdict whose time is a listed one.
+  - `review-set --carry-from` filters what it carries the same way.
+  - `link --verdicts` drops linked labels on listed frames before its every-label-reviewed
+    check. Sets made before the list skipped those frames as human, and the check would
+    otherwise stop the re-run.
+  - `build_selector_labels` drops a label within the snapper's `GOLD_TOL` (4 frames) of a listed
+    frame, not only on it: grid and listed frames rarely coincide.
+  - A candidate dump with no exclusion record is refused, not re-filtered. A guard never warns
+    and continues.
+  - **Partly overruled (Orchestrator, same night): evaluation may opt in to legacy dumps.**
+    - Training builders keep refusing them (`build_selector_labels --dump`).
+    - The `eval_detector --dump-cands` readers take `--legacy-refilter`: `kill_test_selector
+      --eval`, `sweep_tracker`, `compose_verdict` and `static_persistence`.
+    - With the flag, a dump with no record has its truth re-filtered against every listed ball
+      point (within `match_px`; copies of a listed verdict carry its point). A `LEGACY` JSON
+      line records the list's sha256, the truth counts and the drops per listed game.
+    - A stabilized legacy dump is refused even with the flag: its truth was shifted off the
+      listed raw pixels. A dump with a stale record is refused whatever the flag.
+    - Without the flag, nothing changes: the dump is refused.
+    - The full-game candidate dumps (`dump_game_candidates`: the gate's 008d/008e tile dumps,
+      read by `tile_policy_sim` and `roi_tracking_sim`) hold no truth. Their truth comes from
+      `load_human_labels`, which filters it, so this check never applied to them.
+    - `clip_eval` and `tile_runtime_bench` read no dumps.
+  - Review-set manifests record the clip as an absolute path.
+- On the copies after this: 61 rows and 2 time copies dropped from the four games, 0 rows left
+  with a listed verdict time, and 22 far-label set clicks dropped.
+- **Hardening.**
+  - The list's `match_px` and points must be finite, and `match_px` must be positive.
+  - A segment named twice in game.json hard-fails.
+  - One `TargetExclusions` loads one game at a time.
+  - The shared default list reloads when the file's bytes change.
+- **Truth outside this list.** `render_gate` and `tile_policy_sim --truth-labels` score
+  against a separate truth set (`render_gate truth-set`). A person labels it fresh: uniform
+  in-play frames, no hint, in its own `__render_gate_truth` set.
+  - It never reads `ball_labels.jsonl`, and no truth set is on the list.
+  - The three truth sets copied tonight held no clicks yet.
+  - EXP-BALL-81's Limitations record this.
+
+**Overnight decisions (2026-12-05/06; Orchestrator, Mark asleep).** These came after the far-label
+sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a checkpoint).
+- **Only a person's verdicts are set clicks.**
+  - `filter_set_clicks` (every far-label set reader: `train_v4_heatmap`, `clip_eval`,
+    `link --verdicts`, `review-set --carry-from`) drops any row whose `source` is not `human`.
+    Each drop is logged and counted per game (`non_human_set_rows_dropped_per_game`). Two
+    verdicts on one frame hard-fail.
+  - `link --verdicts` refuses a review set holding any row that is not a person's.
+  - On the 93 copied sets with a game: 549 non-human rows dropped (Cleveland 104, Pittsford
+    05.07 179, Chili 170, Spencerport 82 (held out), Fairport 06.06 2, Lakefront 06.07 12).
+    0 duplicate frames, 0 sets refused.
+- **A not_visible copy needs its time.**
+  - In a set of a game on the list, every person's click must carry `submitted_at`. Without it,
+    a copy of a listed verdict that has no point could not be recognised, so the set is refused.
+  - Census of the copied sets: 0 such clicks, so nothing is refused today.
+- **Safe defaults (policy 1).**
+  - `build_reference_label_games`, `build_reference_label_dataset`, `detr_arms tiles` and
+    `build_selector_labels` build from a person's labels alone by default: linked labels that
+    each carry a person's verdict, plus `src: human` rows. A clean build with another `human_src`
+    is refused.
+  - The reference tool's track supervises only behind `--allow-reference-track`, which writes
+    `provenance: "NON_CLEAN"` into the output (store summary, tile manifest, selector-label
+    params). `mine_hard_negatives` places negatives by that track, so it needs the flag and
+    marks the store it appends to NON_CLEAN.
+  - `train_v4_heatmap`, `kill_test_selector` and `detr_arms` training refuse anything but
+    `CLEAN`. A missing record is refused too: it was built before provenance was recorded.
+  - `--direct-labels` and `--human-only` are now the default. They are still accepted, so
+    existing scripts run.
+- **LEGACY is diagnostic only (policy 2).** `kill_test_selector` refuses `--save-net` with
+  `--legacy-refilter`, and `compose_verdict` prints the table but composes no verdict. The
+  print-only tools (`sweep_tracker`, `static_persistence`) keep the flag. Their output carries
+  the `LEGACY` line.
+- **Recipes never write `src: human`.** The two overnight selector recipes
+  (`docs/selector_recipes/overnight_selector*.py`) appended far-label clicks to the canonical
+  `ball_labels.jsonl` as `src: "human"` with a fresh integer `ts`. They had no exclusion list,
+  no source check, and took the game from the directory name. They now stop before STEP 0.
+  The canonical store is never edited by a recipe.
+- **Review gate's other items.**
+  - Each mining or human-crop round's record states `items_added`, and the rounds must sum to
+    the store's items of that kind.
+  - `render_gate score` and `tile_policy_sim --truth-labels` check that the truth manifest is
+    this game's `__render_gate_truth` set with `hint_source: "none"`.
+  - `build_viewport_benchmark` writes `viewport_benchmark.meta.json`: game, sha256 and the
+    exclusion record. `replay_fullgame`, `plan_camera_path` and `build_far_label_queue` refuse a
+    benchmark without a matching current record.
+  - `kill_test_selector` checks every eval dump before it trains or saves a net.
+- **The canonical labels' reference rows (EXP-PROV-3).** `ball_labels.jsonl` holds 549
+  `src: "autocam"` rows (the labeller saved the reference tool's hints). Callers that left
+  `src` out read them as a person's labels. `load_human_labels` now drops every row that is not
+  `src: human` for every caller, by recorded provenance, without a list entry and without
+  editing F:. The recipes' integer-ts rows (816) are all a person's verdicts.
+  - Spencerport 05.31's 3 rows from the deleted `__disagree` set are not listed: each is a copy
+    of a verdict that survives in `spc_lastwindows_spans` or `spc_true_agree_spans` with
+    `source: human`. A listed time would drop those too.
+  - Past viewport-benchmark human-tier numbers are flagged for recompute (EXP-PROV-3).
+- **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
+  cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
+- **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
+  reference track. `static_distractors.json` now records `provenance: "NON_CLEAN"` with a note
+  that it is not a training target, and its one loader (`load_static_distractors`) refuses a
+  training caller. No training builder reads it today.
+- **Effect on stores built before tonight (Orchestrator: keep the hard-fail):** a store or label file with no `provenance`, or a
+  round with no `items_added`, is refused until rebuilt. The gate runs pinned commits, so this
+  takes effect only where this branch is merged. Those stores predate the exclusion list and
+  would hold listed targets, so they are rebuilt. Trained checkpoints (A, B) are unaffected:
+  nothing re-reads their stores at gate time.
+
+---
+
 ## 2026-12-05 (e): What ships must also score 0.90 in frame (Orchestrator, applying Mark's 90% rule to the shipping configuration)
 
 A gate pass means two things:

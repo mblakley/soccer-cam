@@ -195,6 +195,37 @@ def chain_inputs(model, gid, gdir, clip, onnx, selector, start_from, score_map, 
     }
 
 
+# what the queue item's verify established, re-established here (verified_outputs); every chain
+# must then hash exactly these files (a file replaced between the item's verify and the chain
+# is refused, not silently used)
+EXPECT: dict[str, str] = {}
+
+
+def verified_outputs(arm: str) -> dict:
+    """Re-run the arm's verify (the same check its queue item ran) now, in this process's
+    lifetime, and return its completion record: the sha256s every chain must hash."""
+    if arm == "B":
+        cmd = [PY, "-u", str(REPO / "training" / "gate" / "b_arm.py"), "verify"]
+        rec = GATE / "selB" / "selector_humanonly_B.complete.json"
+    else:
+        cmd = [
+            PY,
+            "-u",
+            str(REPO / "training" / "gate" / "selB_run.py"),
+            "verify",
+            "--arm",
+            "A",
+        ]
+        rec = GATE / "selA" / "selector_humanonly_A.complete.json"
+    r = subprocess.run(cmd, cwd=REPO, env=ENV, capture_output=True, text=True)
+    if r.returncode != 0:
+        log(
+            f"PRECONDITION FAILED: {arm}'s published outputs do not verify: {r.stdout[-600:]}"
+        )
+        sys.exit(3)
+    return json.loads(rec.read_text(encoding="utf-8"))
+
+
 def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoom=None):
     """Product chain to plan_camera on each half clip. ``start_from`` = a model whose
     detections to reuse (selector swap: ball_select + plan_camera only). ``selector`` None = no
@@ -211,6 +242,13 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
         ins = chain_inputs(
             model, gid, gdir, clip, onnx, selector, start_from, score_map, zoom
         )
+        off = {k: (ins.get(k), v) for k, v in EXPECT.items() if ins.get(k) != v}
+        if off:
+            log(
+                f"ABORT {model} {clip.stem}: not the verified outputs ({off}); a published "
+                "file changed after its verify"
+            )
+            sys.exit(1)
         if (wd / "camera_path.json").exists():
             state, keys = gv.check_chain(wd, ins)
             if state == "mismatch":
@@ -334,6 +372,7 @@ elif which == "B_cal":
         if not p.exists():
             log(f"PRECONDITION FAILED: {p} missing")
             sys.exit(3)
+    EXPECT["score_map_sha256"] = verified_outputs("B")["score_map_sha256"]
     run_model("B_cal", str(MODELS / "B.onnx"), V7, start_from="B", score_map=str(smap))
 elif which == "B_selB":
     # EXP-BALL-78: B's detections (B's gate chains) re-selected by the human-only selector trained
@@ -344,6 +383,7 @@ elif which == "B_selB":
         if not p.exists():
             log(f"PRECONDITION FAILED: {p} missing")
             sys.exit(3)
+    EXPECT["selector_sha256"] = verified_outputs("B")["selector_sha256"]
     run_model("B_selB", str(onnx_b), str(sel_b), start_from="B")
 elif which == "B_heur":
     # information only (2026-12-05): B's detections, no learned selector (ball_select's heuristic)
@@ -377,6 +417,7 @@ elif which == "A":
     onnx_a = export("A")
     run_model("A_v7", onnx_a, V7)
     if Path(SEL_A).exists():
+        EXPECT["selector_sha256"] = verified_outputs("A")["selector_sha256"]
         run_model("A_selA", onnx_a, SEL_A, start_from="A_v7")
     else:
         log(f"SKIP A_selA: {SEL_A} missing (see selA.log)")

@@ -788,12 +788,12 @@ def main() -> None:
         bench_p = vdir / "viewport_benchmark.jsonl"
         if not bench_p.exists():
             raise SystemExit("no viewport_benchmark.jsonl for this game")
+        from training.cli.build_viewport_benchmark import read_benchmark
+
         bench: dict[int, dict] = {}
-        for _ln in bench_p.read_text(encoding="utf-8").splitlines():
-            if _ln.strip():
-                _r = json.loads(_ln)
-                if _r.get("tier") == "autocam":
-                    bench[int(_r["g"])] = _r
+        for _r in read_benchmark(bench_p, gj["game_id"]):
+            if _r.get("tier") == "autocam":
+                bench[int(_r["g"])] = _r
         frames = select_disagree_frames(
             bench, art["frames"], int(art["g_start"]), target=args.max_frames
         )

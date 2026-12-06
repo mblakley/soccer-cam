@@ -22,6 +22,7 @@ person-density head is justified next.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pickle
 from dataclasses import replace
@@ -35,8 +36,14 @@ import numpy as np
 HELD_OUT_TOKENS = ("spencerport", "2026.06.15")
 
 
-def check_not_held_out(dump_path: str, game_dir: str) -> None:
-    """Refuse a training pair whose dump/game matches a held-out token."""
+def check_not_held_out(dump_path: str, game_dir: str, game_id: str = "") -> None:
+    """Refuse a training pair whose dump/game matches a held-out token or a release-gate game."""
+    from training.cli.selector_guard import is_gate_game
+
+    if is_gate_game(dump_path, game_dir, game_id):
+        raise SystemExit(
+            f"RELEASE-GATE game in training set: {game_id or game_dir or dump_path}"
+        )
     for hay in (dump_path.lower(), game_dir.lower()):
         for t in HELD_OUT_TOKENS:
             if t in hay:
@@ -55,15 +62,19 @@ def split_train_pair(pair: str) -> tuple[str, str]:
     return a, b
 
 
-def _load_dump(path):
+def _load_dump(path, preloaded=None, size_unknown=False):
     """Load an ``eval_detector --dump-cands`` pickle OR a ``dump_game_candidates``
     output DIRECTORY (marathon artifact; polygon comes from the game.json its
-    meta.json points at)."""
+    meta.json points at). ``preloaded`` = the pickle's dict, already read (and hashed).
+    ``size_unknown`` drops each candidate's blob size, as the product's ball_select does
+    by default (select_use_blob_size=False): the selector then trains on what it sees."""
     from training.world_model.geometry import build_field_geometry
     from training.world_model.tbd import Candidate
 
     p = Path(path)
-    if p.is_dir():
+    if preloaded is not None:
+        d = preloaded
+    elif p.is_dir():
         from training.cli.build_selector_labels import load_fullgame_candidates
 
         ef, cands, meta = load_fullgame_candidates(p)
@@ -77,7 +88,10 @@ def _load_dump(path):
         with open(path, "rb") as fh:
             d = pickle.load(fh)
     frames = [
-        [Candidate(x=x, y=y, score=s, size_px=sz) for (x, y, s, sz) in d["cands"][f]]
+        [
+            Candidate(x=x, y=y, score=s, size_px=None if size_unknown else sz)
+            for (x, y, s, sz) in d["cands"][f]
+        ]
         for f in d["ef"]
     ]
     geom = build_field_geometry(np.asarray(d["polygon"], float))
@@ -149,7 +163,41 @@ def main() -> None:
         "near ball). Up-weights the rare near band so it learns confidence there.",
     )
     ap.add_argument("--depth-bands", type=int, default=4)
+    ap.add_argument(
+        "--require-human-only",
+        action="store_true",
+        help="every label file must be bound to its dump (dump_sha256), name its game, and be "
+        "built from person-made labels only (params.human_only); any mismatch aborts",
+    )
+    ap.add_argument(
+        "--allowlist",
+        default=None,
+        help='json {"games": [...]}: the training set must be exactly these games, or these '
+        "minus --exclude-game (a fold); requires --require-human-only",
+    )
+    ap.add_argument("--exclude-game", default=None, help="the fold's held-out game")
+    ap.add_argument(
+        "--size-unknown",
+        action="store_true",
+        help="drop candidate blob sizes in training and eval, matching the product's "
+        "ball_select default (select_use_blob_size=False: the selector sees size unknown)",
+    )
+    from training.data_prep.reference_label_dataset import (  # noqa: PLC0415
+        LEGACY_REFILTER_HELP,
+    )
+
+    ap.add_argument("--legacy-refilter", action="store_true", help=LEGACY_REFILTER_HELP)
     args = ap.parse_args()
+    if (args.allowlist or args.exclude_game) and not args.require_human_only:
+        raise SystemExit("--allowlist / --exclude-game need --require-human-only")
+    if args.exclude_game and not args.allowlist:
+        raise SystemExit("--exclude-game needs --allowlist")
+    if args.legacy_refilter and args.save_net:
+        # LEGACY is diagnostic only (DECISIONS 2026-12-05 (g), overnight decisions): a net
+        # chosen on legacy-refiltered truth is a selectable output, so it is never written
+        raise SystemExit(
+            "--legacy-refilter is diagnostic only; refusing --save-net on a LEGACY run"
+        )
 
     from training.cli.sweep_tracker import (
         _ceiling,
@@ -177,16 +225,110 @@ def main() -> None:
         runs = [[]]
 
     # ---- load training pairs once -------------------------------------------------
+    from training.cli import selector_guard as sg
+
     train_sets = []
+    train_ids: list[str] = []
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    trained_on: dict[str, dict] = {}  # game -> the hashes of the bytes trained on
+    eval_ctx: dict[
+        str, tuple[dict, dict]
+    ] = {}  # training dump hash -> (dump, label payload)
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
-        payload = json.loads(open(labels_path, encoding="utf-8").read())
-        check_not_held_out(dump_path, str(payload.get("game_dir", "")))
-        d, frames, geom = _load_dump(dump_path)
+        # one read of the label file: the bytes checked, trained on and recorded are the same
+        lab_bytes = open(labels_path, "rb").read()
+        payload = json.loads(lab_bytes)
+        check_not_held_out(
+            dump_path,
+            str(payload.get("game_dir", "")),
+            str(payload.get("game_id") or ""),
+        )
+        # selector labels must be built against the CURRENT exclusion list (DECISIONS
+        # 2026-12-05 (g)); labels from before it are refused, never reused
+        dd.require_exclusion_record(
+            (payload.get("params") or {}).get("excluded_targets"),
+            f"selector labels {labels_path}",
+        )
+        # only a person's labels train a selectable selector (DECISIONS 2026-12-05 (g))
+        dd.require_clean(
+            (payload.get("params") or {}).get("provenance"),
+            f"selector labels {labels_path}",
+        )
+        pre = None
+        if args.require_human_only:
+            # one read of the dump: the hash checked is the hash of the candidates trained on
+            pre, h = sg.read_dump(dump_path)
+            # a candidate dump made before the current exclusion list is never trained on
+            dd.require_exclusion_record(
+                pre.get("excluded_targets"), f"training dump {dump_path}"
+            )
+            probs = sg.check_label_payload(
+                payload,
+                dump_path,
+                human_only=True,
+                dump_hash=h,
+                dump_game_id=sg.dump_identity(pre, payload),
+                labels_digest=sg.current_human_labels_digest(payload["game_dir"]),
+            )
+            eval_ctx[h] = (pre, payload)
+            if probs:
+                raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))
+            train_ids.append(payload["game_id"])
+            trained_on[payload["game_id"]] = {
+                "dump": str(dump_path),
+                "dump_sha256": h,
+                "labels": str(labels_path),
+                "labels_sha256": hashlib.sha256(lab_bytes).hexdigest(),
+            }
+        d, frames, geom = _load_dump(dump_path, pre, args.size_unknown)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
         print(f"train {dump_path}: {len(lab)} labeled frames")
-    evals = [(p, *_load_dump(p)) for p in args.eval]
+    if args.allowlist:
+        allow = json.loads(open(args.allowlist, encoding="utf-8").read())["games"]
+        probs = sg.check_training_set(train_ids, allow, args.exclude_game)
+        if probs:
+            raise SystemExit("REFUSED training set: " + "; ".join(probs))
+        print(
+            f"training set = allowlist ({len(allow)})"
+            + (f" minus {args.exclude_game}" if args.exclude_game else "")
+            + f": {len(train_ids)} games"
+        )
+    # every held-out dump's truth is checked (exclusion record, or the opt-in legacy
+    # re-filter) BEFORE any training or --save-net: a refused dump must not leave a net behind
+    evals = []
+    for p in args.eval:
+        if not args.require_human_only:
+            d, frames, geom = _load_dump(p, size_unknown=args.size_unknown)
+            balls = dd.dump_truth(
+                d, f"eval dump {p}", legacy_refilter=args.legacy_refilter
+            )
+            evals.append((p, d, frames, geom, balls))
+            continue
+        # a diagnostic eval is one of this run's own training dumps, checked by content on the
+        # same bytes it is evaluated on (a renamed dump of any other game is refused); its GT
+        # loses the excluded targets, with the count logged
+        pre, h = sg.read_dump(p)
+        if sg.is_gate_game(p) or h not in eval_ctx:
+            raise SystemExit(
+                f"REFUSED diagnostic eval {p}: not one of this run's training dumps"
+            )
+        _tr, payload = eval_ctx[h]
+        gdir = Path(payload["game_dir"])
+        gj = json.loads(
+            (gdir / "game.json").read_text(encoding="utf-8", errors="ignore")
+        )
+        listed = dd.default_exclusions().listed_frames(dd.seg_offsets(gj["segments"]))
+        ex = [g for g in pre.get("balls", {}) if g in listed]
+        pre = {
+            **pre,
+            "balls": {g: xy for g, xy in pre["balls"].items() if g not in listed},
+        }
+        print(f"eval {p}: {len(ex)} listed (excluded) frame(s) dropped from its GT")
+        d, frames, geom = _load_dump(p, pre, args.size_unknown)
+        evals.append((p, d, frames, geom, pre["balls"]))
 
     def line(name, det, near, far):
         a, nr, fr = _hits(det), _hits(near), _hits(far)
@@ -287,10 +429,21 @@ def main() -> None:
             from training.models.selector_net import save_selector
 
             save_selector(net, keep, args.save_net)
+            if args.require_human_only:
+                # what this net was trained on, hashed from the bytes read (the runner's record)
+                sg.write_json_atomic(
+                    Path(str(args.save_net) + ".inputs.json"),
+                    {
+                        "games": trained_on,
+                        "excluded_targets_sha256": dd.default_exclusions().sha256,
+                        "exclude_game": args.exclude_game,
+                        "size_unknown": bool(args.size_unknown),
+                    },
+                )
             print(f"saved net -> {args.save_net}")
 
-        for path, d, frames, geom in evals:
-            ef, gaps, balls = d["ef"], d["gaps"], d["balls"]
+        for path, d, frames, geom, balls in evals:
+            ef, gaps = d["ef"], d["gaps"]
             far_px, stride = d["far_size_px"], d["stride"]
             print(f"\n--- held-out {path} ---")
             cd, cn, cf = _ceiling(frames, ef, balls, geom, far_px, stride)

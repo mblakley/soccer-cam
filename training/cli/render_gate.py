@@ -41,6 +41,20 @@ from training.cli.clean_label_proposals import _write_strips, in_play_ranges, lo
 SET_TAG = "render_gate_truth"
 
 
+def require_truth_manifest(manifest: dict, game_id: str, where) -> None:
+    """Score only against a release-gate truth set of this game, labelled with no hint:
+    the manifest ``cmd_truth_set`` wrote (``set`` = ``<game_id>__render_gate_truth``,
+    ``game_id``, ``hint_source`` ``none``). Any other set (a review set, one seeded from a
+    model's hints, another game's) is refused."""
+    want = {"set": f"{game_id}__{SET_TAG}", "game_id": game_id, "hint_source": "none"}
+    bad = {k: manifest.get(k) for k, v in want.items() if manifest.get(k) != v}
+    if bad:
+        raise SystemExit(
+            f"{where}: not this game's render-gate truth set ({bad}; expected {want}); "
+            "refusing to score against it"
+        )
+
+
 def sample_frames(ranges: list[tuple[int, int]], n: int, seed: int) -> list[int]:
     """``n`` distinct frames drawn uniformly over the union of the inclusive ``ranges``."""
     sizes = np.asarray([hi - lo + 1 for lo, hi in ranges], dtype=np.int64)
@@ -350,10 +364,7 @@ def cmd_score(a) -> None:
     lp = truth / "labels.json"  # written by the labeler on the first label
     labels = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
     manifest = json.loads((truth / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("game_id") != gj["game_id"]:
-        raise SystemExit(
-            f"truth set is for {manifest.get('game_id')}, not {gj['game_id']}"
-        )
+    require_truth_manifest(manifest, gj["game_id"], truth)
     labels, truth_summary = validate_truth_rows(labels, manifest)
     if len(labels) < a.min_labels:
         raise SystemExit(

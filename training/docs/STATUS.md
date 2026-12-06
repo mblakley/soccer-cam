@@ -1,6 +1,54 @@
 # Current Status
 
-*Last updated: 2026-12-05 20:50 — release gate: GPU queue re-sequenced (speed inputs before B's last two games, B verdict still ~12:30 12-08); shipping-configuration rule; information-only arms B_heur and the zoom curve; 0 of 600 truth labels.*
+*Last updated: 2026-12-06 overnight — set readers keep only a person's verdicts (EXP-PROV-2: no reference rows reached a checkpoint); builds human-only by default, reference track NON_CLEAN; LEGACY diagnostic only.*
+
+## 2026-12-05 late — B's provenance audited on the server data; Mark: compliant, 22 targets excluded
+
+- EXP-PROV-1 traced every target B trained on:
+  - the 512 linked labels: each a person's verdict, on hints from public open detectors;
+  - the 2,489 human-GT targets: person verdicts on hints from the reference tool and from
+    `hm_reolink_hn2`;
+  - no gate game anywhere.
+- Mark ruled B compliant (DECISIONS 2026-12-05 (g)). B and its gate run stay.
+- `training/data_prep/excluded_targets.json` lists the 42 rows of the four review sets that no
+  longer exist: the 22 targets, 2 `not_visible` rows and 18 overridden ball rows.
+- `load_human_labels` drops them explicitly for every caller, builders and evaluation truth alike:
+  - each dropped row is logged;
+  - a click saved twice under two set names (19 such) is one target, all copies dropped;
+  - the list's sha256 and per-game counts go into the build's output manifest, and the trainers
+    refuse an output built without the current list;
+  - it hard-fails if the list is unusable, a listed row is missing (drift) or copies differ.
+- **Correction:** the first version matched on the set name and let 19 excluded points through as
+  their twins (DECISIONS 2026-12-05 (g), correction). It was pushed only to
+  `exp/b-provenance-audit` (61f45c7c) and never merged into `experiment/clean-ball-labels`.
+- Builders also drop every final label on a listed frame (linked or reference-track picks), and
+  far-label set clicks at a listed point or with a listed verdict's time (22 on the copied sets).
+- Overnight (2026-12-05, review gate and Orchestrator; DECISIONS (g) overnight addendum):
+  - every linked label must carry a recorded person verdict (`verdict: {set, ts}`), or a
+    `--direct-labels` build stops. **Existing linked files must be re-made with
+    `link --verdicts`.**
+  - `review-set --carry-from` carries a verdict only onto the same hint.
+  - Selector labels, partial heatmap stores, candidate dumps, `tile_runtime_bench` and
+    `clip_eval` all go through the list.
+- The list (schema 3, each entry with its `ts`) has a new sha256. **Every heatmap store, tile set,
+  selector-label file and candidate dump built before it is refused until rebuilt.** That
+  includes EXP-BALL-81's tiles. A candidate dump with no record is refused; evaluation tools may
+  opt in with `--legacy-refilter` (training never).
+- **Correction (overnight):** 2 listed Cleveland verdicts sat in `ball_labels.jsonl` under
+  `__seg12` at another seg/f (a ball target and a `not_visible`). They are now dropped by
+  verdict time (DECISIONS (g) overnight addendum, correction).
+- `ball_labels.jsonl` on F: is never edited (DECISIONS 2026-12-05 (g) addendum).
+- The gate's repo copy on the server is not updated by this commit.
+- **2026-12-06, overnight** (DECISIONS (g) overnight decisions):
+  - 12 far-label sets hold the reference tool's rows, and `train_v4_heatmap` read sets without
+    checking `source`. None of those rows reached a checkpoint (EXP-PROV-2: arm A, hn4, MASK-1,
+    every store). Set readers now keep only a person's verdicts.
+  - Builds are human-only by default. The reference tool's track needs
+    `--allow-reference-track`, and its output is marked `NON_CLEAN`, which every selectable
+    trainer refuses. **Stores, tile sets and selector labels without a `provenance` record are
+    refused until rebuilt.**
+  - `--legacy-refilter` is diagnostic only: it saves no net and composes no verdict.
+  - The two overnight selector recipes no longer write into `ball_labels.jsonl`.
 
 ## 2026-12-05 20:50 — Release gate: queue re-sequenced; what ships must also clear 0.90; two information-only arms
 
@@ -70,13 +118,20 @@ any gate score exists. The arms, the 0.90 pass rule and the selector rule are un
   (`gate/selA/selector_humanonly_A.npz`, 02:02 on 12-05).
 - **B's provenance, labels to checkpoint (checked on the server 2026-12-05):**
   1. **Labels.**
-     - Each game's `ball_labels.jsonl` rows with `src: human`. The 549 model-sourced rows in the
-       same files (any other `src`) are filtered out by `--human-src human`.
+     - Each game's `ball_labels.jsonl` rows with `src: human`. The model-sourced rows (549
+       across all games' files, 465 in B's 17 games) are filtered out by `--human-src human`.
+       **Corrected 2026-12-05 (EXP-PROV-1):** these human-GT targets (2,073 train + 416 val) were
+       judged by a person on hints from the reference tool's detections and from
+       `hm_reolink_hn2`, a model we trained. Every traceable one was confirmed by a person
+       (281 + 7 exact accepts). 22 have no surviving review set. Mark ruled B compliant and
+       ordered those 22 excluded from all future training (DECISIONS 2026-12-05 (g),
+       `training/data_prep/excluded_targets.json`, dropped explicitly and recorded by every
+       target builder).
      - Plus 512 linked labels in `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` (directory sha256
        prefix 35bdfe3852c42314), all `src: human`. Each was placed or confirmed by Mark in the
-       2026-12-04 reviews (LABELING_LOG: 386 + 175 verdicts). Public pretrained open-vocabulary
-       detectors only proposed the hints he judged. Hints he rejected or moved were not kept as
-       proposed.
+       2026-12-04 reviews (LABELING_LOG: 386 + 175 verdicts). For these 512 linked labels only,
+       public pretrained open-vocabulary detectors alone proposed the hints he judged. Hints he
+       rejected or moved were not kept as proposed.
      - `--direct-labels` uses those labels as they are, with no tracker pass. A game with no file
        in the labels directory is dropped, never filled from another source
        (`build_reference_label_dataset.game_config`).

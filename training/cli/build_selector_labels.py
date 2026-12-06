@@ -29,6 +29,9 @@ from pathlib import Path
 
 import numpy as np
 
+# a person's label anchors the nearest grid frame within this many source frames
+GOLD_TOL = 4
+
 
 def snap_reference_model_to_candidates(
     ef: list[int],
@@ -45,7 +48,7 @@ def snap_reference_model_to_candidates(
     gap_frames: int = 12,
     gold_weight: float = 20.0,
     interp_max_span: int = 8,
-    gold_tol: int = 4,
+    gold_tol: int = GOLD_TOL,
 ) -> tuple[dict[int, tuple[int, float]], dict]:
     """Return ``({ef_index: (cand_index | -1 for none, weight)}, stats)``.
 
@@ -216,10 +219,19 @@ def main() -> None:
     ap.add_argument(
         "--human-only",
         action="store_true",
-        help="supervise from human labels alone (src=human ball / not_visible rows): no "
-        "reference-model track, so every label is a person's",
+        help="the default (kept for existing scripts): supervise from human labels alone "
+        "(src=human ball / not_visible rows), so every label is a person's",
+    )
+    ap.add_argument(
+        "--allow-reference-track",
+        action="store_true",
+        help="also supervise from the reference tool's track. The labels are marked "
+        "provenance NON_CLEAN and kill_test_selector refuses them (DECISIONS 2026-12-05 (g))",
     )
     args = ap.parse_args()
+    if args.human_only and args.allow_reference_track:
+        raise SystemExit("--human-only and --allow-reference-track are exclusive")
+    human_only = not args.allow_reference_track
 
     from training.data_prep import reference_label_dataset as dd
     from training.world_model.geometry import build_field_geometry
@@ -233,22 +245,85 @@ def main() -> None:
         ef, cands_by_g, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
         d = {"ef": ef, "cands": cands_by_g, "polygon": gj["field_polygon"]}
         src_name = args.fullgame_dir
+    elif human_only:
+        from training.cli.selector_guard import read_dump
+
+        # one read: the recorded hash describes exactly the candidates the labels index
+        d, src_hash = read_dump(args.dump)
+        # a training builder: a dump must carry the current exclusion record (no legacy path)
+        dd.dump_truth(d, f"dump {args.dump}")
+        src_name = args.dump
     else:
         with open(args.dump, "rb") as fh:
             d = pickle.load(fh)
+        # a training builder: a dump must carry the current exclusion record (no legacy path)
+        dd.dump_truth(d, f"dump {args.dump}")
         src_name = args.dump
     geom = build_field_geometry(np.asarray(d["polygon"], float))
     if not geom.valid:
         raise SystemExit("dump polygon does not fit a valid homography")
 
-    hb, hn = (
-        dd.load_human_labels(
-            gd / "ball_labels.jsonl", offs, src="human" if args.human_only else None
+    # the committed exclusion list (DECISIONS 2026-12-05 (g)): dropped explicitly, recorded below
+    excl = dd.TargetExclusions()
+    if (gd / "ball_labels.jsonl").exists():
+        hb, hn = dd.load_human_labels(
+            gd / "ball_labels.jsonl",
+            offs,
+            src="human" if human_only else None,
+            exclusions=excl,
+            game_id=gj["game_id"],
         )
-        if (gd / "ball_labels.jsonl").exists()
-        else ({}, set())
-    )
-    if args.human_only:
+    else:
+        excl.require_no_entries(gj["game_id"])
+        hb, hn = {}, set()
+    labels_digest = None
+    if human_only:
+        from training.cli import selector_guard as sg
+
+        if sg.is_gate_game(str(gj.get("game_id", "")), str(gd), str(src_name)):
+            raise SystemExit(
+                f"{gj.get('game_id')}: a release-gate game is never trained on"
+            )
+        if args.fullgame_dir:
+            raise SystemExit(
+                "a human-only (CLEAN) build needs a --dump pickle (bound by hash); "
+                "--fullgame-dir needs --allow-reference-track and is NON_CLEAN"
+            )
+        labels_digest = sg.human_labels_digest(hb, hn)
+        # a dump that carries a current exclusion record (checked above) always names its game
+        if d.get("game_id") != gj.get("game_id"):
+            raise SystemExit(
+                f"dump {args.dump} is of {d.get('game_id')!r}, not {gj.get('game_id')!r}"
+            )
+        # and by content: the dump's embedded GT balls must be exactly this game's person-made
+        # ball labels (frames and coordinates), so labels edited since the dump are caught. The
+        # list's own frames are set aside on both sides (TargetExclusions)
+        listed = excl.listed_frames(offs)
+        dump_balls = {
+            int(g): (float(xy[0]), float(xy[1])) for g, xy in d.get("balls", {}).items()
+        }
+        n_listed_in_dump = sum(1 for g in dump_balls if g in listed)
+        print(
+            f"excluded targets ({excl.sha256[:12]}): {n_listed_in_dump} listed frame(s) in the "
+            "dump's GT set aside for the identity check",
+            flush=True,
+        )
+        if {g: xy for g, xy in dump_balls.items() if g not in listed} != {
+            g: (float(x), float(y)) for g, (x, y) in hb.items() if g not in listed
+        }:
+            raise SystemExit(
+                f"dump {args.dump}: its GT balls are not {gj.get('game_id')}'s person-made "
+                "ball labels (a dump of another game, or the labels changed since the dump)"
+            )
+        # every person-made frame in active play must be ON the dump grid (no snapping to a
+        # nearby frame)
+        missing = sg.check_human_coverage(d["ef"], hb, hn, play)
+        if missing:
+            raise SystemExit(
+                f"{len(missing)} human-labelled in-play frames are not in the dump "
+                f"(first {missing[:5]}): rebuild the dump on exactly the labelled frames"
+            )
+    if human_only:
         reference_model: dict[int, tuple[float, float]] = {}
     else:
         detections = dd.load_detections(gd / "autocam_detections.jsonl", offs)
@@ -260,6 +335,8 @@ def main() -> None:
             human_novis=hn,
             conf_floor=args.conf_floor,
         )
+        # with a listed verdict gone, the reference track must not supply that frame's label
+        reference_model = excl.drop_final_labels(gj["game_id"], offs, reference_model)
     labels, stats = snap_reference_model_to_candidates(
         d["ef"],
         d["cands"],
@@ -273,10 +350,33 @@ def main() -> None:
         jump_m_per_frame=args.jump_m_per_frame,
         gap_frames=args.gap_frames,
         gold_weight=args.gold_weight,
+        gold_tol=0 if human_only else 4,
     )
+    # whatever made it (an interpolated reference position, a nearby human label snapped onto
+    # the grid), no label within GOLD_TOL of a listed frame survives: the listed verdict used
+    # to anchor that grid frame, and its replacement must not ship (DECISIONS 2026-12-05 (g))
+    listed = excl.listed_frames(offs)
+    near = {g + k for g in listed for k in range(-GOLD_TOL, GOLD_TOL + 1)}
+    gone = [i for i in labels if int(d["ef"][i]) in near]
+    for i in gone:
+        print(
+            f"EXCLUDED FRAME {gj['game_id']} g{int(d['ef'][i])} (selector label dropped)"
+        )
+        del labels[i]
+    excl.final_dropped[gj["game_id"]] = excl.final_dropped.get(gj["game_id"], 0) + len(
+        gone
+    )
+    from training.cli.selector_guard import dump_sha256
+
+    if not human_only:
+        src_hash = dump_sha256(src_name)
     payload = {
         "schema": "selector_labels/1",
+        "game_id": gj.get("game_id"),
         "dump": str(src_name),
+        "dump_sha256": src_hash,
+        "dump_balls_sha256": sg.balls_digest(d["balls"]) if human_only else None,
+        "human_labels_sha256": labels_digest if human_only else None,
         "game_dir": str(gd),
         "params": {
             "snap_m": args.snap_m,
@@ -285,7 +385,9 @@ def main() -> None:
             "gap_frames": args.gap_frames,
             "gold_weight": args.gold_weight,
             "conf_floor": args.conf_floor,
-            "human_only": bool(args.human_only),
+            "human_only": human_only,
+            "provenance": dd.CLEAN if human_only else dd.NON_CLEAN,
+            "excluded_targets": excl.summary(),
         },
         "stats": stats,
         "labels": {str(i): [c, w] for i, (c, w) in sorted(labels.items())},

@@ -4,6 +4,265 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PROV-3: the reference tool's rows inside the canonical ball_labels.jsonl (2026-12-06, overnight)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** The archived overnight selector recipes appended far-label clicks to `ball_labels.jsonl`
+as `src: "human"` with an integer `ts`, with no source check (Review gate, round 3). The far-label
+sets hold reference-tool rows (EXP-PROV-2). Did any land in the canonical store disguised as a
+person's?
+
+**Method.** Read-only on the server: every game in `F:/training_data/game_registry.json` with a
+`ball_labels.jsonl`. Each row carrying a `set` was matched back to that set's `labels.json` row,
+to get the set row's `source`:
+- by verdict time (`ts` == `submitted_at`) for ISO rows;
+- otherwise by action and point within 0.5 px, or, for rows with no point, by the frame through
+  game.json offsets.
+
+**Result.**
+
+| Rows | Count | What they are |
+|---|---|---|
+| Integer `ts`, `src: "human"` (the recipes' rows: ts 2026-07-11, 07-12 and 07-30) | 816 | All a person's verdict. 778 match a `source: "human"` set row by point; the 38 with no point match one by frame. **0 reference rows disguised as human.** |
+| Integer `ts` 1783890969, set no longer exists | 21 | The 21 bulk-ts entries already on the exclusion list |
+| ISO `ts`, `src: "human"`, matched by time | 5,170 | All `source: "human"` |
+| ISO `ts`, set no longer exists | 24 | 21 are on the exclusion list. The other 3 (Spencerport 05.31, set `__disagree`, gone) are **traceable**: each has an identical twin row (seg/f, point, verdict time to the microsecond) under a surviving set, and that set's `labels.json` holds the verdict as `source: "human"`: `spc_lastwindows_spans` (not_visible 07-09T12:53:23.557, ball 07-09T12:34:37.815) and `spc_true_agree_spans` (ball 07-06T20:35:41.229). Not listed: a listed verdict time would also drop the surviving twins. |
+| **`src: "autocam"`, `ts: null`** | **549** | The reference tool's positions, saved by the labeller from its hints and honestly marked. Cleveland 104 (`__seg12` 91, `__seg4` 13), Pittsford 05.07 179 (`__seg14` 28, `__seg4` 151), Chili 170 (`heat_0527_b/c/d/segA`), Spencerport 82 (`__seg3`, held out), Fairport 06.06 2, Lakefront 06.07 12. They sit among people's June–July rows, before the recipes ran. |
+
+The census also met 12 rows with no `src` and no `ts`: line 0 of each of the 12 files, the
+`{"_meta": {"schema": "ball_labels/1", ...}}` header. Nothing a person or a model made;
+`load_human_labels` skips `_meta` rows before any check.
+
+**Where the 549 reached.** `load_human_labels` dropped them only when a caller passed
+`src="human"`; a caller that left `src` out read them as a person's labels.
+
+| Consumer | `src` | Reached? |
+|---|---|---|
+| B's training data (`--human-src human`, EXP-PROV-1's 2,073 + 416 human-GT targets) | human | **No** |
+| Arm A's `crops_link` (same selection as B) | human | **No** |
+| The gate's human-only selector labels (`gate/selA/*_humanonly.json`, `human_only: true`) and EXP-BALL-81's planned set (`--human-only`) | human | **No** |
+| `eval_detector` truth, `tile_policy_sim`, `tile_runtime_bench`, `roi_tracking_sim` | human | **No** |
+| The gate's truth sets (`*__render_gate_truth`) | own sets, no labels yet | **No** |
+| Selector labels v6, v7, v8, v8base and `*_full` (`G:\ballresearch\selector`, July; all `human_only` null) | none | **Yes:** up to 467 rows in five training games could be gold (weight 20). Exact count not computed. The v7 selector is the gate's `V7` (B, champion, C and B_cal arms, information only). |
+| `build_viewport_benchmark` (human tier), `replay_fullgame`, `render_camera_path`, `validate_tracker`, `mine_hard_negatives`, `mine_static_distractors`, `gt_near_far`, `build_far_label_queue`, `build_viewport_label_queue` | none | Yes, as truth or labels wherever they ran on those games |
+
+**Past numbers flagged (Orchestrator).** Viewport-benchmark "human tier" results (LABELING_LOG
+2026-07-19, the frozen v1 benchmark) and any `replay_fullgame` scores on the five games above
+(and Spencerport) may have counted reference-tool rows as a person's labels. They are flagged
+for recompute, not trusted as they stand.
+
+**Fix.** `load_human_labels` now drops every row whose `src` is not `human`, whatever the caller
+passes, logged `NOT A PERSON'S LABEL` and counted per game
+(`non_human_label_rows_dropped_per_game`). Any other `src` argument is refused. No list entry is
+needed: the rows are dropped by their recorded provenance, and F: is not edited.
+
+**Conclusion.** B: unaffected (its human GT was read with `src="human"`). A: unaffected (same).
+The v6/v7/v8 selectors, already not clean end to end, also trained on reference rows as gold.
+
+**Correction (same night):** a first version of this entry called the 3 Spencerport rows
+untraceable, and the Orchestrator asked to list them. Checking their twins showed every one is
+a surviving person's verdict, so they stay off the list (Orchestrator informed).
+
+---
+
+## EXP-PROV-2: did the reference tool's rows in far-label sets reach any heatmap checkpoint? (2026-12-05, overnight)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** `train_v4_heatmap._ball_labels` takes every positioned `ball` click of a far-label set,
+whatever its `source`. On the 133 sets copied from `D:\training_data\far_label`, 12 sets it would
+read hold `source: "autocam"` ball rows: positions from the reference tool, with no
+`submitted_at`, on frames no person reviewed. Those sets are:
+- Cleveland `__seg12` 91, `__seg4` 13;
+- `heat_0527_b` 27, `_c` 44, `_d` 84, `_segA` 15;
+- Pittsford 05.07 `__seg14` 28, `__seg4` 151;
+- Fairport 06.06 `__seg8` 2;
+- Lakefront 06.07 `__seg12` 8, `__seg4` 4.
+
+Spencerport `__seg3` (82) is held out. Example: Pittsford `__seg4` has 151 reference rows and 29
+human rows, with no frame in common. `irondequoit` has 177 rows with no `source`.
+
+**Method.** Read-only on the server (gate scripts, checkpoint metadata, store indexes).
+- `train_v4_heatmap` reads far-label sets only when it builds a store (`--rebuild`, or no
+  `index.json`), through `assemble_games`. That function names each game after its set directory,
+  so its crops would be named `<set>_f<frame>_…`.
+- Every heatmap store index on G:, D: and F: was scanned (about 80 files, every version) for
+  crops named after a set.
+- `build_human_crops` names its crops `human_<set>…` and keeps only `source == "human"` rows
+  (`build_human_crops.py:87`). That filter has been there since the file's first commit
+  (fd89bdf5, 2026-07-02).
+
+**Result: 0 reference rows from far-label sets reached any checkpoint.** No store has a crop named
+after a set; the only set-named crops are `human_*`, built through the source filter.
+
+| Checkpoint | Trainer and inputs | Set rows that reached training | Verdict |
+|---|---|---|---|
+| Arm A, `cleanlab/arms/A_heatmap/best.pt` (the gate's `CKPT["A"]`, `gate_run.py:28`) | `train_v4_heatmap --out crops_link` (`chain2.ps1:136`). The checkpoint records store `crops_link`, index v1, sha `253f6c8a…`. The store was built by the reference-label store builder (`build_reference_label_dataset` under its old module name) with `--human-src human --direct-labels` (`chain2.ps1:88`) from `dets_link_k1b6s15m0.7g15_reviewed` (`link --verdicts`, `:80`): B's inputs. 4,762 crops, all named after the 17 canonical games. | 0 | Not affected. A_selA is as selectable as before this finding. |
+| hn4, `runs\hm_reolink_hn4\best.pt` in the server's research tree (champion, shipped) | `crops_reolink` (EXPERIMENTS hn4 entry). Every version of that store holds about 5,000 reference-tool crops per game, plus `human_*` and `gtneg_*` crops; none is named after a set. | 0 | Not affected by this path. It already fails the rule through its reference-tool store, so it is scored for information only (DECISIONS 2026-12-05 (b)). |
+| MASK-1 control and M1 (`mask1/crops_control`, `crops_M1`; queue 051, held) | Arm A's recipe (`mask1_common.ps1`: same `--human-src human --direct-labels` selection over the reviewed linked labels). `train_v4_heatmap --out crops_<arm>` on existing stores (`051`), so there is no set read. | 0 | Not affected. |
+| Every other heatmap store on G:/D:/F: (`crops_reolink*`, `cur_store`, `stab_store`, `mg_*`, `safe_geo_store`, `crops_humanonly`, …) | Scanned | 0 set-named crops | Not affected by this path. They are reference-tool stores, with the provenance they already had. |
+
+**Conclusion.** The hazard was latent: any new store built by `train_v4_heatmap`
+(`assemble_games`) would have trained on the reference tool's positions. The set readers now keep
+only `source == "human"` rows (DECISIONS 2026-12-05 (g), overnight addendum).
+
+**Limitations.** hn4's checkpoint records only its epoch, so its store comes from the
+documentation and the dates. Every `crops_reolink` version is clean of set crops, so the answer
+holds whichever version it used. Stores that were deleted could not be checked.
+
+---
+
+## EXP-PROV-1: B's training data against the clean-provenance rule, checked on the server data (2026-12-05)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Method.** Read-only on the server. Copies were made to `G:\pipeline_work\test\prov_audit\` and
+analysed inline; the gate, its queue, labels and checkpoints were not touched. What was copied:
+- the 34 `*__cleanlink_play` / `*__cleanlink_nearmid` review sets (manifests + verdicts);
+- `cleanlab/dets_link_k1b6s15m0.7g15_reviewed`;
+- the stage-3 proposal files (`cleanlab/out/multi`, 18 games);
+- the `tiles_link` COCO files;
+- every game's `game.json` + `ball_labels.jsonl`;
+- the 42 surviving review sets behind the human labels;
+- the chain scripts and logs, and B_conv's `training_config.json`.
+
+The checked identities match STATUS:
+- directory sha256 (sorted name + bytes) 35bdfe3852c42314;
+- train b7c9daebcdd4293c;
+- valid f5344f5568b4c2c8.
+
+**1. The 512 linked labels: each one is a person's verdict. 0 exceptions.**
+- 561 queued frames over 17 games (386 play + 175 near/mid, matching LABELING_LOG).
+- Every frame has exactly one verdict row with `source: human` and a timestamp (13:25-17:06 UTC
+  12-04). No frame was reviewed in two sets, no verdict exists for an unqueued frame, and no queued
+  frame lacks a verdict.
+- 5 sets queued 0 frames (Kenmore both; their files are empty). The val game
+  (Cleveland Force) has no sets and an empty file.
+- In the far-label UI a verdict is written only on a key or a click (C = hint correct, a click =
+  ball here, N / O / B = not visible / out of play / obscured). Next, previous and skip write
+  nothing, and nothing is timed. Committed history of `far-label.html` has no bulk accept.
+- `apply_verdicts` (the same code from dcc0f040 to HEAD) refuses a run in which any linked label
+  was never reviewed.
+
+| outcome | play | near/mid | total | in the 512 |
+|---|---|---|---|---|
+| accept (exact hint) | 2 | 0 | 2 | 2 |
+| ball clicked, ≤5 px from hint | 219 | 94 | 313 | 313 |
+| ball clicked, 5-30 px | 1 | 22 | 23 | 23 |
+| ball moved, >30 px | 126 | 48 | 174 | 174 |
+| reject (not visible 20, obscured 22, out of play 7) | 38 | 11 | 49 | 0 |
+
+- Every one of the 512 rows is `src: human` and sits at its verdict's x/y (within 0.05 px).
+- No row lies on a rejected frame, and every ball verdict produced a row.
+- Orphans: 0. Clicks at ≤5 px are effectively confirms; the label is the click, not the hint.
+
+**2. Hint lineage of the 512: public pretrained open detectors only. Nothing from the reference
+tool, nothing from a model we trained.**
+- All 18 stage-3 proposal runs (`chain1b.ps1`, `chain1.log` lines 82-116) are
+  `propose --labeler rfdetr --verify-with owlv2 gdino`, with no `--weights`. So:
+  - RF-DETR Base, COCO-pretrained, "sports ball" class. The library's own `rf-detr-base.pth`
+    passed its MD5 check (log); sha256 D8F70210E425A4A4.
+  - OWLv2 `google/owlv2-base-patch16-ensemble`, HF revision cfd3195b.
+  - Grounding DINO `IDEA-Research/grounding-dino-tiny`, revision a2bb814d.
+  - All three are Apache-2.0 for code and weights.
+- All 561 manifest hints appear verbatim (±0.05 px) in those proposal files: verifier agreement
+  k=3 for 370, k=2 for 110, k=1 for 81.
+- The burst linker uses `rerank`, a hand-written tracker with no learned weights.
+
+**3. B's tiles, annotation by annotation.** Each annotation's ball centre (tile origin + box
+centre, from the file name) was matched against the label sources.
+
+| split | images | annotations | human GT | linked (move / accept) | unmatched |
+|---|---|---|---|---|---|
+| train | 5,170 | 2,585 | 2,073 | 510 / 2 | 0 |
+| valid (= test) | 832 | 416 | 416 | 0 | 0 |
+
+- **Rejected hints:** none appears. No annotation lies on a rejected frame or on a human
+  no-ball frame.
+- **Moved hints:** each lies at the reviewed point, never at the hint. One frame (Upper 90
+  41355) has its click 0.1-0.4 px from the hint, so both points pass the tolerance.
+- **Non-human rows:** the `ball_labels.jsonl` files hold 549 across all 78 games (465 in B's
+  17 games, all the reference tool's seeded rows that no one judged; the review sets' verdict
+  files hold the same 465 under that source). None is a target: every human-GT annotation
+  matches a `src: human` row within 0.2 px.
+- **Gate games:**
+  - `heat__2026.05.31_vs_Spencerport_gold_2_away`, `heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away`
+    and `heat__2026.07.06_vs_Chili_Vortex_away` appear in no train, valid or test image (negatives
+    included).
+  - Train covers 16 games and valid 1 (Cleveland Force).
+  - `heat__2026.05.27_vs_Chili_Vortex_away` is a different, May game.
+- **Checkpoint:**
+  - B_conv's `training_config.json`: `dataset_dir` cleanlab\tiles_link, `pretrain_weights`
+    the library's public `rf-detr-small.pth` (sha256 D81979A9213A2109), `resume` null.
+  - The tile files (12-04 13:44) predate B's training (12-05).
+  - B_conv = B_final `checkpoint_best_ema.pth` (DD4B2C01F09D0CB9); B.onnx 0207B0C170C69EFB.
+
+**Exception: the 2,489 human-GT targets were judged on hints from models (2,073 train + 416 val).**
+Every one is a person's verdict. But the June-July review queues they came from were seeded from
+the reference tool's detections and from `hm_reolink_hn2`, our earlier heatmap model. That model
+was itself trained on the reference tool's outputs. Tracing each target to its set's verdict row,
+by coordinates, within 0.6 px:
+
+| hint shown on the frame | exact accept | ≤5 px | 5-30 px | >30 px | total |
+|---|---|---|---|---|---|
+| reference tool's detection (manifest's seeded flag) | 281 | 543 | 157 | 494 | 1,475 |
+| set built with `hm_reolink_hn2` candidates (no seeded flag) | 0 | 55 | 6 | 359 | 420 |
+| other / unrecorded (gap frames, frame-centre placeholder) | 7 | 1 | 32 | 500 | 540 |
+| verdict found, frame ambiguous (repeated point) or not in manifest | | | | | 32 |
+| set no longer on the server (`Cleveland __diverge` 12, `Fairport 05.30 __diverge` 7, `Irondequoit __disagree` 2, `Pittsford 18.28 __disagree` 1) | | | | | 22 |
+
+- Of the 2,467 that have a review record, 2,435 matched a `source: human` verdict with a timestamp
+  (2026-06-16 to 07-12); the other 32 are the ambiguous / not-in-manifest row above.
+- 873 of those sets' verdicts predate 2026-07-02, when the deployed far-label UI was first
+  committed (#99). The UI code those verdicts were made with cannot be read from git.
+- **Reading under the rule's text:** every target is a person's decision, and a model's hint is
+  allowed when a person confirms it. So by the letter, B complies.
+- **But** the hint lineage of the human GT does reach the reference tool and a model we trained.
+  The "public open detectors only" statement holds for the 512 linked labels, not for the 2,489
+  human-GT targets. The 22 targets whose review sets are gone trace to a person only through their
+  own `src: human` row, not through a verdict record.
+
+**Evidence (copies in `G:\pipeline_work\test\prov_audit\`; zips `prov_audit.zip` sha256
+1415df90690f9553e39a62d081206d79cff685f66c447602277664c2b90014f8 and `prov_audit_hset.zip`
+ac164f269b8abbd3c7ab7a9bcc3dcea8405bebb471be19a3df05ea9436984692):**
+
+| sha256 | file |
+|---|---|
+| b7c9daebcdd4293c8db0f21b6f4943e1b2fe3423521e2cfbe095dd5b88838d31 | tiles_link/train/_annotations.coco.json |
+| f5344f5568b4c2c85fba89c7b755e68568369c471e2d1ee2a2767f63a3ee06f4 | tiles_link/valid (and test)/_annotations.coco.json |
+| 35bdfe3852c423142fca9ed60ffa00b96a1d377a38d5eba8a46d8814830108ce | dets_link_k1b6s15m0.7g15_reviewed (dir: sorted name + bytes) |
+| e8ce5da07daf6302e49ffd72943f6b17c41f5caa9048d73bd9c601ffa56c88f0 | the 34 cleanlink review sets (dir hash, 79 JSON files) |
+| 23f6a55ba1cff0a6c8852dc4802760c2d7ca4af789a21276acb12e86fd2bc8b3 | out/multi proposal files (dir hash, 18) |
+| 1dcfad8220dcca3e7ad5e166d082b396f5f153a577040d2f2a1266eff0c04520 | the 42 human-GT review sets (dir hash, 86 JSON files) |
+| e9c211e81f6127d5d6399f18ca988fea727b7d4b5df86f27f7ef182732e56e88 | gate/B_conv/training_config.json |
+| d443f8c3da99e93aa31aa03f2688740aa4fb0d2abe895005de34a6bf0dad9fe3 | cleanlab/chain1b.ps1 |
+| 292eea5482801efc0ef6f451064ae26bbeade7268dee122a10c56802552024ee | cleanlab/chain2.ps1 |
+| 036c8baffe46289029e8109e664d0ea06c125009e9365428446775053843541d | cleanlab/logs/chain1.log |
+| D8F70210E425A4A4234D547737F57500BCC4AC24A333B99E33D9D5A371E0B80F | rf-detr-base.pth (proposer) |
+| D81979A9213A2109345158CE9232668DF4C1AE52E9B8DB3F2EC0A8CBAD959B33 | rf-detr-small.pth (B's init) |
+| DD4B2C01F09D0CB96E673B935769ECEC846A9EE04A2CA5F83754F74697CBA839 | gate/B_conv = B_final checkpoint_best_ema.pth |
+| 0207B0C170C69EFB44C5A5179F52CF92DB1BB3F7CC86777B816C4F0DADF8CE30 | gate/models/B.onnx |
+
+Dir hashes = sha256 over the sorted relative paths and bytes of every file.
+
+**Conclusion.**
+- The 512 linked labels pass cleanly: each is a person's verdict, on hints from public pretrained
+  open detectors only. No rejected hint is kept, and no moved hint stays at its proposed point.
+- The tiles contain only human-sourced targets: 0 unmatched, 0 of the 549 non-human rows, no gate
+  game.
+- The open question for the go/no-go is the 2,489 human-GT targets. They are person verdicts on
+  hints from the reference tool and from a model we trained:
+  - 281 are exact accepts of a reference-tool hint;
+  - 22 have no surviving review record.
+- Whether person-confirmed hints from those sources satisfy the rule is Mark's call. Nothing was
+  changed.
+
+---
+
 ## Chain 2: ball detectors trained on clean labels, five arms on Spencerport (2026-12-05)
 
 **Arms** (all on the same clean-label tiles; none uses any earlier model's labels):
@@ -189,6 +448,295 @@ Follow-up after the gate: find why the field model misses this venue and fix it 
 venues, or a softer floor with a check), then re-run this table.
 
 ---
+
+## EXP-BALL-81: a light detector, trained on human labels only, chooses where B looks (pre-declared 2026-12-05, before any run; needs the independent go/no-go review first)
+
+**Question.** YOLOX-Tiny (5.1M parameters, Apache-2.0) costs 5.8x less per pixel than B on the Iris
+Xe, and has a published phone-NPU build (EXP-BALL-75, measurement (ii)). Trained on the same human
+labels as B, can it pick the tiles B runs on, cheaply enough to cut the hours per game while the
+ball stays in the rendered frame?
+
+**Data: B's tile recipe, rebuilt under Mark's exclusion ruling (DECISIONS 2026-12-05 (g)).**
+B trained on `cleanlab/tiles_link` (train 5,170 tiles / 2,585 balls, sha256 `b7c9daebcdd4293c...`;
+valid 832 / 416, Cleveland Force 05.09, `f5344f5568b4c2c8...`; 3,001 of 3,001 annotations traced
+to human-sourced labels, STATUS "B's provenance"). That set contains some of the 22 targets now
+excluded from all future training: the 12 Cleveland `__diverge` targets are in its validation
+split, others are from Fairport 05.30, Irondequoit 06.04 and Pittsford 05.07. B keeps them,
+because it was trained before the ruling; YOLOX must not. So:
+- **The tiles are rebuilt** with `detr_arms tiles`, using B's games, validation game, hold-outs
+  and label source (`dets_link_k1b6s15m0.7g15_reviewed`, `--direct-labels`).
+  - The build goes through `build_reference_label_games`, which drops every row in
+    `training/data_prep/excluded_targets.json` explicitly (`TargetExclusions`). Each dropped row
+    is logged.
+  - The build hard-fails if the list is unusable, a listed row is missing or a match is ambiguous.
+    The append-only `ball_labels.jsonl` stores are never edited (DECISIONS 2026-12-05 (g)
+    addendum; this replaced the first guard, which hard-failed on presence).
+  - It writes `build_manifest.json`: build arguments, the games, the exclusion list's sha256 and
+    count with the rows dropped per game, the per-split annotation sha256s and the counts.
+- **The trainer checks the manifest.** `train-yolox` refuses a tile set unless:
+  - its manifest exists;
+  - the manifest's exclusion record (`TargetExclusions.summary`, checked by
+    `require_exclusion_record`) names the repository's current list and says rows went through
+    it (`applied`). So a set built before a revision of the list, including any set built before
+    7bfee491, is refused;
+  - the annotation files still hash as the build wrote them.
+
+  `tests/test_detr_arms_manifest.py` covers each refusal. The manifest goes into the checkpoint's
+  `meta`.
+- **The pins are set at the build.** The rebuild runs on the server after the review's GO, before
+  training. Its train and valid sha256s are then written here and passed as
+  `--expect-train-sha`; they replace B's hashes as this experiment's pins.
+- **The list, as of 4621a750:**
+  - It has 42 entries: the 22 ball targets plus the 20 untraceable non-ball rows. Its sha256 is
+    `225dc5f1...` (it was `1e571e05...` at 7bfee491; a tile set built against any earlier list is refused).
+  - Builders drop every listed row, and every final label on a listed frame; a linked pick no
+    longer stands in for a dropped verdict. Each drop is logged.
+  - The manifest records the per-game counts (rows dropped, final labels dropped, duplicates).
+- **So the B comparison is on a smaller dataset than B's.** At most the listed frames' labels are
+  missing, and the exact difference is the rebuild's per-game record against B's counts.
+  - Cleveland's validation loses its 12, so validation numbers are not comparable
+    number-for-number with B's.
+  - The decision instrument (whole Spencerport, Mark's labels) is not on the list. The replay
+    still runs its truth through the same loader and records the per-game record in
+    `<out>.inputs.json`.
+- **Train games:** the same 16 as B (Pittsford 05.07 and 06.01, Chili Vortex 05.27,
+  Chili 2024.06.20, Fairport 05.28 and 05.30, Western NY Flash 05.30, Irondequoit 06.04, BU15
+  Flaitz 06.07, Lakefront 06.07 and 06.10, Hilton 06.08, RNYFC 2024.05.01, NY Rush 2024.05.10,
+  Cuyahoga 03.21 and Upper 90 05.10).
+- **Gate games, by canonical ID** (`detr_arms.GATE_GAMES`):
+  - `tiles` refuses unless each of the three is in `--holdout` exactly once and none is in
+    `--games` or `--val`.
+  - Every image record carries its `game_id` and frame; identity is never read from the file
+    name.
+  - The trainers re-check both the manifest's hold-outs and every image's `game_id`.
+- **What the manifest binds:**
+  - the exclusion record, read once before the build and re-checked after it (the build refuses
+    if the list changed while it ran);
+  - the sha256 of each game's label-source files;
+  - a digest over each split's image files;
+  - the annotation sha256s;
+  - the tile size;
+  - the built game set, which must equal the requested set (a game that yields no labels
+    refuses the build instead of vanishing).
+- **All three trainers check it.** `train-yolox`, `train-rfdetr` and `train-dfine` all call
+  `verify_tile_manifest`. So no future arm can train on a set built before the ruling, including
+  `tiles_link`.
+- **Done (7bfee491, the provenance audit):** the exclusion is explicit.
+  - The listed rows stay in F:'s append-only `ball_labels.jsonl`; the loader drops them for every
+    caller.
+  - The tile manifest carries the builder's per-game record, and `verify_tile_manifest` checks it.
+
+**Train/serve parity.**
+- The checkpoint records its input size (640) and the manifest's tile size (560).
+- `YOLOXLabeler` refuses a checkpoint trained at another input. `propose --labeler yolox` refuses
+  unless `--tile` equals the trained tile size and `--scale` is 1.
+- The labeler refuses crops that are not square and of one size.
+- Training and serving both resize 560 to 640 with bilinear interpolation, and both feed BGR
+  0-255.
+- One difference remains: training reads JPEG (quality 95) tiles, while serving gets decoded
+  frames. B was trained the same way.
+- The ONNX / OpenVINO export for the Iris Xe and the phone NPUs is a later, separate step, with
+  its own parity check before any device-hour figure is final.
+
+**Outputs bound to their inputs.**
+- `train-yolox`:
+  - refuses a non-empty `--out`;
+  - writes `best.pth` atomically, as a temp file then `os.replace`;
+  - finishes with a completion record (`train_log.json`: `complete`, `best_sha256`,
+    `stopped_by_time_cap`, and every input hash).
+- `YOLOXLabeler` loads only a checkpoint whose bytes hash to that record.
+  - It refuses a `partial` run (a `--max-images` smoke subset or one stopped by the time cap,
+    i.e. an unfinished schedule) unless `--allow-partial-checkpoint` is given.
+  - That choice is written into the dump's producer record, and the replay refuses such a dump
+    for any decision.
+- `propose` writes a producer record beside its dump (`.meta.json`: labeler, weights sha256,
+  arguments).
+  - It refuses to resume under a different producer.
+  - It truncates a frame cut off mid-write before resuming, including a final line cut off
+    mid-JSON. A corrupt line among finished frames refuses.
+  - A dump with no record (an older gate dump) can still be resumed, but it is marked
+    `legacy_resumed` with no producer. It is never certified as this run's.
+  - It marks the dump complete only when every requested frame is present, with the file's
+    sha256.
+- `tile_policy_sim --lowres` needs `--expect-lowres-weights-sha` (the trained checkpoint's
+  sha256, set here once training finishes). It refuses a proposal dump that:
+  - has no completion record;
+  - is `legacy_resumed`, or has no producer;
+  - was not made by `yolox` with that checkpoint, or was made by a partial checkpoint;
+  - is of another game, or has changed since.
+- `tile_policy_sim` also:
+  - refuses if `--out`, `<out>.complete.json` or `<out>.inputs.json` already exists;
+  - writes `<out>.inputs.json` with the sha256 of every input, each hashed from the bytes it
+    parsed;
+  - writes `<out>.complete.json` last.
+- Scoring truth is `src: human` rows only. Spencerport's file also holds 82 `src: autocam` ball
+  rows; see the EXP-BALL-75 amendment.
+
+**Limitations.**
+- B's exact `tiles` command line is not recorded beside `tiles_link`. The rebuild's arguments
+  are B's as far as STATUS records them (labels directory, `--direct-labels`, games); the rest are
+  the builder's defaults. Any difference shows in the counts against B's 5,170 / 832. The
+  rebuild records its own arguments in the manifest.
+- `train-rfdetr` hands the tile directory to the rfdetr library, which reads the files itself.
+  The manifest is verified first, but not on the same read.
+- B's own candidate dumps (gate items 008d and 008e, running now on the older code) have no
+  producer record. They are checked by frame coverage only.
+- Other tools load `ball_labels.jsonl` without a source filter (the review gate's list):
+  - `clean_label_proposals --frames grid` (frame choice);
+  - `gt_near_far`;
+  - `validate_tracker`;
+  - `replay_fullgame`.
+
+  No number in this experiment comes from them: the dumps use the in-play stride frames, and
+  scoring is `tile_policy_sim`, which now filters. The gate scores from its truth set's own
+  labels, not from this file.
+- The gate's truth (`render_gate` and `tile_policy_sim --truth-labels`) is not checked against
+  the exclusion list. It comes from `render_gate truth-set`: uniform in-play frames with no
+  hint, which a person labels fresh in a separate set. No truth set is on the list
+  (DECISIONS 2026-12-05 (g), overnight addendum).
+
+**Model and training (`detr_arms train-yolox`).**
+- Init: the official COCO `yolox_tiny.pth` (YOLOX release 0.1.1rc0, sha256 `9de513de589ac98b...`).
+  Every tensor except the 80-class head branch is loaded.
+- One class, ball. The 560 px tiles are resized to a 640 input.
+- Augmentation: HSV jitter and horizontal flip. Mosaic and mixup are off, because they shrink or
+  blend a 4-8 px ball.
+- Optimiser, as YOLOX's recipe: SGD (lr 0.01 per 64 images), quadratic warm-up over 5 epochs (at
+  least 1,000 steps), cosine decay, EMA. 40 epochs, batch 16, capped at 240 min.
+- **Checkpoint criterion** (amended 2026-12-05 ~23:55, before any run, on the review gate's
+  finding that recall at 0.3 over positives alone rewards a model that fires everywhere).
+  The best EMA epoch is the one with the highest validation recall at a fixed false-fire
+  budget, computed as follows:
+  - Take each negative validation tile's top score.
+  - The threshold `t` is the lowest at which at most 10% of the negative tiles have any
+    detection >= `t`.
+  - Recall is then the share of validation balls with a detection >= `t` within 8 px. That is
+    Euclidean distance in tile pixels from the ball's centre; it was a square window before this
+    amendment.
+
+  Recall at 0.3 and `t` are logged alongside, for information only (`val_recall_at_budget`,
+  `val_recall_at_0.3`, `budget_threshold` in `train_log.json`).
+- Input: BGR 0-255 with no mean or std, as the COCO weights expect. Checked on real tiles: the
+  untouched COCO model's median top score is 0.87 this way and 0.02 with the legacy
+  normalisation.
+- Hard stops: a non-finite loss, or more than half the validation tiles' top detection lying
+  outside the tile (divergence).
+- Runs in its own venv on the server (`yolox==0.3.0 --no-deps` plus loguru, thop, tabulate on the
+  gate's torch 2.14 cu126), never the gate's venv.
+
+**GPU cost on the 1060 (estimates; measured in the run).**
+- Tile rebuild (decode and crop, CPU): about 1 h, before training.
+- Training: about 2-3 h (about 15 GFLOPs forward per 640 image, about 5,170 images per epoch). The first
+  epoch's minutes are logged, and the 240-min cap holds regardless.
+- Candidate dump, whole Spencerport at stride 4 (17,450 active-play frames, 60 tiles each;
+  `clean_label_proposals propose --labeler yolox`): about 3-4 h, decode included.
+- Both run only after the gate frees the GPU (after B's verdict, about 12:30 12-08). Nothing enters
+  the gate queue before that.
+
+**Third-party downloads, pinned (all fetched once, on the GPU server, into its own venv).**
+
+| what | exact source | sha256 | licence |
+|---|---|---|---|
+| COCO YOLOX-Tiny weights | https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.pth | `9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0` | Apache-2.0 (YOLOX repository LICENSE) |
+| `yolox==0.3.0`, installed `--no-deps` (PyPI has only the sdist) | yolox-0.3.0.tar.gz | `1b8ee68846434408c40074f0806259fe3b9387181e562dbc435ea666533d8d08` | Apache-2.0 |
+| `loguru==0.8.0` | loguru-0.8.0-py3-none-any.whl | `e0fba09d6f76ba2d2f4bd1757122942f5a670c702e988b5efaeab99dacba0069` | MIT |
+| `thop==0.1.1.post2209072238` | thop-0.1.1.post2209072238-py3-none-any.whl | `01473c225231927d2ad718351f78ebf7cffe6af3bed464c4f1ba1ef0f7cdda27` | MIT |
+| `tabulate==0.10.0` | tabulate-0.10.0-py3-none-any.whl | `f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3` | MIT |
+
+- The install is `pip install --require-hashes` against these.
+- torch, numpy and opencv are copied from the gate venv's versions (torch 2.14.1+cu126), not
+  newly chosen.
+- The weights' sha256 is checked by `train-yolox` and written into the checkpoint's `meta`.
+
+**Run order on the server, after the review's GO and after B's gate verdict frees the GPU
+(added 2026-12-06, before any run).** Every step hard-fails on a guard; none is skipped.
+1. **Re-link with verdicts (CPU, minutes).** Since 4621a750, a `--direct-labels` build refuses
+   any linked row without a recorded person verdict (`load_confirmed_labels`).
+   `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` predates that: its rows have `src: human` but no
+   `verdict`. So, for each of the 16 training games plus Cleveland:
+   - run `clean_label_proposals link --props cleanlab/out/multi/<game>.jsonl --game-dir <game
+     dir> --min-k 1 --min-backed 6 --static-px 15 --min-moving-frac 0.7 --ko-guard-s 15
+     --verdicts D:/training_data/far_label/<game>__cleanlink_play
+     D:/training_data/far_label/<game>__cleanlink_nearmid`;
+   - write the output to a new directory, `cleanlab/dets_link_k1b6s15m0.7g15_verdicts/`.
+   - The parameters are B's, from `cleanlab/link_params.txt` (`1 6 15 0.7 15`); the props are
+     the 18 `out/multi` files.
+
+   Before it runs:
+   - the props directory must hash to `23f6a55b...` (EXP-PROV-1 evidence table);
+   - the 34 canonical review sets on D: must hash to the audited copies' `e8ce5da0...`.
+
+   If either differs, stop and report; do not re-link. After it runs, compare with the old
+   directory, label by label (seg, f, point): every difference must be a frame the exclusion
+   list names. Report the count; any other difference stops the run.
+2. **Rebuild the tiles (CPU, about 1 h).** `detr_arms tiles --detections-dir
+   cleanlab/dets_link_k1b6s15m0.7g15_verdicts --direct-labels`, with B's games, `--val`
+   Cleveland and `--holdout` the three gate games, into a new directory. Record its annotation
+   sha256s here as the pins (`--expect-train-sha`).
+3. **Install the pinned venv**, then **train** (`train-yolox`, GPU, 2-3 h, cap 4).
+4. **Dump the Spencerport candidates** (`propose --labeler yolox --tile 560`, GPU, 3-4 h).
+5. **Replay** (`tile_policy_sim --lowres ... --expect-lowres-weights-sha <best_sha256>
+   --lr-propose-only --lr-cost 16`, CPU).
+
+**Where and how much.**
+- Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
+  `G:\pipeline_work\test\yolox\venv`, and only after B's gate verdict frees the GPU (about
+  12:30 on 12-08). Nothing enters the gate queue before that, and nothing runs before the review's
+  GO.
+- GPU-hours, all estimates measured in the run:
+
+  | step | GPU-h |
+  |---|---|
+  | training | 2-3, hard cap 4 |
+  | Spencerport candidate dump | 3-4 |
+  | Niagara and Chili Vortex dumps, only if Spencerport passes the adopt rule | 6-8 |
+
+  So 5-7 GPU-h to the Spencerport decision. The replays run on CPU.
+
+**Arms (CPU replay, `tile_policy_sim`, whole Spencerport, Mark's labels).**
+1. **Proposal only (the candidate product).** YOLOX's top-P detections choose B's tiles (within
+   3 m), plus the tracked windows. YOLOX's own candidates never reach the tracker or the selector
+   (`--lr-propose-only`), so B_selB stays valid.
+   - Cost: YOLOX's pass is 60 tiles x 17.2 / 64 = 16 B-tile units on the Iris Xe (`--lr-cost 16`).
+   - Modes `replace_sweeps` and `every_frame`; P {1, 3, 6}; conf {0.1, 0.25}; full sweep every
+     {10 s, never}; on the 10-setting tracked shortlist.
+2. **YOLOX alone.** Diagnostic only: tracker R and the candidate ceiling, by band. No in-frame
+   score, because no selector exists for its candidates.
+
+**Instruments (all by band):**
+- in frame with B_selB (the decision);
+- the proposal hit rate, R5 and R15;
+- the candidate ceiling (`--recall-by-size`);
+- hours per game on the Iris Xe, the GTX 1060, the X Elite and the 8 Gen 3. YOLOX's own NPU time is
+  not measured; Qualcomm's published profile is cited as a pointer only.
+
+**Kill (any one stops it, no further GPU):**
+- K1: YOLOX's far-band candidate ceiling R5 on whole Spencerport is more than 10 points below B's
+  (560 tiles).
+- K2: no setting's far-band proposal hit rate reaches 0.80.
+- K3: no proposal-only setting is cheaper on the Iris Xe than the best B-only tracked setting that
+  passes EXP-BALL-75's adopt rule.
+
+**Adopt.** The cheapest proposal-only setting whose in-frame share is within 2 points of
+full-frame B, overall and in each band, and cheaper than K3's reference. It is then confirmed on
+Niagara and Chili Vortex with no re-tuning once their gate chains and YOLOX dumps exist.
+
+**Review.** Under Mark's rule, the plan, the training code and the replay change go to the
+independent review for go/no-go before any GPU time.
+
+**Disclosure: runs made before the review (they broke that rule; recorded so the reviewer sees
+them).** On 2026-12-05 the trainer was smoke-tested on this PC's CPU:
+- 12 epochs on synthetic tiles;
+- about 15 minutes and then 3 epochs on 144 real tiles copied from `tiles_link` (stopped by the
+  Orchestrator);
+- a 6-step probe.
+
+None used the server GPU or produced anything kept: every checkpoint and the copied tiles were
+deleted. What they showed is already folded into the code above:
+- A warm-up of one short epoch diverged; it is now quadratic over at least 1,000 steps, with the
+  divergence stop.
+- The input format was confirmed.
+- The `yolox.data` module is avoided, because it pulls in the evaluators.
 
 ## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:22, before any run)
 
@@ -577,6 +1125,34 @@ applying Mark's "I want something that will work"): the selector recipe.**
   19:52 on 12-05. It drops exactly the four features, and the export parity is 2.4e-07. The
   previous file is kept as `selector_humanonly_A_current.npz`. A plumbing run through `ball_select`
   + `plan_camera` on a fit game completed.
+
+**Amendment 3 (2026-12-05 22:19, before any fold result exists): train/serve parity and guarded
+inputs. These are parity and integrity fixes, not tuning choices.**
+- **Blob size.** The product's `ball_select` passes no blob size to the selector by default
+  (`select_use_blob_size=False`): the selector's size feature reads "unknown" in use. The
+  human-only selectors (EXP-BALL-73 A, EXP-BALL-78 B) were trained on dumps that carry real
+  sizes. Both selectable arms are now trained with `kill_test_selector --size-unknown`, which
+  drops sizes in training as the product does in use. Found by a code review. A_selA (the
+  knockout, 19:52) is rebuilt the same way, on the same dumps and labels: `selB_run.py rebuild
+  --arm A`.
+- **Bound labels.** A selector label file records its dump's sha256 and its game. The game is
+  proven by the dump's own `game_id` (new dumps) and by the dump's GT balls equalling the game's
+  person-made ball labels (all 12 of A's existing dumps match exactly). Training refuses a stale,
+  unbound or empty file, any game outside the 12-game allowlist, and any fold other than 11/1. All
+  three gate games are refused everywhere. Person-made frames must be on the dump grid exactly
+  (no snapping to a nearby frame). On A's 12 dumps, the guarded build gives the same label count
+  per game as before.
+- **Fold scoring.** It scores person-made labels only, on integer counts. The two B_selB recipes
+  must score identical labelled rows, and the recipe rule is "more than 0.03" in exact integer
+  arithmetic. An exact 0.03 tie went to the current recipe under the old float comparison; it
+  now goes to the knockout, as the rule says.
+- **Excluded labels.** The labels the provenance review excludes from training are also left out
+  of the fold scoring truth, through the same exclusion list, with the counts logged. Labels that
+  cannot be traced do not decide the recipe either.
+- **Outputs.** `b_arm.py choose` stages everything under `b_arm/runs/<id>`. It validates the
+  export with the product's loader and publishes the selector and score map atomically, then
+  writes a completion record. Publication is one-shot. The gate items run `b_arm.py verify` before
+  they read anything.
 
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
@@ -1324,6 +1900,75 @@ s against 10.67 s, and the 1060 D-FINE is 1.56 s against 1.88 s. EXP-DEV-1's raw
 not recorded. D-FINE is re-measured in measurement (ii)'s session (`device_bench run` and `tile`,
 same model and settings) and the wrong cell is corrected here.
 
+**Result of measurement (ii) (2026-12-05, 21:28-21:35, i7-1270P / Iris Xe, OpenVINO 2026.5 GPU
+plugin, fp16 by default; held the heavy-run lock).**
+- Method: each setting is its own process, 4 s of warm-up then 20 s sustained on random input.
+  Load was sampled once a second (Windows counters, plus the process tree's working set).
+- B and C are the gate's exports (`gate/models/B.onnx`, `C.onnx`). The two light detectors are
+  their official COCO ONNX releases.
+- GPU % is the bench process's 3D-engine utilisation. Temperature is the ACPI zone THM0, the only
+  one exposed: 86-89 C throughout, so it does not separate the settings. Windows exposes no
+  package power here (the Power Meter counter reads 0).
+
+| model, input, batch | ms per call | **ms per tile** | **ms per input MP** | GPU % mean (max) | CPU total % mean / busiest core % mean (peak) | process RAM peak MB | GPU shared MB |
+|---|---|---|---|---|---|---|---|
+| B (RF-DETR-S), 512, 1 | 92.0 | **92.0** | **351** | 79 (90) | 9.8 / 29 (51) | 604 | 1,292 |
+| B, 512, 4 (EXP-DEV-4's static batch-4 export) | | 63-65 | about 244 | | | | |
+| D-FINE-S (C), 640, 1 | 43.5 | **43.5** | **106** | 67 (73) | 10.8 / 43 (61) | 606 | 1,297 |
+| D-FINE-S (C), 640, 4 | 179.7 | 44.9 | 110 | 83 (97) | 11.9 / 44 (89) | 1,179 | 1,862 |
+| YOLOX-Tiny, 416, 1 | 10.6 | 10.6 | 61 | 53 (58) | 10.4 / 49 (77) | 394 | 1,219 |
+| YOLOX-Tiny, 416, 4 | 40.9 | 10.2 | 59 | 66 (77) | 16.5 / 65 (100) | 460 | 1,280 |
+| YOLOX-Tiny, 512, 1 | 13.3 | 13.3 | 51 | 56 (61) | 10.9 / 43 (80) | 364 | 1,180 |
+| **YOLOX-Tiny, 512, 4** | 44.1 | **11.0** | **42** | 68 (75) | 11.1 / 33 (61) | 532 | 1,344 |
+| YOLOX-Tiny, 640, 1 | 18.8 | 18.8 | 46 | 60 (65) | 10.8 / 37 (77) | 373 | 1,194 |
+| **YOLOX-Tiny, 640, 4** | 68.8 | **17.2** | **42** | 70 (78) | 10.6 / 38 (61) | 643 | 1,480 |
+| NanoDet-Plus-m, 416, 1 | 9.6 | 9.6 | 56 | 43 (47) | 10.3 / 40 (67) | 344 | 1,197 |
+
+- **Shapes that failed:**
+  - NanoDet-Plus-m's release export has its head reshapes fixed at 416 and batch 1, so other
+    shapes need a re-export.
+  - B's static export does not reshape to batch 4 (EXP-DEV-4 exported a separate batch-4
+    model).
+- **System load:** CPU stays at about 10% of the machine (one core 30-65% busy feeding the GPU)
+  for every model, so a detector of any of these sizes leaves the CPU free for decoding.
+  - The light models do not fill the GPU at batch 1 (43-60%); batch 4 lifts them to 66-70%.
+  - System free RAM never fell below 5.3 GB.
+- **Per input pixel, YOLOX-Tiny costs 5.8x less than batch-4 B, and 8.3x less than B in the same
+  session.**
+  - That passes the pre-declared 3x bar.
+  - On product tiles, 560 px tiles resized to 640 keep a far ball at about 5 px. That costs 17.2
+    ms per tile against B's 63-65: 3.7x per tile. A 60-tile frame is about 1.0 s of inference on
+    the Iris Xe, against B's 3.9 s, before any tracking.
+  - D-FINE-S is 2.2-3.3x cheaper than B per pixel, under the bar.
+- **Phone paths (checked 2026-12-05):**
+  - Qualcomm AI Hub publishes NPU (QNN) builds of YOLOX, with a Snapdragon 8 Gen 3 profile on the
+    NPU (https://huggingface.co/qualcomm/Yolo-X).
+  - It also publishes D-FINE (https://huggingface.co/qualcomm/D-FINE) and RF-DETR, B's
+    architecture (https://huggingface.co/qualcomm/RF-DETR).
+  - NanoDet-Plus documents only an ncnn route (CPU or Vulkan GPU, `demo_android_ncnn`); no NPU
+    path was found.
+  - Core ML is not checked for any of them.
+  - So YOLOX-Tiny, not NanoDet, is the light candidate for the phone case too.
+- **What this leaves open:** accuracy. These are speed-only numbers on COCO weights. Measurement
+  (i) shows that far balls need about 4-5 px at the model input, so a light model would have to
+  find 4-5 px balls on human labels alone. That is the question a training run answers. It is
+  proposed below the line, not run.
+
+**Proposed, not run (pre-declared 2026-12-05, gated on Mark):** YOLOX-Tiny (Apache-2.0) trained on
+human labels only, on the clean-label training games. It would run on product 560 px tiles at 640
+input as the far or coarse model, and B would keep the tiles where it is needed. Its adopt test is
+the same instrument as everything else: whole-Spencerport in frame with the gate's selector, by
+band, plus hours per game on the Iris Xe and the phone NPUs.
+
+**EXP-DEV-1 check, resolved: the 8.33 s D-FINE cell is wrong.** Re-measured with the same
+`device_bench run` and `tile` on the same laptop (OpenVINO GPU), D-FINE-S takes 43.4 ms per tile
+inside the frame and 3.23 s per 60-tile frame (median of 4; inference is 83% of the frame).
+`tile` alone gives 42.6 ms. The frame time follows from the tile time, as it does for every other
+model. B in the same session takes 6.02 s per frame and 83.7 ms per tile (EXP-DEV-1 listed 10.67 s
+and 131 ms, measured at fp32 where today's plugin defaults to fp16, as EXP-DEV-4 found). Even
+EXP-DEV-1's own 59 ms per tile implies about 4.3 s per frame, so 8.33 s cannot be right. The
+D-FINE row of EXP-DEV-1's Result 1 is annotated below its table.
+
 **Added 2026-12-05 (Mark: get much nearer the reference tool's speed), before any whole-game run:
 a low-resolution proposal pass.**
 - **Speed reference.** A reference broadcast tool runs one detector pass per frame on the whole
@@ -1400,6 +2045,16 @@ are at stride 8 (13,143 detected frames), because the window was dumped at strid
 - **Tracking and near-tile routing combine.** The tracked-only pick runs at 10.2 tiles instead of
   14.2 with the same accuracy. Across the grid the medians rise too: R15 .67-.68 at 8-16 tiles,
   against .48-.56 for tracking alone.
+
+**Amendment 2026-12-05 ~23:30: the replay's truth included 82 AutoCam rows.**
+- Spencerport's `ball_labels.jsonl` holds 1,312 `src: human` ball rows and 82 `src: autocam`
+  ball rows (checked on the server).
+- `tile_policy_sim` and `roi_tracking_sim` loaded every ball row as truth. So the window results
+  above (in-frame, tracker R*, recall by size) scored some frames against an AutoCam row. Both
+  tools now load `src: human` rows only and refuse a game with none.
+- The window numbers above are recomputed before they are used. Until then they stay
+  "directional only", as already marked.
+- The whole-game decision runs have not run yet, so they use only human rows.
 
 **Result:** pending.
 
@@ -1647,6 +2302,10 @@ frame and **compute hours per hour of video** at stride 4.
 | i7-1270P CPU, 4 threads (OV/ORT) | ~19 / ~94 h | 28.0 / 136 h | ~45 / ~218 h | ~83 / ~406 h |
 | Pixel 5a (SD 765G), ORT CPU 4 thr | ~49 / ~237 h | ~48 / ~235 h | ~89 / ~432 h | ~163 / ~792 h |
 | Pixel 9 | not yet measured | | | |
+
+**Amended 2026-12-05:** the Iris Xe OpenVINO D-FINE-S cell (8.33 s / 40.5 h) is wrong. A
+re-measure with the same tool on the same laptop gives 3.23 s per frame (43 ms per tile, fp16;
+EXP-BALL-75, measurement (ii)). Its own 59 ms per tile implied about 4.3 s.
 
 \* DirectML heatmap was run at 1024-wide band tiles (10 per frame) to stay inside the laptop's
 memory limit. `~` marks an estimate: measured per-tile time x tiles / the measured

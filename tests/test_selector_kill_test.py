@@ -637,7 +637,8 @@ class TestLoadDumpAndGuards:
     def test_held_out_guard(self):
         from training.cli.kill_test_selector import check_not_held_out
 
-        with pytest.raises(SystemExit, match="HELD-OUT"):
+        # Spencerport 05.31 is also a release-gate game: the gate guard fires first
+        with pytest.raises(SystemExit, match="RELEASE-GATE"):
             check_not_held_out(
                 "G:/x/fullgame/spc", "F:/Heat_2012s/2026.05.31 - vs Spencerport"
             )

@@ -72,13 +72,48 @@ def _hits(errs, radii):
     } | {"n": len(errs), "median_m": round(float(np.median(errs)), 1)}
 
 
+def proposals_problems(path, blob: bytes, game_id) -> list[str]:
+    """Why a clean_label_proposals dump may not be consumed (empty: it may): its
+    ``.meta.json`` completion record is missing, unfinished, a resumed legacy file with no
+    producer, of another game, or names other bytes than ``blob``."""
+    import hashlib
+
+    mp = Path(str(path) + ".meta.json")
+    if not mp.exists():
+        return [f"no {mp.name} (no completion record)"]
+    m = json.loads(mp.read_text(encoding="utf-8"))
+    probs = []
+    if not m.get("complete"):
+        probs.append("its dump never finished (complete is not true)")
+    if m.get("legacy_resumed") or not m.get("producer"):
+        probs.append("no producer record (a legacy dump was resumed)")
+    if m.get("game_id") != game_id:
+        probs.append(f"proposals of {m.get('game_id')}, not {game_id}")
+    if m.get("jsonl_sha256") != hashlib.sha256(blob).hexdigest():
+        probs.append("its bytes are not the ones its completion record names")
+    return probs
+
+
 def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
     """Pre-computed candidates (any detector) -> ``frames_cands`` on the eval grid, through the
     SAME in-field and size gates as the checkpoint path. Only frames the detector actually ran on
     (``_frame`` rows) enter the grid. Returns ``(frames_cands, stab, shifts, warp)``."""
     rows: dict[int, list] = {}
     ran: set[int] = set()
-    for ln in Path(args.cands_jsonl).read_text().splitlines():
+    # the proposals' own completion record: finished, made by a named producer (not a resumed
+    # legacy file), of this game, and exactly these bytes (read once, hashed, then parsed)
+    blob = Path(args.cands_jsonl).read_bytes()
+    for prob in proposals_problems(
+        args.cands_jsonl,
+        blob,
+        json.loads(
+            (Path(args.game_dir) / "game.json").read_text(
+                encoding="utf-8", errors="ignore"
+            )
+        ).get("game_id"),
+    ):
+        raise SystemExit(f"--cands-jsonl {args.cands_jsonl}: {prob}")
+    for ln in blob.decode("utf-8").splitlines():
         if not ln.strip():
             continue
         r = json.loads(ln)
@@ -124,6 +159,11 @@ def main() -> None:
         "--ckpt",
         default=None,
         help="HeatmapNet checkpoint (or give --cands-jsonl for any other detector)",
+    )
+    ap.add_argument(
+        "--require-cuda",
+        action="store_true",
+        help="with --ckpt: refuse to run the detector on the CPU (a gate item's GPU step)",
     )
     ap.add_argument(
         "--cands-jsonl",
@@ -269,6 +309,12 @@ def main() -> None:
     import cv2
     import torch
 
+    if args.require_cuda and not torch.cuda.is_available():
+        # checked before any work: a gate item's GPU step never falls back to hours on the CPU
+        raise SystemExit(
+            "PRECONDITION FAILED: --require-cuda and no CUDA device is visible"
+        )
+
     from training.data_prep.heatmap_dataset import (
         _dewarp_mask_gray,
         _native_iso_warp,
@@ -294,7 +340,19 @@ def main() -> None:
     offs = dd.seg_offsets(gj["segments"])
     # src=human: ball_labels.jsonl also holds model-sourced rows (e.g. 82 on Spencerport
     # 05.31), which are not ground truth
-    balls, novis = dd.load_human_labels(vdir / "ball_labels.jsonl", offs, src="human")
+    # the exclusion list (DECISIONS 2026-12-05 (g)) applies to truth too; recorded in --json-out
+    excl = dd.TargetExclusions()
+    balls, novis = dd.load_human_labels(
+        vdir / "ball_labels.jsonl",
+        offs,
+        src="human",
+        exclusions=excl,
+        game_id=gj["game_id"],
+    )
+    # truth follows the targets' rule: nothing on a listed frame counts (DECISIONS 2026-12-05
+    # (g) correction; tile_policy_sim does the same)
+    balls = excl.drop_final_labels(gj["game_id"], offs, balls)
+    novis = {f for f in novis if f not in excl.listed_frames(offs)}
     vps = (
         dd.load_viewport(vdir / "autocam_viewport.jsonl", offs)
         if (vdir / "autocam_viewport.jsonl").exists()
@@ -490,6 +548,10 @@ def main() -> None:
             else balls,
             "far_size_px": args.far_size_px,
             "stride": args.stride,
+            # the truth above went through this exclusion list; consumers check it
+            # (dd.dump_truth)
+            "game_id": gj["game_id"],
+            "excluded_targets": excl.summary(),
         }
         if stab is not None:
             dump["stabilize"] = True
@@ -607,6 +669,7 @@ def main() -> None:
             "gt_frames_only": bool(args.gt_frames_only),
             "det_seconds": round(det_s, 1),
             "det_frames": n_frames,
+            "excluded_targets": excl.summary(),
         }
         for title, rws in (("all", rows), ("near_med", near_rows), ("far", far_rows)):
             summary[title] = {

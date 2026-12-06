@@ -206,12 +206,12 @@ def main() -> None:
     if not bench_path.exists():
         print("no viewport_benchmark.jsonl — skipping score")
         return
+    from training.cli.build_viewport_benchmark import read_benchmark
+
     bench: dict[int, dict] = {}
-    for ln in bench_path.read_text(encoding="utf-8").splitlines():
-        if ln.strip():
-            r = json.loads(ln)
-            if r.get("tier") != "none":
-                bench[int(r["g"])] = r
+    for r in read_benchmark(bench_path, gj["game_id"]):
+        if r.get("tier") != "none":
+            bench[int(r["g"])] = r
     for label, fixed in (("fixed 1200x500", (1200.0, 500.0)), ("planned-view", None)):
         s = score_plan(plan, g_start, bench, src_w, traj=traj, fixed=fixed)
         bh, ba = s["human"], s["autocam"]

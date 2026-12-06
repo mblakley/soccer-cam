@@ -88,6 +88,14 @@ def _dewarp_mask_gray(frame_bgr, warp, mask, stabilizer=None):
     return dewarp_mask_gray(frame_bgr, warp, mask, stabilizer)
 
 
+def _labels_digest(labels: dict) -> str:
+    """sha256 of one game's ``{frame: (x, y)}`` labels, independent of key type and order."""
+    import hashlib  # noqa: PLC0415
+
+    canon = sorted((int(k), [float(v) for v in xy]) for k, xy in labels.items())
+    return hashlib.sha256(json.dumps(canon).encode()).hexdigest()
+
+
 def build_heatmap_crops(
     games: list[dict],
     out_dir,
@@ -107,6 +115,8 @@ def build_heatmap_crops(
     hwaccel: bool = False,
     stabilize: bool = False,
     geo_channel: bool = False,
+    excluded_targets: dict | None = None,
+    provenance: str | None = None,
 ) -> dict:
     """Pre-render 3-frame grayscale crops + ball-center targets to ``out_dir``.
 
@@ -167,8 +177,29 @@ def build_heatmap_crops(
     # finished game (its crops are already on disk) instead of rebuilding a long store from zero
     partial = out_dir / "index.partial.json"
     done_games: list[str] = []
+    # a resume is bound to its inputs: the exclusion list the build applies and each finished
+    # game's labels (DECISIONS 2026-12-05 (g)); crops made under another list or other labels
+    # are never carried into a store that records the current list
+    excl_sha = (excluded_targets or {}).get("sha256")
+    labels_sha = {g["game_id"]: _labels_digest(g["labels"]) for g in games}
     if partial.exists():
         _p = json.loads(partial.read_text())
+        if _p.get("excluded_targets_sha256") != excl_sha:
+            raise SystemExit(
+                f"{partial}: checkpoint made under exclusion list "
+                f"{str(_p.get('excluded_targets_sha256'))[:16]}, this build applies "
+                f"{str(excl_sha)[:16]}; delete it (or use a new --out) and rebuild"
+            )
+        stale = [
+            gid
+            for gid in _p["games"]
+            if (_p.get("labels_sha256") or {}).get(gid) != labels_sha.get(gid)
+        ]
+        if stale:
+            raise SystemExit(
+                f"{partial}: finished game(s) {stale[:3]} were built from other labels; "
+                "delete it (or use a new --out) and rebuild"
+            )
         index, done_games = _p["items"], _p["games"]
         print(
             f"resuming store: {len(done_games)} games / {len(index)} samples done",
@@ -179,7 +210,16 @@ def build_heatmap_crops(
         if finished is not None:
             done_games.append(finished)
         tmp = partial.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"games": done_games, "items": index}))
+        tmp.write_text(
+            json.dumps(
+                {
+                    "games": done_games,
+                    "items": index,
+                    "excluded_targets_sha256": excl_sha,
+                    "labels_sha256": {g: labels_sha[g] for g in done_games},
+                }
+            )
+        )
         tmp.replace(partial)
 
     prev_gid = None
@@ -389,6 +429,11 @@ def build_heatmap_crops(
             "line_margin_balls": mask_line_margin_balls,
             "clip_far_wedge": mask_clip_far_wedge,
         }
+    if excluded_targets is not None:
+        # TargetExclusions.summary(): the exclusion list's sha256 + per-game dropped rows
+        summary["excluded_targets"] = excluded_targets
+    if provenance is not None:
+        summary["provenance"] = provenance  # CLEAN / NON_CLEAN: checked by the trainer
     (out_dir / "index.json").write_text(
         json.dumps({"summary": summary, "items": index})
     )
