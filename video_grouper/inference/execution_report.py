@@ -7,11 +7,9 @@ soon as the first frame has been inferred, and again at the end of the run. The
 dashboard shows a banner while the latest record says the GPU was dropped. A later
 run on the GPU replaces the record, which clears the banner.
 
-Game-start detection writes its record from the decode thread while it holds
-the game's decode lock (``phase_game_start``), so a decode its caller abandoned
-never writes after a newer one of the same game. Field outline and
-phase detection keep their own records (``field_detect_execution.json``,
-``phase_detect_execution.json``) with ``providers.session_status``, the same way.
+Field outline and phase detection keep their own records
+(``field_detect_execution.json``, ``phase_detect_execution.json``) with
+``providers.session_status``, the same way.
 
 No onnxruntime import: the web app reads this file.
 """

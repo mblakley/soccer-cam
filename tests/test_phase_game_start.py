@@ -10,14 +10,12 @@ Two layers:
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import video_grouper.task_processors.phase_game_start as pgs
-from video_grouper.inference import decode_lock
 from video_grouper.models import MatchInfo
 
 
@@ -384,7 +382,6 @@ def _game_start_task(tmp_path, time_seconds=0):
     config = SimpleNamespace(
         ntfy=SimpleNamespace(topic="t", server_url="https://ntfy.sh", enabled=True),
         ttt=SimpleNamespace(),
-        storage=SimpleNamespace(path=str(tmp_path)),
     )
     to = f"{time_seconds // 60:02d}:{time_seconds % 60:02d}"
     return GameStartTask(
@@ -405,14 +402,11 @@ async def test_game_start_yes_at_zero_triggers_truncated(tmp_path, monkeypatch):
 
     async def fake_resolve(group_dir, video, config, storage_path=None):
         called["args"] = (group_dir, video)
-        called["storage_path"] = storage_path
-        return pgs.RERUN
+        return True
 
     monkeypatch.setattr(pgs, "resolve_truncated_start", fake_resolve)
     result = await task.process_response("Yes, already in progress at 00:00")
     assert called  # the truncated re-run was invoked
-    # Passed on, so a fallback during the re-run reaches the dashboard record.
-    assert called["storage_path"] == str(tmp_path)
     assert result.should_continue is False
     assert result.metadata.get("truncated_start") is True
     assert result.metadata.get("start_time_offset") == "00:00"
@@ -426,7 +420,7 @@ async def test_game_start_yes_after_zero_is_normal(tmp_path, monkeypatch):
 
     async def fake_resolve(*_a, **_k):
         calls["n"] += 1
-        return pgs.RERUN
+        return True
 
     monkeypatch.setattr(pgs, "resolve_truncated_start", fake_resolve)
     result = await task.process_response("Yes, game started at 10:00")
@@ -480,10 +474,9 @@ def _gated_detector(release: asyncio.Event, result=None):
 @pytest.fixture
 def fresh_flight_state(monkeypatch):
     monkeypatch.setattr(pgs, "_INFLIGHT", {})
+    monkeypatch.setattr(pgs, "_ORPHANED", set())
+    monkeypatch.setattr(pgs, "_DECODING", set())
     monkeypatch.setattr(pgs, "_GAVE_UP", set())
-    monkeypatch.setattr(pgs, "_WAITING", set())
-    monkeypatch.setattr(decode_lock, "_HELD", {})
-    monkeypatch.setattr(decode_lock, "WAIT_POLL_SECONDS", 0.01)
 
 
 @pytest.mark.asyncio
@@ -505,8 +498,7 @@ async def test_duplicate_triggers_share_one_detector_run(
     # Wait for the first run to really be inside the detector (a fixed sleep
     # flaked under a loaded parallel run), then let the duplicate settle.
     await asyncio.wait_for(calls["entered"].wait(), timeout=5)
-    for _ in range(5):  # the duplicate reaches its await without blocking
-        await asyncio.sleep(0)
+    await asyncio.sleep(0.05)
     assert calls["n"] == 1  # the duplicate is waiting on the first run
     release.set()
 
@@ -533,8 +525,7 @@ async def test_cancelled_duplicate_does_not_cancel_shared_run(
     # Wait for the first run to really be inside the detector (a fixed sleep
     # flaked under a loaded parallel run), then let the duplicate settle.
     await asyncio.wait_for(calls["entered"].wait(), timeout=5)
-    for _ in range(5):  # the duplicate reaches its await without blocking
-        await asyncio.sleep(0)
+    await asyncio.sleep(0.05)
     dup.cancel()
     release.set()
 
@@ -575,11 +566,11 @@ async def test_timeout_falls_back_and_never_restarts_that_games_detection(
     # as long again and could race the answer).
     release.set()
 
-    for _ in range(20):  # the fake decode ends a few loop turns after release
-        if not decode_lock.decode_busy(group):
-            break
-        await asyncio.sleep(0)
-    assert not decode_lock.decode_busy(group)
+    async def _orphan_cleared():
+        while pgs._ORPHANED:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(_orphan_cleared(), timeout=5)
     monkeypatch.setattr(pgs, "PHASE_DETECT_TIMEOUT_SECONDS", 0)  # 0 = no ceiling
     assert (
         await pgs.maybe_resolve_phase_game_start(group, combined, _cfg(), str(tmp_path))
@@ -602,16 +593,12 @@ async def test_a_truncated_rerun_never_runs_beside_an_abandoned_decode(
         is False
     )
     # The user answers "already started" while the abandoned decode still runs:
-    # the offset is written; the re-run waits for that decode, not beside it.
-    assert (
-        await pgs.resolve_truncated_start(group, combined, _cfg(), str(tmp_path))
-        == pgs.QUEUED
-    )
+    # the offset is written, but no second decode starts.
+    assert await pgs.resolve_truncated_start(group, combined, _cfg(), str(tmp_path))
+    assert await pgs.resolve_truncated_end(group, combined, _cfg(), str(tmp_path))
     assert calls["n"] == 1
     assert MatchInfo.get_or_create(group, str(tmp_path))[0].start_time_offset
     release.set()
-    await _settled(group)
-    assert calls["n"] == 2  # the answer's re-run, after the abandoned decode
 
 
 @pytest.mark.asyncio
@@ -644,446 +631,3 @@ async def test_a_cancelled_run_leaves_its_decode_marked(
 def test_timeout_setting_is_parsed_safely(monkeypatch, raw, expected):
     monkeypatch.setenv("PHASE_DETECT_TIMEOUT_SECONDS", raw)
     assert pgs._env_seconds("PHASE_DETECT_TIMEOUT_SECONDS", 3600) == expected
-
-
-@pytest.mark.asyncio
-async def test_game_start_detection_reports_a_cpu_reset(tmp_path, monkeypatch):
-    """Game-start detection shares the person-model session with the phase step: a
-    CPU reset during its own runs is recorded for the dashboard the same way
-    (reported, not fatal), and the result still comes back."""
-    from unittest.mock import MagicMock
-
-    import numpy as np
-
-    from video_grouper.inference import execution_report, phase_detector
-
-    dml = ["DmlExecutionProvider", "CPUExecutionProvider"]
-    state = {"providers": list(dml)}
-    session = MagicMock()
-    session.get_providers.side_effect = lambda: list(state["providers"])
-    session.get_inputs.return_value = [MagicMock(name="input")]
-
-    def run(_outputs, _feeds):
-        state["providers"] = ["CPUExecutionProvider"]
-        return [np.zeros((1, 0, 6), np.float32)]
-
-    session.run.side_effect = run
-    monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
-    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
-    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
-
-    def fake_detect_phases(video, polygon, **_k):
-        s = phase_detector.sess("person.onnx")
-        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
-        return {"ok": True, "times": {"kickoff": 1.0}, "reasons": []}
-
-    monkeypatch.setattr(phase_detector, "detect_phases", fake_detect_phases)
-    monkeypatch.setattr(
-        pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
-    )
-    group = tmp_path / "2026.12.06-10.00.00"
-    group.mkdir()
-    result = await pgs._guarded_rerun(
-        str(group), str(group / "combined.mp4"), str(tmp_path)
-    )
-    assert result["ok"] is True
-    assert not decode_lock.decode_busy(str(group))  # released when the decode ended
-    record = execution_report.read(tmp_path, "phase")
-    assert record["gpu_fallback"] is True
-    assert "failed during inference" in record["warning"]
-    assert record["recording"] == group.name
-    # Kept with the recording too: the dashboard record is the install's latest.
-    assert result["execution"]["gpu_fallback"] is True
-    from video_grouper.models import DirectoryState
-
-    pgs._persist_phases(str(group), str(tmp_path), result)
-    saved = DirectoryState(str(group), str(tmp_path)).get_game_phases()
-    assert saved["execution"]["gpu_fallback"] is True
-
-
-@pytest.mark.asyncio
-async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
-    tmp_path, monkeypatch
-):
-    """A timeout or shutdown cancels the await, not the decode thread: the
-    fallback that thread runs into is still recorded when it ends."""
-    import threading
-    from unittest.mock import MagicMock
-
-    import numpy as np
-
-    from video_grouper.inference import execution_report, phase_detector
-
-    dml = ["DmlExecutionProvider", "CPUExecutionProvider"]
-    state = {"providers": list(dml)}
-    session = MagicMock()
-    session.get_providers.side_effect = lambda: list(state["providers"])
-    session.get_inputs.return_value = [MagicMock(name="input")]
-
-    def run(_outputs, _feeds):
-        state["providers"] = ["CPUExecutionProvider"]
-        return [np.zeros((1, 0, 6), np.float32)]
-
-    session.run.side_effect = run
-    monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
-    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
-    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
-    go, done, entered = threading.Event(), threading.Event(), threading.Event()
-
-    def slow_detect_phases(video, polygon, **_k):
-        try:
-            entered.set()
-            go.wait(5)
-            s = phase_detector.sess("person.onnx")
-            phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
-            return {"ok": True, "times": {}, "reasons": []}
-        finally:
-            done.set()
-
-    monkeypatch.setattr(phase_detector, "detect_phases", slow_detect_phases)
-    monkeypatch.setattr(
-        pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
-    )
-    recorded = threading.Event()
-    real_record = pgs._record_execution
-
-    def record_and_signal(*a):
-        try:
-            return real_record(*a)
-        finally:
-            recorded.set()
-
-    monkeypatch.setattr(pgs, "_record_execution", record_and_signal)
-    group = tmp_path / "grp-cancel"
-    group.mkdir()
-    task = asyncio.ensure_future(
-        pgs._guarded_rerun(str(group), str(group / "combined.mp4"), str(tmp_path))
-    )
-    assert await asyncio.to_thread(entered.wait, 5)  # the decode thread is running
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    # The decode thread still runs, and still holds the game's lock.
-    assert decode_lock.decode_busy(str(group))
-    go.set()
-    assert done.wait(5)
-    assert recorded.wait(5)  # written just after detect_phases returns
-    record = execution_report.read(tmp_path, "phase")
-    assert record and record["gpu_fallback"] is True
-
-
-class _Decodes:
-    """Game-start detection in real decode threads, each blocked until let go,
-    so the per-game decode lock is exercised as it is held in production."""
-
-    def __init__(self, monkeypatch, result=None):
-        import contextlib
-        import threading
-
-        from video_grouper.inference import phase_detector
-
-        self.calls: list[dict] = []
-        self.entered = threading.Event()
-        self.go = threading.Event()
-        self.released = threading.Event()
-        self.active = 0
-        self.most_at_once = 0
-        count = threading.Lock()
-        local = threading.local()
-
-        @contextlib.contextmanager
-        def track(run):
-            local.run = run
-            yield
-
-        def detect(video, polygon, **flags):
-            with count:
-                self.active += 1
-                self.most_at_once = max(self.most_at_once, self.active)
-            self.calls.append(flags)
-            self.entered.set()
-            try:
-                assert self.go.wait(5)
-                local.run["status"] = {"gpu_fallback": False}
-                return dict(result or _OK_RESULT)
-            finally:
-                with count:
-                    self.active -= 1
-
-        real_release = decode_lock.DecodeHold.release
-
-        def release(hold):
-            real_release(hold)
-            self.released.set()
-
-        monkeypatch.setattr(phase_detector, "track_execution", track)
-        monkeypatch.setattr(
-            phase_detector, "execution_of", lambda run: run.get("status")
-        )
-        monkeypatch.setattr(phase_detector, "detect_phases", detect)
-        monkeypatch.setattr(decode_lock.DecodeHold, "release", release)
-        monkeypatch.setattr(
-            pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
-        )
-        monkeypatch.setattr(pgs, "_fetch_event_tap_anchors", _async_return({}))
-
-    async def wait_entered(self):
-        assert await asyncio.to_thread(self.entered.wait, 5)
-
-    async def let_go(self):
-        self.go.set()
-        assert await asyncio.to_thread(self.released.wait, 5)
-
-
-async def _settled(group):
-    """Wait until no re-run is waiting for the game's lock and none holds it."""
-    for _ in range(500):
-        if not pgs._WAITING and not decode_lock.decode_busy(group):
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError("re-runs did not settle")
-
-
-def _auto(group, combined, tmp_path):
-    return pgs.maybe_resolve_phase_game_start(group, combined, _cfg(), str(tmp_path))
-
-
-def _ntfy_start(group, combined, tmp_path):
-    return pgs.resolve_truncated_start(group, combined, _cfg(), str(tmp_path))
-
-
-def _ntfy_end(group, combined, tmp_path):
-    return pgs.resolve_truncated_end(group, combined, _cfg(), str(tmp_path))
-
-
-_PATHS = {"auto": _auto, "ntfy_start": _ntfy_start, "ntfy_end": _ntfy_end}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("first", "second"),
-    # Two automatic triggers share one run instead (see
-    # test_duplicate_triggers_share_one_detector_run).
-    [(a, b) for a in _PATHS for b in _PATHS if (a, b) != ("auto", "auto")],
-)
-async def test_no_path_decodes_beside_another(
-    tmp_path, monkeypatch, fresh_flight_state, first, second
-):
-    """Each game-start path, started while another holds the game's decode
-    lock, starts no decode beside it: the automatic run falls back to the NTFY
-    walk, an NTFY answer's re-run waits and runs after it. Never two at once."""
-    group, combined = _make_group(tmp_path)
-    decodes = _Decodes(monkeypatch)
-    running = asyncio.create_task(_PATHS[first](group, combined, tmp_path))
-    await decodes.wait_entered()
-
-    outcome = await _PATHS[second](group, combined, tmp_path)
-    if second == "auto":
-        # Refused; or, after an "already started" answer set the offset, the
-        # game start counts as resolved. Either way nothing starts.
-        assert outcome is (first == "ntfy_start")
-    else:
-        assert outcome == pgs.QUEUED
-    assert len(decodes.calls) == 1
-    assert decode_lock.decode_busy(group)
-
-    await decodes.let_go()
-    await running
-    await _settled(group)
-    assert len(decodes.calls) == (1 if second == "auto" else 2)
-    assert decodes.most_at_once == 1
-
-
-@pytest.mark.asyncio
-async def test_the_automatic_run_holds_the_lock_while_it_fetches_hints(
-    tmp_path, monkeypatch, fresh_flight_state
-):
-    """The automatic run takes the lock before its event-tap fetch: a re-run
-    asked for in that gap starts no decode beside it."""
-    group, combined = _make_group(tmp_path)
-    decodes = _Decodes(monkeypatch)
-    fetched = asyncio.Event()
-
-    async def slow_hints(*_a):
-        await fetched.wait()
-        return {}
-
-    monkeypatch.setattr(pgs, "_fetch_event_tap_anchors", slow_hints)
-    running = asyncio.create_task(_auto(group, combined, tmp_path))
-    for _ in range(5):  # into the fetch, without blocking
-        await asyncio.sleep(0)
-    assert decodes.calls == []
-    assert await _ntfy_end(group, combined, tmp_path) == pgs.QUEUED
-    fetched.set()
-    await decodes.wait_entered()
-    await decodes.let_go()
-    assert await running is True
-    await _settled(group)
-    # The "ended early" re-run ran after the automatic run, not beside it.
-    assert len(decodes.calls) == 2
-    assert decodes.most_at_once == 1
-
-
-@pytest.mark.asyncio
-async def test_a_run_cancelled_while_fetching_hints_frees_the_lock(
-    tmp_path, monkeypatch, fresh_flight_state
-):
-    group, combined = _make_group(tmp_path)
-    _Decodes(monkeypatch)
-    never = asyncio.Event()
-
-    async def stuck_hints(*_a):
-        await never.wait()
-        return {}
-
-    monkeypatch.setattr(pgs, "_fetch_event_tap_anchors", stuck_hints)
-    running = asyncio.create_task(_auto(group, combined, tmp_path))
-    for _ in range(5):
-        await asyncio.sleep(0)
-    assert decode_lock.decode_busy(group)
-    pgs._INFLIGHT[pgs._inflight_key(group)].cancel()  # e.g. a shutdown
-    with pytest.raises(asyncio.CancelledError):
-        await running
-    assert not decode_lock.decode_busy(group)
-
-
-@pytest.mark.asyncio
-async def test_a_rerun_cancelled_mid_decode_keeps_the_lock_until_the_decode_ends(
-    tmp_path, monkeypatch, fresh_flight_state
-):
-    group, combined = _make_group(tmp_path)
-    decodes = _Decodes(monkeypatch)
-    rerun = asyncio.create_task(_ntfy_end(group, combined, tmp_path))
-    await decodes.wait_entered()
-    rerun.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await rerun
-    assert decode_lock.decode_busy(group)
-    assert await _auto(group, combined, tmp_path) is False
-    assert len(decodes.calls) == 1
-    await decodes.let_go()
-    assert not decode_lock.decode_busy(group)
-
-
-@pytest.mark.asyncio
-async def test_a_run_left_on_a_closed_loop_lets_go_of_its_lock(
-    tmp_path, monkeypatch, fresh_flight_state
-):
-    """A run that never got past its event-tap fetch on an event loop that was
-    then closed never runs its done callback; the next call lets go of the lock
-    it took, so detection is not refused for the rest of the process."""
-    import threading
-
-    group, combined = _make_group(tmp_path)
-    decodes = _Decodes(monkeypatch)
-
-    def old_loop():
-        loop = asyncio.new_event_loop()
-
-        async def stuck_hints(*_a):
-            await asyncio.Event().wait()
-
-        async def start():
-            monkeypatch.setattr(pgs, "_fetch_event_tap_anchors", stuck_hints)
-            asyncio.ensure_future(_auto(group, combined, tmp_path))
-            for _ in range(5):
-                await asyncio.sleep(0)
-
-        loop.run_until_complete(start())
-        loop.close()  # the run is left pending, its callbacks never run
-
-    t = threading.Thread(target=old_loop)
-    t.start()
-    t.join(5)
-    # Held by a run its loop abandoned: shown free, and the next run takes it.
-    assert decode_lock._key(group) in decode_lock._HELD
-    assert not decode_lock.decode_busy(group)
-
-    monkeypatch.setattr(pgs, "_fetch_event_tap_anchors", _async_return({}))
-    running = asyncio.create_task(_auto(group, combined, tmp_path))
-    await decodes.wait_entered()
-    await decodes.let_go()
-    assert await running is True
-    assert not decode_lock.decode_busy(group)
-
-
-@pytest.mark.asyncio
-async def test_an_ntfy_rerun_cancelled_while_waiting_holds_nothing(
-    tmp_path, monkeypatch, fresh_flight_state
-):
-    group, combined = _make_group(tmp_path)
-    decodes = _Decodes(monkeypatch)
-    running = asyncio.create_task(_ntfy_end(group, combined, tmp_path))
-    await decodes.wait_entered()
-    assert await _ntfy_start(group, combined, tmp_path) == pgs.QUEUED
-    (waiting,) = pgs._WAITING
-    waiting.cancel()  # e.g. a shutdown
-    await decodes.let_go()
-    assert await running == pgs.RERUN
-    await _settled(group)
-    assert len(decodes.calls) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_run_with_no_field_polygon_frees_the_lock(
-    tmp_path, monkeypatch, fresh_flight_state
-):
-    group, combined = _make_group(tmp_path)
-    _Decodes(monkeypatch)
-    monkeypatch.setattr(pgs, "_load_field_polygon", lambda *_a: None)
-    assert await _ntfy_end(group, combined, tmp_path) == pgs.NOT_RERUN
-    for _ in range(5):  # the detector task's done callback lets go
-        await asyncio.sleep(0)
-    assert not decode_lock.decode_busy(group)
-
-
-def _fake_detection(monkeypatch, result):
-    """detect_phases returns ``result`` after a run that fell back to the CPU."""
-    import contextlib
-    import threading
-
-    from video_grouper.inference import phase_detector
-
-    local = threading.local()
-
-    @contextlib.contextmanager
-    def track(run):
-        local.run = run
-        yield
-
-    def detect(video, polygon, **_k):
-        local.run["status"] = {"gpu_fallback": True, "warning": "on the CPU"}
-        return result
-
-    monkeypatch.setattr(phase_detector, "track_execution", track)
-    monkeypatch.setattr(phase_detector, "execution_of", lambda run: run.get("status"))
-    monkeypatch.setattr(phase_detector, "detect_phases", detect)
-    monkeypatch.setattr(
-        pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "result",
-    [
-        # An untrusted kickoff: no phases are persisted.
-        {"ok": False, "ko_trustworthy": False, "times": {"kickoff": 600.0}},
-        # No play found: the detector returns nothing.
-        None,
-    ],
-)
-async def test_where_detection_ran_is_kept_when_no_phases_are(
-    tmp_path, monkeypatch, fresh_flight_state, result
-):
-    import json
-
-    group, combined = _make_group(tmp_path)
-    _fake_detection(monkeypatch, result)
-    assert (
-        await pgs.maybe_resolve_phase_game_start(group, combined, _cfg(), str(tmp_path))
-        is False
-    )
-    state = json.loads((Path(group) / "state.json").read_text(encoding="utf-8"))
-    assert state["phase_execution"]["gpu_fallback"] is True
-    assert "game_phases" not in state

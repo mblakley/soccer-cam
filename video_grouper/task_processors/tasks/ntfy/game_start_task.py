@@ -181,30 +181,16 @@ class GameStartTask(BaseNtfyTask):
                     f"Truncated start (already in progress) for {self.group_dir}"
                 )
                 from video_grouper.task_processors.phase_game_start import (
-                    QUEUED,
-                    RERUN,
                     resolve_truncated_start,
                 )
 
-                phases = await resolve_truncated_start(
-                    self.group_dir,
-                    self.combined_video_path,
-                    self.config,
-                    self.config.storage.path,
+                await resolve_truncated_start(
+                    self.group_dir, self.combined_video_path, self.config
                 )
                 return NtfyTaskResult(
                     success=True,
                     should_continue=False,
-                    message={
-                        RERUN: "Truncated start: trimmed at 00:00, phases re-run",
-                        QUEUED: "Truncated start: trimmed at 00:00; phases are re-run "
-                        "when the detection already running on this recording ends",
-                    }.get(
-                        phases,
-                        "Truncated start: trimmed at 00:00; phases NOT re-run (no "
-                        "combined video, or the re-run failed or found nothing: see "
-                        "the log)",
-                    ),
+                    message="Truncated start: trimmed at 00:00, phases re-run",
                     metadata={"start_time_offset": "00:00", "truncated_start": True},
                 )
 

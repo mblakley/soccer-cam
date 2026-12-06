@@ -255,17 +255,13 @@ async def test_truncated_start_reruns_and_repushes(
 
     seen = {}
 
-    async def fake_run(
-        group_dir, video, *, truncated_start=False, truncated_end=False, **_k
-    ):
+    async def fake_run(group_dir, video, *, truncated_start=False, truncated_end=False):
         seen["ts"], seen["te"] = truncated_start, truncated_end
-        seen["storage_path"] = _k.get("storage_path")
         return {
             "ok": True,
             "times": {"kickoff": 0.0, "halftime": 2000.0, "end": 5000.0},
             "truncated_start": True,
             "truncated_end": False,
-            "execution": {"gpu_fallback": True, "warning": "on the CPU"},
         }
 
     monkeypatch.setattr(pgs, "_run_detector", fake_run)
@@ -276,16 +272,13 @@ async def test_truncated_start_reruns_and_repushes(
         )
     )
 
-    assert seen == {"ts": True, "te": False, "storage_path": str(tmp_path)}
+    assert seen == {"ts": True, "te": False}
     gp = json.loads((group / "state.json").read_text())["game_phases"]
     assert gp["truncated_start"] is True
     assert gp["times"]["kickoff"] == 0.0
-    # Where the re-run ran stays with the recording; TTT gets the phases only.
-    assert gp["execution"]["gpu_fallback"] is True
     ((_, payload),) = fake_integrations.recordings.phase_payloads
     assert payload["truncated_start"] is True
     assert payload["times"]["kickoff"] == 0.0
-    assert "execution" not in payload
     assert not (group / "reprocess_request.json").exists()  # not the stabilization path
     assert _outcome(work)[0] == "complete"
 
@@ -304,17 +297,13 @@ async def test_truncated_end_reruns_with_end_flag(
 
     seen = {}
 
-    async def fake_run(
-        group_dir, video, *, truncated_start=False, truncated_end=False, **_k
-    ):
+    async def fake_run(group_dir, video, *, truncated_start=False, truncated_end=False):
         seen["ts"], seen["te"] = truncated_start, truncated_end
-        seen["storage_path"] = _k.get("storage_path")
         return {
             "ok": True,
             "times": {"kickoff": 60.0, "end": 5400.0},
             "truncated_start": False,
             "truncated_end": True,
-            "execution": {"gpu_fallback": False},
         }
 
     monkeypatch.setattr(pgs, "_run_detector", fake_run)
@@ -325,179 +314,10 @@ async def test_truncated_end_reruns_with_end_flag(
         )
     )
 
-    assert seen == {"ts": False, "te": True, "storage_path": str(tmp_path)}
-    gp = json.loads((group / "state.json").read_text())["game_phases"]
-    assert gp["execution"] == {"gpu_fallback": False}
+    assert seen == {"ts": False, "te": True}
     ((_, payload),) = fake_integrations.recordings.phase_payloads
     assert payload["truncated_end"] is True
-    assert "execution" not in payload
     assert _outcome(work)[0] == "complete"
-
-
-@pytest.mark.asyncio
-async def test_truncated_rerun_never_runs_beside_another_decode(
-    tmp_path: Path, monkeypatch, fake_integrations
-):
-    """While another decode of the recording holds its lock (an NTFY "already
-    started" re-run, say), a TTT truncation request starts no second one, and
-    is neither applied nor reported done: the poller offers it again."""
-    group = _seed_group(tmp_path, "grp-1")
-    (group / "combined.mp4").write_bytes(b"x")
-    work = _mk_work(_claim(kind="truncated_end", phases=None))
-
-    import video_grouper.task_processors.phase_game_start as pgs
-
-    calls = []
-
-    async def fake_run(*_a, **_k):
-        calls.append(1)
-        return {"ok": True, "times": {"kickoff": 60.0}}
-
-    monkeypatch.setattr(pgs, "_run_detector", fake_run)
-    from video_grouper.inference import decode_lock
-
-    monkeypatch.setattr(decode_lock, "_HELD", {})
-    assert decode_lock.try_hold(str(group))  # held by another decode
-    proc = _mk_processor(tmp_path, work)
-    await proc.process_item(
-        ReprocessRequestTask(
-            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
-        )
-    )
-
-    assert calls == []
-    assert fake_integrations.recordings.phase_payloads == []
-    assert not [c for c in work.calls if c.verb in ("complete", "fail", "cancelled")]
-    assert decode_lock.decode_busy(str(group))  # the other decode's lock is untouched
-
-    # Once that decode ends, the next offer applies it.
-    decode_lock._HELD.clear()
-    await proc.process_item(
-        ReprocessRequestTask(
-            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
-        )
-    )
-    assert calls == [1]
-    assert _outcome(work)[0] == "complete"
-    assert not decode_lock.decode_busy(str(group))
-
-
-def _truncation_setup(tmp_path, monkeypatch, result=None, **claim):
-    """A claimed truncated_end request on a recording with a combined video, and
-    a detector stand-in that counts its runs."""
-    import video_grouper.task_processors.phase_game_start as pgs
-
-    group = _seed_group(tmp_path, "grp-1")
-    (group / "combined.mp4").write_bytes(b"x")
-    work = _mk_work(_claim(kind="truncated_end", phases=None, **claim))
-    calls = []
-
-    async def fake_run(*_a, **_k):
-        calls.append(1)
-        return result
-
-    monkeypatch.setattr(pgs, "_run_detector", fake_run)
-    return group, work, calls, _mk_processor(tmp_path, work)
-
-
-async def _offer(proc):
-    await proc.process_item(
-        ReprocessRequestTask(
-            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
-        )
-    )
-
-
-_FOUND = {"ok": True, "times": {"kickoff": 60.0, "end": 5000.0}, "truncated_end": True}
-
-
-@pytest.mark.asyncio
-async def test_an_applied_truncation_is_not_re_run_when_its_report_is_retried(
-    tmp_path: Path, monkeypatch, fake_integrations
-):
-    """The completion report did not get through: the next offer reports it
-    again, without decoding the video a second time."""
-    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
-    real_complete = work.complete
-    lost = {"n": 0}
-
-    async def flaky_complete(item, result):
-        if not lost["n"]:
-            lost["n"] += 1
-            raise TimeoutError("lost")
-        await real_complete(item, result)
-
-    monkeypatch.setattr(work, "complete", flaky_complete)
-    await _offer(proc)
-    assert calls == [1] and not work.called("complete")
-    await _offer(proc)
-    assert calls == [1]  # not decoded again
-    assert _outcome(work)[0] == "complete"
-
-
-@pytest.mark.asyncio
-async def test_a_truncation_cancelled_before_it_was_applied_is_not_applied(
-    tmp_path: Path, monkeypatch, fake_integrations
-):
-    group, work, calls, proc = _truncation_setup(
-        tmp_path, monkeypatch, _FOUND, cancel_requested=True
-    )
-    await _offer(proc)
-    assert calls == []
-    assert fake_integrations.recordings.phase_payloads == []
-    assert work.called("cancelled")
-    assert not [c for c in work.calls if c.verb in ("complete", "fail")]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("why", ["nothing_found", "detector_raised", "no_video"])
-async def test_a_truncation_not_applied_is_failed_not_completed(
-    tmp_path: Path, monkeypatch, fake_integrations, why
-):
-    import video_grouper.task_processors.phase_game_start as pgs
-
-    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, None)
-    if why == "detector_raised":
-
-        async def boom(*_a, **_k):
-            raise RuntimeError("decoder broke")
-
-        monkeypatch.setattr(pgs, "_run_detector", boom)
-    if why == "no_video":
-        (group / "combined.mp4").unlink()
-    await _offer(proc)
-    verb, args = _outcome(work)
-    assert verb == "fail"
-    if why == "detector_raised":
-        assert "decoder broke" in args[0]
-    assert fake_integrations.recordings.phase_payloads == []
-
-
-@pytest.mark.asyncio
-async def test_a_truncation_waiting_too_long_for_the_decode_lock_is_failed(
-    tmp_path: Path, monkeypatch, fake_integrations
-):
-    """A decode that never ends (stuck) holds the lock for good: the request is
-    failed with the reason after the wait limit, not left claimed forever."""
-    from video_grouper.inference import decode_lock
-    from video_grouper.task_processors import reprocess_request_processor as rrp
-
-    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
-    monkeypatch.setattr(decode_lock, "_HELD", {})
-    assert decode_lock.try_hold(str(group))  # held by another decode
-    now = [1000.0]
-    monkeypatch.setattr(rrp.time, "monotonic", lambda: now[0])
-
-    await _offer(proc)
-    assert not [c for c in work.calls if c.verb in ("complete", "fail")]
-    now[0] += proc.truncation_wait_limit - 1
-    await _offer(proc)
-    assert not [c for c in work.calls if c.verb in ("complete", "fail")]
-    now[0] += 1
-    await _offer(proc)
-    verb, args = _outcome(work)
-    assert verb == "fail" and "running for" in args[0]
-    assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -760,24 +580,3 @@ async def test_restart_reports_running_not_completed(tmp_path: Path):
     await proc.process_item(task)
     state = json.loads((tmp_path / "grp-1" / "state.json").read_text())
     assert state["status"] == "complete"
-
-
-@pytest.mark.asyncio
-async def test_a_truncation_whose_phases_cannot_be_saved_is_failed(
-    tmp_path: Path, monkeypatch, fake_integrations
-):
-    """Not completed, and no receipt: a later request can apply it."""
-    from video_grouper.models import DirectoryState
-    from video_grouper.pipeline.reprocess import restart_receipt
-
-    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
-
-    def disk_full(self, phases):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(DirectoryState, "set_game_phases", disk_full)
-    await _offer(proc)
-    verb, args = _outcome(work)
-    assert verb == "fail" and "disk full" in args[0]
-    assert restart_receipt(group, "req-1") is None
-    assert fake_integrations.recordings.phase_payloads == []
