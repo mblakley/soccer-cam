@@ -651,6 +651,10 @@ def create_detector(
 # Decoded frames waiting for the detector. An 8K BGR frame is about 50 MB, so
 # this bounds the read-ahead at about 200 MB, on top of the decoder's own frames.
 DECODE_QUEUE_FRAMES = 4
+# Decoder frame threads. Measured on a 16-thread laptop, 8K HEVC, decode and
+# conversion alone: 8 threads 14.7 fps at a 0.52 GB peak working set; one per
+# core 19.5 fps at 0.86 GB; the serial slice-threaded loop 8.8 fps at 0.21 GB.
+DECODE_THREADS = 8
 _POLL_SECONDS = 0.1
 
 
@@ -814,7 +818,11 @@ def detect_video_candidates(
             ball_class=ball_class,
         )
         detector = create_detector(sess, config)
-        vs.thread_type = "AUTO"  # frame threads: 8K HEVC is decode-bound otherwise
+        # Frame threads: 8K HEVC decodes about 1.7x faster than with slice
+        # threads. Capped: each frame thread holds its own frames, so FFmpeg's
+        # automatic count (one per core) grows memory with the machine.
+        vs.thread_type = "AUTO"
+        vs.thread_count = DECODE_THREADS
         # The decode thread is stopped and joined when this block exits, before
         # the container closes; the detector closes after it.
         try:
