@@ -2624,7 +2624,7 @@ def test_held_out_games_are_dropped_by_canonical_id_in_every_builder(
     cfgs = [
         {
             "game_id": g,
-            "camera": "reolink",
+            "camera": "cam",
             "game_dir": str(files),
             "detections": str(files / "det.jsonl"),
             "video": str(files / "v.mp4"),
@@ -3000,7 +3000,7 @@ def test_reference_discovery_is_bound_to_the_hashed_game_json(tmp_path, monkeypa
     gid = "heat__2026.06.04_vs_Irondequoit_away"
     cfg = {
         "game_id": gid,
-        "camera": "reolink",
+        "camera": "cam",
         "game_dir": str(files),
         "detections": str(files / "det.jsonl"),
         "video": str(files / "v.mp4"),

@@ -604,19 +604,69 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     re-trimmed) is accepted only by an operator's re-attestation with a reason
     (`store_versions.reattest_recording`, appended to the same file); stores built from the
     old bytes stay refused. A half-written row (killed append) is skipped (a full re-hash).
-  - **Default initializers.** RF-DETR's cache default is accepted only as its pinned bytes
-    (not by the publication rule); D-FINE's private copy holds only the pinned files.
+  - **Default initializers.** A box arm's cached library default is accepted only as its
+    pinned bytes (not by the publication rule); a hub base's private copy holds only the
+    pinned files.
   - **Resume** only from a checkpoint trained on the store this run trains on
     (`store_record_sha256`, the verified store's record digest). Field copies cannot be
     excluded cryptographically; binding them to a store that re-verifies is the check.
   - **Publication** loads every checkpoint into its arm's model with the consumers' strict
-    loaders (YOLOX exact tensors, RF-DETR no partial load and equal tensors, D-FINE no
-    missing/unexpected/mismatched key).
+    loaders (exact tensors; no partial load and equal tensors; no missing, unexpected or
+    mismatched key), per arm of `detr_arms`.
   - **Mining** refuses an inherited crop whose bytes changed after its base was checked, and
     inherits only the crops its base's record names.
-  - Own review: D-FINE publication loads the run's `best/` save directory; RF-DETR is built
-    at the run's `--resolution`; a dump is unpickled only after its digest matches; an
-    inputs record from before round 10 is refused as such, not as "changed".
+  - Own review: the hub-format arm's publication loads the run's `best/` save directory; an
+    arm built at a `--resolution` is checked at it; a dump is unpickled only after its digest
+    matches; an inputs record from before round 10 is refused as such, not as "changed".
+- **Review gate round 11 (2026-12-06): round 10 NO-GO fixed (Orchestrator's order).**
+  - **A game decodes only its own recordings.** The video and every segment must resolve
+    (links and junctions followed) directly inside the game's own folder, wherever they are
+    opened (reference discovery, the crop builder, the segment decoder, box tiling, human
+    crops); otherwise refused. A trainable game.json pointing into a gate game's folder
+    trained that game's frames under the trainable id.
+  - **The held-out list is part of every artifact's lineage.** Stores, published box runs and
+    heatmap checkpoints record `held_out_games_sha256` (sorted `HELD_OUT_GAMES`); loading a
+    store, seeding from a published run (`--init-weights`, labelers) and `--resume` require
+    the current one. Runs published before Irondequoit 06.15 was held out are refused as
+    seeds.
+  - **A build parses only the bytes it hashed.** game.json, set manifests and labels.json,
+    reference detections and person labels are read once into a `ReadOnce` at the pre-build
+    hash, which is then sealed: the build parses those bytes (the crop decoder takes its
+    segments and rotation from the parsed game.json and never reopens it), and a file not
+    hashed first refuses. A relative clip is resolved from the working directory, as the
+    decoder opens it. A set's identity is checked before any other skip (name regex,
+    missing labels), so an unpinned unresolvable set always fails.
+  - **The recording digest sidecar** is scanned, hashed and appended under an exclusive
+    `media_sha256.jsonl.lock` (waits up to 30 min, then refuses naming the lock; never
+    broken automatically). Rows are schema-checked; a digest that changes without a
+    re-attestation, or a digest paired with another size or sample than it was first
+    recorded with, is refused (no "latest wins").
+  - **Selector labels** record the digest of the human truth (`ball_labels.jsonl`) they were
+    parsed from (read once); training refuses them once it changes (a corrected verdict).
+    The saved selector carries, per training pair, its labels, dump, game, truth digest and
+    exclusion record. Full-game dumps record their `game_id` and each part's digest; label
+    generation, replay and the far-label queue bind a dump to the game they work on (older
+    dumps are refused there: re-dump). The gate's selector path uses pickle dumps, which
+    were already bound.
+  - **Unguarded trainers are refusal stubs (Orchestrator's scope decision).**
+    `train_temporal`, `train_v4`, `create_temporal_dataset`, `train` and `train_v3` exit
+    non-zero (run or imported), naming `train_v4_heatmap` and `detr_arms`; their code is in
+    git history. The temporal net's model class moved to `training/models/temporal_ball_net.py`
+    for inference on old weights. The pipeline's `train` task (tasks/train.py) refuses at
+    entry: it trains on tile packs that no verified store covers, so it runs again only
+    once it trains from a verified CLEAN store. It raises a RuntimeError so the worker
+    records the reason as the task's failure (a SystemExit would end the worker).
+    **Auto-enqueue today:** the orchestrator calls `_maybe_enqueue_training` every pass;
+    the committed `config.toml` disables it (`min_new_games_for_retrain = 999`), and the
+    code default (was 2) is now 999 too, so a missing config cannot enqueue it.
+    `distributed/worker.py`'s `python -m training.train` now fails loudly (intended).
+  - **Publication** also loads each `.pt` (as `.pth`) and the hub arm's image processor, and
+    refuses any weights file no consumer loaded. Human crops give every set a disposition
+    (name-excluded, no crop by rule) and record skipped verdicts per set.
+  - Still open, stated: the product loaders are stubbed in tests (their libraries are not
+    in the dev environment); staging cleanup is best effort (the deployment is Windows,
+    where the POSIX rename race does not apply); gate A's pinned exception is the
+    steward's.
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
