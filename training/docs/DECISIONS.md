@@ -685,7 +685,7 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   - **Every other trainer or label producer refuses.** Only `train_v4_heatmap`, `detr_arms`
     and `kill_test_selector` train. The flywheel (it merged auto-filled labels into training),
     the distributed relay, shard, remote and go trainers, and the field-outline trainer and
-    label generator (they train on reference-model outlines; DECISIONS 2522 predates the
+    label generator (they train on reference-model outlines; the 2026-06-11 decision predates the
     rule) are refusal stubs or refuse in `main`. A test enumerates every entry point, so a new
     one fails CI unless it is guarded or listed.
   - **One recording resolver.** Every recording opened for training, evaluation or selector
