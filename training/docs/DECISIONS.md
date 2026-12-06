@@ -7,6 +7,52 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06 (e): Ball-in-frame design: procedure after a third review (no late arms, one order of outcomes, one reservation list)
+
+**Context.** A third independent review, of the design's fifth draft, found no fault with
+the design itself and ten faults of procedure and wording. The orchestrating session ruled
+on three and asked for the rest as edits, with no new mechanism. This entry records what
+the design now says (`BALL_IN_FRAME_DESIGN.md`, draft 6). It restates item 3 of entry (c)
+and replaces the power figures in item 5 of entry (b). No code changes with this entry.
+
+**Rulings (orchestrating session, 2026-12-06).**
+1. **Near/far band routing stays a candidate.** It is Mark's own suggestion. The design had
+   parked it on a run-time figure measured on a held-out game. That is removed: it can be
+   named as one of the cost recipes, timed on the development games.
+2. **No late arms on the working set.** Every arm, recipe, fitted value, tie rule and the
+   order of experiments is frozen before the first label on any working frame, including
+   the 100 Fairport 05.30 frames shared with EXP-BALL-80, whichever experiment labels them
+   first. Anything thought of later is tested on fresh frames, never on the working set at
+   a stricter p-value. If the other experiment labels the shared frames before the freeze,
+   this design draws its Fairport 05.30 working frames anew.
+3. **One order of reading for every outcome.** Stopped (an input or guard value is missing);
+   then inconclusive for too little data (fewer than 300 scored working frames, a game with
+   none, or the rule's own minimum, which for the offline planner is 10 quick reversals in
+   the comparator); then dropped on a violated guard; then dropped on a missed declared
+   benefit; then the statistical reading. The first line that applies is the outcome.
+
+**Decisions.**
+1. **Confirmation frames are reserved on one shared list** that every writer of a frame
+   list on the development games must read: this design's manifest, EXP-BALL-80's draws,
+   the gate's sampler and the labeller's import. They do not read it today, so no
+   confirmation frame is drawn until they do.
+2. **A fourth final state: skipped, prerequisite unmet.** Experiments run in a stated
+   order, and a row whose prerequisite can no longer be met is recorded as skipped. The
+   full path over tracks is tested after the track-evidence step ends, whatever its
+   outcome.
+3. **What the working set can find.** Entry (b) item 5 said a true +0.08 is found in 76% to
+   97% of runs. That holds only if differing frames are independent. If whole two-minute
+   blocks differ together it is about 41% (61% for +0.10). The working set is a screen for
+   large steps, and an arm that is not adopted has not been shown to lack a useful effect.
+4. **Limits on three claims.** The flight test shows position error at a landing time a
+   person gives, not the model's prediction of that time. The ground-speed audit shows
+   whether any observed step breaks the cap, not a rate. A flight-based field scale changes
+   nothing in the product without a rendered arm.
+5. **Readiness looks have minimum counts** (150 scored frames and 25 per game at the first
+   look; 300 and 50 at the second).
+6. **GPU time corrected to about 70 hours.** One row of the estimate in entry (d) was
+   computed from another game's record of the same date.
+
 ## 2026-12-06 (d): Ball-in-frame design: the base chain is B_selB, fixed; the dense-label ask is dropped
 
 **Context.** Entry (c) below recorded a ruling that the design's base chain be chosen
@@ -36,7 +82,8 @@ amends its item 6; the rest of (c) stands. No code changes with this entry.
 3. **Accepted as written in (c):** the working set labelled in full, once; the per-game
    guard on superiority only.
 4. **GPU time.** The design needs B_selB's detector at one frame in four on its four
-   deciding games after the gate: four runs, about 71 GPU hours at the rate measured on
+   deciding games after the gate: four runs, about 71 GPU hours (corrected to about 70 in
+   entry (e)) at the rate measured on
    that detector's gate chain (2.87 s per detected frame). The design states the frame
    counts behind the figure. All four go through the product command; another experiment's
    output on one of the games is not reused. The rate is measured again on the first run
@@ -49,6 +96,9 @@ problems in the rules recorded in entry (b) below. The orchestrating session rul
 them and asked for the rest to be fixed. This entry records what changed
 (`BALL_IN_FRAME_DESIGN.md`, draft 4). It replaces items 1 and 3 of entry (b) and amends its
 item 5; the rest of (b) stands. No code changes with this entry.
+
+*Superseded in part by entry (d) above: the Ruling paragraph below, and "both clean
+chains" in item 1 (only B_selB's runs are waited for). Item 3 is restated in entry (e).*
 
 **Ruling (orchestrating session, 2026-12-06).** No gate outcome may pick the chain the
 design is developed on. Entry (b) item 1 let the base follow the gate's result. Instead:
