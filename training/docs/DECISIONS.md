@@ -17,8 +17,10 @@ amends its item 6; the rest of (c) stands. No code changes with this entry.
 
 **Rulings (orchestrating session, 2026-12-06).**
 1. **The development base is B_selB, fixed.** A_selA cannot be a clean development chain:
-   its selector was trained under an earlier exclusion list, and its selector labels cannot
-   be rebuilt for leave-one-game-out folds without retraining arm A. There is no base-choice
+   arm A's checkpoint has no record of which games were held out of its training, so its
+   candidates may not be used to build selector labels, and its existing selector has no
+   record naming the current exclusion list (entry 2026-12-05 (g) on the clean-provenance
+   branch, at e6373245, where A_selA becomes information-only in the gate). There is no base-choice
    step, so nothing about the base is counted among the design's comparisons. A_selA
    re-enters only after arm A is retrained under the current list, through a new entry here.
    Unchanged from (c): no gate result picks or changes the base, and if the product ships a
@@ -36,7 +38,9 @@ amends its item 6; the rest of (c) stands. No code changes with this entry.
 4. **GPU time.** The design needs B_selB's detector at one frame in four on its four
    deciding games after the gate: four runs, about 71 GPU hours at the rate measured on
    that detector's gate chain (2.87 s per detected frame). The design states the frame
-   counts behind the figure.
+   counts behind the figure. All four go through the product command; another experiment's
+   output on one of the games is not reused. The rate is measured again on the first run
+   and the figure corrected.
 
 ## 2026-12-06 (c): Ball-in-frame design: the base chain is chosen on development data; the working set is labelled in full
 

@@ -885,9 +885,12 @@ Every design experiment runs here first. Only finalists reach the gate.
     labels with a selector trained on a person's labels (EXP-BALL-78). There is no base
     choice (Orchestrator, 2026-12-06).
   - A_selA, the other arm the gate was set up to let pass (DECISIONS 2026-12-05 (b)), is
-    not a development chain. The orchestrating session ruled on 2026-12-06 that its
-    selector was trained under an earlier exclusion list, and that its selector labels
-    cannot be rebuilt for leave-one-game-out folds without retraining arm A. It re-enters
+    not a development chain. It is information-only since 2026-12-06 (DECISIONS 2026-12-05
+    (g), the item "A_selA is information-only; B_selB is the only release arm", on the
+    clean-provenance branch at e6373245). Arm A's checkpoint has no record of which games
+    were held out of its training, so its candidates may not be used to build selector
+    labels, and its existing selector has no record naming the current exclusion list. So
+    the leave-one-game-out folds this benchmark needs cannot be built for it. It re-enters
     only after arm A is retrained under the current list, and then through a new entry in
     DECISIONS, not as an arm of this plan.
   - Selector v7 was trained on labels from a reference model (EXP-BALL-73), so a result on a
@@ -1163,8 +1166,11 @@ Every design experiment runs here first. Only finalists reach the gate.
       each deciding game out are not in this figure.
     - Another experiment (EXP-BALL-79) has queued this detector at one frame in four over
       Fairport 05.30's active play, through a different command. Its output did not exist
-      when the server was read on 2026-12-06. Whether it can stand in for the product
-      step's output on that game is not established here, so all four runs are counted.
+      when the server was read on 2026-12-06. It is not reused: scoring goes through the
+      product command, so all four runs are counted (Orchestrator, 2026-12-06). That is
+      revisited only if its candidates are shown to be identical, byte for byte.
+    - The rate is measured again on the first of the four runs, and this figure is
+      corrected then.
 
 ---
 
@@ -1420,10 +1426,10 @@ Ruled by the Orchestrator on draft 3 (2026-12-06):
 Ruled by the Orchestrator after the second review (2026-12-06), in order:
 - No gate outcome may pick the development base. At first the base was to be chosen
   between B_selB and A_selA on the working set (draft 4).
-- Then: A_selA cannot be a clean development chain. Its selector was trained under an
-  earlier exclusion list, and its selector labels cannot be rebuilt without retraining arm
-  A. So the base is B_selB, fixed, with no base-choice step. A re-enters only after a
-  retrain under the current list.
+- Then: A_selA cannot be a clean development chain. Arm A's checkpoint has no held-out
+  record, so its candidates cannot build selector labels, and it is information-only in
+  the gate (DECISIONS 2026-12-05 (g), at e6373245). So the base is B_selB, fixed, with no
+  base-choice step. A re-enters only after a retrain under the current list.
 - If the product ships a different chain, the adopted changes are re-validated on it on
   the development set, never tuned on the gate.
 - The working set is labelled in full, once: accepted, within the labelling Mark agreed to.
