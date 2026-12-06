@@ -79,6 +79,22 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-06: The detection-mask margin A/B (EXP-MASK-1) is held until after the release score
+
+**Decision.** EXP-MASK-1's training run (control mask vs a one-ball-diameter margin) stays held.
+It is not dropped. It runs only after the current gate chains finish and B_selB's release score
+is taken.
+
+**Why.**
+- It is not on B_selB's path, and the release score comes first.
+- Its crop stores were built on 12-04, before the 22-target exclusion ruling, and carry no
+  exclusion record. They are not used. Both are rebuilt with the current crop builder, which
+  applies the exclusions and records its lineage, then the run is independently reviewed before
+  training, like all training work.
+
+**Gate integrity.** Its arms may be scored on Spencerport, Niagara and Chili for information
+only. No mask margin or mask setting chosen from those games' results feeds a release candidate.
+
 ## 2026-12-06: Human inputs are correct and frozen for the rest of the release process (Mark)
 
 **Decision.** Everything a person provided is taken as correct and fixed from now until the
