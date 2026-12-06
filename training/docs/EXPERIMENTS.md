@@ -4,6 +4,54 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PROV-2: did the reference tool's rows in far-label sets reach any heatmap checkpoint? (2026-12-05, overnight)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** `train_v4_heatmap._ball_labels` takes every positioned `ball` click of a far-label set,
+whatever its `source`. On the 133 sets copied from `D:\training_data\far_label`, 12 sets it would
+read hold `source: "autocam"` ball rows: positions from the reference tool, with no
+`submitted_at`, on frames no person reviewed. Those sets are:
+- Cleveland `__seg12` 91, `__seg4` 13;
+- `heat_0527_b` 27, `_c` 44, `_d` 84, `_segA` 15;
+- Pittsford 05.07 `__seg14` 28, `__seg4` 151;
+- Fairport 06.06 `__seg8` 2;
+- Lakefront 06.07 `__seg12` 8, `__seg4` 4.
+
+Spencerport `__seg3` (82) is held out. Example: Pittsford `__seg4` has 151 reference rows and 29
+human rows, with no frame in common. `irondequoit` has 177 rows with no `source`.
+
+**Method.** Read-only on the server (gate scripts, checkpoint metadata, store indexes).
+- `train_v4_heatmap` reads far-label sets only when it builds a store (`--rebuild`, or no
+  `index.json`), through `assemble_games`. That function names each game after its set directory,
+  so its crops would be named `<set>_f<frame>_…`.
+- Every heatmap store index on G:, D: and F: was scanned (about 80 files, every version) for
+  crops named after a set.
+- `build_human_crops` names its crops `human_<set>…` and keeps only `source == "human"` rows
+  (`build_human_crops.py:87`). That filter has been there since the file's first commit
+  (fd89bdf5, 2026-07-02).
+
+**Result: 0 reference rows from far-label sets reached any checkpoint.** No store has a crop named
+after a set; the only set-named crops are `human_*`, built through the source filter.
+
+| Checkpoint | Trainer and inputs | Set rows that reached training | Verdict |
+|---|---|---|---|
+| Arm A, `cleanlab/arms/A_heatmap/best.pt` (the gate's `CKPT["A"]`, `gate_run.py:28`) | `train_v4_heatmap --out crops_link` (`chain2.ps1:136`). The checkpoint records store `crops_link`, index v1, sha `253f6c8a…`. The store was built by the reference-label store builder (`build_reference_label_dataset` under its old module name) with `--human-src human --direct-labels` (`chain2.ps1:88`) from `dets_link_k1b6s15m0.7g15_reviewed` (`link --verdicts`, `:80`): B's inputs. 4,762 crops, all named after the 17 canonical games. | 0 | Not affected. A_selA is as selectable as before this finding. |
+| hn4, `runs\hm_reolink_hn4\best.pt` in the server's research tree (champion, shipped) | `crops_reolink` (EXPERIMENTS hn4 entry). Every version of that store holds about 5,000 reference-tool crops per game, plus `human_*` and `gtneg_*` crops; none is named after a set. | 0 | Not affected by this path. It already fails the rule through its reference-tool store, so it is scored for information only (DECISIONS 2026-12-05 (b)). |
+| MASK-1 control and M1 (`mask1/crops_control`, `crops_M1`; queue 051, held) | Arm A's recipe (`mask1_common.ps1`: same `--human-src human --direct-labels` selection over the reviewed linked labels). `train_v4_heatmap --out crops_<arm>` on existing stores (`051`), so there is no set read. | 0 | Not affected. |
+| Every other heatmap store on G:/D:/F: (`crops_reolink*`, `cur_store`, `stab_store`, `mg_*`, `safe_geo_store`, `crops_humanonly`, …) | Scanned | 0 set-named crops | Not affected by this path. They are reference-tool stores, with the provenance they already had. |
+
+**Conclusion.** The hazard was latent: any new store built by `train_v4_heatmap`
+(`assemble_games`) would have trained on the reference tool's positions. The set readers now keep
+only `source == "human"` rows (DECISIONS 2026-12-05 (g), overnight addendum).
+
+**Limitations.** hn4's checkpoint records only its epoch, so its store comes from the
+documentation and the dates. Every `crops_reolink` version is clean of set crops, so the answer
+holds whichever version it used. Stores that were deleted could not be checked.
+
+---
+
 ## EXP-PROV-1: B's training data against the clean-provenance rule, checked on the server data (2026-12-05)
 
 **Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
