@@ -190,9 +190,9 @@ venues, or a softer floor with a check), then re-run this table.
 
 ---
 
-## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:25, before any run)
+## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:22, before any run)
 
-**ON HOLD (2026-12-05 ~19:30, Mark via the Orchestrator), before any run or result.** The ideas
+**ON HOLD (2026-12-05 19:23, Mark via the Orchestrator), before any run or result.** The ideas
 are being reviewed first: is this the right direction, and what is the most efficient experiment?
 Nothing below runs. The final design will be pre-declared as a dated amendment that replaces this
 plan, before its first run.
