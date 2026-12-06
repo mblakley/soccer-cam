@@ -21,9 +21,68 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import zlib
 from pathlib import Path
 
 import numpy as np
+
+# a set whose clip is smaller is a stub or non-game footage (house/camera tests), never trained on
+MIN_CLIP_BYTES = 200 * 1024 * 1024
+
+# Only verdicts that assert "no game ball in this crop" make a negative: ``not_visible`` (no game
+# ball visible in the frame). ``none`` leaves the ball unjudged (only decoys marked);
+# ``obscured`` marks a HIDDEN ball, present at its point; ``out_of_play`` allows a ball on the
+# field during a stoppage. None of these is a verified negative (DECISIONS 2026-12-05 (g)).
+NEGATIVE_ACTIONS = ("not_visible",)
+
+
+def point_in_polygon(x: float, y: float, p) -> bool:
+    """Even-odd rule: is ``(x, y)`` inside the polygon ``p`` (N x 2)?"""
+    inside = False
+    n = len(p)
+    for i in range(n):
+        (x1, y1), (x2, y2) = p[i], p[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def random_point_in_polygon(poly, rng) -> tuple[float, float]:
+    """A uniformly random point inside ``poly`` (source pixels), by rejection sampling."""
+    p = np.asarray(poly, float)
+    lo, hi = p.min(axis=0), p.max(axis=0)
+    for _ in range(10_000):
+        x, y = rng.uniform(lo[0], hi[0]), rng.uniform(lo[1], hi[1])
+        if point_in_polygon(x, y, p):
+            return float(x), float(y)
+    raise SystemExit(f"no point found inside the field polygon {p.tolist()}")
+
+
+def plan_crops(labels, poly, rng) -> tuple[dict[int, tuple[float, float, bool]], dict]:
+    """What to emit per labelled frame: ``{frame: (source_x, source_y, is_positive)}``, and the
+    count of verdicts skipped per action. A crop is centred ONLY on a person's point or on a
+    random point inside the field polygon: never on a hint (a model's position). A positive is
+    a ``ball`` verdict with the person's point; a negative is a ``NEGATIVE_ACTIONS`` verdict,
+    at the person's point if they gave one, else at a random in-field point."""
+    want: dict[int, tuple[float, float, bool]] = {}
+    skipped: dict[str, int] = {}
+    for r in labels:
+        fi = int(r["frame_idx"])
+        a = r.get("action")
+        has_pt = r.get("x") is not None and r.get("y") is not None
+        if a == "ball" and has_pt:
+            want[fi] = (float(r["x"]), float(r["y"]), True)
+        elif a in NEGATIVE_ACTIONS:
+            cx, cy = (
+                (float(r["x"]), float(r["y"]))
+                if has_pt
+                else random_point_in_polygon(poly, rng)
+            )
+            want[fi] = (cx, cy, False)
+        else:
+            key = f"{a}" if a != "ball" else "ball without a point"
+            skipped[key] = skipped.get(key, 0) + 1
+    return want, skipped
 
 
 def main() -> None:
@@ -77,6 +136,7 @@ def main() -> None:
     half = args.crop // 2
     fld = Path(args.far_label_dir)
     totals = {"pos": 0, "neg": 0}
+    skipped_actions: dict[str, int] = {}
     for sd in sorted(fld.iterdir()):
         if not sd.is_dir() or excl.search(sd.name):
             continue
@@ -100,7 +160,6 @@ def main() -> None:
                 flush=True,
             )
             continue
-        MIN_CLIP_BYTES = 200 * 1024 * 1024
         if clip_p.stat().st_size < MIN_CLIP_BYTES:
             mb = clip_p.stat().st_size // (1024 * 1024)
             print(
@@ -114,24 +173,11 @@ def main() -> None:
         if not labels:
             continue
         poly = m["polygon"]
-        hint = {
-            int(f["frame_idx"]): (f.get("hint_x"), f.get("hint_y")) for f in m["frames"]
-        }
-        # what to emit per labeled frame: (source_x, source_y, is_positive)
-        want: dict[int, tuple] = {}
-        for r in labels:
-            fi = int(r["frame_idx"])
-            a = r.get("action")
-            if a == "ball" and r.get("x") is not None:
-                want[fi] = (float(r["x"]), float(r["y"]), True)
-            else:  # obscured / not_visible / out_of_play -> negative
-                if r.get("x") is not None:
-                    cx, cy = float(r["x"]), float(r["y"])
-                elif hint.get(fi) and hint[fi][0] is not None:
-                    cx, cy = float(hint[fi][0]), float(hint[fi][1])
-                else:
-                    continue
-                want[fi] = (cx, cy, False)
+        # the set's own seed: a rebuild places its random negatives identically
+        rng = np.random.default_rng(zlib.crc32(sd.name.encode("utf-8")))
+        want, skipped = plan_crops(labels, poly, rng)
+        for k, v in skipped.items():
+            skipped_actions[k] = skipped_actions.get(k, 0) + v
         if not want:
             continue
 
@@ -219,10 +265,13 @@ def main() -> None:
     idx_obj["summary"]["samples"] = len(items)
     idx_obj["summary"]["human_pos"] = totals["pos"]
     idx_obj["summary"]["human_neg"] = totals["neg"]
+    idx_obj["summary"]["human_verdicts_skipped_per_action"] = skipped_actions
     idx_obj.setdefault("human_crops_excluded_targets", []).append(
         {
             **targets.summary(),
             "items_added": totals["pos"] + totals["neg"],
+            "negative_actions": list(NEGATIVE_ACTIONS),
+            "verdicts_skipped_per_action": skipped_actions,
             "items_after_sha256": dd.store_items_sha256(items, "human crops"),
         }
     )

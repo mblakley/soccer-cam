@@ -1827,3 +1827,109 @@ def test_the_label_digest_sees_any_change():
     a = dd.human_labels_digest({1: (100.0499, 5.0)}, set())
     b = dd.human_labels_digest({1: (100.0501, 5.0)}, set())
     assert a != b
+
+
+def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
+    tmp_path, monkeypatch
+):
+    # Review gate round 5 (V1): a "none" verdict (ball unjudged) became a negative centred on
+    # the manifest's AutoCam hint, so a model's output chose a CLEAN target. Only not_visible
+    # makes a negative, centred on a person's point or a random in-field point.
+    import numpy as np
+
+    from training.cli import build_human_crops as bhc
+    from training.data_prep import heatmap_dataset as hd
+    from training.data_prep import segment_decode, store_versions, warped_dataset
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "excl.json", [])
+    )
+    gd = tmp_path / "game"
+    gd.mkdir()
+    (gd / "game.json").write_text(json.dumps({"game_id": GAME, "segments": []}))
+    clip = gd / "clip.mp4"
+    with clip.open(
+        "wb"
+    ) as fh:  # a game-sized clip (the size is set, nothing is written)
+        fh.truncate(200 * 1024 * 1024)
+    poly = [[1000, 100], [2000, 100], [2000, 600], [1000, 600]]
+    HINT = (
+        2900.0,
+        900.0,
+    )  # outside the field: a crop there can only come from the hint
+    fld = tmp_path / "far"
+    sd = fld / f"{GAME}__s1"
+    sd.mkdir(parents=True)
+    (sd / "manifest.json").write_text(
+        json.dumps(
+            {
+                "set": sd.name,
+                "clip": str(clip),
+                "polygon": poly,
+                "frames": [
+                    {"frame_idx": f, "hint_x": HINT[0], "hint_y": HINT[1]}
+                    for f in (10, 20, 30, 40, 50, 60, 70)
+                ],
+            }
+        )
+    )
+    t = "2026-08-01T09:00:00+00:00"
+    rows = [
+        {"frame_idx": 10, "action": "ball", "x": 1500.0, "y": 300.0},
+        {"frame_idx": 20, "action": "none", "x": None, "y": None},
+        {"frame_idx": 30, "action": "obscured", "x": None, "y": None},
+        {"frame_idx": 40, "action": "obscured", "x": 1600.0, "y": 350.0},
+        {"frame_idx": 50, "action": "out_of_play", "x": None, "y": None},
+        {"frame_idx": 60, "action": "not_visible", "x": None, "y": None},
+        {"frame_idx": 70, "action": "ball", "x": None, "y": None},
+    ]
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in rows])
+    )
+    out = tmp_path / "store"
+    out.mkdir()
+    (out / "index.json").write_text(json.dumps({"summary": {}, "items": []}))
+
+    centres = []
+
+    class _Warp:
+        shape = (2000, 4000)
+
+        def points(self, pts):
+            centres.append(tuple(map(float, pts[0])) if len(pts) == 1 else None)
+            return np.asarray(pts, float)
+
+    monkeypatch.setattr(hd, "_native_iso_warp", lambda *a, **k: _Warp())
+    monkeypatch.setattr(hd, "_far_margin_polygon", lambda p, m: np.asarray(p, float))
+    monkeypatch.setattr(
+        hd, "_dewarp_mask_gray", lambda *a: np.zeros((2000, 4000), np.uint8)
+    )
+    monkeypatch.setattr(warped_dataset, "resolve_video_rotation", lambda *a: 0)
+    monkeypatch.setattr(
+        segment_decode,
+        "iter_frames_from_segments",
+        lambda gd_, segs, want, rot, hwaccel=True: (
+            (f, np.zeros((2000, 4000, 3), np.uint8)) for f in sorted(want)
+        ),
+    )
+    monkeypatch.setattr(store_versions, "freeze_index", lambda o: (0, "s"))
+    monkeypatch.setattr(
+        "sys.argv",
+        ["x", "--out", str(out), "--far-label-dir", str(fld), "--no-hwaccel"],
+    )
+    bhc.main()
+    idx = json.loads((out / "index.json").read_text())
+    tags = sorted(i["file"].rsplit("_", 1)[1] for i in idx["items"])
+    frames = sorted(int(i["file"].split("_f")[-1][:6]) for i in idx["items"])
+    assert frames == [10, 60] and tags == ["hneg.npy", "hpos.npy"]
+    assert HINT not in centres  # no crop is ever placed by a hint
+    neg_centre = centres[-1]  # frames are emitted in order: 10 (positive), then 60
+    assert bhc.point_in_polygon(*neg_centre, np.asarray(poly, float))
+    rec = idx["human_crops_excluded_targets"][-1]
+    assert rec["negative_actions"] == ["not_visible"]
+    assert rec["verdicts_skipped_per_action"] == {
+        "none": 1,
+        "obscured": 2,
+        "out_of_play": 1,
+        "ball without a point": 1,
+    }
