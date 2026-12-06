@@ -1577,7 +1577,7 @@ def test_updates_panel_on_docker_says_to_update_the_image(storage):
 # ---------------------------------------------------------------------------
 
 
-def _camera_config(tmp_path, *, enabled: bool):
+def _camera_config(tmp_path, *, enabled: bool, name: str = "reolink"):
     from video_grouper.utils.config import (
         CameraConfig,
         create_default_config,
@@ -1591,7 +1591,7 @@ def _camera_config(tmp_path, *, enabled: bool):
     cfg.setup.onboarding_completed = True
     cfg.cameras = [
         CameraConfig(
-            name="reolink",
+            name=name,
             type="reolink",
             device_ip="192.168.86.22",
             username="admin",
@@ -1685,3 +1685,24 @@ def test_camera_toggle_without_a_config_path_is_not_found(storage):
             "/cameras/reolink/enable", headers={"Origin": "http://localhost:8765"}
         )
     assert resp.status_code == 404
+
+
+def test_a_camera_whose_name_has_a_hash_and_a_slash_can_be_turned_on(tmp_path):
+    """The setup wizard takes any name: the button's address must still reach the
+    camera ("#" would start a fragment, "/" a new path segment)."""
+    import re
+
+    from video_grouper.utils.config import load_config
+
+    name = "Field #2/north?"
+    config_path = _camera_config(tmp_path, enabled=False, name=name)
+    app = create_app(_ttt_config(), str(tmp_path), config_path=config_path)
+    with TestClient(app, base_url="http://localhost:8765") as c:
+        body = c.get("/").text
+        action = re.search(r'action="(/cameras/[^"]+/enable)"', body).group(1)
+        assert "#" not in action and "?" not in action
+        resp = c.post(
+            action, headers={"Origin": "http://localhost:8765"}, follow_redirects=False
+        )
+        assert resp.status_code == 303, resp.text
+    assert load_config(config_path).cameras[0].enabled is True

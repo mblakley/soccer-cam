@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
@@ -1059,7 +1059,7 @@ def _render_cameras_section(
         if toggles:
             verb, label = ("disable", "Turn off") if enabled else ("enable", "Turn on")
             action = (
-                f'<td><form method="post" action="/cameras/{html.escape(name)}/{verb}">'
+                f'<td><form method="post" action="/cameras/{html.escape(quote(name, safe=""))}/{verb}">'
                 f'<button type="submit" class="btn btn-sm btn-secondary">{label}</button>'
                 "</form></td>"
             )
@@ -2269,7 +2269,9 @@ def create_app(
         )
         return RedirectResponse(url="/", status_code=303)
 
-    @app.post("/cameras/{name}/{action}")
+    # {name:path}: a camera's name is free text from setup, and Starlette decodes an
+    # encoded "/" before routing.
+    @app.post("/cameras/{name:path}/{action}")
     def set_camera_enabled(name: str, action: str) -> Response:
         """Turn a camera on or off: flips only its ``enabled`` in config.ini and
         keeps everything else, its stored sign-in included. The service sees

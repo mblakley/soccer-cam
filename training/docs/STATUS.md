@@ -13,12 +13,14 @@ needs to be able to change this setting!"
 - The Cameras card now lists every `[CAMERA.*]` in `config.ini` (name, type, IP, status), a
   camera that is off included ("Off"), with **Turn on / Turn off** per camera.
 - `POST /cameras/{name}/enable|disable` flips only that camera's `enabled` and keeps the rest
-  of its section, its stored sign-in included (the same load/save Settings uses). The service
+  of its section (the button's address carries the name URL-encoded, so a name with
+  "#", "?" or "/" still reaches it), its stored sign-in included (the same load/save Settings uses). The service
   sees `config.ini` change and restarts itself, as after a Settings save. The dashboard's
   Origin check covers it like every other change.
 - "Add a camera" stays, for a camera that is genuinely new.
 - Tests: `tests/web/test_auth_server.py` (listed when off, turn on keeps every other field,
-  off and on again, unknown camera / action / cross-site post refused, no config path).
+  off and on again, a name with "#" and "/", unknown camera / action / cross-site post
+  refused, no config path).
 
 ## 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back
 
