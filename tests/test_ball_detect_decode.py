@@ -464,10 +464,37 @@ def test_close_never_starts_another_read(monkeypatch):
     assert not _decode_threads()
 
 
-@pytest.mark.parametrize(("cpus", "threads"), [(32, 8), (8, 8), (4, 4), (None, 1)])
-def test_decode_thread_count(monkeypatch, cpus, threads):
+class ProviderSession:
+    def __init__(self, *providers):
+        self.providers = list(providers)
+
+    def get_providers(self):
+        return self.providers
+
+
+CPU_ONLY = ProviderSession("CPUExecutionProvider")
+DML = ProviderSession("DmlExecutionProvider", "CPUExecutionProvider")
+CUDA = ProviderSession("CUDAExecutionProvider", "CPUExecutionProvider")
+
+
+@pytest.mark.parametrize(
+    ("session", "cpus", "threads"),
+    [
+        (CPU_ONLY, 32, 4),
+        (CPU_ONLY, 8, 4),
+        (CPU_ONLY, 6, 3),
+        (CPU_ONLY, 1, 1),
+        (CPU_ONLY, None, 1),
+        (None, 32, 4),  # a test double with no providers counts as the CPU
+        (DML, 32, 8),
+        (CUDA, 32, 8),
+        (DML, 6, 6),
+        (DML, None, 1),
+    ],
+)
+def test_decode_thread_count(monkeypatch, session, cpus, threads):
     monkeypatch.setattr(ball_detector.os, "cpu_count", lambda: cpus)
-    assert ball_detector.decode_thread_count() == threads
+    assert ball_detector.decode_thread_count(session) == threads
 
 
 def test_detection_decode_uses_capped_frame_threads(moving_ball_video, monkeypatch):
@@ -484,7 +511,69 @@ def test_detection_decode_uses_capped_frame_threads(moving_ball_video, monkeypat
         moving_ball_video, TemporalSession(), FIELD, stride=4, target_width=480
     )
     assert "AUTO" in seen["type"]
+    assert seen["count"] == 4  # the test session has no GPU provider
+
+    class DmlSession(TemporalSession):
+        def get_providers(self):
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+    ball_detector.detect_video_candidates(
+        moving_ball_video, DmlSession(), FIELD, stride=4, target_width=480
+    )
     assert seen["count"] == 8
+
+
+def test_configured_decode_threads_override_the_automatic_count(
+    moving_ball_video, monkeypatch
+):
+    seen = {}
+
+    def spy(container, reads_pixels, fps, **kw):
+        seen["count"] = container.streams.video[0].thread_count
+        yield from ()
+
+    monkeypatch.setattr(ball_detector, "decoded_frames", spy)
+    ball_detector.detect_video_candidates(
+        moving_ball_video,
+        TemporalSession(),
+        FIELD,
+        stride=4,
+        target_width=480,
+        decode_threads=6,
+    )
+    assert seen["count"] == 6
+
+
+def test_decode_threads_config_reaches_the_detector_and_refuses_negatives(
+    tmp_path, monkeypatch
+):
+    from pydantic import ValidationError
+
+    from video_grouper.pipeline.steps import ball_detect
+
+    with pytest.raises(ValidationError):
+        ball_detect.BallDetectStepConfig(decode_threads=-1)
+    seen = {}
+
+    def fake_detect(path, session, polygon, **kw):
+        seen["decode_threads"] = kw["decode_threads"]
+        return {0: []}, {
+            "src_w": 1920,
+            "src_h": 1200,
+            "fps": 20.0,
+            "n_frames": 1,
+            "timing": {"fps_assumed": False, "frames_with_estimated_time": 0},
+        }
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", fake_detect)
+    ball_detect._run_detection_with_session(
+        "game.mp4",
+        str(tmp_path / "detections.json"),
+        TemporalSession(),
+        FIELD,
+        ball_detect.BallDetectStepConfig(decode_threads=3),
+    )
+    assert seen["decode_threads"] == 3
 
 
 def test_cleanup_survives_an_interrupt_at_stop(monkeypatch):

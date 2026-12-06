@@ -7,7 +7,8 @@
 Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-labels`). Branch `perf/ball-detect-threaded-decode`.
 - **What changed:** `ball_detect` decoded every frame of the game in the detection loop, with the
   decoder's default slice threading, and converted each one to BGR. Decoding now runs on its own
-  thread (`decoded_frames` in `video_grouper/inference/ball_detector.py`) with 8 frame threads,
+  thread (`decoded_frames` in `video_grouper/inference/ball_detector.py`) with frame threads
+  (8 when inference runs on a GPU provider, 4 on the CPU; the step's `decode_threads` overrides),
   at most 4 frames ahead of detection (at most 7 BGR frames alive, about 350 MB at 8K). A frame is converted only when the detector reads its
   pixels (`BallDetector.reads_pixels`). The heatmap detector stacks each sampled frame with the 2
   before it, so at stride 4 it reads 3 of every 4 frames (every frame with the stabilizer on).
@@ -32,11 +33,11 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
   | | fps | cores used | peak working set |
   |---|---|---|---|
   | before (serial, slice threads, every frame to BGR) | 8.8 | 0.9 | 0.21 GB |
-  | after, 8 frame threads (shipped; system at 25% CPU) | 18.7 | 1.2 | 0.52 GB |
+  | after, 8 frame threads (GPU inference; system at 25% CPU) | 18.7 | 1.2 | 0.52 GB |
   | after, one thread per core (FFmpeg's automatic count; system at 51%) | 19.5 | 2.8 | 0.86 GB |
-  | after, 4 frame threads (system at 48%) | 10.6 | 1.4 | 0.35 GB |
+  | after, 4 frame threads (CPU inference; system at 48%) | 10.6 | 1.4 | 0.35 GB |
 
-  The cap is 8 rather than automatic because each frame thread holds its own frames. The
+  The count is capped rather than automatic because each frame thread holds its own frames. The
   automatic count grows with the core count, and with it memory, which is tight on 16 GB
   laptops.
 - **End to end it depends on inference speed.**
@@ -46,9 +47,16 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
     1024-px tile takes 5.3 s and 1.3 GB, about 50 s per detected frame. The old decode
     (0.46 s per detected frame) was under 1% of that.
   - The gain shows where inference is fast: on a GPU, or through OpenVINO.
-  - Decoding ahead uses more cores while detection runs: 6.3 instead of 5.2 in the
-    1920-wide run. A 10 ms timer in another process woke 27 ms late at the median (0.7 ms
-    before), with the same 99th percentile (105 ms against 109 ms).
+  - **GPU inference (DirectML on the Iris Xe, native band):** 4.7 s per detected frame with 8
+    threads, 5.0 s with 4; detections identical. A 10 ms timer in another process woke 0.5 ms
+    late at the median with either count (p99 11.5 ms at 8 threads), the same as idle.
+  - **CPU inference (1920-wide band):** the model fills every core, and decoding ahead fills
+    the gaps between frames that other apps used to run in. The timer's median lateness went
+    from 0.7-12 ms (old, 3 runs) to about 27 ms (new, 4 and 8 threads alike, 5 runs); its 99th
+    percentile stayed at 70-160 ms either way. 4 threads ran as fast as 8 (113-130 s against
+    132-147 s), so CPU inference gets 4. Running the step at below-normal priority removes the
+    lateness but makes a game take 2.5-5.5x longer on a busy PC; that is proposed separately,
+    as an option that is off by default.
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 

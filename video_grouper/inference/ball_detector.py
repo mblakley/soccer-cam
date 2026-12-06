@@ -659,19 +659,29 @@ def create_detector(
 # queue and the caller's previous one, at most 7 BGR frames are alive; an 8K
 # frame is about 50 MB, so about 350 MB on top of the decoder's own.
 DECODE_QUEUE_FRAMES = 4
-# Decoder frame threads, at most one per core. Measured on a 16-thread laptop,
-# 8K HEVC, decode and conversion alone: 8 threads 18.7 fps at a 0.52 GB peak
-# working set; one per core 19.5 fps at 0.86 GB; the serial slice-threaded loop
-# 8.8 fps at 0.21 GB. Each frame thread holds its own frames, so FFmpeg's
-# automatic count grows memory with the machine.
-DECODE_THREADS = 8
+# Decoder frame threads, chosen by where inference runs (DECISIONS 2026-12-05).
+# Measured on a 16-thread laptop, 8K HEVC, 200 frames at stride 4:
+# - GPU inference (DirectML): inference leaves the cores free, so decode is the
+#   ceiling. 8 threads decode about twice as fast as 4 (18.7 vs 10.6 fps alone),
+#   and a 10 ms timer in another process still woke 0.5 ms late at the median.
+# - CPU inference: inference fills every core, so more decode threads buy
+#   nothing end to end (4 and 8 ran at the same speed). 4 holds less memory.
+# Each frame thread holds its own frames, so the count is capped, never automatic.
+DECODE_THREADS_GPU = 8
+DECODE_THREADS_CPU = 4
 _POLL_SECONDS = 0.1
 
 
-def decode_thread_count() -> int:
-    """Frame threads for the detection decode: :data:`DECODE_THREADS`, at most
-    one per core."""
-    return max(1, min(DECODE_THREADS, os.cpu_count() or 1))
+def decode_thread_count(session: object = None) -> int:
+    """Frame threads for the detection decode: :data:`DECODE_THREADS_GPU` when
+    ``session`` runs on a GPU provider, else :data:`DECODE_THREADS_CPU`; at
+    most one per core (the CPU count at most half the cores), at least 1."""
+    get_providers = getattr(session, "get_providers", None)
+    providers = list(get_providers()) if get_providers is not None else []
+    cores = os.cpu_count() or 1
+    if providers and providers[0] in GPU_PROVIDERS:
+        return max(1, min(DECODE_THREADS_GPU, cores))
+    return max(1, min(DECODE_THREADS_CPU, cores // 2))
 
 
 @dataclass(frozen=True)
@@ -811,13 +821,15 @@ def detect_video_candidates(
     stabilize: bool = False,
     box_format: BoxFormat | None = None,
     ball_class: int | None = None,
+    decode_threads: int = 0,
     on_progress: Callable[[int, float], None] | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
     """Decode the video and collect the detector's rows at sampled indices.
 
     Decoding runs on its own thread with the decoder's frame threads
     (:func:`decoded_frames`), ahead of detection by a few frames; only frames
-    the detector reads are converted to BGR.
+    the detector reads are converted to BGR. ``decode_threads`` sets the frame
+    thread count; 0 picks it from where ``sess`` runs (:func:`decode_thread_count`).
 
     ``on_progress(n_sampled, seconds)`` is called after the first sampled frame
     (``seconds`` = that frame's detection time; it was decoded and converted
@@ -861,9 +873,10 @@ def detect_video_candidates(
             ball_class=ball_class,
         )
         detector = create_detector(sess, config)
-        # Frame threads: 8K HEVC decodes about 2x faster than with slice threads.
+        # Frame threads: faster than slice threads; how many depends on where
+        # inference runs, unless the step's config sets it.
         vs.thread_type = "AUTO"
-        vs.thread_count = decode_thread_count()
+        vs.thread_count = decode_threads or decode_thread_count(sess)
         # The decode thread is stopped and joined when this block exits, before
         # the container closes; the detector closes after it.
         try:

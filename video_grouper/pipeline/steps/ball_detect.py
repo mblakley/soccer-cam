@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from video_grouper.inference import execution_report
 
@@ -105,6 +105,10 @@ class BallDetectStepConfig(BaseModel):
     # physics can engage. 0 = legacy (far-touchline margin only).
     detect_boundary_margin: float = 0.0
     detect_target_width: int | None = None
+    # Decoder frame threads for detection; 0 = automatic: 8 when inference runs
+    # on a GPU, 4 on the CPU (ball_detector.decode_thread_count). More threads
+    # decode faster and hold more frames in memory.
+    decode_threads: int = Field(default=0, ge=0)
 
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
@@ -176,6 +180,7 @@ def _run_detection_with_session(
             far_margin=cfg.detect_far_margin,
             boundary_margin=cfg.detect_boundary_margin,
             target_width=cfg.detect_target_width,
+            decode_threads=cfg.decode_threads,
             on_progress=progress,
         )
     finally:
