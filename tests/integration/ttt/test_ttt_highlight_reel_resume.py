@@ -265,3 +265,60 @@ async def test_removing_the_install_hands_its_render_back(ttt_client, db, tmp_pa
     await a.work.claim(WorkItem(HIGHLIGHT_REEL, reel["id"], reel))
     _sql(db, "DELETE FROM cameras.machines WHERE machine_id = %s", a.id)
     assert _reel(ttt_client, reel["id"])["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_only_the_install_holding_the_claim_reports(
+    ttt_client, db, tmp_path, stubbed_ffmpeg
+):
+    """Another install's report is 409, and so is a slow run's result after its lease lapsed:
+    that run keeps its upload in the receipt, and its next claim reports it (no new upload)."""
+    from video_grouper.api_integrations.ttt_api import TTTApiError
+
+    group = f"report-{uuid.uuid4().hex[:8]}"
+    clips = [
+        {"id": "c1", "start_time": 10, "end_time": 20, "recording_group_dir": group}
+    ]
+    a = _Install(ttt_client, tmp_path / "a", "Report test: field laptop", clips)
+    b = _Install(ttt_client, tmp_path / "b", "Report test: home PC", clips)
+    _stage_recording(a.storage, group)
+    reel = _new_reel(ttt_client)
+    item = WorkItem(HIGHLIGHT_REEL, reel["id"], reel)
+    await a.work.claim(item)
+
+    for report in (
+        lambda w: w.progress(item, "trimming", 50),
+        lambda w: w.complete(
+            item, {"file_path": "x.mp4", "youtube_video_id": "YTOTHER0001"}
+        ),
+        lambda w: w.fail(item, "not mine"),
+    ):
+        with pytest.raises(TTTApiError) as refused:
+            await report(b.work)
+        assert refused.value.status_code == 409
+    assert _reel(ttt_client, reel["id"])["status"] == "generating"
+
+    # A renders and uploads, but stalls so long that its lease runs out and a reader lapses
+    # the reel meanwhile (the family opens it): A's result is refused.
+    def _stalled_upload(*args, **kwargs):
+        _expire_lease(db, reel["id"])
+        assert _reel(ttt_client, reel["id"])["status"] == "pending"
+        return "YTLATE00001"
+
+    uploader = MagicMock()
+    uploader.upload_video = MagicMock(side_effect=_stalled_upload)
+    await a.processor(uploader).process_item(
+        HighlightReelTask(ttt_id=reel["id"], payload=reel)
+    )
+    uploader.upload_video.assert_called_once()
+    assert _reel(ttt_client, reel["id"])["status"] == "pending"
+    assert (a.storage / "highlights" / "receipts" / f"{reel['id']}.json").exists()
+
+    # Its next run claims it again and reports the upload it kept.
+    again = MagicMock()
+    await a.processor(again).process_item(
+        HighlightReelTask(ttt_id=reel["id"], payload=reel)
+    )
+    again.upload_video.assert_not_called()
+    done = _reel(ttt_client, reel["id"])
+    assert (done["status"], done["youtube_video_id"]) == ("ready", "YTLATE00001")

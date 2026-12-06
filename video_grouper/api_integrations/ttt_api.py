@@ -1161,11 +1161,13 @@ class TTTApiClient:
         *,
         stage: str,
         percent: int,
+        machine_id: str | None = None,
     ) -> dict[str, Any]:
         """Report per-stage render progress while the reel is generating.
 
         Stage is one of: 'trimming', 'concatenating', 'uploading'.
-        Percent is clamped to 0-100 by the API.
+        Percent is clamped to 0-100 by the API. ``machine_id`` names this install: TTT takes
+        progress and results only from the install holding the claim (409 otherwise).
         """
         url = f"{self.api_base_url}/api/highlights/{reel_id}"
         body = {
@@ -1178,7 +1180,9 @@ class TTTApiClient:
             stage,
             body["progress_percent"],
         )
-        return self._request("PATCH", url, json=body)
+        return self._request(
+            "PATCH", url, json=body, params=_machine_params(machine_id)
+        )
 
     def complete_highlight(
         self,
@@ -1186,6 +1190,7 @@ class TTTApiClient:
         *,
         file_path: str,
         youtube_video_id: str | None,
+        machine_id: str | None = None,
     ) -> dict[str, Any]:
         """Mark a highlight reel as rendered + uploaded (status='ready')."""
         url = f"{self.api_base_url}/api/highlights/{reel_id}"
@@ -1199,14 +1204,20 @@ class TTTApiClient:
             reel_id,
             youtube_video_id,
         )
-        return self._request("PATCH", url, json=body)
+        return self._request(
+            "PATCH", url, json=body, params=_machine_params(machine_id)
+        )
 
-    def fail_highlight(self, reel_id: str, error_message: str) -> dict[str, Any]:
+    def fail_highlight(
+        self, reel_id: str, error_message: str, machine_id: str | None = None
+    ) -> dict[str, Any]:
         """Mark a highlight reel as failed with a human-readable error message."""
         url = f"{self.api_base_url}/api/highlights/{reel_id}"
         body = {"status": "failed", "error_message": error_message}
         logger.debug("Failing highlight reel %s: %s", reel_id, error_message)
-        return self._request("PATCH", url, json=body)
+        return self._request(
+            "PATCH", url, json=body, params=_machine_params(machine_id)
+        )
 
     # ------------------------------------------------------------------
     # Schedule & game management

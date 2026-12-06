@@ -563,7 +563,7 @@ async def test_progress_per_kind():
 
     await source.progress(_item(HIGHLIGHT_REEL), "trimming", 33)
     client.update_highlight_progress.assert_called_once_with(
-        "w-1", stage="trimming", percent=33
+        "w-1", stage="trimming", percent=33, machine_id=None
     )
 
     await source.progress(
@@ -604,7 +604,7 @@ async def test_complete_per_kind():
         _item(HIGHLIGHT_REEL), {"file_path": "/h/r.mp4", "youtube_video_id": "YT"}
     )
     client.complete_highlight.assert_called_once_with(
-        "w-1", file_path="/h/r.mp4", youtube_video_id="YT"
+        "w-1", file_path="/h/r.mp4", youtube_video_id="YT", machine_id=None
     )
 
     await source.complete(_item(PROCESS_RECORDING), {"youtube_url": "https://y"})
@@ -621,7 +621,7 @@ async def test_fail_per_kind():
     source, client = _source()
 
     await source.fail(_item(HIGHLIGHT_REEL), "x" * 600)
-    client.fail_highlight.assert_called_once_with("w-1", "x" * 500)
+    client.fail_highlight.assert_called_once_with("w-1", "x" * 500, None)
 
     await source.fail(_item(PROCESS_RECORDING), "Combined video not found")
     client.fail_job.assert_called_once_with("w-1", "Combined video not found")
@@ -901,3 +901,18 @@ def test_the_installs_id_is_read_once_from_storage(tmp_path, monkeypatch):
     assert calls == [str(tmp_path)]
     # Nowhere to keep an id: none is sent, and the server treats the install as before.
     assert TTTWorkSource(_client(), None)._machine() is None
+
+
+@pytest.mark.asyncio
+async def test_reel_reports_name_this_install():
+    """TTT takes a reel's progress and result only from the install holding its claim
+    (T3.114), so every report names this install, as the claim does."""
+    client = MagicMock()
+    source = TTTWorkSource(client, machine_id="install")
+    item = _item(HIGHLIGHT_REEL)
+    await source.progress(item, "uploading", 50)
+    await source.complete(item, {"file_path": "/h/r.mp4", "youtube_video_id": "YT"})
+    await source.fail(item, "boom")
+    assert client.update_highlight_progress.call_args.kwargs["machine_id"] == "install"
+    assert client.complete_highlight.call_args.kwargs["machine_id"] == "install"
+    assert client.fail_highlight.call_args.args[2] == "install"

@@ -17,6 +17,9 @@ again; a lapsed reel goes back to pending, and fails on the second lapse):
   The upload's own thread notes its id, so an upload that finishes after a shutdown is not
   repeated; a source rendered again since is cut again. Cuts go to `highlights/<reel id>/` (two
   reels could share a title, and the file is named by title).
+  Progress, complete and fail name this install (`?machine_id=`): TTT takes them only from the
+  install holding the claim (409 otherwise); a result refused because its lease lapsed keeps its
+  receipt, and the next claim reports that upload.
 - Tests: `tests/test_highlight_reel_processor.py` (resume cases, fake work source),
   `tests/test_ttt_api.py`, `tests/integrations/work/test_ttt_work_source.py`, and
   `tests/integration/ttt/test_ttt_highlight_reel_resume.py` against the real TTT handler on a

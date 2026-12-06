@@ -422,6 +422,7 @@ class TTTWorkSource(IWorkSource):
                 item.id,
                 stage=step,
                 percent=int(pct) if pct is not None else 0,
+                machine_id=self._machine(),
             )
             return
         if item.kind == PROCESS_RECORDING:
@@ -538,6 +539,7 @@ class TTTWorkSource(IWorkSource):
                 item.id,
                 file_path=result["file_path"],
                 youtube_video_id=result.get("youtube_video_id"),
+                machine_id=self._machine(),
             )
             return
         if item.kind == PROCESS_RECORDING:
@@ -556,7 +558,10 @@ class TTTWorkSource(IWorkSource):
             # Capped at 500 characters, as the reel processor always sent it.
             self._reel_camera.pop(item.id, None)
             await asyncio.to_thread(
-                self._client.fail_highlight, item.id, (error or "")[:500]
+                self._client.fail_highlight,
+                item.id,
+                (error or "")[:500],
+                self._machine(),
             )
             return
         if item.kind == PROCESS_RECORDING:
