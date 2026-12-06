@@ -97,7 +97,7 @@ def main() -> None:
             if (d / "autocam_viewport.jsonl").exists()
             else {}
         )
-        balls, novis = dd.load_human_labels(d / "ball_labels.jsonl", offs)
+        balls, novis = dd.load_human_labels(d / "ball_labels.jsonl", offs, src="human")
         if not dets or not balls:
             continue
         gframes = sorted(dets)

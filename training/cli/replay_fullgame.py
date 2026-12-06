@@ -151,7 +151,7 @@ def main() -> None:
         raise SystemExit("field polygon does not fit a valid homography")
     offs = dd.seg_offsets(gj["segments"])
     hb, _hn = (
-        dd.load_human_labels(gd / "ball_labels.jsonl", offs)
+        dd.load_human_labels(gd / "ball_labels.jsonl", offs, src="human")
         if (gd / "ball_labels.jsonl").exists()
         else ({}, set())
     )
@@ -159,11 +159,15 @@ def main() -> None:
     bench_path = (
         Path(args.benchmark) if args.benchmark else gd / "viewport_benchmark.jsonl"
     )
+    if args.benchmark and not bench_path.exists():
+        raise SystemExit(f"--benchmark {bench_path} does not exist")
     bench: dict[int, dict] = {}
-    if bench_path.exists():
+    if not bench_path.exists():
+        print(f"NO VIEWPORT BENCHMARK for {gd.name}: benchmark scores are NOT computed")
+    else:
         from training.cli.build_viewport_benchmark import read_benchmark
 
-        for r in read_benchmark(bench_path, gj["game_id"]):
+        for r in read_benchmark(bench_path, gd):
             if r.get("tier") != "none":
                 bench[int(r["g"])] = r
     frames = [

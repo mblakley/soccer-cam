@@ -791,7 +791,7 @@ def main() -> None:
         from training.cli.build_viewport_benchmark import read_benchmark
 
         bench: dict[int, dict] = {}
-        for _r in read_benchmark(bench_p, gj["game_id"]):
+        for _r in read_benchmark(bench_p, vdir):
             if _r.get("tier") == "autocam":
                 bench[int(_r["g"])] = _r
         frames = select_disagree_frames(

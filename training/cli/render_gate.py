@@ -41,6 +41,55 @@ from training.cli.clean_label_proposals import _write_strips, in_play_ranges, lo
 SET_TAG = "render_gate_truth"
 
 
+def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
+    """The one reader of a render-gate truth set, for every scorer (``cmd_score``,
+    ``tile_policy_sim --truth-labels``). Each file is read once and its bytes hashed. Refused
+    unless the manifest is this game's unhinted truth set; every row is a person's
+    (``source: human``: a set with no hint holds nothing else), on one of the manifest's
+    sampled frames, once per frame. The exclusion list applies. Returns the rows (frame_idx as
+    int) and the record a score must carry."""
+    import hashlib
+
+    from training.data_prep import reference_label_dataset as dd
+
+    truth = Path(truth_dir)
+    mb = (truth / "manifest.json").read_bytes()
+    manifest = json.loads(mb)
+    require_truth_manifest(manifest, game_id, truth)
+    lp = truth / "labels.json"  # written by the labeler on the first label
+    lb = lp.read_bytes() if lp.exists() else b"[]"
+    rows = json.loads(lb)
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise SystemExit(f"{lp}: not a list of label rows (objects)")
+    other = [r for r in rows if r.get("source") != "human"]
+    if other:
+        raise SystemExit(
+            f"{truth.name}: {len(other)} row(s) are not a person's (source "
+            f"{other[0].get('source')!r}); a truth set with no hint holds none, refusing"
+        )
+    sampled = {int(r["frame_idx"]) for r in manifest.get("frames", [])}
+    excl = dd.TargetExclusions()
+    kept = excl.filter_set_clicks(manifest["set"], game_id, rows)  # dedupe + the list
+    if len(kept) != len(rows):
+        raise SystemExit(
+            f"{truth.name}: {len(rows) - len(kept)} row(s) copy an excluded verdict; refusing"
+        )
+    out = [{**r, "frame_idx": int(r["frame_idx"])} for r in kept]
+    outside = sorted(r["frame_idx"] for r in out if r["frame_idx"] not in sampled)
+    if outside:
+        raise SystemExit(
+            f"{truth.name}: {len(outside)} row(s) on frames the manifest did not sample "
+            f"(e.g. {outside[0]}); refusing"
+        )
+    record = {
+        "truth_set": manifest["set"],
+        "truth_manifest_sha256": hashlib.sha256(mb).hexdigest(),
+        "truth_labels_sha256": hashlib.sha256(lb).hexdigest(),
+        "excluded_targets": excl.summary(),
+    }
+    return out, record
+
+
 def require_truth_manifest(manifest: dict, game_id: str, where) -> None:
     """Score only against a release-gate truth set of this game, labelled with no hint:
     the manifest ``cmd_truth_set`` wrote (``set`` = ``<game_id>__render_gate_truth``,
@@ -361,10 +410,9 @@ def cmd_score(a) -> None:
                 f"its segments hold {meta['n_frames']}; refusing to score"
             )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
-    lp = truth / "labels.json"  # written by the labeler on the first label
-    labels = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
+    labels, truth_record = load_truth_set(truth, gj["game_id"])
+    # one verdict per sampled frame, known classes, a point for every scored class
     manifest = json.loads((truth / "manifest.json").read_text(encoding="utf-8"))
-    require_truth_manifest(manifest, gj["game_id"], truth)
     labels, truth_summary = validate_truth_rows(labels, manifest)
     if len(labels) < a.min_labels:
         raise SystemExit(
@@ -406,6 +454,7 @@ def cmd_score(a) -> None:
     res |= {
         "game_id": gj["game_id"],
         "model": a.model,
+        "truth": truth_record,
         "truth_set": truth.name,
         "truth_rows": truth_summary,
     }

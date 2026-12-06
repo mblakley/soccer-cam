@@ -126,6 +126,23 @@ def load_viewport(
     return out
 
 
+# The producer record ``clean_label_proposals link`` writes as a linked file's first line. Files
+# from the linker before it checked each verdict's ``source`` carry none and are refused.
+LINKED_SCHEMA = "linked_labels/2"
+
+
+def linked_meta(game_id: str, verdict_source_checked: bool) -> dict:
+    """The ``_meta`` first line of a linked-labels file."""
+    return {
+        "_meta": {
+            "schema": LINKED_SCHEMA,
+            "producer": "clean_label_proposals link",
+            "game_id": game_id,
+            "verdict_source_checked": verdict_source_checked,
+        }
+    }
+
+
 def load_confirmed_labels(
     jsonl_path,
     offsets: dict[str, int],
@@ -136,8 +153,13 @@ def load_confirmed_labels(
     ``{global_frame: [(x, y, 1.0)]}``. Every row must be backed by a recorded person verdict
     (``src`` ``human`` and ``verdict`` ``{set, ts}``); any other row (``src`` ``auto``: link
     run without ``--verdicts``), an unknown segment or a malformed line hard-fails. No model
-    output becomes a training target unseen (DECISIONS 2026-12-05 (g))."""
+    output becomes a training target unseen (DECISIONS 2026-12-05 (g)).
+
+    The first line must be the linker's producer record (:func:`linked_meta`): this schema,
+    ``verdict_source_checked`` true, and ``game_id`` matching when given. A file made before the
+    linker checked each verdict's ``source`` has none and must be re-linked."""
     out: dict[int, list[tuple]] = {}
+    meta_seen = False
     with open(jsonl_path, encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
             line = line.strip()
@@ -149,9 +171,42 @@ def load_confirmed_labels(
                 raise ExcludedTargetError(
                     f"{jsonl_path}: line {n} is not a JSON row"
                 ) from e
-            if "_meta" in o:
+            if not isinstance(o, dict):
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n} is not a JSON object"
+                )
+            if not meta_seen:
+                m = o.get("_meta")
+                if (
+                    isinstance(m, dict)
+                    and m.get("schema") == LINKED_SCHEMA
+                    and m.get("verdict_source_checked") is not True
+                ):
+                    raise ExcludedTargetError(
+                        f"{jsonl_path}: linked WITHOUT --verdicts (no person's verdict applied: "
+                        "its labels are for a review set, not training); re-run link --verdicts"
+                    )
+                if not isinstance(m, dict) or m.get("schema") != LINKED_SCHEMA:
+                    raise ExcludedTargetError(
+                        f"{jsonl_path}: no {LINKED_SCHEMA} producer record with "
+                        "verdict_source_checked (made before the linker checked each verdict's "
+                        "source); re-run clean_label_proposals link --verdicts"
+                    )
+                if game_id is not None and m.get("game_id") != game_id:
+                    raise ExcludedTargetError(
+                        f"{jsonl_path}: linked labels of {m.get('game_id')!r}, not {game_id!r}"
+                    )
+                meta_seen = True
                 continue
+            if "_meta" in o:
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n}: a second _meta line"
+                )
             v = o.get("verdict")
+            if isinstance(v, dict) and not _is_iso_time(v.get("ts")):
+                raise ExcludedTargetError(
+                    f"{jsonl_path}: line {n}: verdict time {v.get('ts')!r} is not an ISO time"
+                )
             if (
                 o.get("src") != "human"
                 or not isinstance(v, dict)
@@ -173,7 +228,35 @@ def load_confirmed_labels(
                 )
             g = offsets[o["seg"]] + int(o["f"])
             out[g] = [(float(o["x"]), float(o["y"]), 1.0)]
+    # a file with no lines at all supplies no target (a game used on its person labels only,
+    # e.g. the validation game's empty linked file); one with rows needs the record
     return out
+
+
+def _is_iso_time(v) -> bool:
+    """``v`` is a parseable ISO-8601 time (a verdict's ``submitted_at``), not just a string."""
+    if not isinstance(v, str) or not v.strip():
+        return False
+    import datetime as _dt
+
+    try:
+        _dt.datetime.fromisoformat(v)
+    except ValueError:
+        return False
+    return True
+
+
+def human_labels_digest(balls: dict, novis: set) -> str:
+    """sha256 of a game's person labels as :func:`load_human_labels` returns them: binds a
+    cached artifact built from them, so a later label edit makes it stale."""
+    body = {
+        "balls": sorted(
+            [int(g), round(float(x), 3), round(float(y), 3)]
+            for g, (x, y) in balls.items()
+        ),
+        "novis": sorted(int(g) for g in novis),
+    }
+    return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
 
 
 def load_human_labels(
@@ -798,8 +881,16 @@ class TargetExclusions:
                 flush=True,
             )
         clicks = human
-        # a reference row beside a person's verdict on one frame is just dropped above
-        frames = [c.get("frame_idx") for c in clicks]
+        # a reference row beside a person's verdict on one frame is just dropped above.
+        # Frames compare as integers (consumers int() them: 10 and "10" are one frame)
+        frames = []
+        for c in clicks:
+            try:
+                frames.append(int(c.get("frame_idx")))
+            except (TypeError, ValueError) as e:
+                raise ExcludedTargetError(
+                    f"review set {set_name}: frame_idx {c.get('frame_idx')!r} is not a frame"
+                ) from e
         if len(set(frames)) != len(frames):
             dup = sorted({f for f in frames if frames.count(f) > 1}, key=str)
             raise ExcludedTargetError(
@@ -807,7 +898,7 @@ class TargetExclusions:
                 f"(e.g. frame_idx {dup[0]}); refusing an ambiguous set"
             )
         if any(r["game_id"] == game_id for _i, r in self._entries):
-            untimed = [c for c in clicks if not isinstance(c.get("submitted_at"), str)]
+            untimed = [c for c in clicks if not _is_iso_time(c.get("submitted_at"))]
             if untimed:
                 raise ExcludedTargetError(
                     f"review set {set_name} of listed game {game_id}: {len(untimed)} click(s) "
@@ -1033,9 +1124,11 @@ def require_store_exclusions(index, what: str) -> None:
         for n, rec in enumerate(rounds):
             require_exclusion_record(rec, f"{what} ({step} round {n + 1})")
         counts = [rec.get("items_added") for rec in rounds]
-        if not all(isinstance(c, int) and not isinstance(c, bool) for c in counts):
+        if not all(
+            isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts
+        ):
             raise ExcludedTargetError(
-                f"{what}: a {step} round's record has no items_added count. Rebuild it."
+                f"{what}: a {step} round's record has no items_added count (a non-negative integer). Rebuild it."
             )
         if sum(counts) != added:
             raise ExcludedTargetError(

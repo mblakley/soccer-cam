@@ -36,6 +36,7 @@ import itertools
 import json
 import math
 import os
+import re
 import time
 from collections import Counter
 from pathlib import Path
@@ -634,7 +635,7 @@ def cmd_propose(a) -> None:
             ]
             print(f"bursts: {len(frames)} frames, period {period}", flush=True)
         else:
-            frames = [g for lo, hi in ranges for g in range(lo, hi + 1, a.stride)]
+            frames = active_grid(gj, a.stride, a.ko_guard_s, a.grid_anchor)
         if a.max_frames:
             frames = frames[: a.max_frames]
     out = Path(a.out)
@@ -666,6 +667,14 @@ def cmd_propose(a) -> None:
         ),
         "args": {k: v for k, v in vars(a).items() if k not in ("out",)},
         "n_frames": len(frames),
+        # the exact frames requested and the game they belong to
+        "frames_sha256": hashlib.sha256(
+            json.dumps(sorted(frames)).encode()
+        ).hexdigest(),
+        "game_json_sha256": hashlib.sha256(
+            (game_dir / "game.json").read_bytes()
+        ).hexdigest(),
+        "legacy_resumed": False,
         "complete": False,
     }
     done: set[int] = set()
@@ -682,7 +691,14 @@ def cmd_propose(a) -> None:
             # existed): resumable, but never certified as produced by this run
             meta |= {"legacy_resumed": True, "producer": None}
         else:
-            check_resumable(out, old, meta)
+            try:
+                check_resumable(out, old, meta)
+            except SystemExit as e:
+                gone = sorted(set(meta) - set(old))
+                raise SystemExit(
+                    f"{e}"
+                    + (f" (its record predates {gone}: restart it)" if gone else "")
+                ) from None
             meta["legacy_resumed"] = old.get("legacy_resumed", False)
         done = _resume_whole_frames(out)
     meta_path.write_text(json.dumps(meta, indent=1))
@@ -692,7 +708,7 @@ def cmd_propose(a) -> None:
         flush=True,
     )
     if not todo:
-        _finish_proposals(out, meta_path, meta, frames)
+        _finish_proposals(out, meta_path, meta, frames, offs)
         return
     verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
@@ -764,7 +780,7 @@ def cmd_propose(a) -> None:
         f"done {n} frames in {time.time() - t0:.0f}s ({len(tl)} tiles/frame)",
         flush=True,
     )
-    _finish_proposals(out, meta_path, meta, frames)
+    _finish_proposals(out, meta_path, meta, frames, offs)
 
 
 def _resume_key(m: dict) -> dict:
@@ -818,22 +834,84 @@ def _resume_whole_frames(out: Path) -> set[int]:
     return {int(r["_frame"]) for r in parsed[: last + 1] if r and "_frame" in r}
 
 
-def _finish_proposals(out: Path, meta_path: Path, meta: dict, frames) -> None:
-    """Completion record: every requested frame has its marker; the file's sha256 (hashed from
-    the bytes checked). Written last, atomically; consumers require ``complete``."""
+def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
+    """Hard-fail unless the dump holds exactly the requested ``frames``: each frame's rows
+    (``seg``/``f`` resolving to that frame) followed by ONE ``_frame`` marker whose ``n`` equals
+    the rows before it, every requested frame marked once, no other frame, no trailing rows."""
+    pending: list[int] = []
+    seen: set[int] = set()
+    for k, ln in enumerate(blob.decode("utf-8").splitlines(), 1):
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        if "_frame" in r:
+            g = int(r["_frame"])
+            if g in seen:
+                raise SystemExit(f"line {k}: frame {g} marked twice")
+            if int(r.get("n", -1)) != len(pending):
+                raise SystemExit(
+                    f"line {k}: frame {g} marker says {r.get('n')} rows, {len(pending)} precede it"
+                )
+            if any(p != g for p in pending):
+                raise SystemExit(
+                    f"line {k}: rows of another frame precede frame {g}'s marker"
+                )
+            seen.add(g)
+            pending = []
+            continue
+        if r.get("seg") not in offsets:
+            raise SystemExit(f"line {k}: segment {r.get('seg')!r} is not in this game")
+        pending.append(offsets[r["seg"]] + int(r["f"]))
+    if pending:
+        raise SystemExit(f"{len(pending)} trailing rows with no marker")
+    want = set(frames)
+    if seen != want:
+        raise SystemExit(
+            f"markers {len(seen)} != requested {len(want)} "
+            f"(missing {len(want - seen)}, extra {len(seen - want)})"
+        )
+
+
+def _finish_proposals(
+    out: Path, meta_path: Path, meta: dict, frames, offsets: dict[str, int]
+) -> None:
+    """Completion record, written last and atomically; consumers require ``complete``. Checks
+    the dump row by row (``check_proposal_rows``) on the same bytes it hashes."""
     blob = out.read_bytes()
-    marked = {
-        int(json.loads(ln)["_frame"])
-        for ln in blob.decode("utf-8").splitlines()
-        if ln.strip() and "_frame" in ln
-    }
-    lacking = set(frames) - marked
-    if lacking:
-        raise SystemExit(f"{out}: {len(lacking)} requested frames have no marker")
+    try:
+        check_proposal_rows(blob, frames, offsets)
+    except SystemExit as e:
+        raise SystemExit(f"{out}: {e}") from None
     meta |= {"complete": True, "jsonl_sha256": hashlib.sha256(blob).hexdigest()}
     tmp = meta_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(meta, indent=1))
     os.replace(tmp, meta_path)
+
+
+def active_grid(
+    gj: dict, stride: int, ko_guard_s: float, anchor: str = "kickoff"
+) -> list[int]:
+    """``propose --frames active --stride N`` frames (no bursts, no cap): every Nth frame of
+    the in-play halves, past each kickoff guard. The replay checks dumps against this.
+
+    ``anchor`` sets the stride's phase in each half: ``kickoff`` starts at the guarded kickoff;
+    ``segment`` keeps the phase of the half's clip, which starts at the first frame of the
+    segment holding the (unguarded) kickoff -- the frames ``ball_detect`` samples on a gate
+    clip (clip frame index % N == 0, ``render_gate half-clips``)."""
+    if anchor not in ("kickoff", "segment"):
+        raise SystemExit(f"--grid-anchor {anchor!r}: kickoff or segment")
+    out: list[int] = []
+    starts = [lo for lo, _ in in_play_ranges(gj, 0.0)]
+    for (lo, hi), lo0 in zip(in_play_ranges(gj, ko_guard_s), starts, strict=True):
+        if anchor == "segment":
+            off = max(
+                int(s["global_offset"])
+                for s in gj["segments"]
+                if int(s["global_offset"]) <= lo0
+            )
+            lo += (off - lo) % stride
+        out += range(lo, hi + 1, stride)
+    return out
 
 
 def load_props(path: Path, offsets: dict[str, int], field: str = "conf"):
@@ -1372,13 +1450,14 @@ def cmd_aim(a) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _verified_rows(path: Path, offsets: dict[str, int], min_k: int):
+def _verified_rows(path: Path | bytes, offsets: dict[str, int], min_k: int):
     """``({g: [(x, y, score, k)]}, sorted processed frames)`` from a cascade file. Only rows the
     verifiers scored are used (score = mean over proposer + both verifiers, a silent one = 0, so
     every row is on the same scale); rows below ``min_k`` agreement are dropped."""
     rows: dict[int, list] = {}
     seen: list[int] = []
-    for ln in path.read_text().splitlines():
+    text = path.decode("utf-8") if isinstance(path, bytes) else path.read_text()
+    for ln in text.splitlines():
         if not ln.strip():
             continue
         r = json.loads(ln)
@@ -1540,21 +1619,40 @@ def apply_verdicts(
     withdrawn: set[int] = (
         set()
     )  # verdicts the exclusion list removes: no label, not unreviewed
+    set_sha: dict[str, str] = {}
     for sd in set_dirs:
-        m = json.loads((sd / "manifest.json").read_text())
+        mb = (
+            sd / "manifest.json"
+        ).read_bytes()  # each file read once: hashed and parsed
+        m = json.loads(mb)
         if m["game_id"] != gj["game_id"]:
             raise SystemExit(f"{sd.name}: verdicts are for {m['game_id']}")
         q = {int(f["frame_idx"]) for f in m["frames"]}
         lp = sd / "labels.json"
-        rows = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else []
+        lb = lp.read_bytes() if lp.exists() else b"[]"
+        set_sha[m.get("set", sd.name)] = review_set_sha(mb, lb)
+        rows = json.loads(lb)
         if other := [r for r in rows if r.get("source") != "human"]:
             raise SystemExit(
                 f"{sd.name}: {len(other)} verdict row(s) are not a person's (source "
                 f"{other[0].get('source')!r}, frame_idx {other[0].get('frame_idx')}); "
                 "refusing to write them as src human"
             )
+        # the set's game, resolved from its clip, must be the manifest's and this run's
+        ident = excl.set_identity(sd, m)
+        if ident[1] != gj["game_id"]:
+            raise SystemExit(
+                f"{sd.name}: its clip is of {ident[1]}, not {gj['game_id']}"
+            )
+        fr = [int(r["frame_idx"]) for r in rows]
+        if len(fr) != len(set(fr)):
+            raise SystemExit(f"{sd.name}: a frame has two verdicts")
+        if stray := sorted(set(fr) - q):
+            raise SystemExit(
+                f"{sd.name}: {len(stray)} verdicts for frames it never queued"
+            )
         # a listed verdict (by point or by time) copied into this set is not a verdict here
-        kept = excl.filter_set_clicks(*excl.set_identity(sd, m), rows)
+        kept = excl.filter_set_clicks(*ident, rows)
         withdrawn |= {int(r["frame_idx"]) for r in rows if r not in kept}
         v = {int(r["frame_idx"]): r for r in rows}
         if missing := sorted(q - set(v)):
@@ -1585,7 +1683,7 @@ def apply_verdicts(
             st["verdict_excluded"] += 1
             continue
         if r["action"] == "ball" and r.get("x") is not None:
-            if not r.get("submitted_at"):
+            if not dd._is_iso_time(r.get("submitted_at")):
                 raise SystemExit(
                     f"{set_of[g]} frame {g}: the ball verdict has no submitted_at; "
                     "refusing a label with no recorded verdict"
@@ -1595,7 +1693,15 @@ def apply_verdicts(
             st["verdict_ball"] += 1
         else:
             st[f"verdict_drop_{r['action']}"] += 1
-    return out, src, dict(st)
+    return out, src, dict(st) | {"review_set_sha256": set_sha}
+
+
+def review_set_sha(manifest_bytes: bytes, labels_bytes: bytes) -> str:
+    """One sha256 for a review set: its manifest and its verdicts."""
+    h = hashlib.sha256(manifest_bytes)
+    h.update(b"\0")
+    h.update(labels_bytes)
+    return h.hexdigest()
 
 
 def cmd_link(a) -> None:
@@ -1611,7 +1717,22 @@ def cmd_link(a) -> None:
     geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
     if not geom.valid:
         raise SystemExit(f"{gj['game_id']}: invalid field geometry")
-    rows, frames = _verified_rows(Path(a.props), offs, a.min_k)
+    if a.verdicts and not (a.expect_props_sha and a.expect_set_sha):
+        raise SystemExit(
+            "--verdicts needs --expect-props-sha and --expect-set-sha (the audit's)"
+        )
+    if (a.expect_props_sha or a.expect_set_sha) and not a.verdicts:
+        raise SystemExit("--expect-props-sha / --expect-set-sha without --verdicts")
+    for kv in a.expect_set_sha or []:
+        if not re.fullmatch(r"[^=]+=[0-9a-f]{64}", kv):
+            raise SystemExit(f"--expect-set-sha {kv!r}: expected SET=<64 hex>")
+    pb = Path(a.props).read_bytes()  # read once: hashed and parsed
+    props_sha = hashlib.sha256(pb).hexdigest()
+    if a.expect_props_sha and props_sha != a.expect_props_sha:
+        raise SystemExit(
+            f"{a.props}: sha256 {props_sha[:16]} is not the audited proposals"
+        )
+    rows, frames = _verified_rows(pb, offs, a.min_k)
     kw = {
         "min_backed": a.min_backed,
         "static_px": a.static_px,
@@ -1640,10 +1761,20 @@ def cmd_link(a) -> None:
         labels, src, vst = apply_verdicts(
             labels, [Path(d) for d in a.verdicts], gj, set(balls) | novis, excl
         )
-        st = st | vst
+        want = dict(kv.split("=", 1) for kv in a.expect_set_sha)
+        if vst["review_set_sha256"] != want:
+            raise SystemExit(
+                f"review sets {vst['review_set_sha256']} are not the audited ones {want}"
+            )
+        st = st | vst | {"exclusions": excl.summary()}
     dst = Path(a.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    with dst.open("w") as fh:
+    rec_path = Path(str(dst) + ".link.json")
+    rec_path.unlink(missing_ok=True)  # no stale record may describe the new file
+    tmp_out = dst.with_name(dst.name + ".tmp")
+    with tmp_out.open("w") as fh:
+        # producer record: what a --direct-labels build requires (dd.load_confirmed_labels)
+        fh.write(json.dumps(dd.linked_meta(gj["game_id"], bool(a.verdicts))) + "\n")
         for g, (x, y, s) in sorted(labels.items()):
             i = max(k for k in range(len(inv)) if inv[k][0] <= g)
             fh.write(
@@ -1660,12 +1791,23 @@ def cmd_link(a) -> None:
                 )
                 + "\n"
             )
-    print(
-        json.dumps(
-            {"game_id": gj["game_id"], "labels": len(labels), "frames": len(frames)}
-            | st
-        )
-    )
+    os.replace(tmp_out, dst)
+    summary = {
+        "game_id": gj["game_id"],
+        "labels": len(labels),
+        "frames": len(frames),
+    } | st
+    # completion record, written last: the file, the proposals and the verdicts it came from
+    rec = summary | {
+        "complete": True,
+        "out_sha256": hashlib.sha256(dst.read_bytes()).hexdigest(),
+        "props_sha256": props_sha,
+        "args": {k: v for k, v in vars(a).items() if not callable(v)},
+    }
+    tmp = rec_path.with_name(rec_path.name + ".tmp")
+    tmp.write_text(json.dumps(rec, indent=1))
+    os.replace(tmp, rec_path)
+    print(json.dumps(summary))
 
 
 def cmd_link_score(a) -> None:
@@ -2068,6 +2210,13 @@ def main() -> None:
         "grid = eval_detector's eval grid for --span-lo/--span-hi at --stride",
     )
     p.add_argument("--burst", type=int, default=1, help="active: frames per burst")
+    p.add_argument(
+        "--grid-anchor",
+        choices=("kickoff", "segment"),
+        default="kickoff",
+        help="active: the stride's phase per half; segment = the frames ball_detect samples on "
+        "the half's gate clip",
+    )
     p.add_argument("--burst-step", type=int, default=4)
     p.add_argument(
         "--ko-guard-s",
@@ -2165,6 +2314,15 @@ def main() -> None:
         nargs="+",
         default=None,
         help="reviewed review-set dirs: fold in their verdicts (every label must be reviewed)",
+    )
+    lk.add_argument(
+        "--expect-props-sha", default=None, help="the audited proposals' sha256"
+    )
+    lk.add_argument(
+        "--expect-set-sha",
+        nargs="+",
+        default=None,
+        help="SET=sha256 per review set (review_set_sha: manifest + verdicts)",
     )
     ls = sub.add_parser("link-score")
     ls.add_argument("--props", nargs="+", required=True, help="gtburst cascade files")

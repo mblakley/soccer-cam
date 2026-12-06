@@ -31,6 +31,8 @@ import numpy as np
 
 # a person's label anchors the nearest grid frame within this many source frames
 GOLD_TOL = 4
+# a human-only build refuses when fewer of the person labels than this sit on the dump's grid
+MIN_ANCHORED_FRAC = 0.5
 
 
 def snap_reference_model_to_candidates(
@@ -122,6 +124,10 @@ def snap_reference_model_to_candidates(
         g = nearest_grid(g_h)
         if g is not None and g not in gold_at:
             none_at.add(g)
+    stats["human_labels"] = len(human_balls) + len(human_novis)
+    stats["human_labels_anchored"] = sum(
+        nearest_grid(g_h) is not None for g_h in [*human_balls, *human_novis]
+    )
 
     tga = np.asarray(tg, int)
     tpx = np.asarray([reference_model[g] for g in tg], float).reshape(-1, 2)
@@ -337,6 +343,7 @@ def main() -> None:
         )
         # with a listed verdict gone, the reference track must not supply that frame's label
         reference_model = excl.drop_final_labels(gj["game_id"], offs, reference_model)
+    gold_tol = 0 if human_only else GOLD_TOL
     labels, stats = snap_reference_model_to_candidates(
         d["ef"],
         d["cands"],
@@ -350,11 +357,24 @@ def main() -> None:
         jump_m_per_frame=args.jump_m_per_frame,
         gap_frames=args.gap_frames,
         gold_weight=args.gold_weight,
-        gold_tol=0 if human_only else 4,
+        gold_tol=gold_tol,
     )
+    # a human-only build has no reference track: a person's label off the dump's grid gives
+    # nothing (gold_tol 0 keeps each label on its own frame), so a grid that misses most of
+    # them (e.g. labels all 4 mod 8 on a stride-8 grid) would ship a near-empty CLEAN set
+    if human_only and stats.get("human_labels"):
+        frac = stats["human_labels_anchored"] / stats["human_labels"]
+        if frac < MIN_ANCHORED_FRAC:
+            raise SystemExit(
+                f"{gj['game_id']}: only {stats['human_labels_anchored']}/"
+                f"{stats['human_labels']} person labels are on the dump's frame grid "
+                f"(< {MIN_ANCHORED_FRAC:.0%}); a human-only build needs a dump detected on the "
+                "labelled frames. Refusing."
+            )
     # whatever made it (an interpolated reference position, a nearby human label snapped onto
     # the grid), no label within GOLD_TOL of a listed frame survives: the listed verdict used
-    # to anchor that grid frame, and its replacement must not ship (DECISIONS 2026-12-05 (g))
+    # to anchor that grid frame, and its replacement must not ship (DECISIONS 2026-12-05 (g)).
+    # The window stays GOLD_TOL even when the snap uses 0: wider only drops more, never fewer
     listed = excl.listed_frames(offs)
     near = {g + k for g in listed for k in range(-GOLD_TOL, GOLD_TOL + 1)}
     gone = [i for i in labels if int(d["ef"][i]) in near]
@@ -386,6 +406,7 @@ def main() -> None:
             "gold_weight": args.gold_weight,
             "conf_floor": args.conf_floor,
             "human_only": human_only,
+            "gold_tol": gold_tol,
             "provenance": dd.CLEAN if human_only else dd.NON_CLEAN,
             "excluded_targets": excl.summary(),
         },

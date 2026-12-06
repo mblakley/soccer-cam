@@ -127,6 +127,18 @@ def main() -> None:
     gd = Path(args.game_dir)
     ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    # the benchmark it is scored against is checked BEFORE anything is written: a refused
+    # benchmark leaves no camera path behind
+    bench_path = gd / "viewport_benchmark.jsonl"
+    bench: dict[int, dict] | None = None
+    if bench_path.exists():
+        from training.cli.build_viewport_benchmark import read_benchmark
+
+        bench = {
+            int(r["g"]): r
+            for r in read_benchmark(bench_path, gd)
+            if r.get("tier") != "none"
+        }
     polygon = np.asarray(gj["field_polygon"], float)
     geom = build_field_geometry(polygon)
     seg0 = gj["segments"][0]
@@ -202,16 +214,9 @@ def main() -> None:
     )
     print(f"{gd.name}: camera path {len(plan)} frames -> {args.out}")
 
-    bench_path = gd / "viewport_benchmark.jsonl"
-    if not bench_path.exists():
-        print("no viewport_benchmark.jsonl — skipping score")
+    if bench is None:
+        print(f"NO VIEWPORT BENCHMARK for {gd.name}: the camera path is NOT scored")
         return
-    from training.cli.build_viewport_benchmark import read_benchmark
-
-    bench: dict[int, dict] = {}
-    for r in read_benchmark(bench_path, gj["game_id"]):
-        if r.get("tier") != "none":
-            bench[int(r["g"])] = r
     for label, fixed in (("fixed 1200x500", (1200.0, 500.0)), ("planned-view", None)):
         s = score_plan(plan, g_start, bench, src_w, traj=traj, fixed=fixed)
         bh, ba = s["human"], s["autocam"]
