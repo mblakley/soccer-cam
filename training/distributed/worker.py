@@ -6,10 +6,10 @@ lock files on the shared filesystem. No single point of failure.
 Supports: labeling (GPU), tiling (CPU), or both.
 
 Usage:
-    uv run python -m training.distributed.worker
-    uv run python -m training.distributed.worker --label-only
-    uv run python -m training.distributed.worker --tile-only
-    uv run python -m training.distributed.worker --idle-threshold 300
+    uv run --no-sync python -m training.distributed.worker
+    uv run --no-sync python -m training.distributed.worker --label-only
+    uv run --no-sync python -m training.distributed.worker --tile-only
+    uv run --no-sync python -m training.distributed.worker --idle-threshold 300
 """
 
 import argparse

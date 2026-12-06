@@ -8,9 +8,9 @@ Each machine runs one worker process. The worker:
 5. Reports status and heartbeat via HTTP API
 
 Usage:
-    uv run python -m training.worker run
-    uv run python -m training.worker run --once
-    uv run python -m training.worker status
+    uv run --no-sync python -m training.worker run
+    uv run --no-sync python -m training.worker run --once
+    uv run --no-sync python -m training.worker status
 """
 
 import logging

@@ -1,11 +1,11 @@
 """Worker CLI — run on each machine to pull and execute pipeline tasks.
 
 Usage:
-    uv run python -m training.worker run
-    uv run python -m training.worker run --once
-    uv run python -m training.worker run --config path/to/worker_config.toml
-    uv run python -m training.worker status
-    uv run python -m training.worker capabilities
+    uv run --no-sync python -m training.worker run
+    uv run --no-sync python -m training.worker run --once
+    uv run --no-sync python -m training.worker run --config path/to/worker_config.toml
+    uv run --no-sync python -m training.worker status
+    uv run --no-sync python -m training.worker capabilities
 """
 
 import argparse

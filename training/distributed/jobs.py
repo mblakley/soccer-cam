@@ -6,11 +6,11 @@ atomically renaming them from pending/ to active/. No coordinator needed.
 Job types: label, tile, train, infer, qa
 
 Submit jobs:
-    uv run python -m training.distributed.jobs submit label --games all
-    uv run python -m training.distributed.jobs submit tile --games heat__Heat_Tournament
-    uv run python -m training.distributed.jobs submit train --config configs/ball_v5.yaml
-    uv run python -m training.distributed.jobs list
-    uv run python -m training.distributed.jobs status
+    uv run --no-sync python -m training.distributed.jobs submit label --games all
+    uv run --no-sync python -m training.distributed.jobs submit tile --games heat__Heat_Tournament
+    uv run --no-sync python -m training.distributed.jobs submit train --config configs/ball_v5.yaml
+    uv run --no-sync python -m training.distributed.jobs list
+    uv run --no-sync python -m training.distributed.jobs status
 """
 
 import argparse

@@ -15,8 +15,8 @@ Classification logic:
     4. Isolated detection (no trajectory) → not_ball
 
 Usage:
-    uv run python -m training.data_prep.label_classifier
-    uv run python -m training.data_prep.label_classifier --games heat__Heat_Tournament
+    uv run --no-sync python -m training.data_prep.label_classifier
+    uv run --no-sync python -m training.data_prep.label_classifier --games heat__Heat_Tournament
 """
 
 import argparse

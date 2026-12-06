@@ -7,20 +7,20 @@ Schema hierarchy: games → segments → frames → tiles → labels
 
 Usage:
     # Migrate existing .txt labels into manifest.db
-    uv run python -m training.data_prep.manifest migrate
-    uv run python -m training.data_prep.manifest migrate --games flash__2024.05.01_vs_RNYFC_away
-    uv run python -m training.data_prep.manifest migrate --rebuild
+    uv run --no-sync python -m training.data_prep.manifest migrate
+    uv run --no-sync python -m training.data_prep.manifest migrate --games flash__2024.05.01_vs_RNYFC_away
+    uv run --no-sync python -m training.data_prep.manifest migrate --rebuild
 
     # Catalog tiles from disk into manifest (one-time scan per game)
-    uv run python -m training.data_prep.manifest catalog
-    uv run python -m training.data_prep.manifest catalog --games flash__2024.05.01_vs_RNYFC_away
-    uv run python -m training.data_prep.manifest catalog --rescan
+    uv run --no-sync python -m training.data_prep.manifest catalog
+    uv run --no-sync python -m training.data_prep.manifest catalog --games flash__2024.05.01_vs_RNYFC_away
+    uv run --no-sync python -m training.data_prep.manifest catalog --rescan
 
     # Show stats
-    uv run python -m training.data_prep.manifest stats
+    uv run --no-sync python -m training.data_prep.manifest stats
 
     # Export labels back to .txt (for validation)
-    uv run python -m training.data_prep.manifest export --game flash__2024.05.01_vs_RNYFC_away --out-dir /tmp/labels
+    uv run --no-sync python -m training.data_prep.manifest export --game flash__2024.05.01_vs_RNYFC_away --out-dir /tmp/labels
 """
 
 import argparse

@@ -244,8 +244,9 @@ async def _run_detector(
     priors the caller fetched from TTT (see maybe_resolve_phase_game_start).
 
     Where the person model ran is recorded like the phase step's (a CPU
-    fallback is reported, never fatal): the dashboard record under
-    ``storage_path``, which shows the banner."""
+    fallback is reported, never fatal): in the result's ``execution`` (persisted
+    with the recording's phases) and the dashboard record under ``storage_path``,
+    which shows the banner."""
     import asyncio
 
     from video_grouper.inference.phase_detector import (
@@ -269,10 +270,17 @@ async def _run_detector(
                 anchors=anchors,
             )
 
+    status: dict | None = None
     try:
-        return await asyncio.to_thread(detect)
+        result = await asyncio.to_thread(detect)
+        status = execution_of(run)
+        if isinstance(result, dict) and status is not None:
+            # Kept with the recording too (state.json, via _persist_phases): the
+            # dashboard record holds only the latest phase run of the install.
+            result["execution"] = status
+        return result
     finally:
-        _record_execution(storage_path, group_dir, execution_of(run))
+        _record_execution(storage_path, group_dir, status or execution_of(run))
 
 
 def _record_execution(
@@ -661,6 +669,8 @@ def _persist_phases(group_dir: str, storage_path: str | None, result: dict) -> N
             "reasons": list(result.get("reasons") or []),
             "used": result.get("used"),
         }
+        if result.get("execution") is not None:
+            payload["execution"] = result["execution"]
         DirectoryState(group_dir, storage_path).set_game_phases(payload)
     except Exception as e:  # noqa: BLE001 — state persistence is best-effort
         logger.warning(

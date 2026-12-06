@@ -1,15 +1,15 @@
 """Pipeline CLI — orchestrator and management commands.
 
 Usage:
-    uv run python -m training.pipeline status
-    uv run python -m training.pipeline run [--once] [--dry-run]
-    uv run python -m training.pipeline games
-    uv run python -m training.pipeline queue
-    uv run python -m training.pipeline machines
-    uv run python -m training.pipeline retry <game_id>
-    uv run python -m training.pipeline skip <game_id>
-    uv run python -m training.pipeline unskip <game_id>
-    uv run python -m training.pipeline enqueue <type> [--game <id>] [--machine <host>] [--priority <n>]
+    uv run --no-sync python -m training.pipeline status
+    uv run --no-sync python -m training.pipeline run [--once] [--dry-run]
+    uv run --no-sync python -m training.pipeline games
+    uv run --no-sync python -m training.pipeline queue
+    uv run --no-sync python -m training.pipeline machines
+    uv run --no-sync python -m training.pipeline retry <game_id>
+    uv run --no-sync python -m training.pipeline skip <game_id>
+    uv run --no-sync python -m training.pipeline unskip <game_id>
+    uv run --no-sync python -m training.pipeline enqueue <type> [--game <id>] [--machine <host>] [--priority <n>]
 """
 
 import argparse

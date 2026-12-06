@@ -4,11 +4,11 @@ Long-running process that manages the train→detect→fill→review loop.
 State persisted to JSON so it can be killed and restarted at any step.
 
 Usage:
-    uv run python -m training.flywheel.runner
-    uv run python -m training.flywheel.runner --step coverage  # run single step
-    uv run python -m training.flywheel.runner --status         # show current state
-    uv run python -m training.flywheel.runner --cycle          # run one full cycle
-    uv run python -m training.flywheel.runner --loop           # run until 95% coverage
+    uv run --no-sync python -m training.flywheel.runner
+    uv run --no-sync python -m training.flywheel.runner --step coverage  # run single step
+    uv run --no-sync python -m training.flywheel.runner --status         # show current state
+    uv run --no-sync python -m training.flywheel.runner --cycle          # run one full cycle
+    uv run --no-sync python -m training.flywheel.runner --loop           # run until 95% coverage
 """
 
 import argparse

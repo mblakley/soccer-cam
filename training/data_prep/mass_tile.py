@@ -9,14 +9,14 @@ from tiling the same game.
 
 Usage:
     # Server (local I/O, fastest):
-    uv run python -m training.data_prep.mass_tile
+    uv run --no-sync python -m training.data_prep.mass_tile
 
     # Laptop (over network, while GPU trains):
-    uv run python -m training.data_prep.mass_tile --remote \\\\192.168.86.152\\video \\\\192.168.86.152\\training
+    uv run --no-sync python -m training.data_prep.mass_tile --remote \\\\192.168.86.152\\video \\\\192.168.86.152\\training
 
     # Dry run:
-    uv run python -m training.data_prep.mass_tile --dry-run
-    uv run python -m training.data_prep.mass_tile --game flash__2024.09.27_vs_RNYFC_Black_home
+    uv run --no-sync python -m training.data_prep.mass_tile --dry-run
+    uv run --no-sync python -m training.data_prep.mass_tile --game flash__2024.09.27_vs_RNYFC_Black_home
 """
 
 import argparse

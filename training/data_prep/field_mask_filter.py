@@ -9,8 +9,8 @@ high kicks, so we don't remove ALL off-field labels — just the ones that
 are clearly spectator/parking lot noise.
 
 Usage:
-    uv run python -m training.data_prep.field_mask_filter
-    uv run python -m training.data_prep.field_mask_filter --games heat__05.31.2024_vs_Fairport_home
+    uv run --no-sync python -m training.data_prep.field_mask_filter
+    uv run --no-sync python -m training.data_prep.field_mask_filter --games heat__05.31.2024_vs_Fairport_home
 """
 
 import argparse
