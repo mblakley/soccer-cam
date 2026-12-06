@@ -4,6 +4,61 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-9: what the RTX 4070 laptop does with B's detection and 008c's propose (2026-12-06)
+
+**Question:** JARED-LAPTOP became the primary GPU worker (FLEET.md §8). How fast does it run
+B's tiled ONNX detection (TF32 on and off) and the clean-label propose at 008c's settings,
+what limits it, and does it hold its clocks over a sustained run?
+
+**Method.** One queued job, `training/worker/sc_worker/m4070_measure.ps1`:
+- **Code and environment:** P 8db85f72, by git archive with a REVISION file. The venv has the
+  server cleanlab venv's pins, less sam2.
+- **Inputs:** each checked by sha256 (B.onnx 0207b0c1…, checkpoint_best_ema.pth dd4b2c01…, the
+  calibration clip 8479b50c…).
+- **Steps:** a GPU smoke test; `gpu_stage_bench detect` on the 120 s calibration clip with ORT
+  defaults (TF32 on), then with `use_tf32=0`; then `gpu_stage_bench profile` around 400
+  active frames of Fairport 05.30, with `clean_label_proposals propose` at b_arm's
+  DETECT_ARGS (rfdetr Small, --no-tf32, software decode, tile 560, overlap 64, batch 8,
+  stride 4, floor 0.05, top-k 20).
+- **Load:** nvidia-smi logged temperature, SM clock, power, utilisation and throttle reasons
+  every 5 s throughout.
+- **Conditions:** Lenovo power mode as found (GameZone smart-fan mode 2), on AC, Jared
+  signed in, Docker off.
+- **Results:** `\\server\training\deploy\results\m4070`.
+
+**Result.** The device string is `NVIDIA GeForce RTX 4070 Laptop GPU` (cc 8.9, driver
+591.66). A warm fp32 matmul ran at 9.5 TFLOPS. All four steps exited 0.
+
+| Step | s per frame | Inference | Tile prep | Decode, serial | GPU busy | GPU W | RSS |
+|---|---|---|---|---|---|---|---|
+| B detect, TF32 on (595 detected frames) | 1.444 | 0.637 (13.6 ms/tile p50) | 0.424 | 0.384 | 37% | 35 | 1.0 GB |
+| B detect, TF32 off | 1.454 | 0.659 (14.4 ms/tile p50) | 0.417 | 0.378 | 44% | 55 | 1.0 GB |
+| Propose, 008c settings (400 frames) | 0.60 (~13.3 ms/tile) | – | – | – | 76% | 71 | 1.7–2.5 GB |
+
+- **B detection is CPU-bound here.**
+  - Per-tile inference matches FORTNITE-OP's 3060 Ti (13.6 ms there too).
+  - Tile prep and decode take about twice as long as on F-OP's 5800X (0.22 s each there), so
+    the frame takes 1.44 s against F-OP's 1.08.
+  - TF32 barely changes the time, because the GPU is waiting.
+  - So the CPU-side levers (EXP-DEV-8's prep overlap, the decode overlap, tile batching) pay
+    off more on this machine than on F-OP.
+- **Propose** keeps the GPU 76% busy and uses 8.6 of the 16 CPU threads (software 8K decode).
+- **Candidates are device-specific**, as the device-consistency rule expects: 11,885 rows here
+  (sha 879f40d7 TF32 on, 72c5711c TF32 off) against F-OP's 11,886 (f813bbd9).
+- **Thermals.** Over 33 min of sustained load, the GPU ran at 42–70 °C (median 57) with no
+  thermal throttling. But in 139 of 293 busy samples it was held by its software power cap:
+  - power median 52 W, max 94 W;
+  - SM clock median 2415 MHz overall and 1785 MHz under propose (min 1560).
+- **Stalls.** Two earlier runs (001, 002) sat idle for 8–9 min. Neither repeated after Windows
+  updates and a reboot; the cause was not established.
+
+**Conclusion.** The laptop runs 008c's propose at 0.60 s per frame and is fit to be the
+primary GPU worker. For B's detection the CPU is the limit, not the GPU. The power cap is
+the other open lever: Mark approved Lenovo Performance mode on AC (2026-12-06), and the same
+job re-runs under it before any result declares this device.
+
+---
+
 ## EXP-DEV-2: what a customer install runs ball detection on, and what each GPU runtime would cost (2026-12-04)
 
 **Question:** with the onnxruntime the Windows installer ships, where does `ball_detect` run on a
