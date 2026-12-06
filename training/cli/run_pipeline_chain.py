@@ -63,28 +63,36 @@ def _prepare_manifest(work: Path, src: Path, out_path: Path):
     return manifest
 
 
-def _check_detection_timing(detections_path: str | Path, accept: bool) -> None:
-    """Refuse candidates whose timing was estimated (a frame without a
-    timestamp, or a video without a frame rate), or that carry no timing record,
-    unless the operator accepts it. The product step processes such damaged
-    camera files and records what it estimated (DECISIONS 2026-12-05); an
-    automated chain must not silently consume them."""
-    art = json.loads(Path(detections_path).read_text(encoding="utf-8"))
-    timing = art.get("timing")
-    if timing is None:
-        problem = "has no timing record (made before timing was recorded)"
-    elif timing.get("fps_assumed") or timing.get("frames_with_estimated_time"):
-        problem = (
-            f"has estimated timing: frame rate assumed={timing.get('fps_assumed')}, "
-            f"frames with estimated time={timing.get('frames_with_estimated_time')}"
-        )
+def _check_detection_timing(detections_path: str | Path | None, accept: bool) -> None:
+    """Refuse candidates unless their timing record says nothing was estimated
+    (no frame without a timestamp, a real frame rate), unless the operator
+    accepts it. A missing artifact or timing record is refused the same way. The
+    product step processes damaged camera files and records what it estimated
+    (DECISIONS 2026-12-05); an automated chain must not silently consume them."""
+    if detections_path is None or not Path(detections_path).is_file():
+        problem = "is missing, so its timing cannot be checked"
     else:
-        return
+        art = json.loads(Path(detections_path).read_text(encoding="utf-8"))
+        timing = art.get("timing")
+        if not isinstance(timing, dict):
+            problem = "has no timing record (made before timing was recorded)"
+        elif (
+            timing.get("fps_assumed") is False
+            and timing.get("frames_with_estimated_time") == 0
+        ):
+            return
+        else:
+            problem = (
+                "has estimated or incomplete timing: frame rate assumed="
+                f"{timing.get('fps_assumed')}, frames with estimated time="
+                f"{timing.get('frames_with_estimated_time')}"
+            )
     if accept:
-        print(f"accepting {detections_path}: it {problem}", flush=True)
+        print(f"accepting candidates {detections_path}: it {problem}", flush=True)
         return
     raise SystemExit(
-        f"{detections_path} {problem}; pass --accept-estimated-timing to use it"
+        f"candidates {detections_path} {problem}; "
+        "pass --accept-estimated-timing to use it"
     )
 
 
@@ -144,10 +152,10 @@ async def _run(args) -> None:
         ):
             if manifest.get(key) is None and (local_in.parent / fname).exists():
                 manifest.put(key, str(local_in.parent / fname))
-        if manifest.get("detections_path") is not None:
-            _check_detection_timing(
-                manifest.get("detections_path"), args.accept_estimated_timing
-            )
+        # Every later step works from these candidates: check them before any.
+        _check_detection_timing(
+            manifest.get("detections_path"), args.accept_estimated_timing
+        )
     for name, cfg in chain:
         step = create_step(name, cfg)
         t0 = time.time()

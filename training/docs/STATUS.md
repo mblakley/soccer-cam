@@ -29,9 +29,10 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
   still processed. The artifact now records `timing: {fps_assumed, frames_with_estimated_time}`,
   and `run_pipeline_chain` refuses such candidates unless run with `--accept-estimated-timing`
   (DECISIONS 2026-12-05). A video with no frames fails the step.
-- **The file is never closed under the decoder.** The threaded decode owns the file: it closes it
-  only after its thread has ended, or the thread closes it itself if closing stopped waiting for
-  a stalled read (after 30 s). No interrupt during cleanup can close it under a running read.
+- **The file is never closed under the decoder.** The decode thread opens the video itself and is
+  the only thing that closes it, in its own `finally`. Closing the decoder stops it and waits up
+  to 30 s for a stalled read, then moves on; the thread still closes its file when the read
+  returns. No interrupt anywhere in cleanup can close the file under a running read.
 - **Measured** on the i7-1270P / Iris Xe laptop, a full 5-minute 8K HEVC segment (5,860 frames).
   The figures are decode plus conversion alone. Other sessions loaded the machine to between
   25% and 51% CPU, noted per row where it differs.

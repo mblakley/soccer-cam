@@ -28,7 +28,8 @@ chains: they decide, the product step doesn't.
 Automated training and gate chains check those records and hard-fail when they cannot accept
 them: `training/cli/run_pipeline_chain.py` refuses candidates with estimated timing, or with no
 timing record, unless run with `--accept-estimated-timing`. A video with no frames at all is not
-damage to work around: `ball_detect` fails on it.
+damage to work around: `ball_detect` fails on it. The chain checks the candidates it reuses with `--start-at` too, and
+refuses an empty, incomplete or missing timing record.
 
 ## 2026-12-05: ball_detect decodes ahead only when inference runs on a GPU
 
@@ -54,7 +55,15 @@ in how responsive their PC is. Both convert only the frames the detector reads. 
 provider. The choice is made once per video, from the session's providers: a GPU session that
 falls back to the CPU during the run keeps decoding ahead for that video. Its detections are the
 same and the fallback is already reported to the camera manager; switching decoders mid-stream
-would not be safe. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
+would not be safe.
+
+The decode thread owns its file end to end: it opens the video itself and closes it in its own
+`finally`; nothing else ever closes it. Stopping it sets a stop flag, drops the queued frames and
+waits up to 30 s for the current read. If that read has stalled, closing logs it and moves on, and
+the thread closes its file when the read returns. A decoder dropped without being closed is only
+told to stop; garbage collection never waits for it. So a failed step can be retried, opening a
+second decoder, while a stalled one is still finishing its read. That is accepted: the two are
+separate read-only containers. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
 keep the PC responsive (a game then takes 2.5-5.5x longer on a busy PC), is Mark's call,
 proposed separately.
 
