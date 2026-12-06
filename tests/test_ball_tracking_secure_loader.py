@@ -188,6 +188,29 @@ class TestAcquireHappyPath:
         args, kwargs = fake_session_class.call_args
         assert args[0] == plaintext
 
+    def test_directml_build_opens_the_session_on_directml(self, monkeypatch):
+        """The Windows build offers DirectML only; the session must ask for it."""
+        priv, pub_hex = _gen_keypair()
+        content_key = b"\x24" * 32
+        artifact = _build_artifact(b"x", content_key)
+        license_response = _build_license_response(priv, artifact, content_key)
+        fake_session_class = _fake_session_factory(
+            monkeypatch, providers=("DmlExecutionProvider", "CPUExecutionProvider")
+        )
+        loader = SecureLoader(
+            _make_ttt_client(license_response),
+            [pub_hex],
+            http_client=_make_http_client(artifact),
+        )
+
+        loaded = loader.acquire(MODEL_KEY)
+
+        assert fake_session_class.call_args.kwargs["providers"] == [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider",
+        ]
+        assert loaded.provider == "DmlExecutionProvider"
+
     def test_passes_session_options_to_onnxruntime(self, monkeypatch):
         priv, pub_hex = _gen_keypair()
         content_key = b"$" * 32

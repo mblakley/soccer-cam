@@ -7,7 +7,13 @@ uv sync          # everything needed to lint, format and run the tests
 uv run pytest -m "not integration and not e2e" -n auto
 ```
 
-`uv sync` with no flags is enough. The tooling lives in `[dependency-groups] dev`,
+`uv sync` with no flags is enough.
+
+ONNX Runtime comes as one build per platform: `onnxruntime-directml` on Windows (any DirectX 12
+GPU) and `onnxruntime-gpu` on Linux. The two builds share the `onnxruntime` folder and cannot be
+installed together. An environment that ever held both (for example after a manual `pip install`)
+is left without a working `onnxruntime` when `uv sync` removes the extra one. Repair it with
+`uv sync --reinstall-package onnxruntime-directml`. The tooling lives in `[dependency-groups] dev`,
 which uv installs by default. The optional extras are for things not everyone
 needs:
 

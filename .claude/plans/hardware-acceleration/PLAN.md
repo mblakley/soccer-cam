@@ -48,7 +48,10 @@ Nothing is published for an NPU over 30-60 minutes. Even a 2x slowdown keeps tra
 - Getting the source onto the phone: the camera's recording has to be copied over Wi-Fi, which takes
   time of its own (not measured here).
 - Android stops background work. Processing needs a foreground service, a wake lock, and the phone
-  plugged in.
+  plugged in. On Android 15+, a `mediaProcessing` foreground service gets about 6 hours per 24 in
+  the background (to be confirmed for the target API level). So the job checkpoints per stage
+  (detection resumes from its last written frame) and finishes in the foreground or the next
+  night, or it fits in 6 h. Tracked tiles do; full frame does not.
 
 **Platform notes (checked against current docs, 2026-12-05):**
 - **Android, Snapdragon:** ONNX Runtime's QNN provider runs on the Hexagon NPU on Android
@@ -101,13 +104,13 @@ Kompanio Arm chips; few use Qualcomm. There are three possible routes:
 |---|---|---|---|
 | **Linux environment** (Crostini; Baguette is the default from M147), running the Linux/Docker build | none. Google lists "Graphics acceleration" among Linux-environment features "no longer supported" that "won't be fixed if broken". Vulkan (Venus) shipped for Steam and Android apps, not Linux | VA-API inside the Linux environment: not documented | **No.** CPU only: hn4 alone took 26 s per frame on a laptop CPU (EXP-DEV-2), about 190 h per game |
 | **Android app on ChromeOS** (ARCVM), the phone route | NNAPI deprecated; vendor NPU access under ARCVM not documented; GPU via Vulkan (Venus) on supported devices | yes: the Chromebook's codec hardware is shared with Android apps (virtio-video) | **Only if the phone route works and the chip decodes 8K.** MediaTek documents 4K60 decode on Kompanio Ultra, the top part ("4K60, 10-bit Video Decode (HEVC/AVC/VP9/AV1)"), so 7680x2160 is outside every documented Kompanio decoder. CPU decode instead costs hours |
-| **Browser** (WebGPU + WebCodecs, ONNX Runtime Web) | WebGPU since Chrome 113 on ChromeOS devices with Vulkan; ONNX Runtime Web's WebGPU provider works in Chrome | WebCodecs HEVC decode depends on the platform's hardware decoder; same 4K limit on Kompanio; not documented for Intel/AMD Chromebooks | **No for now.** ONNX Runtime Web is limited to 4 GB of memory (WebAssembly; 64-bit memory not supported yet). A hidden tab's timers drop to once a minute after 5 minutes, so an 8-hour job needs the tab in front for the whole night. Reading a 13.5 GB source file is possible, but the decode limit is the blocker |
+| **Browser** (WebGPU + WebCodecs, ONNX Runtime Web) | WebGPU since Chrome 113 on ChromeOS devices with Vulkan; ONNX Runtime Web's WebGPU provider works in Chrome | WebCodecs HEVC decode depends on the platform's hardware decoder; same 4K limit on Kompanio; not documented for Intel/AMD Chromebooks | **No for now: the decode limit is the blocker.** Two constraints to measure, not yet blockers: ONNX Runtime Web's WebAssembly heap is limited to 4 GB (64-bit memory not supported yet), though decoded frames and GPU buffers can live outside it; and Chrome throttles chained timers in a tab hidden for 5 minutes and may discard background tabs, so an event-driven pipeline (decoder and GPU callbacks) in a visible tab is the safe design. Reading a 13.5 GB source file is possible |
 
 **Chips and RAM:** Chromebook Plus requires an Intel Core i3 12th gen / AMD Ryzen 3 7000 or above,
 8 GB RAM and 128 GB storage (2023 spec). Kompanio NPUs: Ultra 910 "NPU 890, up to 50 TOPS",
 1380 "4.8 TOPS", 838 "NPU 650". ChromeOS apps reaching them is not documented (LiteRT's NPU page
-covers Android only). 8 GB is enough for the working set (section 1). It is not enough for a
-browser tab holding frames plus the model under the 4 GB WebAssembly cap.
+covers Android only). 8 GB is enough for the working set (section 1). In a browser, the model and its
+tensors must fit the 4 GB WebAssembly heap; the frames need not.
 
 **Overall:** none of the three routes gets an overnight 8K game on today's Chromebooks. The Android
 route on a Qualcomm Chromebook is the only one that could, and only after the phone experiment
