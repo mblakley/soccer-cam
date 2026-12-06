@@ -1,8 +1,8 @@
 # Current Status
 
-*Last updated: 2026-12-05 19:40 — release gate: pass on the pooled point estimate, B's arm is B_selB (Mark); B's provenance traced; measured schedule; 0 of 600 truth labels.*
+*Last updated: 2026-12-05 19:25 — release gate: pass on the pooled point estimate, only B_selB / A_selA can pass (Mark); B's provenance traced; measured schedule; 0 of 600 truth labels.*
 
-## 2026-12-05 19:40 — Release gate: Mark's two decisions are in force; B's provenance is traced
+## 2026-12-05 19:20 — Release gate: Mark's two decisions are in force; B's provenance is traced
 
 - **Pass rule (DECISIONS 2026-12-05).** A model passes on its pooled in-frame point estimate over
   the three games: k/n >= 0.90. `gate_score.py` was changed to match and restarted at 19:14. The
@@ -10,8 +10,12 @@
   wording below and in EXP-BALL-78.
 - **B's gate arm is B_selB** (EXP-BALL-79 amendment, DECISIONS 2026-12-05). `b_arm.py choose`
   writes `"primary": "B_selB"`, and records the original tie rule's pick for information only.
-  B_cal (v7, not clean end to end) and B raw + v7 are scored for information. The scorer never
-  writes PASS for them, so they cannot skip arm A.
+  B_cal (v7, not clean end to end) and B raw + v7 are scored for information.
+- **Only B_selB and A_selA can pass** (DECISIONS 2026-12-05 (b)). The current model (`champion`),
+  A_v7, C, B_cal and B raw are scored for information and never write a PASS flag
+  (`gate_score.py` `SELECTABLE`, restarted 19:18). So arm A is skipped only if B_selB passes. If B_selB
+  fails, A's run detects once and A_selA is its verdict. A's human-only selector exists
+  (`gate/selA/selector_humanonly_A.npz`, 02:02 on 12-05).
 - **B's provenance, labels to checkpoint (checked on the server 2026-12-05):**
   1. **Labels.**
      - Each game's `ball_labels.jsonl` rows with `src: human`. The 549 model-sourced rows in the

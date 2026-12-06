@@ -79,6 +79,26 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-05 (b): Only B_selB and A_selA can pass the gate (applies Mark's 2026-12-05 decision)
+
+Mark's decision that the release model must be clean end to end applies to every gate model. Only
+arms whose detector and selector both trained on clean or human labels can pass: **B_selB** and
+**A_selA** (arm A's detector with its human-only selector, EXP-BALL-73). These arms are scored for
+information only and never write a PASS flag:
+- the current model + v7 (`champion`, the baseline);
+- A_v7;
+- C + v7;
+- B_cal;
+- B raw + v7.
+Consequences on the server:
+- arm A's gate run is skipped only when B_selB passes;
+- if B_selB fails, A's run detects once (its rows logged as A_v7, information only) and A_selA
+  re-selects those detections and is A's verdict;
+- if C is ever needed as a fallback, it first needs a selector trained only on human labels.
+(Orchestrator, 2026-12-05.)
+
+---
+
 ## 2026-12-05: Release gate: pass on the pooled point estimate; B's gate arm is B_selB, clean end to end (Mark)
 
 **Pass rule.** The 2026-12-04 gate stands as written: a model passes when its pooled in-frame
