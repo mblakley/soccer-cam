@@ -352,7 +352,9 @@ marked *(review addition)* pin down points amendment 1 left open.
     "frame the plausible candidates when the selector is uncertain". It would be a planner change,
     measured by in-frame share through step 2's rule, like every other arm. The (k, τ) it uses is
     the one with the most recoveries among those that widen on at most 20% of hits. That cap is
-    fixed now, because widening costs picture quality that the in-frame share does not see.
+    fixed now, because widening costs picture quality that the in-frame share does not see. (The
+    Orchestrator confirmed the cap at ~20:05.) The chosen (k, τ)'s median widened field of view
+    is reported with the result, so Mark's side-by-side render check can judge the zoom-out.
 
 *Why (the review's measurement, read-only, on the only dense chain the fit games have today: the
 current detector + v7).*
