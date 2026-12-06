@@ -1,14 +1,13 @@
 # Import footage from a folder: roadmap
 
-**Status: deferred (decided 2026-12-06).** No design yet; this records the need and what already exists.
+**Status: deferred, not scheduled yet (decided 2026-12-06).** No design yet; this records the need and what already exists.
 
 ## The need
 
 Mark, 2026-12-06: "We definitely need to be able to import footage from a folder." A user without a
 live camera connection, or with an SD-card dump or phone videos, points the app at a folder and the
 footage goes through the same steps as a camera download: grouping, combine, trim, the processing
-pipeline, upload and reporting. Decision the same day: this is not part of the current release; it
-comes after it.
+pipeline, upload and reporting. Decided the same day: deferred, not scheduled yet.
 
 ## What exists today (origin/main 893d25a0)
 
@@ -23,7 +22,7 @@ comes after it.
 - **The rest already runs without a camera.** `StateAuditor` queues the combine for any group whose
   files are all downloaded and that has no `combined.mp4` (`task_processors/state_auditor.py:273-280`),
   then drives trim and upload from the group status. Combine accepts any `.dav`/`.mp4` name
-  (`combine_task.py:64-93`) and writes the timeline sidecar from each file's start time.
+  (`task_processors/tasks/video/combine_task.py:64-93`) and writes the timeline sidecar from each file's start time.
 - **Game details.** `match_info.ini` comes from the schedule sources, phone questions or phase-based
   start detection; a game can also be picked on the dashboard (`/recordings/{name}/game`).
 - **Reporting needs a camera identity.** The recording sink skips files whose camera has no registered
