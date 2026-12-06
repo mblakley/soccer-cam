@@ -403,24 +403,89 @@ async def test_progress_emitted_per_stage(
     assert len(work.called("complete")) == 1
 
 
+class _ProgressFails(FakeWorkSource):
+    """Progress reports for the given stages raise ``error``; the rest go through."""
+
+    def __init__(self, stages, error, **kw):
+        super().__init__(**kw)
+        self._failing, self._error = set(stages), error
+
+    async def progress(self, item, step, pct=None, detail=None):
+        await super().progress(item, step, pct, detail)
+        if step in self._failing:
+            raise self._error
+
+
+class _Refused(Exception):
+    status_code = 409
+
+
+def _progress_fails(clips, stages, error):
+    return _ProgressFails(
+        stages, error, details={rid: {"clips": c} for rid, c in clips.items()}
+    )
+
+
 @pytest.mark.asyncio
-async def test_progress_report_errors_do_not_stop_the_render(
+async def test_progress_report_errors_during_the_cut_do_not_stop_the_render(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Progress is fire-and-forget: a failing report is logged, the reel still
-    completes."""
+    """Progress while cutting is fire-and-forget: a failing report is logged, the reel
+    still completes (the claim check right before the upload goes through)."""
     _stage_recording(tmp_path, "game-A")
 
     reel = {"id": "reel-prog-err", "title": "Progress errors", "status": "pending"}
-    work = _work(
+    work = _progress_fails(
         {"reel-prog-err": [_make_clip(0, "game-A")]},
-        errors={"progress": RuntimeError("PATCH 500")},
+        ("trimming", "concatenating"),
+        RuntimeError("PATCH 500"),
     )
     processor = _make_processor(tmp_path, work=work)
     await _drain(processor, reel)
 
     assert len(work.called("complete")) == 1
     assert work.called("fail") == []
+
+
+@pytest.mark.asyncio
+async def test_a_claim_check_that_fails_before_the_upload_uploads_nothing(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """Codex, 2026-12-06: the run may have lost its claim; uploading on a guess races the
+    install that holds it. It stops and reports failure (the claim may still be ours)."""
+    _stage_recording(tmp_path, "game-A")
+    reel = {"id": "reel-check-err", "title": "Check fails", "status": "pending"}
+    work = _progress_fails(
+        {"reel-check-err": [_make_clip(0, "game-A")]},
+        ("uploading",),
+        RuntimeError("PATCH 500"),
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, reel)
+
+    processor.youtube_uploader.upload_video.assert_not_called()
+    assert work.called("complete") == []
+    assert len(work.called("fail")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_render_whose_progress_ttt_refused_never_uploads(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A 409 on any progress report means the claim ended (it lapsed and another run holds
+    the reel): the cut is kept, nothing is uploaded, and no result is reported."""
+    _stage_recording(tmp_path, "game-A")
+    reel = {"id": "reel-refused", "title": "Refused", "status": "pending"}
+    work = _progress_fails(
+        {"reel-refused": [_make_clip(0, "game-A")]}, ("trimming",), _Refused("409")
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, reel)
+
+    processor.youtube_uploader.upload_video.assert_not_called()
+    assert work.called("complete") == [] and work.called("fail") == []
+    assert _receipt(tmp_path, "reel-refused")["rendered"]
+    assert processor.unsettled_reels() == set()
 
 
 @pytest.mark.asyncio
@@ -492,6 +557,7 @@ async def test_upload_on_progress_throttle_emits_at_5_percent_steps(
         playlist,
         on_progress,
         on_video_id=None,
+        **_session,
     ):
         # The processor's pre-upload report already lands the initial 0%; here
         # the uploader emits subsequent chunks.
@@ -711,10 +777,11 @@ async def test_without_the_rerender_flag_an_existing_video_is_reused_as_before(
 
 
 @pytest.mark.asyncio
-async def test_latest_error_proceeds_with_upload(
+async def test_a_failed_lookup_stops_before_the_upload(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """If the idempotency refetch fails, the reel is still uploaded + completed."""
+    """Codex, 2026-12-06: the lookup is how an earlier upload TTT recorded is found; without
+    it the run doesn't upload on a guess. It fails, and a Retry or the next run tries again."""
     _stage_recording(tmp_path, "game-A")
 
     reel = {"id": "reel-latest-err", "title": "Refetch fails", "status": "pending"}
@@ -725,8 +792,9 @@ async def test_latest_error_proceeds_with_upload(
     processor = _make_processor(tmp_path, work=work)
     await _drain(processor, reel)
 
-    (result,) = _only(work, "complete")
-    assert result["youtube_video_id"] == "YT_REEL_123"
+    processor.youtube_uploader.upload_video.assert_not_called()
+    assert work.called("complete") == []
+    assert len(work.called("fail")) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1111,8 +1179,10 @@ def test_no_match_info_means_no_source(tmp_path):
 def _receipt(tmp_path, reel_id="reel-r"):
     import json
 
+    from video_grouper.task_processors.highlight_reel_processor import _shared
+
     path = tmp_path / "highlights" / "receipts" / f"{reel_id}.json"
-    return json.loads(path.read_text()) if path.exists() else None
+    return json.loads(_shared(path.read_text)) if path.exists() else None
 
 
 def _resume_reel():
@@ -1571,3 +1641,111 @@ def test_a_receipt_that_cannot_be_read_is_kept(tmp_path, caplog):
         assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
     assert folder.exists() and path.exists()
     assert "can't be read" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_upload_is_not_reported_on_retry(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """Codex, 2026-12-06: YouTube rejected the video after giving it an id. The receipt goes
+    with it, so a Retry cuts and uploads again instead of reporting the rejected id."""
+    from video_grouper.utils.youtube_upload import YouTubeUploadRejectedError
+
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+
+    def rejected(*_a, on_video_id=None, **_kw):
+        on_video_id("YTREJECTED1")
+        raise YouTubeUploadRejectedError("rejected", video_id="YTREJECTED1")
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=rejected)
+    first = _work(clips)
+    await _drain(
+        _make_processor(tmp_path, work=first, youtube_uploader=yt), _resume_reel()
+    )
+    assert len(first.called("fail")) == 1
+    assert _receipt(tmp_path) is None
+
+    retry = _work(clips)
+    processor = _make_processor(tmp_path, work=retry)
+    await _drain(processor, _resume_reel())
+    processor.youtube_uploader.upload_video.assert_called_once()
+    (result,) = _only(retry, "complete")
+    assert result["youtube_video_id"] == "YT_REEL_123"
+
+
+@pytest.mark.asyncio
+async def test_the_upload_session_is_saved_before_the_upload_and_resumed_after_a_stop(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """The session YouTube opened is in the receipt before any byte is sent; after a stop the
+    next run hands it back to the uploader (which resumes or finds that upload) instead of
+    starting another."""
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+
+    def stops_mid_upload(*_a, on_session=None, session_uri=None, **_kw):
+        assert session_uri is None
+        on_session("https://upload.example/s1")
+        assert _receipt(tmp_path)["upload_session"] == "https://upload.example/s1"
+        raise asyncio.CancelledError()  # the service stops
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=stops_mid_upload)
+    with pytest.raises(asyncio.CancelledError):
+        await _drain(
+            _make_processor(tmp_path, work=_work(clips), youtube_uploader=yt),
+            _resume_reel(),
+        )
+
+    after = MagicMock()
+    after.upload_video = MagicMock(return_value="YTRESUMED01")
+    work = _work(clips)
+    await _drain(
+        _make_processor(tmp_path, work=work, youtube_uploader=after), _resume_reel()
+    )
+    assert (
+        after.upload_video.call_args.kwargs["session_uri"]
+        == "https://upload.example/s1"
+    )
+    (result,) = _only(work, "complete")
+    assert result["youtube_video_id"] == "YTRESUMED01"
+
+
+@pytest.mark.asyncio
+async def test_a_reel_whose_result_never_reached_ttt_stays_tracked_until_unlisted(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """Codex, 2026-12-06: complete and fail both failed. The reel stays tracked (the poller
+    lists work again while any are), until a listing no longer holds it."""
+    _stage_recording(tmp_path, "game-A")
+    work = _work(
+        {"reel-r": [_make_clip(0, "game-A")]},
+        errors={"complete": RuntimeError("TTT down"), "fail": RuntimeError("TTT down")},
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, _resume_reel())
+    assert processor.unsettled_reels() == {"reel-r"}
+    processor.forget_unlisted({"reel-r"})
+    assert processor.unsettled_reels() == {"reel-r"}
+    processor.forget_unlisted(set())
+    assert processor.unsettled_reels() == set()
+
+
+def test_a_receipt_that_cannot_be_read_stops_the_run_instead_of_reading_as_none(
+    tmp_path,
+):
+    """It may record an upload: reading it as absent could upload the reel again."""
+    from video_grouper.task_processors.highlight_reel_processor import (
+        read_render_receipt,
+    )
+
+    receipts = tmp_path / "highlights" / "receipts"
+    receipts.mkdir(parents=True)
+    (receipts / "reel-r.json").write_text("{}")
+    with patch("pathlib.Path.read_text", side_effect=PermissionError("locked")):
+        with patch("time.sleep"):
+            with pytest.raises(PermissionError):
+                read_render_receipt(str(tmp_path), "reel-r", [])
+    assert read_render_receipt(str(tmp_path), "absent", []) == {}

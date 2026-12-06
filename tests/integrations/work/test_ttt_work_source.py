@@ -563,7 +563,7 @@ async def test_progress_per_kind():
 
     await source.progress(_item(HIGHLIGHT_REEL), "trimming", 33)
     client.update_highlight_progress.assert_called_once_with(
-        "w-1", stage="trimming", percent=33, machine_id=None
+        "w-1", stage="trimming", percent=33, machine_id=None, claim_id=None
     )
 
     await source.progress(
@@ -604,7 +604,11 @@ async def test_complete_per_kind():
         _item(HIGHLIGHT_REEL), {"file_path": "/h/r.mp4", "youtube_video_id": "YT"}
     )
     client.complete_highlight.assert_called_once_with(
-        "w-1", file_path="/h/r.mp4", youtube_video_id="YT", machine_id=None
+        "w-1",
+        file_path="/h/r.mp4",
+        youtube_video_id="YT",
+        machine_id=None,
+        claim_id=None,
     )
 
     await source.complete(_item(PROCESS_RECORDING), {"youtube_url": "https://y"})
@@ -623,7 +627,7 @@ async def test_fail_per_kind():
     source, client = _source()
 
     await source.fail(_item(HIGHLIGHT_REEL), "x" * 600)
-    client.fail_highlight.assert_called_once_with("w-1", "x" * 500, None)
+    client.fail_highlight.assert_called_once_with("w-1", "x" * 500, None, None)
 
     await source.fail(_item(PROCESS_RECORDING), "Combined video not found")
     client.fail_job.assert_called_once_with("w-1", "Combined video not found", None)
@@ -941,3 +945,27 @@ async def test_processing_jobs_name_this_install():
     client.complete_job.assert_called_once_with("w-1", {}, "install")
     await source.fail(_item(PROCESS_RECORDING), "x")
     client.fail_job.assert_called_once_with("w-1", "x", "install")
+
+
+@pytest.mark.asyncio
+async def test_every_reel_report_carries_the_claim_it_renders_under():
+    """TTT refuses a report from a claim that ended (even this install's earlier one): the claim's
+    token goes with every report, and stays for a failure report after a complete that failed."""
+    source, client = _source()
+    client.claim_highlight.return_value = {"id": "w-1", "claim_id": "claim-1"}
+    await source.claim(_item(HIGHLIGHT_REEL))
+    await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
+    assert client.update_highlight_progress.call_args.kwargs["claim_id"] == "claim-1"
+
+    client.complete_highlight.side_effect = RuntimeError("TTT down")
+    with pytest.raises(RuntimeError):
+        await source.complete(
+            _item(HIGHLIGHT_REEL), {"file_path": "/h/r.mp4", "youtube_video_id": "YT"}
+        )
+    assert client.complete_highlight.call_args.kwargs["claim_id"] == "claim-1"
+    await source.fail(_item(HIGHLIGHT_REEL), "upload failed")
+    assert client.fail_highlight.call_args.args[3] == "claim-1"
+
+    # Settled: a later run claims afresh.
+    await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
+    assert client.update_highlight_progress.call_args.kwargs["claim_id"] is None

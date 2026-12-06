@@ -271,6 +271,15 @@ def _machine_params(machine_id: str | None) -> dict[str, str]:
     return {"machine_id": str(machine_id)} if machine_id else {}
 
 
+def _render_params(machine_id: str | None, claim_id: str | None) -> dict[str, str]:
+    """A reel render report's install and claim (``claim_id`` from the claim's response): TTT
+    takes the report only from the claim that is current (409 otherwise)."""
+    params = _machine_params(machine_id)
+    if claim_id:
+        params["claim_id"] = str(claim_id)
+    return params
+
+
 class TTTApiClient:
     """Client for the Team Tech Tools API.
 
@@ -1162,6 +1171,7 @@ class TTTApiClient:
         stage: str,
         percent: int,
         machine_id: str | None = None,
+        claim_id: str | None = None,
     ) -> dict[str, Any]:
         """Report per-stage render progress while the reel is generating.
 
@@ -1181,7 +1191,7 @@ class TTTApiClient:
             body["progress_percent"],
         )
         return self._request(
-            "PATCH", url, json=body, params=_machine_params(machine_id)
+            "PATCH", url, json=body, params=_render_params(machine_id, claim_id)
         )
 
     def complete_highlight(
@@ -1191,6 +1201,7 @@ class TTTApiClient:
         file_path: str,
         youtube_video_id: str | None,
         machine_id: str | None = None,
+        claim_id: str | None = None,
     ) -> dict[str, Any]:
         """Mark a highlight reel as rendered + uploaded (status='ready')."""
         url = f"{self.api_base_url}/api/highlights/{reel_id}"
@@ -1205,18 +1216,22 @@ class TTTApiClient:
             youtube_video_id,
         )
         return self._request(
-            "PATCH", url, json=body, params=_machine_params(machine_id)
+            "PATCH", url, json=body, params=_render_params(machine_id, claim_id)
         )
 
     def fail_highlight(
-        self, reel_id: str, error_message: str, machine_id: str | None = None
+        self,
+        reel_id: str,
+        error_message: str,
+        machine_id: str | None = None,
+        claim_id: str | None = None,
     ) -> dict[str, Any]:
         """Mark a highlight reel as failed with a human-readable error message."""
         url = f"{self.api_base_url}/api/highlights/{reel_id}"
         body = {"status": "failed", "error_message": error_message}
         logger.debug("Failing highlight reel %s: %s", reel_id, error_message)
         return self._request(
-            "PATCH", url, json=body, params=_machine_params(machine_id)
+            "PATCH", url, json=body, params=_render_params(machine_id, claim_id)
         )
 
     # ------------------------------------------------------------------

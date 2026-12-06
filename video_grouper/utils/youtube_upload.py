@@ -27,6 +27,73 @@ class YouTubeQuotaError(Exception):
     pass
 
 
+class UploadSessionUnknownError(Exception):
+    """A saved upload session's state couldn't be learned (network, auth, an unexpected
+    answer). The upload may have finished: don't start another one until it can be checked."""
+
+
+class _SessionNotingHttp:
+    """Wraps the request's http so the resumable session's URI is handed to ``on_session``
+    the moment YouTube opens it, before the first byte of video is sent. googleapiclient
+    opens the session and sends the first chunk in one ``next_chunk`` call, and a reel fits
+    in one chunk, so without this the URI is only known once YouTube already has the video.
+    An ``on_session`` that raises stops the upload before anything is sent."""
+
+    def __init__(self, http, on_session: Callable[[str], None]):
+        self._http = http
+        self._on_session = on_session
+        self._noted = False
+
+    def request(self, uri, method="GET", body=None, headers=None, **kwargs):
+        resp, content = self._http.request(
+            uri, method=method, body=body, headers=headers, **kwargs
+        )
+        if (
+            not self._noted
+            and method == "POST"
+            and getattr(resp, "status", None) == 200
+            and "location" in resp
+        ):
+            self._on_session(resp["location"])
+            self._noted = True
+        return resp, content
+
+    def __getattr__(self, name):
+        return getattr(self._http, name)
+
+
+def _session_state(http, session_uri: str, size: int) -> tuple[str, Any]:
+    """Ask YouTube where a resumable upload session stands (the documented status query: an
+    empty PUT with ``Content-Range: bytes */<size>``).
+
+    Returns ("complete", video resource), ("partial", next byte offset) or ("gone", None) for
+    a session that no longer exists (404/410: expired or never finished). Anything else raises
+    UploadSessionUnknownError."""
+    import json as _json
+
+    try:
+        resp, content = http.request(
+            session_uri,
+            method="PUT",
+            body=None,
+            headers={"Content-Range": f"bytes */{size}", "content-length": "0"},
+        )
+    except Exception as exc:
+        raise UploadSessionUnknownError(f"upload session check failed: {exc}") from exc
+    status = getattr(resp, "status", None)
+    if status in (200, 201):
+        try:
+            return "complete", _json.loads(content)
+        except ValueError as exc:
+            raise UploadSessionUnknownError("upload session answer unreadable") from exc
+    if status == 308:
+        done = resp.get("range") if hasattr(resp, "get") else None
+        return "partial", (int(done.rsplit("-", 1)[1]) + 1) if done else 0
+    if status in (404, 410):
+        return "gone", None
+    raise UploadSessionUnknownError(f"upload session check answered {status}")
+
+
 class YouTubeUploadRejectedError(Exception):
     """YouTube processed the upload and rejected it (duplicate, copyright,
     length, ...). Sending the same file again gets the same answer, so this is
@@ -823,6 +890,8 @@ class YouTubeUploader:
         playlist_id: str | None = None,
         on_progress: Callable[[int], None] | None = None,
         on_video_id: Callable[[str], None] | None = None,
+        session_uri: str | None = None,
+        on_session: Callable[[str], None] | None = None,
     ) -> str | None:
         """Upload a video to YouTube.
 
@@ -842,6 +911,16 @@ class YouTubeUploader:
                 the playlist step. A caller can save the id there so a
                 restart does not upload the same file again. Exceptions it
                 raises are caught and logged.
+            on_session: Optional callable(session_uri) invoked once YouTube has opened the
+                resumable upload session and before any video byte is sent. A caller saves
+                it so that after a stop it resumes (or finds finished) this upload instead
+                of starting another. If it raises, nothing is uploaded and the error
+                propagates.
+            session_uri: A session saved by ``on_session`` earlier. Its state is asked
+                first: finished, its video id is used (no second upload); partly sent, the
+                upload continues from where YouTube has it; gone (expired), a new upload
+                starts. If its state can't be learned, UploadSessionUnknownError is raised
+                and nothing is uploaded.
 
         Returns:
             str: Video ID if upload was successful, None otherwise
@@ -926,6 +1005,27 @@ class YouTubeUploader:
                 part=",".join(body.keys()), body=body, media_body=media
             )
             logger.info(f"Created upload request for video: {title}")
+            http = getattr(request, "http", None)
+            response = None
+            if session_uri:
+                state, value = _session_state(http, session_uri, file_size)
+                if state == "complete":
+                    logger.info("Upload session already finished: %s", value.get("id"))
+                    response = value
+                elif state == "partial":
+                    logger.info("Resuming upload session at byte %d", value)
+                    request.resumable_uri = session_uri
+                    request.resumable_progress = value
+                else:
+                    logger.warning("Upload session expired; starting a new upload")
+            chunk_http = (
+                _SessionNotingHttp(http, on_session)
+                if on_session is not None
+                and http is not None
+                and response is None
+                and not getattr(request, "resumable_uri", None)
+                else None
+            )
 
             # Execute the resumable upload with progress tracking
             start_time = time.time()
@@ -934,9 +1034,12 @@ class YouTubeUploader:
             )
 
             try:
-                response = None
                 while response is None:
-                    status, response = request.next_chunk()
+                    status, response = (
+                        request.next_chunk(http=chunk_http)
+                        if chunk_http is not None
+                        else request.next_chunk()
+                    )
                     if status:
                         pct = int(status.progress() * 100)
                         elapsed = time.time() - start_time
@@ -1051,6 +1154,8 @@ class YouTubeUploader:
             raise
         except YouTubeUploadRejectedError:
             raise  # permanent: the queue fails the item instead of retrying
+        except UploadSessionUnknownError:
+            raise  # the upload may exist: never start another on a guess
         except Exception as e:
             logger.error(f"Error uploading video {video_path}: {e}")
             return None

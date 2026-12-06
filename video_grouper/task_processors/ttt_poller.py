@@ -15,6 +15,11 @@ local and free):
 * after a listing that failed, after a wait (``VersionWatch``);
 * while a reprocess request this install runs is in flight, every
   ``IN_FLIGHT_SECONDS``, to report its progress and pick up a cancel;
+* while a highlight reel this install claimed has no result TTT took (its
+  complete and fail reports both failed), every ``IN_FLIGHT_SECONDS``: the
+  listing returns it (as this install's own render, or pending once its lease
+  ran out) and it is reported or rendered again. Nothing on the other end moves
+  the work counter for that, so only this install can tell;
 * when work the last listing returned may be waiting for footage here and the
   local recordings changed (a game was trimmed or rendered, its video turned
   up): nothing on the other end moves then, so only this install can tell;
@@ -158,6 +163,12 @@ class TTTPoller(PollingProcessor):
         ]
         logger.info("TTTPoller: %d feature(s) wired (%s)", len(wired), ", ".join(wired))
 
+    def _unsettled_reels(self) -> set[str]:
+        reels = self._processors.get(HIGHLIGHT_REEL)
+        unsettled = getattr(reels, "unsettled_reels", None)
+        found = unsettled() if callable(unsettled) else None
+        return found if isinstance(found, set) else set()
+
     def has_work_in_flight(self) -> bool:
         """A reprocess request this install runs is in flight (local only)."""
         return bool(self._reprocess_tracked)
@@ -207,7 +218,7 @@ class TTTPoller(PollingProcessor):
             return True
         now = self._clock()
         if (
-            self._reprocess_tracked
+            (self._reprocess_tracked or self._unsettled_reels())
             and self._listed_at is not None
             and now - self._listed_at >= self.IN_FLIGHT_SECONDS
         ):
@@ -311,6 +322,11 @@ class TTTPoller(PollingProcessor):
                             req_id,
                         )
                         del self._reprocess_tracked[req_id]
+            forget = getattr(
+                self._processors.get(HIGHLIGHT_REEL), "forget_unlisted", None
+            )
+            if callable(forget):
+                forget({i.id for i in items if i.kind == HIGHLIGHT_REEL})
         else:
             self._work_watch.failed()
         self._listed_any = bool(items)
