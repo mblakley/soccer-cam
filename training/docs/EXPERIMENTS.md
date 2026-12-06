@@ -28,7 +28,7 @@ to get the set row's `source`:
 | Integer `ts`, `src: "human"` (the recipes' rows: ts 2026-07-11, 07-12 and 07-30) | 816 | All a person's verdict. 778 match a `source: "human"` set row by point; the 38 with no point match one by frame. **0 reference rows disguised as human.** |
 | Integer `ts` 1783890969, set no longer exists | 21 | The 21 bulk-ts entries already on the exclusion list |
 | ISO `ts`, `src: "human"`, matched by time | 5,170 | All `source: "human"` |
-| ISO `ts`, set no longer exists | 24 | 21 are on the exclusion list. **3 are Spencerport 05.31** (held out; evaluation truth only, never trained on). They are untraceable like the 22, and not on the list. |
+| ISO `ts`, set no longer exists | 24 | 21 are on the exclusion list. The other 3 (Spencerport 05.31, set `__disagree`, gone) are **traceable**: each has an identical twin row (seg/f, point, verdict time to the microsecond) under a surviving set, and that set's `labels.json` holds the verdict as `source: "human"`: `spc_lastwindows_spans` (not_visible 07-09T12:53:23.557, ball 07-09T12:34:37.815) and `spc_true_agree_spans` (ball 07-06T20:35:41.229). Not listed: a listed verdict time would also drop the surviving twins. |
 | **`src: "autocam"`, `ts: null`** | **549** | The reference tool's positions, saved by the labeller from its hints and honestly marked. Cleveland 104 (`__seg12` 91, `__seg4` 13), Pittsford 05.07 179 (`__seg14` 28, `__seg4` 151), Chili 170 (`heat_0527_b/c/d/segA`), Spencerport 82 (`__seg3`, held out), Fairport 06.06 2, Lakefront 06.07 12. They sit among people's June–July rows, before the recipes ran. |
 
 **Where the 549 reached.** `load_human_labels` dropped them only when a caller passed
@@ -44,6 +44,11 @@ to get the set row's `source`:
 | Selector labels v6, v7, v8, v8base and `*_full` (`G:\ballresearch\selector`, July; all `human_only` null) | none | **Yes:** up to 467 rows in five training games could be gold (weight 20). Exact count not computed. The v7 selector is the gate's `V7` (B, champion, C and B_cal arms, information only). |
 | `build_viewport_benchmark` (human tier), `replay_fullgame`, `render_camera_path`, `validate_tracker`, `mine_hard_negatives`, `mine_static_distractors`, `gt_near_far`, `build_far_label_queue`, `build_viewport_label_queue` | none | Yes, as truth or labels wherever they ran on those games |
 
+**Past numbers flagged (Orchestrator).** Viewport-benchmark "human tier" results (LABELING_LOG
+2026-07-19, the frozen v1 benchmark) and any `replay_fullgame` scores on the five games above
+(and Spencerport) may have counted reference-tool rows as a person's labels. They are flagged
+for recompute, not trusted as they stand.
+
 **Fix.** `load_human_labels` now drops every row whose `src` is not `human`, whatever the caller
 passes, logged `NOT A PERSON'S LABEL` and counted per game
 (`non_human_label_rows_dropped_per_game`). Any other `src` argument is refused. No list entry is
@@ -52,8 +57,9 @@ needed: the rows are dropped by their recorded provenance, and F: is not edited.
 **Conclusion.** B: unaffected (its human GT was read with `src="human"`). A: unaffected (same).
 The v6/v7/v8 selectors, already not clean end to end, also trained on reference rows as gold.
 
-**Open for Mark/Orchestrator:** the 3 untraceable Spencerport rows (evaluation truth of the
-held-out game).
+**Correction (same night):** a first version of this entry called the 3 Spencerport rows
+untraceable, and the Orchestrator asked to list them. Checking their twins showed every one is
+a surviving person's verdict, so they stay off the list (Orchestrator informed).
 
 ---
 

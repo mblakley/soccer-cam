@@ -371,6 +371,10 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   `src` out read them as a person's labels. `load_human_labels` now drops every row that is not
   `src: human` for every caller, by recorded provenance, without a list entry and without
   editing F:. The recipes' integer-ts rows (816) are all a person's verdicts.
+  - Spencerport 05.31's 3 rows from the deleted `__disagree` set are not listed: each is a copy
+    of a verdict that survives in `spc_lastwindows_spans` or `spc_true_agree_spans` with
+    `source: human`. A listed time would drop those too.
+  - Past viewport-benchmark human-tier numbers are flagged for recompute (EXP-PROV-3).
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
