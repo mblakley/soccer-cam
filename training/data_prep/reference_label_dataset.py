@@ -966,6 +966,18 @@ class TargetExclusions:
         ]
         kept, n = [], 0
         for c in clicks:
+            if c.get("x") is not None or c.get("y") is not None:
+                try:
+                    finite = math.isfinite(float(c["x"])) and math.isfinite(
+                        float(c["y"])
+                    )
+                except (KeyError, TypeError, ValueError):
+                    finite = False
+                if not finite:
+                    raise ExcludedTargetError(
+                        f"review set {set_name}: frame {c.get('frame_idx')} has a point that "
+                        f"is not a finite number ({c.get('x')!r}, {c.get('y')!r}); refusing"
+                    )
             at_point = (
                 c.get("action") == "ball"
                 and c.get("x") is not None

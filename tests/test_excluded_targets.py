@@ -1516,13 +1516,18 @@ def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypa
 # --- review gate round 3 (2026-12-06) -----------------------------------------------------------
 
 
-def _truth_set(tmp_path, rows, frames=(100, 200)):
+def _truth_set(tmp_path, rows, frames=(100, 200), seg_offset=None):
     from training.cli.render_gate import SET_TAG
 
     d = tmp_path / f"{GAME}__{SET_TAG}"
     d.mkdir(parents=True)
-    m = {"set": d.name, "game_id": GAME, "hint_source": "none",
-         "frames": [{"frame_idx": f} for f in frames]}  # fmt: skip
+    fr = [
+        {"frame_idx": f}
+        if seg_offset is None
+        else {"frame_idx": f, "seg": SEG, "f": f - seg_offset}
+        for f in frames
+    ]
+    m = {"set": d.name, "game_id": GAME, "hint_source": "none", "frames": fr}
     (d / "manifest.json").write_text(json.dumps(m))
     (d / "labels.json").write_text(json.dumps(rows))
     return d
@@ -1746,7 +1751,7 @@ def test_release_truth_must_exist_and_score_and_pool_only_recorded_scores(
                     {**s, "model": "B", "truth": {**rec, "truth_labels_sha256": "x"}},
                 ),
             ],
-            "other truth bytes",
+            "another truth",
         ),
         ([("a", {**s, "scored": 0})], "no scored frame"),
     ):
@@ -1817,9 +1822,22 @@ def test_the_benchmark_autocam_tier_never_scores_a_listed_frame(tmp_path, monkey
     meta = json.loads(bvb.meta_path(gd / "viewport_benchmark.jsonl").read_text())
     import hashlib
 
-    data = (gd / "viewport_benchmark.jsonl").read_bytes()
+    bench = gd / "viewport_benchmark.jsonl"
+    data = bench.read_bytes()
     assert meta["sha256"] == hashlib.sha256(data).hexdigest()
     assert not list(gd.glob("*.tmp*"))
+    # Codex round 5: a cache from before this lineage (same human digest, an AutoCam row on a
+    # listed frame) was still read. Its record has no lineage: refused.
+    mp = bvb.meta_path(bench)
+    mp.write_text(json.dumps({k: v for k, v in meta.items() if k != "lineage"}))
+    with pytest.raises(SystemExit, match="before lineage"):
+        bvb.read_benchmark(bench, gd)
+    # and a row on a listed frame is refused even under a current record
+    bad = data + (json.dumps({"g": 10, "tier": "autocam"}) + "\n").encode()
+    bench.write_bytes(bad)
+    mp.write_text(json.dumps({**meta, "sha256": hashlib.sha256(bad).hexdigest()}))
+    with pytest.raises(SystemExit, match="frames the exclusion list names"):
+        bvb.read_benchmark(bench, gd)
 
 
 def test_the_label_digest_sees_any_change():
@@ -1998,3 +2016,73 @@ def test_far_queue_near_selection_runs_with_the_list_applied(
     # the person's labelled frame (and +-4 around it) is never asked again
     assert set(range(16, 25)) <= seen["exclude"]
     assert "1 chosen" in capsys.readouterr().out
+
+
+def test_truth_on_a_listed_frame_never_counts_and_points_must_be_finite(
+    tmp_path, monkeypatch
+):
+    # Codex round 5: a person's verdict at another point on a listed frame (Cleveland 4776)
+    # passed and counted; a nonfinite point counted as scorable
+    from training.cli import render_gate as rg
+
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "e.json", [_ball_entry(f=10, x=100.0, y=200.0)]),
+    )
+    on_listed = {
+        "frame_idx": 1010,
+        "action": "ball",
+        "x": 500.0,
+        "y": 500.0,
+        **_human(1),
+    }
+    ok = {"frame_idx": 1020, "action": "ball", "x": 1.0, "y": 2.0, **_human(2)}
+    d = _truth_set(
+        tmp_path / "a", [on_listed, ok], frames=(1010, 1020), seg_offset=1000
+    )
+    rows, rec = rg.load_truth_set(d, GAME)
+    assert [r["frame_idx"] for r in rows] == [1020]
+    assert rec["listed_frame_rows_dropped"] == 1 and rec["scorable_rows"] == 1
+    for i, x in enumerate((float("nan"), float("inf"), "abc")):
+        d = _truth_set(
+            tmp_path / f"n{i}", [{**ok, "x": x}], frames=(1020,), seg_offset=1000
+        )
+        with pytest.raises(
+            (SystemExit, dd.ExcludedTargetError), match="not a finite number"
+        ):
+            rg.load_truth_set(d, GAME)
+
+
+def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_game(
+    tmp_path, monkeypatch
+):
+    # Codex round 5: two scores with the same label bytes but different manifests pooled; an
+    # old record with no scorable_rows pooled; an information-only arm or one game printed PASS
+    from training.cli import render_gate as rg
+    from training.cli.detr_arms import GATE_GAMES
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
+    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
+    s = {"model": "B_selB", "game_id": GAME, "scored": 1, "truth": rec}
+    other_manifest = {**rec, "truth_manifest_sha256": "0" * 64}
+    old = {k: v for k, v in rec.items() if k not in ("lineage", "scorable_rows")}
+    for bad, match in (
+        (
+            [("a", s), ("b", {**s, "model": "A_selA", "truth": other_manifest})],
+            "another truth",
+        ),
+        ([("a", {**s, "truth": old})], "before lineage"),
+    ):
+        with pytest.raises(SystemExit, match=match):
+            rg.require_poolable(bad)
+    every = set(GATE_GAMES)
+    assert rg.pool_verdict("B_selB", every, 0.95) == "PASS"
+    assert rg.pool_verdict("A_selA", every, 0.80) == "FAIL"
+    assert rg.pool_verdict("champion", every, 0.99).startswith("information only")
+    assert rg.pool_verdict("B_selB", {GATE_GAMES[0]}, 0.99).startswith(
+        "information only"
+    )
