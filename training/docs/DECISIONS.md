@@ -366,9 +366,17 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     exclusion record. `replay_fullgame`, `plan_camera_path` and `build_far_label_queue` refuse a
     benchmark without a matching current record.
   - `kill_test_selector` checks every eval dump before it trains or saves a net.
-- **Effect on stores built before tonight:** a store or label file with no `provenance`, or a
+- **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
+  cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
+- **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
+  reference track. `static_distractors.json` now records `provenance: "NON_CLEAN"` with a note
+  that it is not a training target, and its one loader (`load_static_distractors`) refuses a
+  training caller. No training builder reads it today.
+- **Effect on stores built before tonight (Orchestrator: keep the hard-fail):** a store or label file with no `provenance`, or a
   round with no `items_added`, is refused until rebuilt. The gate runs pinned commits, so this
-  takes effect only where this branch is merged.
+  takes effect only where this branch is merged. Those stores predate the exclusion list and
+  would hold listed targets, so they are rebuilt. Trained checkpoints (A, B) are unaffected:
+  nothing re-reads their stores at gate time.
 
 ---
 
