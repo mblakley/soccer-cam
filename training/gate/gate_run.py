@@ -263,6 +263,7 @@ def chain_inputs(
 # must then hash exactly these files (a file replaced between the item's verify and the chain
 # is refused, not silently used)
 EXPECT: dict[str, str] = {}
+HALVES = ("h1", "h2")  # every gate game is scored on both halves
 # onnx path -> the digest export() established for it: a chain detecting with it must hash this
 ONNX_PIN: dict[str, str] = {}
 
@@ -351,10 +352,22 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
     learned selector (ball_select's heuristic; B.onnx ships none). ``zoom`` = plan_camera's
     zoom_scale, re-planning ``start_from``'s trajectory (plan_camera only)."""
     wds = []
-    for clip in sorted(CLIPS.glob(f"{gid}__h*.mp4")):
+    clips = sorted(CLIPS.glob(f"{gid}__h*.mp4"))
+    if [c.name for c in clips] != [f"{gid}__{h}.mp4" for h in HALVES]:
+        log(f"ABORT {model} {gid}: half clips {[c.name for c in clips]}, not {HALVES}")
+        sys.exit(1)
+    for clip in clips:
         wd = CHAIN / model / clip.stem
         wd.mkdir(parents=True, exist_ok=True)
         local = wd / clip.name
+        if local.exists() and not os.path.samefile(local, clip):
+            # a link to a clip since replaced: the chain would read the old bytes while the
+            # record hashes the new ones (round-6 review); set it aside, never delete
+            stale = local.with_name(
+                local.name + f".superseded_{time.strftime('%H%M%S')}"
+            )
+            local.rename(stale)
+            log(f"{local} was not the current clip; moved to {stale.name}")
         if not local.exists():
             os.link(clip, local)
         (wd / "gate_clip.json").write_text((CLIPS / f"{clip.stem}.json").read_text())
@@ -470,6 +483,17 @@ def run_model(
                 f"clips_{gid}",
             )
         chain(model, onnx, selector, gid, gdir, start_from, score_map, zoom)
+        # done means BOTH halves, by name, each with its record and its camera path
+        # (round-6 review: a missing half was skipped by a glob and CHAIN DONE still logged)
+        missing = [
+            h
+            for h in HALVES
+            if not (CHAIN / model / f"{gid}__{h}" / gv.CHAIN_INPUTS).exists()
+            or not (CHAIN / model / f"{gid}__{h}" / "camera_path.json").exists()
+        ]
+        if missing:
+            log(f"ABORT {model} {gid}: halves {missing} have no recorded camera path")
+            sys.exit(1)
         log(f"CHAIN DONE {model} {gid}")
 
 
@@ -483,6 +507,18 @@ def _chain_start(name: str) -> float | None:
             if ln.endswith(f"] RUN {name}"):
                 start = datetime.strptime(ln[1:20], "%Y-%m-%d %H:%M:%S").timestamp()
     return start
+
+
+def _chain_exit(name: str) -> float | None:
+    """Epoch of gate_run.log's last "EXIT 0 <name>" line: when that chain finished."""
+    from datetime import datetime
+
+    end = None
+    if LOG.exists():
+        for ln in LOG.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if f"] EXIT 0 {name} after " in ln:
+                end = datetime.strptime(ln[1:20], "%Y-%m-%d %H:%M:%S").timestamp()
+    return end
 
 
 def _log_steps(lf: Path) -> set[str]:
@@ -572,7 +608,6 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
     from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
 
     onnx = MODELS / f"{model}.onnx"
-    snap: dict[str, dict] = {}
     heads = {
         json.loads(sp.read_text(encoding="utf-8-sig"))["repo_head"] for sp in snapshots
     }
@@ -587,26 +622,53 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
                 f"PRECONDITION FAILED: chain code differs from {head} (or git failed); not bound"
             )
             sys.exit(3)
-    for sp in snapshots:
-        for r in json.loads(sp.read_text(encoding="utf-8-sig"))["files"]:
-            prev = snap.setdefault(r["path"], r)
-            if (prev["sha256"], prev["size"]) != (r["sha256"], r["size"]):
-                snap[r["path"]] = {**prev, "changed_between_snapshots": True}
+    # each snapshot on its own, never merged: an input must be in EVERY snapshot with the same
+    # bytes; an output must be in the latest (round-6 review: a union let a file first seen in
+    # a later snapshot become its own baseline)
+    snaps = [
+        {
+            r["path"]: (str(r["sha256"]).lower(), int(r["size"]))
+            for r in json.loads(sp.read_text(encoding="utf-8-sig"))["files"]
+        }
+        for sp in snapshots
+    ]
+
+    def snapshot_problem(f: Path, h: str, size: int, output: bool) -> str | None:
+        seen = [s[str(f)] for s in snaps if str(f) in s]
+        if (len(seen) != len(snaps)) if not output else (str(f) not in snaps[-1]):
+            return f"{f}: not in {'the latest' if output else 'every'} snapshot"
+        if any(v != (h, size) for v in seen):
+            return f"{f}: differs from a snapshot"
+        return None
+
     twin = MODELS / f"{model}_export" / "rfdetr-small.onnx"
     refused = []
     for gid, gdir in GAMES:
-        for clip in sorted(CLIPS.glob(f"{gid}__h*.mp4")):
+        if not (CHAIN / model).is_dir() or not any((CHAIN / model).glob(f"{gid}__h*")):
+            continue  # this model never ran on this game
+        for h in HALVES:  # both halves, by name: none skipped
+            clip = CLIPS / f"{gid}__{h}.mp4"
             wd = CHAIN / model / clip.stem
-            if (wd / gv.CHAIN_INPUTS).exists() or not (
-                wd / "camera_path.json"
-            ).exists():
+            if (wd / gv.CHAIN_INPUTS).exists():
+                continue  # recorded by the chain itself
+            if not clip.exists() or not (wd / "camera_path.json").exists():
+                log(f"REFUSED bind {model} {clip.stem}: no clip or no camera path")
+                refused.append(clip.stem)
                 continue
             why: list[str] = []
             lf = GATE / "logs" / f"chain_{model}_{clip.stem}.log"
             start = _chain_start(f"chain_{model}_{clip.stem}")
+            end = _chain_exit(f"chain_{model}_{clip.stem}")
             ok = _log_steps(lf) if lf.exists() else set()
-            if start is None or ok != {"ball_detect", "ball_select", "plan_camera"}:
-                why.append(f"{lf.name}: RUN at {start}, ok steps {sorted(ok)}")
+            if (
+                start is None
+                or end is None
+                or end < start
+                or ok != {"ball_detect", "ball_select", "plan_camera"}
+            ):
+                why.append(
+                    f"{lf.name}: RUN at {start}, EXIT 0 at {end}, ok steps {sorted(ok)}"
+                )
             det = json.loads((wd / "detections.json").read_text(encoding="utf-8"))
             meta = json.loads((CLIPS / f"{clip.stem}.json").read_text(encoding="utf-8"))
             if (det.get("model") or {}).get("path") != str(onnx):
@@ -620,21 +682,27 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
                 why.append(f"stride {det.get('stride')}")
             if int(det.get("n_frames", -1)) != int(meta["n_frames"]):
                 why.append(f"n_frames {det.get('n_frames')} != clip {meta['n_frames']}")
+            why += gv.frame_key_problems(det.get("frames"), int(meta["n_frames"]))
             inputs = [onnx, clip, CLIPS / f"{clip.stem}.json", wd / "field_polygon.json",
                       Path(gdir) / "game.json", Path(V7)]  # fmt: skip
+            outputs = [wd / n for n in ("detections.json", "trajectory.json",
+                                        "camera_path.json")]  # fmt: skip
             facts = {}
-            for f in inputs:
-                r = snap.get(str(f))
+            for f in inputs + outputs:
                 st = f.stat()
                 h = gv.sha256_file(f)
                 facts[str(f)] = {"sha256": h, "size": st.st_size, "mtime": st.st_mtime}
-                if r is None or r.get("changed_between_snapshots"):
-                    why.append(f"{f}: not in the snapshots or changed between them")
-                elif (r["sha256"].lower(), int(r["size"])) != (h, st.st_size):
-                    why.append(f"{f}: differs from the snapshot")
-                # the chain writes its field polygon from game.json as its first step
-                made = f == wd / "field_polygon.json"
-                if start is not None and not made and st.st_mtime >= start:
+                bad = snapshot_problem(f, h, st.st_size, f in outputs)
+                if bad:
+                    why.append(bad)
+                if start is None or end is None:
+                    continue
+                if f in outputs:
+                    # written by this run of the chain, and not since it finished
+                    if not (start <= st.st_mtime <= end + 1):
+                        why.append(f"{f}: written outside the chain's run")
+                elif f != wd / "field_polygon.json" and st.st_mtime >= start:
+                    # (the chain writes its field polygon from game.json as its first step)
                     why.append(f"{f}: modified after the chain started")
             if gv.sha256_file(twin) != gv.sha256_file(onnx):
                 why.append(f"{onnx.name} differs from the export's own copy {twin}")

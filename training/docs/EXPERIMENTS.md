@@ -1634,6 +1634,23 @@ without a chain record ("evidence+resample"); the release truth rule.**
   run again as item 009. If the round-5 code is deployed before 009, only Spencerport's two
   halves are bound this way; otherwise all six are.
 
+**Amendment 6, second correction (2026-12-06 ~08:00, before any resample has run; review round 6).**
+These rules are stricter, not looser.
+- **Snapshots are never merged.** Each chain input (detector, clip and its record, field polygon,
+  game.json, v7) must be in every snapshot with the same bytes and size. Before, a file first
+  seen in a later snapshot became its own baseline.
+- **Outputs are checked too.** detections.json, trajectory.json and camera_path.json must be in
+  the latest snapshot, equal to every snapshot that holds them, equal now, and last written
+  between the chain's "RUN" line and its "EXIT 0" line in `gate_run.log`. A half with no
+  "EXIT 0" line is refused. The 03:57 snapshot predates h2's outputs, because h2 was still
+  running, so they are checked against the later snapshot and the time window.
+- **Frame keys.** The detections' frame map must hold at least 50 keys, each a canonical frame
+  number inside the clip ("12", never "012" or "12.0"). The resample refuses any row with a
+  value that is not a finite number.
+- **Both halves by name.** Every game the model ran on must have h1 and h2, each either recorded
+  by the chain or bound now. A half with no clip or no camera path is refused, never skipped.
+  Any refusal is exit 3; other halves that pass are still bound.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 

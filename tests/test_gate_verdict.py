@@ -766,3 +766,186 @@ def test_a_detector_onnx_is_used_only_as_its_pinned_bytes(tmp_path):
         encoding="utf-8"
     )
     assert 'run_model("B", export("B"), V7)' in src  # B no longer taken by existence
+
+
+def _legacy_fixture(tmp_path):
+    """A gate with one game whose B chains ran to the end with no record (the legacy case),
+    two snapshots of it, and bind_legacy's detector and git stubbed."""
+    import hashlib
+    import os
+    import time
+    from types import SimpleNamespace
+
+    from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
+
+    g = _gate_run_defs(tmp_path)
+    gid = "heat__2026.01.01_vs_Test_away"
+    models, clips = g["MODELS"], g["CLIPS"]
+    for d in (models / "B_export", clips, g["GATE"] / "logs"):
+        d.mkdir(parents=True, exist_ok=True)
+    (models / "B.onnx").write_bytes(b"B")
+    (models / "B_export" / "rfdetr-small.onnx").write_bytes(b"B")
+    gdir = tmp_path / "game"
+    gdir.mkdir()
+    (gdir / "game.json").write_text(
+        json.dumps({"game_id": gid, "field_polygon": [[0, 0], [1, 0], [1, 1]]})
+    )
+    v7 = tmp_path / "v7.npz"
+    v7.write_bytes(b"v7")
+    g["GAMES"], g["V7"] = [(gid, str(gdir))], str(v7)
+    t0 = time.time() - 3600
+    stride = BallDetectStepConfig().detect_frame_interval
+    rows = {str(k): [[10.0, 20.0, 0.9, 5.0]] for k in range(0, 400, stride)}
+    log = []
+    for h in ("h1", "h2"):
+        stem = f"{gid}__{h}"
+        (clips / f"{stem}.mp4").write_bytes(h.encode())
+        (clips / f"{stem}.json").write_text(json.dumps({"n_frames": 400}))
+        wd = g["CHAIN"] / "B" / stem
+        wd.mkdir(parents=True)
+        os.link(clips / f"{stem}.mp4", wd / f"{stem}.mp4")
+        (wd / "field_polygon.json").write_text("[]")
+        det = {"model": {"path": str(models / "B.onnx")}, "stride": stride, "n_frames": 400,
+               "frames": rows}  # fmt: skip
+        (wd / "detections.json").write_text(json.dumps(det))
+        (wd / "trajectory.json").write_text("t")
+        (wd / "camera_path.json").write_text("c")
+        for f in [
+            *wd.iterdir(),
+            *clips.iterdir(),
+            models / "B.onnx",
+            gdir / "game.json",
+            v7,
+        ]:
+            os.utime(f, (t0 - 60, t0 - 60))
+        for f in ("detections.json", "trajectory.json", "camera_path.json"):
+            os.utime(wd / f, (t0 + 60, t0 + 60))
+        (g["GATE"] / "logs" / f"chain_B_{stem}.log").write_text(
+            "=== ball_detect: ok=True\n=== ball_select: ok=True\n=== plan_camera: ok=True\n"
+        )
+        fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))  # noqa: E731
+        log += [
+            f"[{fmt(t0)}] RUN chain_B_{stem}",
+            f"[{fmt(t0 + 120)}] EXIT 0 chain_B_{stem} after 2 min",
+        ]
+    g["LOG"].write_text("\n".join(log) + "\n")
+    g["redetect"] = lambda clip, onnx, poly, frames: (
+        {f: [(10.0, 20.0, 0.9, 5.0)] for f in frames}, 0.05, 20)  # fmt: skip
+    g["subprocess"] = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(returncode=0))
+
+    def snapshot(name, skip=()):
+        files = [p for p in [models / "B.onnx", gdir / "game.json", v7, *clips.iterdir(),
+                             *(g["CHAIN"] / "B").rglob("*.json")]
+                 if p.name not in skip and not p.name.startswith("chain_inputs")]  # fmt: skip
+        sp = tmp_path / name
+        sp.write_text(json.dumps({"repo_head": "x", "files": [
+            {"path": str(p), "size": p.stat().st_size,
+             "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in files]}))  # fmt: skip
+        return sp
+
+    return g, gid, snapshot
+
+
+def test_bind_legacy_binds_only_whole_unchanged_evidence(tmp_path):
+    """Round-6 review (2) and (3): snapshots were merged by union and only inputs were checked,
+    so a camera path replaced before the later snapshot became its own baseline; an empty or
+    "0"/"00" frames map bound on nothing; a half missing its camera path was skipped by a glob.
+    Now an input must be in every snapshot with the same bytes, an output in the latest and
+    written inside the chain's own RUN..EXIT window, frame keys canonical and >= 50, and both
+    halves are required by name."""
+    g, gid, snapshot = _legacy_fixture(tmp_path)
+    s1 = snapshot(
+        "s1.json", skip=("camera_path.json",)
+    )  # taken mid-run: no camera path yet
+    s2 = snapshot("s2.json")
+    g["bind_legacy"]("B", [s1, s2])  # both halves bound, no exit
+    for h in ("h1", "h2"):
+        rec = json.loads(
+            (g["CHAIN"] / "B" / f"{gid}__{h}" / gv.CHAIN_INPUTS).read_text()
+        )
+        assert (
+            rec["bound_by"] == "evidence+resample"
+            and len(rec["evidence"]["resample"]["frames"]) == 50
+        )
+
+    def refused(match, snaps, half="h1"):
+        for h in ("h1", "h2"):
+            (g["CHAIN"] / "B" / f"{gid}__{h}" / gv.CHAIN_INPUTS).unlink(missing_ok=True)
+        before = len(g["LOG"].read_text())
+        with pytest.raises(SystemExit) as e:
+            g["bind_legacy"]("B", snaps)
+        assert e.value.code == 3
+        new = g["LOG"].read_text()[before:]  # this call's lines only
+        assert match in new, new
+        assert not (g["CHAIN"] / "B" / f"{gid}__{half}" / gv.CHAIN_INPUTS).exists()
+
+    wd = g["CHAIN"] / "B" / f"{gid}__h1"
+    # an input seen only in the later snapshot is no baseline
+    refused("not in every snapshot", [snapshot("s0.json", skip=("game.json",)), s2])
+    # a camera path replaced after the chain finished, before the later snapshot
+    import os
+
+    (wd / "camera_path.json").write_text("replaced")
+    refused("written outside the chain's run", [s1, snapshot("s3.json")])
+    (wd / "camera_path.json").write_text("c")
+    os.utime(wd / "camera_path.json", (os.stat(wd / "trajectory.json").st_mtime,) * 2)
+    # an output not in the latest snapshot
+    refused("not in the latest snapshot", [s2, s1])
+    # frame keys: empty, and "00" beside "0"
+    det = json.loads((wd / "detections.json").read_text())
+    for frames, why in (
+        ({}, "fewer than the 50"),
+        ({**det["frames"], "00": []}, "not canonical"),
+    ):
+        (wd / "detections.json").write_text(json.dumps({**det, "frames": frames}))
+        refused(why, [s1, snapshot("s4.json")])
+    (wd / "detections.json").write_text(json.dumps(det))
+    # h2 lost its camera path: refused by name, never skipped
+    (g["CHAIN"] / "B" / f"{gid}__h2" / "camera_path.json").unlink()
+    refused(f"REFUSED bind B {gid}__h2: no clip or no camera path", [s1, s2], "h2")
+    # NaN passes no tolerance
+    ok, _d = gv.compare_resample(
+        [(1.0, 2.0, float("nan"), 3.0)], [(1.0, 2.0, 0.5, 3.0)], 0.05, 20
+    )
+    assert not ok
+
+
+def test_a_chain_needs_both_halves_and_never_reads_a_stale_link(tmp_path):
+    """Round-6 review (3): the clip glob skipped a missing half and CHAIN DONE was still
+    logged; and a hard link left from a replaced clip was processed while the record hashed
+    the replacement. Both halves are now required by name, done means both recorded, and a
+    stale link is set aside (never deleted) and re-made from the current clip."""
+    import os
+
+    g = _gate_run_defs(tmp_path)
+    gid = "heat__2026.01.01_vs_Test_away"
+    clips = g["CLIPS"]
+    clips.mkdir(parents=True, exist_ok=True)
+    (clips / f"{gid}__h1.mp4").write_bytes(b"h1")
+    (clips / f"{gid}__h1.json").write_text("{}")
+    with pytest.raises(SystemExit):
+        g["chain"]("B", "B.onnx", None, gid, str(tmp_path))  # h2 missing: refused
+    (clips / f"{gid}__h2.mp4").write_bytes(b"h2")
+    (clips / f"{gid}__h2.json").write_text("{}")
+    wd = g["CHAIN"] / "B" / f"{gid}__h1"
+    wd.mkdir(parents=True)
+    (wd / f"{gid}__h1.mp4").write_bytes(b"an old clip")  # not the current clip's file
+
+    class Stop(Exception):
+        pass
+
+    def stop(*a, **k):
+        raise Stop
+
+    g["chain_inputs"] = stop
+    with pytest.raises(Stop):
+        g["chain"]("B", "B.onnx", None, gid, str(tmp_path))
+    assert os.path.samefile(wd / f"{gid}__h1.mp4", clips / f"{gid}__h1.mp4")
+    assert [p.read_bytes() for p in wd.glob("*.superseded_*")] == [b"an old clip"]
+    g["chain"] = lambda *a, **k: None  # a chain that left h2 without its record
+    (wd / gv.CHAIN_INPUTS).write_text("{}")
+    (wd / "camera_path.json").write_text("c")
+    with pytest.raises(SystemExit):
+        g["run_model"]("B", "B.onnx", None, games=[(gid, str(tmp_path))])
+    assert "CHAIN DONE" not in g["LOG"].read_text()
+    assert "halves ['h2']" in g["LOG"].read_text()

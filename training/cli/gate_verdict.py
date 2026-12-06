@@ -331,6 +331,30 @@ RESAMPLE_N, RESAMPLE_SEED = 50, 20261206
 RESAMPLE_TOL = {"xy_px": 0.5, "size_px": 0.5, "score": 1e-3}
 
 
+def frame_key_problems(frames, n_frames: int) -> list[str]:
+    """Why a detections.json ``frames`` map cannot be resampled: it must be a non-empty map
+    whose keys are canonical frame numbers ("12", never "012" or "12.0"), each inside the clip,
+    with at least RESAMPLE_N of them (round-6 review: an empty map bound on zero frames, and
+    "0"/"00" both read as frame 0)."""
+    if not isinstance(frames, dict):
+        return ["detections hold no frames map"]
+    bad = [
+        k
+        for k in frames
+        if not (isinstance(k, str) and k.isdigit() and k == str(int(k)))
+    ]
+    if bad:
+        return [f"frame keys not canonical: {bad[:3]}"]
+    out = [k for k in frames if not 0 <= int(k) < n_frames]
+    if out:
+        return [f"frame keys outside the clip: {out[:3]}"]
+    if len(frames) < RESAMPLE_N:
+        return [
+            f"{len(frames)} detected frames, fewer than the {RESAMPLE_N} to resample"
+        ]
+    return []
+
+
 def resample_frames(keys) -> list[int]:
     """Amendment 6's frames: 50 of the half's sampled frame keys, numpy default_rng(20261206)."""
     import numpy as np  # noqa: PLC0415
@@ -348,6 +372,15 @@ def compare_resample(stored, fresh, floor: float, top_k: int) -> tuple[bool, dic
     and 1e-3 in score. A count may differ only by rows whose score is within 1e-3 of the floor
     or of the top-k cut. Returns (ok, max differences)."""
     tol = RESAMPLE_TOL["score"]
+    import math  # noqa: PLC0415
+
+    for r in [*stored, *fresh]:
+        try:
+            ok = len(r) >= 3 and all(math.isfinite(float(v)) for v in r)
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:  # NaN compares false with everything, so it would pass any tolerance
+            return False, {"row": repr(r)[:80]}
 
     def key(r):
         return (-float(r[2]), float(r[0]))
