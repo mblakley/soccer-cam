@@ -10,6 +10,7 @@ Two layers:
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -719,10 +720,11 @@ async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
     monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
     monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
     monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
-    go, done = threading.Event(), threading.Event()
+    go, done, entered = threading.Event(), threading.Event(), threading.Event()
 
     def slow_detect_phases(video, polygon, **_k):
         try:
+            entered.set()
             go.wait(5)
             s = phase_detector.sess("person.onnx")
             phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
@@ -741,7 +743,7 @@ async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
             str(group), str(group / "combined.mp4"), storage_path=str(tmp_path)
         )
     )
-    await asyncio.sleep(0.05)
+    assert await asyncio.to_thread(entered.wait, 5)  # the decode thread is running
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -753,3 +755,117 @@ async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
             break
         time.sleep(0.02)
     assert record and record["gpu_fallback"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_truncated_rerun_keeps_its_decode_marked(
+    tmp_path, monkeypatch, fresh_flight_state
+):
+    """Cancelling a truncated_* re-run's await leaves its decode thread running:
+    the game stays marked until that decode ends, so no second one starts."""
+    group, combined = _make_group(tmp_path)
+    release = asyncio.Event()
+    fake, calls = _gated_detector(release, _OK_RESULT)
+    monkeypatch.setattr(pgs, "_run_detector", fake)
+    rerun = asyncio.create_task(
+        pgs._guarded_rerun(group, combined, str(tmp_path), truncated_start=True)
+    )
+    await asyncio.wait_for(calls["entered"].wait(), timeout=5)
+    rerun.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await rerun
+    assert pgs._decode_busy(pgs._inflight_key(group))
+    assert await pgs._guarded_rerun(group, combined, str(tmp_path)) is None
+    assert calls["n"] == 1
+    release.set()
+    for _ in range(100):
+        if not pgs._decode_busy(pgs._inflight_key(group)):
+            break
+        await asyncio.sleep(0.01)
+    assert not pgs._decode_busy(pgs._inflight_key(group))
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_runs_late_record_never_replaces_a_newer_run(
+    tmp_path, monkeypatch
+):
+    """A decode whose caller gave up ends after a newer run of the same
+    recording: the newer run's record stands (the banner is not brought back)."""
+    import contextlib
+    import threading
+
+    from video_grouper.inference import execution_report, phase_detector
+
+    local = threading.local()
+    entered, go = threading.Event(), threading.Event()
+
+    @contextlib.contextmanager
+    def track(run):
+        local.run = run
+        yield
+
+    def detect(video, polygon, **_k):
+        if video.endswith("old.mp4"):
+            entered.set()
+            go.wait(5)
+            local.run["status"] = {"gpu_fallback": True, "warning": "on the CPU"}
+        else:
+            local.run["status"] = {"gpu_fallback": False}
+        return {"ok": True, "times": {}, "reasons": []}
+
+    monkeypatch.setattr(phase_detector, "track_execution", track)
+    monkeypatch.setattr(phase_detector, "execution_of", lambda run: run.get("status"))
+    monkeypatch.setattr(phase_detector, "detect_phases", detect)
+    monkeypatch.setattr(
+        pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
+    )
+    group = tmp_path / "2026.12.06-10.00.00"
+    group.mkdir()
+    old = asyncio.ensure_future(
+        pgs._run_detector(
+            str(group), str(group / "old.mp4"), storage_path=str(tmp_path)
+        )
+    )
+    assert await asyncio.to_thread(entered.wait, 5)
+    await pgs._run_detector(
+        str(group), str(group / "new.mp4"), storage_path=str(tmp_path)
+    )
+    assert execution_report.read(tmp_path, "phase")["gpu_fallback"] is False
+    go.set()
+    late = await old
+    # The late run keeps its own status with its result; only the shared record
+    # refuses it.
+    assert late["execution"]["gpu_fallback"] is True
+    assert execution_report.read(tmp_path, "phase")["gpu_fallback"] is False
+
+
+@pytest.mark.asyncio
+async def test_an_untrusted_kickoff_still_keeps_where_detection_ran(
+    tmp_path, monkeypatch
+):
+    """No phases are persisted for an untrusted kickoff, but where the detector
+    ran is kept on the recording."""
+    import json
+
+    group, combined = _make_group(tmp_path)
+    status = {"gpu_fallback": True, "warning": "on the CPU"}
+    monkeypatch.setattr(
+        pgs,
+        "_run_detector",
+        _async_return(
+            {
+                "ok": False,
+                "ko_trustworthy": False,
+                "times": {"kickoff": 600.0},
+                "reasons": ["asym"],
+                "execution": status,
+            }
+        ),
+    )
+    assert (
+        await pgs.maybe_resolve_phase_game_start(group, combined, _cfg(), str(tmp_path))
+        is False
+    )
+    state = json.loads((Path(group) / "state.json").read_text(encoding="utf-8"))
+    assert state["phase_execution"] == status
+    assert "game_phases" not in state

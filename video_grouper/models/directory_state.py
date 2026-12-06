@@ -952,6 +952,13 @@ class DirectoryState:
         """
         self._update_state_field("game_phases", phases)
 
+    def set_phase_execution(self, status: dict) -> None:
+        """Persist where this recording's game-start phase detection ran.
+
+        Kept even when no phases are (the detector's kickoff was not trusted),
+        so a CPU fallback stays on the recording, not only on the dashboard."""
+        self._update_state_field("phase_execution", status)
+
     def get_game_phases(self) -> dict | None:
         """Read the ``game_phases`` marker, or None if none is recorded."""
         try:

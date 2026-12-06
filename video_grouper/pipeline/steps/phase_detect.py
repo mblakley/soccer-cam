@@ -32,6 +32,7 @@ from pydantic import BaseModel
 # at module top). In a bundle without the inference stack importing this module
 # fails and register_steps' try/except omits the step — same pattern as
 # field_detect / ball_detect.
+from video_grouper.inference import execution_report
 from video_grouper.inference.phase_detector import (
     PersonModelUnavailable,
     detect_phases,
@@ -116,6 +117,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         # This recording's own record of where the person model ran: the cached
         # session is shared with game-start detection, so not a per-model status.
         run: dict = {}
+        started = execution_report.now()
 
         def detect() -> dict | None:
             with track_execution(run):
@@ -148,7 +150,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         finally:
             # Where the person model ran (a CPU fallback is reported, not fatal).
             status = execution_of(run)
-            await gpu_fallback.report(ctx, "phase", status, ctx.group_dir.name)
+            await gpu_fallback.report(ctx, "phase", status, ctx.group_dir.name, started)
         if status is not None:
             payload["execution"] = status
 

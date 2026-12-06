@@ -265,6 +265,7 @@ async def test_truncated_start_reruns_and_repushes(
             "times": {"kickoff": 0.0, "halftime": 2000.0, "end": 5000.0},
             "truncated_start": True,
             "truncated_end": False,
+            "execution": {"gpu_fallback": True, "warning": "on the CPU"},
         }
 
     monkeypatch.setattr(pgs, "_run_detector", fake_run)
@@ -279,9 +280,12 @@ async def test_truncated_start_reruns_and_repushes(
     gp = json.loads((group / "state.json").read_text())["game_phases"]
     assert gp["truncated_start"] is True
     assert gp["times"]["kickoff"] == 0.0
+    # Where the re-run ran stays with the recording; TTT gets the phases only.
+    assert gp["execution"]["gpu_fallback"] is True
     ((_, payload),) = fake_integrations.recordings.phase_payloads
     assert payload["truncated_start"] is True
     assert payload["times"]["kickoff"] == 0.0
+    assert "execution" not in payload
     assert not (group / "reprocess_request.json").exists()  # not the stabilization path
     assert _outcome(work)[0] == "complete"
 

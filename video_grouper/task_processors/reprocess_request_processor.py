@@ -300,11 +300,16 @@ class ReprocessRequestProcessor(QueueProcessor):
                 "truncated_start": bool(result.get("truncated_start")),
                 "truncated_end": bool(result.get("truncated_end")),
             }
+            # Where the detector ran stays on this install (state.json); the
+            # phases reported to TTT are unchanged.
+            local = dict(payload)
+            if result.get("execution") is not None:
+                local["execution"] = result["execution"]
             try:
                 from video_grouper.models import DirectoryState
 
                 await asyncio.to_thread(
-                    DirectoryState(str(group_dir)).set_game_phases, payload
+                    DirectoryState(str(group_dir)).set_game_phases, local
                 )
             except Exception as exc:  # noqa: BLE001 — local persistence is best-effort
                 logger.warning("truncated: could not persist phases (%s)", exc)

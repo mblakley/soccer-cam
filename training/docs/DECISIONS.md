@@ -42,7 +42,13 @@ outline asked only for CUDA and the phase model only for DirectML.
   same banner. It sends no alert: it runs outside the pipeline steps and has no notifier. The
   dashboard record holds one model's latest run on the install, so a later run on the GPU clears
   the banner; each recording keeps its own copy with its phases (`execution` in `phases.json` and
-  `state.json` for the step, `state.json` for game-start detection). The result goes into the step's output (`field_polygon.json`,
+  `state.json` for the step, `state.json` for game-start detection: `phase_execution` whatever the
+  kickoff verdict, and `execution` with the phases it persists, including a late-start or
+  early-end re-run's; the phases reported to TTT do not carry it). Each record write carries
+  when its run started, and a write from a run of a recording that started before the last
+  recorded run of that recording is refused (2026-12-06): a decode its caller stopped waiting
+  for keeps running, and its late result must not bring back a banner a newer run cleared. A
+  re-run whose caller stops waiting keeps the game marked as decoding until the decode ends. The result goes into the step's output (`field_polygon.json`,
   `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
   detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
   so the next recording gets a fresh one.

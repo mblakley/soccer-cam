@@ -345,9 +345,12 @@ def _retired_provider_block() -> str:
     return src[begin:end].replace("${STORAGE_PATH}", "$INSTDIR")
 
 
-def _upgrade_over(tmp_path: Path, locked: str | None) -> Path:
+def _upgrade_over(
+    tmp_path: Path, locked: str | None, files: tuple[str, ...] = _RETIRED
+) -> Path:
     """Install a harness that runs only the retired-DLL block over an existing
-    install holding both retired DLLs; ``locked`` is held open during the run."""
+    install holding ``files`` (both retired DLLs by default); ``locked`` is held
+    open during the run."""
     _require_roundtrip()
     out_exe = tmp_path / "UpgradeSetup.exe"
     src = _source()
@@ -382,7 +385,7 @@ def _upgrade_over(tmp_path: Path, locked: str | None) -> Path:
     sandbox = Path(tempfile.mkdtemp(prefix="vg-upgrade-")) / "app"
     capi = sandbox / "_internal" / "onnxruntime" / "capi"
     capi.mkdir(parents=True)
-    for name in _RETIRED:
+    for name in files:
         (capi / name).write_bytes(b"old provider")
     with contextlib.ExitStack() as stack:
         if locked:
@@ -416,6 +419,22 @@ def test_upgrade_keeps_both_retired_providers_when_one_is_locked(tmp_path):
         assert sorted(p.name for p in capi.iterdir()) == sorted(_RETIRED)
         note = sandbox / "update" / "retired_ort_providers_kept.txt"
         assert "were kept" in note.read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(sandbox.parent, ignore_errors=True)
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _have_makensis(), reason=pytestmark_reason)
+def test_upgrade_notes_a_locked_leftover_retired_provider(tmp_path):
+    """A .retired DLL left by an earlier upgrade and still open cannot be deleted:
+    the install still succeeds, and the note says it is left."""
+    leftover = _RETIRED[0] + ".retired"
+    sandbox = _upgrade_over(tmp_path, locked=leftover, files=(leftover,))
+    try:
+        capi = sandbox / "_internal" / "onnxruntime" / "capi"
+        assert sorted(p.name for p in capi.iterdir()) == [leftover]
+        note = sandbox / "update" / "retired_ort_providers_kept.txt"
+        assert "could not be deleted" in note.read_text(encoding="utf-8")
     finally:
         shutil.rmtree(sandbox.parent, ignore_errors=True)
 

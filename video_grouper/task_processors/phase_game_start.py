@@ -136,12 +136,21 @@ async def _guarded_rerun(
         )
         return None
     _DECODING.add(key)
-    try:
-        return await _run_detector(
+    detector = asyncio.ensure_future(
+        _run_detector(
             group_dir, combined_video_path, storage_path=storage_path, **flags
         )
-    finally:
-        _DECODING.discard(key)
+    )
+
+    def _decoded(t: asyncio.Future, _k: str = key) -> None:
+        # Only when the decode itself ends: a caller that stops waiting leaves
+        # the thread running, and nothing may start a second decode beside it.
+        _DECODING.discard(_k)
+        if not t.cancelled():
+            t.exception()  # retrieve it so asyncio doesn't log it as unhandled
+
+    detector.add_done_callback(_decoded)
+    return await asyncio.shield(detector)
 
 
 def _inflight_key(group_dir: str) -> str:
@@ -249,6 +258,7 @@ async def _run_detector(
     which shows the banner."""
     import asyncio
 
+    from video_grouper.inference import execution_report
     from video_grouper.inference.phase_detector import (
         detect_phases,
         execution_of,
@@ -259,6 +269,7 @@ async def _run_detector(
     if not polygon:
         return None
     run: dict = {}
+    started = execution_report.now()
 
     def detect() -> dict | None:
         # Recorded here in the worker, not after the await: a caller that stops
@@ -281,21 +292,26 @@ async def _run_detector(
                 # Kept with the recording too (state.json, via _persist_phases):
                 # the dashboard record holds only the install's latest phase run.
                 result["execution"] = status
-            _record_execution(storage_path, group_dir, status)
+            _record_execution(storage_path, group_dir, status, started)
 
     return await asyncio.to_thread(detect)
 
 
 def _record_execution(
-    storage_path: str | None, group_dir: str, status: dict | None
+    storage_path: str | None, group_dir: str, status: dict | None, started: str
 ) -> None:
-    """Record where game-start detection's person model ran (best-effort)."""
+    """Record where game-start detection's person model ran (best-effort). A run
+    that started before the recording's last recorded one is not recorded."""
     if status is None or not storage_path:
         return
     from video_grouper.inference import execution_report
 
     execution_report.record(
-        storage_path, status, os.path.basename(os.path.normpath(group_dir)), "phase"
+        storage_path,
+        status,
+        os.path.basename(os.path.normpath(group_dir)),
+        "phase",
+        started,
     )
 
 
@@ -622,6 +638,10 @@ async def _detect_and_resolve(
     # rare case, we auto-proceed on trust and let the post-detection verify loop (S3)
     # or a viewer catch the rare miss. Attention is spent only when the detector is
     # itself unsure (ko_trustworthy False -> the NTFY walk below).
+    if isinstance(result, dict) and result.get("execution") is not None:
+        # On the recording whatever the outcome below (an untrusted kickoff
+        # persists no phases, but where the detector ran still matters).
+        _persist_execution(group_dir, storage_path, result["execution"])
     if not result or not result.get("ko_trustworthy"):
         logger.info(
             "phase game-start: detector finished in %.1fs; KO not trustworthy for %s "
@@ -654,6 +674,20 @@ async def _detect_and_resolve(
         elapsed,
     )
     return True
+
+
+def _persist_execution(group_dir: str, storage_path: str | None, status: dict) -> None:
+    """Persist where game-start detection ran to the group state (best-effort)."""
+    try:
+        from video_grouper.models import DirectoryState
+
+        DirectoryState(group_dir, storage_path).set_phase_execution(status)
+    except Exception as e:  # noqa: BLE001 — state persistence is best-effort
+        logger.warning(
+            "phase game-start: could not persist where detection ran for %s: %s",
+            group_dir,
+            e,
+        )
 
 
 def _persist_phases(group_dir: str, storage_path: str | None, result: dict) -> None:

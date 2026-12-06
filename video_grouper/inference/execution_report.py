@@ -5,7 +5,12 @@ the dashboard.
 ``ball_detector.execution_status``) to ``<storage>/ball_detect_execution.json`` as
 soon as the first frame has been inferred, and again at the end of the run. The
 dashboard shows a banner while the latest record says the GPU was dropped. A later
-run on the GPU replaces the record, which clears the banner. Field outline and
+run on the GPU replaces the record, which clears the banner.
+
+Each write carries the time its run started. A write from a run that started
+before the last recorded run of the same recording is refused: a decode its
+caller abandoned keeps running, and its late result must not replace a newer
+run's record. Field outline and
 phase detection keep their own records (``field_detect_execution.json``,
 ``phase_detect_execution.json``) with ``providers.session_status``, the same way.
 
@@ -18,6 +23,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -32,6 +38,16 @@ MODELS = {
 }
 
 
+# Recordings whose latest run start is kept in a record, at most.
+_RUNS_KEPT = 50
+_lock = threading.Lock()
+
+
+def now() -> str:
+    """A run's start time, in the form ``record`` compares."""
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
 def _path(storage_path: str | Path, model: str) -> Path:
     if model not in MODELS:
         raise ValueError(f"unknown model {model!r}")
@@ -41,15 +57,48 @@ def _path(storage_path: str | Path, model: str) -> Path:
 
 
 def record(
-    storage_path: str | Path, status: dict, recording: str, model: str = "ball"
-) -> None:
-    """Replace ``model``'s record with ``status`` for ``recording`` (best-effort)."""
+    storage_path: str | Path,
+    status: dict,
+    recording: str,
+    model: str = "ball",
+    started: str | None = None,
+) -> bool:
+    """Replace ``model``'s record with ``status`` for ``recording`` (best-effort).
+
+    ``started`` is when the run began (``now()`` at its start; the write time
+    when omitted). Returns False, writing nothing, when a run of ``recording``
+    that started later has already been recorded, or when the write failed."""
     path = _path(storage_path, model)
-    payload = {
-        **status,
-        "recording": recording,
-        "at": datetime.now(UTC).isoformat(timespec="seconds"),
-    }
+    started = started or now()
+    with _lock:
+        prev = read(storage_path, model) or {}
+        kept = prev.get("runs")
+        runs: dict = kept if isinstance(kept, dict) else {}
+        latest = runs.get(recording)
+        if isinstance(latest, str) and latest > started:
+            logger.info(
+                "detect: not recording a %s run of %s that started at %s: a run "
+                "started at %s is already recorded",
+                model,
+                recording,
+                started,
+                latest,
+            )
+            return False
+        runs = {k: v for k, v in runs.items() if k != recording}
+        runs[recording] = started
+        runs = dict(sorted(runs.items(), key=lambda kv: str(kv[1]))[-_RUNS_KEPT:])
+        payload = {
+            **status,
+            "recording": recording,
+            "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "started": started,
+            "runs": runs,
+        }
+        return _write(path, payload)
+
+
+def _write(path: Path, payload: dict) -> bool:
     tmp: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,8 +107,10 @@ def record(
             json.dump(payload, f, indent=2)
         os.replace(tmp, path)
         tmp = None
+        return True
     except OSError as e:
         logger.warning("detect: could not record where detection ran: %s", e)
+        return False
     finally:
         if tmp is not None:
             try:

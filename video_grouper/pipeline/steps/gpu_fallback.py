@@ -22,13 +22,19 @@ _alerted_lock = threading.Lock()
 
 
 async def report(
-    ctx: StepContext, model: str, status: dict | None, recording: str
+    ctx: StepContext,
+    model: str,
+    status: dict | None,
+    recording: str,
+    started: str | None = None,
 ) -> None:
     """Record ``status`` for ``model`` (``"field"`` or ``"phase"``) and, when it is a
-    fallback, alert once per cause. Best-effort: never raises."""
+    fallback, alert once per cause. ``started`` is when the run began (see
+    ``execution_report.record``). Best-effort: never raises."""
     if status is None:
         return
-    execution_report.record(ctx.storage_path, status, recording, model)
+    if not execution_report.record(ctx.storage_path, status, recording, model, started):
+        return
     if not status.get("gpu_fallback") or ctx.notify is None:
         return
     key = (
