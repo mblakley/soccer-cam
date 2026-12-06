@@ -1266,6 +1266,9 @@ the in-frame confirmation walks the tracker-qualifying settings from cheapest, u
 If none passes, it runs on the tracker Pareto front instead, and the cheapest setting within 2
 points of full frame in frame is reported, marked as found by this fallback. Until the gate
 freezes B's selector arm (B_cal + v7 or B_selB), in-frame is reported for both.
+**Amended 2026-12-05, before any whole-game run:** the gate ships B_selB only (DECISIONS
+2026-12-05). EXP-BALL-75's adopt decision therefore uses B_selB in frame. B_cal + v7 is reported
+for information only, since v7 was trained on another model's track.
 
 **Added 2026-12-05 (Mark: get much nearer the reference tool's speed), before any whole-game run:
 a low-resolution proposal pass.**
