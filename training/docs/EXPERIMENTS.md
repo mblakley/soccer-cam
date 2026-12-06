@@ -4,6 +4,99 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-6: load profile of ball detection on an Iris Xe laptop: CPU, DirectML, OpenVINO (2026-12-05)
+
+**Question.** What does each Windows runtime cost the PC while ball detection runs for minutes,
+not just how fast it is: CPU (total and per-core peak), GPU use and memory, process RAM, power,
+temperature, and whether the PC stays usable?
+
+**Method.** Laptop: i7-1270P with Iris Xe, 16 GB, on mains power. Model: an earlier
+heatmap ball detector with the same architecture as hn4 (both 39 nodes, 18 convolutions, input
+`[1, 3, h, w]`; EXP-DEV-2's 72 convolutions are these 18 across four tiles in the trace) but
+different weights, on the product's tile, 3x1552x2560 fp32. Each runtime ran alone in its own process
+with ONNX Runtime 1.24.4: `onnxruntime-directml`, the CPU provider, and `onnxruntime-openvino`
+1.24.1 with openvino 2025.4.1 (device GPU, FP16). The sequence was 60 s baseline, 2 warm-up
+runs, then 180 s back to back. Windows performance counters were sampled once a second: CPU
+utility, per-core peak, GPU engine use by type, GPU adapter memory, package power (RAPL) and
+thermal zone. Responsiveness was measured by two 60 Hz probes running alongside: a small numpy
+operation (the CPU probe) and a tiny DirectML convolution (the GPU probe). Each recorded how late
+every tick finished.
+Then the product step (`BallDetectStep`, `device = cuda:0`, i.e. "use the GPU") ran end to end
+on this branch, with the same model on a 120-frame clip (30 detected frames).
+
+**Caveats.** The PC was not idle: other work was running, so baselines vary (CPU 34-69%). The
+package power sat at the laptop's ~20 W limit and the temperature at 85-92 °C in every phase,
+so neither tells the runtimes apart. Peak RAM is the process's peak working set; for the GPU
+runtimes it includes graphics memory the driver maps into the process. In the end-to-end run the
+GPU counters missed the process (the sampler lists GPU engine instances once, at its start, which
+was before the process existed), so end-to-end GPU % was not captured. Its CPU, power and
+temperature readings are system-wide and valid.
+
+**Results (180 s sustained, one 3x1552x2560 tile per run).**
+
+| | CPU | DirectML | OpenVINO (GPU) |
+|---|---|---|---|
+| s per tile, median (p90) | 6.46 (6.96) | 1.18 (1.37) | 0.88 (0.98) |
+| first and last quarter median, s | 6.54 / 5.79 | 1.37 / 1.14 | 0.87 / 0.87 |
+| first inference, s | 4.3 | 2.9 | 18.2 (graph compile) |
+| CPU utility, median | 59% | 23% | 25% |
+| busiest core, median (max) | 69% (100%) | 47% (100%) | 34% (82%) |
+| GPU 3D engine, median | 0% | 92% | 93% |
+| GPU shared memory, peak | 1.2 GB (desktop) | 4.3 GB | 3.0 GB |
+| process peak RAM | 4.7 GB | 3.3 GB | 2.0 GB |
+| CPU probe: p95 / p99 lateness, ticks >16 ms | 103 / 221 ms, 17% | 8 / 15 ms, 0.8% | 2 / 6 ms, 0.1% |
+| GPU probe: p95 / p99, ticks >16 ms | 21 / 64 ms, 5.6% | 15 / 24 ms, 3.1% | 22 / 28 ms, 9.0% |
+| package power, median | 20 W | 20 W | 20 W |
+| temperature, median (max) | 89 °C (92) | 85 °C (86) | 86 °C (86) |
+
+End to end (product step, DirectML): 4.49 s per detected frame. The execution record (placement read from the first detected frame's trace) showed all 96 nodes
+on DirectML, 0 CPU compute nodes, no fallback and no alert; all 30 frames were detected. CPU utility was 23% median, with
+the busiest core at 53% median (88% max).
+
+**Conclusions.**
+- **DirectML is about 5.5x the CPU on this model**, and the PC stays usable: CPU-side ticks stay on time
+  (p95 8 ms), and other GPU work slows a little (3% of 60 Hz ticks late). On the CPU provider the
+  PC is sluggish: 17% of CPU ticks are late, p99 221 ms. This is the ship-it result for
+  DECISIONS 2026-12-05.
+- **OpenVINO is about 1.35x DirectML** on this Intel GPU, with less RAM (2.0 against 3.3 GB) and
+  slightly less CPU. But the first inference takes 18 s, other GPU work is delayed more (9% of
+  ticks), and it adds ~236 MB, a version pair to keep in step, and Intel only. It stays a later
+  add-on: worth it when an Intel PC's overnight budget is tight, not before.
+- Process RAM is 2-5 GB at this tile size on every runtime. A 16 GB PC handles it; an 8 GB one
+  needs a check before the tile size grows.
+
+**The shipped model, hn4, on DirectML (2026-12-06).** The same DirectML run (60 s baseline, 2
+warm-up runs, 180 s sustained, same counters and probes) and the same end-to-end step, with the
+shipped `hn4.onnx`; the GPU sampler now starts after the end-to-end process does, so its GPU use
+is captured.
+
+| DirectML | earlier model (above) | hn4 |
+|---|---|---|
+| s per tile, median (p90) | 1.18 (1.37) | 1.36 (1.49) |
+| first and last quarter median, s | 1.37 / 1.14 | 1.33 / 1.28 |
+| first inference, s | 2.9 | 4.5 (warm-up process), 2.4 (sustained run) |
+| GPU 3D engine, median | 92% | 91% |
+| GPU shared memory, peak | 4.3 GB | 4.3 GB |
+| process peak RAM | 3.3 GB | 3.3 GB |
+| CPU utility, median (baseline before it) | 23% (34-69%) | 41% (67%) |
+| CPU probe: p95 / p99, ticks >16 ms | 8 / 15 ms, 0.8% | 24 / 82 ms, 7.6% |
+| GPU probe: p95 / p99, ticks >16 ms | 15 / 24 ms, 3.1% | 28 / 55 ms, 14% |
+| end to end, s per detected frame | 4.49 | 5.87 |
+| end to end, GPU 3D median | not captured | 82% |
+
+End to end with hn4: all 96 nodes on DirectML, 0 CPU compute nodes, no fallback, no alert.
+Outputs: hn4 on DirectML against the CPU provider on four real tiles (frames 0, 30, 60, 90 of the
+clip) differ by at most 1.1e-6 (mean 2.4e-8), and the heatmap peak is the same pixel in all four.
+
+hn4 is the same graph with different weights, so the compute is the same. The other work on the
+PC was heavier during this run: its baseline was 67% CPU, and the busiest core sat at 100% under
+load (47% in the earlier run). That likely explains the ~15% slower tiles, the slower end-to-end
+frames and the later probe ticks; this run cannot separate the model from that load. The
+conclusions above hold for hn4: it runs entirely on the GPU, gives the CPU's answer, and uses the
+same memory.
+
+---
+
 ## EXP-DEV-2: what a customer install runs ball detection on, and what each GPU runtime would cost (2026-12-04)
 
 **Question:** with the onnxruntime the Windows installer ships, where does `ball_detect` run on a

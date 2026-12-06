@@ -1,6 +1,43 @@
 # Current Status
 
-*Last updated: 2026-12-05 — Restart requests from Team Tech Tools finish, and go to the install that holds the footage.*
+*Last updated: 2026-12-05 — Ball detection runs on any Windows GPU (DirectML); hardware plan per device.*
+
+## 2026-12-05 — Ball detection runs on any Windows GPU (DirectML)
+
+Branch `fix/gpu-inference-any-windows-vendor` (DECISIONS 2026-12-05).
+- **Windows ships onnxruntime-directml** instead of onnxruntime-gpu, so NVIDIA, AMD, Intel and
+  Qualcomm GPUs run the models. Linux and Docker keep onnxruntime-gpu. All model sessions use one
+  provider list (`video_grouper/inference/providers.py`). The installer build checks the bundle
+  for `DirectML.dll`.
+- Fixed along the way: the field outline asked only for CUDA, and the phase model only for
+  DirectML. Sessions ask for one GPU provider (ONNX Runtime refuses DirectML combined with another
+  GPU provider). Phase-model inference is serialized (DirectML allows one `run` per session at a
+  time). An upgrade deletes the retired CUDA/TensorRT provider DLLs.
+- **Load profile (EXP-DEV-6, Iris Xe):** DirectML ran 5.5x the CPU provider, at 23% CPU against
+  59%, and the PC stayed responsive (0.8% of 60 Hz ticks late, against 17% on the CPU provider).
+  OpenVINO was 1.35x DirectML but compiles for 18 s first; it stays a later add-on.
+- **Docker's CUDA path is broken too, fixed in a follow-up.** The Linux onnxruntime-gpu wheel has
+  no cuDNN, cuFFT or cuRAND and the image installs none: in the published image, loading the CUDA
+  provider fails with `libcurand.so.10: cannot open shared object file`, so detection runs on the
+  CPU.
+- Plan for the rest (CUDA and OpenVINO add-ons, hardware video per vendor, phones and tablets,
+  Chromebooks): `.claude/plans/hardware-acceleration/PLAN.md`.
+
+**GPU server: do not `uv sync` the release-gate checkouts onto this change while the gate runs.**
+The gate runs from `G:\pipeline_work\test\gate\repo` with the interpreter of
+`G:\pipeline_work\test\cleanlab\repo\.venv` (both on `experiment/clean-ball-labels`,
+onnxruntime-gpu 1.24.4 on CUDA). Its runner refuses to start a chain whose provider is not CUDA.
+Neither checkout uses the server's main checkout. Once a training checkout has this change, sync it
+with the CUDA build, never a plain `uv sync` (which installs DirectML; labeling then refuses to run):
+```
+uv sync --no-default-groups --group dev --extra cuda
+```
+Add any other extras that checkout uses. A plain `uv run` syncs first and swaps the runtime too:
+the scheduled tasks use `uv run --no-sync` (re-register them with
+`training/pipeline/install_service.ps1` after the gate), and setting `UV_NO_SYNC=1` for the
+server's user makes hand-typed `uv run` safe as well. Both are changes to the server, made after
+the gate. Then check that `get_available_providers()` lists
+`CUDAExecutionProvider` (CUDA 12 / cuDNN 9 DLLs on PATH, for example torch's `lib`).
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 
@@ -2079,8 +2116,8 @@ Dahua); all Reolink are right_side_up.
 ## Key commands
 
 ```bash
-uv run python -m training.pipeline status      # pipeline state
-uv run python -m training.pipeline games        # game list
-uv run python -m training.pipeline events       # last 6h event log
-uv run python -m training.pipeline enqueue tile --game GAME_ID --priority 30
+uv run --no-sync python -m training.pipeline status      # pipeline state
+uv run --no-sync python -m training.pipeline games        # game list
+uv run --no-sync python -m training.pipeline events       # last 6h event log
+uv run --no-sync python -m training.pipeline enqueue tile --game GAME_ID --priority 30
 ```

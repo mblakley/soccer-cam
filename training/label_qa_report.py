@@ -4,8 +4,8 @@ Reads *_result.json files from positive/negative batch directories,
 joins with the SQLite cache for metadata, and generates report.json + report.txt.
 
 Usage:
-    uv run python -m training.label_qa_report
-    uv run python -m training.label_qa_report --games flash__09.27.2024_vs_RNYFC_Black_home
+    uv run --no-sync python -m training.label_qa_report
+    uv run --no-sync python -m training.label_qa_report --games flash__09.27.2024_vs_RNYFC_Black_home
 """
 
 import argparse

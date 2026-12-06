@@ -172,7 +172,21 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
             self.loop.close()
 
 
+def _write_onnx_runtime_report(out: str) -> int:
+    """``--onnx-runtime-report FILE``: write what the bundled ONNX Runtime offers
+    (``providers.runtime_report``) as JSON and exit. The service is a windowed exe
+    with no console, so the report goes to a file; CI checks it."""
+    import json
+
+    from video_grouper.inference.providers import runtime_report
+
+    Path(out).write_text(json.dumps(runtime_report(), indent=2), encoding="utf-8")
+    return 0
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--onnx-runtime-report":
+        sys.exit(_write_onnx_runtime_report(sys.argv[2]))
     if len(sys.argv) == 1:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(SoccerCamService)

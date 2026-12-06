@@ -216,3 +216,395 @@ async def test_phase_detect_missing_person_model_degrades(tmp_path, monkeypatch)
     assert payload["ok"] is False
     assert payload["times"] == {}
     assert payload["reasons"] == ["no_person_model"]
+
+
+@pytest.mark.asyncio
+async def test_phase_detect_reports_a_cpu_reset_without_failing(tmp_path, monkeypatch):
+    """The person model's session is moved to the CPU by ONNX Runtime during a run:
+    the step still writes its phases, and the fallback goes into phases.json, the
+    dashboard record and one alert."""
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    from video_grouper.inference import execution_report, phase_detector
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    dml = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    state = {"providers": list(dml)}
+    session = MagicMock()
+    session.get_providers.side_effect = lambda: list(state["providers"])
+    session.get_inputs.return_value = [MagicMock(name="input")]
+
+    def run(_outputs, _feeds):
+        state["providers"] = ["CPUExecutionProvider"]
+        return [np.zeros((1, 0, 6), np.float32)]
+
+    session.run.side_effect = run
+    monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+
+    def fake_detect_phases(video_path, polygon, *, step=12.0, person_model=None):
+        s = phase_detector.sess(person_model)
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+        return {"ok": True, "times": {"kickoff": 1.0}, "reasons": [], "used": "player"}
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.phase_detect.detect_phases", fake_detect_phases
+    )
+    alerts = []
+
+    async def notify(title, message):
+        alerts.append(title)
+        return True
+
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    step = create_step("phase_detect", {"model_path": str(tmp_path / "person.onnx")})
+    assert await step.run(_manifest_with_polygon(tmp_path), ctx) is True
+
+    written = json.loads((tmp_path / "phases.json").read_text())
+    assert written["ok"] is True
+    assert written["execution"]["gpu_fallback"] is True
+    assert "failed during inference" in written["execution"]["warning"]
+    assert execution_report.read(tmp_path, "phase")["gpu_fallback"] is True
+    assert alerts == ["Phase detection is running on the CPU"]
+
+
+def _cpu_reset_session(monkeypatch, *, raise_on_run: Exception | None = None):
+    """A person-model session on DirectML whose run moves it to the CPU (or raises)."""
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    from video_grouper.inference import phase_detector
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    dml = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    state = {"providers": list(dml)}
+    session = MagicMock()
+    session.get_providers.side_effect = lambda: list(state["providers"])
+    session.get_inputs.return_value = [MagicMock(name="input")]
+    session.end_profiling.return_value = ""
+
+    def run(_outputs, _feeds):
+        if raise_on_run is not None:
+            raise raise_on_run
+        state["providers"] = ["CPUExecutionProvider"]
+        return [np.zeros((1, 0, 6), np.float32)]
+
+    session.run.side_effect = run
+    monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    return session
+
+
+@pytest.mark.asyncio
+async def test_phase_detect_publishes_its_phases_before_it_alerts(
+    tmp_path, monkeypatch
+):
+    """The alert waits on the network: it is sent after phases.json, state.json
+    and the TTT push, so a slow alert holds nothing open between decode and save."""
+    import numpy as np
+
+    from video_grouper.inference import phase_detector
+
+    _cpu_reset_session(monkeypatch)
+
+    def fake_detect_phases(video_path, polygon, *, step=12.0, person_model=None):
+        s = phase_detector.sess(person_model)
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+        return {"ok": True, "times": {"kickoff": 1.0}, "reasons": [], "used": "player"}
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.phase_detect.detect_phases", fake_detect_phases
+    )
+    seen_at_alert: dict = {}
+
+    class Recordings:
+        pushed = False
+
+        async def phases(self, _group, _payload):
+            Recordings.pushed = True
+
+    async def notify(title, message):
+        from video_grouper.models import DirectoryState
+
+        seen_at_alert["phases_json"] = (tmp_path / "phases.json").exists()
+        seen_at_alert["pushed"] = Recordings.pushed
+        seen_at_alert["state"] = DirectoryState(str(tmp_path)).get_game_phases()
+        return True
+
+    ctx = StepContext(
+        group_dir=tmp_path,
+        team_name=None,
+        storage_path=tmp_path,
+        notify=notify,
+        recordings=Recordings(),
+    )
+    step = create_step("phase_detect", {"model_path": str(tmp_path / "person.onnx")})
+    assert await step.run(_manifest_with_polygon(tmp_path), ctx) is True
+    assert seen_at_alert["phases_json"] and seen_at_alert["pushed"]
+
+
+@pytest.mark.asyncio
+async def test_phase_detect_reports_a_fallback_when_the_decode_then_raises(
+    tmp_path, monkeypatch
+):
+    """A run that fell back to the CPU and then failed is still reported."""
+    import numpy as np
+
+    from video_grouper.inference import execution_report, phase_detector
+
+    _cpu_reset_session(monkeypatch)
+
+    def fails_after_a_run(video_path, polygon, *, step=12.0, person_model=None):
+        s = phase_detector.sess(person_model)
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+        raise RuntimeError("decode error")
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.phase_detect.detect_phases", fails_after_a_run
+    )
+    alerts = []
+
+    async def notify(title, message):
+        alerts.append(title)
+        return True
+
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    step = create_step("phase_detect", {"model_path": str(tmp_path / "person.onnx")})
+    with pytest.raises(RuntimeError, match="decode error"):
+        await step.run(_manifest_with_polygon(tmp_path), ctx)
+    assert execution_report.read(tmp_path, "phase")["gpu_fallback"] is True
+    assert alerts == ["Phase detection is running on the CPU"]
+
+
+def test_a_person_session_whose_run_raised_is_recreated(monkeypatch):
+    """A GPU removed or reset under DirectML fails every later run of that
+    session: the failed session is not kept for the next recording."""
+    import numpy as np
+
+    from video_grouper.inference import phase_detector
+
+    _cpu_reset_session(monkeypatch, raise_on_run=RuntimeError("device removed"))
+    s = phase_detector.sess("person.onnx")
+    with pytest.raises(RuntimeError, match="device removed"):
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+    assert phase_detector._SESS_CACHE == {}
+
+
+def test_a_person_session_with_its_nodes_on_the_cpu_is_a_fallback(monkeypatch):
+    """DirectML stays registered but the first run's nodes ran on the CPU."""
+    import numpy as np
+
+    from video_grouper.inference import ball_detector, phase_detector
+
+    session = _cpu_reset_session(monkeypatch)
+    session.run.side_effect = lambda *_a: [np.zeros((1, 0, 6), np.float32)]
+    monkeypatch.setattr(
+        ball_detector,
+        "node_placement",
+        lambda _s: {
+            "nodes": {"CPUExecutionProvider": 40},
+            "kernel_us": {},
+            "cpu_compute_nodes": 40,
+            "cpu_compute_share": 1.0,
+        },
+    )
+    run: dict = {}
+    with phase_detector.track_execution(run):
+        s = phase_detector.sess("person.onnx")
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+    status = phase_detector.execution_of(run)
+    assert status["gpu_fallback"] is True
+    assert status["cause"] == "nodes_on_cpu"
+    assert phase_detector._SESS_CACHE == {}
+
+
+def test_a_person_session_that_cannot_be_created_leaves_no_trace_folder(
+    monkeypatch, tmp_path
+):
+    from video_grouper.inference import ball_detector, phase_detector
+
+    made = []
+    real = ball_detector.placement_session_options
+
+    def options():
+        opts = real()
+        made.append(opts)
+        return opts
+
+    def refuse(*_a, **_k):
+        raise RuntimeError("bad model")
+
+    monkeypatch.setattr(ball_detector, "placement_session_options", options)
+    monkeypatch.setattr(
+        phase_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", refuse)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    with pytest.raises(RuntimeError, match="bad model"):
+        phase_detector.sess(str(tmp_path / "person.onnx"))
+    from pathlib import Path
+
+    assert made and made[0] is not None
+    assert not Path(made[0].profile_file_prefix).parent.exists()
+
+
+@pytest.mark.parametrize("failure", ["unreadable", "too_short"])
+def test_a_person_session_that_never_runs_gives_back_its_trace_folder(
+    monkeypatch, tmp_path, failure
+):
+    """The video could not be read, or was too short to sample: the session made
+    for it never ran, so its profiling folder is deleted and the session is not
+    kept (the next recording's fresh one reads its placement)."""
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    from video_grouper.inference import ball_detector, phase_detector
+
+    made = []
+    real = ball_detector.placement_session_options
+
+    def options():
+        opts = real()
+        made.append(opts)
+        return opts
+
+    session = MagicMock()
+    session.get_providers.return_value = [
+        "DmlExecutionProvider",
+        "CPUExecutionProvider",
+    ]
+    session.end_profiling.return_value = ""
+    model = tmp_path / "person.onnx"
+    model.write_bytes(b"x" * 1_000_001)
+    monkeypatch.setattr(ball_detector, "placement_session_options", options)
+    monkeypatch.setattr(
+        phase_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+
+    def curve(*_a):
+        if failure == "unreadable":
+            raise OSError("cannot open the video")
+        return [], [], 0.0  # nothing sampled
+
+    monkeypatch.setattr(phase_detector, "player_curve", curve)
+    monkeypatch.setattr(
+        phase_detector, "whistle_blasts", lambda *_a: ([], [], 16000, [])
+    )
+    monkeypatch.setattr(phase_detector, "ball_restarts", lambda *_a: ([], None))
+    try:
+        phase_detector.compute_signals(
+            str(tmp_path / "game.mp4"), None, 0, None, 12.0, person_model=str(model)
+        )
+    except OSError:
+        assert failure == "unreadable"
+    assert made and made[0] is not None
+    assert not Path(made[0].profile_file_prefix).parent.exists()
+    assert phase_detector._SESS_CACHE == {}
+
+
+def test_a_shared_person_session_keeps_its_trace_while_another_caller_holds_it(
+    monkeypatch, tmp_path
+):
+    """Two callers hold the cached session; the first's video cannot be read.
+    The session is not released under the second, whose first run then reads
+    the placement (a CPU-only run with DirectML registered is a fallback)."""
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    from video_grouper.inference import ball_detector, phase_detector
+
+    made = []
+    real = ball_detector.placement_session_options
+
+    def options():
+        opts = real()
+        made.append(opts)
+        return opts
+
+    session = MagicMock()
+    session.get_providers.return_value = [
+        "DmlExecutionProvider",
+        "CPUExecutionProvider",
+    ]
+    session.get_inputs.return_value = [MagicMock(name="input")]
+    session.run.return_value = [np.zeros((1, 0, 6), np.float32)]
+    placement = {
+        "nodes": {"CPUExecutionProvider": 30},
+        "kernel_us": {},
+        "cpu_compute_nodes": 30,
+        "cpu_compute_share": 1.0,
+    }
+    monkeypatch.setattr(ball_detector, "placement_session_options", options)
+    monkeypatch.setattr(ball_detector, "node_placement", lambda _s: placement)
+    monkeypatch.setattr(
+        phase_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    model = str(tmp_path / "person.onnx")
+
+    first = phase_detector.borrow_session(model)
+    second = phase_detector.borrow_session(model)
+    assert first is second
+    phase_detector.return_session(first)  # its video could not be read
+    trace_dir = Path(made[0].profile_file_prefix).parent
+    assert trace_dir.exists()
+    assert phase_detector._SESS_CACHE == {model: second}
+
+    run: dict = {}
+    token = phase_detector._RUN.set(run)
+    try:
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), second)
+    finally:
+        phase_detector._RUN.reset(token)
+    phase_detector.return_session(second)
+    status = phase_detector.execution_of(run)
+    assert status["gpu_fallback"] is True and status["cause"] == "nodes_on_cpu"
+    assert not trace_dir.exists()
+
+
+def test_detection_without_onnx_runtime_names_the_fix(monkeypatch, tmp_path):
+    """No ONNX Runtime build installed (a plain Windows `pip install .`): the app
+    still imports, and making a session raises an error naming the extras,
+    never a silent fallback."""
+    import builtins
+
+    from video_grouper.inference import phase_detector, providers
+
+    real_import = builtins.__import__
+
+    def no_ort(name, *a, **k):
+        if name == "onnxruntime" or name.startswith("onnxruntime."):
+            raise ImportError("No module named 'onnxruntime'")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_ort)
+    stand_in = providers.import_onnxruntime()
+    monkeypatch.setattr(builtins, "__import__", real_import)
+    monkeypatch.setattr(phase_detector, "ort", stand_in)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    with pytest.raises(providers.OnnxRuntimeMissing) as err:
+        phase_detector.sess(str(tmp_path / "person.onnx"))
+    assert "soccer-cam[directml]" in str(err.value)
+    assert "soccer-cam[cuda]" in str(err.value)

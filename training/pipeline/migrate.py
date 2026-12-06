@@ -9,10 +9,10 @@ What it does:
 4. Optionally moves pack files to per-game directories
 
 Usage:
-    uv run python -m training.pipeline.migrate
-    uv run python -m training.pipeline.migrate --dry-run
-    uv run python -m training.pipeline.migrate --games flash__2024.06.01_vs_IYSA_home
-    uv run python -m training.pipeline.migrate --move-packs
+    uv run --no-sync python -m training.pipeline.migrate
+    uv run --no-sync python -m training.pipeline.migrate --dry-run
+    uv run --no-sync python -m training.pipeline.migrate --games flash__2024.06.01_vs_IYSA_home
+    uv run --no-sync python -m training.pipeline.migrate --move-packs
 """
 
 import argparse

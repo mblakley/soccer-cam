@@ -7,6 +7,142 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-05: Windows ships ONNX Runtime with DirectML; CUDA for NVIDIA becomes an add-on
+
+Closes the pending entry "2026-12-04 (pending): A GPU runtime for the Windows installer" with
+option B, as a first step.
+
+**Context.** The installer bundled onnxruntime-gpu: the CUDA provider without the CUDA libraries it
+loads, and no DirectML. Every customer PC ran every model on the CPU, NVIDIA included. On this
+laptop the installed service logged `field_outline ... provider=CPUExecutionProvider` (2026-12-03),
+from the same loader ball detection uses. Two model paths also hard-coded one provider: the field
+outline asked only for CUDA and the phase model only for DirectML.
+
+**Decision.**
+- **Windows depends on onnxruntime-directml 1.24.4** (`sys_platform == 'win32'`); Linux and Docker
+  keep onnxruntime-gpu. The `<1.25` ceiling from 2026-12-04 stays on both. The two builds cannot be
+  installed together.
+- **One provider list for every model session** (`video_grouper/inference/providers.py`): one GPU
+  provider (CUDA if offered, else DirectML), then the CPU. Never two GPU providers: ONNX Runtime
+  1.24.4 refuses DirectML combined with another GPU provider ("DML EP can only be used with CPU
+  EPs") and then retries on the CPU alone. DirectML is asked for the high-performance hardware GPU
+  (`performance_preference=high_performance`, `device_filter=gpu`); by default it takes adapter 0,
+  which on a laptop with both an integrated and a discrete GPU is usually the integrated one.
+- **Any `device` but `cpu` asks for the GPU** in the ball and field steps. Before, only values
+  starting with `cuda` or `gpu` did, so `device = dml` silently meant the CPU. `device = cpu` now
+  holds for licensed models too (they always asked for the GPU before).
+- **A CPU fallback of the field outline or phase model is reported, not fatal.** On a customer's
+  PC the recording must still be processed, only slower, but a log line is not enough. Each
+  session's providers are checked at creation and after every run, including one that raises:
+  ONNX Runtime's Python `run` moves a session whose GPU provider failed to the CPU and retries
+  without raising, on any run. The status is kept per recording, not per model: the cached phase
+  session is shared with game-start detection, so each call records what its own runs saw.
+  Game-start detection (the phase detector run to find kickoff, and its re-runs for a late start
+  or early end) is unchanged by this: a fallback there is logged when the session is made and
+  after the run that lost the GPU, as for every session, and the cached session it shares is
+  dropped, so the pipeline's phase step of the same recording runs on a fresh session and
+  reports where that ran. Giving game-start detection its own record and alert needs its decodes
+  ordered against the phase step's, which is game-start control-flow work outside this change.
+  A fallback is alerted even when its record cannot be written.
+  The result goes into the step's output (`field_polygon.json`,
+  `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
+  detection), and into one alert per cause (the cause is part of the key: a GPU provider that
+  never started, one ONNX Runtime reset during a run, and one whose nodes ran on the CPU are
+  three alerts). As for ball detection, the first inference's node placement is read too: a GPU
+  provider can stay registered while most of the compute runs on the CPU, which is a fallback
+  (more than half the compute nodes, the same threshold for every model). That threshold is a
+  node-count heuristic, not a measure of work: CPU shape and copy nodes are left out, and a fused
+  GPU partition counts as one node, so a model whose few uncounted CPU operators do most of the
+  work can pass, and two small CPU nodes beside one large fused GPU partition are flagged. It is
+  for the case seen in practice, a GPU provider that is registered but runs nothing or almost
+  nothing; both edges are pinned by tests. A cached phase session that lost its GPU, or whose
+  run raised (a GPU removed or reset under DirectML fails every later run of that session), is
+  dropped, so the next recording gets a fresh one; so is one whose CPU rebuild failed after a
+  GPU failure (ONNX Runtime then reports no providers at all, read as a fallback, and the run's
+  own error is the one raised), and one made for a video that could not be read or sampled (its
+  profiling folder is deleted, but only once no other caller holds the shared session: callers
+  borrow and return it, so one that is about to run still reads its placement). Ball detection reports a fallback seen before a run that then
+  raised. The phase step writes, saves and pushes its phases first and alerts last (in a
+  `finally`, so a decode that raised is reported too): an alert waits on the network, and the
+  step does not hold its phases back for it. The field step does the same: its polygon is
+  written and in the manifest before the alert, so a cancel during the alert keeps it. An alert is bounded as a whole (30 s: a server
+  that trickles its answer must not hold the step or a shutdown), and one that failed, timed
+  out or was cancelled leaves its cause unmarked, so a later run sends it.
+- **No ONNX Runtime fails loudly.** On Windows ONNX Runtime is not a base dependency: its
+  DirectML and CUDA builds cannot be installed together, so it comes from uv's default group, the
+  `directml` extra or the `cuda` extra. A plain `pip install .` on Windows therefore has none.
+  The app still starts, and the first detection session raises an error naming the fix
+  (`soccer-cam[directml]` or `soccer-cam[cuda]`); nothing falls back silently.
+- **Phase-model inference is serialized.** The cached person-model session is shared by the
+  pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
+  at a time per session (the CPU provider did not care).
+- **The installer build fails** if the bundle has no `DirectML.dll`, carries the CUDA provider, or
+  its frozen service does not report DirectML as available with `DirectML.dll` loading
+  (`SoccerCamService.exe --onnx-runtime-report`). An upgrade removes the retired CUDA and TensorRT
+  provider DLLs (313 MB), all or nothing: both are renamed aside, then deleted. If either cannot be
+  moved, both are kept, the upgrade goes on and leaves a note; the DirectML build neither lists
+  nor loads them (checked with both in its folder), so they only cost disk space, while aborting
+  would leave the service down.
+- **Training keeps CUDA, on purpose and loudly.** On Windows the DirectML build now comes from a
+  default dependency group, and the CUDA build from the `cuda` extra, which uv refuses to install
+  with it. The GPU server's training checkouts sync with
+  `uv sync --no-default-groups --group dev --extra cuda`. A plain `uv sync`, or a plain `uv run`
+  (which syncs first), would swap CUDA for DirectML there (checked with `--dry-run` on a CUDA
+  environment), so the server's scheduled tasks start with `uv run --no-sync`, the training worker
+  starts training with its own interpreter, and every command the training tools print or document
+  (repair commands, usage lines) says `uv run --no-sync`; a repository test keeps it that way. Labeling
+  (`label_job`, the distributed worker, the `label` task) refuses to run unless CUDA is offered and
+  active, and stops if a run moves its session off CUDA, so a swap stops labeling instead of
+  quietly moving it to DirectML or the CPU. An environment with two ONNX Runtime builds (for
+  example `pip install ".[cuda,directml]"`) is refused before the first session, labeling
+  included. The eval and dump tools run
+  PyTorch, and the field-outline export/eval tools ask for the CPU, so the switch does not touch
+  them. The release gate's chains go through the product step and its runner already refuses a
+  provider other than CUDA.
+- The CPU-fallback reporting (2026-12-04) covers DirectML too, and now also reports a runtime
+  that offers no GPU provider at all when a GPU was wanted (before, a CPU-only onnxruntime build
+  ran on the CPU without a banner; no reason for that was recorded). A PC whose only
+  adapter is the Microsoft Basic Render Driver (software) is reported as CPU: the DirectML provider
+  rejects that adapter ("Specified display adapter handle is invalid", tried on this laptop) and
+  ONNX Runtime falls back to the CPU at session creation.
+- **Docker on Linux is fixed in a follow-up.** The onnxruntime-gpu Linux wheel has no cuDNN, cuFFT
+  or cuRAND and the image installs none: in the published image, loading the CUDA provider fails
+  with `libcurand.so.10: cannot open shared object file`, so detection runs on the CPU.
+
+**Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
+one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).
+Measured on the shipped heatmap model (EXP-DEV-2):
+
+| machine | as installed (CPU) | DirectML | CUDA |
+|---|---|---|---|
+| Iris Xe laptop (i7-1270P), s per detected frame | 26.2 | 4.9 | n/a |
+| GTX 1060, s per tile (product tile) | 2.44 (i5-7600K CPU) | 0.49 | 0.29 |
+
+Under sustained load (EXP-DEV-6, Iris Xe, 180 s per runtime) DirectML ran 5.5x the CPU provider
+with CPU use at 23% against 59%, and the PC stayed responsive: 0.8% of 60 Hz CPU-side ticks were
+late, against 17% on the CPU provider. OpenVINO was 1.35x DirectML there, but compiled for 18 s
+first and delayed other GPU work more, so it stays a later add-on.
+
+DirectML takes about 1.6-1.7x CUDA's time for inference on the 1060 (hn4 above; B: 2,860 against
+1,755 ms per 60-tile frame, EXP-BALL-74). End to end the gap is smaller, because decode and tiling
+are the same either way. Customers never had the CUDA speed: the bundle could not load it.
+
+**Next (not in this change).**
+- **CUDA on NVIDIA PCs as an add-on.** The DirectML build loads the CUDA provider DLL as a plugin
+  execution provider: `register_execution_provider_library` succeeded on this laptop with CUDA 12 /
+  cuDNN 9 DLLs on the path. The NVIDIA device itself is untested. Needs one GTX 1060 run once the
+  GPU server is free. Then an NVIDIA PC downloads the provider plus CUDA 12.9 / cuDNN 9.5.1 (option
+  D) and prefers it.
+- **OpenVINO on Intel GPUs** stays a later add-on (EXP-DEV-6: 1.35x DirectML on Iris Xe, 18 s
+  first compile). It needs openvino
+  2025.4.x exactly with onnxruntime-openvino 1.24.1, adds about 236 MB, and helps Intel only.
+- Plan per vendor and device: `.claude/plans/hardware-acceleration/PLAN.md`.
+
+**Rejected for now.**
+- Bundling the CUDA libraries for everyone (A): +1.3 GB per install, NVIDIA only.
+- Two installers: one bundle with the plugin route covers it.
+- Install-time selection between ONNX Runtime builds: the same, with more ways to fail.
+
 ## 2026-12-05: Signing keys and worker capabilities come from the release
 
 **Context.** `save_config` writes every default to `config.ini`. That froze `[TTT]
@@ -2068,8 +2204,8 @@ GT-derived: kickoff `<15s` ⇒ start-truncated; end `>fulldur−15s` ⇒ end-tru
 **Decision:** mass_tile.py supports `--remote` mode. Laptop reads video from network share, tiles locally, writes tiles to server's D: via share. Lock files (`.locks/{game_id}.lock`) prevent both machines from tiling the same game. 2-hour stale lock timeout.
 **Trade-off:** Network I/O (~100 MB/s gigabit) is slower than local D: for video reads, but it's free CPU cycles. H.264 decode is CPU-bound anyway.
 **Commands:**
-- Server: `uv run python -m training.data_prep.mass_tile`
-- Laptop: `uv run python -m training.data_prep.mass_tile --remote \\192.168.86.152\video \\192.168.86.152\training`
+- Server: `uv run --no-sync python -m training.data_prep.mass_tile`
+- Laptop: `uv run --no-sync python -m training.data_prep.mass_tile --remote \\192.168.86.152\video \\192.168.86.152\training`
 
 ## 2026-03-31: Use YOLO26 for v3 training (upgrade from YOLO11)
 

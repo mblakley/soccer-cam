@@ -30,6 +30,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -38,15 +40,23 @@ from pydantic import BaseModel, field_validator
 # Top-level import: pulls in onnxruntime/cv2. In a bundle without the inference
 # stack importing this module fails and register_steps' try/except omits the
 # step — the intended behaviour (same as detect).
+from video_grouper.inference.ball_detector import (
+    discard_placement_trace,
+    node_placement,
+    placement_session_options,
+)
 from video_grouper.inference.field_detector import (
     _infer_keypoints,
     aggregate_keypoints,
     build_field_polygon,
     create_field_session,
+    field_session_status,
 )
+from video_grouper.inference.providers import active_providers
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps import gpu_fallback
 from video_grouper.pipeline.steps.licensed_model import build_secure_loader_session
 
 logger = logging.getLogger(__name__)
@@ -109,6 +119,7 @@ def _detect_field_polygon(
     sample_frames: int,
     min_confident_frames: int = 1,
     fallback_to_best: bool = True,
+    after_run: Callable[[], None] | None = None,
 ) -> tuple[list[list[float]], float] | None:
     """Sample frames, aggregate keypoints per index, return (polygon, mean_score).
 
@@ -146,9 +157,14 @@ def _detect_field_polygon(
                 continue
             if frame is None:
                 continue
-            per_frame.append(
-                _infer_keypoints(frame.to_ndarray(format="bgr24"), session)
-            )
+            try:
+                kp = _infer_keypoints(frame.to_ndarray(format="bgr24"), session)
+            finally:
+                # ONNX Runtime moves a session whose GPU provider failed to the
+                # CPU and retries without raising, on any run: check after each.
+                if after_run is not None:
+                    after_run()
+            per_frame.append(kp)
     finally:
         container.close()
 
@@ -180,6 +196,18 @@ def _detect_field_polygon(
     return ([[float(x), float(y)] for x, y in polygon], mean_score)
 
 
+def _session_status(
+    session: Any,
+    use_gpu: bool,
+    reset_during_run: bool = False,
+    placement: dict | None = None,
+) -> dict | None:
+    """Where the field session runs, or ``None`` for a stand-in without providers."""
+    if not callable(getattr(session, "get_providers", None)):
+        return None
+    return field_session_status(session, use_gpu, reset_during_run, placement)
+
+
 class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
     name = "field_detect"
     config_model = FieldDetectStepConfig
@@ -193,10 +221,32 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
         cfg = self.config
         in_path = Path(cast(str, manifest.get("input_path")))
 
-        use_gpu = cfg.device.startswith(("cuda", "gpu"))
+        use_gpu = cfg.device.strip().lower() != "cpu"
+        # Which provider ran each node of the first inference: a GPU provider
+        # can stay registered while the nodes run on the CPU.
+        opts = placement_session_options() if use_gpu else None
+        try:
+            return await self._run(manifest, ctx, in_path, use_gpu, opts)
+        finally:
+            discard_placement_trace(opts)
+
+    async def _run(
+        self,
+        manifest: PipelineManifest,
+        ctx: StepContext,
+        in_path: Path,
+        use_gpu: bool,
+        opts,
+    ) -> bool:
+        cfg = self.config
         if cfg.model_path:
             session = await asyncio.to_thread(
-                create_field_session, Path(cfg.model_path), use_gpu
+                partial(
+                    create_field_session,
+                    Path(cfg.model_path),
+                    use_gpu,
+                    sess_options=opts,
+                )
             )
             source = "model_path"
         elif cfg.model_key:
@@ -207,47 +257,79 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
                 cfg.field_detect_channel,
                 cfg.field_detect_pipeline_version,
                 ctx,
+                use_gpu,
+                opts,
             )
             source = "model_key"
         else:
             path = await self._fetch_public_model(ctx)
-            session = await asyncio.to_thread(create_field_session, path, use_gpu)
+            session = await asyncio.to_thread(
+                partial(create_field_session, path, use_gpu, sess_options=opts)
+            )
             source = "public"
 
-        result = await asyncio.to_thread(
-            _detect_field_polygon,
-            str(in_path),
-            session,
-            cfg.field_score_threshold,
-            cfg.field_min_keypoints,
-            cfg.field_sample_frames,
-            cfg.field_min_confident_frames,
-            cfg.field_fallback_to_best,
-        )
-        if result is None or len(result[0]) != 10:
-            raise RuntimeError(
-                "field_detect: the field-outline model could not produce the required "
-                "10-point field polygon. Check the recording and field model."
-            )
-        polygon, mean_score = result
+        status = _session_status(session, use_gpu)
+        placement: dict | None = None
+        placed = opts is None
 
-        polygon_path = in_path.with_name("field_polygon.json")
-        payload = {
-            "polygon": polygon,
-            "source": source,
-            "mean_score": round(mean_score, 4),
-        }
-        with open(polygon_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f)
-        logger.info(
-            "field_detect: %d-point polygon (source=%s, mean_score=%.2f) -> %s",
-            len(polygon),
-            source,
-            mean_score,
-            polygon_path,
-        )
-        manifest.put("field_polygon_path", str(polygon_path))
-        return True
+        def after_run() -> None:
+            nonlocal status, placement, placed
+            if status is None:
+                return
+            changed = active_providers(session) != status["providers"]
+            if not placed:
+                placed = True
+                placement = node_placement(session)  # ends profiling
+            elif not changed:
+                return
+            status = _session_status(
+                session, use_gpu, reset_during_run=changed, placement=placement
+            )
+
+        try:
+            result = await asyncio.to_thread(
+                _detect_field_polygon,
+                str(in_path),
+                session,
+                cfg.field_score_threshold,
+                cfg.field_min_keypoints,
+                cfg.field_sample_frames,
+                cfg.field_min_confident_frames,
+                cfg.field_fallback_to_best,
+                after_run,
+            )
+            if result is None or len(result[0]) != 10:
+                raise RuntimeError(
+                    "field_detect: the field-outline model could not produce the "
+                    "required 10-point field polygon. Check the recording and field "
+                    "model."
+                )
+            polygon, mean_score = result
+
+            polygon_path = in_path.with_name("field_polygon.json")
+            payload = {
+                "polygon": polygon,
+                "source": source,
+                "mean_score": round(mean_score, 4),
+            }
+            if status is not None:
+                payload["execution"] = status
+            with open(polygon_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            logger.info(
+                "field_detect: %d-point polygon (source=%s, mean_score=%.2f) -> %s",
+                len(polygon),
+                source,
+                mean_score,
+                polygon_path,
+            )
+            manifest.put("field_polygon_path", str(polygon_path))
+            return True
+        finally:
+            # Where the model ran: reported after the polygon is written and
+            # published (an alert waits on the network, and a cancel during it
+            # must not lose a finished polygon), and also when the run raised.
+            await gpu_fallback.report(ctx, "field", status, ctx.group_dir.name)
 
     async def _fetch_public_model(self, ctx: StepContext) -> Path:
         """The public model's cached path, downloading and verifying it once."""

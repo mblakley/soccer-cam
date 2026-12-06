@@ -177,6 +177,9 @@ type = ball_detect
 # ball_class = 0
 # model_key = ball_detection
 # model_path = /path/to/model.onnx
+# device: any value but cpu uses the GPU the installed runtime offers (DirectML on
+# Windows, CUDA on Linux); cpu forces the CPU. Keep notes off the value line: the
+# whole rest of the line is the value.
 # device = cuda:0
 # detect_confidence = 0.45
 

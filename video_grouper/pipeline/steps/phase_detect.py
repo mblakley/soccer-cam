@@ -32,10 +32,16 @@ from pydantic import BaseModel
 # at module top). In a bundle without the inference stack importing this module
 # fails and register_steps' try/except omits the step — same pattern as
 # field_detect / ball_detect.
-from video_grouper.inference.phase_detector import PersonModelUnavailable, detect_phases
+from video_grouper.inference.phase_detector import (
+    PersonModelUnavailable,
+    detect_phases,
+    execution_of,
+    track_execution,
+)
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps import gpu_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -106,53 +112,71 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         polygon_path = cast(str, manifest.get("field_polygon_path"))
         polygon = await asyncio.to_thread(_load_polygon, polygon_path)
 
+        # This recording's own record of where the person model ran: the cached
+        # session is shared with game-start detection, so not a per-model status.
+        run: dict = {}
+
+        def detect() -> dict | None:
+            with track_execution(run):
+                return detect_phases(
+                    str(in_path),
+                    polygon,
+                    step=self.config.phase_step_seconds,
+                    person_model=self.config.model_path,
+                )
+
         try:
-            result = await asyncio.to_thread(
-                detect_phases,
-                str(in_path),
-                polygon,
-                step=self.config.phase_step_seconds,
-                person_model=self.config.model_path,
+            try:
+                result = await asyncio.to_thread(detect)
+                payload = _build_payload(result)
+            except PersonModelUnavailable:
+                # No person model resolvable (not bundled, not configured). The
+                # player-on-field curve is the detector's backbone, so there is no
+                # meaningful result — record an ok=false artifact rather than fail
+                # the pipeline, so downstream steps and the non-empty-output
+                # contract still hold. (field_detect degrades the same way.)
+                logger.warning(
+                    "phase_detect: no YOLO person model available; writing ok=false phases artifact. "
+                    "Set [PIPELINE] phase_detect model_path or install the bundled person model."
+                )
+                payload = {
+                    "ok": False,
+                    "source": "phase_fused",
+                    "times": {},
+                    "reasons": ["no_person_model"],
+                }
+            status = execution_of(run)
+            if status is not None:
+                payload["execution"] = status
+
+            phases_path = in_path.with_name("phases.json")
+            with open(phases_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            manifest.put("phases_path", str(phases_path))
+
+            # Persist to the group state for the later TTT push (S2). Best-effort:
+            # the canonical artifact is phases.json + the manifest entry above.
+            await asyncio.to_thread(self._persist_to_state, ctx, payload)
+
+            # S2: push the trimmed-time boundaries to the recording's TTT game session
+            # (looked up by the group dir). Best-effort + non-fatal; skips cleanly for
+            # community installs (TTT disabled) or recordings with no TTT session.
+            await self._push_to_ttt(ctx, payload)
+
+            logger.info(
+                "phase_detect: ok=%s times=%s -> %s",
+                payload["ok"],
+                payload.get("times"),
+                phases_path,
             )
-            payload = _build_payload(result)
-        except PersonModelUnavailable:
-            # No person model resolvable (not bundled, not configured). The
-            # player-on-field curve is the detector's backbone, so there is no
-            # meaningful result — record an ok=false artifact rather than fail
-            # the pipeline, so downstream steps and the non-empty-output
-            # contract still hold. (field_detect degrades the same way.)
-            logger.warning(
-                "phase_detect: no YOLO person model available; writing ok=false phases artifact. "
-                "Set [PIPELINE] phase_detect model_path or install the bundled person model."
+            return True
+        finally:
+            # Where the person model ran: a CPU fallback is reported, not fatal.
+            # After the phases are written, saved and pushed (an alert waits on
+            # the network), and also when the decode raised.
+            await gpu_fallback.report(
+                ctx, "phase", execution_of(run), ctx.group_dir.name
             )
-            payload = {
-                "ok": False,
-                "source": "phase_fused",
-                "times": {},
-                "reasons": ["no_person_model"],
-            }
-
-        phases_path = in_path.with_name("phases.json")
-        with open(phases_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f)
-        manifest.put("phases_path", str(phases_path))
-
-        # Persist to the group state for the later TTT push (S2). Best-effort:
-        # the canonical artifact is phases.json + the manifest entry above.
-        await asyncio.to_thread(self._persist_to_state, ctx, payload)
-
-        # S2: push the trimmed-time boundaries to the recording's TTT game session
-        # (looked up by the group dir). Best-effort + non-fatal; skips cleanly for
-        # community installs (TTT disabled) or recordings with no TTT session.
-        await self._push_to_ttt(ctx, payload)
-
-        logger.info(
-            "phase_detect: ok=%s times=%s -> %s",
-            payload["ok"],
-            payload.get("times"),
-            phases_path,
-        )
-        return True
 
     @staticmethod
     def _persist_to_state(ctx: StepContext, payload: dict) -> None:

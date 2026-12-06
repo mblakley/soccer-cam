@@ -424,10 +424,12 @@ def test_execution_status_cpu_requested_is_not_a_fallback(monkeypatch):
     assert st["gpu_fallback"] is False and st["requested_gpu"] == []
 
 
-def test_execution_status_cpu_only_build_is_not_a_fallback(monkeypatch):
+def test_execution_status_cpu_only_build_is_reported(monkeypatch):
+    """A GPU wanted from a runtime with no GPU provider runs on the CPU: say so."""
     bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
     st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
-    assert st["gpu_fallback"] is False
+    assert st["gpu_fallback"] is True and st["requested_gpu"] == []
+    assert "no GPU provider" in st["warning"]
 
 
 def test_execution_status_directml_dropped_has_no_nvidia_name(monkeypatch):
@@ -763,7 +765,7 @@ def test_detect_ends_profiling_when_detection_fails(tmp_path, monkeypatch):
 def _step_setup(tmp_path, monkeypatch, ball_detect, fake_run, fake_open=None):
     import json
 
-    async def default_open(self, ctx, opts=None):
+    async def default_open(self, ctx, opts=None, use_gpu=True):
         return object(), {"source": "path", "path": "m.onnx"}
 
     monkeypatch.setattr(ball_detect, "_alerted", set())
@@ -877,7 +879,7 @@ async def test_step_removes_the_trace_folder_when_the_model_fails_to_load(
     (tmp_path / "tmp").mkdir()
     folders = []
 
-    async def failing_open(self, ctx, opts=None):
+    async def failing_open(self, ctx, opts=None, use_gpu=True):
         folders.append(Path(opts.profile_file_prefix).parent)
         raise RuntimeError("licence denied")
 
@@ -893,7 +895,7 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
 
     seen = []
 
-    async def open_model(self, ctx, opts=None):
+    async def open_model(self, ctx, opts=None, use_gpu=True):
         seen.append(opts)
         return object(), {"source": "path", "path": "m.onnx"}
 
@@ -914,3 +916,95 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
     )
     assert await step.run(m, StepContext(group, None, tmp_path))
     assert seen == [None, False]
+
+
+def test_detect_reports_a_fallback_seen_before_the_run_raised(tmp_path, monkeypatch):
+    """ONNX Runtime moved the session to the CPU, then the run failed before the
+    first progress report: the fallback is still reported, and the run's own
+    error is the one raised."""
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    sess = _ProfiledSession([CUDA, CPU])
+
+    def reset_then_fail(*a, **k):
+        sess.providers = [CPU]
+        raise RuntimeError("decode failed")
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", reset_then_fail)
+    seen: list = []
+    with pytest.raises(RuntimeError, match="decode failed"):
+        _run_detect(ball_detect, tmp_path, sess, seen.append)
+    assert [s["gpu_fallback"] for s in seen] == [True]
+
+
+def test_detect_does_not_report_a_failed_run_on_the_gpu(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    sess = _ProfiledSession([CUDA, CPU])
+
+    def fail(*a, **k):
+        raise RuntimeError("decode failed")
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", fail)
+    seen: list = []
+    with pytest.raises(RuntimeError, match="decode failed"):
+        _run_detect(ball_detect, tmp_path, sess, seen.append)
+    assert seen == []
+
+
+def test_the_placement_rule_is_a_node_count(monkeypatch):
+    """The threshold counts nodes, not work (``providers.MAX_CPU_COMPUTE_SHARE``):
+    both known edges are pinned here so a change to the rule is deliberate."""
+    bd = _gpu_build(monkeypatch, available=(DML, CPU))
+    session = _ProvidersSession([DML, CPU])
+    # Most of the work in CPU operators the count leaves out (say GridSample),
+    # beside one GPU node: not flagged.
+    heavy_uncounted_cpu = _placement({DML: 1, CPU: 6}, 0)
+    assert (
+        bd.execution_status(session, placement=heavy_uncounted_cpu)["gpu_fallback"]
+        is False
+    )
+    # Two small CPU convolutions beside one large fused GPU partition: flagged.
+    small_cpu_beside_fused_gpu = _placement({DML: 1, CPU: 2}, 2)
+    assert (
+        bd.execution_status(session, placement=small_cpu_beside_fused_gpu)[
+            "gpu_fallback"
+        ]
+        is True
+    )
+    # Exactly half is not more than half.
+    assert (
+        bd.execution_status(session, placement=_placement({DML: 2, CPU: 2}, 2))[
+            "gpu_fallback"
+        ]
+        is False
+    )
+
+
+def test_detect_reads_the_placement_before_a_failed_run_is_reported(
+    tmp_path, monkeypatch
+):
+    """CUDA stays registered, the first frame's nodes ran on the CPU, then the
+    run raised before any progress report: the trace is read, not discarded,
+    and the fallback is reported."""
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    trace = _trace(tmp_path, [(CPU, "Conv", 100)] * 3)
+    sess = _ProfiledSession([CUDA, CPU], trace)
+
+    def fail(*a, **k):
+        raise RuntimeError("decode failed")
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", fail)
+    seen: list = []
+    with pytest.raises(RuntimeError, match="decode failed"):
+        _run_detect(ball_detect, tmp_path, sess, seen.append)
+    assert [s["gpu_fallback"] for s in seen] == [True]
+    assert seen[0]["placement"]["cpu_compute_nodes"] == 3
+    assert not trace.exists()

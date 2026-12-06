@@ -48,12 +48,14 @@ def acquire_licensed_model(
     pipeline_version: str | None,
     ctx: StepContext,
     session_options: Any = None,
+    use_gpu: bool = True,
 ) -> Any:
     """Acquire a licence + decrypted ONNX session through the entitlements port.
 
     Returns the loader's ``LoadedModel`` (``session``, ``model_key``,
     ``version``, ``tier``, ``provider``). ``pipeline_version`` defaults to this
     install's version. ``step_name`` only scopes the log/error messages.
+    ``use_gpu=False`` (the step's ``device = cpu``) keeps the session on the CPU.
     """
     from video_grouper.ball_tracking.model_cache import ModelCache, cache_dir
     from video_grouper.ball_tracking.secure_loader import SecureLoader
@@ -78,6 +80,7 @@ def acquire_licensed_model(
         channel=channel,
         pipeline_version=pipeline_version or app_pipeline_version(),
         **({"session_options": session_options} if session_options else {}),
+        **({} if use_gpu else {"use_gpu": False}),
     )
     logger.info(
         "%s: licensed %s v%s (%s, provider=%s)",
@@ -96,10 +99,18 @@ def build_secure_loader_session(
     channel: str | None,
     pipeline_version: str | None,
     ctx: StepContext,
+    use_gpu: bool = True,
+    session_options: Any = None,
 ) -> Any:
     """:func:`acquire_licensed_model`, returning just the ``InferenceSession``."""
     return acquire_licensed_model(
-        step_name, model_key, channel, pipeline_version, ctx
+        step_name,
+        model_key,
+        channel,
+        pipeline_version,
+        ctx,
+        session_options=session_options,
+        use_gpu=use_gpu,
     ).session
 
 

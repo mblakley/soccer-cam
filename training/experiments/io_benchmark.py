@@ -18,7 +18,7 @@ means) is a throughput/util proxy, NOT real detection training — we are gating
 the data pipeline, not learning.
 
 Run on the GPU server (CUDA local). Example:
-    uv run python -m training.experiments.io_benchmark \
+    uv run --no-sync python -m training.experiments.io_benchmark \
         --reolink-video "F:/Heat_2012s/2026.05.27 - vs Chili Vortex (away)/RecM09_...mp4" \
         --dahua-video   "F:/Flash_2013s/05.01.2024 - vs RNYFC (away)/flash-rnyfc-away-...mp4" \
         --out-dir G:/pipeline_work/test/v4_bench \
