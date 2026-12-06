@@ -1,6 +1,7 @@
 # Ball-in-frame system design
 
-*Draft 1, 2026-12-06. Design only: no code, no model, no gate arm is changed by this document.
+*Draft 2, 2026-12-06, reconciled with an independent second design (section 10). Design only:
+no code, no model, no gate arm is changed by this document.
 Code references are to `origin/main` at 62aea207 unless a branch is named.*
 
 ## Summary
@@ -8,7 +9,7 @@ Code references are to `origin/main` at 62aea207 unless a branch is named.*
 - **Objective.** Broadcast-style footage that follows the ball smoothly and continuously. The
   release metric is the share of active-play frames with the real ball inside the rendered
   frame (pass at 0.90 pooled over the three gate games). Smoothness, framing tightness and
-  staying inside the panorama are required co-metrics with limits declared before use.
+  showing at most a little black are required co-metrics with limits declared before use.
 - **Where the chain stands.** Detection finds the ball far more often than the camera shows it.
   Selection decides which object the camera follows, and it has no notion of *which object* a
   candidate belongs to. On the fit games the camera is on the ball's candidate but following
@@ -28,8 +29,14 @@ Code references are to `origin/main` at 62aea207 unless a branch is named.*
   5. players as supporting evidence and as the fallback target;
   6. a camera path solved offline for smoothness, with the ball's uncertainty region held
      inside the frame, widening before it ever jumps.
-- **First experiment** (section 7): three ceilings on a development benchmark of non-gate
-  games. It says whether association or detection caps the result before anything is built.
+- **First experiments** (section 7), both CPU and with no new code path in the product:
+  - E0: three ceilings on a development benchmark of four non-gate games. It says whether
+    association or detection caps the result before anything is built.
+  - E0b: one setting that removes the 60 m re-acquisition cap. A second, independent design
+    found that this cap can lock the track on a distractor, and it was reproduced here on a
+    synthetic clip.
+- **Second design.** Written without sight of this one. The two agree on the diagnosis and on
+  nearly all of the design. Section 10 lists the differences and what was kept.
 - **Gate integrity.** Nothing here was fitted to gate truth. Every number that shapes a
   parameter comes from non-gate games. A design that reaches the gate is a new pre-declared arm.
 
@@ -71,7 +78,8 @@ Quotes marked *(relayed 2026-12-06)* reached this design through the Orchestrato
 - **R6.** The framing changes only incrementally from the previous frame, within rate and
   acceleration limits (1, 5).
 - **R7.** When the ball's position is uncertain the view widens or holds. It does not jump (1).
-- **R8.** The output never shows pixels from outside the panorama.
+- **R8.** The output shows at most a little of the area outside the panorama: 5% of the frame
+  or less. Mark chose "Allow a little black" over none (relayed 2026-12-06).
 - **R9.** Selection and planning stay cheap on a laptop CPU. Today they take 0.03 h per game
   (EXP-DEV-5), and anything added states its cost (12).
 
@@ -112,8 +120,16 @@ Quotes marked *(relayed 2026-12-06)* reached this design through the Orchestrato
    `min(2.5 m × frames + 8 m, 60 m)` from where the track was lost is forbidden unless it lands
    in an out-of-bounds or aerial cone (`:723-752`). That is right when the track was on the
    ball. When the track was on a distractor more than 60 m from the ball, the same rule blocks
-   the direct way back. *The code permits this; whether it caused any miss is not yet
-   measured (experiment E0).*
+   the way back. The second design found this independently, and it was reproduced here on a
+   synthetic clip through the shipped `rerank` with `ball_select`'s settings (2026-12-06):
+
+   | Setting | Ball (p = .60) first selected |
+   |---|---|
+   | Shipped; a distractor (p = .30) held 80 m from the ball | After 90 steps on the distractor, once the ball had drifted to 62 m from it |
+   | `reacq_cap_max_m = 0`, same clip | At once |
+   | Shipped; distractor 40 m from the ball | At once |
+
+   *It is a mechanism, not yet a count: how many real misses it explains is measured in E0.*
 5. **The box detector looks outside the field.** B's band is a rectangle, so its candidates
    include the areas beside and behind the field, and they compete for the 20 places. The
    heatmap model never saw those areas. EXP-BALL-38 measured what exposing them does to this
@@ -254,12 +270,11 @@ go to it. The standard remedy is to track the objects first and choose the ball'
   A causal-only chain cannot recover from a wrong lock until evidence arrives, and a
   causal-only camera always trails the play. Looking ahead is how a broadcast operator leads
   it.
-- **Two invariants, checked.** A validator fails the chain (non-zero exit; CLAUDE.md task
-  rule 7)
-  if any consecutive pair of frames breaks either:
+- **Two invariants, checked.** A validator fails the chain (non-zero exit, per CLAUDE.md task
+  rule 7) if any consecutive pair of frames breaks either:
   - I1: the ball estimate's step is within the physical bound for its mode;
-  - I2: the framing's step is within the rate and acceleration limits, and the view is inside
-    the panorama.
+  - I2: the framing's step is within the rate and acceleration limits, and the view is within
+    the black limit (R8).
 - **Evidence is priced, not filtered.** The outline, player proximity and size are costs. The
   only hard rules are physics (I1) and the rules of play in section 4.5.
 
@@ -279,6 +294,7 @@ their own data, and are not comparable with this project's metric.
 | Ren, Orwell, Jones, Xu, BMVC 2004 | Ball motion as four phases: rolling, flying, in possession, out of play, with a transition graph; a line or a curve per phase | Phase and 3D position from several fixed cameras | The play-state model of section 4.5 and the modes of section 4.4 | yes |
 | Ren, Orwell, Jones, "Generating Ball Trajectory in Soccer Video Sequences" | Every moving object is tracked; each track gets a ball likelihood from its speed and how long it has lived; a look-back buffer with hysteresis relabels the past | Ball found on 46 to 48% of frames with no buffer, "nearly 80%" with a 50-frame look-back | Decide "which is the ball" per track with motion evidence, and revise backwards: section 4.5 | yes |
 | Maksai, Wang, Fua, CVPR 2016, arXiv:1511.06181 | One global optimisation over ball states (flying, rolling, in possession, not present). Second-order physics per state; "While the ball is in possession of a player, we do not impose any physics-based constraints. Instead, we require the presence of someone nearby." | Several calibrated cameras; better than its baselines on six datasets (reported as curves) | States with per-state physics; a held ball needs a player near it; a not-present state | yes (method), search (results) |
+| Vorobev, Prosvetov, Daou, 2025, arXiv:2506.07981 | One broadcast camera. Several hypotheses kept along each detection's viewing ray, with discrete states that include out of the pitch | Position accuracy at 0.5 m of 0.59 against 0.56 for the 2016 method above, at 53 frames per second | The single-camera precedent for depth along the ray in flight and for an out-of-play state. The second design builds on it (section 10) | search |
 | Yu et al., IEEE Trans. Multimedia 2006; Yan, Christmas, Kittler, PAMI 2008; Zhou et al., IEEE TMM 2015 | Candidates per frame → short tracks → one best path through a graph of tracks (shortest path or dynamic programming) | About 81% ball-location accuracy on broadcast video (Yu) | The two-level structure of section 4.5: tracks first, one path second | search |
 | Zhang, Li, Nevatia, CVPR 2008; Berclaz et al., PAMI 2011; Reid, IEEE TAC 1979 | Data association as min-cost network flow; K shortest paths; multiple hypothesis tracking | The standard formulations | Shortest path is the single-object case. Hypothesis trees are not needed offline | search |
 | Metzler and Pagel, MVA 2013 | One static wide camera; motion-based short tracks; fits a line (pass) or a parabola (cross) with a tolerance that grows with time for the neglected drag | 1,343 of 1,428 tracklets found, no false alarms; the fit splits when drag or spin bends the flight | The nearest published camera setup. Motion-based tracks drop parked balls by construction. A growing tolerance for flight | search |
@@ -335,12 +351,18 @@ panoramic camera. The parts are standard and the combination is this project's o
   every point, and a position for a ball in the air (section 4.4).
 - **In-field test.** In ground metres: inside the field rectangle, with a signed distance to
   the nearest line. It is a feature and a state input, never a filter (R4).
-- **For a customer.** Nothing new to enter. The outline comes from the field-outline model in
-  `field_detect`, or from clicking the 10 points in the outline editor when the model is not
-  confident (it found 3 of 10 points on one game in EXP-FIELD-1). Because the outline is
-  evidence and never a filter, an outline that is a little off costs accuracy, not the ball.
-  Open point: the field size is assumed. Its error scales all metres together, which the
-  speed limits tolerate but gravity does not (novel idea N3).
+- **For a customer.** Nothing new to enter.
+  - The outline comes from the field-outline model in `field_detect`. It needs 6 of the 10
+    points found with confidence and stops the chain otherwise
+    (`steps/field_detect.py:78`, `:161`). It found 3 of 10 on one game in EXP-FIELD-1.
+  - The manual route today is the 10-point editor in the annotation server
+    (`training/annotation_server.py:1953`). A customer-facing version is outside this design.
+  - Because the outline is evidence and never a filter, an outline that is a little off costs
+    accuracy, not the ball.
+  - Field size: assumed (95 × 60 m), with no entry asked of the customer. An error in it
+    scales all metres together. The speed cap has about 25% of headroom over youth kick
+    speeds for that. Gravity does not scale, so the flight fit estimates the scale as a
+    by-product, and replaces the assumption only if novel idea N3 passes its test.
 - **Check before use.** Geometry through the curved projection has already cost this project
   one bug class (DECISIONS' current state). The replacement is certified on non-gate games
   before any stage depends on it: field lines drawn through the model must lie on the painted
@@ -371,6 +393,7 @@ part and IMM is one ordinary way to run it.
 |---|---|---|
 | Ground | Constant velocity on the field plane with rolling deceleration | Ground position |
 | Air | Ballistic: a straight ground track slowing under air drag, height under g = 9.81 m/s² | A view ray. The image point leaves the ground outline while the ball is up |
+| Above the view | The air state carried on while the ball is over the top of the panorama | Nothing, and nothing is expected: coasting here is correct, not a miss (from the second design) |
 | Held or hidden | Moves with the carrier or stays put, at player speed at most | Often nothing |
 
 - **(a) Speed limit in metres.** The limit is a ground speed, converted to pixels by the
@@ -400,10 +423,10 @@ part and IMM is one ordinary way to run it.
 - **Gating.** A candidate joins a track only inside the predicted region (statistical gate)
   and inside the hard reach for the mode (I1).
 - **What is standard.** Phase-specific physics (a line for a rolling ball, a curve for a
-  flying one, no physics while a player has it) is established: sections 4.1 rows on Ren,
+  flying one, no physics while a player has it) is established: section 4.1's rows on Ren,
   Maksai and Metzler. Published 3D fits mostly use several cameras. From one camera the
   height of a single observation is ambiguous, and it is the fit over a whole flight that
-  resolves it, which is why E4 measures landing error before anything depends on it. The
+  resolves it, which is why E4a measures landing error before anything depends on it. The
   shipped code already has a launch cone and an out-of-bounds cone as bonuses on a
   position-only path. This replaces the bonuses with the model they approximate.
 - **Smallest test.** E4 in section 7.
@@ -456,8 +479,10 @@ gap:
 | Stopped in field | The ball stands still with players around it | Where it stopped | Free kick there |
 | Not in play | Outside the halves (`phase_detect` or human halves) | Not tracked | Kickoff |
 
-- While out, only candidates in the exit apron and at the restart spots are eligible. The rest
-  of the frame is not searched. Today the restart spots earn a bonus and everything else stays
+- The ball that goes out is followed as far as it travels. Continuity decides that, not the
+  apron: Mark labels the out-of-bounds ball "ball", and those frames are scored.
+- While out, a *new* track may take over only in the exit apron or at a restart spot. The rest
+  of the frame is not eligible. Today the restart spots earn a bonus and everything else stays
   eligible.
 - The ball that comes back may be a different ball. The model expects *a ball at the restart
   spot*, not the same object, which is how youth games with spare balls run.
@@ -480,8 +505,8 @@ per-candidate priors. The full path over tracks follows only if E1 clears its ba
 
 ### 4.6 Players
 
-- **Input.** Person boxes from the person model that `phase_detect` already ships, at about
-  2 Hz on the frame at reduced scale. Foot points become ground positions through the camera
+- **Input.** Person boxes from the person model that `phase_detect` already ships, run at
+  about 2 Hz on the frame at reduced scale (today it runs once every 12 s). Foot points become ground positions through the camera
   model. Boxes are inputs only, never training targets (constraint 11).
 - **Cost.** At most 0.25 h per game on the integrated-GPU laptop, the cap EXP-BALL-80 set.
 - **Three uses.**
@@ -511,9 +536,16 @@ pans and eased transitions, which is what an operator on a tripod produces. Subj
    to leave room ahead of the ball in its direction of travel.
 2. **Limits.** Pan, tilt and zoom speed and acceleration stay under the limits in section 4.9
    (I2).
-3. **Panorama.** The whole view footprint, computed with the renderer's own projection, lies
-   inside the source (R8). The intended top cap becomes an explicit setting, default 0.
+3. **Panorama.** At most 5% of the output frame may lie outside the source, on any frame
+   (R8), computed with the renderer's own projection. Mark chose "Allow a little black" over
+   none (relayed 2026-12-06). Today the top cap alone allows 8° of sky, and the steward
+   measured a median of 16 to 17% black on one game. The 5% limit tightens the 2026-07-10
+   choice (STATUS: the extreme corner "shows the honest black source edge") and needs a
+   DECISIONS entry when adopted.
 4. **Width.** Between the tightest and widest calibrated views (46° to 58° today).
+5. **One view.** The planner also solves the vertical framing that the renderer solves today
+   (`render.py::_solve_framing`), so the planned view is the rendered view and both metrics
+   are scored on the same path (from the second design).
 
 Inclusion is a penalised constraint, so an impossible moment degrades to "as close as the
 limits allow" and the solve never fails.
@@ -552,7 +584,10 @@ would execute (`_frame_view`), in angles, over active play.
 | S5 | Zoom | Rate in %/s (p99) and zoom reversals within 2 s | p99 ≤ 8 %/s; reversals ≤ baseline |
 | S6 | Jitter | p99 of frame-to-frame pan acceleration in output pixels | ≤ baseline |
 | S7 | Tightness | Median view width, and share of frames wider than 52° | median ≤ baseline + 2°; wide share ≤ baseline + 10 points |
-| S8 | Panorama | Share of frames with any output pixel outside the source | 0 |
+| S8 | Black | Share of the output frame outside the source, per frame | ≤ 5% on every frame; the share of frames with any black is reported |
+
+Mark's answer to these limits (relayed 2026-12-06): "Use the proposed numbers". For S8 he
+chose "Allow a little black"; 5% is the proposed size of "a little".
 
 **Baseline** is the current planner on the development benchmark, same games and frames.
 First reading, from the planner's commands on the two fit games (four halves, 129 min; the
@@ -572,6 +607,11 @@ These came from commands, not rendered views, and from a track with known wrong-
 **The rule is fixed now. The numbers are frozen in EXPERIMENTS once the baseline is recomputed
 on the benchmark with the renderer's view, before any new planner is scored.** The absolute
 limits (S1, S2, S5, S8) hold whatever the baseline says.
+
+Reported beside them, with no limit: tilt speed, the jitter measure of the second design (RMS
+of pan about its 1 s moving average), and how the path fares against the second design's
+stricter limits (max pan 30°/s, p95 12°/s, 2 reversals a minute). If Mark's side-by-side
+review rejects a passing path, the limits change by a dated decision, never by fitting.
 
 ### 4.10 Mark's suggestions
 
@@ -645,24 +685,54 @@ and hold behaviour, and in the product it could flag a game for a second look.
 - *Experiment:* on development games, how well it separates in-frame from out-of-frame
   seconds (area under the curve). Useful above 0.8.
 
+**N5. Time out of view gives the height** (from the second design). When a ball leaves the top
+of the panorama, the time until it comes back fixes its apex under gravity. With the exit ray
+that pins the arc after the fact, which is enough offline.
+- *Experiment:* on labelled flights that leave the top of the image, landing error with and
+  without the apex term. Useful if the median error falls by a quarter.
+
+**N6. The ball's shadow** (Mark's observation in EXP-BALL-40; from the second design). On
+sunny games the shadow's ground point and the ball's ray give the height directly.
+- *Experiment:* on one sunny development game, the share of labelled flight frames where a
+  shadow is found within 3 m of the predicted point. Worth building only above 50%.
+
 ---
 
 ## 6. The development benchmark
 
 Every design experiment runs here first. Only finalists reach the gate.
 
-- **Games.** Non-gate, not held out, Reolink 7680 × 2160, normal light, halves set by a
-  person. The two fit games (Fairport 05.30, BU15 06.07) plus two more training games at two
-  other venues. The Orchestrator names the two by a fixed rule (the most recent qualifying
-  games) before any score exists. No gate game and not Irondequoit 06.15.
+- **Games (fixed 2026-12-06, before any score exists).**
+
+  | Game | Why |
+  |---|---|
+  | `heat__2026.05.30_vs_Fairport_away` | Fit game of EXP-BALL-79 |
+  | `heat__2026.06.07_vs_BU15_-_Flaitz_away` | Fit game of EXP-BALL-79 |
+  | `heat__2026.06.10_vs_Lakefront_SC_away` | Most recent qualifying game |
+  | `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` | Second most recent qualifying game |
+
+  - Rule for the last two: the most recent games in `game_registry.json` that are not gate or
+    held-out games, are Reolink 7680 × 2160, have halves set by a person in `game.json`, and
+    are at a venue no other benchmark, gate or held-out game uses. Both picks were checked
+    against the registry and their `game.json` on 2026-12-06.
+  - One check is still owed before labelling: that the 06.08 field is not the 06.07 BU15
+    field (the data does not name venues; one frame from each settles it). If it is the same,
+    `heat__2026.06.07_vs_Lakefront_SC_home` replaces it.
+  - 06.08 is an artificial pitch with American-football markings (EXPERIMENTS), so it is the
+    hard one of the four. Per-game rows are always reported.
+  - Never used: the three gate games, Irondequoit 06.15, and their same-opponent siblings
+    `heat__2026.06.04_vs_Irondequoit_away` and `heat__2026.05.27_vs_Chili_Vortex_away` (the
+    second design's guard, adopted).
 - **Truth.** 200 frames per game, time-uniform over active play with a fixed seed, labelled in
   the far-ball labeller with no hint as ball, not visible or out of play:
   `render_gate truth-set --n 200 --seed 0`, the gate's own procedure. 800 frames, about 700
-  scored. EXP-BALL-80 step 2 already plans the first 400.
+  scored. The 400 on the fit games are the same 400 EXP-BALL-80 step 2 already plans: one
+  labelling pass, two uses.
 - **The ask (labelling budget rule).** Consumer: every experiment in section 7. Cost: about
   800 clicks, 50 to 60 minutes at the rate EXP-BALL-80 assumed. Why this set: the existing
   labels were collected on hard frames and cannot measure a share of time (DECISIONS
-  2026-12-04).
+  2026-12-04). Mark agreed to label the 800 after the Niagara Falls and Chili Vortex gate
+  sets (relayed 2026-12-06).
 - **Score.** End to end through the product chain and the renderer's own per-frame view, by
   the gate scorer's code: in-frame share per game and pooled, plus S1 to S8.
 - **Comparing arms.** Paired on the same frames, exact sign test on the discordant frames.
@@ -673,16 +743,29 @@ Every design experiment runs here first. Only finalists reach the gate.
   | 700 (four games) | 0.04 to 0.05 | ± 0.022 |
   | 1,050 (six games) | 0.035 to 0.045 | ± 0.018 |
 
-  The range covers arms that disagree on 15% to 25% of frames. Wrong-track episodes last
-  seconds, so neighbouring samples are not fully independent: read these as about 1.2 times
-  larger. **Four games is the recommended size. An adoption needs +0.05.**
+  The range covers arms that disagree on 15% to 25% of frames.
+  - **Adoption rule** (the second design's, the same as EXP-BALL-80's): pooled difference of
+    at least +0.03 with p < .05, no game lower by more than 0.05, and S1 to S8 met. A pure
+    framing change adopts on non-inferiority instead: the lower 95% bound of the difference
+    is at least −0.02, with the co-metrics met.
+  - The benchmark has 80% power only for differences near 0.05. A smaller true gain can fail
+    the test. That risk is accepted in exchange for Mark's clicks.
+  - **Independence check** (the second design's): samples are about 20 s apart. If the
+    lag-1 correlation of the miss indicator between consecutive samples exceeds 0.2, the test
+    becomes a block bootstrap over 2-minute blocks.
+  - **Before a gate attempt** (the second design's arithmetic, checked here): about 528 gate
+    frames are scored and a pass needs 476. The chance of passing is about .5 at a true rate
+    of 0.90, .95 at 0.92 and .99 at 0.93. The chain should reach **0.93 pooled on this
+    benchmark** with S1 to S8 met before a gate attempt is requested.
 - **Known bias.** The detectors trained on labelled frames from these games, so levels here
   are optimistic. Paired differences between selection, tracking and planning arms on the same
   candidates are not affected. Selectors are scored leave-one-game-out, as in EXP-BALL-79. The
   gate gives the level.
 - **Candidates needed.** Dense candidates on active play for each game. The heatmap model's
-  exist for the fit games today. B's need GPU time: EXP-BALL-79's item 008c for the fit games,
-  and a decision on the other two.
+  chains exist for the fit games today (`gate/b_arm/work_hn4_*`, read 2026-12-06). B's dense
+  candidates need GPU time, which is queued behind the gate's held items: no GPU before the
+  gate finishes (Orchestrator, 2026-12-06). Until then, experiments run on the heatmap
+  model's candidates, and results are reported per detector, never pooled across detectors.
 
 ---
 
@@ -700,35 +783,48 @@ labels as the judge:
    planner;
 4. the actual in-frame share.
 
-It also classifies each wrong track: parked with an alibi, moving beyond the apron, moving in
-field, or a path hopping between unrelated peaks; and it counts returns blocked by the 60 m
-rule.
+It also reports, with no threshold of its own:
+- each selection miss classified (merged with the second design's table): **cap-blocked** (the
+  ball's candidate is beyond the re-acquisition cap from where the path sits), a short-dwell
+  distractor (dwell high within ±10 s, whole-game share low), a moving wrong track, or a path
+  hopping between unrelated peaks;
+- labels outside the field lines, split into on the ground beyond a line and in the air;
+- the current chain's S1 to S8.
+
+How it is read:
 - **Reads.** (3) − (4) is what better association can win. (1) − (2) is what track building
   loses. 1 − (1) is the detector's share.
 - **Thresholds.** Association work (E1) proceeds if (3) ≥ 0.90 and (3) − (4) ≥ 0.10. If
   (3) < 0.90, detection coverage caps the gate: E5 moves first, and the Orchestrator is told
-  before more is built.
-- **Today.** It can run on the heatmap model's fit-game candidates and the 284 existing
-  labels as a dry run that decides nothing.
+  before more is built. If (1) − (2) exceeds 0.03, short tracks lose too much and E8 builds
+  the second design's per-hypothesis filter instead of a path over tracks.
+- **When.** Decisions need the time-uniform truth labels. Until they exist, E0 and E0b run on
+  the fit games' existing chains and the 284 hard-frame labels as a screen that sets order
+  and decides nothing.
+
+Every row below also needs the adoption rule of section 6 (p < .05, no game lower by more than
+0.05, S1 to S8 met). Thresholds are pooled in-frame differences against the current base.
 
 | # | Experiment | Runs if | Metric and threshold |
 |---|---|---|---|
-| E1 | Track evidence (origin, alibi, dwell, region) as priors in the existing search | E0 passes | Pooled in-frame, paired: +0.05 and p < .05, S1 to S8 within limits |
-| E2 | Offline planner (section 4.8) on the same trajectories as today's | Always (independent of E1) | In-frame not lower by more than 0.01; S1 to S8 all met; S8 = 0; under 0.05 h per game on the laptop |
-| E3 | Play-state model: eligibility while out, restart regions, kickoff anchors | E1 adopted | In-frame on frames within 20 s after an exit: +0.10; pooled not lower |
-| E4a | Speed cap and flight fit, measured alone: on human-labelled sequences, the share of true ball steps the 36 m/s cap would forbid, and the landing error of the flight fit from the first 0.5 s of each labelled flight | Always (CPU, existing labels) | Forbidden true steps ≤ 0.5%; median landing error ≤ 8 m, against the launch cone's error on the same flights |
-| E4 | Ground and air motion model with the cap, in the chain | E1 adopted and E4a passes | In-frame on frames within 3 s after a launch: +0.10; pooled not lower; zero I1 violations; S1 to S8 within limits |
+| E0b | One setting, no code (the second design's step): `reacq_cap_max_m = 0`, and a second arm that also sets `reacq_dist_w = 0`, replayed through selection, planning and the scorer | Always, right after E0 | +0.03. Whip-pans (S3) and hunting (S4) not above baseline: the cap was added against far swings (EXP-BALL-39) |
+| E1 | Track evidence (origin, alibi, local dwell, region) as priors in the existing search | E0 passes | +0.03 over the better of base and E0b |
+| E2 | Offline planner (section 4.8) on the same trajectories as today's | Always (independent of E1) | Non-inferiority (lower 95% bound ≥ −0.02); S1 to S8 all met; under 0.05 h per game on the laptop |
+| E3 | Play-state model: eligibility while out, restart regions, kickoff anchors | E1 adopted | +0.08 on truth frames whose ball is on or beyond a field line; pooled not lower |
+| E4a | Speed cap and flight fit, measured alone on consecutive human labels: the share of true ball steps the 36 m/s cap would forbid, and the landing error of the flight fit from the first 0.5 s of each flight. If fewer than 30 labelled flights exist, they are asked for first (about 30 flights × 6 clicks) | Always (CPU) | Forbidden true steps ≤ 0.5%; median landing error ≤ 8 m and below the launch cone's on the same flights |
+| E4 | Ground, air and above-view motion model with the cap, in the chain | E1 adopted and E4a passes; earlier if E0 finds 10% or more of labels in the air | +0.03; zero I1 violations |
 | E5 | Detection where the track is uncertain (backfill, apron and corridor tiles). GPU | E0 shows detection misses of 5% or more with the track nearby | Candidate ceiling +0.03; in-frame +0.03 |
 | E6 | Widen on uncertainty and on two hypotheses | E1 adopted | EXP-BALL-80 amendment 3's gate and cap, unchanged |
-| E7 | Players as evidence and as fallback | EXP-BALL-80 (c)'s re-rank test passes | In-frame +0.03; at most 0.25 h per game |
-| E8 | Full path over tracks (section 4.5 step 3) replacing the point search | E1 adopted and E0's (3) − E1 ≥ 0.05 remains | In-frame +0.03 over E1 |
+| E7 | Players as evidence and as fallback. GPU person pass | EXP-BALL-80 (c)'s re-rank test passes | +0.03; at most 0.25 h per game |
+| E8 | The full association engine replacing the point search: a path over tracks, or the per-hypothesis filter if E0 says so | E1 adopted and at least 0.05 of E0's (3) − (4) remains | +0.03 over E1 |
 | E9 | Tracked tiles on the adopted chain | The chain passes the gate | EXP-BALL-75's rule; DECISIONS 2026-12-05 (e) |
-| N1 to N4 | Section 5 | After E1 and E2 | As stated there |
+| N1 to N6 | Section 5 | After E1 and E2 | As stated there |
 
-**To the gate.** The best chain that clears its bars is frozen (code, settings, selector
-digest) and recorded in EXPERIMENTS as a new arm before it is scored on any gate game. It
-passes on pooled in-frame ≥ 0.90 with S1 to S8 within limits, and then Mark's side-by-side
-check.
+**To the gate.** A gate attempt is requested only at 0.93 pooled on the benchmark with S1 to
+S8 met. The chain is then frozen (code, settings, selector digest) and recorded in EXPERIMENTS
+as a new arm before it is scored on any gate game. It passes on pooled in-frame ≥ 0.90 with
+S1 to S8 within limits, and then Mark's side-by-side check. Every adoption goes to the next
+model's chain, never to the running gate.
 
 ---
 
@@ -745,18 +841,74 @@ check.
   non-gate games.
 - A chain that reaches the gate is a new pre-declared arm.
 
-## 9. Open questions for the Orchestrator
+## 9. Questions put to the Orchestrator, and the answers (2026-12-06)
 
-1. Which two games join the fit games in the development benchmark, and may Mark be asked for
-   the 800 truth labels?
-2. GPU time for B's dense candidates on the development games (stride and tile size).
-3. S1 to S8: are the absolute limits acceptable to Mark, or should he set them from examples
-   in the viewport tool?
-4. Should the renderer's top cap default to 0 (no black) at the cost of framing far balls
-   lower in the picture?
-5. Field size per game: assumed, entered, or estimated (N3)?
+| Question | Answer | Where it landed |
+|---|---|---|
+| Which two games join the fit games, and may Mark be asked for 800 truth labels? | Use the stated rule and write the picks down before any score. Mark agreed to label the 800 after the Niagara Falls and Chili Vortex gate sets | Section 6 |
+| GPU time for B's dense candidates on the benchmark games | Queued behind the gate's held items; no GPU before the gate finishes | Section 6 |
+| Are the S limits acceptable? | Mark: "Use the proposed numbers" | Section 4.9 |
+| Should the output show no black at all? | Mark: "Allow a little black". A small declared cap | R8, S8 (5% of the frame) |
+| Field size: assumed, entered or estimated? | Designer's call; prefer no extra work for the customer | Section 4.2: assumed, with the flight fit as the estimate if N3 passes |
+
+Still open:
+1. The venue check for the 06.08 game (section 6).
+2. Whether 5% is the right size for "a little black". It is a proposal until Mark sees it.
+3. DECISIONS entries for the quotes marked *relayed* in section 1, and for the black limit.
 
 ## 10. Reconciliation with the independent design
 
-*Pending. A second design is being written without sight of this one. This section records
-where they agree, where they differ and which is kept, before review.*
+A second design was written without sight of this one:
+`training/docs/BALL_IN_FRAME_DESIGN_B.md` on `design/ball-in-frame-system-b` (read at
+fce65d7d; its author then revised it at 8c857951 after receiving Mark's out-of-bounds
+correction, which had been held back from it until its draft was done).
+
+### 10.1 Where the two agree, reached independently
+
+- Association is what limits the chain, and the cause is structural: one path over per-frame
+  points with a shared miss state.
+- The 60 m re-acquisition rule can block the way back to the ball (section 2.2 item 4).
+- The static penalty is a share of the whole game, so an object that sits for seconds is not
+  penalised. Evidence must be local in time.
+- Physics per motion phase, speeds in metres, air flight with gravity and drag, a far lower
+  speed cap than today's.
+- The rules of soccer as a state: exit, restart spots, the centre spot after a goal, free
+  kicks as a stopped state.
+- Players as soft evidence and as the fallback target, under EXP-BALL-80's cost rule.
+- An offline L1 camera path with hard limits, the tracker's uncertainty region held in frame,
+  widening on uncertainty, and the stoppage hold falling out of the play state.
+- The planner decides the view and the renderer executes it.
+- A development benchmark of time-uniform human labels on non-gate games, paired sign tests,
+  and limits declared before results.
+- "Choose the view directly" as the leading novel idea (N1 here, its novel idea 1).
+
+### 10.2 Where they differ, and what is kept
+
+| Topic | This design | Second design | Kept | Reason |
+|---|---|---|---|---|
+| Association engine | Short tracks per object, then one exact path over tracks | A beam of several hundred hypotheses, each with its own mode and state, then a backward pass | Tracks plus an exact path, built in steps (E1, then E8). The beam filter is the declared alternative, chosen by E0's track-building loss | With at most 20 candidates per frame an exact search is affordable, so a miss is a modelling error and can be diagnosed. A beam can also prune the ball's hypothesis during a long gap, which is the failure being fixed. The beam handles depth along the ray in flight more naturally, so its mode set is adopted |
+| Mode set | Ground, air, held | Adds above-view and dead-ball modes | The second design's | A ball over the top of the panorama should coast without penalty. Both were missing here |
+| First step after the ceilings | Track evidence as priors (code) | One setting, no code: `reacq_cap_max_m = 0` | The second design's, as E0b | It is free, and it tests the one mechanism both designs found and this one reproduced |
+| First experiment | Three ceilings and a wrong-track classification | A mechanism miss table, label geography, baseline co-metrics | Both, merged into E0 | The oracle-path ceiling says whether detection caps the result, which the miss table alone cannot |
+| Speed cap | 36 m/s | 30 m/s | 36 m/s | U-19 first-team kicks average 30.9 m/s (Rađa et al.), so 30 would forbid real kicks from older teams. A cap that is slightly high costs little, because depth noise dominates the gate. E4a measures it |
+| Geometry on the ground | One ray model everywhere, replacing the flat homography | Rays for the camera pose and for flight; the homography on the ground, described as equal to the ray model inside the outline | One ray model | They are not equal: under the renderer's projection the outline's straight edges miss the true lines by up to 42 and 92 px on the two fit games (section 2.2 item 11) |
+| The ball while out of play | Followed as far as it travels; a new track may start only in the apron or at a restart spot | Draft: followed by no hypothesis, camera holds. Revised after Mark's correction to match | Followed | Mark labels the out-of-bounds ball "ball" and those frames are scored |
+| Smoothness limits | Max pan 45°/s, the rest against the current planner's baseline | Stricter and all absolute: max pan 30°/s, p95 12°/s, at most 2 reversals a minute | This design's numbers | Mark: "Use the proposed numbers", given for this design's table. Near-touchline play can exceed 30°/s of ball motion at this camera. The second design's limits are reported beside them in E2, and its tilt limit (10°/s) and jitter measure are added as reported values |
+| Tightness guard | S7: the view may not simply stay wide | None | S7 kept | Without it, widening buys in-frame share |
+| Black | At most 5% of the frame | None at all | 5% | Mark: "Allow a little black" |
+| Vertical framing | Left in the renderer | Moved into the planner | The second design's | The planned view should be the scored and rendered view |
+| Benchmark size | 4 games, 800 labels | 5 games, 1,000 labels | 4 games, 800 labels | Mark agreed to 800. The detectable difference moves from about 0.045 to about 0.04, which changes no decision here |
+| Benchmark guards | Venue rule | Also excludes same-opponent siblings of gate and held-out games; an independence check; a 0.93 target before a gate attempt | The second design's, added | Each closes a gap this design had |
+| Adoption rule | +0.05 | +0.03 with p < .05, no game lower by more than 0.05; non-inferiority for framing | The second design's | It matches EXP-BALL-80's rule and states the framing case properly |
+| Candidate quota per region | Yes | Not addressed | Kept | It is EXP-BALL-38's mechanism, and B's rectangle band needs it |
+| Track handed to the planner | Position, uncertainty, state, second hypothesis | A posterior mixture per frame | This design's row format, carrying the same content | One row per frame keeps `trajectory.json` readable; a second hypothesis covers the two-mode case |
+| Novel ideas | View search, whistles, gravity as the ruler, track health | View search, out-of-view apex, shadows, audio kicks, sweeps over all hypotheses | The union: N1 to N6 | Each has its own small test |
+
+### 10.3 Not settled by either document
+
+- How many real misses the 60 m lock-in explains. On the fit games the wrong track was a
+  median 47 to 57 m from the ball and moving (section 3.2), which is under the cap. E0 counts
+  it per game before E0b is read.
+- Whether dense candidates from the earlier detector exist for the two added games, as the
+  second design assumes. This design confirmed chains only for the fit games.
+- Neither design re-read every source it cites. Section 4.1 marks which were re-read here.
