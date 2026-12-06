@@ -454,6 +454,65 @@ def test_train_refuses_to_overwrite_or_bad_fold(selb, monkeypatch, tmp_path):
         selb.train(a)  # the diagnostic eval game cannot be the fold's hold-out
 
 
+def _trained_on(selb, args):
+    """What kill_test_selector records per game: the sha256 of the label bytes and of the dump
+    it read, from the --train pairs it was given."""
+    games = {}
+    for pair in args[args.index("--train") + 1 : args.index("--eval")]:
+        dump, lab = pair.split(";")
+        gid = Path(dump).stem.removeprefix("cands_")
+        games[gid] = {
+            "labels_sha256": hashlib.sha256(Path(lab).read_bytes()).hexdigest(),
+            "dump_sha256": selb.sg.dump_sha256(dump),
+        }
+    return games
+
+
+def test_train_refuses_a_label_file_swapped_after_the_check(
+    selb, monkeypatch, tmp_path
+):
+    """Codex round 3 V5: the wrapper compared the label table, then gave the trainer the
+    original path, so a file replaced after the comparison was trained on. The trainer's
+    recorded bytes must now be the ones checked."""
+    monkeypatch.setattr(
+        selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
+    )
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    for g in selb.ALLOWLIST:
+        (tmp_path / f"cands_{g}.pkl").write_bytes(_dump_bytes(g))
+        (tmp_path / f"sel_labels_{g}_humanonly.json").write_text("{}")
+        (tmp_path / f"props_{g}.inputs.json").write_text(
+            json.dumps({"checkpoint_sha256": "ck"})
+        )
+        selb.record_produced(
+            g, tmp_path / f"cands_{g}.pkl", {"game_id": g, "checkpoint_sha256": "ck"}
+        )
+
+    def run(args, name, env=None, logdir=None):
+        if args[0] == "training.cli.build_selector_labels":
+            Path(args[args.index("--out") + 1]).write_text("{}")
+        if args[0] == "training.cli.kill_test_selector":
+            # a label file replaced between the check and the trainer's read
+            lab = args[args.index("--train") + 1].split(";")[1]
+            Path(lab).write_text('{"labels": {"5": [1, 20.0]}}')
+            Path(args[args.index("--save-net") + 1] + ".inputs.json").write_text(
+                json.dumps({"games": _trained_on(selb, args)})
+            )
+        if args[0] == "training.cli.export_ball_selector":
+            Path(args[args.index("--out") + 1]).write_bytes(b"npz")
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "validate_export", lambda npz, ko: None)
+    out = tmp_path / "run" / "fold.npz"
+    a = SimpleNamespace(
+        out=str(out), exclude=None, eval_game=selb.ALLOWLIST[0], knockouts=[]
+    )
+    with pytest.raises(SystemExit):
+        selb.train(a)
+    assert "read other bytes than were checked" in selb.LOG.read_text(encoding="utf-8")
+    assert not out.exists()
+
+
 def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
     monkeypatch.setattr(
         selb, "games", lambda: [(g, tmp_path, 1) for g in selb.ALLOWLIST]
@@ -475,17 +534,9 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
         if args[0] == "training.cli.build_selector_labels":  # the re-derived targets
             Path(args[args.index("--out") + 1]).write_text("{}")
         if args[0] == "training.cli.kill_test_selector":
-            # the trainer's record of the bytes it trained on
-            trained = [g for g in selb.ALLOWLIST if g != selb.ALLOWLIST[3]]
+            # the trainer's record of the bytes it trained on: it hashes what it is given
             Path(args[args.index("--save-net") + 1] + ".inputs.json").write_text(
-                json.dumps(
-                    {
-                        "games": {
-                            g: {"labels_sha256": "l" + g, "dump_sha256": "d" + g}
-                            for g in trained
-                        }
-                    }
-                )
+                json.dumps({"games": _trained_on(selb, args)})
             )
         if args[0] == "training.cli.export_ball_selector":
             Path(args[args.index("--out") + 1]).write_bytes(b"npz")
@@ -507,11 +558,19 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
     for flag in ("--require-human-only", "--size-unknown", "--allowlist"):
         assert flag in kt
     assert kt[kt.index("--exclude-game") + 1] == selb.ALLOWLIST[3]
-    assert sum(1 for x in kt if x.endswith("_humanonly.json")) == 11
+    # the trainer gets the re-derived tables this step made in the run dir (Codex round 3 V5)
+    labs = [x.split(";")[1] for x in kt if ";" in x]
+    assert len(labs) == 11 and all(Path(x).parent == out.parent for x in labs)
     rec = json.loads((tmp_path / "run" / "fold.record.json").read_text())
     assert rec["excluded"] == selb.ALLOWLIST[3] and len(rec["games"]) == 11
-    # recorded hashes are the trainer's (of the bytes it read), not a re-hash by the runner
-    assert rec["labels_sha256"][selb.ALLOWLIST[0]] == "l" + selb.ALLOWLIST[0]
+    # recorded hashes are the trainer's (of the bytes it read)
+    g0 = selb.ALLOWLIST[0]
+    assert (
+        rec["labels_sha256"][g0]
+        == hashlib.sha256(
+            (out.parent / f"rederived_{g0}.json").read_bytes()
+        ).hexdigest()
+    )
     assert out.read_bytes() == b"npz" and not list(out.parent.glob("*.tmp.npz"))
 
 
