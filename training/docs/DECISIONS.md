@@ -28,10 +28,12 @@ chains: they decide, the product step doesn't.
 Automated training and gate chains check those records and hard-fail when they cannot accept
 them.
 
-## 2026-12-06 (PROPOSED, for Mark): pipeline steps at below-normal priority, and decoding ahead on the CPU
+## 2026-12-06: pipeline steps stay at normal priority, and the CPU keeps the serial decode; below-normal is opt-in
 
-**Status: proposed. Nothing changes until Mark decides;** `[PIPELINE] step_priority` defaults to
-`normal`.
+**Decision (Mark, 2026-12-06): "Normal, CPU serial".** `[PIPELINE] step_priority` defaults to
+`normal`, and `ball_detect` on the CPU keeps the serial decode (A below). Option B stays
+available for a camera manager who opts in: `step_priority = below_normal`, and `decode_threads`
+in the `ball_detect` section.
 
 **Context.** Pipeline steps share the camera manager's own PC. CPU inference fills every core
 for the whole game. Measured on a 16-thread laptop (i7-1270P), 8K HEVC, 200 frames at stride 4,
@@ -57,8 +59,8 @@ Detections were byte-identical in every run.
   idle PC it should lose nothing, but on a busy PC a game takes 2.5-5.5x longer. That was not
   measured on an idle PC: the laptop was never idle.
 
-**How to apply B.** Set `[PIPELINE] step_priority = below_normal`, and `decode_threads = 4` in
-the `ball_detect` step's section, or make them the defaults. The priority is the process's
+**How to opt in to B.** Set `[PIPELINE] step_priority = below_normal`, and `decode_threads = 4`
+in the `ball_detect` step's section. The defaults stay as they are. The priority is the process's
 (Windows only: on Linux a niceness can't be raised back without privileges). It is held only
 while a step runs, not while it waits for a resource, and is reference-counted for steps that
 overlap.
