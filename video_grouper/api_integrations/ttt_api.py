@@ -1744,35 +1744,50 @@ class TTTApiClient:
     # Processing jobs
     # ------------------------------------------------------------------
 
-    def get_pending_jobs(self) -> Any:
-        """Get pending processing jobs assigned to this service.
+    def get_pending_jobs(self, machine_id: str | None = None) -> Any:
+        """Pending processing jobs for this install, and untargeted ones.
+
+        ``machine_id`` is this install's own id: a job is for one install.
+        Without it, TTT lists untargeted jobs only.
 
         GET {api_base_url}/api/internal/device-link/processing-jobs
         """
         url = f"{self.api_base_url}/api/internal/device-link/processing-jobs"
         logger.debug("Fetching pending processing jobs from %s", url)
-        return self._request("GET", url)
+        return self._request("GET", url, params=_machine_params(machine_id))
 
-    def claim_job(self, job_id: str) -> Any:
-        """Claim a processing job.
+    def claim_job(self, job_id: str, machine_id: str | None = None) -> Any:
+        """Claim a processing job. 409: another install has it, or it is for
+        another of this user's installs.
 
         PATCH {api_base_url}/api/processing-jobs/{job_id}/claim
         """
         url = f"{self.api_base_url}/api/processing-jobs/{job_id}/claim"
         logger.debug("Claiming processing job %s", job_id)
-        return self._request("PATCH", url)
+        return self._request("PATCH", url, params=_machine_params(machine_id))
 
-    def update_job_progress(self, job_id: str, status: str, progress: dict) -> Any:
-        """Update job progress.
+    def update_job_progress(
+        self,
+        job_id: str,
+        step: str | None,
+        progress: dict,
+        machine_id: str | None = None,
+    ) -> Any:
+        """Report a running job's step and progress. The job's status becomes
+        ``processing`` on TTT; the step is never sent as the status.
 
         PATCH {api_base_url}/api/processing-jobs/{job_id}/progress
         """
         url = f"{self.api_base_url}/api/processing-jobs/{job_id}/progress"
-        body = {"status": status, "progress": progress}
-        logger.debug("Updating progress for job %s: %s", job_id, status)
-        return self._request("PATCH", url, json=body)
+        body = {"step": step, "progress": progress}
+        logger.debug("Updating progress for job %s: %s", job_id, step)
+        return self._request(
+            "PATCH", url, json=body, params=_machine_params(machine_id)
+        )
 
-    def complete_job(self, job_id: str, result: dict) -> Any:
+    def complete_job(
+        self, job_id: str, result: dict, machine_id: str | None = None
+    ) -> Any:
         """Mark job as complete with result.
 
         PATCH {api_base_url}/api/processing-jobs/{job_id}/complete
@@ -1780,9 +1795,11 @@ class TTTApiClient:
         url = f"{self.api_base_url}/api/processing-jobs/{job_id}/complete"
         body = {"result": result}
         logger.debug("Completing job %s", job_id)
-        return self._request("PATCH", url, json=body)
+        return self._request(
+            "PATCH", url, json=body, params=_machine_params(machine_id)
+        )
 
-    def fail_job(self, job_id: str, error: str) -> Any:
+    def fail_job(self, job_id: str, error: str, machine_id: str | None = None) -> Any:
         """Mark job as failed.
 
         PATCH {api_base_url}/api/processing-jobs/{job_id}/fail
@@ -1790,7 +1807,9 @@ class TTTApiClient:
         url = f"{self.api_base_url}/api/processing-jobs/{job_id}/fail"
         body = {"error": error}
         logger.debug("Failing job %s: %s", job_id, error)
-        return self._request("PATCH", url, json=body)
+        return self._request(
+            "PATCH", url, json=body, params=_machine_params(machine_id)
+        )
 
     # ------------------------------------------------------------------
     # Device configuration (onboarding)

@@ -60,10 +60,25 @@ class TTTJobProcessor(QueueProcessor):
             await self._process_job(item.payload)
 
     async def _process_job(self, job: dict) -> None:
-        """Process a single job through the pipeline."""
+        """Process a single job through the pipeline.
+
+        The footage is looked for **before** the claim: a job TTT lists to
+        several of the user's installs is left for the one that has it, never
+        claimed and failed here. TTT refuses (409) a job meant for another
+        install, which ``claim`` reports as ``None``.
+        """
         job_id = job["id"]
         work_item = WorkItem(PROCESS_RECORDING, job_id, job)
+        config = job.get("config", {})
+        claimed = None
         try:
+            group_dir = await self._resolve_or_create_group(job, config)
+            if not group_dir:
+                logger.info(
+                    "TTT_JOBS: Job %s: footage not on this install, leaving it", job_id
+                )
+                return
+
             # Claim the job
             try:
                 claimed = await self.work.claim(work_item)
@@ -71,23 +86,14 @@ class TTTJobProcessor(QueueProcessor):
                 logger.error("TTT_JOBS: Failed to claim job %s: %s", job_id, e)
                 return
             if claimed is None:
-                logger.info("TTT_JOBS: Job %s taken by another worker", job_id)
+                logger.info("TTT_JOBS: Job %s is for another install", job_id)
                 return
             logger.info("TTT_JOBS: Claimed job %s", job_id)
-
-            config = job.get("config", {})
 
             # Step 1: Report downloading status
             await self._update_progress(
                 work_item, "downloading", 0, "Starting download from camera"
             )
-
-            group_dir = await self._resolve_or_create_group(job, config)
-            if not group_dir:
-                await self._fail_job(
-                    work_item, "Could not resolve recording group directory"
-                )
-                return
 
             # Step 2: Wait for combine (or trigger it)
             await self._update_progress(
@@ -125,7 +131,8 @@ class TTTJobProcessor(QueueProcessor):
             logger.error(
                 "TTT_JOBS: Error processing job %s: %s", job_id, e, exc_info=True
             )
-            await self._fail_job(work_item, str(e))
+            if claimed is not None:  # only a job this install took is ours to fail
+                await self._fail_job(work_item, str(e))
 
     async def _update_progress(
         self, job: WorkItem, status: str, percent: int, message: str
