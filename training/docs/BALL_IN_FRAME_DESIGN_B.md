@@ -546,8 +546,19 @@ These are tried only after the standard stages, each with its own pre-declared s
     - the framing steps (B-E2), which take a trajectory as input.
   - **Not valid at stride 8:** per-frame motion gates, short tracks, arc fits and mode
     switching (B-E1b, B-E4).
-  - Those need product-stride (4) candidates. EXP-BALL-79 records a stride-4 hn4 dump of
-    Fairport 05.30 (`cand_hn4`); B-E0(d) locates it. Otherwise, dense runs after the gate.
+  - Those need product-stride (4) candidates. Stride-4 hn4 dumps exist under
+    `G:\pipeline_work\test\camfollow\fop\dumps` (design A found them; I read each `meta.json`,
+    2026-12-06). Each names a clip copy (`F:\opclips\...`), so the game is matched on its
+    frame ranges:
+    - `fair0530_hn4s4`: Fairport 05.30 (ranges end on b_arm's active play, start 300 frames
+      earlier). **Usable.**
+    - `upper90_hn4s4`: Upper 90 05.10 (ranges equal its full-game dump's). **Usable.**
+    - `lakefront_hn4s4`: Lakefront SC **home** 06.07 (ranges equal its full-game dump's), a
+      Chili gate venue. **Not usable.**
+    - `pitmust_hn4s4`: Pittsford 06.01 by name (ranges differ from its full-game dump), a
+      gate venue in any case. **Not usable.** `chili_hn4s4` is not opened.
+  - So B-E1b and B-E4 can start on two dev games, Fairport 05.30 and Upper 90 05.10, before
+    any new GPU run. The other three dev games need dense runs after the gate.
   - **No step is adopted on stride-8 evidence alone.** The adopting run is at stride 4.
 - **Secondary.** Three more non-gate games, chosen in B-E0 by four criteria:
   - Reolink 7680×2160, checked in `game_registry.json`;
