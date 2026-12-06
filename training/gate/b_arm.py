@@ -357,29 +357,49 @@ def detect():
     log("DONE detect")
 
 
-# propose's arguments that decide its rows, as detect passes them (and propose's defaults for
-# the rest): an imported dump must have been made with exactly these. game_dir and weights
-# are paths on the producing machine; the game and the weights are bound by content instead
-# (game_json_sha256, frames_sha256, the producer's weights_sha256).
+# every argument propose records (``args`` in its meta), as detect's command line gives it:
+# an imported dump must have been made with exactly these, and an argument not listed here is
+# refused rather than ignored (round-9 review 2: top_k was missing, and --top-k 1 drops the true
+# ball when it ranks second). game_dir and weights are paths on the producing machine; the game
+# and the weights are bound by content instead (game_json_sha256, frames_sha256, the producer's
+# weights_sha256 and expect_weights_sha).
 DETECT_ARGS = {
+    "cmd": "propose",
     "labeler": "rfdetr",
     "variant": "Small",
     "frames": "active",
-    "ko_guard_s": KO_GUARD_S,
+    "burst": 1,
+    "burst_step": 4,
     "grid_anchor": GRID_ANCHOR,
+    "ko_guard_s": KO_GUARD_S,
+    "target_frames": 0,
+    "gt_frames_only": False,
+    "span_lo": 0,
+    "span_hi": 10**9,
+    "allow_partial_checkpoint": False,
     "stride": STRIDE,
-    "floor": 0.05,
+    "max_frames": None,
     "tile": 560,
     "overlap": 64,
     "scale": 1.0,
     "batch": 8,
-    "burst": 1,
-    "max_frames": None,
+    "floor": 0.05,
+    "top_k": 20,
     "no_hwaccel": True,
     # full fp32 on any GPU: the server's Pascal card computes in fp32; an Ampere card would
     # otherwise use TF32 (rfdetr sets matmul precision "high"; cuDNN allows TF32 by default)
     "no_tf32": True,
+    "device": None,
+    "allow_legacy_resume": False,
+    "verify_with": [],
+    "verify_top": 6,
+    "verify_crop": 160,
+    "verify_size": 640,
+    "verify_radius": 15.0,
+    "verify_floor": 0.1,
 }
+# recorded paths on the producing machine (bound by content, above)
+DETECT_PATH_ARGS = ("game_dir", "weights", "expect_weights_sha")
 
 
 def import_detect(src_dir: str, device_name: str):
@@ -408,9 +428,14 @@ def import_detect(src_dir: str, device_name: str):
         gj = json.loads(gj_bytes.decode("utf-8", errors="ignore"))
         grid = active_grid(gj, STRIDE, KO_GUARD_S, GRID_ANCHOR)
         probs = [
-            f"{k}={args.get(k)!r}, detect uses {v!r}"
+            f"{k}={args.get(k, '(absent)')!r}, detect uses {v!r}"
             for k, v in DETECT_ARGS.items()
-            if args.get(k) != v
+            if k not in args or args[k] != v
+        ]
+        probs += [
+            f"argument {k}={args[k]!r} is not one detect sets"
+            for k in args
+            if k not in DETECT_ARGS and k not in DETECT_PATH_ARGS
         ]
         if args.get("expect_weights_sha") != ck:
             probs.append("not run against B's pinned checkpoint digest")

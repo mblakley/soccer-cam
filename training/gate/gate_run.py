@@ -252,6 +252,15 @@ def chain_inputs(
                 f"{start_from}'s detections were made from ({up.get('clip')} vs {clip_rec})"
             )
             sys.exit(3)
+        # ... and with the field polygon its tiles were cut from: a polygon corrected since
+        # (game.json edited after B detected) would score candidates from the old crop under
+        # the new polygon; the source has to be re-run (round-9 review 1)
+        if up.get("polygon_sha256") != gv.sha256_json(gj["field_polygon"]):
+            log(
+                f"PRECONDITION FAILED: {model} {clip.stem}: game.json's field polygon is not the "
+                f"one {start_from}'s detections were made with; re-run {start_from}"
+            )
+            sys.exit(3)
     return {
         "model": model,
         "game_id": gid,

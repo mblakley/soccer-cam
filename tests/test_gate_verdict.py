@@ -1566,6 +1566,7 @@ def test_a_chain_from_another_arms_detections_needs_the_clip_those_were_made_fro
             "game_id": gid,
             "clip": {"name": clip.name, "sha256": gv.sha256_file(clip)},
             "gate_clip_sha256": gv.sha256_file(clips / f"{gid}__h1.json"),
+            "polygon_sha256": gv.sha256_json([[0, 0]]),
             "detector_onnx_sha256": "d" * 64,
         },
         "outputs": {},
@@ -1575,6 +1576,23 @@ def test_a_chain_from_another_arms_detections_needs_the_clip_those_were_made_fro
         "B_selB", gid, str(gdir), clip, "B.onnx", None, "B", None, None
     )
     assert ins["clip"] == rec["inputs"]["clip"]
+    # round-9 review 1: a field polygon corrected after B detected is not the one its tiles
+    # were cut from: refused until B is re-run
+    (gdir / "game.json").write_text(
+        json.dumps({"game_id": gid, "field_polygon": [[0, 1]]})
+    )
+    with pytest.raises(SystemExit) as e:
+        g["chain_inputs"](
+            "B_selB", gid, str(gdir), clip, "B.onnx", None, "B", None, None
+        )
+    assert e.value.code == 3
+    assert (
+        "field polygon is not the one B's detections were made with"
+        in g["LOG"].read_text()
+    )
+    (gdir / "game.json").write_text(
+        json.dumps({"game_id": gid, "field_polygon": [[0, 0]]})
+    )
     clip.write_bytes(b"a replacement, same name")  # replaced after certification
     with pytest.raises(SystemExit) as e:
         g["chain_inputs"](

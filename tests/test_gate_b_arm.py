@@ -1304,6 +1304,18 @@ def test_props_and_detect_fix_and_bind_decoder_device_and_weights(
     assert "--device" not in d and "--no-hwaccel" in d and "--no-tf32" in d
     assert _flag(d, "--expect-weights-sha") == arm.sg.sha256_file(arm.CKPT)
     assert arm.detect_record("g", "ck", "p")["decoder"] == "software"
+    # round-9 review 2: what propose would record for detect's own command line is exactly
+    # DETECT_ARGS (plus the machine's paths), so import-detect checks every argument
+    from training.cli import clean_label_proposals as clp
+
+    got = {}
+    monkeypatch.setattr(clp, "cmd_propose", lambda a: got.update(vars(a)))
+    monkeypatch.setattr(sys, "argv", ["clean_label_proposals", *d[1:]])
+    clp.main()
+    got.pop("out")
+    assert {
+        k: v for k, v in got.items() if k not in arm.DETECT_PATH_ARGS
+    } == arm.DETECT_ARGS
 
 
 def test_choose_without_the_hn4_arms_reads_no_hn4_dump_and_publishes_no_map(
@@ -1734,7 +1746,12 @@ def test_import_detect_adopts_a_complete_propose_run_made_elsewhere(
         meta = {
             "game_id": gid,
             "producer": {"device": "cuda:0", "weights_sha256": ck},
-            "args": {**arm.DETECT_ARGS, "expect_weights_sha": ck, "game_dir": "D:/x"}
+            "args": {
+                **arm.DETECT_ARGS,
+                "expect_weights_sha": ck,
+                "game_dir": "D:/x",
+                "weights": "D:/ck.pth",
+            }
             | over,
             "game_json_sha256": hashlib.sha256(
                 (gdir / "game.json").read_bytes()
@@ -1757,12 +1774,14 @@ def test_import_detect_adopts_a_complete_propose_run_made_elsewhere(
     # detect keeps them: no propose runs
     monkeypatch.setattr(arm, "run", lambda *a, **k: pytest.fail("propose re-ran"))
     arm.detect()
-    # a dump made with other arguments (tiles) or on other frames is refused, nothing imported
+    # a dump made with other arguments (tiles; top_k, round-9 review 2; an argument detect
+    # does not set) or on other frames is refused, nothing imported
     g = next(iter(arm.FIT))
-    make(g, tile=640)
-    with pytest.raises(SystemExit) as e:
-        arm.import_detect(str(src), "RTX 3060 Ti")
-    assert e.value.code == 3
+    for over in ({"tile": 640}, {"top_k": 1}, {"some_new_option": 3}):
+        make(g, **over)
+        with pytest.raises(SystemExit) as e:
+            arm.import_detect(str(src), "RTX 3060 Ti")
+        assert e.value.code == 3, over
     make(g)
     m = json.loads((src / f"B_{g}.jsonl.meta.json").read_text())
     m["frames_sha256"] = "0" * 64
