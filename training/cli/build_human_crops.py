@@ -1,13 +1,16 @@
 r"""Emit detector-training crops from HUMAN far-label labels and append them to a crop store.
 
-The far-label tool (``cli/build_far_label_queue`` + ``far-label.html``) produces human GT on exactly
-the frames AutoCam struggles with. This turns those labels into training crops so a fine-tune injects
-the human signal on the hard cases:
+The far-label tool (``cli/build_far_label_queue`` + ``far-label.html``) produces a person's
+verdicts on the frames the reference tool struggles with. This turns those verdicts into training
+crops (``plan_crops``). No crop is ever centred on a model's hint (``hint_x``/``hint_y``):
 
-  * ``ball``        -> POSITIVE crop (Gaussian at the human-placed ball).
-  * ``obscured``    -> NEGATIVE crop at the human best-guess position (the ball is behind a player —
-                       the detector must NOT fire there; teaches "that player is not the ball").
-  * ``not_visible`` / ``out_of_play`` -> NEGATIVE crop at AutoCam's hint (its false-fire that frame).
+  * ``ball`` with a point -> POSITIVE crop centred on the person's point.
+  * ``not_visible``       -> NEGATIVE crop centred on the person's point if given, otherwise on a
+                             random point inside the field polygon.
+  * ``none``, ``obscured``, ``out_of_play`` and a ``ball`` without a point make no crop; they are
+    counted per action in the round's record (DECISIONS 2026-12-05 (g)).
+
+A set adds all of its crops or none; a set that fails is named in the round's ``sets_skipped``.
 
 Held-out games MUST be excluded (``--exclude`` regex) so the eval isn't leaked. Decodes each set's
 clip from its manifest (self-contained coord system) and writes crops in the ``HeatmapCropDataset``
