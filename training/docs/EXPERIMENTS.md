@@ -1010,6 +1010,27 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    experiment. The gate chain's files for both games come from gate item 010 (`gate_run.py B`
    runs all three gate games).
 
+   **Local rehearsal of steps 0-6 (2026-12-06, at 56978ece, before any run).** Every command
+   above was run as written, in its own venv, on a small synthetic fixture with the real file
+   formats: six games of 2x600 frames at 3840x1080 (Spencerport's field outline, halved), a
+   moving white ball, review sets made by `review-set` with stand-in verdicts, and the three
+   held-out games under their real ids (the tiles build requires them). Exit codes: step 0: 0;
+   step 1 (both train games): 0, 0; step 2 frame counts, then tiles: 0, 0; step 3 install,
+   import check, train: 0, 0, 0; step 4 (Spencerport id): 0; 5a-5e: 0 each; step 6 on the
+   real decision record: 1, refusing it as not adopting (correct; the plan runs step 6 only
+   on an adopting record); step 6 replay and `confirm` on a copy of that record with a
+   proposal setting forced in as adopted (marked synthetic): 0, 0, with exactly the two
+   settings replayed and `confirmed: false`. Step 4 on the Niagara and Chili ids passed (0)
+   at ebad84c5 and cf33f856.
+   Deviations, this PC having no GPU and about 4 GB to spare: step 2 decoded in software;
+   steps 3 and 4 ran with `--device cpu`; step 3 ran batch 2, 2 epochs, 1 warm-up epoch.
+   Three fixture versions stopped at K3, K2 and K1 in turn, so each stop and step 6's refusal
+   ran for real. Not covered, and the guard for each: CUDA placement (`require_device`); GPU
+   memory at batch 16 (an out-of-memory error exits non-zero, nothing is published); 40
+   epochs (the 240-min cap marks the run partial, which the labeler refuses); hardware decode
+   (strict decoding refuses a short result); real data volume and time.
+   Found and fixed: the YOLOX labeler had no `--device` (step 4 now passes `--device cuda`).
+
    **Amended 2026-12-06 (review round 2), before any run.**
    - `--expect-cands-sha` takes B's two gate-chain files in order (`det:<h1>@0,<h2>@40900`).
      Each file's `@offset`, frame count and stride must be its half clip's (the first frame of
