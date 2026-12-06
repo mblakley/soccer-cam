@@ -241,16 +241,28 @@ def load_confirmed_labels(
 
 
 def _is_iso_time(v) -> bool:
-    """``v`` is a parseable ISO-8601 time (a verdict's ``submitted_at``), not just a string."""
-    if not isinstance(v, str) or not v.strip():
+    """``v`` is a verdict time as the labeler writes it (``datetime.now(UTC).isoformat()``): an
+    ISO-8601 date AND time with a UTC offset of zero. A date alone, a time with no offset (which
+    would never compare equal to a listed verdict's time) or another offset is refused. On the
+    server's 109 review sets every person's verdict time is of this form (2026-12-06)."""
+    if not isinstance(v, str) or "T" not in v:
         return False
     import datetime as _dt
 
     try:
-        _dt.datetime.fromisoformat(v)
+        t = _dt.datetime.fromisoformat(v)
     except ValueError:
         return False
-    return True
+    return t.tzinfo is not None and t.utcoffset() == _dt.timedelta(0)
+
+
+def frame_of(row: dict, where: str) -> int:
+    """A verdict's ``frame_idx``: an integer, never a float, a bool or a string (the labeler
+    writes JSON integers; every one of the server's 8,011 set rows is one, 2026-12-06)."""
+    f = row.get("frame_idx")
+    if not isinstance(f, int) or isinstance(f, bool):
+        raise ExcludedTargetError(f"{where}: frame_idx {f!r} is not an integer frame")
+    return f
 
 
 def human_labels_digest(balls: dict, novis: set) -> str:
@@ -890,14 +902,7 @@ class TargetExclusions:
         clicks = human
         # a reference row beside a person's verdict on one frame is just dropped above.
         # Frames compare as integers (consumers int() them: 10 and "10" are one frame)
-        frames = []
-        for c in clicks:
-            try:
-                frames.append(int(c.get("frame_idx")))
-            except (TypeError, ValueError) as e:
-                raise ExcludedTargetError(
-                    f"review set {set_name}: frame_idx {c.get('frame_idx')!r} is not a frame"
-                ) from e
+        frames = [frame_of(c, f"review set {set_name}") for c in clicks]
         if len(set(frames)) != len(frames):
             dup = sorted({f for f in frames if frames.count(f) > 1}, key=str)
             raise ExcludedTargetError(
@@ -1239,8 +1244,14 @@ def reference_model_track(
 # target is a person's label (human rows, or linked labels each carrying a person's verdict).
 # NON_CLEAN = the reference tool's track supplied targets; only an explicit flag builds it, and
 # every trainer on a selectable path refuses it.
-CLEAN = "CLEAN"
+# CLEAN carries the lineage it was built under. An artifact recorded under an older one is
+# refused by every verifier (require_clean) until it is rebuilt (DECISIONS 2026-12-05 (g),
+# rebuilt lazily by the consuming step's owner). prov5: linked files carry the linker's
+# producer record, selector gold snaps to its own frame (gold_tol 0), set verdicts need an
+# integer frame and an aware UTC time.
+CLEAN = "CLEAN:prov5"
 NON_CLEAN = "NON_CLEAN"
+_OLDER_CLEAN = ("CLEAN",)
 ALLOW_REFERENCE_TRACK_HELP = (
     "supervise from the reference tool's track (positions no person confirmed). The output is "
     "marked provenance NON_CLEAN and every trainer on a selectable path refuses it "
@@ -1255,6 +1266,11 @@ class ProvenanceError(RuntimeError):
 def require_clean(prov, what: str) -> None:
     """For a trainer on a selectable path: refuse anything but CLEAN supervision (a missing
     record is refused too: it was built before provenance was recorded)."""
+    if prov in _OLDER_CLEAN:
+        raise ProvenanceError(
+            f"{what}: provenance {prov!r} was recorded before lineage {CLEAN!r} (linked "
+            "producer records, exact-frame selector gold, strict verdict times); rebuild it"
+        )
     if prov != CLEAN:
         raise ProvenanceError(
             f"{what}: provenance {prov!r}; a selectable model trains only on CLEAN "

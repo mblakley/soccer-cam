@@ -206,6 +206,12 @@ def main() -> None:
             (payload.get("params") or {}).get("provenance"),
             f"selector labels {labels_path}",
         )
+        # a person's label is gold only on its own frame (gold_tol 0, prov5)
+        if (payload.get("params") or {}).get("gold_tol") != 0:
+            raise SystemExit(
+                f"selector labels {labels_path}: gold_tol "
+                f"{(payload.get('params') or {}).get('gold_tol')!r}, not 0; rebuild them"
+            )
         d, frames, geom = _load_dump(dump_path)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))

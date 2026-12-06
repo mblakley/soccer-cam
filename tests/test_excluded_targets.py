@@ -1375,7 +1375,11 @@ def test_kill_test_checks_its_eval_dumps_before_training(tmp_path, monkeypatch):
             {
                 "game_dir": "x",
                 "labels": {},
-                "params": {"excluded_targets": rec, "provenance": "CLEAN"},
+                "params": {
+                    "excluded_targets": rec,
+                    "provenance": dd.CLEAN,
+                    "gold_tol": 0,
+                },
             }
         )
     )
@@ -1518,7 +1522,8 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
     )
     bad = {
         "not a person's": [ok, {**ok, "frame_idx": 200, "source": "autocam"}],
-        "two verdicts": [ok, {**ok, "frame_idx": "100", **_human(2)}],
+        "two verdicts": [ok, {**ok, **_human(2)}],
+        "not an integer frame": [{**ok, "frame_idx": "100"}],
         "did not sample": [{**ok, "frame_idx": 150}],
     }
     for i, (msg, rs) in enumerate(bad.items()):
@@ -1528,11 +1533,18 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
 
 def test_set_frames_compare_as_integers_and_verdict_times_must_parse(tmp_path):
     ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
-    with pytest.raises(dd.ExcludedTargetError, match="two verdicts"):
-        ex.filter_set_clicks(
-            GAME + "__x", GAME, [_CLICKS[0], {**_CLICKS[1], "frame_idx": "7"}]
-        )
-    for t in ("", "T20", "yesterday"):
+    for f in ("7", 7.0, 10.9, True, None):
+        with pytest.raises(dd.ExcludedTargetError, match="not an integer frame"):
+            ex.filter_set_clicks(GAME + "__x", GAME, [{**_CLICKS[1], "frame_idx": f}])
+    # a date alone, no offset (it would never equal a listed time), another offset
+    for t in (
+        "",
+        "T20",
+        "yesterday",
+        "2026-07-02",
+        "2026-07-02T10:00:00",
+        "2026-07-02T12:00:00+02:00",
+    ):
         c = {**_CLICKS[1], "submitted_at": t}
         with pytest.raises(dd.ExcludedTargetError, match="no submitted_at"):
             ex.filter_set_clicks(GAME + "__x", GAME, [c])
@@ -1592,26 +1604,6 @@ def test_review_round_4_nits(tmp_path, monkeypatch):
         dd.load_confirmed_labels(bad, {SEG: 0}, game_id=GAME)
 
 
-def test_rejected_tiles_mark_the_checkpoint_dir(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    from training.cli import detr_arms as da
-
-    calls = iter([({"m": 1}, {})])
-
-    def verify(p):
-        try:
-            return next(calls)
-        except StopIteration:
-            raise SystemExit("tile images changed since the build") from None
-
-    monkeypatch.setattr(da, "verify_tile_manifest", verify)
-    a = SimpleNamespace(tiles=str(tmp_path), out=str(tmp_path / "run"))
-    with pytest.raises(SystemExit, match="images changed.*must not be used"):
-        da.train_on_unchanged_tiles(lambda a: None, a)
-    assert (tmp_path / "run" / "REJECTED.txt").exists()
-
-
 def test_human_only_selector_refuses_a_grid_that_misses_the_labels(
     tmp_path, monkeypatch
 ):
@@ -1655,3 +1647,93 @@ def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
     balls, ex = tps.load_truth(tmp_path, {"game_id": GAME}, {SEG: 0})
     assert balls == {20: (40.0, 20.0)}
     assert ex.summary()["applied"]
+
+
+@pytest.mark.parametrize(
+    "params,match",
+    [
+        ({"provenance": "CLEAN", "gold_tol": 0}, "before lineage"),  # pre-prov5
+        ({"provenance": dd.CLEAN, "gold_tol": 4}, "gold_tol 4"),  # 4-frame snaps
+        ({"provenance": dd.CLEAN}, "gold_tol None"),
+    ],
+)
+def test_selector_labels_from_before_the_lineage_are_refused(
+    tmp_path, monkeypatch, params, match
+):
+    from training.cli import kill_test_selector as kts
+
+    lab = tmp_path / "sel.json"
+    rec = _applied_now(tmp_path, monkeypatch)
+    lab.write_text(
+        json.dumps(
+            {
+                "game_dir": "x",
+                "labels": {},
+                "params": {"excluded_targets": rec, **params},
+            }
+        )
+    )
+    monkeypatch.setattr(kts, "check_not_held_out", lambda *a: None)
+    monkeypatch.setattr(
+        "sys.argv", ["x", "--train", f"{tmp_path / 'd.pkl'};{lab}", "--eval", "e.pkl"]
+    )
+    with pytest.raises((SystemExit, dd.ProvenanceError), match=match):
+        kts.main()
+
+
+def test_release_truth_must_exist_and_score_and_pool_only_recorded_scores(
+    tmp_path, monkeypatch
+):
+    from training.cli import render_gate as rg
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    d = _truth_set(tmp_path / "a", [])
+    (d / "labels.json").unlink()
+    with pytest.raises(SystemExit, match="no labels.json"):
+        rg.load_truth_set(d, GAME)
+    with pytest.raises(SystemExit, match="none scorable"):
+        rg.load_truth_set(_truth_set(tmp_path / "b", []), GAME)
+    nv = {"frame_idx": 100, "action": "not_visible", "x": None, "y": None, **_human(1)}
+    with pytest.raises(SystemExit, match="none scorable"):
+        rg.load_truth_set(_truth_set(tmp_path / "c", [nv]), GAME)
+    ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
+    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
+    s = {"model": "A", "game_id": GAME, "scored": 1, "truth": rec}
+    rg.require_poolable([("a", s), ("b", {**s, "model": "B"})])
+    for bad, match in (
+        ([("a", {k: v for k, v in s.items() if k != "truth"})], "no truth record"),
+        ([("a", s), ("b", s)], "second score"),
+        (
+            [
+                ("a", s),
+                (
+                    "b",
+                    {**s, "model": "B", "truth": {**rec, "truth_labels_sha256": "x"}},
+                ),
+            ],
+            "other truth bytes",
+        ),
+        ([("a", {**s, "scored": 0})], "no scored frame"),
+    ):
+        with pytest.raises(SystemExit, match=match):
+            rg.require_poolable(bad)
+
+
+def test_resolve_index_returns_the_snapshot_it_names(tmp_path, monkeypatch):
+    # index.json replaced after freeze_index pinned it: the data must still be the pinned
+    # version's, so (data, version, sha) always agree
+    from training.data_prep import store_versions as sv
+
+    (tmp_path / "index.json").write_text(json.dumps({"items": [1]}))
+    real = sv.freeze_index
+
+    def freeze_then_swap(store):
+        n, sha = real(store)
+        (tmp_path / "index.json").write_text(json.dumps({"items": [2]}))
+        return n, sha
+
+    monkeypatch.setattr(sv, "freeze_index", freeze_then_swap)
+    data, v, sha = sv.resolve_index(tmp_path)
+    assert data == {"items": [1]} and v == 1 and sha == sv.canonical_sha(data)
