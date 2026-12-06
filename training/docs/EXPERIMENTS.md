@@ -386,6 +386,31 @@ pick the original rule would have made go into `choice.json` (`original_rule_pic
 information only. B_cal's gate rows are scored for information only and cannot pass. `b_arm.py
 choose` writes `"primary": "B_selB"`. Recorded in DECISIONS 2026-12-05.
 
+**Amendment 2 (2026-12-05 ~19:40, before any result of this experiment exists; Orchestrator,
+applying Mark's "I want something that will work"): the selector recipe.**
+- **The problem.** The human-only selector recipe (EXP-BALL-73, EXP-BALL-78) trains on candidate
+  dumps of labelled frames only. Its four window features (`cont_p1`, `cont_m1`, `cont_p2`,
+  `cont_m2`) therefore measure the distance to the next labelled frame, not the next detected
+  frame. In the 12 training games' dumps the median gap per game is 8-56 frames on the four
+  densely labelled games, and 292-5,392 on the rest. About 37% of frames have a labelled
+  neighbour within 8 frames, and none at 4, the product's stride. `ball_select` computes the same
+  features over the dense detection grid. Found by a design review; gaps checked on the server.
+- **The rule.** B_selB is built in two recipes:
+  - the current one;
+  - a window knockout: `kill_test_selector --knockouts window`, whose exported keep mask drops
+    the four features at inference too.
+
+  On each fold both are scored through the product path, next to the other arms.
+  **The gate's B_selB uses the knockout, unless the current recipe beats it by more than 0.03
+  pooled fold in-frame.** The knockout wins ties, because it is the same in training and in use by
+  construction. `b_arm.py choose` builds both full selectors, copies the chosen one to
+  `selB/selector_humanonly_B.npz`, and records `selB_recipe` in `choice.json`.
+- **Arm A.** A has no candidates on the fit games, so it has no folds and gets the knockout.
+  `selA/selector_humanonly_A.npz` was rebuilt as the knockout on the same dumps and labels at
+  19:36 on 12-05. It drops exactly the four features, and the export parity is 2.4e-07. The
+  previous file is kept as `selector_humanonly_A_current.npz`. A plumbing run through `ball_select`
+  + `plan_camera` on a fit game completed.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 

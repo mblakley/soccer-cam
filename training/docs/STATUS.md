@@ -4,6 +4,11 @@
 
 ## 2026-12-05 19:20 — Release gate: Mark's two decisions are in force; B's provenance is traced
 
+- **Selector recipe (DECISIONS 2026-12-05 (c), EXP-BALL-79 amendment 2).** B_selB is built both
+  with and without the window features. The knockout is the gate's unless keeping the features
+  wins by more than 0.03 on the folds. A_selA is now the knockout (rebuilt 19:36, previous file
+  kept). `b_arm.py` and `selB_run.py` are updated on the server; backups `b_arm.v2.py` and
+  `selB_run.v1.py`.
 - **EXP-BALL-80 ON HOLD (19:23) while its design is reviewed; drafted at 19:22 (Mark's ideas; never touches this gate).** Arms for the next
   model's selector: track context (causal, bidirectional), a viewport objective, a virtual
   candidate on the track, and nearby players. All are trained on human labels only. Step 0

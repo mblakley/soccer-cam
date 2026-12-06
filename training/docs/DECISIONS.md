@@ -79,6 +79,16 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-05 (c): The gate's human-only selectors drop the window features unless keeping them wins by more than 0.03 (Orchestrator, applying Mark's "make it work")
+
+The human-only selectors are trained on labelled frames only. Their window features measured the
+gap to the next labelled frame, not the next detected frame. B_selB is therefore built both ways
+on EXP-BALL-79's folds. The gate uses the window knockout unless the current recipe beats it by more
+than 0.03 pooled fold in-frame (EXP-BALL-79, amendment 2). A_selA has no folds and uses the
+knockout. Fixed before any fold result.
+
+---
+
 ## 2026-12-05 (b): Only B_selB and A_selA can pass the gate (applies Mark's 2026-12-05 decision)
 
 Mark's decision that the release model must be clean end to end applies to every gate model. Only
