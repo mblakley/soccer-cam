@@ -5,7 +5,8 @@ raw scores. Two arms:
            per-frame top-1 score over the same active play; selector v7.
   B_selB - B's raw scores; the selector trained only on human labels on B's candidates (EXP-BALL-78).
 Steps:
-  plan    (CPU) - the fit games' human-set active play (in_play_ranges, 15 s kickoff guard).
+  plan    (CPU) - the fit games' human-set active play (in_play_ranges, no kickoff trim: the
+                  gate's own truth window; amendment 7).
   detect  (GPU) - B proposes on that active play at stride 4, the gate chains' own density
                   (EXP-BALL-79 amendment 7; was 8), bound to B's checkpoint.
   choose  (CPU) - two folds (leave one fit game out): fit the calibration / train the selector
@@ -29,6 +30,7 @@ Never reads a release-gate game.
 
 Runs on the GPU server from the gate repo checkout: python training/gate/b_arm.py <step>"""
 
+import hashlib
 import json
 import math
 import os
@@ -86,6 +88,11 @@ FIT = {
 # recipe choice run at the gate chains' density (ball_detect detect_frame_interval=4), not 8.
 # The stride is in the plan and the detect record, so stride-8 outputs are refused, not reused.
 STRIDE = 4
+# ... and on the gate's exact frames: no kickoff trim (the gate truth's in_play_ranges(gj, 0.0))
+# and the gate clip's phase (clip frame index % STRIDE == 0 from the first frame of the segment
+# holding the kickoff), not a phase anchored at a trimmed kickoff (round-7 review 2)
+KO_GUARD_S = 0.0
+GRID_ANCHOR = "segment"
 KO = (
     "window",
 )  # kill_test_selector feature family: cont_p1, cont_m1, cont_p2, cont_m2
@@ -184,12 +191,14 @@ def plan():
         )
         if gj["game_id"] != gid:
             fail(f"ABORT {gdir}: game_id {gj['game_id']} != {gid}")
-        ranges = in_play_ranges(gj, 15.0)
+        from training.cli.clean_label_proposals import active_grid
+
+        ranges = in_play_ranges(gj, KO_GUARD_S)
         balls, _ = dd.load_human_labels(
             gdir / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
         )
         n = sum(1 for g in balls if any(lo <= g <= hi for lo, hi in ranges))
-        grid = [g for lo, hi in ranges for g in range(lo, hi + 1, STRIDE)]
+        grid = active_grid(gj, STRIDE, KO_GUARD_S, GRID_ANCHOR)
         if HN4_ARMS:
             hs = set(hn4_frames(gdir))
             near = sum(1 for g in grid if any(g + d in hs for d in (0, -1, 1, -2, 2)))
@@ -205,7 +214,10 @@ def plan():
                 "ranges": ranges,
                 "labels_in_play": n,
                 "stride": STRIDE,
+                "ko_guard_s": KO_GUARD_S,
+                "grid_anchor": GRID_ANCHOR,
                 "frames": len(grid),
+                "grid_sha256": hashlib.sha256(json.dumps(grid).encode()).hexdigest(),
                 # the hn4 dump B_cal's map is fitted against, bound by content
                 "hn4_dump_sha256": (
                     sg.dump_sha256(gdir / "cand_hn4") if HN4_ARMS else None
@@ -243,7 +255,8 @@ def detect_record(gid, ck, plan_sha):
         "checkpoint_sha256": ck,
         "plan_sha256": plan_sha,
         "stride": STRIDE,
-        "ko_guard_s": 15,
+        "ko_guard_s": KO_GUARD_S,
+        "grid_anchor": GRID_ANCHOR,
         "tile": 560,
         "decoder": DECODER,
         "device": DEVICE,
@@ -308,7 +321,9 @@ def detect():
                 "--frames",
                 "active",
                 "--ko-guard-s",
-                "15",
+                str(KO_GUARD_S),
+                "--grid-anchor",
+                GRID_ANCHOR,
                 "--stride",
                 str(STRIDE),
                 "--floor",
@@ -434,8 +449,21 @@ def clips(run_dir, gid):
 
 def inframe(run_dir, gid, cands, selector, tag):
     """(k, n, scored-frames digest) of one arm on one fold game, from tile_policy_sim's integers."""
-    # hn4's dump is stride 4 on its own grid, the same density as B's stride-4 proposals
+    # B's proposals (props:) are checked to be exactly the gate's frame grid (stride, phase,
+    # no trim) and to be the bytes hashed here; hn4's dump is stride 4 on its own grid, the
+    # same density
     extra: list[str] = []
+    if cands.startswith("props:"):
+        extra = [
+            "--expect-grid",
+            str(STRIDE),
+            "--ko-guard-s",
+            str(KO_GUARD_S),
+            "--grid-anchor",
+            GRID_ANCHOR,
+            "--expect-cands-sha",
+            sg.sha256_file(Path(cands.partition(":")[2])),
+        ]
     txt = run(
         [
             "training.cli.tile_policy_sim",

@@ -1747,9 +1747,32 @@ Orchestrator; review round 7).**
   fold in-frame scores and the recipe choice.
   - The hn4 regression row reads hn4's own stride-4 dump with no subsampling.
   - Proposals recorded at stride 8 are refused (detect aborts) and never reused.
+  - **Same frames, not just the same density (review round 7, 2026-12-06 ~15:00).** Stride 4
+    alone still left a different phase and window: the fold grid started at the kickoff after a
+    15 s trim (frames 151, 155, ...), while a gate chain detects clip frames 0, 4, 8, ... from the
+    first frame of the segment holding the kickoff (152, 156, ...), and the gate truth has no
+    trim. The fold detection now uses the gate's exact grid (`active_grid(gj, 4, 0.0,
+    "segment")`: no kickoff trim, the gate clip's phase), the plan records it (`ko_guard_s`,
+    `grid_anchor`, a digest of the grid), and fold in-frame scoring checks that B's proposals
+    are exactly that grid (`--expect-grid 4 --grid-anchor segment --ko-guard-s 0`) and are the
+    bytes hashed when it was launched.
 - **Unchanged.** The recipe rule (knockout unless the with-window recipe beats it by more than
-  0.03 pooled fold in-frame, on integer counts over an identical frame set), the fit games, the
-  folds, the kickoff guard and every other step.
+  0.03 pooled fold in-frame, on integer counts over an identical frame set), the fit games and
+  the folds. The 15 s kickoff guard is dropped from the fold frames (above), so they match the
+  gate's own truth window.
+- **What a rehearsal had already shown, and when.** Before this amendment was written, the gate steward ran the
+  whole arm once end to end on a development machine to check the plumbing (05:38-07:23 on 12-06, at
+  the old stride 8). Its data were real fit-game data, but very little of it: three 260-frame
+  segments (780 frames) cut from the Cuyahoga Valley 03.21 home game, with that game's three
+  human ball labels in play. Both "fit games" in the rehearsal were this same clip and the same
+  three labels under two game IDs, so the two folds are one measurement twice. It logged
+  (`b_arm.log`, 07:21-07:22, and its `choice.json`): every arm in frame 3/3 in each fold (B_selB,
+  B_selB_window_ko, B_raw_v7), pooled 6/6 each, and the recipe `window_ko`, chosen because the
+  with-window recipe was not ahead (a tie; the knockout wins ties). The steward saw these lines at the
+  time, before writing this amendment (12:14). They carry no information about either recipe:
+  three labels, all hit by every arm. The amendment does not depend on them in any case. Its
+  rule is to measure on the frames the gate scores, which holds whichever way the result goes,
+  and the recipe rule itself is unchanged.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,

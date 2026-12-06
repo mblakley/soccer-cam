@@ -382,16 +382,18 @@ def test_inframe_refuses_a_row_for_another_game(arm, monkeypatch, tmp_path):
     }
     monkeypatch.setattr(arm, "run", lambda *a, **k: json.dumps(row))
     monkeypatch.setattr(arm, "clips", lambda *a: [])
+    x = tmp_path / "x.jsonl"
+    x.write_text("{}")
     with pytest.raises(SystemExit):
-        arm.inframe(tmp_path, g, "props:x", "sel", "selB")
+        arm.inframe(tmp_path, g, f"props:{x}", "sel", "selB")
     row["game"] = g
-    assert arm.inframe(tmp_path, g, "props:x", "sel", "selB") == (1, 2, "x")
+    assert arm.inframe(tmp_path, g, f"props:{x}", "sel", "selB") == (1, 2, "x")
     row["excluded_targets"] = {
         **row["excluded_targets"],
         "sha256": "an older list",
     }  # truth not filtered by the current list
     with pytest.raises(SystemExit):
-        arm.inframe(tmp_path, g, "props:x", "sel", "selB")
+        arm.inframe(tmp_path, g, f"props:{x}", "sel", "selB")
 
 
 # ---- selB_run ----------------------------------------------------------------------------------
@@ -817,6 +819,46 @@ def test_fold_detection_runs_at_the_gate_density_and_refuses_stride_8(arm, monke
         pass
     props = [a for a in seen if a[0] == "training.cli.clean_label_proposals"]
     assert props and all(_flag(a, "--stride") == "4" for a in props)
+    # the gate's phase and no kickoff trim (round-7 review 2)
+    assert all(
+        (_flag(a, "--grid-anchor"), _flag(a, "--ko-guard-s")) == ("segment", "0.0")
+        for a in props
+    )
+
+
+def test_fold_scoring_checks_b_proposals_are_the_gate_grid(arm, monkeypatch):
+    """Round-7 review 2: tile_policy_sim is told the declared grid (stride 4, the gate's
+    phase, no trim) for B's proposals and refuses a dump that is not exactly it."""
+    seen = []
+    row = {"game": "G", "k_human": 1, "n_human": 2, "frames_sha256_human": "f" * 64}
+
+    def run(args, name, env=None, logdir=None):
+        seen.append(list(args))
+        return json.dumps(row)
+
+    monkeypatch.setattr(arm, "run", run)
+    monkeypatch.setattr(arm, "clips", lambda d, g: [])
+    monkeypatch.setattr(arm.dd, "require_exclusion_record", lambda *a: None)
+    monkeypatch.setattr(arm, "fail", lambda m, *c: (_ for _ in ()).throw(SystemExit(m)))
+    g = next(iter(arm.FIT))
+    row["game"] = g
+    row["excluded_targets"] = {}
+    (arm.OUT / "x.jsonl").write_text("{}")
+    try:
+        arm.inframe(arm.OUT, g, f"props:{arm.OUT / 'x.jsonl'}", "sel.npz", "t")
+    except SystemExit:
+        pass
+    a = seen[0]
+    assert (
+        _flag(a, "--expect-grid"),
+        _flag(a, "--grid-anchor"),
+        _flag(a, "--ko-guard-s"),
+    ) == (
+        "4",
+        "segment",
+        "0.0",
+    )
+    assert _flag(a, "--expect-cands-sha") == arm.sg.sha256_file(arm.OUT / "x.jsonl")
 
 
 def test_score_map_problems(arm, tmp_path):
@@ -1299,14 +1341,32 @@ def test_plan_without_the_hn4_arms_reads_no_hn4_dump(arm, monkeypatch):
     monkeypatch.setattr(arm, "check_fit_games", lambda: None)
     from training.cli import clean_label_proposals as clp
 
-    monkeypatch.setattr(clp, "in_play_ranges", lambda gj, ko: [(0, 800)])
+    guards = []
+    # round-7 review 2: the gate's frames are the clip's (clip index % 4 == 0 from the first
+    # frame of the segment holding the kickoff) over the untrimmed in-play range; here the
+    # kickoff (410) is inside the segment starting at 401
+    monkeypatch.setattr(
+        clp, "in_play_ranges", lambda gj, ko: guards.append(ko) or [(410, 800)]
+    )
+    segs = [
+        {"seg": "s0", "frames": 401, "global_offset": 0},
+        {"seg": "s1", "frames": 500, "global_offset": 401},
+    ]
     for gid, gdir in arm.FIT.items():
-        (gdir / "game.json").write_text(json.dumps({"game_id": gid, "segments": []}))
+        (gdir / "game.json").write_text(json.dumps({"game_id": gid, "segments": segs}))
         (gdir / "ball_labels.jsonl").write_text("")
     arm.plan()
+    assert guards and set(guards) == {0.0}  # no kickoff trim anywhere
+    want = list(range(413, 801, 4))  # 401 + 4k, from the kickoff on
+    assert clp.active_grid({"segments": segs}, 4, 0.0, "segment") == want
     for gid in arm.FIT:
         p = json.loads((arm.OUT / f"plan_{gid}.json").read_text())
-        assert p["hn4_dump_sha256"] is None and p["stride"] == 4 and p["frames"] > 0
+        assert p["hn4_dump_sha256"] is None and p["stride"] == 4
+        assert (p["ko_guard_s"], p["grid_anchor"], p["frames"]) == (
+            0.0,
+            "segment",
+            len(want),
+        )
 
 
 def test_fold_clip_records_are_the_ones_tile_policy_sim_accepts(arm):
