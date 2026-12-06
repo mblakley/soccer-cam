@@ -158,7 +158,6 @@ def build_heatmap_crops(
     error — a neutral fallback would silently feed the net a constant channel.
     Recorded in the summary → a geo store gets its own index sha.
     """
-    import av
     import cv2
 
     from video_grouper.inference.ball_detector import band_geo_map_u8
@@ -244,7 +243,13 @@ def build_heatmap_crops(
         )
 
         video_p = Path(str(g["video"]))
-        game_dir = Path(str(g.get("game_dir") or video_p.parent))
+        if not g.get(
+            "game_dir"
+        ):  # never the video's own parent: that check always passes
+            raise SystemExit(
+                f"{gid}: no game_dir; refusing to decode an unplaced recording"
+            )
+        game_dir = Path(str(g["game_dir"]))
         require_in_game_dir(video_p, game_dir, f"{gid} video")
         # the game.json the build hashed, parsed once by the assembler: never reopened here
         # (a file changed and restored during the build is not what was hashed)
@@ -257,7 +262,9 @@ def build_heatmap_crops(
         # PyAV ignores the container's display-rotation; resolve it (explicit else game.json).
         # Rotation is applied INSIDE iter_frames_from_segments — frames arrive corrected.
         vrot = int(g.get("video_rotation") or gjson.get("video_rotation") or 0)
-        with av.open(str(g["video"])) as _probe:
+        from training.data_prep.segment_decode import open_recording  # noqa: PLC0415
+
+        with open_recording(g["video"], game_dir) as _probe:
             _vs = _probe.streams.video[0]
             sw = _vs.codec_context.width
             sh = _vs.codec_context.height

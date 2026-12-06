@@ -62,7 +62,6 @@ def main() -> None:
     ap.add_argument("--no-hwaccel", action="store_true")
     args = ap.parse_args()
 
-    import av
     import cv2
     import torch
 
@@ -100,7 +99,11 @@ def main() -> None:
         else:
             segments = [{"seg": clip.stem, "global_offset": 0, "frames": 10**9}]
         vrot = resolve_video_rotation(str(clip), None)
-        with av.open(str(clip)) as probe:
+        from training.data_prep.segment_decode import (  # noqa: PLC0415
+            open_recording,
+        )
+
+        with open_recording(clip, game_dir, f"{set_name} clip") as probe:
             vs = probe.streams.video[0]
             sw, sh = vs.codec_context.width, vs.codec_context.height
 

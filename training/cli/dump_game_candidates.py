@@ -131,7 +131,6 @@ def main() -> None:
     )
     args = ap.parse_args()
 
-    import av
     import cv2
     import torch
 
@@ -175,12 +174,14 @@ def main() -> None:
     # encoding from its metadata — an explicit --base mismatch is a hard error.
     model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
 
-    clip = gj.get("combined_video") or "combined.mp4"
-    vrot = resolve_video_rotation(str(gd / clip), gj.get("video_rotation"))
-    probe_path = gd / clip
-    if not probe_path.exists():
-        probe_path = gd / f"{gj['segments'][0]['seg']}.mp4"
-    with av.open(str(probe_path)) as probe:
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        game_probe_clip,
+        open_recording,
+    )
+
+    probe_path = game_probe_clip(gd, gj, f"{gd / 'game.json'} recording")
+    vrot = resolve_video_rotation(str(probe_path), gj.get("video_rotation"))
+    with open_recording(probe_path, gd) as probe:
         vs = probe.streams.video[0]
         sw, sh = vs.codec_context.width, vs.codec_context.height
     far_poly = expand_polygon(

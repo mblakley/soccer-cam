@@ -170,6 +170,13 @@ for g in games:
     if not vid:
         print("  [%s] no video file in %s" % (gid, d))
         continue
+    # the phases are this game's: its recording lies in its own folder (a trimmed upload in a
+    # subfolder of it included)
+    from training.data_prep.segment_decode import (  # noqa: PLC0415
+        require_within_game_dir,
+    )
+
+    require_within_game_dir(vid, d, f"{gid} phase recording")
     # combined.mp4 starts at recording start (off=0, includes warm-up); trim uses match_info offset
     voff = off if vid == trim else 0.0
     vkind = "trim" if vid == trim else ("raw" if vid == raw else "combined")

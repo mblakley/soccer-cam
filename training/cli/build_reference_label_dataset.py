@@ -44,28 +44,19 @@ def game_config(
     )
     if not gj.get("field_polygon") or not dets.exists():
         return None
-    video = gj.get("combined_video")
-    if not video or not Path(video).exists():
-        video = None
-        for cand in ("combined.mp4", "combined_rotated.mp4"):
-            if (vdir / cand).exists():
-                video = str(vdir / cand)
-                break
-        if not video:
-            raws = sorted(vdir.glob("*-raw.mp4"))
-            video = str(raws[0]) if raws else None
-    if not video:
-        return None
     # the video must be this game's own (a combined_video pointing into another game's
     # folder would train that game's frames under this id): recorded here, refused for any
     # game a run uses (require_own_videos); one unselected game does not stop discovery
-    from training.data_prep.segment_decode import require_in_game_dir  # noqa: PLC0415
+    from training.data_prep.segment_decode import game_recording  # noqa: PLC0415
 
     try:
-        require_in_game_dir(video, vdir, f"{vdir / 'game.json'} video")
+        video = str(game_recording(vdir, gj, f"{vdir / 'game.json'} video"))
         outside = None
     except SystemExit as e:
+        if "no recording" in str(e):
+            return None
         outside = str(e)
+        video = None  # never opened: a run using this game refuses (require_own_videos)
     gc = {
         "game_dir": str(vdir),
         "game_id": gj["game_id"],

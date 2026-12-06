@@ -320,12 +320,11 @@ def main() -> None:
         balls = {f: xy for f, xy in balls.items() if slo <= f <= shi}
         if not balls:
             raise SystemExit("no GT in the requested --span-lo/--span-hi window")
-    video = gj.get("combined_video")
-    if not video or not Path(video).exists():
-        cands = list(vdir.glob("combined*.mp4")) or list(vdir.glob("*-raw.mp4"))
-        if not cands:
-            raise SystemExit(f"no video found in {vdir}")
-        video = str(cands[0])
+    from training.data_prep.segment_decode import game_recording  # noqa: PLC0415
+
+    # this game's own recording (game.json's combined_video refused outside its folder): the
+    # pickles it feeds are stamped with this game's id
+    video = str(game_recording(vdir, gj, f"{vdir / 'game.json'} combined_video"))
 
     # eval span = around the GT (contiguous, capped) so the tracker has continuity
     total_gt = len(balls)
@@ -383,7 +382,7 @@ def main() -> None:
         vrot = resolve_video_rotation(video, gj.get("video_rotation"))
         from training.data_prep.segment_decode import iter_frames_from_segments
 
-        game_dir = Path(video).parent
+        game_dir = vdir  # the segments are this game's own (never the video's parent)
         segments = gj["segments"]
         want = set(eval_frames)
         # Stream the 3-frame band ({f-2,f-1,f}) for each eval frame from the RAW per-segment clips instead

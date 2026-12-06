@@ -44,6 +44,67 @@ def require_in_game_dir(path, game_dir, what: str = "") -> None:
         )
 
 
+def require_within_game_dir(path, game_dir, what: str = "") -> None:
+    """Like :func:`require_in_game_dir`, for a recording the archive keeps in a subfolder of
+    the game's folder (a trimmed upload): its real path must lie inside the game folder."""
+    import os  # noqa: PLC0415
+
+    real = Path(os.path.realpath(path))
+    home = Path(os.path.realpath(game_dir))
+    if home != real and home not in real.parents:
+        raise SystemExit(
+            f"{what or path}: resolves to {real}, outside its game folder {home}; refusing"
+        )
+
+
+# ---------------------------------------------------------------------------------------------
+# The one guarded resolver: every recording a training, evaluation or selector-data producer
+# opens is found and opened here (tests/test_excluded_targets.py lints the rest of training/)
+# ---------------------------------------------------------------------------------------------
+
+
+def game_recording(game_dir, gj: dict, what: str = "") -> Path:
+    """The game's combined recording: game.json's ``combined_video`` (relative to the game
+    folder when relative), else the first ``combined*.mp4`` or ``*-raw.mp4`` in the folder.
+    Refused unless it sits directly in the game's own folder; refused when there is none."""
+    gd = Path(game_dir)
+    cv = gj.get("combined_video")
+    p = None
+    if cv:
+        p = Path(cv) if Path(cv).is_absolute() else gd / cv
+        if not p.exists():
+            p = None
+    if p is None:
+        cands = sorted(gd.glob("combined*.mp4")) or sorted(gd.glob("*-raw.mp4"))
+        p = cands[0] if cands else None
+    if p is None:
+        raise SystemExit(f"{what or gd}: no recording in {gd}; refusing")
+    require_in_game_dir(p, gd, what or f"{gd / 'game.json'} recording")
+    return p
+
+
+def game_probe_clip(game_dir, gj: dict, what: str = "") -> Path:
+    """A clip of this game to probe for dimensions: its combined recording when there is one,
+    else its first segment's clip (both checked to be in its own folder)."""
+    gd = Path(game_dir)
+    try:
+        return game_recording(gd, gj, what)
+    except SystemExit as e:
+        if "no recording" not in str(e):
+            raise
+    p = gd / f"{gj['segments'][0]['seg']}.mp4"
+    require_in_game_dir(p, gd, what or f"{gd / 'game.json'} first segment")
+    return p
+
+
+def open_recording(path, game_dir, what: str = ""):
+    """``av.open`` of a recording, after checking it sits in the game's own folder."""
+    import av  # noqa: PLC0415
+
+    require_in_game_dir(path, game_dir, what)
+    return av.open(str(path))
+
+
 def iter_frames_from_segments(
     game_dir,
     segments: list[dict],

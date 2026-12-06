@@ -492,7 +492,14 @@ def _sha256(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+REFUSAL = "generate_field_outline_labels is REFUSED: it writes a reference model's outputs as training labels for the field-outline model, which the rule forbids for every model (DECISIONS 2026-12-06, round 12: no model is trained on another model's outputs). The published field-outline model still runs. Train the heatmap detector with training/train_v4_heatmap.py, the box detectors with training/cli/detr_arms.py, or the selector with training/cli/kill_test_selector.py."
+
+
 def main() -> None:
+    raise SystemExit(REFUSAL)
+
+
+def _main_refused_code() -> None:  # the former main, kept for reference; never called
     parser = argparse.ArgumentParser(description="Generate field outline labels")
     parser.add_argument(
         "--roots",

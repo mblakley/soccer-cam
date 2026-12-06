@@ -6,6 +6,7 @@ list is unusable, a listed row is missing (data drift) or an entry matches more 
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -3633,6 +3634,11 @@ def test_selector_labels_are_bound_to_the_human_truth_they_came_from(tmp_path):
         "training.data_prep.create_temporal_dataset",
         "training.train",
         "training.train_v3",
+        "training.flywheel.runner",
+        "training.distributed.train_relay",
+        "training.distributed.shard_train",
+        "training.distributed.remote_train",
+        "training.distributed.go",
     ],
 )
 def test_unguarded_trainers_refuse_to_run(mod):
@@ -3648,7 +3654,7 @@ def test_unguarded_trainers_refuse_to_run(mod):
         timeout=120,
     )
     assert r.returncode != 0
-    assert "REFUSED" in r.stderr and "train_v4_heatmap" in r.stderr
+    assert "REFUSED" in r.stderr and "train_v4_heatmap" in r.stderr, r.stderr[-300:]
     r = subprocess.run(
         [sys.executable, "-c", f"import {mod}"],
         capture_output=True,
@@ -3920,3 +3926,164 @@ def test_far_label_verdicts_on_a_listed_frame_are_dropped_whatever_they_say(tmp_
         "dd.CALLER_APPLIES_FRAME_RULE" in rg_src
         and "listed_frame_rows_dropped" in rg_src
     )
+
+
+# every module that trains (an optimiser step, a backward pass, a trainer's train/fit call)
+_TRAIN_MARKERS = re.compile(
+    r"loss\.backward\(|optimizer\.step\(|\.train\(\s*data=|trainer\.train\(|\.fit\("
+)
+# the guarded trainers (Orchestrator, round 12): every other training entry point refuses
+_GUARDED_TRAINERS = {
+    "train_v4_heatmap.py",
+    "cli/detr_arms.py",
+    "cli/kill_test_selector.py",
+}
+# training code with no entry point of its own, called only by a guarded or refused trainer
+_LIBRARIES = {
+    "models/selector_net.py": "train_selector, called by kill_test_selector",
+    "data_prep/manifest_dataset.py": "a trainer class; its one caller, tasks/train.py, refuses",
+}
+# trains a throwaway net to time I/O and saves no weights
+_NO_OUTPUT = {"experiments/io_benchmark.py"}
+
+
+def test_every_training_entry_point_is_guarded_or_refuses():
+    # round 12 (Orchestrator): a new trainer fails here unless it is guarded or refuses
+    root = Path("training")
+    seen = set()
+    for p in sorted(root.rglob("*.py")):
+        rel = p.relative_to(root).as_posix()
+        src = p.read_text(encoding="utf-8", errors="replace")
+        if not _TRAIN_MARKERS.search(src) and rel not in _GUARDED_TRAINERS:
+            continue
+        seen.add(rel)
+        if rel in _GUARDED_TRAINERS or rel in _LIBRARIES:
+            continue
+        if (
+            rel == "tasks/train.py"
+        ):  # a pipeline task: refuses with a RuntimeError the worker
+            # records (test_the_pipeline_train_task_refuses_and_is_not_enqueued_by_default)
+            assert "TRAIN_TASK_REFUSAL" in src
+            continue
+        if rel in _NO_OUTPUT:
+            assert "torch.save(" not in src and ".save(" not in src, rel
+            continue
+        assert "REFUSAL = " in src and "raise SystemExit(REFUSAL)" in src, (
+            f"training/{rel} trains but is neither guarded nor refused"
+        )
+        main = src.split("def main(", 1)
+        assert len(main) == 2 and main[1].split(":", 1)[1].lstrip().startswith(
+            "raise SystemExit(REFUSAL)"
+        ), f"training/{rel}: main() must refuse first"
+    # the lists name only files that exist and still train (no stale exemptions)
+    for rel in (*_LIBRARIES, *_NO_OUTPUT):
+        assert rel in seen, rel
+    for rel in _GUARDED_TRAINERS:
+        assert (root / rel).is_file(), rel
+    # tasks/train.py refuses at its entry (the worker records the reason)
+    assert "TRAIN_TASK_REFUSAL" in (root / "tasks/train.py").read_text(encoding="utf-8")
+    # the field-outline trainer and its reference-label writer refuse when run
+    for rel in ("cli/train_field_outline.py", "cli/generate_field_outline_labels.py"):
+        src = (root / rel).read_text(encoding="utf-8")
+        assert "def main() -> None:\n    raise SystemExit(REFUSAL)" in src, rel
+
+
+# a direct recording open (PyAV, OpenCV) or a read of game.json's combined_video
+_OPEN_MARKERS = re.compile(
+    r"\bav\.open\(|VideoCapture\(|get\(\s*[\"']combined_video[\"']|\[\s*[\"']combined_video[\"']\s*\]"
+)
+# data producers that open recordings only after their own folder check (the guard named)
+_GUARDED_OPENERS = {
+    "data_prep/phase_detect.py": "require_within_game_dir(",  # trimmed uploads in subfolders
+}
+# not training, evaluation or selector data (the reason each is outside the rule)
+_NOT_DATA = {
+    "cli/build_viewport_label_queue.py": "viewport benchmark queue; benchmark parked until next use",
+    "cli/concat_video_parts.py": "joins camera parts into the product video",
+    "cli/generate_field_outline_labels.py": "refused (round 12)",
+    "cli/inspect_reference_label_crops.py": "inspection images for a person; writes no data",
+    "cli/render_camera_path.py": "renders the product video",
+    "cli/render_gate.py": "the gate steward's file: its truth sets are checked by their own reader",
+    "cli/tile_runtime_bench.py": "timing benchmark; writes no data",
+    "data_prep/extract_frames.py": "legacy pipeline tiling; its output feeds only refused trainers",
+    "data_prep/frame_diff_detector.py": "legacy pipeline tiling; output feeds only refused trainers",
+    "data_prep/game_manifest.py": "segment frame counts for game.json, from the game's own clips",
+    "data_prep/tile_laptop.py": "legacy pipeline tiling; output feeds only refused trainers",
+    "data_prep/warped_dataset.py": "library: opens the path its caller resolved and checked",
+    "data_prep/warped_pack.py": "legacy pack writer; output feeds only refused trainers",
+    "distributed/dask_coordinator.py": "legacy distributed tiling; output feeds only refused trainers",
+    "distributed/label_job.py": "legacy distributed labelling; output feeds only refused trainers",
+    "distributed/worker.py": "legacy distributed worker; its trainer refuses",
+    "experiments/exp3_framediff_masked.py": "experiment; writes no training data",
+    "experiments/exp3b_fullscale.py": "experiment; writes no training data",
+    "experiments/perspective_warp.py": "experiment; writes no training data",
+    "experiments/small_ball_experiments.py": "experiment; writes no training data",
+    "field_edit_v2.py": "field outline editor for a person",
+    "review_packet_generator.py": "legacy review packets; output feeds only refused trainers",
+    "tasks/label.py": "legacy pipeline label task; output feeds only refused trainers",
+    "tasks/tile.py": "legacy pipeline tile task; output feeds only refused trainers",
+}
+
+
+def test_recordings_are_found_and_opened_only_through_the_guarded_resolver(tmp_path):
+    # round 12 (Orchestrator): every recording a training, evaluation or selector-data producer
+    # opens goes through segment_decode's resolver; a new direct open fails here
+    from training.data_prep import segment_decode as sd
+
+    root = Path("training")
+    flagged = set()
+    for p in sorted(root.rglob("*.py")):
+        rel = p.relative_to(root).as_posix()
+        if rel == "data_prep/segment_decode.py":
+            continue
+        src = p.read_text(encoding="utf-8", errors="replace")
+        if not _OPEN_MARKERS.search(src):
+            continue
+        flagged.add(rel)
+        if rel in _GUARDED_OPENERS:
+            assert _GUARDED_OPENERS[rel] in src, rel
+            continue
+        assert rel in _NOT_DATA, (
+            f"training/{rel} opens a recording directly; use segment_decode.game_recording / "
+            "game_probe_clip / open_recording, or list why it is not training data"
+        )
+    for rel in (*_NOT_DATA, *_GUARDED_OPENERS):  # no stale exemptions
+        assert rel in flagged, rel
+    for rel in (
+        "cli/eval_detector.py",
+        "cli/dump_game_candidates.py",
+        "cli/mine_hard_negatives.py",
+        "cli/build_far_label_queue.py",
+        "cli/build_reference_label_dataset.py",
+        "data_prep/heatmap_dataset.py",
+    ):
+        assert rel not in flagged, rel
+
+    # the resolver: the game's own recording, refused outside its folder
+    home, other = tmp_path / "flash__mine", tmp_path / "heat__held"
+    home.mkdir()
+    other.mkdir()
+    (other / "combined.mp4").write_bytes(b"x")
+    gj = {"combined_video": str(other / "combined.mp4"), "segments": [{"seg": "s0"}]}
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        sd.game_recording(home, gj)
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        sd.game_probe_clip(home, gj)
+    with pytest.raises(SystemExit, match="no recording"):
+        sd.game_recording(home, {})
+    (home / "s0.mp4").write_bytes(b"x")
+    assert sd.game_probe_clip(home, {"segments": [{"seg": "s0"}]}) == home / "s0.mp4"
+    (home / "combined.mp4").write_bytes(b"x")
+    assert (
+        sd.game_recording(home, {"combined_video": "combined.mp4"})
+        == home / "combined.mp4"
+    )
+    assert sd.game_recording(home, {}) == home / "combined.mp4"
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        sd.open_recording(other / "combined.mp4", home)
+    sd.require_within_game_dir(home / "sub" / "trim.mp4", home)
+    with pytest.raises(SystemExit, match="outside its game folder"):
+        sd.require_within_game_dir(other / "combined.mp4", home)
+    # the heatmap builder never takes the video's own parent as its game folder
+    hm = Path("training/data_prep/heatmap_dataset.py").read_text(encoding="utf-8")
+    assert "video_p.parent" not in hm

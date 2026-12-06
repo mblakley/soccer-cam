@@ -138,7 +138,6 @@ def main() -> None:
     )
     args = ap.parse_args()
 
-    import av
     import cv2
     import torch
 
@@ -176,10 +175,17 @@ def main() -> None:
         # the held-out games always, by canonical ID, whatever --holdout names
         holdout, val = set(args.holdout) | set(dd.HELD_OUT_GAMES), set(args.val)
         cfgs = [c for c in find_configs(args.roots) if c["game_id"] not in holdout]
+        from training.cli.build_reference_label_dataset import (  # noqa: PLC0415
+            require_own_videos,
+        )
+
         if args.camera:
             cfgs = [c for c in cfgs if c.get("camera") == args.camera]
         for c in cfgs:
             c["split"] = "val" if c["game_id"] in val else "train"
+        require_own_videos(
+            cfgs
+        )  # discovery's recorded refusal applies to every game mined
         excl = dd.TargetExclusions()
         # mining places negatives away from the reference tool's track: model output, so the
         # store it appends to becomes NON_CLEAN (DECISIONS 2026-12-05 (g), overnight decisions)
@@ -238,7 +244,11 @@ def main() -> None:
                 continue
             # Rotation is applied inside iter_frames_from_segments; probe only for dims.
             vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
-            with av.open(str(g["video"])) as _probe:
+            from training.data_prep.segment_decode import (  # noqa: PLC0415
+                open_recording,
+            )
+
+            with open_recording(g["video"], g["game_dir"]) as _probe:
                 _vs = _probe.streams.video[0]
                 sw, sh = _vs.codec_context.width, _vs.codec_context.height
             far_poly = _far_margin_polygon(g["polygon"], 400.0)
