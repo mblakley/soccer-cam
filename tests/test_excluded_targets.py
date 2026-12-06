@@ -1516,6 +1516,11 @@ def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypa
 # --- review gate round 3 (2026-12-06) -----------------------------------------------------------
 
 
+def _segs(offset=0):
+    """game.json segments matching ``_truth_set``'s manifest (one segment SEG at ``offset``)."""
+    return [{"seg": SEG, "global_offset": offset, "frames": 10**6}]
+
+
 def _truth_set(tmp_path, rows, frames=(100, 200), seg_offset=0):
     from training.cli.render_gate import SET_TAG
 
@@ -1540,7 +1545,7 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
     ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
-    rows, rec = load_truth_set(_truth_set(tmp_path / "a", [ok]), GAME)
+    rows, rec = load_truth_set(_truth_set(tmp_path / "a", [ok]), GAME, _segs())
     assert rows == [ok]
     assert {"truth_labels_sha256", "truth_manifest_sha256", "excluded_targets"} <= set(
         rec
@@ -1553,7 +1558,7 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
     }
     for i, (msg, rs) in enumerate(bad.items()):
         with pytest.raises((SystemExit, dd.ExcludedTargetError), match=msg):
-            load_truth_set(_truth_set(tmp_path / f"b{i}", rs), GAME)
+            load_truth_set(_truth_set(tmp_path / f"b{i}", rs), GAME, _segs())
 
 
 def test_set_frames_compare_as_integers_and_verdict_times_must_parse(tmp_path):
@@ -1617,7 +1622,7 @@ def test_review_round_4_nits(tmp_path, monkeypatch):
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
     with pytest.raises(SystemExit, match="objects"):
-        load_truth_set(_truth_set(tmp_path / "a", [None]), GAME)
+        load_truth_set(_truth_set(tmp_path / "a", [None]), GAME, _segs())
     bad = tmp_path / "bad.jsonl"
     row = {**_AUTO, "src": "human", "verdict": {"set": SET, "ts": 1733450000}}
     bad.write_text(
@@ -1730,14 +1735,14 @@ def test_release_truth_must_exist_and_score_and_pool_only_recorded_scores(
     d = _truth_set(tmp_path / "a", [])
     (d / "labels.json").unlink()
     with pytest.raises(SystemExit, match="no labels.json"):
-        rg.load_truth_set(d, GAME)
+        rg.load_truth_set(d, GAME, _segs())
     with pytest.raises(SystemExit, match="none scorable"):
-        rg.load_truth_set(_truth_set(tmp_path / "b", []), GAME)
+        rg.load_truth_set(_truth_set(tmp_path / "b", []), GAME, _segs())
     nv = {"frame_idx": 100, "action": "not_visible", "x": None, "y": None, **_human(1)}
     with pytest.raises(SystemExit, match="none scorable"):
-        rg.load_truth_set(_truth_set(tmp_path / "c", [nv]), GAME)
+        rg.load_truth_set(_truth_set(tmp_path / "c", [nv]), GAME, _segs())
     ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
-    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
+    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME, _segs())
     s = {"model": "A", "game_id": GAME, "scored": 1, "truth": rec}
     rg.require_poolable([("a", s), ("b", {**s, "model": "B"})])
     # a model scored on fewer games than another is not pooled beside it
@@ -2138,14 +2143,30 @@ def test_truth_on_a_listed_frame_never_counts_and_points_must_be_finite(
     d = _truth_set(
         tmp_path / "a", [on_listed, ok], frames=(1010, 1020), seg_offset=1000
     )
-    rows, rec = rg.load_truth_set(d, GAME)
+    rows, rec = rg.load_truth_set(d, GAME, _segs(1000))
     assert [r["frame_idx"] for r in rows] == [1020]
     assert rec["listed_frame_rows_dropped"] == 1 and rec["scorable_rows"] == 1
     # a manifest whose frames have no seg/f cannot apply the rule: refused, never skipped
     with pytest.raises(SystemExit, match="no seg/f"):
         rg.load_truth_set(
-            _truth_set(tmp_path / "old", [ok], frames=(1020,), seg_offset=None), GAME
+            _truth_set(tmp_path / "old", [ok], frames=(1020,), seg_offset=None),
+            GAME,
+            _segs(1000),
         )
+    # Codex round 6: the reader took each segment's offset from the last sampled row, so a
+    # row one frame off moved listed frame 1010 off the list. game.json's offsets decide now.
+    moved = _truth_set(
+        tmp_path / "moved", [on_listed, ok], frames=(1010, 1020), seg_offset=1000
+    )
+    m = json.loads((moved / "manifest.json").read_text())
+    m["frames"][1]["f"] += (
+        1  # its own offset would be 999: 1010 maps to local 11, unlisted
+    )
+    (moved / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(SystemExit, match="disagree with game.json"):
+        rg.load_truth_set(moved, GAME, _segs(1000))
+    with pytest.raises(SystemExit, match="disagree with game.json"):
+        rg.load_truth_set(d, GAME, [{"seg": "other", "global_offset": 0}])
     for i, x in enumerate((float("nan"), float("inf"), "abc")):
         d = _truth_set(
             tmp_path / f"n{i}", [{**ok, "x": x}], frames=(1020,), seg_offset=1000
@@ -2153,7 +2174,7 @@ def test_truth_on_a_listed_frame_never_counts_and_points_must_be_finite(
         with pytest.raises(
             (SystemExit, dd.ExcludedTargetError), match="not a finite number"
         ):
-            rg.load_truth_set(d, GAME)
+            rg.load_truth_set(d, GAME, _segs(1000))
 
 
 def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_game(
@@ -2168,7 +2189,7 @@ def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_g
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
     ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
-    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
+    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME, _segs())
     s = {"model": "B_selB", "game_id": GAME, "scored": 1, "truth": rec}
     other_manifest = {**rec, "truth_manifest_sha256": "0" * 64}
     old = {k: v for k, v in rec.items() if k not in ("lineage", "scorable_rows")}
