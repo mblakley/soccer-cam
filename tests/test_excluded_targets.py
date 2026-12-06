@@ -5066,3 +5066,89 @@ def test_a_corrected_mov_decodes_its_own_pixels(tmp_path, monkeypatch):
     src = Path(bhc.__file__).read_text(encoding="utf-8")
     assert "segments = [own_clip_segment(clip_p2)]" in src
     assert "f = g_ - off" in src and "basis.offs[basis.seg_id]" in src
+
+
+def test_an_explicit_rotation_of_zero_is_kept(tmp_path, monkeypatch):
+    # round 15 (Codex r14 (1)): an upright correction's explicit video_rotation 0 was read
+    # as missing, so it inherited game.json's -180 and was flipped away from the person's
+    # click; the base assembler dropped the manifest's rotation altogether
+    import av
+    import av.container
+    import numpy as np
+
+    from training import train_v4_heatmap as tv
+    from training.data_prep import segment_decode as sd
+
+    monkeypatch.setattr(av, "open", av.container.open)  # real PyAV: the point is pixels
+    with av.open(str(tmp_path / "s1.mov"), "w") as c:
+        s = c.add_stream("mpeg4", rate=10)
+        s.width, s.height, s.pix_fmt = 32, 32, "yuv420p"
+        img = np.zeros((32, 32, 3), np.uint8)
+        img[:16] = 230  # bright top half: upright
+        for _ in range(4):
+            for p in s.encode(av.VideoFrame.from_ndarray(img, "bgr24")):
+                c.mux(p)
+        for p in s.encode():
+            c.mux(p)
+    segs = [sd.own_clip_segment(tmp_path / "s1.mov")]
+    gj = {"video_rotation": -180}
+    assert sd.decode_rotation(0, gj, segs) == 0  # explicit 0 wins
+    assert sd.decode_rotation(None, gj, segs) == -180  # missing: game.json
+    got = dict(
+        sd.iter_frames_from_segments(tmp_path, segs, [1], 0, hwaccel=False, strict=True)
+    )
+    assert got[1][:16].mean() > got[1][16:].mean() + 100  # decoded upright
+    # an already-upright combined_rotated.mp4 is never turned again
+    rot = [sd.own_clip_segment(tmp_path / "combined_rotated.mp4")]
+    assert (
+        sd.decode_rotation(None, gj, rot) == 0
+        and sd.decode_rotation(-180, gj, rot) == 0
+    )
+    # both builders take it through the one rule; the base assembler carries the manifest's
+    for f in (
+        "training/cli/build_human_crops.py",
+        "training/data_prep/heatmap_dataset.py",
+    ):
+        src = Path(f).read_text(encoding="utf-8")
+        assert (
+            "decode_rotation(" in src and 'or gjson.get("video_rotation")' not in src
+        ), f
+    assert '"video_rotation": m.get("video_rotation"),' in Path(tv.__file__).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_a_clip_whose_frame_basis_its_name_cannot_settle_is_refused(
+    tmp_path, monkeypatch
+):
+    # round 15 (Codex r14 (2)): (a) an own clip that is the game's configured whole recording;
+    # (b) a *-raw.mp4 whose frame count is not the segments' total, unless verified and pinned
+    import av
+    import av.container
+
+    from training.data_prep import segment_decode as sd
+
+    monkeypatch.setattr(
+        av, "open", av.container.open
+    )  # real PyAV: the count is demuxed
+    segs = [{"seg": "s1", "global_offset": 0, "frames": 6}]
+    full = tmp_path / "full_game.mp4"
+    _solid_clip(full, 50, n=6)
+    b = sd.FrameBasis(full, segs)
+    assert b.kind == "own_clip"
+    with pytest.raises(SystemExit, match="configured whole recording"):
+        sd.require_known_basis("x", full, {"combined_video": "full_game.mp4"}, b)
+    sd.require_known_basis("x", full, {}, b)  # a plain own clip is fine
+    raw = tmp_path / "g-raw.mp4"
+    _solid_clip(raw, 50, n=4)  # trimmed: 4 frames, the segments say 6
+    rb = sd.FrameBasis(raw, segs)
+    assert rb.kind == "game"
+    with pytest.raises(SystemExit, match="holds 4 frames"):
+        sd.require_known_basis("y", raw, {}, rb)
+    sd.require_known_basis(
+        "chili_dahua_spans", raw, {}, rb
+    )  # verified game-wide, pinned
+    _solid_clip(raw, 50, n=6)  # a whole raw recording passes
+    sd.require_known_basis("y", raw, {}, rb)
+    for f in ("training/train_v4_heatmap.py", "training/cli/build_human_crops.py"):
+        assert "require_known_basis(" in Path(f).read_text(encoding="utf-8"), f

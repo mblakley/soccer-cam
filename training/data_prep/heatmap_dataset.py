@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from training.data_prep.segment_decode import (
+    decode_rotation,
     iter_frames_from_segments,
     own_clip_segment,
 )
@@ -264,7 +265,6 @@ def build_heatmap_crops(
             )
         # PyAV ignores the container's display-rotation; resolve it (explicit else game.json).
         # Rotation is applied INSIDE iter_frames_from_segments — frames arrive corrected.
-        vrot = int(g.get("video_rotation") or gjson.get("video_rotation") or 0)
         from training.data_prep.segment_decode import open_recording  # noqa: PLC0415
 
         with open_recording(g["video"], game_dir) as _probe:
@@ -326,6 +326,8 @@ def build_heatmap_crops(
         else:
             segments = [own_clip_segment(video_p)]
 
+        # explicit (0 included) else game.json; never twice for combined_rotated (round 15)
+        vrot = decode_rotation(g.get("video_rotation"), gjson, segments)
         want = set(labels)
         grays: list = []
         dbx = dby = 0.0

@@ -265,9 +265,13 @@ def assemble_games(
         # the set's frames on the one shared basis: a segment clip's labels are local to that
         # segment and move to game-wide frames here, so the decoder cuts the frame the person
         # labelled (it used to read them as game-wide: the wrong segment's frame, round 12)
-        from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
+        from training.data_prep.segment_decode import (  # noqa: PLC0415
+            FrameBasis,
+            require_known_basis,
+        )
 
         basis = FrameBasis(m["clip"], gjson.get("segments"), m.get("frames"))
+        require_known_basis(d.name, m["clip"], gjson, basis)
         clip_p = Path(m["clip"])
         set_game_dir = clip_p if clip_p.is_dir() else clip_p.parent
         if clip_p.is_dir():
@@ -305,6 +309,8 @@ def assemble_games(
                 "polygon": _set_polygon(d.name, read),
                 "labels": mapped,
                 "frame_basis": basis.kind,
+                # the set's own rotation when its manifest records one, 0 included (round 15)
+                "video_rotation": m.get("video_rotation"),
                 "split": "train",
             }
         )
