@@ -694,8 +694,8 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     lint test fails any direct open elsewhere. A drive letter and the UNC share it maps to
     are one folder (file identity).
   - **One frame basis** (`segment_decode.FrameBasis`) for the exclusion filter, the heatmap
-    base build and the human-crop build: a `combined.mp4` (any case) or recording directory is
-    game-wide, a game.json segment clip is local to that segment, any other clip has no place
+    base build and the human-crop build: the game's whole recordings (`combined.mp4`,
+    `combined_rotated.mp4`, `*-raw.mp4`, any case) and its folder are game-wide, a game.json segment clip is local to that segment, any other clip has no place
     on the segments (refused for a listed game). A manifest's recorded `seg`/`f` must agree.
     The render_gate marker is that reader's alone. Found on the way, and verified on the
     server: from 2026-12-04 the heatmap base build cut segment-clip labels from the wrong

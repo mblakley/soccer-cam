@@ -270,7 +270,13 @@ def main() -> None:
             # Non-combined bases (corrected/trimmed single clip) = one synthetic segment.
             video_p = Path(str(g["video"]))
             gjp = video_p.parent / "game.json"
-            if video_p.name == "combined.mp4" and gjp.exists():
+            from training.data_prep.segment_decode import (  # noqa: PLC0415
+                is_game_recording_name,
+            )
+
+            # the game's whole recording (any case, rotated or raw): game-wide frames,
+            # decoded from its segments (the shared FrameBasis rule)
+            if is_game_recording_name(video_p) and gjp.exists():
                 segments = json.loads(gjp.read_text(encoding="utf-8", errors="ignore"))[
                     "segments"
                 ]

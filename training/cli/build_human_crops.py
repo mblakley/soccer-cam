@@ -270,13 +270,15 @@ def add_human_crops(
         # frame indices (mapped via game.json segments); a single-clip set's frame_idx is local to
         # that one clip. Corruption-isolated per segment; a missing frame just drops that one label.
         clip_p2 = Path(clip)
-        game_dir = clip_p2.parent
+        # a folder clip is the game folder itself (clean_label_proposals, render_gate sets)
+        game_dir = clip_p2 if clip_p2.is_dir() else clip_p2.parent
         from training.data_prep.segment_decode import (
             require_in_game_dir,  # noqa: PLC0415
         )
 
         # the clip is in the folder whose game.json named its game (links resolved)
-        require_in_game_dir(clip_p2, game_dir, f"{sd.name} clip")
+        if not clip_p2.is_dir():
+            require_in_game_dir(clip_p2, game_dir, f"{sd.name} clip")
         gjp = game_dir / "game.json"
         gjson = json.loads(read(gjp).decode("utf-8")) if gjp.exists() else {}
         # the one shared basis (FrameBasis); a manifest seg/f that disagrees is refused

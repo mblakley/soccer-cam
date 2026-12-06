@@ -191,7 +191,13 @@ def main() -> None:
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
     # encoding from its metadata — an explicit --base mismatch is a hard error.
-    model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
+    import io  # noqa: PLC0415
+
+    # one read: the bytes hashed into the resume identity are the bytes loaded
+    ckpt_blob = Path(args.ckpt).read_bytes()
+    model, _meta = load_detector_checkpoint(
+        io.BytesIO(ckpt_blob), base=args.base, device=dev
+    )
 
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         game_probe_clip,
@@ -226,7 +232,7 @@ def main() -> None:
     run_id = {
         "game_id": gj["game_id"],
         "ckpt": str(args.ckpt),
-        "ckpt_sha256": part_digest(Path(args.ckpt)),
+        "ckpt_sha256": __import__("hashlib").sha256(ckpt_blob).hexdigest(),
         "params": {
             k: v
             for k, v in sorted(vars(args).items())
@@ -307,11 +313,13 @@ def main() -> None:
         blob = pickle.dumps(cands)
         with open(tmp, "wb") as fh:
             fh.write(blob)
-        tmp.rename(part)
         import hashlib  # noqa: PLC0415
 
+        # recorded before the part appears: an interrupt between the two leaves a .tmp and a
+        # recorded digest (the chunk is redone), never an unrecorded part
         written[part.name] = hashlib.sha256(blob).hexdigest()
         save_progress()
+        tmp.rename(part)
         print(f"  chunk {start}-{end}: {len(cands)} frames dumped", flush=True)
 
     parts = require_own_parts(out, own)

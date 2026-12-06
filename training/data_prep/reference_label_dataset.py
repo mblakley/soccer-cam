@@ -1009,7 +1009,10 @@ class TargetExclusions:
         if frame_map is CALLER_APPLIES_FRAME_RULE:
             import sys  # noqa: PLC0415
 
-            caller = sys._getframe(1).f_globals.get("__name__")
+            g = sys._getframe(1).f_globals
+            spec = g.get("__spec__")
+            # by its import name: run as ``python -m``, render_gate's __name__ is __main__
+            caller = spec.name if spec is not None else g.get("__name__")
             if caller != "training.cli.render_gate":
                 raise ExcludedTargetError(
                     f"review set {set_name}: CALLER_APPLIES_FRAME_RULE is render_gate's "

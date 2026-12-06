@@ -3952,14 +3952,25 @@ def test_far_label_verdicts_on_a_listed_frame_are_dropped_whatever_they_say(tmp_
     assert ex.filter_set_clicks(GAME + "__x", GAME, far, fmap) == []
     # one basis for every clip name (round 12): a segment clip's index is local to it (the
     # server's __seg12 strips match their own local frames); COMBINED.MP4 is the combined
-    # file; any other clip (rotated, raw, trim) has no place on the segments
+    # file, and so are the game's other whole recordings (the queue builder records
+    # combined_rotated.mp4 or *-raw.mp4 and cuts game-wide frames); any other clip (a trim)
+    # has no place on the segments
     g = tmp_path / "g"
     assert dd.set_frame_map({"clip": str(g / f"{SEG}.mp4")})(10) == (SEG, 10)
     assert dd.set_frame_map({"clip": str(g / "COMBINED.MP4")})(110) == (SEG, 10)
-    rotated = {"clip": str(g / "combined_rotated.mp4")}
-    assert dd.set_frame_map(rotated)(110) is None
+    for whole in ("combined_rotated.mp4", "Game-RAW.mp4"):
+        assert dd.set_frame_map({"clip": str(g / whole)})(110) == (SEG, 10)
+    trim = {"clip": str(g / "trim_0001.mp4")}
+    assert dd.set_frame_map(trim)(110) is None
     with pytest.raises(dd.ExcludedTargetError, match="no place on the game's segments"):
-        ex.filter_set_clicks(GAME + "__x", GAME, fresh, dd.set_frame_map(rotated))
+        ex.filter_set_clicks(GAME + "__x", GAME, fresh, dd.set_frame_map(trim))
+    # a recorded seg with no f is refused, not a crash
+    half = {
+        "clip": str(g / "combined.mp4"),
+        "frames": [{"frame_idx": 1, "seg": SEG, "f": None}],
+    }
+    with pytest.raises(dd.ExcludedTargetError, match="not both"):
+        dd.set_frame_map(half)(1)
     # a manifest's recorded seg/f must agree with its clip's basis
     ok = {
         "clip": str(g / "combined.mp4"),
@@ -4207,7 +4218,11 @@ def test_a_resumed_dump_certifies_only_the_bytes_it_wrote(tmp_path):
         with pytest.raises(SystemExit, match="parts of another run"):
             dgc.require_resumable_out(out, other)
     src = Path("training/cli/dump_game_candidates.py").read_text(encoding="utf-8")
-    assert '"ckpt_sha256": part_digest(Path(args.ckpt))' in src
+    assert '"ckpt_sha256": __import__("hashlib").sha256(ckpt_blob).hexdigest(),' in src
+    assert "io.BytesIO(ckpt_blob)" in src  # the bytes hashed are the bytes loaded
+    # the digest is saved before the part appears (an interrupt never strands a part)
+    w = src.index("written[part.name] = hashlib.sha256(blob).hexdigest()")
+    assert w < src.index("save_progress()", w) < src.index("tmp.rename(part)", w)
     assert "require_written_part(part, written)" in src
     assert (
         '"part_sha256": {p.name: require_written_part(p, written) for p in parts}'
@@ -4408,3 +4423,47 @@ def test_a_game_folder_named_two_ways_is_one_folder(tmp_path, monkeypatch):
         sdm.require_in_game_dir(g / "a.mp4", other, "clip")
     with pytest.raises(SystemExit, match="outside its game folder"):
         sdm.require_within_game_dir(g / "a.mp4", other, "clip")
+
+
+def test_round_12_own_review_fixes(tmp_path, monkeypatch):
+    # own /code-review of round 12: render_gate run as ``python -m`` (its __name__ is
+    # __main__) keeps its marker; the recording is found in the builders' fixed order; a folder
+    # clip's game folder is the folder itself
+    import types
+
+    from training.data_prep import segment_decode as sdm
+
+    ex = dd.TargetExclusions()
+    ex.applied = True
+    main_globals = {
+        "__name__": "__main__",
+        "__spec__": types.SimpleNamespace(name="training.cli.render_gate"),
+        "ex": ex,
+        "dd": dd,
+    }
+    exec(  # noqa: S102 - a caller frame named like render_gate under -m
+        "out = ex.filter_set_clicks('s', 'g', [], dd.CALLER_APPLIES_FRAME_RULE)",
+        main_globals,
+    )
+    assert main_globals["out"] == []
+    other = {**main_globals, "__spec__": types.SimpleNamespace(name="training.cli.x")}
+    with pytest.raises(dd.ExcludedTargetError, match="render_gate's truth reader"):
+        exec("ex.filter_set_clicks('s', 'g', [], dd.CALLER_APPLIES_FRAME_RULE)", other)
+    gd = tmp_path / "g"
+    gd.mkdir()
+    for n in ("combined - Copy.mp4", "combined (1).mp4", "combined_rotated.mp4"):
+        (gd / n).write_bytes(b"x")
+    assert sdm.game_recording(gd, {}).name == "combined_rotated.mp4"
+    (gd / "combined.mp4").write_bytes(b"x")
+    assert sdm.game_recording(gd, {}).name == "combined.mp4"
+    for f in (
+        "training/train_v4_heatmap.py",
+        "training/cli/build_human_crops.py",
+        "training/cli/inject_set_candidates.py",
+    ):
+        assert "is_dir() else" in Path(f).read_text(encoding="utf-8"), f
+    src = Path("training/cli/inject_set_candidates.py").read_text(encoding="utf-8")
+    assert 'FrameBasis(clip, gj.get("segments"), m.get("frames"))' in src
+    assert "is_game_recording_name(video_p)" in Path(
+        "training/cli/mine_hard_negatives.py"
+    ).read_text(encoding="utf-8")

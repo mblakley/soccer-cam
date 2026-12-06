@@ -246,6 +246,16 @@ def assemble_games(
         from training.data_prep.segment_decode import FrameBasis  # noqa: PLC0415
 
         basis = FrameBasis(m["clip"], gjson.get("segments"), m.get("frames"))
+        clip_p = Path(m["clip"])
+        set_game_dir = clip_p if clip_p.is_dir() else clip_p.parent
+        if clip_p.is_dir():
+            from training.data_prep.segment_decode import (
+                game_probe_clip,  # noqa: PLC0415
+            )
+
+            set_video = game_probe_clip(set_game_dir, gjson, f"{d.name} clip")
+        else:
+            set_video = clip_p
         if basis.kind == "own_clip":
             mapped = dict(labels)
         else:
@@ -264,8 +274,9 @@ def assemble_games(
                 "game_id": d.name,
                 "set_dir": str(d),
                 # the folder whose game.json named the game: the clip must be in it
-                "game_dir": str(Path(m["clip"]).parent),
-                "video": m["clip"],
+                "game_dir": str(set_game_dir),
+                # a folder clip: probed through one of its recordings (frames: the segments)
+                "video": str(set_video),
                 "game_json": gjson,
                 "polygon": _set_polygon(d.name, read),
                 "labels": mapped,

@@ -76,9 +76,21 @@ def require_within_game_dir(path, game_dir, what: str = "") -> None:
 # ---------------------------------------------------------------------------------------------
 
 
+GAME_RECORDING_NAMES = ("combined.mp4", "combined_rotated.mp4")
+
+
+def is_game_recording_name(clip) -> bool:
+    """Whether ``clip`` names one of a game's whole recordings (game-wide frames): its
+    directory, ``combined.mp4``, ``combined_rotated.mp4`` or a ``*-raw.mp4``, any case."""
+    c = Path(str(clip))
+    n = c.name.lower()
+    return c.is_dir() or n in GAME_RECORDING_NAMES or n.endswith("-raw.mp4")
+
+
 def game_recording(game_dir, gj: dict, what: str = "") -> Path:
     """The game's combined recording: game.json's ``combined_video`` (relative to the game
-    folder when relative), else the first ``combined*.mp4`` or ``*-raw.mp4`` in the folder.
+    folder when relative), else ``combined.mp4``, ``combined_rotated.mp4``, then the first
+    ``*-raw.mp4`` in the folder.
     Refused unless it sits directly in the game's own folder; refused when there is none."""
     gd = Path(game_dir)
     cv = gj.get("combined_video")
@@ -88,8 +100,10 @@ def game_recording(game_dir, gj: dict, what: str = "") -> Path:
         if not p.exists():
             p = None
     if p is None:
-        cands = sorted(gd.glob("combined*.mp4")) or sorted(gd.glob("*-raw.mp4"))
-        p = cands[0] if cands else None
+        # the fixed order the builders always used; a stray copy ("combined - Copy.mp4")
+        # never wins
+        named = [gd / n for n in GAME_RECORDING_NAMES if (gd / n).is_file()]
+        p = (named or sorted(gd.glob("*-raw.mp4")) or [None])[0]
     if p is None:
         raise SystemExit(f"{what or gd}: no recording in {gd}; refusing")
     require_in_game_dir(p, gd, what or f"{gd / 'game.json'} recording")
@@ -123,12 +137,14 @@ class FrameBasis:
     used by the exclusion filter, the heatmap base build and the human-crop build.
 
     ``kind``:
-      * ``"game"``: the clip is the game's ``combined.mp4`` (any letter case) or its recording
-        directory, so ``frame_idx`` is game-wide (game.json segment offsets);
+      * ``"game"``: the clip is one of the game's whole recordings as :func:`game_recording`
+        finds them (``combined.mp4``, ``combined_rotated.mp4``, ``*-raw.mp4``, any letter case)
+        or its recording directory, so ``frame_idx`` is game-wide (game.json segment offsets;
+        the far-label queue builder cuts its strips that way whichever file it records);
       * ``"segment"``: the clip is one of game.json's segment clips, so ``frame_idx`` is local
         to that segment (verified on the server 2026-12-06: a ``__seg12`` set's strips match
         its own local frames, not the game-wide ones);
-      * ``"own_clip"``: any other clip (a rotated or raw combined file, a trim). Its frames are
+      * ``"own_clip"``: any other clip (a trim, a corrected copy). Its frames are
         its own; they cannot be placed on game.json's segments, so :meth:`to_segf` is None.
 
     A manifest that records per-frame ``seg``/``f`` must agree with the clip's basis on every
@@ -138,7 +154,7 @@ class FrameBasis:
         self.clip = Path(str(clip))
         self.segments = sorted(segments or [], key=lambda s: int(s["global_offset"]))
         self.offs = {s["seg"]: int(s["global_offset"]) for s in self.segments}
-        if self.clip.is_dir() or self.clip.name.lower() == "combined.mp4":
+        if is_game_recording_name(self.clip):
             self.kind = "game"
         elif self.clip.stem in self.offs:
             self.kind = "segment"
@@ -152,8 +168,13 @@ class FrameBasis:
             if fr.get("seg") or fr.get("f") is not None
         ]
         for fr in rec:
+            if not fr.get("seg") or not isinstance(fr.get("f"), int):
+                raise SystemExit(
+                    f"{self.clip}: manifest frame {fr.get('frame_idx')} records seg "
+                    f"{fr.get('seg')!r} / f {fr.get('f')!r}, not both; refusing"
+                )
             fi = int(fr["frame_idx"])
-            if self.to_segf(fi) != (str(fr.get("seg")), int(fr.get("f", -1))):
+            if self.to_segf(fi) != (str(fr.get("seg")), int(fr["f"])):
                 raise SystemExit(
                     f"{self.clip}: the manifest records frame_idx {fi} as "
                     f"{fr.get('seg')}/{fr.get('f')}, which its clip's {self.kind} basis "
