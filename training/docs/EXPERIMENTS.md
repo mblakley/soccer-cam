@@ -4,6 +4,61 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-7: where B's ONNX detection time goes on FORTNITE-OP, and what TF32 changes (pre-declared 2026-12-06, before any run)
+
+**Why.** B.onnx through the product `ball_detect` (the gate's ONNX path) ran 1.595 s per detected
+frame on the RTX 3060 Ti (Orchestrator's calibration, 2026-12-06, Defender scanning for part of
+it), against about 2.9 s on the GTX 1060 in gate item 009. An Ampere card is usually much more
+than 1.8x a Pascal one, so before proposing any speed lever we measure where the time goes. The
+ball-in-frame development runs (about 88,000 detected frames) are the first consumer.
+
+**ONNX Runtime turns TF32 on by default on Ampere and later** (CUDA provider option
+`use_tf32`, default 1, in ORT's documentation). So B.onnx at "CUDA defaults" is TF32 on the
+3060 Ti and plain fp32 on the 1060, which has no TF32. This run also measures what that costs
+in speed and how far it moves the candidates.
+
+**Machine and code, fixed before the run.**
+- FORTNITE-OP: RTX 3060 Ti 8 GB, Ryzen 7 5800X, `C:\Python313`, onnxruntime-gpu 1.24.4.
+- The detection code is `D:\opstage\repo_bif` at e6373245 (`experiment/clean-ball-labels`),
+  the code the development runs use. It predates #278, so it decodes serially in the loop and
+  converts every frame to BGR.
+- The tool is `training/tools/gpu_stage_bench.py` from this PR, run by path with the sha256
+  recorded. It calls the product's `detect_video_candidates` unchanged and only times it.
+
+**Fixture.** The calibration clip: Sullivan 06.06 seg03, first 120 s (`calib_seg03_first120s.mp4`,
+sha256 8479b50c…, 2,380 frames, 595 detected at stride 4), its game.json's field polygon,
+and B.onnx (sha256 0207b0c1…). Step defaults otherwise, as the calibration ran.
+
+**Runs, in this order, in one job:**
+- A: CUDA provider defaults (TF32 on);
+- B: `use_tf32=0`, everything else the same;
+- then `gpu_stage_bench compare A B` at the gate steward's drop-in bar: the same candidate set
+  above 0.05 in every frame, the same top-1, a max score difference of at most 1e-3.
+
+**Measured, per detected frame:**
+- `inference` (`session.run`, 45 tiles per frame for B);
+- `detect_other` (tile resize and normalisation, decoding the rows, NMS);
+- `outside_detect` (the serial decode and BGR conversion of 4 frames).
+
+The load profile, sampled each second, is GPU utilisation, VRAM, SM clock, power,
+temperature, the process tree's CPU cores and RSS, system CPU and available RAM. Defender's
+state is recorded before the job starts.
+
+**What it decides (no result exists yet).**
+- **Decode dominates (`outside_detect` the largest share):** the first lever is #278's
+  decode thread for B's path.
+- **Inference dominates at low GPU utilisation:** the next measurements are per-call
+  overhead and tile batching.
+- **Inference dominates at high GPU utilisation:** the next measurements are reduced
+  precision (fp16 or TensorRT), each as a declared arm.
+- **TF32 off is much slower, and A and B fail the bar:** F-OP runs at default settings are
+  not the same measurement as the 1060's. Any F-OP result that must be comparable with the
+  gate then needs `use_tf32=0`.
+
+These are timing and comparison numbers. They feed no gate, selector or release choice.
+
+---
+
 ## EXP-DEV-2: what a customer install runs ball detection on, and what each GPU runtime would cost (2026-12-04)
 
 **Question:** with the onnxruntime the Windows installer ships, where does `ball_detect` run on a
