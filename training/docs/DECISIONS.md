@@ -79,6 +79,23 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-06: Human inputs are correct and frozen for the rest of the release process (Mark)
+
+**Decision.** Everything a person provided is taken as correct and fixed from now until the
+release decision: ball labels, field polygons, game phases (kickoffs, halves) and game metadata.
+Mark, verbatim: "Can we establish that all inputs from a human are assumed to be "good" and
+static for the remainder of the process? I'm not going to keep iterating on labels".
+
+**Why.** Guards against a person correcting an input after a run used it were adding review
+rounds and code, while no such correction is planned.
+
+**How to apply.** The gate needs no guard whose only job is catching a later human edit, so
+none is added (the round-9 review's "polygon corrected after binding" check was dropped). Guards
+still cover machine-made inputs and outputs: detections, dumps, models, video files and their
+copies. This goes with the scope Mark set the same day: safeguards cover correctness bugs and
+accidental held-out leaks, not deliberate tampering. If a human input does change, that is a new
+decision: say so, and re-run what used it.
+
 ## 2026-12-05 (g): B's training data complies with the clean-provenance rule; 22 untraceable targets are excluded from all future training (Mark)
 
 **The rule (DECISIONS 2026-12-05):** "no model is trained on another model's outputs; a fast
