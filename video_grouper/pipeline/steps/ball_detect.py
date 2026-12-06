@@ -250,7 +250,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
 
         # The licensed loader always asks for an available GPU provider; where the
         # nodes run is only worth checking when a GPU was asked for.
-        use_gpu = bool(not cfg.model_path or cfg.device.startswith(("cuda", "gpu")))
+        use_gpu = bool(not cfg.model_path or cfg.device.strip().lower() != "cpu")
         opts = placement_session_options() if use_gpu else None
         try:
             return await self._detect(manifest, ctx, in_path, polygon, use_gpu, opts)
@@ -309,7 +309,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         """
         cfg = self.config
         if cfg.model_path:
-            use_gpu = cfg.device.startswith(("cuda", "gpu"))
+            use_gpu = cfg.device.strip().lower() != "cpu"
             path = Path(cfg.model_path).resolve()
             session = await asyncio.to_thread(
                 create_session, path, use_gpu, sess_options=opts

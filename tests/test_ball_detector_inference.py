@@ -424,10 +424,12 @@ def test_execution_status_cpu_requested_is_not_a_fallback(monkeypatch):
     assert st["gpu_fallback"] is False and st["requested_gpu"] == []
 
 
-def test_execution_status_cpu_only_build_is_not_a_fallback(monkeypatch):
+def test_execution_status_cpu_only_build_is_reported(monkeypatch):
+    """A GPU wanted from a runtime with no GPU provider runs on the CPU: say so."""
     bd = _gpu_build(monkeypatch, available=("CPUExecutionProvider",))
     st = bd.execution_status(_ProvidersSession(["CPUExecutionProvider"]))
-    assert st["gpu_fallback"] is False
+    assert st["gpu_fallback"] is True and st["requested_gpu"] == []
+    assert "no GPU provider" in st["warning"]
 
 
 def test_execution_status_directml_dropped_has_no_nvidia_name(monkeypatch):

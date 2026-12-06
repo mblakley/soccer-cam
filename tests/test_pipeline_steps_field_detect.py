@@ -398,3 +398,38 @@ async def test_field_detect_model_key_requires_a_signed_in_entitlements_provider
     step = create_step("field_detect", {"model_key": "some-key"})
     with pytest.raises(RuntimeError, match="licensed model.*model_path"):
         await step.run(manifest, _ctx(tmp_path))  # ctx has no entitlements
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("device", "use_gpu"),
+    [
+        ("cuda:0", True),
+        ("dml", True),
+        ("DirectML", True),
+        ("gpu", True),
+        ("cpu", False),
+        (" CPU ", False),
+    ],
+)
+async def test_any_device_but_cpu_asks_for_the_gpu(
+    tmp_path, monkeypatch, device, use_gpu
+):
+    """Windows runs DirectML: ``device = dml`` must not silently mean the CPU."""
+    captured = {}
+
+    def fake_create_session(model_path, use_gpu=False):
+        captured["use_gpu"] = use_gpu
+        return object()
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        fake_create_session,
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
+        lambda *_a, **_k: ([[float(i), float(i % 3)] for i in range(10)], 0.9),
+    )
+    step = create_step("field_detect", {"model_path": "f.onnx", "device": device})
+    await step.run(_manifest(tmp_path), _ctx(tmp_path))
+    assert captured["use_gpu"] is use_gpu

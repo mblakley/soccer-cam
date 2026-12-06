@@ -25,14 +25,21 @@ outline asked only for CUDA and the phase model only for DirectML.
 - **One provider list for every model session** (`video_grouper/inference/providers.py`): one GPU
   provider (CUDA if offered, else DirectML), then the CPU. Never two GPU providers: ONNX Runtime
   1.24.4 refuses DirectML combined with another GPU provider ("DML EP can only be used with CPU
-  EPs") and then retries on the CPU alone.
+  EPs") and then retries on the CPU alone. DirectML is asked for the high-performance hardware GPU
+  (`performance_preference=high_performance`, `device_filter=gpu`); by default it takes adapter 0,
+  which on a laptop with both an integrated and a discrete GPU is usually the integrated one.
+- **Any `device` but `cpu` asks for the GPU** in the ball and field steps. Before, only values
+  starting with `cuda` or `gpu` did, so `device = dml` silently meant the CPU.
+- **The field outline and phase models log their provider** and a warning when they fall back.
 - **Phase-model inference is serialized.** The cached person-model session is shared by the
   pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
   at a time per session (the CPU provider did not care).
 - **The installer build fails** if the bundle has no `DirectML.dll` or carries the CUDA provider.
   An upgrade deletes the retired CUDA and TensorRT provider DLLs, which copying over the old install
   would otherwise leave behind (313 MB).
-- The CPU-fallback reporting (2026-12-04) is unchanged and covers DirectML too. A PC whose only
+- The CPU-fallback reporting (2026-12-04) covers DirectML too, and now also reports a runtime
+  that offers no GPU provider at all when a GPU was wanted (before, a CPU-only onnxruntime build
+  ran on the CPU without a banner; no reason for that was recorded). A PC whose only
   adapter is the Microsoft Basic Render Driver (software) is reported as CPU: the DirectML provider
   rejects that adapter ("Specified display adapter handle is invalid", tried on this laptop) and
   ONNX Runtime falls back to the CPU at session creation.

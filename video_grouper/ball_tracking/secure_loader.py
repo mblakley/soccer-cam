@@ -225,7 +225,7 @@ def _decrypt_artifact(
         raise SecureLoaderError("Artifact decryption failed (tag mismatch)") from exc
 
 
-def _select_providers() -> list[str]:
+def _select_providers() -> list:
     """Return the preferred-first list of available ONNX Runtime providers."""
     from video_grouper.inference.providers import session_providers  # noqa: PLC0415
 

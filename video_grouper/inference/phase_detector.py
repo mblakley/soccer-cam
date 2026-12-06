@@ -22,6 +22,7 @@ sanity gate rejects implausible fits. The person model is resolved from an expli
 import bisect
 import glob
 import json
+import logging
 import os
 import sys
 import threading
@@ -32,7 +33,7 @@ import numpy as np
 import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
-from video_grouper.inference.providers import session_providers
+from video_grouper.inference.providers import fallback_note, session_providers
 
 disable_ort_telemetry(ort)
 
@@ -130,6 +131,8 @@ def resolve_person_model(explicit=None):
     return explicit or os.environ.get("YOLO_PERSON_MODEL") or _bundled_person_model()
 
 
+log = logging.getLogger(__name__)
+
 _SESS_CACHE: dict = {}
 # The cached session is shared by the pipeline's phase step and game-start detection,
 # which run in worker threads. DirectML allows one ``run`` at a time per session, so
@@ -142,9 +145,12 @@ def sess(model_path):
     with _SESS_LOCK:
         s = _SESS_CACHE.get(model_path)
         if s is None:
-            s = ort.InferenceSession(
-                model_path, providers=session_providers(ort.get_available_providers())
-            )
+            available = ort.get_available_providers()
+            s = ort.InferenceSession(model_path, providers=session_providers(available))
+            log.info("phase detect: ONNX session using %s", s.get_providers())
+            note = fallback_note("phase detect", s, available)
+            if note:
+                log.warning("%s", note)
             _SESS_CACHE[model_path] = s
     return s
 

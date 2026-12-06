@@ -130,7 +130,10 @@ Every model path (ball, field outline, phase, licensed models) asks for the same
 `video_grouper/inference/providers.py`, one GPU provider plus the CPU (ONNX Runtime refuses
 DirectML combined with another GPU provider). For **ball detection**, when the requested GPU
 provider does not run, the dashboard banner, the NTFY alert and `detections.json` say CPU
-(DECISIONS 2026-12-04). The field outline and phase models only log their provider.
+(DECISIONS 2026-12-04). The field outline and phase models log their provider and a warning when
+they fall back. DirectML asks for the high-performance hardware GPU (`performance_preference`,
+`device_filter`), so a laptop with an integrated and a discrete GPU uses the discrete one; that
+choice is untested here (this laptop has one GPU), and the report does not yet name the adapter.
 
 **Docker on Linux (fixed 2026-12-05):** the onnxruntime-gpu 1.24.4 Linux wheel contains no cuDNN,
 cuFFT or cuRAND (its zip listing: the CUDA provider, the core library and the Python module), and
@@ -150,7 +153,9 @@ cannot be loaded with every symbol bound. Still to do: a run on an NVIDIA host c
    one GTX 1060 run (Pascal, the cuDNN ceiling in DECISIONS 2026-12-04) with the plugin registered,
    checking that placement shows the nodes on CUDA and comparing speed with DirectML on the same
    bench. The gain is inference only: about 1.6x on the 1060 (EXP-BALL-74: 1,755 against 2,860 ms
-   per 60-tile frame), less end to end.
+   per 60-tile frame), less end to end. When CUDA fails to start, the session must be retried on
+   DirectML before the CPU: ONNX Runtime's own fallback after a failed session goes straight to the
+   CPU, and only one GPU provider fits in a session.
 2. **OpenVINO on Intel GPUs, as a second add-on, decided by EXP-DEV-6.** Its provider DLL is a
    plugin library too. It needs a matching OpenVINO runtime: onnxruntime-openvino 1.24.1 loads only
    with openvino 2025.4.x (2026.0 does not load; 2026.5 fails on a missing entry point). That is about

@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from video_grouper.inference import providers
+from video_grouper.inference import providers as providers_mod
 
 CUDA, DML, CPU = "CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"
 DIRECTML_BUILD = [DML, CPU]
@@ -36,7 +37,34 @@ BOTH = [CUDA, DML, CPU]
     ],
 )
 def test_session_providers(available, use_gpu, expected):
-    assert providers.session_providers(available, use_gpu) == expected
+    entries = providers.session_providers(available, use_gpu)
+    assert [providers.provider_name(e) for e in entries] == expected
+
+
+def test_directml_asks_for_the_high_performance_hardware_gpu():
+    """Without options DirectML takes adapter 0: the integrated GPU on most laptops
+    that also have a discrete one."""
+    assert providers.session_providers(DIRECTML_BUILD) == [
+        (DML, {"performance_preference": "high_performance", "device_filter": "gpu"}),
+        CPU,
+    ]
+    assert providers.session_providers(CUDA_BUILD) == [CUDA, CPU]
+
+
+@pytest.mark.parametrize(
+    ("available", "active", "use_gpu", "expect"),
+    [
+        (DIRECTML_BUILD, [DML, CPU], True, None),
+        (DIRECTML_BUILD, [CPU], True, "could not start"),
+        ([CPU], [CPU], True, "no GPU provider"),
+        ([CPU], [CPU], False, None),
+    ],
+)
+def test_fallback_note(available, active, use_gpu, expect):
+    session = MagicMock()
+    session.get_providers.return_value = active
+    note = providers.fallback_note("field detect", session, available, use_gpu)
+    assert note is None if expect is None else expect in note
 
 
 def test_gpu_providers_excludes_cpu_and_unknown():
@@ -49,8 +77,9 @@ def _fake_ort(monkeypatch, module, available):
 
     class _Session:
         def __init__(self, _path, providers, **_kw):
-            calls.append(list(providers))
-            self._providers = [p for p in providers if p in available] or [CPU]
+            names = [providers_mod.provider_name(p) for p in providers]
+            calls.append(names)
+            self._providers = [p for p in names if p in available] or [CPU]
 
         def get_providers(self):
             return self._providers
@@ -75,9 +104,32 @@ def test_every_model_path_asks_for_the_builds_gpu(monkeypatch, available, gpu):
     fake = MagicMock()
     fake.get_available_providers = lambda: available
     monkeypatch.setattr(secure_loader, "_onnxruntime", lambda: fake)
-    calls.append(secure_loader._select_providers())
+    calls.append(
+        [providers.provider_name(p) for p in secure_loader._select_providers()]
+    )
 
     assert calls == [[gpu, CPU]] * 4
+
+
+def test_field_and_phase_sessions_warn_on_a_cpu_fallback(monkeypatch, caplog):
+    """DirectML offered but dropped at session creation: both models say so."""
+    from video_grouper.inference import field_detector, phase_detector
+
+    monkeypatch.setattr(
+        field_detector.ort, "get_available_providers", lambda: DIRECTML_BUILD
+    )
+    session = MagicMock()
+    session.get_providers.return_value = [CPU]
+    monkeypatch.setattr(
+        field_detector.ort, "InferenceSession", lambda *_a, **_k: session
+    )
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    with caplog.at_level("WARNING"):
+        field_detector.create_field_session(Path("field.onnx"))
+        phase_detector.sess("person.onnx")
+    notes = [r.message for r in caplog.records if "could not start" in r.message]
+    assert any(n.startswith("field detect") for n in notes)
+    assert any(n.startswith("phase detect") for n in notes)
 
 
 def test_directml_build_reports_honest_cpu_fallback(monkeypatch):
