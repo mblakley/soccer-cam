@@ -679,9 +679,13 @@ def decoded_frames(
     Close the generator (``close()``, or ``contextlib.closing``) before closing
     the container: that stops the thread and waits for it, including when the
     caller's loop raises. The wait lasts as long as the decoder's current read,
-    as it would in a serial loop. With frame threads, a read error can end
-    decoding a few intact frames earlier than a serial decode would; the error
-    still reaches the caller.
+    as it would in a serial loop.
+
+    With frame threads, intact frames decode to the same pixels as a serial
+    decode. Two differences are only possible on a file with damaged data: a
+    frame the decoder conceals, and the frames predicted from it up to the next
+    keyframe, can get different pixels; and a read error can end decoding a few
+    frames earlier (the error still reaches the caller).
     """
     if queue_frames < 1:
         raise ValueError("queue_frames must be at least 1")
@@ -699,15 +703,20 @@ def decoded_frames(
 
     def run() -> None:
         try:
-            for idx, frame in enumerate(container.decode(video=0)):
-                if stop.is_set():
+            decoder = container.decode(video=0)
+            idx = -1
+            # Check for a stop before each read, so closing never starts one.
+            while not stop.is_set():
+                frame = next(decoder, None)
+                if frame is None:
+                    put(_DECODE_END)
                     return
+                idx += 1
                 timestamp = frame.time if frame.time is not None else idx / fps
                 bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
                 del frame
                 if not put(DetectorFrame(bgr, idx, timestamp)):
                     return
-            put(_DECODE_END)
         except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
             put(_DecodeFailed(e))
 
@@ -737,6 +746,13 @@ def decoded_frames(
                 thread.join()
             except RuntimeError:  # interrupted before the thread began
                 pass
+        # Drop frames (and a failure's traceback) still queued, now rather than
+        # at the next garbage collection.
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
 
 
 def detect_video_candidates(
