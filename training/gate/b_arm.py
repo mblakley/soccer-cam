@@ -268,8 +268,6 @@ def detect():
                 str(CKPT),
                 "--expect-weights-sha",
                 ck,
-                "--device",
-                DEVICE,
                 "--no-hwaccel",
                 "--game-dir",
                 str(gdir),

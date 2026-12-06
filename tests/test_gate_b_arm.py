@@ -1088,7 +1088,9 @@ def test_props_and_detect_fix_and_bind_decoder_device_and_weights(
     monkeypatch.setattr(selb, "ensure_labels", lambda *a: None)
     selb.props()
     prop = next(c for c in calls if c[0] == "training.cli.clean_label_proposals")
-    assert _flag(prop, "--device") == "cuda" and "--no-hwaccel" in prop
+    # --device waits for propose to check the device after the model's first predict (rfdetr
+    # 1.12.1 keeps the model on CPU until then); the record still declares cuda
+    assert "--device" not in prop and "--no-hwaccel" in prop
     assert _flag(prop, "--expect-weights-sha") == "ck"
     rec = json.loads((selb.OUT / f"props_{g}.inputs.json").read_text())
     assert rec["decoder"] == "software" and rec["device"] == "cuda"
@@ -1106,7 +1108,7 @@ def test_props_and_detect_fix_and_bind_decoder_device_and_weights(
     except (SystemExit, FileNotFoundError):
         pass
     d = seen[0]
-    assert _flag(d, "--device") == "cuda" and "--no-hwaccel" in d
+    assert "--device" not in d and "--no-hwaccel" in d
     assert _flag(d, "--expect-weights-sha") == arm.sg.sha256_file(arm.CKPT)
     assert arm.detect_record("g", "ck", "p")["decoder"] == "software"
 

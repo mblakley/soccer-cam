@@ -275,8 +275,6 @@ def props():
                     str(CKPT),
                     "--expect-weights-sha",
                     ck,
-                    "--device",
-                    DEVICE,
                     "--no-hwaccel",
                     "--game-dir",
                     str(d),

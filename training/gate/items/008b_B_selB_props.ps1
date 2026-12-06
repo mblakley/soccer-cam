@@ -9,7 +9,7 @@ Need-File "$gate\B_final\checkpoint_best_ema.pth"
 Precondition ((Get-FileHash "$gate\B_final\checkpoint_best_ema.pth").Hash -eq 'DD4B2C01F09D0CB96E673B935769ECEC846A9EE04A2CA5F83754F74697CBA839') "B checkpoint sha256 dd4b2c01...cba839"
 Need-File "$repo\training\gate\selB_run.py"
 Need-File "$repo\training\cli\selector_guard.py"
-Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--weights','--tile','--device','--expect-weights-sha','--no-hwaccel')
+Need-Flags $py 'training.cli.clean_label_proposals' 'propose' @('--frames','--weights','--tile','--expect-weights-sha','--no-hwaccel')
 Need-Flags $py 'training.cli.eval_detector' '' @('--cands-jsonl','--also-novis','--dump-cands')
 Need-Flags $py 'training.cli.build_selector_labels' '' @('--human-only','--gold-weight')
 Need-Flags $py 'training.cli.kill_test_selector' '' @('--require-human-only','--allowlist','--exclude-game')
