@@ -46,8 +46,16 @@ outline asked only for CUDA and the phase model only for DirectML.
   A fallback is alerted even when its record cannot be written.
   The result goes into the step's output (`field_polygon.json`,
   `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
-  detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
-  so the next recording gets a fresh one.
+  detection), and into one alert per cause (the cause is part of the key: a GPU provider that
+  never started, one ONNX Runtime reset during a run, and one whose nodes ran on the CPU are
+  three alerts). As for ball detection, the first inference's node placement is read too: a GPU
+  provider can stay registered while most of the compute runs on the CPU, which is a fallback
+  (more than half the compute nodes, the same threshold for every model). A cached phase session
+  that lost its GPU, or whose run raised (a GPU removed or reset under DirectML fails every later
+  run of that session), is dropped, so the next recording gets a fresh one. The phase step
+  writes, saves and pushes its phases first and alerts last (in a `finally`, so a decode that
+  raised is reported too): an alert waits on the network, and the step does not hold its phases
+  back for it.
 - **Phase-model inference is serialized.** The cached person-model session is shared by the
   pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
   at a time per session (the CPU provider did not care).
@@ -2179,8 +2187,8 @@ GT-derived: kickoff `<15s` ⇒ start-truncated; end `>fulldur−15s` ⇒ end-tru
 **Decision:** mass_tile.py supports `--remote` mode. Laptop reads video from network share, tiles locally, writes tiles to server's D: via share. Lock files (`.locks/{game_id}.lock`) prevent both machines from tiling the same game. 2-hour stale lock timeout.
 **Trade-off:** Network I/O (~100 MB/s gigabit) is slower than local D: for video reads, but it's free CPU cycles. H.264 decode is CPU-bound anyway.
 **Commands:**
-- Server: `uv run python -m training.data_prep.mass_tile`
-- Laptop: `uv run python -m training.data_prep.mass_tile --remote \\192.168.86.152\video \\192.168.86.152\training`
+- Server: `uv run --no-sync python -m training.data_prep.mass_tile`
+- Laptop: `uv run --no-sync python -m training.data_prep.mass_tile --remote \\192.168.86.152\video \\192.168.86.152\training`
 
 ## 2026-03-31: Use YOLO26 for v3 training (upgrade from YOLO11)
 

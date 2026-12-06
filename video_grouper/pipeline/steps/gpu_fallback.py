@@ -37,6 +37,7 @@ async def report(
         return
     key = (
         model,
+        status.get("cause"),
         tuple(status.get("requested_gpu") or ()),
         tuple(status.get("providers") or ()),
     )

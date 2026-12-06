@@ -78,7 +78,7 @@ def _fake_polygon(monkeypatch):
 
 
 def _record_sessions(monkeypatch, opened):
-    def fake_create_session(model_path, use_gpu=False):
+    def fake_create_session(model_path, use_gpu=False, **_k):
         opened.append(str(model_path))
         return object()
 
@@ -241,7 +241,9 @@ async def test_field_detect_explicit_model_key_is_licensed(tmp_path, monkeypatch
     not consulted, and a licensing failure is not hidden by it."""
     calls = []
 
-    def fake_licensed(step_name, key, channel, pipeline_version, ctx, use_gpu=True):
+    def fake_licensed(
+        step_name, key, channel, pipeline_version, ctx, use_gpu=True, *_a
+    ):
         calls.append((step_name, key, channel))
         return object()
 
@@ -298,7 +300,7 @@ async def test_field_detect_writes_polygon_and_manifest(tmp_path, monkeypatch):
     captured = {}
     polygon = [[float(i * 100), float(100 + (i % 5))] for i in range(10)]
 
-    def fake_create_session(model_path, use_gpu=False):
+    def fake_create_session(model_path, use_gpu=False, **_k):
         captured["model_path"] = str(model_path)
         captured["use_gpu"] = use_gpu
         return object()
@@ -356,7 +358,7 @@ async def test_field_detect_writes_polygon_and_manifest(tmp_path, monkeypatch):
 async def test_field_detect_requires_ten_points(tmp_path, monkeypatch, result):
     monkeypatch.setattr(
         "video_grouper.pipeline.steps.field_detect.create_field_session",
-        lambda *a: object(),
+        lambda *a, **_k: object(),
     )
     monkeypatch.setattr(
         "video_grouper.pipeline.steps.field_detect._detect_field_polygon",
@@ -419,7 +421,7 @@ async def test_any_device_but_cpu_asks_for_the_gpu(
     """Windows runs DirectML: ``device = dml`` must not silently mean the CPU."""
     captured = {}
 
-    def fake_create_session(model_path, use_gpu=False):
+    def fake_create_session(model_path, use_gpu=False, **_k):
         captured["use_gpu"] = use_gpu
         return object()
 
@@ -531,7 +533,7 @@ async def test_field_detect_on_the_gpu_records_no_fallback(tmp_path, monkeypatch
 async def test_licensed_field_model_honours_device_cpu(tmp_path, monkeypatch):
     seen = {}
 
-    def fake_build(step, key, channel, version, ctx, use_gpu=True):
+    def fake_build(step, key, channel, version, ctx, use_gpu=True, *_a):
         seen["use_gpu"] = use_gpu
         return object()
 
@@ -589,3 +591,49 @@ def test_field_polygon_checks_the_providers_after_every_frame(monkeypatch):
         "v.mp4", object(), 0.5, 4, 5, after_run=lambda: runs.append("check")
     )
     assert runs == ["run", "check"] * 5
+
+
+@pytest.mark.asyncio
+async def test_field_detect_with_its_nodes_on_the_cpu_is_a_fallback(
+    tmp_path, monkeypatch
+):
+    """DirectML stays registered, but the first run's nodes ran on the CPU: the
+    placement of that run says so, as for ball detection."""
+    from video_grouper.inference import field_detector
+
+    class _Session:
+        def get_providers(self):
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+    monkeypatch.setattr(
+        field_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        lambda *_a, **_k: _Session(),
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.node_placement",
+        lambda _s: {
+            "nodes": {"CPUExecutionProvider": 25},
+            "kernel_us": {},
+            "cpu_compute_nodes": 25,
+            "cpu_compute_share": 1.0,
+        },
+    )
+    polygon = [[float(i * 100), float(100 + (i % 5))] for i in range(10)]
+
+    def fake_detect(*args):
+        args[-1]()  # after_run
+        return polygon, 0.8
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon", fake_detect
+    )
+    step = create_step("field_detect", {"model_path": "f.onnx"})
+    assert await step.run(_manifest(tmp_path), _ctx(tmp_path)) is True
+    written = json.loads((tmp_path / "field_polygon.json").read_text())
+    assert written["execution"]["gpu_fallback"] is True
+    assert written["execution"]["cause"] == "nodes_on_cpu"

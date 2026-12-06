@@ -100,10 +100,17 @@ def build_secure_loader_session(
     pipeline_version: str | None,
     ctx: StepContext,
     use_gpu: bool = True,
+    session_options: Any = None,
 ) -> Any:
     """:func:`acquire_licensed_model`, returning just the ``InferenceSession``."""
     return acquire_licensed_model(
-        step_name, model_key, channel, pipeline_version, ctx, use_gpu=use_gpu
+        step_name,
+        model_key,
+        channel,
+        pipeline_version,
+        ctx,
+        session_options=session_options,
+        use_gpu=use_gpu,
     ).session
 
 
