@@ -37,6 +37,13 @@ def _row(f=10, x=100.0, y=200.0, a="ball", set_=SET):
     return r
 
 
+def _dump_rec():
+    """What eval_detector --dump-cands writes: truth plus a record of the current list."""
+    ex = dd.TargetExclusions()
+    ex.applied = True
+    return {"balls": {}, "excluded_targets": ex.summary()}
+
+
 def _labels(path, rows):
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     return path
@@ -324,6 +331,7 @@ def test_selector_builder_records_the_exclusion(tmp_path, monkeypatch):
     dump.write_bytes(
         pickle.dumps(
             {
+                **_dump_rec(),
                 "game_id": GAME,
                 "balls": {10: (100.0, 200.0), 20: (40.0, 20.0)},
                 "ef": [20],
@@ -579,6 +587,7 @@ def test_selector_never_labels_a_listed_frame_real_snapper(tmp_path, monkeypatch
     dump.write_bytes(
         pickle.dumps(
             {
+                **_dump_rec(),
                 "game_id": GAME,
                 "balls": {10: (100.0, 200.0), 12: (101.0, 200.0), 30: (300.0, 200.0)},
                 "ef": ef,
@@ -980,3 +989,94 @@ def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatc
     assert [(r["f"], r["src"], r["verdict"]) for r in rows] == [
         (20, "human", {"set": GAME + "__cleanlink_play", "ts": "T20"})
     ]
+
+
+# --- legacy candidate dumps: evaluation may opt in, training never (Orchestrator, 2026-12-05) ---
+
+
+def test_a_legacy_dump_is_refused_unless_an_eval_tool_opts_in(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [_ball_entry()])
+    )
+    legacy = {"balls": {5: (100.4, 200.0), 6: (300.0, 50.0)}}
+    with pytest.raises(dd.ExcludedTargetError, match="no exclusion record"):
+        dd.dump_truth(legacy, "d")  # flag off
+    capsys.readouterr()
+    assert dd.dump_truth(legacy, "d", legacy_refilter=True) == {6: (300.0, 50.0)}
+    line = [
+        ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("LEGACY ")
+    ]
+    rec = json.loads(line[0][len("LEGACY ") :])["legacy_refilter"]
+    assert rec["dropped_per_game"] == {GAME: 1}
+    assert (rec["truth_in"], rec["truth_kept"]) == (2, 1)
+    assert rec["sha256"] == dd.default_exclusions().sha256
+    # a stabilized legacy dump: its truth is shifted off the listed raw points
+    with pytest.raises(dd.ExcludedTargetError, match="stabilized"):
+        dd.dump_truth({**legacy, "stabilize": True}, "d", legacy_refilter=True)
+    # a dump WITH a stale record is refused even with the flag
+    with pytest.raises(dd.ExcludedTargetError):
+        dd.dump_truth({**legacy, "excluded_targets": {"sha256": "0" * 64}}, "d", True)
+
+
+def test_a_training_builder_refuses_a_legacy_dump(tmp_path, monkeypatch):
+    import pickle
+
+    from training.cli import build_selector_labels as bsl
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [_ball_entry()])
+    )
+    gd = tmp_path / "game"
+    gd.mkdir()
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": GAME,
+                "segments": [{"seg": SEG, "global_offset": 0}],
+                "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
+            }
+        )
+    )
+    _labels(gd / "ball_labels.jsonl", [_row(f=10)])
+    dump = tmp_path / "d.pkl"
+    dump.write_bytes(
+        pickle.dumps({"ef": [30], "cands": {30: []}, "polygon": [[0, 0]], "balls": {}})
+    )
+    argv = [
+        "x",
+        "--dump",
+        str(dump),
+        "--game-dir",
+        str(gd),
+        "--out",
+        str(tmp_path / "o"),
+    ]
+    monkeypatch.setattr("sys.argv", [*argv, "--human-only"])
+    monkeypatch.setattr(
+        "training.world_model.geometry.build_field_geometry",
+        lambda p: type(
+            "G", (), {"valid": True, "image_to_world": staticmethod(lambda q: q)}
+        )(),
+    )
+    with pytest.raises(dd.ExcludedTargetError, match="no exclusion record"):
+        bsl.main()
+
+
+@pytest.mark.parametrize(
+    "mod",
+    [
+        "training.cli.kill_test_selector",
+        "training.cli.sweep_tracker",
+        "training.experiments.compose_verdict",
+        "training.experiments.static_persistence",
+    ],
+)
+def test_each_eval_dump_reader_offers_the_flag_and_passes_it(mod):
+    import importlib
+    import inspect
+
+    src = inspect.getsource(importlib.import_module(mod))
+    assert '"--legacy-refilter"' in src
+    assert "legacy_refilter=" in src

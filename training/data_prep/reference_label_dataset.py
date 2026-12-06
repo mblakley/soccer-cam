@@ -879,12 +879,56 @@ def require_exclusion_record(record: dict | None, what: str) -> None:
         )
 
 
-def dump_truth(dump: dict, what: str) -> dict:
+LEGACY_REFILTER_HELP = (
+    "evaluation only: accept a candidate dump made before exclusion records by re-applying "
+    "the current list to its truth (every listed ball point within match_px dropped; logged "
+    "LEGACY with per-game counts). Never accepted by a training builder."
+)
+
+
+def dump_truth(dump: dict, what: str, legacy_refilter: bool = False) -> dict:
     """The truth ``balls`` of an ``eval_detector --dump-cands`` pickle, once its record is
     shown to name the current exclusion list (DECISIONS 2026-12-05 (g)). A dump with no record
-    (made before records) is refused: rebuild it."""
-    require_exclusion_record(dump.get("excluded_targets"), what)
-    return dump["balls"]
+    (made before records) is refused: rebuild it. Evaluation and replay tools may pass
+    ``legacy_refilter`` (their ``--legacy-refilter`` flag, Orchestrator 2026-12-05): the dump
+    has no game identity, so its truth is re-filtered against EVERY listed ball point (copies
+    and time copies of a listed verdict carry its point), and the drops are printed as a
+    ``LEGACY`` JSON record, per listed game. A stabilized legacy dump is refused even then:
+    its truth was shifted off the raw pixels the list holds. Training builders never pass it."""
+    rec = dump.get("excluded_targets")
+    if rec is not None or not legacy_refilter:
+        require_exclusion_record(rec, what)
+        return dump["balls"]
+    if dump.get("stabilize"):
+        raise ExcludedTargetError(
+            f"{what}: a stabilized dump with no exclusion record; its truth is shifted off the "
+            "listed raw-pixel points, so it cannot be re-filtered. Rebuild it."
+        )
+    ex = default_exclusions()
+    ex.applied = True
+    pts = [(r["game_id"], r["x"], r["y"]) for _i, r in ex._entries if r["a"] == "ball"]
+    keep: dict = {}
+    dropped: dict[str, int] = defaultdict(int)
+    for g, xy in dump["balls"].items():
+        hit = [
+            gid
+            for gid, x, y in pts
+            if math.hypot(float(xy[0]) - x, float(xy[1]) - y) <= ex.match_px
+        ]
+        if hit:
+            dropped[hit[0]] += 1
+        else:
+            keep[g] = xy
+    record = {
+        "dump": what,
+        "list": ex.path.name,
+        "sha256": ex.sha256,
+        "truth_in": len(dump["balls"]),
+        "truth_kept": len(keep),
+        "dropped_per_game": dict(sorted(dropped.items())),
+    }
+    print("LEGACY " + json.dumps({"legacy_refilter": record}), flush=True)
+    return keep
 
 
 def require_store_exclusions(index, what: str) -> None:

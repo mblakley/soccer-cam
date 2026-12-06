@@ -182,6 +182,11 @@ def main() -> None:
         help="drop candidate blob sizes in training and eval, matching the product's "
         "ball_select default (select_use_blob_size=False: the selector sees size unknown)",
     )
+    from training.data_prep.reference_label_dataset import (  # noqa: PLC0415
+        LEGACY_REFILTER_HELP,
+    )
+
+    ap.add_argument("--legacy-refilter", action="store_true", help=LEGACY_REFILTER_HELP)
     args = ap.parse_args()
     if (args.allowlist or args.exclude_game) and not args.require_human_only:
         raise SystemExit("--allowlist / --exclude-game need --require-human-only")
@@ -425,7 +430,9 @@ def main() -> None:
             )
 
             ef, gaps = d["ef"], d["gaps"]
-            balls = _dd.dump_truth(d, f"eval dump {path}")
+            balls = _dd.dump_truth(
+                d, f"eval dump {path}", legacy_refilter=args.legacy_refilter
+            )
             far_px, stride = d["far_size_px"], d["stride"]
             print(f"\n--- held-out {path} ---")
             cd, cn, cf = _ceiling(frames, ef, balls, geom, far_px, stride)

@@ -236,6 +236,11 @@ def main() -> None:
         action="store_true",
         help="print ceiling + argmax + the RANK diagnostic, skip the config sweep",
     )
+    from training.data_prep.reference_label_dataset import (  # noqa: PLC0415
+        LEGACY_REFILTER_HELP,
+    )
+
+    ap.add_argument("--legacy-refilter", action="store_true", help=LEGACY_REFILTER_HELP)
     args = ap.parse_args()
 
     from training.world_model.geometry import build_field_geometry
@@ -248,7 +253,7 @@ def main() -> None:
     from training.data_prep import reference_label_dataset as _dd  # noqa: PLC0415
 
     ef, gaps = d["ef"], d["gaps"]
-    balls = _dd.dump_truth(d, f"dump {args.dump}")
+    balls = _dd.dump_truth(d, f"dump {args.dump}", legacy_refilter=args.legacy_refilter)
     far_px, stride = d["far_size_px"], d["stride"]
     frames = [
         [Candidate(x=x, y=y, score=s, size_px=sz) for (x, y, s, sz) in d["cands"][f]]

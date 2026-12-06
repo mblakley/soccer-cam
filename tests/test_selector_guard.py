@@ -537,6 +537,8 @@ def _game(tmp_path, gid, dump_gid, ef, balls=None):
         pickle.dumps(
             {
                 **({"game_id": dump_gid} if dump_gid else {}),
+                # every dump a training builder reads carries the current exclusion record
+                "excluded_targets": _ex_record(),
                 "balls": balls
                 if balls is not None
                 else {8: (1000.0, 900.0), 16: (1000.0, 900.0)},

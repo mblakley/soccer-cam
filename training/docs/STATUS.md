@@ -32,7 +32,8 @@
     `clip_eval` all go through the list.
 - The list (schema 3, each entry with its `ts`) has a new sha256. **Every heatmap store, tile set,
   selector-label file and candidate dump built before it is refused until rebuilt.** That
-  includes EXP-BALL-81's tiles. A candidate dump with no record is refused.
+  includes EXP-BALL-81's tiles. A candidate dump with no record is refused; evaluation tools may
+  opt in with `--legacy-refilter` (training never).
 - **Correction (overnight):** 2 listed Cleveland verdicts sat in `ball_labels.jsonl` under
   `__seg12` at another seg/f (a ball target and a `not_visible`). They are now dropped by
   verdict time (DECISIONS (g) overnight addendum, correction).
