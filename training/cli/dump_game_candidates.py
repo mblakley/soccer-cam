@@ -326,6 +326,8 @@ def main() -> None:
         "game_dir": str(gd),
         "ckpt": str(args.ckpt),
         "ckpt_sha256": run_id["ckpt_sha256"],
+        # the checkpoint's held-out record (build_selector_labels checks it)
+        "ckpt_held_out_games_sha256": _meta.get("held_out_games_sha256"),
         "params": run_id["params"],
         "written": written,
         "ranges": ranges,

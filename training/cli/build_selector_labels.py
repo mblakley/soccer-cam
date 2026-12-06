@@ -321,6 +321,12 @@ def main() -> None:
             raise SystemExit(
                 f"{args.fullgame_dir}: changed while it was read; refusing"
             )
+        # the candidates' checkpoint was trained under the CURRENT held-out list (round 12):
+        # labels built from them train the selector
+        dd.require_held_out_record(
+            meta.get("ckpt_held_out_games_sha256"),
+            f"dump {args.fullgame_dir}'s checkpoint",
+        )
         dgj = Path(str(meta.get("game_dir") or "")) / "game.json"
         dgid = (
             json.loads(dgj.read_text(encoding="utf-8")).get("game_id")
@@ -341,6 +347,9 @@ def main() -> None:
         d = pickle.loads(raw)
         # a training builder: a dump must carry the current exclusion record (no legacy path)
         dd.dump_truth(d, f"dump {args.dump}")
+        dd.require_held_out_record(
+            d.get("ckpt_held_out_games_sha256"), f"dump {args.dump}'s checkpoint"
+        )
         if d.get("game_id") != gj["game_id"]:
             raise SystemExit(
                 f"{args.dump}: the dump is game {d.get('game_id')!r}, --game-dir is "

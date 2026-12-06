@@ -66,6 +66,14 @@ PRE_PUBLICATION_WEIGHTS = {
 }
 
 
+# The lineage a tile set is built under: round 12 opens every recording through the guarded
+# resolver (segment_decode.game_recording / open_recording). Older sets are refused.
+TILE_LINEAGE = "tiles:r12"
+# The one init train-yolox starts from: the official COCO yolox_tiny.pth (YOLOX release
+# 0.1.1rc0). --expect-init-sha may only restate it; a project checkpoint is never an init here.
+COCO_INIT_SHA256 = "9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0"
+
+
 def file_sha256(p) -> str:
     h = hashlib.sha256()
     with open(p, "rb") as fh:
@@ -524,6 +532,14 @@ def verify_tile_manifest(
     m = json.loads(mf.read_text(encoding="utf-8"))
     dd.require_exclusion_record(m.get("excluded_targets"), f"tiles {tiles}")
     dd.require_clean(m.get("provenance"), f"tiles {tiles}")
+    # a set built before round 12 may hold out-of-folder footage, and a set built under an
+    # older held-out list may hold a game now held out: a new publication would certify it
+    if m.get("tile_lineage") != TILE_LINEAGE:
+        raise SystemExit(
+            f"tiles {tiles}: built under lineage {m.get('tile_lineage')!r}, not "
+            f"{TILE_LINEAGE!r} (round 12's guarded recording resolver); rebuild it"
+        )
+    dd.require_held_out_record(m.get("held_out_games_sha256"), f"tiles {tiles}")
     require_link_records(m, tiles)
     _check_gate_holdout(
         m["args"].get("games", []), m["args"].get("val", []), m["args"]["holdout"]
@@ -895,6 +911,9 @@ def cmd_tiles(a) -> None:
                 "tile": TILE,
                 "excluded_targets": _exclusion_record(excl),
                 "provenance": dd.NON_CLEAN if a.allow_reference_track else dd.CLEAN,
+                # built with round 12's guarded recording resolver, under this held-out list
+                "tile_lineage": TILE_LINEAGE,
+                "held_out_games_sha256": held_out_digest(),
                 "link_records": link_records,
                 "segment_frame_counts": frame_counts,
                 "label_sources_sha256": sources,
@@ -1299,7 +1318,13 @@ def cmd_train_yolox(a) -> None:
         "input": a.input,
         "args": vars(a),
     }
-    if meta["coco_init_sha256"] != a.expect_init_sha:
+    if a.expect_init_sha != COCO_INIT_SHA256:
+        raise SystemExit(
+            f"--expect-init-sha {a.expect_init_sha}: train-yolox starts only from the "
+            f"official COCO weights ({COCO_INIT_SHA256}); a legacy checkpoint's ancestry "
+            "is not certified (round 12)"
+        )
+    if meta["coco_init_sha256"] != COCO_INIT_SHA256:
         raise SystemExit(
             f"{a.coco_init}: not the pinned COCO weights (sha256 mismatch)"
         )
@@ -1647,7 +1672,7 @@ def main() -> None:
     y.add_argument("--coco-init", required=True, help="official COCO yolox_tiny.pth")
     y.add_argument(
         "--expect-init-sha",
-        default="9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0",
+        default=COCO_INIT_SHA256,
         help="sha256 of the official COCO yolox_tiny.pth (YOLOX release 0.1.1rc0)",
     )
     y.add_argument("--input", type=int, default=640)

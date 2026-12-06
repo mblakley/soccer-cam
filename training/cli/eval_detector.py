@@ -369,6 +369,7 @@ def main() -> None:
     import time
 
     t_det = time.time()
+    ckpt_held_out = None  # candidates from a jsonl carry no checkpoint record
     if args.cands_jsonl is not None:
         frames_cands, stab, shifts, warp = _load_cands_jsonl(
             args, offs, eval_frames, geom, Candidate
@@ -378,6 +379,7 @@ def main() -> None:
         # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
         # encoding from its metadata — an explicit --base mismatch is a hard error.
         model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
+        ckpt_held_out = _meta.get("held_out_games_sha256")
 
         vrot = resolve_video_rotation(video, gj.get("video_rotation"))
         from training.data_prep.segment_decode import iter_frames_from_segments
@@ -505,6 +507,8 @@ def main() -> None:
             # (dd.dump_truth)
             "game_id": gj["game_id"],
             "excluded_targets": excl.summary(),
+            # the producing checkpoint's held-out record (build_selector_labels checks it)
+            "ckpt_held_out_games_sha256": ckpt_held_out,
         }
         if stab is not None:
             dump["stabilize"] = True

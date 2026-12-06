@@ -36,6 +36,8 @@ def _tiles(tmp_path, record=None, holdout=da.GATE_GAMES, image_game=None):
         "args": {"games": GAMES, "val": VAL, "holdout": list(holdout)},
         "excluded_targets": record or _applied(),
         "provenance": dd.CLEAN,
+        "tile_lineage": da.TILE_LINEAGE,
+        "held_out_games_sha256": dd.held_out_digest(),
         # one training game's linked file, with the record of the finished link run
         "label_sources_sha256": {GAMES[0]: {"detections": "d" * 64}},
         "link_records": {
@@ -1666,3 +1668,23 @@ def test_a_checkpoint_that_holds_no_tensors_is_never_published(tmp_path):
     src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
     assert "require_loadable_weights(staging / k)" in src
     assert 'why, err = f"a checkpoint does not load: {e}", e' in src
+
+
+def test_tiles_of_older_lineage_and_a_non_coco_init_are_refused(tmp_path):
+    # round 12 (Codex r11 #4): a tile set built before round 12's guarded resolver, or under
+    # an older held-out list, is refused; train-yolox starts only from the COCO weights
+    t = _tiles(tmp_path)
+    m = json.loads((t / da.MANIFEST).read_text())
+    for bad, msg in (
+        (
+            {k: v for k, v in m.items() if k != "tile_lineage"},
+            "built under lineage None",
+        ),
+        ({**m, "held_out_games_sha256": "0" * 64}, "held-out list"),
+    ):
+        (t / da.MANIFEST).write_text(json.dumps(bad))
+        with pytest.raises((SystemExit, dd.ExcludedTargetError), match=msg):
+            da.verify_tile_manifest(t)
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "if a.expect_init_sha != COCO_INIT_SHA256:" in src
+    assert '"tile_lineage": TILE_LINEAGE,' in src
