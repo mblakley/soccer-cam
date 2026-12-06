@@ -2,6 +2,20 @@
 
 *Last updated: 2026-12-05 — EXP-DEV-5 (laptop end to end: render 5.1 h to 0.85 h); EXP-DEV-4 (B laptop runtime); release-gate runs queued with dates; truth sets ready for labelling.*
 
+## 2026-12-05 — Ball-detector speed: a low-resolution proposal pass queued (EXP-BALL-75)
+
+- Mark asked for detection much nearer the reference broadcast tool's speed. That tool takes 60 ms
+  per frame on the GTX 1060 server, 1.75 h per game (measured from its own log). EXP-BALL-75 now
+  includes, pre-declared, an arm where B on 1680 px tiles makes a cheap whole-band pass and the
+  full-detail tiles run only around its proposals and the tracked ball.
+- Its input is queued as the LAST server GPU item, `040_B_tile1680_spc_full.ps1`: final B at 1680
+  px tiles over Spencerport's active play at stride 4, about 1.5-2 GPU-h. It is behind every gate
+  item and delays none of them. It runs after `030_A_gate`, so its ETA depends on the gate items
+  ahead of it.
+- Selector finding (EXP-BALL-75): tracked-tile windows that help `track_ball` can cost
+  `ball_select` up to 15 points of in-frame share, so the product-chain in-frame check decides
+  EXP-BALL-75.
+
 ## 2026-12-05 — A game end to end on the Iris Xe laptop: detection is GPU-bound, the render was 5.1 h (EXP-DEV-5)
 
 - Detection is GPU inference (64 ms per tile). Decode, tiling, upload and post-processing hide
