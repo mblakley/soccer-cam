@@ -2306,7 +2306,16 @@ def test_a_release_arm_is_scored_only_on_the_complete_200_frame_sample(
     monkeypatch.setattr(
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
-    frames = tuple(range(1000, 1200))  # 200 sampled frames
+    gj = {
+        "game_id": GAME,
+        "segments": _segs(),
+        "game_state": [
+            {"phase": "first_half", "start": [SEG, 1000], "end": [SEG, 40999], "source": "human"},
+            {"phase": "second_half", "start": [SEG, 50000], "end": [SEG, 89999], "source": "human"},
+        ],
+    }  # fmt: skip
+    frames = tuple(rg.release_sample_frames(gj))  # the decision's 200 frames (seed 0)
+    assert len(frames) == 200 and frames[0] >= 1000
 
     def row(g, i):
         if i % 10 == 0:  # one in ten not visible
@@ -2321,8 +2330,9 @@ def test_a_release_arm_is_scored_only_on_the_complete_200_frame_sample(
 
     full = [row(g, i) for i, g in enumerate(frames)]
     _, rec = rg.load_truth_set(
-        _truth_set(tmp_path / "a", full, frames=frames), GAME, _segs()
+        _truth_set(tmp_path / "a", full, frames=frames), GAME, _segs(), gj=gj
     )
+    assert rec["release_sample"] is True
     assert (rec["sampled_frames"], rec["verdict_frames"], rec["complete"]) == (
         200,
         200,
@@ -2331,9 +2341,33 @@ def test_a_release_arm_is_scored_only_on_the_complete_200_frame_sample(
     assert (rec["scorable_rows"], rec["not_visible_rows"]) == (180, 20)
     assert rg.release_truth_problem(rec) is None  # scored, though only 180 are scorable
     _, part = rg.load_truth_set(
-        _truth_set(tmp_path / "b", full[:199], frames=frames), GAME, _segs()
+        _truth_set(tmp_path / "b", full[:199], frames=frames), GAME, _segs(), gj=gj
     )
     assert "199/200" in rg.release_truth_problem(part)
+    # round-6 review V2: 199 "none" rows (distractors only, no verdict) and one ball frame
+    # were 200 "verdicts"; a none row judges nothing
+    nones = [{**r, "action": "none", "x": None, "y": None} for r in full[:199]]
+    _, hollow = rg.load_truth_set(
+        _truth_set(tmp_path / "n", nones + full[199:], frames=frames),
+        GAME,
+        _segs(),
+        gj=gj,
+    )
+    assert (hollow["verdict_frames"], hollow["complete"]) == (1, False)
+    assert "1/200" in rg.release_truth_problem(hollow)
+    # any other 200 frames, complete: not the decision's sample, refused; and a record made
+    # without game.json cannot show it is the sample
+    other = tuple(range(1000, 1200))
+    _, wrong = rg.load_truth_set(
+        _truth_set(tmp_path / "w", [row(g, i) for i, g in enumerate(other)], frames=other),
+        GAME, _segs(), gj=gj,
+    )  # fmt: skip
+    assert (wrong["complete"], wrong["release_sample"]) == (True, False)
+    assert "not the fixed-seed sample" in rg.release_truth_problem(wrong)
+    _, blind = rg.load_truth_set(
+        _truth_set(tmp_path / "x", full, frames=frames), GAME, _segs()
+    )
+    assert "not the fixed-seed sample" in rg.release_truth_problem(blind)
     _, small = rg.load_truth_set(
         _truth_set(tmp_path / "c", full[1:2], frames=frames[1:2]), GAME, _segs()
     )
@@ -2362,7 +2396,8 @@ def test_pool_refuses_a_score_whose_truth_or_chain_changed_or_that_scored_few_la
     gd = tmp_path / "game"
     gd.mkdir()
     (gd / "game.json").write_text(json.dumps({"game_id": GAME, "segments": _segs()}))
-    _, rec = rg.load_truth_set(truth, GAME, _segs())
+    gj = json.loads((gd / "game.json").read_text())
+    _, rec = rg.load_truth_set(truth, GAME, _segs(), gj=gj)  # as score records it
     wd = tmp_path / "chain" / "B" / f"{GAME}__h1"
     wd.mkdir(parents=True)
     (wd / "detections.json").write_text(json.dumps({"n_frames": 4, "model": {}}))

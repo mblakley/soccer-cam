@@ -1520,7 +1520,7 @@ def _main():
                 f"{a.truth_labels}: no labels yet (nobody has labelled this set)"
             )
         a.truth_parsed, truth_record, truth_manifest = read_truth_set(
-            tdir, gj["game_id"], gj["segments"]
+            tdir, gj["game_id"], gj["segments"], gj=gj
         )
         INPUT_SHA256[str(tdir / "manifest.json")] = truth_record[
             "truth_manifest_sha256"

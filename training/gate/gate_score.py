@@ -100,7 +100,9 @@ def truth_state(gid):
         (Path(GDIR[gid]) / "game.json").read_text(encoding="utf-8", errors="ignore")
     )
     try:
-        return load_truth_set(FL / gv.truth_set_name(gid), gid, gj["segments"])[1]
+        return load_truth_set(FL / gv.truth_set_name(gid), gid, gj["segments"], gj=gj)[
+            1
+        ]
     except SystemExit as e:
         if "no labels.json" in str(e) or "none scorable" in str(e):
             return {}

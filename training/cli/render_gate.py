@@ -44,15 +44,15 @@ SET_TAG = "render_gate_truth"
 
 
 def load_truth_set(
-    truth_dir, game_id: str, segments: list[dict]
+    truth_dir, game_id: str, segments: list[dict], gj: dict | None = None
 ) -> tuple[list[dict], dict]:
     """See :func:`read_truth_set`; the rows and the record only."""
-    rows, record, _manifest = read_truth_set(truth_dir, game_id, segments)
+    rows, record, _manifest = read_truth_set(truth_dir, game_id, segments, gj=gj)
     return rows, record
 
 
 def read_truth_set(
-    truth_dir, game_id: str, segments: list[dict]
+    truth_dir, game_id: str, segments: list[dict], gj: dict | None = None
 ) -> tuple[list[dict], dict, dict]:
     """The one reader of a render-gate truth set, for every scorer (``cmd_score``,
     ``tile_policy_sim --truth-labels``). Each file is read once and its bytes hashed. Refused
@@ -147,7 +147,14 @@ def read_truth_set(
     # when every sampled frame (less those the exclusion list removes) has a verdict.
     sampled = sorted({int(fr["frame_idx"]) for fr in frames})
     required = [g for g in sampled if g not in listed]
-    have = {r["frame_idx"] for r in out}
+    # a frame is judged by a verdict: a ball/obscured point, not visible, or out of play. A
+    # "none" row (distractors only, the game ball unjudged) or a ball with no point is not one
+    have = {
+        r["frame_idx"]
+        for r in out
+        if r.get("action") in ("not_visible", "out_of_play")
+        or (r.get("action") in SCORED_ACTIONS and _point(r))
+    }
     actions = [r.get("action") for r in out]
     record = {
         "truth_set": manifest["set"],
@@ -156,6 +163,10 @@ def read_truth_set(
         "required_frames": len(required),
         "verdict_frames": len(have & set(required)),
         "complete": set(required) <= have,
+        # the frames ARE the decision's sample: regenerated from game.json's active play with
+        # the fixed seed, not taken from the manifest (round-6 review V2: any 200 frames
+        # marked complete passed). None when the caller gave no game.json
+        "release_sample": (None if gj is None else _is_release_sample(sampled, gj)),
         "not_visible_rows": actions.count("not_visible"),
         "out_of_play_rows": actions.count("out_of_play"),
         "listed_frame_rows_dropped": len(on_listed),
@@ -520,7 +531,7 @@ def cmd_score(a) -> None:
             )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
     labels, truth_record, manifest = read_truth_set(
-        truth, gj["game_id"], gj["segments"]
+        truth, gj["game_id"], gj["segments"], gj=gj
     )
     # one verdict per sampled frame, known classes, a point for every scored class: validated
     # against the manifest read_truth_set parsed from the bytes it hashed (one read)
@@ -665,12 +676,35 @@ RELEASE_ARMS = ("B_selB", "A_selA")
 # only on a 200-frame sample with a verdict on every frame (complete), over its ball frames;
 # fixed here, not by the caller
 RELEASE_SAMPLE = 200
+# the fixed seed of that draw: the three gate games' truth sets were drawn with seed 0
+# (`render_gate truth-set --n 200 --seed 0`, EXPERIMENTS; each manifest's criteria says so)
+RELEASE_SEED = 0
+
+
+def release_sample_frames(gj: dict) -> list[int]:
+    """The release sample of a game: RELEASE_SAMPLE frames drawn with RELEASE_SEED, uniformly over
+    active play (the human halves, no guard), exactly as ``truth-set`` draws it."""
+    return sorted(sample_frames(in_play_ranges(gj, 0.0), RELEASE_SAMPLE, RELEASE_SEED))
+
+
+def _is_release_sample(sampled: list[int], gj: dict) -> bool:
+    """Whether ``sampled`` is the game's release sample; False when the game has none (halves
+    not set by a person, or under RELEASE_SAMPLE frames of active play)."""
+    try:
+        return sampled == release_sample_frames(gj)
+    except SystemExit:
+        return False
 
 
 def release_truth_problem(rec: dict) -> str | None:
     """Why a truth record cannot carry a release score (None when it can)."""
     if int(rec.get("sampled_frames") or 0) != RELEASE_SAMPLE:
         return f"a sample of {rec.get('sampled_frames')} frames, not {RELEASE_SAMPLE}"
+    if rec.get("release_sample") is not True:
+        return (
+            f"its frames are not the fixed-seed sample (seed {RELEASE_SEED}) of this game's "
+            "active play"
+        )
     if not rec.get("complete"):
         return (
             f"{rec.get('verdict_frames')}/{rec.get('required_frames')} sampled frames have "
@@ -743,7 +777,7 @@ def require_current(scores: list[tuple[str, dict]]) -> None:
             raise SystemExit(
                 f"{p}: its game dir holds {gj['game_id']}, not {r['game_id']}"
             )
-        _rows, now = load_truth_set(Path(td), r["game_id"], gj["segments"])
+        _rows, now = load_truth_set(Path(td), r["game_id"], gj["segments"], gj=gj)
         if now != r.get("truth"):
             raise SystemExit(
                 f"{p}: the truth set changed since this score ({td}); re-score"
