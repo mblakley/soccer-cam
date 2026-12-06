@@ -259,6 +259,7 @@ async def test_truncated_start_reruns_and_repushes(
         group_dir, video, *, truncated_start=False, truncated_end=False, **_k
     ):
         seen["ts"], seen["te"] = truncated_start, truncated_end
+        seen["storage_path"] = _k.get("storage_path")
         return {
             "ok": True,
             "times": {"kickoff": 0.0, "halftime": 2000.0, "end": 5000.0},
@@ -274,7 +275,7 @@ async def test_truncated_start_reruns_and_repushes(
         )
     )
 
-    assert seen == {"ts": True, "te": False}
+    assert seen == {"ts": True, "te": False, "storage_path": str(tmp_path)}
     gp = json.loads((group / "state.json").read_text())["game_phases"]
     assert gp["truncated_start"] is True
     assert gp["times"]["kickoff"] == 0.0
@@ -303,6 +304,7 @@ async def test_truncated_end_reruns_with_end_flag(
         group_dir, video, *, truncated_start=False, truncated_end=False, **_k
     ):
         seen["ts"], seen["te"] = truncated_start, truncated_end
+        seen["storage_path"] = _k.get("storage_path")
         return {
             "ok": True,
             "times": {"kickoff": 60.0, "end": 5400.0},
@@ -318,7 +320,7 @@ async def test_truncated_end_reruns_with_end_flag(
         )
     )
 
-    assert seen == {"ts": False, "te": True}
+    assert seen == {"ts": False, "te": True, "storage_path": str(tmp_path)}
     ((_, payload),) = fake_integrations.recordings.phase_payloads
     assert payload["truncated_end"] is True
     assert _outcome(work)[0] == "complete"
