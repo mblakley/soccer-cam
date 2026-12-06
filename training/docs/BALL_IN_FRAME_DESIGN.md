@@ -4,6 +4,11 @@
 no code, no model, no gate arm is changed by this document.
 Code references are to `origin/main` at 62aea207 unless a branch is named.*
 
+*Where the cited records live. Entries up to July 2026 are in this branch's DECISIONS and
+EXPERIMENTS. The December 2026 ball-gate entries (the release gate and pass rule in DECISIONS
+2026-12-04 and 2026-12-05; EXP-BALL-75, 79 and 80; EXP-DEV-1 and 5; EXP-MASK-1; EXP-FIELD-1;
+EXP-GATE-SPC-CHECK) are on `origin/fix/gate-verdict-binding` and reach main with that work.*
+
 ## Summary
 
 - **Objective.** Broadcast-style footage that follows the ball smoothly and continuously. The
@@ -44,8 +49,8 @@ Code references are to `origin/main` at 62aea207 unless a branch is named.*
 
 ## 1. Objective and hard constraints
 
-Quotes marked *(relayed 2026-12-06)* reached this design through the Orchestrator on
-2026-12-06 and are not yet in DECISIONS.md. They should be recorded there.
+Quotes marked *relayed 2026-12-06* reached this design through the Orchestrator on
+2026-12-06. They are recorded in DECISIONS 2026-12-06, in the same change as this document.
 
 | # | Constraint | Mark's words | Source |
 |---|---|---|---|
@@ -540,8 +545,8 @@ pans and eased transitions, which is what an operator on a tripod produces. Subj
    (R8), computed with the renderer's own projection. Mark chose "Allow a little black" over
    none (relayed 2026-12-06). Today the top cap alone allows 8° of sky, and the steward
    measured a median of 16 to 17% black on one game. The 5% limit tightens the 2026-07-10
-   choice (STATUS: the extreme corner "shows the honest black source edge") and needs a
-   DECISIONS entry when adopted.
+   choice (STATUS: the extreme corner "shows the honest black source edge"). Recorded in
+   DECISIONS 2026-12-06.
 4. **Width.** Between the tightest and widest calibrated views (46° to 58° today).
 5. **One view.** The planner also solves the vertical framing that the renderer solves today
    (`render.py::_solve_framing`), so the planned view is the rendered view and both metrics
@@ -708,18 +713,42 @@ Every design experiment runs here first. Only finalists reach the gate.
   |---|---|
   | `heat__2026.05.30_vs_Fairport_away` | Fit game of EXP-BALL-79 |
   | `heat__2026.06.07_vs_BU15_-_Flaitz_away` | Fit game of EXP-BALL-79 |
-  | `heat__2026.06.10_vs_Lakefront_SC_away` | Most recent qualifying game |
-  | `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` | Second most recent qualifying game |
+  | `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away` | Most recent qualifying game |
+  | `heat__2026.06.06_vs_Lakefront_SC_Sullivan_away` | Second most recent qualifying game |
 
   - Rule for the last two: the most recent games in `game_registry.json` that are not gate or
     held-out games, are Reolink 7680 × 2160, have halves set by a person in `game.json`, and
     are at a venue no other benchmark, gate or held-out game uses. Both picks were checked
-    against the registry and their `game.json` on 2026-12-06.
-  - One check is still owed before labelling: that the 06.08 field is not the 06.07 BU15
-    field (the data does not name venues; one frame from each settles it). If it is the same,
-    `heat__2026.06.07_vs_Lakefront_SC_home` replaces it.
-  - 06.08 is an artificial pitch with American-football markings (EXPERIMENTS), so it is the
-    hard one of the four. Per-game rows are always reported.
+    against the registry and their `game.json` on 2026-12-06 (human halves, human-set outline).
+  - **Venue check (2026-12-06).** The data does not name venues, and the "home" and "away"
+    in a game's name turned out not to tell them apart. One frame was decoded from each game
+    below and compared by surface, markings, goals and background. No truth label was read.
+
+    | Venue, by appearance | Games seen there |
+    |---|---|
+    | Grass park: tree line along the far side, white houses beyond the right end, car park at the far left | BU15 06.07 (fit), Lakefront SC home 06.07, Lakefront SC away 06.10, Pittsford 06.01, **Chili Vortex 07.06 (gate)**, **Irondequoit 06.15 (held out)** |
+    | School stadium: artificial turf, American-football markings, running track, grandstand | Hilton Heat Flaitz 06.08 |
+    | Open complex of many pitches with a clubhouse and a fenced car park | Lakefront SC Sullivan 06.06 (15:27), Fairport 06.06 (08:20) |
+    | Grass field ringed by trees, houses at the left end, cars along the far side | Fairport 05.30 (fit) |
+    | Grass complex with trees close on the left | Spencerport 05.31 (gate) |
+    | Park with large mature trees | Niagara Falls 07.12 (gate) |
+
+  - What the check changed: Lakefront SC away 06.10 was the first pick by date and fails the
+    venue rule, as do Lakefront SC home 06.07 and Pittsford 06.01. The next qualifying games
+    are the two in the table. Of the two 06.06 games at one complex, Lakefront SC Sullivan is
+    taken: it is the later one, and its outline was set by a person (Fairport 06.06 has a
+    detected outline).
+  - The first question asked was whether 06.08 and BU15 06.07 share a field. They do not:
+    one is a turf stadium, the other a grass park.
+  - A fact the check turned up, for the gate's owners: the fit game BU15 06.07 looks to be at
+    the same park as the Chili Vortex gate game and the held-out Irondequoit game. No truth is
+    shared, so the gate rule as written holds. But anything fitted on BU15 has seen that
+    park's background, and its benchmark row is not independent of that gate game's venue.
+    BU15 stays because its 200 labels exist; the two added games are elsewhere on purpose.
+  - Limits of the check: one frame per game, judged by eye. It separates venues that look
+    different. It cannot tell two pitches of one park apart, and does not need to.
+  - 06.08 is the hard one of the four (artificial turf, extra markings). Per-game rows are
+    always reported.
   - Never used: the three gate games, Irondequoit 06.15, and their same-opponent siblings
     `heat__2026.06.04_vs_Irondequoit_away` and `heat__2026.05.27_vs_Chili_Vortex_away` (the
     second design's guard, adopted).
@@ -766,6 +795,9 @@ Every design experiment runs here first. Only finalists reach the gate.
   candidates need GPU time, which is queued behind the gate's held items: no GPU before the
   gate finishes (Orchestrator, 2026-12-06). Until then, experiments run on the heatmap
   model's candidates, and results are reported per detector, never pooled across detectors.
+  Full-game candidates from the July heatmap detector also exist for both fit games and for
+  Lakefront SC Sullivan 06.06 (`G:\ballresearch\selector\fullgame`, listed 2026-12-06). None
+  exists for Hilton 06.08, so that game joins when its candidates can be made.
 
 ---
 
@@ -852,16 +884,20 @@ model's chain, never to the running gate.
 | Field size: assumed, entered or estimated? | Designer's call; prefer no extra work for the customer | Section 4.2: assumed, with the flight fit as the estimate if N3 passes |
 
 Still open:
-1. The venue check for the 06.08 game (section 6).
-2. Whether 5% is the right size for "a little black". It is a proposal until Mark sees it.
-3. DECISIONS entries for the quotes marked *relayed* in section 1, and for the black limit.
+1. Whether 5% is the right size for "a little black". It is a proposal until Mark sees it.
+2. Candidates for Hilton 06.08, once GPU time is free.
+
+Done since draft 1: the venue check (section 6), and the DECISIONS entry of 2026-12-06 for
+the relayed quotes and answers.
 
 ## 10. Reconciliation with the independent design
 
 A second design was written without sight of this one:
 `training/docs/BALL_IN_FRAME_DESIGN_B.md` on `design/ball-in-frame-system-b` (read at
 fce65d7d; its author then revised it at 8c857951 after receiving Mark's out-of-bounds
-correction, which had been held back from it until its draft was done).
+correction, which had been held back from it until its draft was done). After reading this
+section its author adopted the kept choices below in its own document (610a2264), so the two
+now describe one design. The table records where the drafts differed.
 
 ### 10.1 Where the two agree, reached independently
 
@@ -909,6 +945,6 @@ correction, which had been held back from it until its draft was done).
 - How many real misses the 60 m lock-in explains. On the fit games the wrong track was a
   median 47 to 57 m from the ball and moving (section 3.2), which is under the cap. E0 counts
   it per game before E0b is read.
-- Whether dense candidates from the earlier detector exist for the two added games, as the
-  second design assumes. This design confirmed chains only for the fit games.
+- Candidates for Hilton 06.08. The box detector's dense candidates do not exist yet for any
+  benchmark game (both designs checked the server on 2026-12-06).
 - Neither design re-read every source it cites. Section 4.1 marks which were re-read here.

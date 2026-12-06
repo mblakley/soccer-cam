@@ -7,6 +7,57 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06: Ball-in-frame design: Mark's goal, the constraints that serve it, and three answers
+
+**Context.** A design for keeping the ball in the rendered frame was written on 2026-12-06
+(`BALL_IN_FRAME_DESIGN.md`). While it was written, Mark stated the goal and its constraints,
+and answered questions the design raised. His words reached the designing session through the
+orchestrating session, so they are recorded here as relayed. No code changes with this entry.
+
+**The goal and constraints (Mark, 2026-12-06, relayed).**
+- "The goal is to be able to have broadcast style footage that smoothly follows the ball
+  continuously".
+- "I want you to evaluate the full design, with the constraints I have outlined and
+  documented - physics based, continuity, keeping the ball basically in frame."
+- "I prefer a standard, best practice design, but if you come up with something novel to try,
+  go ahead!"
+- "the ball can't teleport, it follows physics, it is probably close to the cluster of
+  players".
+- "It's important to have continuity over time - each new frame is preceded by the ball
+  location(and framing) of the previous frame".
+- "Physics plays a big part in this - the ball can be kicked hard and travel quickly, but
+  there's probably a max speed. The geometry of the field determines how quickly the ball can
+  move across a 2D space. Gravity determines how the ball falls out of the air."
+- "The other constraints (physics, field outline, rules of soccer affecting what happens when
+  the ball goes out of bounds) and documented experiments are to provide the best chance of
+  reaching the goal and not being distracted by things that are actively detracting from it".
+- On ball labels that lie outside the field outline: "Those balls are outside of the field
+  outline because the ball was kicked out of bounds", and "So it's the game ball, it is just
+  coming out of bounds, or coming back in (throw in or corner kick or goal kick)".
+
+**What follows from them.**
+- In-frame share stays the one release metric. Smooth, continuous camera motion is a required
+  co-metric with limits declared before use.
+- The field outline is evidence, never a hard filter on the ball. The game ball leaves it at
+  every throw-in, corner and goal kick, and the camera must keep it in frame there.
+- Physics, the outline and the rules of soccer are priors that serve the goal. None is an
+  objective of its own.
+
+**Three answers (Mark, 2026-12-06, relayed).**
+1. Smoothness limits S1 to S8 as the design proposes them: "Use the proposed numbers".
+2. Black outside the panorama: "Allow a little black", in place of none. The size is not
+   Mark's: at most 5% of the output frame on any frame is the orchestrating session's
+   proposed number for "a little", and it stands until Mark sees it. This tightens the
+   2026-07-10 choice (STATUS, 2026-07-10 evening), where the camera stops at the source edge
+   and the extreme corner shows the black beyond it, and the renderer's 8° top cap. The
+   renderer does not change until a planner that keeps to the limit is adopted.
+3. Mark agreed to label the 800 development-benchmark truth frames (200 on each of four
+   non-gate games) after the Niagara Falls and Chili Vortex gate sets.
+
+**How to apply.** The design document carries the limits, the benchmark and the experiment
+order. Nothing in it changes a running gate arm: a chain that comes out of it is recorded as a
+new arm before it is scored on any gate game.
+
 ## 2026-12-05: ball_detect processes camera files with missing timing, and records how much was estimated
 
 **Context.** Damaged camera recordings are normal in this product: a frame can arrive with no
