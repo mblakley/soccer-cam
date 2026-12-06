@@ -752,10 +752,11 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     open is reachable only from the refused benchmark. render_gate's half-clips move to
     `open_recording` in the steward's post-merge commit.
   - **Dump resume.** The resume identity includes game.json's digest (polygon, offsets,
-    phases) and each segment recording's size and mtime; decoding is strict, so a missing
-    segment never yields a short part.
+    phases) and each segment recording's size and mtime, kept in the finished record too;
+    decoding is strict, so a missing segment stops the run and never yields a short part.
   - **Base-build dispositions.** A segment clip is `<seg>.mp4`, matched without regard to case
-    (`s1.mov` is not one). A clip with no frame basis is left out and named. An unpinned
+    (`s1.mov` is not one). A trim or corrected copy trains from its own clip on its own
+    frames, decoded strictly (a label past its end refuses the build). An unpinned
     labels-only folder fails like any unresolvable set. Held-out, label-less and click-less
     sets are recorded in the store's `sets_left_out`.
   - **051 stays held (Orchestrator).** Its stores were built from linked, reviewed

@@ -168,7 +168,7 @@ for g in games:
 
         # through the guarded resolver (round 13): game.json's recording, in its own folder
         try:
-            vid = str(game_recording(d, gj, f"{gid} phase recording"))
+            vid = str(game_recording(d, gj, f"{gid} phase recording", within=True))
         except SystemExit as e:
             if "no recording" not in str(e):
                 raise

@@ -442,9 +442,23 @@ def clip_input_paths(clip, blobs: ReadOnce | None = None) -> list[Path]:
         out.append(gj)
         gb = reader(blobs)(gj)
         try:
-            segs = json.loads(gb.decode("utf-8", errors="ignore")).get("segments")
+            gjd = json.loads(gb.decode("utf-8", errors="ignore"))
+            segs = gjd.get("segments")
         except ValueError:
-            segs = None
+            gjd, segs = {}, None
+        if cp.is_dir() and isinstance(gjd, dict):
+            # the recording the build probes first (game.json's own, as game_recording finds
+            # it); the build's own guard refuses one outside the folder
+            from training.data_prep.segment_decode import (
+                game_recording,  # noqa: PLC0415
+            )
+
+            try:
+                rp = game_recording(gdir, gjd, within=True)
+            except SystemExit:
+                rp = None
+            if rp is not None and rp.is_file() and rp not in out:
+                out.append(rp)
         for s in segs or []:
             p = gdir / f"{s.get('seg')}.mp4" if isinstance(s, dict) else None
             if p is not None and p.is_file():

@@ -256,8 +256,16 @@ def main() -> None:
         open_recording,
     )
 
-    # through the guarded resolver (round 13): the game's own recording or first segment
-    probe_path = game_probe_clip(gd, gj, f"{gd / 'game.json'} probe")
+    # dims from combined.mp4 when present (a stream-copy concat of the raw segments), else the
+    # first raw segment clip in offset order: the clips the frames decode from. Through the
+    # guarded resolver (round 13); game.json's combined_video may be a processed file
+    probe_path = (
+        gd / "combined.mp4"
+        if (gd / "combined.mp4").is_file()
+        else game_probe_clip(
+            gd, {"segments": gj["segments"]}, f"{gd / 'game.json'} probe"
+        )
+    )
     with open_recording(probe_path, gd, f"{gd.name} probe") as probe:
         vs = probe.streams.video[0]
         sw, sh = vs.codec_context.width, vs.codec_context.height

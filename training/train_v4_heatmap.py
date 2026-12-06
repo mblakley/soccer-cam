@@ -279,23 +279,19 @@ def assemble_games(
         else:
             set_video = clip_p
         if basis.kind == "own_clip":
-            # neither a whole recording nor a segment (a trim, a stray copy): its frames have
-            # no place on the game's segments, so it is left out, named (round 13)
-            if left_out is not None:
-                left_out[d.name] = "clip is neither a game recording nor a segment"
-            print(
-                f"  LEFT OUT {d.name}: clip {m['clip']} has no frame basis", flush=True
-            )
-            continue
-        mapped = {}
-        for fi, xy in labels.items():
-            g = basis.to_global(fi)
-            if g is None:
-                raise SystemExit(
-                    f"{d.name}: frame_idx {fi} has no place on {game_id}'s segments; "
-                    "refusing"
-                )
-            mapped[g] = xy
+            # a trim or corrected copy: its labels are its own local frames, decoded from the
+            # clip itself (strict: a label past its end refuses the build)
+            mapped = dict(labels)
+        else:
+            mapped = {}
+            for fi, xy in labels.items():
+                g = basis.to_global(fi)
+                if g is None:
+                    raise SystemExit(
+                        f"{d.name}: frame_idx {fi} has no place on {game_id}'s segments; "
+                        "refusing"
+                    )
+                mapped[g] = xy
         games.append(
             {
                 "canonical_game_id": game_id,

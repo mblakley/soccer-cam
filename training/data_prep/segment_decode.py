@@ -87,11 +87,12 @@ def is_game_recording_name(clip) -> bool:
     return c.is_dir() or n in GAME_RECORDING_NAMES or n.endswith("-raw.mp4")
 
 
-def game_recording(game_dir, gj: dict, what: str = "") -> Path:
+def game_recording(game_dir, gj: dict, what: str = "", within: bool = False) -> Path:
     """The game's combined recording: game.json's ``combined_video`` (relative to the game
     folder when relative), else ``combined.mp4``, ``combined_rotated.mp4``, then the first
     ``*-raw.mp4`` in the folder.
-    Refused unless it sits directly in the game's own folder; refused when there is none."""
+    Refused unless it sits directly in the game's own folder (``within``: anywhere inside
+    it); refused when there is none."""
     gd = Path(game_dir)
     cv = gj.get("combined_video")
     p = None
@@ -106,7 +107,9 @@ def game_recording(game_dir, gj: dict, what: str = "") -> Path:
         p = (named or sorted(gd.glob("*-raw.mp4")) or [None])[0]
     if p is None:
         raise SystemExit(f"{what or gd}: no recording in {gd}; refusing")
-    require_in_game_dir(p, gd, what or f"{gd / 'game.json'} recording")
+    (require_within_game_dir if within else require_in_game_dir)(
+        p, gd, what or f"{gd / 'game.json'} recording"
+    )
     return p
 
 
@@ -119,7 +122,14 @@ def game_probe_clip(game_dir, gj: dict, what: str = "") -> Path:
     except SystemExit as e:
         if "no recording" not in str(e):
             raise
-    p = gd / f"{gj['segments'][0]['seg']}.mp4"
+    segs = sorted(
+        gj.get("segments") or [], key=lambda s: int(s.get("global_offset", 0))
+    )
+    p = next((c for s in segs if (c := gd / f"{s['seg']}.mp4").is_file()), None)
+    if p is None:
+        raise SystemExit(
+            f"{what or gd}: no recording and no segment clip in {gd}; refusing"
+        )
     require_in_game_dir(p, gd, what or f"{gd / 'game.json'} first segment")
     return p
 
@@ -157,7 +167,9 @@ class FrameBasis:
 
     def __init__(self, clip, segments, manifest_frames=None):
         self.clip = Path(str(clip))
-        self.segments = sorted(segments or [], key=lambda s: int(s["global_offset"]))
+        self.segments = sorted(
+            segments or [], key=lambda s: int(s.get("global_offset", 0))
+        )
         self.offs = {s["seg"]: int(s["global_offset"]) for s in self.segments}
         if is_game_recording_name(self.clip):
             self.kind = "game"

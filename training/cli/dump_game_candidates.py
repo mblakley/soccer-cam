@@ -284,7 +284,7 @@ def main() -> None:
         cands: dict[int, list[tuple[float, float, float]]] = {}
         wanted = set(frames_want)
         stab = BandStabilizer() if args.stabilize else None
-        # strict (round 13): a missing or short segment refuses the chunk, never a short part
+        # strict (round 13): a missing or short segment stops the run, never a short part
         for idx, img in iter_frames_from_segments(
             gd,
             gj["segments"],
@@ -357,6 +357,9 @@ def main() -> None:
         # the checkpoint's held-out record (build_selector_labels checks it)
         "ckpt_held_out_games_sha256": _meta.get("held_out_games_sha256"),
         "params": run_id["params"],
+        # the rest of the resume identity (round 13): a re-run into this --out matches it
+        "game_json_sha256": run_id["game_json_sha256"],
+        "segments": run_id["segments"],
         "written": written,
         "ranges": ranges,
         "n_frames": len(grid),

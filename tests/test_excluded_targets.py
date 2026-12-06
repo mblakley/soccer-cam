@@ -4112,7 +4112,8 @@ _NOT_DATA = {
     "data_prep/game_manifest.py": "segment frame counts for game.json, from the game's own clips",
     "data_prep/tile_laptop.py": "legacy pipeline tiling; output feeds only refused trainers",
     "data_prep/warped_dataset.py": "library: opens the path its caller resolved and checked",
-    "data_prep/warped_pack.py": "library: its one caller, experiments/io_benchmark, refuses",
+    "data_prep/warped_pack.py": "library: no caller opens a recording through it (its one "
+    "caller, experiments/io_benchmark, is a refusal stub since round 13)",
     "distributed/dask_coordinator.py": "legacy distributed tiling; output feeds only refused trainers",
     "distributed/label_job.py": "legacy distributed labelling; output feeds only refused trainers",
     "distributed/worker.py": "legacy distributed worker; its trainer refuses",
@@ -4239,6 +4240,9 @@ def test_a_resumed_dump_certifies_only_the_bytes_it_wrote(tmp_path):
     ):
         with pytest.raises(SystemExit, match="parts of another run"):
             dgc.require_resumable_out(out, other)
+    # the finished record keeps the whole identity, so re-running the same dump resumes
+    assert '"game_json_sha256": run_id["game_json_sha256"],' in src
+    assert '"segments": run_id["segments"],' in src
     # the digest is saved before the part appears (an interrupt never strands a part)
     w = src.index("written[part.name] = hashlib.sha256(blob).hexdigest()")
     assert w < src.index("save_progress()", w) < src.index("tmp.rename(part)", w)
@@ -4564,6 +4568,31 @@ def test_round_13_frame_basis_and_dispositions(tmp_path, monkeypatch):
     left_out = {}
     tv.assemble_games(str(tmp_path / "far"), excl=ex, left_out=left_out)
     assert left_out["empty_set"] == "no ball click by a person"
-    assert left_out["trim_set"] == "clip is neither a game recording nor a segment"
+    assert "trim_set" not in left_out  # an own clip trains from itself (strict decode)
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
     assert 'left_out[d.name] = "held out (" + game_id + ")"' in src
+
+
+def test_round_13_review_fixes(tmp_path):
+    # own review: the probe falls back to the first segment clip that exists, in offset
+    # order; a subfolder recording resolves only with within=True; a folder clip records
+    # game.json's combined_video
+    from training.data_prep import segment_decode as sd
+    from training.data_prep import store_versions as sv
+
+    gd = tmp_path / "g"
+    (gd / "up").mkdir(parents=True)
+    (gd / "s2.mp4").write_bytes(b"x")
+    segs = [{"seg": "s2", "global_offset": 50}, {"seg": "s1", "global_offset": 0}]
+    assert sd.game_probe_clip(gd, {"segments": segs}).name == "s2.mp4"
+    (gd / "up" / "full.mp4").write_bytes(b"y")
+    gj = {"combined_video": "up/full.mp4", "segments": segs}
+    with pytest.raises(SystemExit, match="outside"):
+        sd.game_recording(gd, gj)
+    assert sd.game_recording(gd, gj, within=True).name == "full.mp4"
+    (gd / "full_game.mp4").write_bytes(b"z")
+    (gd / "game.json").write_text(
+        json.dumps({"combined_video": "full_game.mp4", "segments": segs})
+    )
+    names = {p.name for p in sv.clip_input_paths(gd)}
+    assert {"full_game.mp4", "game.json", "s2.mp4"} <= names
