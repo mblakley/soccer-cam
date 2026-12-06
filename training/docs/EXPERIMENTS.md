@@ -197,7 +197,7 @@ are being reviewed first: is this the right direction, and what is the most effi
 Only Step 0's CPU classification runs. Nothing else below runs until the review reports. Its
 changes come as dated amendments, before any result.
 
-**Amendment 1 (2026-12-05 ~19:56, before any result; Orchestrator, adopting the design review).
+**Amendment 1 (2026-12-05 ~19:54, before any result; Orchestrator, adopting the design review).
 This replaces the plan below. The original stays for the record but no longer applies.**
 - **Step 0 (CPU, 12-06, after `b_arm_choose`).** A miss table of B_selB's misses on B's two
   EXP-BALL-79 folds (selection / detector / planning, as defined below). The track-context arms
@@ -220,6 +220,119 @@ This replaces the plan below. The original stays for the record but no longer ap
   clause stands: human labels are the only targets.
 - The review's exact procedures (noise-floor SD, the test, the truth-label sampling and the re-rank
   test) are added as a further dated amendment, before step 1 runs.
+
+**Amendment 2 (2026-12-05 ~19:58, before any result): the review's exact procedures.** Items
+marked *(review addition)* pin down points amendment 1 left open.
+
+*Common terms.*
+- **Fit games:** Fairport 05.30 and BU15 06.07, each scored with selectors trained without it
+  (EXP-BALL-79's folds). No gate game is read at any step.
+- **Base:** B's gate selector recipe, as EXP-BALL-79 amendment 2 picks it, at seed 0.
+- **In frame:** EXP-BALL-79's path. **Screen labels:** the ~284 human ball labels in the fit games'
+  active play.
+- **Distances** are world metres. A label's detected frame is the dumped frame nearest the label,
+  at most 4 source frames away.
+- Every target is a human label. Candidates, the chain's own track and person boxes are inputs
+  only.
+
+*Step 0 (CPU, ~15 min, once `b_arm_choose` has written the folds).*
+- **Precondition:** the replay reproduces `b_arm`'s B_selB in-frame k/n on both fit games exactly,
+  or it stops.
+- **Miss table, per label.** Reported per game, pooled, and by band (near / mid / far thirds of
+  the polygon's height):
+  - hit: the label is in frame;
+  - detector: out of frame, and no candidate within 8 m at its detected frame;
+  - planning: out of frame, a candidate within 8 m, and the `ball_select` trajectory point at the
+    label's frame within 8 m;
+  - selection: out of frame, a candidate within 8 m, and the trajectory point more than 8 m away
+    or absent.
+- **Picks** are the Viterbi's output (`rerank`, before the aerial bridge and the Kalman smoother).
+- **Bidirectional context at frame j:** linear interpolation, in metres, between the nearest picks
+  before and after j, leaving out j's own pick. It is defined only when those two picks are at most
+  64 source frames apart.
+- **Causal context at frame j:** the last pick before j, moved at the constant velocity of the two
+  picks before j when they are at most 16 frames apart (otherwise held still). It is defined only
+  when that last pick is at most 32 frames before j.
+- **Gates:**
+  - N_track = selection misses whose bidirectional or causal context is within 8 m. a1/a2 are
+    eligible only if N_track is at least 3% of scored labels (9 of 284).
+  - N_virtual = detector misses whose bidirectional context is within 8 m. b2 is eligible only if
+    it is at least 3%.
+- **Also reported, no threshold:**
+  - the true candidate's selector rank on selection misses;
+  - how long a wrong track stays within 8 m of itself;
+  - the share of human ball labels in 008b's dumps whose nearest candidate is 2-8 m away;
+  - how often the fold selector's top pick changes between window features from the
+    labelled-frame dump and from the dense dump.
+
+*Step 1 (CPU, from 008b's labelled-frame dumps).*
+- **Noise floor:** the base recipe at `kill_test_selector --seed` 0-4 in each fold. The seed sets
+  the initialisation and the train/validation split, and nothing else. Statistic: pooled in-frame
+  share over both folds on the screen labels, one number per seed. SD = the sample SD (n - 1) of
+  the five.
+- **Arms, five seeds each:**
+  - W, the other window setting from the base. For information; it goes on to step 2 only if it
+    is also the winner.
+  - V (b1): the base recipe with soft targets. On a human ball frame, every candidate within 8 m is
+    a positive with weight ∝ exp(−d²/(2·4²)), normalised to 1; the none target is 0. A frame is
+    supervised when any candidate is within 8 m. Not-visible frames stay "none". Cross-entropy
+    against that distribution, gold weight 20.
+- **Screen:** delta = an arm's five-seed mean minus the base's. An arm survives if delta is more
+  than 2 x SD. At most one goes on: the largest delta, or within 0.01, the one with fewer inputs.
+  *(Review addition)* step 2 compares the survivor's seed 0 against the base's seed 0.
+
+*Step 2 (the decision).*
+- **Truth sets:** `render_gate truth-set --n 200 --seed 0` on each fit game, over `b_arm`'s active
+  play (human-set halves, 15 s kickoff guard). That is 400 frames in the far-ball labeller, full
+  frame, no hint: ball / not visible / out of play. Only ball frames are scored. About 25-30 min,
+  after the 600 gate labels.
+- **Paired test, pooled:** b = frames where the survivor is in frame and the base is not; c = the
+  reverse; n = scored frames. Delta = (b − c)/n, and p = the exact two-sided sign test of b against
+  c. Adopt (next model only) if delta is at least +0.03 and p < .05. Per-game rows are reported.
+- **Top-up**, only if delta is +0.01 to +0.05 and p is at least .05:
+  - *(review addition)* a frame is divergent when the two planned view centres differ by more than
+    600 px horizontally or 300 px vertically;
+  - 150 frames are drawn (seed 0) from the divergent active-play frames not already labelled, and
+    labelled the same way (~10 min);
+  - estimate = D·(b−c)/n over the labelled divergent frames + (1−D)·(b−c)/n over the truth sets'
+    non-divergent frames, where D is the divergent share of active play;
+  - adopt if the estimate is at least +0.03 and the sign test on the divergent frames has p < .05.
+
+*Step 3 (gated; every adoption goes through step 2's rule).*
+- **Window features fed as in use.**
+  - *(Review addition)* runs only if the with-window recipe beats the knockout by more than 2 x SD:
+    either in step 1 on B's folds, or on the existing dense candidate dumps of the earlier detector
+    (`G:\ballresearch\selector\fullgame`, stride 8, 12 training + 2 fit games; human-only labels,
+    five seeds, CPU).
+  - The run: `propose --frames gtburst --burst 5 --burst-step 4` on the 12 training games, i.e.
+    the label and 4 and 8 frames either side. About 10 GPU-h, after `040`.
+- **Players (c).**
+  - Person boxes: the shipped person model on the frame at 1/3 scale, cut into two 1280-wide
+    tiles, each letterboxed to 1280, confidence 0.30, person class. A box counts when its foot
+    point is inside the field polygon or within 60 source px of it.
+  - Test frames: the fit games' ball labels in active play that have a B candidate within 8 m. The
+    positive is the nearest candidate.
+  - Features: the four in the original plan (centroid distance 50 m when there are no players).
+  - The test: a within-frame softmax regression on the selector's log P alone, against the same
+    plus the four features. Fit on one fit game, test on the other, both ways. Statistic: the
+    share of test frames whose top candidate is within 8 m.
+  - (c) runs only if that share rises by at least 5 points on both games, and only if it meets the
+    cost rule (at most 0.25 h per game on the Iris Xe).
+- **Chain weights.**
+  - Grid: `select_emission_weight` {0.5, 1, 2} x `select_pnone_scale` {0.5, 1, 2}.
+  - Cross-fit: the best cell on one fit game is applied to the other, both ways, and the two
+    applied scores are pooled.
+  - It survives at more than 2 x SD above the default cell.
+- **a1, a2, b2:** as in the original plan, only if step 0's gates pass on B. They alone need the
+  9-frame bursts.
+
+*Why (the review's measurement, read-only, on the only dense chain the fit games have today: the
+current detector + v7).*
+- Of 284 labels, 182 were in frame. The misses were selection 71, detector 30, planning 1.
+- N_track was 2 (0 of 64 bidirectional, 2 of 62 causal), and N_virtual 0 of 29.
+- 56 labels have their nearest candidate 2-8 m away.
+- The screen labels all come from hard-frame sets, which is why they screen and the truth sets
+  decide.
 
 **Why (Mark).** "Would it be better to train the selector to return the frame that it thinks
 contains the ball instead of the selected ball? It could take the previous frame's location and
