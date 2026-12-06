@@ -1555,6 +1555,20 @@ B_cal and hn4_v7 dropped from this round.**
   logged the CUDA provider in its own process. h1's 10,225 inferences took 8 h, a CUDA rate (CPU
   measured 8.7 s per frame). These chains stand.
 
+**Amendment 5 (2026-12-06 ~02:50, before any choose result exists): every in-play person label
+on the dump grid; `--device` held out of propose.**
+- **Coverage.** The human-only label build requires every in-play ball frame and every in-play
+  not-visible verdict on the dump's grid. Before, a not-visible verdict counted only inside the
+  ball labels' span, and `eval_detector --gt-frames-only --also-novis` dumped only those. With an
+  explicit span (the arms pass 0..1e9) it now dumps every verdict in that span. On the 12 games
+  this adds 6 in-play verdicts the old dumps left out: Pittsford 05.07 2, Fairport 05.30 1,
+  Irondequoit 1, Cleveland 2. The old dumps of those games are refused and rebuilt.
+- **Device.** Amendment 4's `propose --device cuda` is not passed this round. rfdetr 1.12.1 moves
+  the model to its device on the first predict, after propose's device check. B's dumps record
+  the device propose observes. A's `--require-cuda` stands.
+- **Frame counts.** Before 008b/008c, every segment of the 12 games must hold the frames game.json
+  declares (dry run 2026-12-06: 209 of 209).
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 
