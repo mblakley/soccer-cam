@@ -42,13 +42,17 @@ from training.cli.clean_label_proposals import _write_strips, in_play_ranges, lo
 SET_TAG = "render_gate_truth"
 
 
-def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
+def load_truth_set(
+    truth_dir, game_id: str, segments: list[dict]
+) -> tuple[list[dict], dict]:
     """The one reader of a render-gate truth set, for every scorer (``cmd_score``,
     ``tile_policy_sim --truth-labels``). Each file is read once and its bytes hashed. Refused
     unless the manifest is this game's unhinted truth set; every row is a person's
     (``source: human``: a set with no hint holds nothing else), on one of the manifest's
-    sampled frames, once per frame. The exclusion list applies. Returns the rows (frame_idx as
-    int) and the record a score must carry."""
+    sampled frames, once per frame. Every sampled frame's ``seg``/``f`` must agree with the
+    game's own ``segments`` (game.json), and the exclusion list is applied through those: a
+    manifest cannot move a listed frame. Returns the rows (frame_idx as int) and the record a
+    score must carry."""
     import hashlib
 
     from training.data_prep import reference_label_dataset as dd
@@ -94,7 +98,18 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
             f"{truth.name}: a sampled frame has no seg/f, so listed frames cannot be found; "
             "rebuild the truth set with render_gate truth-set"
         )
-    offsets = {fr["seg"]: int(fr["frame_idx"]) - int(fr["f"]) for fr in frames}
+    offsets = dd.seg_offsets(segments)  # the game's mapping, never the manifest's
+    bad = [
+        fr
+        for fr in frames
+        if fr["seg"] not in offsets
+        or int(fr["frame_idx"]) != offsets[fr["seg"]] + int(fr["f"])
+    ]
+    if bad:
+        raise SystemExit(
+            f"{truth.name}: {len(bad)} sampled frame(s) disagree with game.json's segments "
+            f"(e.g. {bad[0]}); refusing"
+        )
     listed = excl.listed_frames(offsets)
     on_listed = sorted(r["frame_idx"] for r in out if r["frame_idx"] in listed)
     out = [r for r in out if r["frame_idx"] not in listed]
@@ -403,7 +418,7 @@ def cmd_score(a) -> None:
                 f"its segments hold {meta['n_frames']}; refusing to score"
             )
         chains.append((int(meta["g_offset"]), int(meta["n_frames"]), work))
-    labels, truth_record = load_truth_set(truth, gj["game_id"])
+    labels, truth_record = load_truth_set(truth, gj["game_id"], gj["segments"])
     if truth_record["scorable_rows"] < a.min_labels:
         raise SystemExit(
             f"{truth.name}: {truth_record['scorable_rows']} scorable labels < --min-labels "

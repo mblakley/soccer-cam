@@ -1511,7 +1511,9 @@ def _main():
             raise SystemExit(
                 f"{a.truth_labels}: no labels yet (nobody has labelled this set)"
             )
-        a.truth_parsed, truth_record = load_truth_set(tdir, gj["game_id"])
+        a.truth_parsed, truth_record = load_truth_set(
+            tdir, gj["game_id"], gj["segments"]
+        )
         INPUT_SHA256[str(tdir / "manifest.json")] = truth_record[
             "truth_manifest_sha256"
         ]

@@ -127,9 +127,16 @@ def test_gate_holdout_exact(games, holdout):
         da._check_gate_holdout(games, [], holdout)
 
 
+def _publish(run):
+    """Publish ``run`` as ``train_on_unchanged_tiles`` does: its checkpoints' digests."""
+    rec = {"out": str(run), "checkpoints": da.checkpoint_digests(run)}
+    (run / "published.json").write_text(json.dumps(rec))
+
+
 def test_yolox_checkpoint_needs_completion_record(tmp_path):
     w = tmp_path / "best.pth"
     w.write_bytes(b"weights")
+    _publish(tmp_path)  # only a published run's checkpoints load
     with pytest.raises(SystemExit, match="no train_log"):
         clp.yolox_checkpoint(str(w))
     log = {"complete": True, "best_sha256": "0" * 64, "partial": False}
@@ -144,6 +151,7 @@ def test_yolox_checkpoint_needs_completion_record(tmp_path):
 def test_partial_checkpoint_refused_unless_allowed(tmp_path):
     w = tmp_path / "best.pth"
     w.write_bytes(b"weights")
+    _publish(tmp_path)  # only a published run's checkpoints load
     log = {"complete": True, "best_sha256": da._sha256(w), "partial": True}
     (tmp_path / "train_log.json").write_text(json.dumps(log))
     with pytest.raises(SystemExit, match="partial"):
@@ -551,6 +559,7 @@ def test_rfdetr_labeler_records_its_producer(tmp_path, monkeypatch):
     _fake_rfdetr(monkeypatch)
     w = tmp_path / "checkpoint_best_ema.pth"
     w.write_bytes(b"weights")
+    _publish(tmp_path)  # only a published run's checkpoints load
     lab = clp.RFDETRLabeler(0.05, str(w), "Small")
     p = lab.provenance
     assert p["labeler"] == "rfdetr" and p["variant"] == "Small" and p["floor"] == 0.05
@@ -562,9 +571,12 @@ def test_rfdetr_labeler_records_its_producer(tmp_path, monkeypatch):
 def test_library_weights_changed_during_load_refused(tmp_path):
     w = tmp_path / "w.pth"
     w.write_bytes(b"a")
+    _publish(tmp_path)  # only a published run's checkpoints load
     sha = clp.weights_sha256(str(w))
     w.write_bytes(b"b")
-    with pytest.raises(SystemExit, match="changed while the model loaded"):
+    with pytest.raises(
+        SystemExit, match="changed while the model loaded|not the checkpoint"
+    ):
         clp.library_weights_record(str(w), sha, "rfdetr")
 
 
@@ -632,6 +644,19 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
     a = SimpleNamespace(tiles=str(tiles), out=str(out))
     da.train_on_unchanged_tiles(train, a)
     assert (out / "checkpoint.pth").exists() and not (out / "_tiles").exists()
+    pub = json.loads((out / "published.json").read_text())
+    assert (
+        pub["checkpoints"]
+        == da.checkpoint_digests(out)
+        == {"checkpoint.pth": da.file_sha256(out / "checkpoint.pth")}
+    )
+    da.require_published_run(out / "checkpoint.pth")
+    out0 = tmp_path / "run0"
+    with pytest.raises(SystemExit, match="wrote no checkpoint"):
+        da.train_on_unchanged_tiles(
+            lambda b: None, SimpleNamespace(tiles=str(tiles), out=str(out0))
+        )
+    assert not out0.exists() and list(tmp_path.glob("run0.REJECTED-*"))
     assert seen[0] != str(tiles) and a.out == str(
         out
     )  # a copy; caller's args unchanged
@@ -687,15 +712,22 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
     )
 
 
-def test_checkpoints_load_only_from_a_published_run(tmp_path):
+def test_checkpoints_load_only_from_a_published_run(tmp_path, monkeypatch):
     # Codex round 5: the YOLOX loader took a hash-matching checkpoint from REJECTED-*, and
-    # RF-DETR opened any weights path
+    # RF-DETR opened any weights path. Round 6: an ordinary directory passed like B, an inner
+    # published.json hid a rejected outer run, and three RF-DETR entry points had no guard.
+    import hashlib
+
     from training.cli import clean_label_proposals as clp
 
-    def ck(d):
+    def ck(d, data=b"w"):
         d.mkdir(parents=True, exist_ok=True)
-        (d / "best.pth").write_bytes(b"w")
+        (d / "best.pth").write_bytes(data)
         return d / "best.pth"
+
+    def publish(d, out=None, **extra):
+        rec = {"out": out or str(d), "checkpoints": da.checkpoint_digests(d), **extra}
+        (d / "published.json").write_text(json.dumps(rec))
 
     for d in ("run.REJECTED-12", "run.REJECTED", "run.staging-12", "run.tiles-12"):
         with pytest.raises(SystemExit, match="never published"):
@@ -715,10 +747,43 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path):
         clp.weights_sha256(str(moved))
     good = ck(tmp_path / "run")
     # published as F:\\...\\run, read through another mapping: matched by name
-    (tmp_path / "run" / "published.json").write_text(json.dumps({"out": "F:/arms/run"}))
+    publish(tmp_path / "run", out="F:/arms/run")
     assert clp.weights_sha256(str(good))
-    # a run from before publication records (B's) loads on its path alone
-    assert clp.weights_sha256(str(ck(tmp_path / "B_conv")))
+    # a checkpoint the run did not publish (changed, or added later) never loads
+    (tmp_path / "run" / "extra.pth").write_bytes(b"x")
+    with pytest.raises(SystemExit, match="not the checkpoint"):
+        clp.weights_sha256(str(tmp_path / "run" / "extra.pth"))
+    with pytest.raises(SystemExit, match="not the checkpoint"):
+        clp.weights_sha256(str(tmp_path / "run"))  # a directory: every checkpoint in it
+    good.write_bytes(b"retrained")
+    with pytest.raises(SystemExit, match="not the checkpoint"):
+        clp.weights_sha256(str(good))
+    # a publication record without checkpoint digests (written before they existed)
+    nock = ck(tmp_path / "nock")
+    (tmp_path / "nock" / "published.json").write_text(json.dumps({"out": "nock"}))
+    with pytest.raises(SystemExit, match="records no checkpoints"):
+        clp.weights_sha256(str(nock))
+    # a published run inside a rejected one: the outer rejection still refuses
+    inner = ck(tmp_path / "outer.REJECTED-3" / "run")
+    publish(inner.parent)
+    with pytest.raises(SystemExit, match="never published"):
+        clp.weights_sha256(str(inner))
+    # a checkpoint copied out of staging into an ordinary directory: no record, no load
+    with pytest.raises(SystemExit, match="no published.json"):
+        clp.weights_sha256(str(ck(tmp_path / "copied", b"staged")))
+    # only the digests named in PRE_PUBLICATION_WEIGHTS load without a record (B, the bases)
+    b_sha = hashlib.sha256(b"B").hexdigest()
+    monkeypatch.setitem(da.PRE_PUBLICATION_WEIGHTS, b_sha, "B (test)")
+    assert clp.weights_sha256(str(ck(tmp_path / "B_conv", b"B")))
+    with pytest.raises(SystemExit, match="no published.json"):
+        clp.weights_sha256(str(ck(tmp_path / "B_copy", b"B but changed")))
+    # the other RF-DETR entry points take weights through the same guard
+    for mod, needle in (
+        ("training/cli/detr_arms.py", "require_published_run(a.init_weights)"),
+        ("training/cli/tile_runtime_bench.py", "require_published_run(a.weights)"),
+        ("training/cli/device_bench.py", "require_published_run(a.weights)"),
+    ):
+        assert needle in Path(mod).read_text(encoding="utf-8"), mod
 
 
 def test_the_test_split_images_must_be_the_validation_images(tmp_path):
@@ -731,6 +796,10 @@ def test_the_test_split_images_must_be_the_validation_images(tmp_path):
     da.verify_tile_manifest(t)
     (t / "test" / "a.jpg").write_bytes(b"other")
     with pytest.raises(SystemExit, match="images are not the validation"):
+        da.verify_tile_manifest(t)
+    # Codex round 6: without its annotation file, test/ used to be skipped, unverified
+    (t / "test" / "_annotations.coco.json").unlink()
+    with pytest.raises(SystemExit, match="unverified split"):
         da.verify_tile_manifest(t)
 
 
@@ -812,6 +881,7 @@ def test_tiles_from_before_the_current_lineage_are_refused(tmp_path):
     m = json.loads((t / da.MANIFEST).read_text())
     for bad, match in (
         ({**m, "provenance": "CLEAN"}, "before lineage"),
+        ({**m, "provenance": "CLEAN:prov5"}, "before lineage"),
         ({k: v for k, v in m.items() if k != "link_records"}, "no link_records"),
         ({**m, "link_records": {}}, "no matching link record"),
         ({**m, "link_records": {GAMES[0]: {"empty": True}}}, "no matching link record"),
@@ -930,6 +1000,7 @@ def test_rfdetr_device_is_checked_and_recorded_after_placement(tmp_path, monkeyp
     _fake_rfdetr(monkeypatch)
     w = tmp_path / "B.pth"
     w.write_bytes(b"weights")
+    _publish(tmp_path)  # only a published run's checkpoints load
     lab = clp.RFDETRLabeler(0.05, str(w), "Small", "cuda")
     # the warm-up prediction placed it: the record and the check see the real device
     assert (
@@ -947,6 +1018,7 @@ def test_rfdetr_partial_checkpoint_is_refused(tmp_path, monkeypatch):
     _fake_rfdetr(monkeypatch)
     w = tmp_path / "partial.pth"
     w.write_bytes(b"weights")
+    _publish(tmp_path)  # only a published run's checkpoints load
     with pytest.raises(SystemExit, match="loaded only partially"):
         clp.RFDETRLabeler(0.05, str(w), "Small")
     # rfdetr's LOG_LEVEL=ERROR, or a global logging.disable, does not hide it
@@ -1160,3 +1232,41 @@ def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
 
     assert tps.confirm(str(dec), run("ok.jsonl", 96))["confirmed"]
     assert not tps.confirm(str(dec), run("bad.jsonl", 95))["confirmed"]
+
+
+def test_a_save_pretrained_run_publishes_and_loads_by_every_file(tmp_path, monkeypatch):
+    # self-review round 7: D-FINE saves model.safetensors + configs; counting only .pth/.pt
+    # rejected every D-FINE run and refused its directory at load
+    from types import SimpleNamespace
+
+    from training.cli import clean_label_proposals as clp
+
+    monkeypatch.setattr(os, "makedirs", _REAL_MAKEDIRS)
+    monkeypatch.setattr(os.path, "exists", _REAL_EXISTS)
+    (tmp_path / "tiles").mkdir()
+    tiles = _tiles(tmp_path / "tiles")
+
+    def train_dfine(b):
+        best = Path(b.out) / "best"
+        best.mkdir()
+        (best / "model.safetensors").write_bytes(b"tensors")
+        (best / "config.json").write_text('{"num_labels": 1}')
+
+    out = tmp_path / "dfine"
+    da.train_on_unchanged_tiles(
+        train_dfine, SimpleNamespace(tiles=str(tiles), out=str(out))
+    )
+    pub = json.loads((out / "published.json").read_text())
+    assert set(pub["checkpoints"]) == {"best/model.safetensors", "best/config.json"}
+    sha = clp.weights_sha256(str(out / "best"))
+    assert sha == da.weights_digest(out / "best")
+    # what the loader reads beside the weights is bound too
+    (out / "best" / "config.json").write_text('{"num_labels": 91}')
+    with pytest.raises(SystemExit, match="not the checkpoint"):
+        clp.weights_sha256(str(out / "best"))
+    # a library that read changed bytes is caught after its load
+    (out / "best" / "config.json").write_text('{"num_labels": 1}')
+    checked = da.require_published_run(out / "best")
+    (out / "best" / "model.safetensors").write_bytes(b"swapped")
+    with pytest.raises(SystemExit, match="changed while the model loaded"):
+        da.require_unchanged(out / "best", checked)

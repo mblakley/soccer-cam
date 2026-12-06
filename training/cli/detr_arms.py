@@ -36,6 +36,119 @@ import numpy as np
 
 TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
 MANIFEST = "build_manifest.json"
+# what ``train_on_unchanged_tiles`` leaves behind a run it did not publish: its staging
+# directory, a rejected run and the private tile copy. No checkpoint is ever read from one.
+UNPUBLISHED_RUN = re.compile(r"\.(staging|tiles|REJECTED)(-\d+)?$")
+# a run must hold at least one weights file (torch, or a ``save_pretrained`` directory's)
+WEIGHT_SUFFIXES = (".pth", ".pt", ".safetensors", ".bin")
+# Weights loaded without a publication record, bound by digest (EXPERIMENTS.md, EXP-PROV-1's
+# hash table): the library's pretrained bases (never trained on our data) and B, trained before
+# publication records existed. No other unpublished file loads.
+PRE_PUBLICATION_WEIGHTS = {
+    "d8f70210e425a4a4234d547737f57500bcc4ac24a333b99e33d9d5a371e0b80f": "rf-detr-base.pth "
+    "(pretrained base)",
+    "d81979a9213a2109345158ce9232668df4c1ae52e9b8db3f2ec0a8cbad959b33": "rf-detr-small.pth "
+    "(pretrained base, B's init)",
+    "dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839": "B_conv "
+    "checkpoint_best_ema.pth (B, before publication records)",
+}
+
+
+def file_sha256(p) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 22), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def checkpoint_digests(run: Path) -> dict[str, str]:
+    """``{relative path: sha256}`` of every file in a run directory but its publication
+    record: weights, and what a loader reads beside them (a ``save_pretrained`` config)."""
+    return {
+        f.relative_to(run).as_posix(): file_sha256(f)
+        for f in sorted(run.rglob("*"))
+        if f.is_file() and f.name != "published.json"
+    }
+
+
+def weights_digest(weights) -> str:
+    """A weights file's sha256, or a directory's: sha256 of its ``{relative path: sha256}``
+    map (sorted JSON). What :func:`require_published_run` returns and
+    :func:`require_unchanged` compares."""
+    p = Path(weights)
+    if p.is_file():
+        return file_sha256(p)
+    files = checkpoint_digests(p)
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def require_unchanged(weights, digest: str) -> None:
+    """After a library loaded ``weights`` from its path (it reads the bytes itself): refuse if
+    they are no longer the bytes the guard checked."""
+    if weights_digest(weights) != digest:
+        raise SystemExit(f"{weights}: changed while the model loaded; refusing")
+
+
+def require_published_run(weights, sha: str | None = None) -> str:
+    """Refuse weights unless a published run names their exact bytes, or they are one of
+    ``PRE_PUBLICATION_WEIGHTS``; returns their :func:`weights_digest`. ``sha``: the digest of
+    the bytes the caller already read (a file), so they are not read twice. Anywhere on the
+    path, a ``.staging-*``, ``.tiles-*`` or ``.REJECTED*`` directory, or one holding
+    ``REJECTED.txt``, refuses. At the nearest ``published.json``: its ``out`` must name that
+    directory (an unfinished publication is still named .staging-*), and its ``checkpoints``
+    must hold the digest of every file loaded (the file, or every file in the directory)."""
+    p = Path(weights).resolve()
+    chain = (p, *p.parents)
+    for d in chain:
+        if UNPUBLISHED_RUN.search(d.name) or (d / "REJECTED.txt").is_file():
+            raise SystemExit(
+                f"{weights}: inside {d}, a training run that was never published (staging, "
+                "rejected, or a private tile copy); refusing"
+            )
+    run = next((d for d in chain if (d / "published.json").is_file()), None)
+    if run is None:
+        if p.is_file():
+            got = sha or file_sha256(p)
+            if got in PRE_PUBLICATION_WEIGHTS:
+                return got
+        raise SystemExit(
+            f"{weights}: no published.json above it and not a known pre-publication "
+            "checkpoint; only a published run's checkpoints load"
+        )
+    rec = json.loads((run / "published.json").read_text(encoding="utf-8"))
+    out = rec.get("out")
+    # by name, not full path: a run is read through other mappings (F:\ vs T:\) or moved whole
+    if not out or Path(out).name != run.name:
+        raise SystemExit(
+            f"{weights}: {run / 'published.json'} publishes {out!r}, not {run} (an "
+            "unfinished publication); refusing"
+        )
+    cks = rec.get("checkpoints")
+    if not isinstance(cks, dict) or not cks:
+        raise SystemExit(f"{weights}: {run / 'published.json'} records no checkpoints")
+    if p.is_file():
+        got = {p: sha or file_sha256(p)}
+    else:
+        got = {f: file_sha256(f) for f in sorted(p.rglob("*")) if f.is_file()}
+    if not any(f.suffix in WEIGHT_SUFFIXES for f in got):
+        raise SystemExit(f"{weights}: no weights file there")
+    for f, digest in got.items():
+        rel = f.relative_to(run).as_posix()
+        if cks.get(rel) != digest:
+            raise SystemExit(
+                f"{weights}: {rel} is not the checkpoint {run.name} published (digest "
+                "differs or unrecorded); refusing"
+            )
+    if p.is_file():
+        return got[p]
+    return hashlib.sha256(
+        json.dumps(
+            {f.relative_to(p).as_posix(): d for f, d in got.items()}, sort_keys=True
+        ).encode()
+    ).hexdigest()
+
+
 # the ball gate's three games (EXP-BALL-75/-79): never in any training or validation split
 GATE_GAMES = (
     "heat__2026.05.31_vs_Spencerport_gold_2_away",
@@ -164,6 +277,11 @@ def verify_tile_manifest(
             raise SystemExit(f"{tiles}/{split}: no ball annotations")
         data[split] = d
     test = tiles / "test" / "_annotations.coco.json"
+    if (tiles / "test").exists() and not test.is_file():
+        # a test/ the trainer may read is verified, never skipped for a missing file
+        raise SystemExit(
+            f"{tiles}/test: no _annotations.coco.json; refusing an unverified split"
+        )
     if test.exists():
         tb = test.read_bytes()
         if hashlib.sha256(tb).hexdigest() != m["annotations_sha256"]["valid"]:
@@ -532,9 +650,14 @@ def cmd_train_rfdetr(a) -> None:
     # exporter needs a multiple of 32, so 560 trains but cannot ship); inference constructs the
     # same class without a resolution, so training and inference agree
     kw: dict = {"resolution": a.resolution} if a.resolution else {}
+    init = None
     if a.init_weights:
+        # a pretrained base or a published run
+        init = require_published_run(a.init_weights)
         kw["pretrain_weights"] = a.init_weights
     model = getattr(rfdetr, f"RFDETR{a.variant}")(device=a.device, **kw)
+    if init:
+        require_unchanged(a.init_weights, init)
     extra = {"lr_encoder": a.lr_encoder} if a.lr_encoder is not None else {}
     model.train(
         **extra,
@@ -1299,21 +1422,13 @@ def train_on_unchanged_tiles(train, a) -> None:
     tiles = Path(a.tiles)
     before, _ = verify_tile_manifest(tiles)
     try:
-        # test/ is the validation split again: hard-linked from the copy's own valid/ rather
-        # than copied a second time (a plain copy where links are not supported)
+        # test/ is the validation split again: copied from the copy's own verified valid/
+        # (its own files, so nothing done through one name changes the other)
         shutil.copytree(
             tiles, copy, ignore=lambda d, names: ["test"] if Path(d) == tiles else []
         )
         if (tiles / "test").is_dir():
-            (copy / "test").mkdir()
-            for f in (copy / "valid").iterdir():
-                if f.is_dir():
-                    shutil.copytree(f, copy / "test" / f.name)
-                    continue
-                try:
-                    os.link(f, copy / "test" / f.name)
-                except OSError:
-                    shutil.copy2(f, copy / "test" / f.name)
+            shutil.copytree(copy / "valid", copy / "test")
         copied, _ = verify_tile_manifest(copy)
         if copied != before:
             raise SystemExit(f"{tiles}: changed while it was copied; refusing")
@@ -1332,6 +1447,10 @@ def train_on_unchanged_tiles(train, a) -> None:
         err: BaseException | None = e
     else:
         err = None
+    if not why:
+        cks = checkpoint_digests(staging)
+        if not any(Path(k).suffix in WEIGHT_SUFFIXES for k in cks):
+            why, err = "the trainer wrote no checkpoint", None
     if why:
         shutil.rmtree(copy, ignore_errors=True)
         _reject_run(staging, final, why, err, tiles, copy)
@@ -1348,6 +1467,7 @@ def train_on_unchanged_tiles(train, a) -> None:
                     "trained_on_verified_copy_of_tiles": True,
                     "manifest_annotations_sha256": before.get("annotations_sha256"),
                     "manifest_images_sha256": before.get("images_sha256"),
+                    "checkpoints": cks,
                     "private_paths": {"tiles": str(copy), "out": str(staging)},
                 },
                 indent=1,

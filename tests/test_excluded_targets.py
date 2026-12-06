@@ -1546,6 +1546,11 @@ def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypa
 # --- review gate round 3 (2026-12-06) -----------------------------------------------------------
 
 
+def _segs(offset=0):
+    """game.json segments matching ``_truth_set``'s manifest (one segment SEG at ``offset``)."""
+    return [{"seg": SEG, "global_offset": offset, "frames": 10**6}]
+
+
 def _truth_set(tmp_path, rows, frames=(100, 200), seg_offset=0):
     from training.cli.render_gate import SET_TAG
 
@@ -1570,7 +1575,7 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
     ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
-    rows, rec = load_truth_set(_truth_set(tmp_path / "a", [ok]), GAME)
+    rows, rec = load_truth_set(_truth_set(tmp_path / "a", [ok]), GAME, _segs())
     assert rows == [ok]
     assert {"truth_labels_sha256", "truth_manifest_sha256", "excluded_targets"} <= set(
         rec
@@ -1583,7 +1588,7 @@ def test_release_gate_truth_is_a_persons_once_per_sampled_frame(tmp_path, monkey
     }
     for i, (msg, rs) in enumerate(bad.items()):
         with pytest.raises((SystemExit, dd.ExcludedTargetError), match=msg):
-            load_truth_set(_truth_set(tmp_path / f"b{i}", rs), GAME)
+            load_truth_set(_truth_set(tmp_path / f"b{i}", rs), GAME, _segs())
 
 
 def test_set_frames_compare_as_integers_and_verdict_times_must_parse(tmp_path):
@@ -1647,7 +1652,7 @@ def test_review_round_4_nits(tmp_path, monkeypatch):
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
     with pytest.raises(SystemExit, match="objects"):
-        load_truth_set(_truth_set(tmp_path / "a", [None]), GAME)
+        load_truth_set(_truth_set(tmp_path / "a", [None]), GAME, _segs())
     bad = tmp_path / "bad.jsonl"
     row = {**_AUTO, "src": "human", "verdict": {"set": SET, "ts": 1733450000}}
     bad.write_text(
@@ -1717,6 +1722,10 @@ def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
     "params,match",
     [
         ({"provenance": "CLEAN", "gold_tol": 0}, "before lineage"),  # pre-prov5
+        (
+            {"provenance": "CLEAN:prov5", "gold_tol": 0},
+            "before lineage",
+        ),  # hint negatives
         ({"provenance": dd.CLEAN, "gold_tol": 4}, "gold_tol 4"),  # 4-frame snaps
         ({"provenance": dd.CLEAN}, "gold_tol None"),
     ],
@@ -1756,14 +1765,14 @@ def test_release_truth_must_exist_and_score_and_pool_only_recorded_scores(
     d = _truth_set(tmp_path / "a", [])
     (d / "labels.json").unlink()
     with pytest.raises(SystemExit, match="no labels.json"):
-        rg.load_truth_set(d, GAME)
+        rg.load_truth_set(d, GAME, _segs())
     with pytest.raises(SystemExit, match="none scorable"):
-        rg.load_truth_set(_truth_set(tmp_path / "b", []), GAME)
+        rg.load_truth_set(_truth_set(tmp_path / "b", []), GAME, _segs())
     nv = {"frame_idx": 100, "action": "not_visible", "x": None, "y": None, **_human(1)}
     with pytest.raises(SystemExit, match="none scorable"):
-        rg.load_truth_set(_truth_set(tmp_path / "c", [nv]), GAME)
+        rg.load_truth_set(_truth_set(tmp_path / "c", [nv]), GAME, _segs())
     ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
-    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
+    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME, _segs())
     s = {"model": "A", "game_id": GAME, "scored": 1, "truth": rec}
     rg.require_poolable([("a", s), ("b", {**s, "model": "B"})])
     # a model scored on fewer games than another is not pooled beside it
@@ -1916,7 +1925,7 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
                 "polygon": poly,
                 "frames": [
                     {"frame_idx": f, "hint_x": HINT[0], "hint_y": HINT[1]}
-                    for f in (10, 20, 30, 40, 50, 60, 70)
+                    for f in (10, 20, 30, 40, 50, 58, 59, 60, 70, 80)
                 ],
             }
         )
@@ -1928,8 +1937,13 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         {"frame_idx": 30, "action": "obscured", "x": None, "y": None},
         {"frame_idx": 40, "action": "obscured", "x": 1600.0, "y": 350.0},
         {"frame_idx": 50, "action": "out_of_play", "x": None, "y": None},
+        # a negative stacks frames f-2..f: 60 has not_visible on 58 and 59, so it is one;
+        # 58, 59 and the lone 80 lack theirs (a ball may be visible in an earlier frame)
+        {"frame_idx": 58, "action": "not_visible", "x": None, "y": None},
+        {"frame_idx": 59, "action": "not_visible", "x": None, "y": None},
         {"frame_idx": 60, "action": "not_visible", "x": None, "y": None},
         {"frame_idx": 70, "action": "ball", "x": None, "y": None},
+        {"frame_idx": 80, "action": "not_visible", "x": None, "y": None},
     ]
     (sd / "labels.json").write_text(
         json.dumps([{**r, "source": "human", "submitted_at": t} for r in rows])
@@ -1956,12 +1970,15 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         hd, "_dewarp_mask_gray", lambda *a: np.zeros((2000, 4000), np.uint8)
     )
     monkeypatch.setattr(warped_dataset, "resolve_video_rotation", lambda *a: 0)
+    decode_calls = []
+
+    def decode_all(gd_, segs, want, rot, hwaccel=True, strict=False):
+        decode_calls.append(strict)
+        return ((f, np.zeros((2000, 4000, 3), np.uint8)) for f in sorted(want))
+
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
     monkeypatch.setattr(
-        segment_decode,
-        "iter_frames_from_segments",
-        lambda gd_, segs, want, rot, hwaccel=True: (
-            (f, np.zeros((2000, 4000, 3), np.uint8)) for f in sorted(want)
-        ),
+        segment_decode, "segment_frame_counts", lambda gd_, segs: {"clip": 10**6}
     )
     monkeypatch.setattr(store_versions, "freeze_index", lambda o: (0, "s"))
     monkeypatch.setattr(
@@ -1976,14 +1993,33 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     assert HINT not in centres  # no crop is ever placed by a hint
     neg_centre = centres[-1]  # frames are emitted in order: 10 (positive), then 60
     assert bhc.point_in_polygon(*neg_centre, np.asarray(poly, float))
+    assert decode_calls == [True]  # a frame that is not decoded fails the set
     rec = idx["human_crops_excluded_targets"][-1]
-    assert rec["negative_actions"] == ["not_visible"]
-    assert rec["verdicts_skipped_per_action"] == {
+    assert rec["negative_actions"] == ["not_visible"] and rec["lineage"] == dd.CLEAN
+    skipped = {
         "none": 1,
         "obscured": 2,
         "out_of_play": 1,
+        "not_visible without the two frames before it": 3,
         "ball without a point": 1,
     }
+    assert rec["verdicts_skipped_per_action"] == skipped
+    assert not list((out / "crops").glob("*.part*"))  # temporary names all renamed
+    # a re-run never writes an appended set again (its indexed crops stay as they are)
+    before = {p.name: p.read_bytes() for p in (out / "crops").glob("*.npy")}
+    bhc.main()
+    idx = json.loads((out / "index.json").read_text())
+    assert len(idx["items"]) == 2 and decode_calls == [True]
+    assert idx["human_crops_excluded_targets"][-1]["sets_skipped"] == {
+        sd.name: "already in the store"
+    }
+    assert {p.name: p.read_bytes() for p in (out / "crops").glob("*.npy")} == before
+    # a round recorded by an older builder (no lineage) is refused by the trainer's check
+    old = json.loads(json.dumps(idx))
+    for r in old["human_crops_excluded_targets"]:
+        r.pop("lineage")
+    with pytest.raises(dd.ExcludedTargetError, match="before lineage"):
+        dd.require_store_exclusions(old, "store")
     # Codex round 5: an item swapped after its round, then a later append, used to certify
     # the swap with a new digest. The append now checks the store first.
     idx["items"][0] = {**idx["items"][0], "file": "human_other_f000010_hpos.npy"}
@@ -1997,19 +2033,82 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         f.unlink()
     (out / "index.json").write_text(json.dumps(built))
 
-    def dies_after_first(gd_, segs, want, rot, hwaccel=True):
+    def dies_after_first(gd_, segs, want, rot, hwaccel=True, strict=False):
         first = sorted(want)
         for f in first[:3]:  # frame 10's band (8, 9, 10): its positive is emitted
             yield f, np.zeros((2000, 4000, 3), np.uint8)
         raise OSError("corrupt segment")
 
-    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", dies_after_first)
+    def ends_short(gd_, segs, want, rot, hwaccel=True, strict=False):
+        # a decoder that returns normally without the later frames
+        yield from ((f, np.zeros((2000, 4000, 3), np.uint8)) for f in sorted(want)[:3])
+
+    for short in (dies_after_first, ends_short):
+        (out / "index.json").write_text(json.dumps(built))
+        monkeypatch.setattr(segment_decode, "iter_frames_from_segments", short)
+        bhc.main()
+        idx = json.loads((out / "index.json").read_text())
+        rec = idx["human_crops_excluded_targets"][-1]
+        assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
+        assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
+        assert (
+            rec["verdicts_skipped_per_action"] == {}
+        )  # a set that adds nothing counts nothing
+
+    # a set whose verdicts all make no crop by rule is still counted (Codex round 6)
+    (out / "index.json").write_text(json.dumps(built))
+    none_only = [r for r in rows if r["action"] in ("none", "obscured")]
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in none_only])
+    )
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
     bhc.main()
-    idx = json.loads((out / "index.json").read_text())
-    rec = idx["human_crops_excluded_targets"][-1]
-    assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
-    assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
-    assert rec["verdicts_skipped_per_action"] == {}  # the set contributed nothing
+    rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
+        -1
+    ]
+    assert rec["items_added"] == 0
+    assert rec["verdicts_skipped_per_action"] == {"none": 1, "obscured": 2}
+    # a frame stored under one verdict and now labelled another: refused, never a second crop
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in rows])
+    )
+    bhc.main()
+    stored = json.loads((out / "index.json").read_text())
+    flipped = [
+        {**r, "action": "ball", "x": 1500.0, "y": 300.0} if r["frame_idx"] == 60 else r
+        for r in rows
+    ]
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in flipped])
+    )
+    with pytest.raises(SystemExit, match="another verdict"):
+        bhc.main()
+    # a newly labelled frame is added beside the stored ones (they are not written again)
+    more = rows + [{"frame_idx": 90, "action": "ball", "x": 1400.0, "y": 300.0}]
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in more])
+    )
+    m = json.loads((sd / "manifest.json").read_text())
+    m["frames"].append({"frame_idx": 90, "hint_x": HINT[0], "hint_y": HINT[1]})
+    (sd / "manifest.json").write_text(json.dumps(m))
+    bhc.main()
+    after = json.loads((out / "index.json").read_text())
+    assert [i["file"] for i in after["items"]] == [
+        i["file"] for i in stored["items"]
+    ] + [f"human_{sd.name}_f000090_hpos.npy"]
+
+    # a gate game is held out by its canonical ID, whatever its set is named
+    from training.cli.detr_arms import GATE_GAMES
+
+    (gd / "game.json").write_text(
+        json.dumps({"game_id": GATE_GAMES[1], "segments": []})
+    )
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
+    bhc.main()
+    rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
+        -1
+    ]
+    assert rec["items_added"] == 0 and "gate game" in rec["sets_skipped"][sd.name]
 
 
 def test_a_click_with_one_coordinate_is_refused(tmp_path):
@@ -2119,14 +2218,30 @@ def test_truth_on_a_listed_frame_never_counts_and_points_must_be_finite(
     d = _truth_set(
         tmp_path / "a", [on_listed, ok], frames=(1010, 1020), seg_offset=1000
     )
-    rows, rec = rg.load_truth_set(d, GAME)
+    rows, rec = rg.load_truth_set(d, GAME, _segs(1000))
     assert [r["frame_idx"] for r in rows] == [1020]
     assert rec["listed_frame_rows_dropped"] == 1 and rec["scorable_rows"] == 1
     # a manifest whose frames have no seg/f cannot apply the rule: refused, never skipped
     with pytest.raises(SystemExit, match="no seg/f"):
         rg.load_truth_set(
-            _truth_set(tmp_path / "old", [ok], frames=(1020,), seg_offset=None), GAME
+            _truth_set(tmp_path / "old", [ok], frames=(1020,), seg_offset=None),
+            GAME,
+            _segs(1000),
         )
+    # Codex round 6: the reader took each segment's offset from the last sampled row, so a
+    # row one frame off moved listed frame 1010 off the list. game.json's offsets decide now.
+    moved = _truth_set(
+        tmp_path / "moved", [on_listed, ok], frames=(1010, 1020), seg_offset=1000
+    )
+    m = json.loads((moved / "manifest.json").read_text())
+    m["frames"][1]["f"] += (
+        1  # its own offset would be 999: 1010 maps to local 11, unlisted
+    )
+    (moved / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(SystemExit, match="disagree with game.json"):
+        rg.load_truth_set(moved, GAME, _segs(1000))
+    with pytest.raises(SystemExit, match="disagree with game.json"):
+        rg.load_truth_set(d, GAME, [{"seg": "other", "global_offset": 0}])
     for i, x in enumerate((float("nan"), float("inf"), "abc")):
         d = _truth_set(
             tmp_path / f"n{i}", [{**ok, "x": x}], frames=(1020,), seg_offset=1000
@@ -2134,7 +2249,7 @@ def test_truth_on_a_listed_frame_never_counts_and_points_must_be_finite(
         with pytest.raises(
             (SystemExit, dd.ExcludedTargetError), match="not a finite number"
         ):
-            rg.load_truth_set(d, GAME)
+            rg.load_truth_set(d, GAME, _segs(1000))
 
 
 def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_game(
@@ -2149,7 +2264,7 @@ def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_g
         dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
     )
     ok = {"frame_idx": 100, "action": "ball", "x": 1.0, "y": 2.0, **_human(1)}
-    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME)
+    _, rec = rg.load_truth_set(_truth_set(tmp_path / "d", [ok]), GAME, _segs())
     s = {"model": "B_selB", "game_id": GAME, "scored": 1, "truth": rec}
     other_manifest = {**rec, "truth_manifest_sha256": "0" * 64}
     old = {k: v for k, v in rec.items() if k not in ("lineage", "scorable_rows")}
@@ -2228,3 +2343,61 @@ def test_a_withdrawn_row_sets_no_stratum(tmp_path, monkeypatch):
         [{**_row(f=10), "set": "x__hard"}, {**_row(f=20, x=400.0), "set": "x__hard"}],
     )
     assert cv._load_strata(gd) == {20: "HARD"}
+
+
+def test_bench_accuracy_records_the_exclusion_list_its_truth_went_through(
+    tmp_path, monkeypatch, capsys
+):
+    # Codex round 6: tile_runtime_bench acc checked the frames' record, then dropped it from
+    # both its JSON result and the printed score
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from training.cli import tile_runtime_bench as trb
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    ex = dd.default_exclusions()
+    ex.require_no_entries(GAME)
+    rec = ex.summary()
+    fd = tmp_path / "frames"
+    fd.mkdir()
+    meta = {"polygon": [], "frames": {"5": [1, 2]}, "excluded_targets": rec}
+    (fd / "meta.json").write_text(json.dumps(meta))
+
+    class _Req:
+        def infer(self, d):
+            return {0: None, 1: None}
+
+    class _CM:
+        outputs = [0, 1]
+
+        def create_infer_request(self):
+            return _Req()
+
+    monkeypatch.setattr(trb, "origins", lambda a, p: ((0, 0, 8, 8), [(0, 0)]))
+    monkeypatch.setattr(trb, "compile_b", lambda *a: (_CM(), 1, None, 0))
+    monkeypatch.setattr(trb.cv2, "imread", lambda p: np.zeros((8, 8, 3), np.uint8))
+    monkeypatch.setattr(trb, "tile_blobs", lambda *a: [np.zeros((1,))])
+    monkeypatch.setattr(trb, "rows_from", lambda *a: [])
+    monkeypatch.setattr(trb, "merge", lambda rows, r, k: [])
+    monkeypatch.setattr(trb, "score", lambda res, frames: {"hit": 0})
+    out = tmp_path / "acc.json"
+    a = SimpleNamespace(
+        frames=str(fd),
+        model="m",
+        device="CPU",
+        prec="f32",
+        tile=8,
+        ppp=1,
+        n=1,
+        out=str(out),
+    )
+    trb.cmd_acc(a)
+    assert json.loads(out.read_text())["excluded_targets"] == rec
+    assert (
+        json.loads(capsys.readouterr().out.strip().splitlines()[-1])["excluded_targets"]
+        == rec
+    )
