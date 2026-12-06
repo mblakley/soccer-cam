@@ -492,6 +492,7 @@ def test_detect_records_run_time_fallback_in_artifact(tmp_path, monkeypatch, cap
             "fps": 20.0,
             "n_frames": 1,
             "seconds_per_detected_frame": 0.5,
+            "timing": {"fps_assumed": False, "frames_with_estimated_time": 0},
         }
 
     monkeypatch.setattr(ball_detect, "detect_video_candidates", fake_detect)
@@ -663,6 +664,7 @@ def _fake_detect_with(progress_calls, info_spf=8.7, during=None):
             "fps": 20.0,
             "n_frames": 8,
             "seconds_per_detected_frame": info_spf,
+            "timing": {"fps_assumed": False, "frames_with_estimated_time": 0},
         }
 
     return fake_detect

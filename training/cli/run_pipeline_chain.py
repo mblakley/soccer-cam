@@ -63,6 +63,40 @@ def _prepare_manifest(work: Path, src: Path, out_path: Path):
     return manifest
 
 
+def _check_detection_timing(detections_path: str | Path | None, accept: bool) -> None:
+    """Refuse candidates unless their timing record says nothing was estimated
+    (no frame without a timestamp, a real frame rate), unless the operator
+    accepts it. A missing artifact or timing record is refused the same way. The
+    product step processes damaged camera files and records what it estimated
+    (DECISIONS 2026-12-05); an automated chain must not silently consume them."""
+    if detections_path is None or not Path(detections_path).is_file():
+        problem = "is missing, so its timing cannot be checked"
+    else:
+        art = json.loads(Path(detections_path).read_text(encoding="utf-8"))
+        timing = art.get("timing")
+        if not isinstance(timing, dict):
+            problem = "has no timing record (made before timing was recorded)"
+        elif (
+            timing.get("fps_assumed") is False
+            and type(timing.get("frames_with_estimated_time")) is int
+            and timing["frames_with_estimated_time"] == 0
+        ):
+            return
+        else:
+            problem = (
+                "has estimated or incomplete timing: frame rate assumed="
+                f"{timing.get('fps_assumed')}, frames with estimated time="
+                f"{timing.get('frames_with_estimated_time')}"
+            )
+    if accept:
+        print(f"accepting candidates {detections_path}: it {problem}", flush=True)
+        return
+    raise SystemExit(
+        f"candidates {detections_path} {problem}; "
+        "pass --accept-estimated-timing to use it"
+    )
+
+
 async def _run(args) -> None:
     import video_grouper.pipeline.register_steps  # noqa: F401
     from video_grouper.pipeline import create_step
@@ -119,6 +153,10 @@ async def _run(args) -> None:
         ):
             if manifest.get(key) is None and (local_in.parent / fname).exists():
                 manifest.put(key, str(local_in.parent / fname))
+        # Every later step works from these candidates: check them before any.
+        _check_detection_timing(
+            manifest.get("detections_path"), args.accept_estimated_timing
+        )
     for name, cfg in chain:
         step = create_step(name, cfg)
         t0 = time.time()
@@ -128,6 +166,10 @@ async def _run(args) -> None:
         if not ok:
             raise SystemExit(f"{name} returned False")
         manifest.save()
+        if name == "ball_detect":
+            _check_detection_timing(
+                manifest.get("detections_path"), args.accept_estimated_timing
+            )
         if name == args.stop_after:
             print(f"stopped after {name} (artifacts in {work})", flush=True)
             return
@@ -181,6 +223,11 @@ def main() -> None:
         "--render-size", default=None, help="render output WxH, e.g. 960x540"
     )
     ap.add_argument("--render-bitrate", default=None, help="e.g. 1M (default 8M)")
+    ap.add_argument(
+        "--accept-estimated-timing",
+        action="store_true",
+        help="use candidates whose frame times were estimated (a damaged file)",
+    )
     args = ap.parse_args()
     asyncio.run(_run(args))
 

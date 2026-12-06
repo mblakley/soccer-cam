@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from video_grouper.inference import execution_report
 
@@ -82,8 +82,10 @@ class BallDetectStepConfig(BaseModel):
     # writes the raw top-K peaks above this low floor; selection re-weighs them
     # downstream where re-tuning is cheap.
     detect_confidence: float = 0.1
-    # Inference runs every Nth source frame (every frame is still decoded — the
-    # detector consumes a 3-consecutive-frame temporal stack). Stride 4 (0.2s @ 20fps),
+    # Inference runs every Nth source frame. Every frame is still decoded, but
+    # only the frames the detector reads are converted to BGR: the heatmap
+    # detector stacks each sampled frame with the 2 before it, so at stride 4
+    # it reads 3 of every 4; a box detector reads 1. Stride 4 (0.2s @ 20fps),
     # not 8: at stride 8 a kicked/arcing ball travels ~2x as far between candidates,
     # widening the miss-gaps and coarsening the track (the aerial/near-ball failures).
     # ~2x detection cost, but detection is offline post-processing and the tracker
@@ -103,6 +105,10 @@ class BallDetectStepConfig(BaseModel):
     # physics can engage. 0 = legacy (far-touchline margin only).
     detect_boundary_margin: float = 0.0
     detect_target_width: int | None = None
+    # Decoder frame threads for detection. 0 = automatic: decode ahead with 8
+    # threads when inference runs on a GPU, serially on the CPU (where decoding
+    # ahead slows the PC's other apps). N > 0 decodes ahead with N threads.
+    decode_threads: int = Field(default=0, ge=0)
 
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
@@ -174,6 +180,7 @@ def _run_detection_with_session(
             far_margin=cfg.detect_far_margin,
             boundary_margin=cfg.detect_boundary_margin,
             target_width=cfg.detect_target_width,
+            decode_threads=cfg.decode_threads,
             on_progress=progress,
         )
     finally:
@@ -188,6 +195,8 @@ def _run_detection_with_session(
         "src_h": info["src_h"],
         "fps": info["fps"],
         "n_frames": info["n_frames"],
+        # How much of the video's timing was estimated (damaged camera files).
+        "timing": info["timing"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
     status = execution_status(session, use_gpu, placement)
