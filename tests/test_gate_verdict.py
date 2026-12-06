@@ -956,7 +956,10 @@ def test_a_chain_detects_with_its_pinned_bytes_read_once(tmp_path, monkeypatch):
     assert len(calls) == 2
     for args in calls:
         assert args[:3] == ["training.gate.pinned_chain", "--expect-onnx-sha", pin]
-        assert args[3] == "training.cli.run_pipeline_chain" or "--detector-onnx" in args
+        # the chain's own arguments follow, never its module name (the rehearsal caught that:
+        # run_pipeline_chain exited 2 on "unrecognized arguments")
+        assert "training.cli.run_pipeline_chain" not in args
+        assert args[3] == "--input" and "--detector-onnx" in args
 
 
 def _legacy_fixture(tmp_path):

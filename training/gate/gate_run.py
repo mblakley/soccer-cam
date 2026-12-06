@@ -463,8 +463,10 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
             )  # only when a detector actually runs; reuse/adoption needs no GPU
             # the chain detects with the pinned bytes, read once in the chain's own process
             # (round-7 review (1): it reopened the file by path after this process hashed it)
+            # (the launcher replaces the module name; the chain's own arguments follow)
+            assert args[0] == "training.cli.run_pipeline_chain", args[0]
             args = ["training.gate.pinned_chain", "--expect-onnx-sha",
-                    ONNX_PIN[str(onnx)], *args]  # fmt: skip
+                    ONNX_PIN[str(onnx)], *args[1:]]  # fmt: skip
         run(args, f"chain_{model}_{clip.stem}")
         gv.write_chain_record(wd, ins)
         wds.append(wd)
