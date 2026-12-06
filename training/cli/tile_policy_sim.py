@@ -300,20 +300,26 @@ def grid_check(spec, raw, gj, seg_off, a, shas=None) -> dict:
         # be that clip's (the first frame of the kickoff's segment; the segments to half-time)
         from training.cli.render_gate import segments_for  # noqa: PLC0415
 
-        clips = {}
+        # in half order: part i is half i+1's clip, so with --expect-cands-sha (also in half
+        # order) each file is bound to its own half -- never a set comparison, which would let
+        # two equal-length halves swap offsets and score each half against the other's labels
+        clips = []
         for lo0, hi in in_play_ranges(gj, 0.0):
             segs = segments_for(gj["segments"], lo0, hi)
-            clips[int(segs[0]["global_offset"])] = sum(int(s["frames"]) for s in segs)
-        parts = [DET_META[p] for p in _spec_paths(spec)]
-        if sorted(m["offset"] for m in parts) != sorted(clips):
-            raise SystemExit(
-                f"{spec}: offsets {[m['offset'] for m in parts]} != clips {sorted(clips)}"
+            clips.append(
+                (int(segs[0]["global_offset"]), sum(int(s["frames"]) for s in segs))
             )
-        for m in parts:
-            if m["n_frames"] != clips[m["offset"]] or m["stride"] != a.expect_grid:
+        parts = [DET_META[p] for p in _spec_paths(spec)]
+        if len(parts) != len(clips):
+            raise SystemExit(
+                f"{spec}: {len(parts)} parts, the game has {len(clips)} halves"
+            )
+        for k, (m, (off, n)) in enumerate(zip(parts, clips, strict=True), start=1):
+            if (m["offset"], m["n_frames"], m["stride"]) != (off, n, a.expect_grid):
                 raise SystemExit(
-                    f"{spec}: part @{m['offset']} has {m['n_frames']} frames at stride "
-                    f"{m['stride']}, the clip {clips[m['offset']]} at {a.expect_grid}"
+                    f"{spec}: part {k} is @{m['offset']} with {m['n_frames']} frames at "
+                    f"stride {m['stride']}; half {k}'s clip is @{off} with {n} frames at "
+                    f"stride {a.expect_grid}"
                 )
         RUN_RECORD.setdefault("det_parts", {})[spec] = parts
     rng = in_play_ranges(gj, a.ko_guard_s)

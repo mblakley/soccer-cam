@@ -345,7 +345,7 @@ def test_grid_check_det_source_must_cover_the_declared_grid(monkeypatch):
     # a part at the wrong offset, or decoded short, or at another stride, is refused
     for bad in ({"offset": 4}, {"n_frames": 199}, {"stride": 2}):
         monkeypatch.setattr(tps, "DET_META", {"x": good["x"] | bad, "y": good["y"]})
-        with pytest.raises(SystemExit, match="offsets|frames at stride"):
+        with pytest.raises(SystemExit, match="half 1's clip"):
             tps.grid_check(spec, raw, gj, {"s0": 0}, a)
 
 
@@ -967,3 +967,19 @@ def test_propose_refuses_a_missing_tile_result(tmp_path, monkeypatch):
     lab.detect = lambda imgs: [[] for _ in imgs][:-1]  # one tile's result missing
     with pytest.raises(ValueError, match="zip"):
         _propose(tmp_path, monkeypatch, lab, "--tile", "32", "--overlap", "0")
+
+
+def test_gate_chain_halves_in_the_wrong_order_are_refused(monkeypatch):
+    # equal-length halves: as a set the offsets match, but part 1 must be half 1's clip, or
+    # each half's candidates would be scored against the other half's labels
+    a = type("A", (), {"expect_grid": 4, "ko_guard_s": 1.0, "grid_anchor": "kickoff"})()
+    gj = {"game_id": "g", "segments": [
+        {"seg": "s0", "global_offset": 0, "frames": 200},
+        {"seg": "s1", "global_offset": 200, "frames": 200}]}  # fmt: skip
+    monkeypatch.setattr(clp, "in_play_ranges", lambda g, k: [(120, 140), (320, 340)])
+    raw = {f: [] for f in clp.active_grid(gj, 4, 1.0)}
+    monkeypatch.setattr(tps, "DET_META", {
+        "h1": {"offset": 200, "n_frames": 200, "stride": 4},
+        "h2": {"offset": 0, "n_frames": 200, "stride": 4}})  # fmt: skip
+    with pytest.raises(SystemExit):
+        tps.grid_check("det:h1@200,h2@0", raw, gj, {"s0": 0}, a)
