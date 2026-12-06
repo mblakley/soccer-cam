@@ -2422,3 +2422,7 @@ def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
     assert "sv.require_complete_store(out)" in src and "args.rebuild" not in src
     mine = Path("training/cli/mine_hard_negatives.py").read_text(encoding="utf-8")
     assert "sv.stage_from(" in mine and "index.orig" not in mine
+    ref = Path("training/cli/build_reference_label_dataset.py").read_text(
+        encoding="utf-8"
+    )
+    assert "sv.staging_for(args.out)" in ref and "sv.publish_store(" in ref

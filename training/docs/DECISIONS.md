@@ -492,6 +492,30 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     game's own segment offsets, and listed frames are found through those offsets.
   - **Should-fixes.** `test/` is copied from `valid/` (no longer hard-linked) and verified
     whenever it exists; bench accuracy results carry their exclusion record.
+- **Review gate round 8 (2026-12-06): append removed.**
+  - **No store is appended to.** Every crop-store build writes a new directory: it is staged
+    under a private name, checked (exclusion records, `CLEAN` provenance), given a completion
+    record (`store_complete.json`: lineage, builder, the sha256 of its `index.json`, the
+    exclusion list) and renamed into place. A published store is never changed, and the
+    trainer reads only a store whose completion record names its `index.json`. This closes
+    stale negatives after a verdict is corrected, rounds that added only gate games, and two
+    writers clobbering one store.
+  - Human crops are added once, while a store is built, from the whole of the current
+    verdicts (`train_v4_heatmap --human-crops-from`). The `build_human_crops` CLI refuses and
+    points there. Mining (`mine_hard_negatives --from-store A --out B`) builds a new store
+    from a published one; the published one is linked, never changed. `--rebuild` in place
+    is gone: build into a new directory.
+  - In a human-crops set, a positive whose point falls outside its crop fails the whole set
+    and names it in `sets_skipped`. A set with no `manifest.json`/`labels.json` is named
+    there too.
+  - **Published runs.** `published.json` records the exclusion list its tiles were built
+    under; every loader re-checks it against the current list. An empty weights file neither
+    publishes nor loads. D-FINE (`train-dfine --base-model`, the labeler, the device bench)
+    loads only a pretrained hub base or a private copy of a published run's checked bytes,
+    the same guard as RF-DETR. RF-DETR refuses a bare file name, which it would resolve under
+    its own cache.
+  - Not covered by a test here: the transformers D-FINE loader, because transformers is not
+    in the dev environment. The real RF-DETR 1.12.1 path runs in the steward's e2e.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
