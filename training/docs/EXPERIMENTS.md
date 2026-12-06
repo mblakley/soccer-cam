@@ -375,9 +375,9 @@ because it was trained before the ruling; YOLOX must not. So:
 - **The pins are set at the build.** The rebuild runs on the server after the review's GO, before
   training. Its train and valid sha256s are then written here and passed as
   `--expect-train-sha`; they replace B's hashes as this experiment's pins.
-- **The list, as of 7bfee491:**
+- **The list, as of 4621a750:**
   - It has 42 entries: the 22 ball targets plus the 20 untraceable non-ball rows. Its sha256 is
-    `1e571e05...`.
+    `225dc5f1...` (it was `1e571e05...` at 7bfee491; a tile set built against any earlier list is refused).
   - Builders drop every listed row, and every final label on a listed frame; a linked pick no
     longer stands in for a dropped verdict. Each drop is logged.
   - The manifest records the per-game counts (rows dropped, final labels dropped, duplicates).
