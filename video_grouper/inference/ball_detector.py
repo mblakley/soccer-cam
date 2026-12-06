@@ -683,6 +683,7 @@ JOIN_SECONDS = 30.0
 # closes its file. Far longer than any one detection: only a caller that stopped
 # reading without closing (an interrupt kept alive in the process) reaches it.
 NO_PROGRESS_SECONDS = 1800.0
+_MAX_COUNTED_GAP = 1.0
 
 
 def runs_on_gpu(session: object) -> bool:
@@ -749,13 +750,21 @@ def _decode_ahead(
 
     def put(item: object, bounded: bool = True) -> bool:
         nonlocal gave_up
-        waited_since = time.monotonic()
+        # Time spent waiting while the process runs. Each try lasts about
+        # _POLL_SECONDS, so a longer gap between two tries is the PC asleep or
+        # the process suspended, which the caller also was: it counts as one
+        # second at most.
+        waited = 0.0
+        last = time.monotonic()
         while not stop.is_set():
             try:
                 out.put(item, timeout=_POLL_SECONDS)
                 return True
             except queue.Full:
-                if bounded and time.monotonic() - waited_since > NO_PROGRESS_SECONDS:
+                now = time.monotonic()
+                waited += min(now - last, _MAX_COUNTED_GAP)
+                last = now
+                if bounded and waited > NO_PROGRESS_SECONDS:
                     gave_up = True
                     logger.warning(
                         "detect: nothing read the decoded frames for %.0f s; "
@@ -890,20 +899,24 @@ class DecodeAhead(Iterator[DetectorFrame]):
                 raise StopIteration
             return item
 
-    def close(self) -> None:
-        self._finished = True
-        self._stop.set()
-        self._failure.clear()  # drop a failure's traceback with the frames
-        # Drop queued frames (and a failure's traceback) now, not at the next
-        # garbage collection.
+    def _drop_pending(self) -> None:
+        """Drop queued frames and a kept failure (and its traceback) now, not
+        at the next garbage collection."""
+        self._failure.clear()
         while True:
             try:
                 self._queue.get_nowait()
             except queue.Empty:
                 break
+
+    def close(self) -> None:
+        self._finished = True
+        self._stop.set()
+        self._drop_pending()
         if threading.current_thread() is self._thread:
             return
         self._thread.join(JOIN_SECONDS)
+        self._drop_pending()  # anything the thread queued or kept meanwhile
         if self._thread.is_alive():
             logger.warning(
                 "detect: the decode thread is still reading after %.0f s; "

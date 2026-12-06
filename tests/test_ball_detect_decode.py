@@ -774,12 +774,13 @@ def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
         SimpleNamespace(Queue=CollectsWhilePutting, Full=queue.Full, Empty=queue.Empty),
     )
     dropped = threading.Event()
+    waited = []
 
     class WaitsForTheDrop(FakeContainer):
         def decode(self, video=0):
             for frame in super().decode(video):
                 if frame.index == 1:
-                    dropped.wait(10)  # frame 1 is queued after the drop
+                    waited.append(dropped.wait(10))  # queued after the drop
                 yield frame
 
     container = WaitsForTheDrop()  # endless: only a stop ends it
@@ -787,6 +788,7 @@ def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
     assert next(frames).index == 0
     stop = frames._stop
     frames.cycle = frames  # only the collector can free it
+    was_enabled = gc.isenabled()
     gc.disable()  # so the only collection is the one inside _put
     try:
         del frames
@@ -794,7 +796,9 @@ def test_a_decoder_freed_by_garbage_collection_on_its_own_thread_stops(
         dropped.set()
         _wait_for_decode_threads()
     finally:
-        gc.enable()
+        if was_enabled:
+            gc.enable()
+    assert waited == [True]
     assert stopped_in_put == [True]  # freed, and stopped, inside _put
     assert container.closed_by == ["ball-detect-decode"]
 
@@ -819,13 +823,37 @@ def test_the_end_or_the_error_waits_past_the_no_progress_bound(monkeypatch, fail
     """A caller paused longer than the bound after the last frame still gets a
     clean end, or the decode error itself (so corruption handling sees it)."""
     monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 0.2)
+    past_the_bound = threading.Event()
+    first_try: list[float] = []
+
+    class WatchesTheLastPut(queue.Queue):
+        """Sets ``past_the_bound`` once the end or the error has waited for
+        room longer than the bound."""
+
+        def put(self, item, block=True, timeout=None):
+            try:
+                super().put(item, block, timeout)
+            except queue.Full:
+                last = item is ball_detector._DECODE_END or isinstance(
+                    item, ball_detector._DecodeFailed
+                )
+                if last:
+                    first_try[:1] = first_try[:1] or [time.monotonic()]
+                    waited = time.monotonic() - first_try[0]
+                    if waited > ball_detector.NO_PROGRESS_SECONDS:
+                        past_the_bound.set()
+                raise
+
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=WatchesTheLastPut, Full=queue.Full, Empty=queue.Empty),
+    )
     container = FakeContainer(3 if fail_at else 2, fail_at=fail_at)
     frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
-    deadline = time.monotonic() + 10
-    while not container.closed_by and time.monotonic() < deadline:
-        time.sleep(0.01)
+    # The caller reads nothing until the last put has waited past the bound.
+    assert past_the_bound.wait(10)
     assert container.closed_by == ["ball-detect-decode"]  # all decoded, queue full
-    time.sleep(0.5)  # the caller pauses past the bound
     assert [next(frames).index for _ in range(2)] == [0, 1]
     if fail_at is None:
         assert next(frames, "end") == "end"
@@ -833,6 +861,45 @@ def test_the_end_or_the_error_waits_past_the_no_progress_bound(monkeypatch, fail
         with pytest.raises(av.InvalidDataError):
             next(frames)
     assert not _decode_threads()
+
+
+def test_a_pc_asleep_does_not_count_toward_the_no_progress_bound(monkeypatch):
+    """The PC sleeps (the clock jumps two hours) while the caller is between
+    reads: on waking, the decode thread still waits, and the caller gets every
+    frame and the end."""
+    monkeypatch.setattr(ball_detector, "NO_PROGRESS_SECONDS", 5.0)
+    offset = [0.0]
+    full_tries = []
+    real_monotonic = time.monotonic
+
+    class SleepsOnceWhileFull(queue.Queue):
+        def put(self, item, block=True, timeout=None):
+            try:
+                super().put(item, block, timeout)
+            except queue.Full:
+                full_tries.append(1)
+                if len(full_tries) == 1:
+                    offset[0] += 7200.0  # two hours asleep
+                raise
+
+    monkeypatch.setattr(
+        ball_detector,
+        "time",
+        SimpleNamespace(monotonic=lambda: real_monotonic() + offset[0]),
+    )
+    monkeypatch.setattr(
+        ball_detector,
+        "queue",
+        SimpleNamespace(Queue=SleepsOnceWhileFull, Full=queue.Full, Empty=queue.Empty),
+    )
+    container = FakeContainer(4)
+    frames = decoded_frames(lambda: container, lambda i: True, 20.0, queue_frames=2)
+    deadline = real_monotonic() + 10
+    while len(full_tries) < 5 and real_monotonic() < deadline:
+        time.sleep(0.05)  # a few tries after the wake
+    assert len(full_tries) >= 5
+    assert [f.index for f in frames] == [0, 1, 2, 3]
+    assert container.closed_by == ["ball-detect-decode"]
 
 
 def test_close_drops_a_kept_failure():
