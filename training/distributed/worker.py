@@ -17,6 +17,7 @@ import glob as glob_mod
 import logging
 import os
 import socket
+import sys
 import time
 from pathlib import Path
 
@@ -351,8 +352,10 @@ def do_train(job: dict):
 
     config = job.get("config_path", "")
     logger.info("Training with config: %s", config)
+    # This interpreter, not ``uv run``: a plain ``uv run`` syncs the default groups,
+    # which would swap the server's CUDA ONNX Runtime for DirectML.
     result = subprocess.run(
-        ["uv", "run", "python", "-m", "training.train", "--config", config],
+        [sys.executable, "-m", "training.train", "--config", config],
         capture_output=True,
         text=True,
     )

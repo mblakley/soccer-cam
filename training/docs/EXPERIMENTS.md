@@ -65,6 +65,36 @@ the busiest core at 53% median (88% max).
 - Process RAM is 2-5 GB at this tile size on every runtime. A 16 GB PC handles it; an 8 GB one
   needs a check before the tile size grows.
 
+**The shipped model, hn4, on DirectML (2026-12-06).** The same DirectML run (60 s baseline, 2
+warm-up runs, 180 s sustained, same counters and probes) and the same end-to-end step, with the
+shipped `hn4.onnx`; the GPU sampler now starts after the end-to-end process does, so its GPU use
+is captured.
+
+| DirectML | earlier model (above) | hn4 |
+|---|---|---|
+| s per tile, median (p90) | 1.18 (1.37) | 1.36 (1.49) |
+| first and last quarter median, s | 1.37 / 1.14 | 1.33 / 1.28 |
+| first inference, s | 2.9 | 4.5 (warm-up process), 2.4 (sustained run) |
+| GPU 3D engine, median | 92% | 91% |
+| GPU shared memory, peak | 4.3 GB | 4.3 GB |
+| process peak RAM | 3.3 GB | 3.3 GB |
+| CPU utility, median (baseline before it) | 23% (34-69%) | 41% (67%) |
+| CPU probe: p95 / p99, ticks >16 ms | 8 / 15 ms, 0.8% | 24 / 82 ms, 7.6% |
+| GPU probe: p95 / p99, ticks >16 ms | 15 / 24 ms, 3.1% | 28 / 55 ms, 14% |
+| end to end, s per detected frame | 4.49 | 5.87 |
+| end to end, GPU 3D median | not captured | 82% |
+
+End to end with hn4: all 96 nodes on DirectML, 0 CPU compute nodes, no fallback, no alert.
+Outputs: hn4 on DirectML against the CPU provider on four real tiles (frames 0, 30, 60, 90 of the
+clip) differ by at most 1.1e-6 (mean 2.4e-8), and the heatmap peak is the same pixel in all four.
+
+hn4 is the same graph with different weights, so the compute is the same. The other work on the
+PC was heavier during this run: its baseline was 67% CPU, and the busiest core sat at 100% under
+load (47% in the earlier run). That likely explains the ~15% slower tiles, the slower end-to-end
+frames and the later probe ticks; this run cannot separate the model from that load. The
+conclusions above hold for hn4: it runs entirely on the GPU, gives the CPU's answer, and uses the
+same memory.
+
 ---
 
 ## EXP-DEV-2: what a customer install runs ball detection on, and what each GPU runtime would cost (2026-12-04)

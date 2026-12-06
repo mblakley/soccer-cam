@@ -40,11 +40,55 @@ def gpu_providers(available: Iterable[str]) -> list[str]:
     return [p for p in GPU_PROVIDERS if p in offered][:1]
 
 
+# The ONNX Runtime builds on PyPI. They all install into one ``onnxruntime``
+# folder, so with two installed the files of one overwrite the other's.
+ONNXRUNTIME_BUILDS = (
+    "onnxruntime",
+    "onnxruntime-directml",
+    "onnxruntime-gpu",
+    "onnxruntime-openvino",
+)
+
+
+def installed_onnxruntime_builds() -> list[str]:
+    """The ONNX Runtime builds installed in this environment (package metadata; a
+    frozen bundle without it gives an empty list)."""
+    import importlib.metadata  # noqa: PLC0415
+
+    names = set()
+    for dist in importlib.metadata.distributions():
+        name = (dist.metadata["Name"] or "").lower().replace("_", "-")
+        if name in ONNXRUNTIME_BUILDS:
+            names.add(name)
+    return sorted(names)
+
+
+def check_one_onnxruntime_build(builds: Sequence[str] | None = None) -> None:
+    """Refuse an environment holding two ONNX Runtime builds (for example
+    ``pip install ".[cuda,directml]"``): the shared folder is a mix of both, so
+    which providers load is undefined."""
+    found = installed_onnxruntime_builds() if builds is None else list(builds)
+    if len(found) > 1:
+        raise RuntimeError(
+            f"two ONNX Runtime builds are installed ({', '.join(found)}); they share "
+            "one folder and break each other. Keep one: uninstall all of them, then "
+            "install the one you need (uv sync does this; see docs/DEVELOPMENT.md)"
+        )
+
+
+_checked_builds = False
+
+
 def session_providers(
     available: Iterable[str], use_gpu: bool = True
 ) -> list[ProviderEntry]:
     """The provider list for ``InferenceSession``: one GPU provider (DirectML with
-    :data:`DML_OPTIONS`), then the CPU."""
+    :data:`DML_OPTIONS`), then the CPU. Refuses an environment with two ONNX
+    Runtime builds (checked once per process)."""
+    global _checked_builds
+    if not _checked_builds:
+        check_one_onnxruntime_build()
+        _checked_builds = True
     gpu: list[ProviderEntry] = [
         (p, dict(DML_OPTIONS)) if p == DML_PROVIDER else p
         for p in (gpu_providers(available) if use_gpu else [])

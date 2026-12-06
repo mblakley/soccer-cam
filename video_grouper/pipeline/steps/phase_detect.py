@@ -35,8 +35,8 @@ from pydantic import BaseModel
 from video_grouper.inference.phase_detector import (
     PersonModelUnavailable,
     detect_phases,
-    resolve_person_model,
-    session_report,
+    execution_of,
+    track_execution,
 )
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -112,16 +112,22 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         polygon_path = cast(str, manifest.get("field_polygon_path"))
         polygon = await asyncio.to_thread(_load_polygon, polygon_path)
 
-        person_model = resolve_person_model(self.config.model_path)
         status: dict | None = None
+        # This recording's own record of where the person model ran: the cached
+        # session is shared with game-start detection, so not a per-model status.
+        run: dict = {}
+
+        def detect() -> dict | None:
+            with track_execution(run):
+                return detect_phases(
+                    str(in_path),
+                    polygon,
+                    step=self.config.phase_step_seconds,
+                    person_model=self.config.model_path,
+                )
+
         try:
-            result = await asyncio.to_thread(
-                detect_phases,
-                str(in_path),
-                polygon,
-                step=self.config.phase_step_seconds,
-                person_model=self.config.model_path,
-            )
+            result = await asyncio.to_thread(detect)
             payload = _build_payload(result)
         except PersonModelUnavailable:
             # No person model resolvable (not bundled, not configured). The
@@ -141,7 +147,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
             }
         finally:
             # Where the person model ran (a CPU fallback is reported, not fatal).
-            status = session_report(person_model) if person_model else None
+            status = execution_of(run)
             await gpu_fallback.report(ctx, "phase", status, ctx.group_dir.name)
         if status is not None:
             payload["execution"] = status

@@ -182,13 +182,41 @@ def open_label_db(db_path: Path) -> sqlite3.Connection:
 CUDA_SYNC = "uv sync --no-default-groups --group dev --extra cuda"
 
 
+class CudaOnlySession:
+    """An ONNX session that stays on CUDA or stops.
+
+    ONNX Runtime's Python ``run`` moves a session whose CUDA provider failed to the
+    CPU and retries without raising, so a long labeling job could go on writing CPU
+    labels as if they were CUDA ones. The providers are re-read after every run;
+    once CUDA is gone the run raises and no label from it is returned."""
+
+    def __init__(self, session):
+        self._session = session
+
+    def run(self, *args, **kwargs):
+        try:
+            out = self._session.run(*args, **kwargs)
+        finally:
+            active = self._session.get_providers()
+            if "CUDAExecutionProvider" not in active:
+                raise RuntimeError(
+                    "labeling stopped: ONNX Runtime moved the session from CUDA to "
+                    f"{active} during inference (CUDA failed); no label from this "
+                    "run is kept"
+                )
+        return out
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+
 def open_labeling_session(model_path, use_gpu=True):
     """The ONNX session for labeling: on CUDA, or on the CPU when ``use_gpu`` is off.
 
     Labels feed training and benchmarks, so where they are made must not change
     without anyone deciding it. With ``use_gpu`` this refuses to run unless the
     CUDA provider is offered and actually active (no DirectML, no quiet CPU
-    fallback). On Windows a plain ``uv sync`` installs the DirectML build; the
+    fallback), at creation and after every run (``CudaOnlySession``). On Windows a plain ``uv sync`` installs the DirectML build; the
     CUDA build comes from the ``cuda`` extra.
     """
     if not use_gpu:
@@ -209,7 +237,7 @@ def open_labeling_session(model_path, use_gpu=True):
             f"labeling asked for CUDA but ONNX Runtime is running on {actual}: the "
             "CUDA provider could not start (CUDA/cuDNN libraries or driver)"
         )
-    return sess
+    return CudaOnlySession(sess)
 
 
 def detect_balls(frame_bgr, sess, conf_threshold=CONF_THRESHOLD):

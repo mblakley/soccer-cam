@@ -33,9 +33,10 @@ outline asked only for CUDA and the phase model only for DirectML.
   holds for licensed models too (they always asked for the GPU before).
 - **A CPU fallback of the field outline or phase model is reported, not fatal.** On a customer's
   PC the recording must still be processed, only slower, but a log line is not enough. Each
-  session's providers are checked at creation and again after its first run and after any run
-  that raises: ONNX Runtime's Python `run` moves a session whose GPU provider failed to the CPU and
-  retries without raising. The result goes into the step's output (`field_polygon.json`,
+  session's providers are checked at creation and after every run, including one that raises:
+  ONNX Runtime's Python `run` moves a session whose GPU provider failed to the CPU and retries
+  without raising, on any run. The status is kept per recording, not per model: the cached phase
+  session is shared with game-start detection, so each call records what its own runs saw. The result goes into the step's output (`field_polygon.json`,
   `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
   detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
   so the next recording gets a fresh one.
@@ -52,9 +53,14 @@ outline asked only for CUDA and the phase model only for DirectML.
 - **Training keeps CUDA, on purpose and loudly.** On Windows the DirectML build now comes from a
   default dependency group, and the CUDA build from the `cuda` extra, which uv refuses to install
   with it. The GPU server's training checkouts sync with
-  `uv sync --no-default-groups --group dev --extra cuda`. Labeling (`label_job`, the distributed
-  worker, the `label` task) refuses to run unless CUDA is offered and active, so a plain `uv sync`
-  there stops labeling instead of quietly moving it to DirectML. The eval and dump tools run
+  `uv sync --no-default-groups --group dev --extra cuda`. A plain `uv sync`, or a plain `uv run`
+  (which syncs first), would swap CUDA for DirectML there (checked with `--dry-run` on a CUDA
+  environment), so the server's scheduled tasks start with `uv run --no-sync` and the training
+  worker starts training with its own interpreter; a repository test keeps it that way. Labeling
+  (`label_job`, the distributed worker, the `label` task) refuses to run unless CUDA is offered and
+  active, and stops if a run moves its session off CUDA, so a swap stops labeling instead of
+  quietly moving it to DirectML or the CPU. An environment with two ONNX Runtime builds (for
+  example `pip install ".[cuda,directml]"`) is refused before the first session. The eval and dump tools run
   PyTorch, and the field-outline export/eval tools ask for the CPU, so the switch does not touch
   them. The release gate's chains go through the product step and its runner already refuses a
   provider other than CUDA.
