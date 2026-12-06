@@ -3,9 +3,8 @@
 Branch: `feature/ball-detection-loader` (continuing on the same branch as Phase 3)
 Status: PARTIAL — API client method landed; UI integration deferred.
 
-This is the soccer-cam-side counterpart to TTT Phase 4a (`team-tech-tools` commit
-`420d868` on `feature/ball-detection-licensing`). The full plan lives at
-`~/.claude/plans/explain-how-soccer-cam-s-design-robust-avalanche.md`.
+This is the soccer-cam-side counterpart to the Team Tech Tools server's redeem
+endpoint (Phase 4a).
 
 ## What landed
 

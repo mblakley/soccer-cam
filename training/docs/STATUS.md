@@ -872,7 +872,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   (task #20) → W3 loss discipline (miss-cost sweep + never-pan-on-coast policy) → W4 far-play
   framing (consumes task #19 ray-geometry) → W5 operator-imitation parameter fit. Parallel GPU
   lane: task #21 Dahua-refresh (may TRAIN, may NOT promote before the W1 table lands on the
-  current champion — no-straddle rule). Plan: `~/.claude/plans/kickoff-the-virtual-glowing-pancake.md`.
+  current champion — no-straddle rule).
 - **git:** `feat/geometry-conditioned-detector` MERGED to main (`75cb434`) under the hard gate:
   referee hashes `4a0d63e (now 3b6dee6)` (compose_verdict rule-set) + `ac1f42c (now c7c327e)` (statistical referee v3) both
   reachable from main and still cited in DECISIONS; CURRENT STATE and CLAUDE.md rule 8 intact;
@@ -1396,8 +1396,7 @@ can't follow. Second hard-neg round (hn2) ran overnight. Detector artifact now =
 ## Game-phase detection — untrimmed-KO opt-in localize + PRODUCTION-SAFE (2026-06-30, latest)
 
 Committed on `feat/phase-detection-game-start`: `3638bab` (detector) + `6888858` (S1 guard docs);
-NOT pushed. See EXPERIMENTS.md **EXP-PHASE-14** and `~/.claude/plans/untrimmed-ko-handoff.md` (final
-state) for the full write-up.
+NOT pushed. See EXPERIMENTS.md **EXP-PHASE-14** for the full write-up.
 
 **Trimmed reolink 54/63 (86%) — up from 53/63 (EXP-PHASE-15, 2026-07-01):** halftime anchor is now
 Mark's "whistle just before the field-empty; else the decline onset", with **central** dip selection
@@ -1429,8 +1428,7 @@ The 5 combined misses are genuinely signal-limited; 3 correctly untrusted (→NT
 **DECISION (Mark) — RESOLVED 2026-07-02:** flip the game-start default TO phase-detection. Shipped on `main`
 (`game_start_method = phase_detection`, commit `55bf501`): Reolink-first, Dahua→NTFY fallback, `ko_trustworthy`
 gate, 60s trim backup. Accepted the 64% display accuracy + human-verify (safety bar met; the gap is display-quality,
-caught by the S3 verify loop, not trim-safety). See cross-repo plan `~/.claude/plans/idempotent-sniffing-blanket.md`
-§10 (decision) + §14 (verification, 131 tests green). Post-trim display continues to use phases regardless.
+caught by the S3 verify loop, not trim-safety). Verification: 131 tests green. Post-trim display continues to use phases regardless.
 
 ## Game-phase detection — kickoff signature + GT review (2026-06-30, earlier)
 
@@ -2120,7 +2118,7 @@ and registered:
   `mblakley/soccer-cam`, encrypted asset `field_outline-2.0.0.enc`
   (sha256 `058b287a8cf1786e87d7a3be3902ff0981f67049909ebf786f1d1d7fb10b167f`).
 - Registered in TTT as seed data (`core.model_versions`, channel=stable, tier=free,
-  master_key_id=mk_2026_06) — TTT PR #48 → `development` → applies to preview Supabase.
+  master_key_id=mk_2026_06), applied to TTT's preview Supabase.
 - **This is the field filter v3 must always use — never the full-frame fallback.** Source:
   `video_grouper/inference/field_detector.py`.
 

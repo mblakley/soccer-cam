@@ -1053,12 +1053,16 @@ def test_httplib2_never_sends_a_session_put_twice():
         def getresponse(self):
             raise http.client.BadStatusLine("garbled")
 
-    authed = google_auth_httplib2.AuthorizedHttp(
-        Credentials(token="t"), http=httplib2.Http()
-    )
+    original = httplib2.Http(timeout=17)
+    original.connections["https:upload.example"] = object()  # a socket the client holds
+    authed = google_auth_httplib2.AuthorizedHttp(Credentials(token="t"), http=original)
     session = _without_auth_replay(authed)
     assert isinstance(session.http, _OneTryHttp)
     assert session.http.follow_redirects is False
+    # Its own connection pool: an upload never shares a socket with the client's other calls.
+    assert session.http.connections == {}
+    assert "https:upload.example" in original.connections
+    assert session.http.timeout == 17
     with pytest.raises(http.client.BadStatusLine):
         session.http._conn_request(_Conn(), "/upload", "PUT", b"x", {})
     assert _Conn.sent == 1

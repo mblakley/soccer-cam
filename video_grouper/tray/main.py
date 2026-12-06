@@ -64,8 +64,7 @@ class UpdateStatusPoller(threading.Thread):
     in-tray check + exe-swap install path. The actual GitHub poll
     and (in Phase 2) the installer spawn both live in the service
     now; the tray is just the UI surface that surfaces what the
-    service has staged. See
-    ``~/.claude/plans/investigate-the-auto-upgrade-process-jiggly-gem.md``.
+    service has staged.
 
     Two transitions matter:
 

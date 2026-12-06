@@ -142,8 +142,10 @@ class _SessionNotingHttp:
     ``before_put``: called right before EVERY request on the session (each chunk, a chunk sent
     again after YouTube kept none of it, a status query googleapiclient makes after an error),
     for a new session or a resumed one. It may raise (UploadAbortedError) and that request
-    isn't sent. Below this wrapper only httplib2's own immediate reconnect can resend a request,
-    within the same call."""
+    isn't sent. Below this wrapper no PUT is sent twice: the transport under it
+    (``_without_auth_replay``) doesn't re-send after a 401, and sends each PUT once. Other
+    methods (the POST that opens a session) keep httplib2's own retry: a repeated POST only
+    opens a session that is never used."""
 
     def __init__(
         self,
@@ -226,21 +228,26 @@ class _OneTryHttp(httplib2.Http):
 
 def _one_try(http):
     """``http`` (an httplib2.Http) as a ``_OneTryHttp`` that follows no redirect (a redirect
-    would send the body again too); its connections and settings are shared."""
+    would send the body again too). It keeps ``http``'s settings (timeout, proxy, certificates)
+    and has a connection pool of its own, so an upload never shares a socket with the client's
+    other calls (httplib2 isn't thread-safe). ``copy.copy`` already gives it an empty pool
+    (``Http.__setstate__``); the assignment below only says so where it is relied on."""
     if not isinstance(http, httplib2.Http) or isinstance(http, _OneTryHttp):
         return http
     one = copy.copy(http)
     one.__class__ = _OneTryHttp
     one.follow_redirects = False
+    one.connections = {}
     return one
 
 
 def _without_auth_replay(http):
-    """The upload session's transport: nothing below the fence sends a request again.
-    google-auth's AuthorizedHttp answers a 401 by refreshing the token and sending the same
-    request again; here a 401 is an error instead (the session is probed again later), and the
-    token is refreshed before each request (``_refresh_if_expiring``). httplib2's own reconnect
-    retry and redirects are off for the session's PUTs (``_OneTryHttp``)."""
+    """The upload session's transport: each PUT is sent once.
+    No PUT is sent again: not by httplib2's reconnect retry or a redirect (both off for PUTs,
+    ``_OneTryHttp``), and not by google-auth, whose AuthorizedHttp answers a 401 by refreshing
+    the token and replaying the request; here a 401 is an error instead (the session is probed
+    again later), and the token is refreshed before each request (``_refresh_if_expiring``).
+    The POST that opens a session keeps httplib2's own retry."""
     try:
         import google_auth_httplib2
     except ImportError:  # pragma: no cover - the client always ships with it
