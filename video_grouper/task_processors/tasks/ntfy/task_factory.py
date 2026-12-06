@@ -83,6 +83,7 @@ class NtfyTaskFactory:
                 combined_video_path=combined_video_path,
                 time_offset=time_offset,
                 time_seconds=time_seconds,
+                storage_path=metadata.get("storage_path"),
             )
 
         elif task_type == NtfyInputType.GAME_END_TIME.value:

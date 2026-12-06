@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -139,6 +140,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
             # Read under the decode lock: a truncation re-run that held it
             # before has stored its flags by now.
             flags = _truncation_flags(ctx.group_dir)
+            run["flags"] = flags  # kept with whatever the run produces
             try:
                 with track_execution(run):
                     return detect_phases(
@@ -206,6 +208,9 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 "times": {},
                 "reasons": ["no_person_model"],
             }
+        # The person's corrections it ran under, whatever the run found (no
+        # play, no person model): a degraded run never drops them.
+        payload.update(run.get("flags") or {})
         status = execution_of(run)
         if status is not None:
             payload["execution"] = status
@@ -215,14 +220,18 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
             json.dump(payload, f)
         manifest.put("phases_path", str(phases_path))
 
-        # Persist to the group state for the later TTT push (S2). Best-effort:
-        # the canonical artifact is phases.json + the manifest entry above.
-        await asyncio.to_thread(self._persist_to_state, ctx, payload)
+        # Saved to the group state before the TTT push (S2); a save that fails
+        # fails the step, so nothing unsaved is pushed. Both hold the game's lock
+        # until they end, even if this step is cancelled meanwhile: a later
+        # decode's phases are never overtaken by these.
+        await decode_lock.run_holding(
+            hold, partial(self._persist_to_state, ctx, payload)
+        )
 
         # S2: push the trimmed-time boundaries to the recording's TTT game session
         # (looked up by the group dir). Best-effort + non-fatal; skips cleanly for
         # community installs (TTT disabled) or recordings with no TTT session.
-        await self._push_to_ttt(ctx, payload)
+        await decode_lock.finish_holding(hold, self._push_to_ttt(ctx, payload))
 
         logger.info(
             "phase_detect: ok=%s times=%s -> %s",
@@ -234,14 +243,15 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
 
     @staticmethod
     def _persist_to_state(ctx: StepContext, payload: dict) -> None:
-        try:
-            from video_grouper.models import DirectoryState
+        """Save the phases to state.json. Raises when they could not be: the
+        step fails (and is retried) rather than push phases this install did
+        not keep. A person's correction stored since the run started is kept
+        and left pending (``set_game_phases(detected=True)``)."""
+        from video_grouper.models import DirectoryState
 
-            DirectoryState(str(ctx.group_dir)).set_game_phases(payload, strict=True)
-        except Exception as e:  # noqa: BLE001 — state persistence is best-effort
-            logger.warning(
-                "phase_detect: could not persist phases to state.json: %s", e
-            )
+        DirectoryState(str(ctx.group_dir)).set_game_phases(
+            payload, strict=True, detected=True
+        )
 
     @staticmethod
     async def _push_to_ttt(ctx: StepContext, payload: dict) -> None:

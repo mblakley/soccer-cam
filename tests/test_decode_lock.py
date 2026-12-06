@@ -74,7 +74,8 @@ def test_a_running_decode_thread_is_never_taken_over():
 
     async def take():
         hold = decode_lock.try_hold("g1")
-        hold._thread_started()
+        hold._queue_job()
+        assert hold._start_job()  # a worker thread is running it
 
     loop = asyncio.new_event_loop()
     loop.run_until_complete(take())
@@ -146,8 +147,8 @@ async def test_a_decode_that_raises_still_lets_the_owner_release(executor):
 
 
 @pytest.mark.asyncio
-async def test_wait_hold_waits_then_takes_it(monkeypatch):
-    monkeypatch.setattr(decode_lock, "WAIT_POLL_SECONDS", 0)
+async def test_wait_hold_waits_then_takes_it():
+    """Woken by the release itself (no polling)."""
     first = decode_lock.try_hold("g1")
     waiter = asyncio.ensure_future(decode_lock.wait_hold("g1", "test"))
     await _yield()
@@ -163,3 +164,52 @@ async def test_wait_hold_gives_up_after_its_limit(monkeypatch):
     assert decode_lock.try_hold("g1")
     with pytest.raises(decode_lock.DecodeBusy, match="over"):
         await decode_lock.wait_hold("g1", "test")
+
+
+def test_a_job_queued_on_a_closed_loop_does_not_keep_the_game_locked():
+    """The executor never started the job (it dropped it at shutdown) and the
+    loop that would have cleaned up is closed: the next caller takes the lock,
+    and the job, should it still start, does not run under it."""
+
+    async def take():
+        hold = decode_lock.try_hold("g1")
+        hold._queue_job()  # submitted, never started
+        hold.release_at("caller")
+        return hold
+
+    loop = asyncio.new_event_loop()
+    left = loop.run_until_complete(take())
+    loop.close()
+    assert not decode_lock.decode_busy("g1")
+    assert decode_lock.try_hold("g1") is not None
+    assert left._start_job() is False
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_owner_keeps_the_lock_until_its_push_ends():
+    """A save or push started under the hold holds it until it ends, even when
+    its owner is cancelled meanwhile: a later decode's phases are never
+    overtaken by it."""
+    hold = decode_lock.try_hold("g1")
+    pushing = asyncio.Event()
+    done = asyncio.Event()
+
+    async def push():
+        pushing.set()
+        await done.wait()
+
+    async def owner():
+        try:
+            await decode_lock.finish_holding(hold, push())
+        finally:
+            hold.release_at("caller")
+
+    task = asyncio.create_task(owner())
+    await pushing.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert decode_lock.decode_busy("g1")  # the push is still going
+    done.set()
+    await _yield()
+    assert not decode_lock.decode_busy("g1")

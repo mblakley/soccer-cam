@@ -10,6 +10,7 @@ Two layers:
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ import pytest
 
 import video_grouper.task_processors.phase_game_start as pgs
 from video_grouper.inference import decode_lock
-from video_grouper.models import MatchInfo
+from video_grouper.models import DirectoryState, MatchInfo
 
 
 def _cfg(method: str = "phase_detection", cam_type: str = "reolink"):
@@ -508,9 +509,8 @@ def _fresh_flight_state(monkeypatch):
     _GATES.clear()
     monkeypatch.setattr(pgs, "_INFLIGHT", {})
     monkeypatch.setattr(pgs, "_GAVE_UP", set())
-    monkeypatch.setattr(pgs, "_WAITING", set())
     monkeypatch.setattr(decode_lock, "_HELD", {})
-    monkeypatch.setattr(decode_lock, "WAIT_POLL_SECONDS", 0)
+    monkeypatch.setattr(decode_lock, "_WAITERS", {})
     yield
     for gate in _GATES:  # no decode thread is left blocked after a test
         gate.set()
@@ -628,16 +628,20 @@ async def test_a_truncated_rerun_never_runs_beside_an_abandoned_decode(
         is False
     )
     # The user answers "already started" while the abandoned decode still runs:
-    # the offset is written; the re-run waits for that decode, not beside it.
+    # the offset is written and the flag saved as pending; nothing decodes
+    # beside it.
     assert (
         await pgs.resolve_truncated_start(group, combined, _cfg(), str(tmp_path))
-        == pgs.QUEUED
+        == pgs.PENDING
     )
     assert calls["n"] == 1
     assert MatchInfo.get_or_create(group, str(tmp_path))[0].start_time_offset
+    assert DirectoryState(group, str(tmp_path)).get_rerun_pending() == [
+        "truncated_start"
+    ]
     release.set()
-    await _settled(group)
-    assert calls["n"] == 2  # the answer's re-run, after the abandoned decode
+    await _decode_ended(calls)
+    assert calls["n"] == 1
 
 
 @pytest.mark.asyncio
@@ -877,10 +881,11 @@ class _Decodes:
 
 
 async def _settled(group):
-    """Wait for the queued re-runs to end; then nothing holds the game's lock."""
-    while pgs._WAITING:
-        await asyncio.gather(*list(pgs._WAITING), return_exceptions=True)
-        await asyncio.sleep(0)  # their done callbacks
+    """Nothing holds the game's lock any more."""
+    for _ in range(5):  # done callbacks of the last decode
+        if not decode_lock.decode_busy(group):
+            break
+        await asyncio.sleep(0)
     assert not decode_lock.decode_busy(group)
 
 
@@ -911,7 +916,7 @@ async def test_no_path_decodes_beside_another(
 ):
     """Each game-start path, started while another holds the game's decode
     lock, starts no decode beside it: the automatic run falls back to the NTFY
-    walk, an NTFY answer's re-run waits and runs after it. Never two at once."""
+    walk, an NTFY answer is saved with its re-run pending. Never two at once."""
     group, combined = _make_group(tmp_path)
     decodes = _Decodes(monkeypatch)
     running = asyncio.create_task(_PATHS[first](group, combined, tmp_path))
@@ -923,14 +928,14 @@ async def test_no_path_decodes_beside_another(
         # game start counts as resolved. Either way nothing starts.
         assert outcome is (first == "ntfy_start")
     else:
-        assert outcome == pgs.QUEUED
+        assert outcome == pgs.PENDING
     assert len(decodes.calls) == 1
     assert decode_lock.decode_busy(group)
 
     await decodes.let_go()
     await running
     await _settled(group)
-    assert len(decodes.calls) == (1 if second == "auto" else 2)
+    assert len(decodes.calls) == 1
     assert decodes.most_at_once == 1
 
 
@@ -953,15 +958,17 @@ async def test_the_automatic_run_holds_the_lock_while_it_fetches_hints(
     for _ in range(5):  # into the fetch, without blocking
         await asyncio.sleep(0)
     assert decodes.calls == []
-    assert await _ntfy_end(group, combined, tmp_path) == pgs.QUEUED
+    assert await _ntfy_end(group, combined, tmp_path) == pgs.PENDING
     fetched.set()
     await decodes.wait_entered()
     await decodes.let_go()
     assert await running is True
     await _settled(group)
-    # The "ended early" re-run ran after the automatic run, not beside it.
-    assert len(decodes.calls) == 2
+    # No "ended early" decode beside the automatic run; its flag stays pending
+    # (the automatic run did not run under it).
+    assert len(decodes.calls) == 1
     assert decodes.most_at_once == 1
+    assert DirectoryState(group, str(tmp_path)).get_rerun_pending() == ["truncated_end"]
 
 
 @pytest.mark.asyncio
@@ -1045,23 +1052,6 @@ async def test_a_run_left_on_a_closed_loop_lets_go_of_its_lock(
     await decodes.let_go()
     assert await running is True
     assert not decode_lock.decode_busy(group)
-
-
-@pytest.mark.asyncio
-async def test_an_ntfy_rerun_cancelled_while_waiting_holds_nothing(
-    tmp_path, monkeypatch, fresh_flight_state
-):
-    group, combined = _make_group(tmp_path)
-    decodes = _Decodes(monkeypatch)
-    running = asyncio.create_task(_ntfy_end(group, combined, tmp_path))
-    await decodes.wait_entered()
-    assert await _ntfy_start(group, combined, tmp_path) == pgs.QUEUED
-    (waiting,) = pgs._WAITING
-    waiting.cancel()  # e.g. a shutdown
-    await decodes.let_go()
-    assert await running == pgs.RERUN
-    await _settled(group)
-    assert len(decodes.calls) == 1
 
 
 @pytest.mark.asyncio
@@ -1179,24 +1169,64 @@ class _Ntfy:
 
 
 @pytest.mark.asyncio
-async def test_a_queued_rerun_that_gives_up_is_alerted(
+async def test_an_answer_that_cannot_rerun_now_is_saved_pending_and_alerted(
     tmp_path, monkeypatch, fresh_flight_state
 ):
-    """The answer already said the phases would be re-run: giving up on the
-    wait is sent to the camera manager, not only logged."""
+    """Another decode holds the game's lock: the answer is not dropped. Its flag
+    is saved as pending (the dashboard lists it) and the camera manager is
+    told."""
+    from video_grouper.models.directory_state import read_rerun_pending
+
     group, combined = _make_group(tmp_path)
     _Decodes(monkeypatch)
-    monkeypatch.setattr(decode_lock, "WAIT_LIMIT_SECONDS", 0)
-    assert decode_lock.try_hold(group)  # a decode that does not end
+    assert decode_lock.try_hold(group)  # a decode that is still running
     ntfy = _Ntfy()
     answer = await pgs.resolve_truncated_end(
         group, combined, _cfg(), str(tmp_path), ntfy_service=ntfy
     )
-    assert answer == pgs.QUEUED
-    while pgs._WAITING:
-        await asyncio.gather(*list(pgs._WAITING), return_exceptions=True)
-        await asyncio.sleep(0)
+    assert answer == pgs.PENDING
     assert ntfy.sent == ["Phases not re-run"]
+    assert DirectoryState(group, str(tmp_path)).get_truncation_flags() == {
+        "truncated_end": True
+    }
+    name = os.path.basename(group)
+    assert read_rerun_pending(str(tmp_path)) == {name: ["truncated_end"]}
+
+
+@pytest.mark.asyncio
+async def test_a_pending_answer_that_cannot_be_saved_is_alerted(
+    tmp_path, monkeypatch, fresh_flight_state
+):
+    from video_grouper.models import directory_state
+
+    group, combined = _make_group(tmp_path)
+    _Decodes(monkeypatch)
+    assert decode_lock.try_hold(group)
+
+    def locked(self, flag):
+        raise TimeoutError("state.json is locked")
+
+    monkeypatch.setattr(directory_state.DirectoryState, "mark_rerun_pending", locked)
+    ntfy = _Ntfy()
+    answer = await pgs.resolve_truncated_end(
+        group, combined, _cfg(), str(tmp_path), ntfy_service=ntfy
+    )
+    assert answer == pgs.NOT_RERUN
+    assert ntfy.sent == ["Phases not re-run"]
+
+
+@pytest.mark.asyncio
+async def test_an_alert_that_never_answers_is_given_up(
+    tmp_path, monkeypatch, fresh_flight_state
+):
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    monkeypatch.setattr(gpu_fallback, "ALERT_TIMEOUT_SECONDS", 0.01)
+
+    async def never(title, message):
+        await asyncio.Event().wait()
+
+    await asyncio.wait_for(pgs._alert(never, "t", "m"), 5)
 
 
 @pytest.mark.asyncio

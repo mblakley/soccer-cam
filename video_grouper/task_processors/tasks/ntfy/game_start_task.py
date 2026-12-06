@@ -42,6 +42,7 @@ class GameStartTask(BaseNtfyTask):
         combined_video_path: str,
         time_offset: str = "00:00",
         time_seconds: int = 0,
+        storage_path: str | None = None,
     ):
         """
         Initialize the game start task.
@@ -53,11 +54,20 @@ class GameStartTask(BaseNtfyTask):
             combined_video_path: Path to the combined video file
             time_offset: Current time offset to ask about (e.g., "05:00")
             time_seconds: Current time in seconds
+            storage_path: The storage folder. Kept in the metadata: a question
+                answered after a restart is rebuilt with only the NTFY config.
         """
+        if storage_path is None:
+            storage = getattr(config, "storage", None)
+            storage_path = getattr(storage, "path", None)
+        if storage_path is None:
+            # Recordings sit directly in the storage folder.
+            storage_path = os.path.dirname(os.path.abspath(group_dir))
         metadata = {
             "combined_video_path": combined_video_path,
             "time_offset": time_offset,
             "time_seconds": time_seconds,
+            "storage_path": storage_path,
             "config": {
                 "ntfy": {
                     "topic": config.ntfy.topic,
@@ -70,6 +80,7 @@ class GameStartTask(BaseNtfyTask):
         self.combined_video_path = combined_video_path
         self.time_offset = time_offset
         self.time_seconds = time_seconds
+        self.storage_path = storage_path
 
     def get_task_type(self) -> str:
         """Get the task type identifier."""
@@ -181,7 +192,7 @@ class GameStartTask(BaseNtfyTask):
                     f"Truncated start (already in progress) for {self.group_dir}"
                 )
                 from video_grouper.task_processors.phase_game_start import (
-                    QUEUED,
+                    PENDING,
                     RERUN,
                     resolve_truncated_start,
                 )
@@ -190,7 +201,7 @@ class GameStartTask(BaseNtfyTask):
                     self.group_dir,
                     self.combined_video_path,
                     self.config,
-                    self.config.storage.path,
+                    self.storage_path,
                     ntfy_service=self.ntfy_service,
                 )
                 return NtfyTaskResult(
@@ -198,8 +209,9 @@ class GameStartTask(BaseNtfyTask):
                     should_continue=False,
                     message={
                         RERUN: "Truncated start: trimmed at 00:00, phases re-run",
-                        QUEUED: "Truncated start: trimmed at 00:00; phases are re-run "
-                        "when the detection already running on this recording ends",
+                        PENDING: "Truncated start: trimmed at 00:00; another "
+                        "detection of this recording was running, so the phases "
+                        "re-run is pending (the next phase detection applies it)",
                     }.get(
                         phases,
                         "Truncated start: trimmed at 00:00; phases NOT re-run (no "

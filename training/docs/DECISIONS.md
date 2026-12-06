@@ -46,47 +46,50 @@ outline asked only for CUDA and the phase model only for DirectML.
   `state.json` for the step, `state.json` for game-start detection: `phase_execution` for every
   run, including an untrusted kickoff or a game with no play, and `execution` with the phases it
   persists, including a late-start or early-end re-run's; the phases reported to TTT do not
-  carry it). Every person-model decode of a game's video takes that game's decode lock first
-  (2026-12-06; `video_grouper/inference/decode_lock.py`): the pipeline's phase step, the
-  automatic game-start run (before it fetches its event-tap hints, so nothing starts in that
-  gap), the NTFY "already started" re-run and the TTT truncation requests. The lock is held
-  until the decode thread itself ends, not until its caller stops waiting: asyncio cannot stop
-  that thread, so a timed-out or cancelled caller leaves it running and nothing may start a
-  second decode beside it. That thread writes where the run ran (the dashboard record, and for
-  game-start detection the recording's `phase_execution`) before it lets go, so of the decodes
-  of one game only the lock's holder writes them, and a decode its caller abandoned cannot
-  replace a newer run's record. The caller's own part of the hold lasts until its phases are
-  saved to `state.json` and pushed to TTT, so no other decode of the game runs, or saves, in
-  between (2026-12-06, review of the first version: a pipeline run that saved after a
-  correction would have overwritten it). The phases are saved with the truncation flags a person
-  set ("already started", "ended early"); every later detection of the recording, the pipeline's
-  phase step included, reads the stored flags under the lock and runs under them, so whichever
-  decode runs last keeps the person's correction, and "ended early" after "already started"
-  keeps both. These saves are strict: a `state.json` that cannot be read or locked fails the save
-  (and a truncation request) instead of being replaced by an empty state; the flags are read
-  the same way, so a damaged file is never read as "no correction". A path that finds the lock taken never decodes beside it: the pipeline's phase
-  step waits for it (keeping its GPU slot: the decode it waits on is GPU work outside the
-  slot); the automatic run falls back to the NTFY walk; an NTFY "already started" answer sets
-  the trim it asked for at once and re-runs the phases when the running decode ends (the
-  answer's message says so; a restart before then leaves the trim and loses that re-run); a
-  TTT truncation request stays claimed, and the poller offers it again on each poll until it
-  is applied or cancelled in TTT. No waiter waits more than two hours (twice game-start
-  detection's default limit; only a decode thread that never ends holds the lock that long):
-  the phase step then fails, the TTT request is failed with the reason, and a queued NTFY
-  re-run that gives up (or fails) is sent to the camera manager as "Phases not re-run", since the
-  answer already told them it would run. The limit applies only while the lock is busy: a free
-  lock is always taken. A TTT request's wait is kept until its failure report gets through, so a
-  lost report is retried rather than starting a new two-hour wait. A hold left by code on an event loop that has closed is taken
-  over by the next caller (its own release would never run); a decode thread's never is. A
-  truncation request is completed only when its phases were re-run and saved, and is failed
-  otherwise (saying whether the start trim was set: a trim that cannot be set fails the request
-  before any decode). A receipt in the recording's folder is written before any side effect and
-  then holds the re-run's target phases, so a service stopped part-way re-applies the same phases
-  without a second decode, and one with `applied` set reports the completion again (a lost report)
-  without redoing anything. A TTT cancel seen by the poller reaches a re-run in progress, which
-  checks it before saving: a cancelled request saves and pushes nothing. The recording's own pipeline status never completes it. The lock is
-  per process: the pipeline runs in one process (the service; the tray runs no detection), and
-  a second copy of the app started by hand on the same recordings is not covered (declined: a
+  carry it). Every person-model decode of a game's video that this install starts on its own
+  takes that game's decode lock first (2026-12-06; `video_grouper/inference/decode_lock.py`):
+  the pipeline's phase step, the automatic game-start run (before it fetches its event-tap
+  hints, so nothing starts in that gap) and the NTFY "already started" / "ended early" re-runs.
+  TTT truncation requests do not take it yet: they decode as before the lock existed. A
+  request that found the lock busy would have to stay claimed and be offered again, and the
+  poller does not offer a claimed request again while its work counter and footage are
+  unchanged, so it could be stranded; the request protocol (receipts, waiting, cancels, lost
+  reports) is designed first (`docs/PHASE_TRUNCATION_REQUESTS.md`, in review), then built.
+  The lock is held until the work started under it ends, not until its caller stops waiting:
+  asyncio cannot stop a worker thread, so a timed-out or cancelled caller leaves it running
+  and nothing may start a second decode beside it. That covers the decode thread (which writes
+  where the run ran, the dashboard record and for game-start detection the recording's
+  `phase_execution`, before it lets go, so a decode its caller abandoned cannot replace a newer
+  run's record), and the state.json save and the TTT push after it: the caller's part of the
+  hold lasts until its phases are saved and pushed, and a caller cancelled during either keeps
+  the lock held until that work ends, so no later decode's phases are overtaken (2026-12-06,
+  reviews: a pipeline run that saved after a correction would have overwritten it). A job
+  submitted to a worker thread that never starts (the executor dropped it at shutdown) does not
+  keep the game locked: once its event loop has closed the next caller takes the lock over, and
+  the job, should it start after that, does not run. The phases are saved with the truncation
+  flags a person set ("already started", "ended early"); every later detection of the
+  recording, the pipeline's phase step included, reads the stored flags under the lock and runs
+  under them, so "ended early" after "already started" keeps both, and a run that found no play
+  or had no person model keeps them too. These saves are strict: a `state.json` that cannot be
+  read or locked fails the save instead of being replaced by a default state (the phase step
+  then fails, and pushes nothing it did not keep; where detection ran is saved the same way);
+  the flags are read the same way, so a damaged file is never read as "no correction". A
+  detector's save never drops a correction stored after its run started: the flag is kept and
+  listed as pending (`rerun_pending`). A path that finds the lock taken never decodes beside
+  it: the pipeline's phase step waits for it (woken when it is let go; keeping its GPU slot,
+  since the decode it waits on is GPU work outside the slot) and fails after two hours (twice
+  game-start detection's default limit; only work that never ends holds the lock that long);
+  the automatic run falls back to the NTFY walk; an NTFY answer sets the trim it asked for, saves
+  its flag as pending and tells the camera manager ("Phases not re-run", bounded like the CPU
+  fallback alert). The game-start question keeps the storage folder in its stored metadata,
+  since an answer is handled from that metadata with only the NTFY settings. A pending re-run is listed on the dashboard and in the recording's state, and
+  the next phase detection of the recording runs under the flag and clears it. The answer that
+  found the lock busy is never dropped, and nothing re-runs it in the background (a queued
+  re-run in memory would be lost on a restart; that design is part of the request protocol
+  above). A hold left by code on an event loop that has closed is taken over by the next caller
+  (its own release would never run); a running worker thread's never is. The lock is per
+  process: the pipeline runs in one process (the service; the tray runs no detection), and a
+  second copy of the app started by hand on the same recordings is not covered (declined: a
   cross-process lock for a setup that is not supported).
   A fallback is alerted even when its record cannot be written.
   The result goes into the step's output (`field_polygon.json`,
