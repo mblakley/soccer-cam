@@ -15,7 +15,10 @@
 #   0; with --older=fail nothing moves and it exits 3; --older=allow moves it
 #   anyway (a deliberate rollback). Runs of one ref publish one at a time (the
 #   workflow's concurrency group), so this check and the writes are not
-#   interleaved with another publish of the same tags.
+#   interleaved with another publish of the same tags. The check needs the
+#   commit history (checkout with fetch-depth: 0): a shallow clone, or a tag
+#   whose image's commit is not in the history, fails closed (exit 1, nothing
+#   moved) rather than guess, unless --older=allow.
 # - Each tag is written on its own and read back. If a write or a read-back
 #   fails, every tag already moved is put back on the digest it held before,
 #   and the script fails.
@@ -102,6 +105,17 @@ for i in "${!tags[@]}"; do
     fi
 done
 
+if [ "$older" != allow ]; then
+    if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+        echo "::error::the commit history is shallow: fetch it all (fetch-depth: 0) to compare commits" >&2
+        exit 1
+    fi
+    if ! git cat-file -e "$revision^{commit}" 2> /dev/null; then
+        echo "::error::$revision is not in the commit history" >&2
+        exit 1
+    fi
+fi
+
 before=()
 for i in "${!tags[@]}"; do
     before[i]=$(held "$repo:${tags[$i]}")
@@ -110,9 +124,12 @@ for i in "${!tags[@]}"; do
     fi
     [ "$older" = allow ] && continue
     prev=$(built_from "${tags[$i]}")
-    if [ -n "$prev" ] && [ "$prev" != "$revision" ] \
-        && git cat-file -e "$prev^{commit}" 2> /dev/null \
-        && git merge-base --is-ancestor "$revision" "$prev"; then
+    [ -z "$prev" ] || [ "$prev" = "$revision" ] && continue
+    if ! git cat-file -e "$prev^{commit}" 2> /dev/null; then
+        echo "::error::$repo:${tags[$i]} holds an image of $prev, which is not in the commit history: cannot tell which is newer; no tag moved" >&2
+        exit 1
+    fi
+    if git merge-base --is-ancestor "$revision" "$prev"; then
         if [ "$older" = fail ]; then
             echo "::error::$repo:${tags[$i]} holds an image from $prev, a later commit than $revision: no tag moved" >&2
             exit 3

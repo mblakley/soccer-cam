@@ -127,7 +127,7 @@ def world(tmp_path):
 
     class World:
         def __init__(self):
-            self.old, self.new, self.reg = old, new, reg
+            self.old, self.new, self.reg, self.repo = old, new, reg, repo
 
         def tag(self, name, digest=None):
             path = reg / "tags" / name
@@ -135,7 +135,7 @@ def world(tmp_path):
                 path.write_text(digest + "\n", encoding="utf-8")
             return path.read_text(encoding="utf-8").strip() if path.exists() else None
 
-        def run(self, revision, *pairs, older=None, **env):
+        def run(self, revision, *pairs, older=None, cwd=None, **env):
             e = {**os.environ, "REGISTRY": str(reg), **env}
             e["PATH"] = str(bin_dir) + os.pathsep + e["PATH"]
             return subprocess.run(
@@ -147,7 +147,7 @@ def world(tmp_path):
                     revision,
                     *pairs,
                 ],
-                cwd=repo,
+                cwd=cwd or repo,
                 env=e,
                 capture_output=True,
                 text=True,
@@ -182,6 +182,34 @@ def test_an_older_image_is_refused_or_allowed_on_request(world, older, code, mov
     r = world.run(world.old, f"latest-cuda={OLD_IMG}", older=older)
     assert r.returncode == code, r.stderr
     assert world.tag("latest-cuda") == (OLD_IMG if moved else NEW_IMG)
+
+
+def test_an_image_of_an_unknown_commit_fails_closed(world):
+    """Which is newer cannot be told: nothing moves, and the job fails."""
+    other = _digest("4")
+    (world.reg / "images" / other.removeprefix("sha256:")).write_text(
+        "ab" * 20, encoding="utf-8"
+    )
+    world.tag("latest", other)
+    r = world.run(world.new, f"latest={NEW_IMG}")
+    assert r.returncode == 1 and "not in the commit history" in r.stderr
+    assert world.tag("latest") == other
+
+
+def test_a_shallow_history_fails_closed(world, tmp_path):
+    """A shallow clone cannot show ancestry: it must not skip or move."""
+    import subprocess
+
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", f"file://{world.repo}", str(shallow)],
+        check=True,
+        capture_output=True,
+    )
+    world.tag("latest", OLD_IMG)
+    r = world.run(world.new, f"latest={NEW_IMG}", cwd=shallow)
+    assert r.returncode == 1 and "shallow" in r.stderr
+    assert world.tag("latest") == OLD_IMG
 
 
 def test_a_newer_commit_replaces_an_older_one(world):
