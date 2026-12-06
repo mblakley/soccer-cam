@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from training.cli import clean_label_proposals as clp
@@ -127,6 +128,19 @@ def test_gate_game_missing_from_holdout_refused(tmp_path):
 def test_gate_holdout_exact(games, holdout):
     with pytest.raises(SystemExit):
         da._check_gate_holdout(games, [], holdout)
+
+
+def _loadable(monkeypatch):
+    """Publication loads every weights file (require_loadable_weights); here any non-empty
+    file stands for one tensor, since torch and safetensors are not in the dev env."""
+    real = da.require_loadable_weights
+    monkeypatch.setattr(
+        da,
+        "require_loadable_weights",
+        lambda p: real(
+            p, loader=lambda f: {"w": np.zeros(1)} if Path(f).read_bytes() else {}
+        ),
+    )
 
 
 def _publish(run):
@@ -645,6 +659,7 @@ def test_a_finished_dump_whose_bytes_changed_is_not_resumed(tmp_path):
 def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
     # trainers read a private verified copy; the requested --out appears only after the final
     # check, and any failure (a changed copy, a missing file, an error) publishes nothing
+    _loadable(monkeypatch)  # torch/safetensors are not in the dev env
     from types import SimpleNamespace
 
     monkeypatch.setattr(os, "makedirs", _REAL_MAKEDIRS)  # copytree needs the real ones
@@ -1262,6 +1277,7 @@ def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
 def test_a_save_pretrained_run_publishes_and_loads_by_every_file(tmp_path, monkeypatch):
     # self-review round 7: D-FINE saves model.safetensors + configs; counting only .pth/.pt
     # rejected every D-FINE run and refused its directory at load
+    _loadable(monkeypatch)  # torch/safetensors are not in the dev env
     from types import SimpleNamespace
 
     from training.cli import clean_label_proposals as clp
@@ -1577,3 +1593,24 @@ def test_default_initializers_are_pinned_by_digest(tmp_path, monkeypatch):
         ),
     ):
         assert needle in (Path(__file__).parent.parent / f).read_text(encoding="utf-8")
+
+
+def test_a_checkpoint_that_holds_no_tensors_is_never_published(tmp_path):
+    # Codex round 8 #8: empty weights were refused, but non-empty bytes that are no
+    # checkpoint still published. Publication now loads every weights file first.
+    f = tmp_path / "best.pth"
+    f.write_bytes(b"x")
+    ok = {"model": {"a": np.zeros(2), "b": np.zeros(1)}, "args": object()}
+    assert da.require_loadable_weights(f, loader=lambda p: ok) == 2
+    for bad in ({}, {"model": {}}, {"model": {"a": "not a tensor"}}, ["junk"], None):
+        with pytest.raises(ValueError, match="holds no tensors"):
+            da.require_loadable_weights(f, loader=lambda p, b=bad: b)
+
+    def unreadable(p):
+        raise RuntimeError("invalid load key")
+
+    with pytest.raises(RuntimeError):
+        da.require_loadable_weights(f, loader=unreadable)
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "require_loadable_weights(staging / k)" in src
+    assert 'why, err = f"a checkpoint does not load: {e}", e' in src

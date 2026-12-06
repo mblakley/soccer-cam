@@ -2671,3 +2671,66 @@ def test_heatmap_training_takes_no_model_targets_and_warm_starts_only_from_clean
         '"excluded_targets": store_summary',
     ):
         assert key in src
+
+
+def test_round_9_store_should_fixes(tmp_path, monkeypatch):
+    import numpy as np
+
+    from training.cli import build_human_crops as bhc
+    from training.data_prep import store_versions as sv
+
+    # a killed publish: the completion record is written in staging, then the rename never
+    # happens; that directory is refused, never trained on
+    final = tmp_path / "store"
+    staging = sv.staging_for(final)
+    (staging / "crops").mkdir()
+    np.save(staging / "crops" / "a.npy", np.zeros((3, 4, 4), np.uint8))
+    (staging / "index.json").write_text('{"items": [{"file": "a.npy"}]}')
+    sv.publish_store(staging, final, {"lineage": dd.CLEAN})
+    assert sv.load_verified_store(final)["record"]["name"] == "store"
+    stranded = tmp_path / "store.staging-123"
+    final.rename(stranded)
+    for check in (sv.load_verified_store, sv.require_complete_store):
+        with pytest.raises(SystemExit, match="never finished"):
+            check(stranded)
+    # one store, one crop shape: a 4-channel geo base and 3-channel human crops are refused
+    # before publication, not at the first batch
+    mixed = tmp_path / "mixed"
+    (mixed / "crops").mkdir(parents=True)
+    np.save(mixed / "crops" / "a.npy", np.zeros((4, 8, 8), np.uint8))
+    np.save(mixed / "crops" / "b.npy", np.zeros((3, 8, 8), np.uint8))
+    with pytest.raises(SystemExit, match="2 shapes"):
+        sv.require_uniform_crops(mixed)
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    assert "sv.require_uniform_crops(staging)" in src
+    assert "--human-crops-from builds 3-channel crops without depth" in src
+    # every far-label set is accounted for: one with no human rows is named, and a set with
+    # verdicts whose clip is missing fails the build (it should have added crops)
+    store = tmp_path / "hc"
+    (store / "crops").mkdir(parents=True)
+    (store / "index.json").write_text(
+        json.dumps(
+            {
+                "summary": {},
+                "items": [],
+                "excluded_targets": _dump_rec()["excluded_targets"],
+            }
+        )
+    )
+    fld = tmp_path / "fl"
+    for name, rows, clip in (
+        ("no_rows", [{"frame_idx": 1, "action": "ball", "source": "model"}], "x.mp4"),
+        (
+            "no_clip",
+            [{"frame_idx": 1, "action": "ball", **_human(1)}],
+            str(tmp_path / "gone.mp4"),
+        ),
+    ):
+        d = fld / name
+        d.mkdir(parents=True)
+        (d / "manifest.json").write_text(json.dumps({"set": name, "clip": clip}))
+        (d / "labels.json").write_text(json.dumps(rows))
+    monkeypatch.setattr(dd, "require_store_exclusions", lambda *a, **k: None)
+    rec = bhc.add_human_crops(store, fld, hwaccel=False)
+    assert rec["sets_skipped"] == {"no_rows": "no human verdicts"}
+    assert list(rec["sets_failed"]) == ["no_clip"]

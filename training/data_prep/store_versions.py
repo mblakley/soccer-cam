@@ -200,6 +200,7 @@ def publish_store(staging, final, record: dict) -> None:
         (staging / CROP_DIGESTS).write_bytes(dblob)
         rec = {
             **record,
+            "name": final.name,  # a staging directory left by a killed publish is not it
             "index_sha256": hashlib.sha256(blob).hexdigest(),
             "crops_sha256": hashlib.sha256(dblob).hexdigest(),
         }
@@ -226,6 +227,7 @@ def load_verified_store(store) -> dict:
             "finished); build a new store"
         )
     rec = json.loads(rp.read_text(encoding="utf-8"))
+    _require_published_name(store, rec)
     blob = (store / "index.json").read_bytes()
     sha = hashlib.sha256(blob).hexdigest()
     if rec.get("index_sha256") != sha:
@@ -253,6 +255,16 @@ def load_verified_store(store) -> dict:
     }
 
 
+def _require_published_name(store: Path, rec: dict) -> None:
+    """A completion record is written in staging, just before the rename: a store read under
+    any other name (a staging directory a killed publish left) never finished."""
+    if rec.get("name") != Path(store).resolve().name:
+        raise SystemExit(
+            f"{store}: its completion record names {rec.get('name')!r}; a publication that "
+            "never finished (or a renamed store). Build a new store"
+        )
+
+
 def _require_crop_bytes(store: Path, files, digests: dict) -> None:
     bad = [
         f
@@ -266,6 +278,22 @@ def _require_crop_bytes(store: Path, files, digests: dict) -> None:
             f"{store}: {len(bad)} crop(s) missing or changed since the store was built "
             f"(first: {bad[0]}); refusing"
         )
+
+
+def require_uniform_crops(store) -> tuple:
+    """Every crop of a store being built has one shape (read from each .npy header, not
+    the data): base crops with a geo channel and 3-channel human crops cannot share a batch,
+    and are refused before publication, not at the first training batch."""
+    import numpy as np  # noqa: PLC0415
+
+    shapes: dict[tuple, str] = {}
+    for f in sorted((Path(store) / "crops").glob("*.npy")):
+        shapes.setdefault(tuple(np.load(f, mmap_mode="r").shape), f.name)
+    if len(shapes) > 1:
+        raise SystemExit(
+            f"{store}: crops of {len(shapes)} shapes ({shapes}); one store, one shape"
+        )
+    return next(iter(shapes), ())
 
 
 def read_checked_crop(path, digest: str):
@@ -295,6 +323,7 @@ def require_complete_store(store, verify_crops: bool = False) -> dict:
             "finished); build a new store"
         )
     rec = json.loads(rp.read_text(encoding="utf-8"))
+    _require_published_name(store, rec)
     got = hashlib.sha256((store / "index.json").read_bytes()).hexdigest()
     if rec.get("index_sha256") != got:
         raise SystemExit(

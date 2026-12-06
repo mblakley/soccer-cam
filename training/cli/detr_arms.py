@@ -70,6 +70,32 @@ def file_sha256(p) -> str:
     return h.hexdigest()
 
 
+def require_loadable_weights(path, loader=None) -> int:
+    """Refuse a weights file that does not load as tensors: ``.safetensors`` through
+    safetensors, anything else through ``torch.load`` (a run's own checkpoint, just written by
+    its trainer). Returns how many tensors it holds (at least one). ``loader``: for tests."""
+    path = Path(path)
+    if loader is None:
+        if path.suffix == ".safetensors":
+            from safetensors.torch import load_file as loader  # noqa: PLC0415
+        else:
+            import torch  # noqa: PLC0415
+
+            def loader(p):
+                return torch.load(p, map_location="cpu", weights_only=False)
+
+    obj = loader(str(path))
+    state = obj.get("model", obj) if isinstance(obj, dict) else None
+    n = (
+        sum(1 for v in state.values() if hasattr(v, "shape"))
+        if isinstance(state, dict)
+        else 0
+    )
+    if n == 0:
+        raise ValueError(f"{path.name}: holds no tensors")
+    return n
+
+
 def checkpoint_digests(run: Path) -> dict[str, str]:
     """``{relative path: sha256}`` of every file in a run directory but its publication
     record: weights, and what a loader reads beside them (a ``save_pretrained`` config)."""
@@ -1600,6 +1626,15 @@ def train_on_unchanged_tiles(train, a) -> None:
             for k in cks
         ):
             why, err = "the trainer wrote no checkpoint", None
+        else:
+            # every weights file must load (checklist 10: validate with the loader before
+            # publishing): non-empty bytes that hold no tensors reject the run
+            try:
+                for k in cks:
+                    if Path(k).suffix in WEIGHT_SUFFIXES:
+                        require_loadable_weights(staging / k)
+            except Exception as e:  # noqa: BLE001
+                why, err = f"a checkpoint does not load: {e}", e
     if why:
         shutil.rmtree(copy, ignore_errors=True)
         _reject_run(staging, final, why, err, tiles, copy)

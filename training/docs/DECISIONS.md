@@ -540,6 +540,32 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
   the game.json beside the data (far-label sets via `set_identity`, `find_configs` games,
   selector training pairs via their game dir), whatever `--holdout` or a name says; an
   unresolvable game is refused. Name-token and regex holdouts are gone.
+  - **The trainer trains from what it checked.** `load_verified_store` reads `index.json`
+    and the crop digests once, checks both against the completion record and every crop the
+    index names; the datasets train from those parsed bytes and check each crop read against
+    its digest (a write through a hard link mid-run is refused at that read). `--index-version`
+    beyond v1 is refused; mining checks its base's crop bytes before linking them. A store
+    read under another name than its record's (a staging directory a killed publish left) is
+    refused.
+  - **A store records what it was built from.** `inputs`: every file a build reads by
+    identity (sha256; videos by size and mtime): each set's labels and manifest, symlinked or
+    junctioned set directories as the build reaches them, the game.json beside each clip, the
+    clips, polygons and the exclusion list; the reference-label builder records its games'
+    game.json, detections, labels and video. Hashed before and after the build (a change
+    during it refuses publication) and again whenever the store is used. `build_args` hold
+    resolved paths. The reference builder writes `build_args` too.
+  - **No model targets.** `--person-sidecar` (a detector's person boxes as loss targets, no
+    person confirming them) is refused. `--resume` reads the checkpoint once and warm-starts
+    only from this trainer's CLEAN checkpoint under the current exclusion list; `best.pt`
+    records its lineage, exclusion record and warm start.
+  - **Default initializers pinned.** The D-FINE hub base loads at a fixed commit with its
+    weights' sha256 checked, from a private copy; a local directory with its name is refused.
+    RF-DETR built without weights loads its cache default (rfdetr's `get_model_cache_dir`)
+    through `checked_weights`: only the Base and Small digests in `PRE_PUBLICATION_WEIGHTS`.
+  - **Should-fixes.** Publication loads every weights file (no tensors: rejected). A set with
+    no human verdicts is named in `sets_skipped`; a set with verdicts whose clip is missing
+    fails the build. Human crops (3-channel, no depth) cannot join a geo or depth store, and a
+    store with crops of more than one shape is refused before publication.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the

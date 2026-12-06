@@ -520,6 +520,13 @@ def main():
 
     out = Path(args.out)
     hc_opts = None
+    if args.human_crops_from and (geo_on or far_on or dyn_on):
+        # human crops are 3-channel and record no depth: they cannot join a geo-channel or
+        # depth-recording store
+        raise SystemExit(
+            "--human-crops-from builds 3-channel crops without depth; it cannot join a "
+            "gray3geo, --far-weight or --dynamic-sigma store"
+        )
     if args.human_crops_from:
         from training.cli.build_human_crops import DEFAULT_EXCLUDE
 
@@ -589,6 +596,7 @@ def main():
                     )
             built = json.loads((staging / "index.json").read_text())
             dd.require_store_exclusions(built, f"crop store {out} (as built)")
+            sv.require_uniform_crops(staging)
             # what was hashed before the build is what it read: refused if any changed
             if far_label_inputs(args.far_label_dir, args.human_crops_from) != inputs:
                 raise SystemExit(

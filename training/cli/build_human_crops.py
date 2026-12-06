@@ -181,11 +181,12 @@ def add_human_crops(
         m = json.loads(man.read_text())
         labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
         if not labels:
+            sets_skipped[sd.name] = "no human verdicts"
             continue
         clip = m["clip"]
         clip_p = Path(clip)
-        if not clip_p.exists():
-            sets_skipped[sd.name] = f"clip missing: {clip}"
+        if not clip_p.exists():  # it has verdicts and should add crops: a failure
+            sets_failed[sd.name] = f"clip missing: {clip}"
             print(f"  SKIP {sd.name}: clip missing", flush=True)
             continue
         # Never train on stubs: house/camera-test recordings are tiny (~50MB) vs real game
@@ -213,6 +214,7 @@ def add_human_crops(
             continue
         labels = targets.filter_set_clicks(set_name, game_id, labels)
         if not labels:
+            sets_skipped[sd.name] = "every human verdict is on the exclusion list"
             continue
         poly = m["polygon"]
         # the set's own seed: a rebuild places its random negatives identically
