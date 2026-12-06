@@ -61,15 +61,19 @@ def split_train_pair(pair: str) -> tuple[str, str]:
     return a, b
 
 
-def _load_dump(path):
+def _load_dump(path, preloaded=None, size_unknown=False):
     """Load an ``eval_detector --dump-cands`` pickle OR a ``dump_game_candidates``
     output DIRECTORY (marathon artifact; polygon comes from the game.json its
-    meta.json points at)."""
+    meta.json points at). ``preloaded`` = the pickle's dict, already read (and hashed).
+    ``size_unknown`` drops each candidate's blob size, as the product's ball_select does
+    by default (select_use_blob_size=False): the selector then trains on what it sees."""
     from training.world_model.geometry import build_field_geometry
     from training.world_model.tbd import Candidate
 
     p = Path(path)
-    if p.is_dir():
+    if preloaded is not None:
+        d = preloaded
+    elif p.is_dir():
         from training.cli.build_selector_labels import load_fullgame_candidates
 
         ef, cands, meta = load_fullgame_candidates(p)
@@ -83,7 +87,10 @@ def _load_dump(path):
         with open(path, "rb") as fh:
             d = pickle.load(fh)
     frames = [
-        [Candidate(x=x, y=y, score=s, size_px=sz) for (x, y, s, sz) in d["cands"][f]]
+        [
+            Candidate(x=x, y=y, score=s, size_px=None if size_unknown else sz)
+            for (x, y, s, sz) in d["cands"][f]
+        ]
         for f in d["ef"]
     ]
     geom = build_field_geometry(np.asarray(d["polygon"], float))
@@ -168,6 +175,12 @@ def main() -> None:
         "minus --exclude-game (a fold); requires --require-human-only",
     )
     ap.add_argument("--exclude-game", default=None, help="the fold's held-out game")
+    ap.add_argument(
+        "--size-unknown",
+        action="store_true",
+        help="drop candidate blob sizes in training and eval, matching the product's "
+        "ball_select default (select_use_blob_size=False: the selector sees size unknown)",
+    )
     args = ap.parse_args()
     if (args.allowlist or args.exclude_game) and not args.require_human_only:
         raise SystemExit("--allowlist / --exclude-game need --require-human-only")
@@ -212,12 +225,21 @@ def main() -> None:
             str(payload.get("game_dir", "")),
             str(payload.get("game_id") or ""),
         )
+        pre = None
         if args.require_human_only:
-            probs = sg.check_label_payload(payload, dump_path, human_only=True)
+            # one read of the dump: the hash checked is the hash of the candidates trained on
+            pre, h = sg.read_dump(dump_path)
+            probs = sg.check_label_payload(
+                payload,
+                dump_path,
+                human_only=True,
+                dump_hash=h,
+                dump_game_id=pre.get("game_id"),
+            )
             if probs:
                 raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))
             train_ids.append(payload["game_id"])
-        d, frames, geom = _load_dump(dump_path)
+        d, frames, geom = _load_dump(dump_path, pre, args.size_unknown)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
         print(f"train {dump_path}: {len(lab)} labeled frames")
@@ -235,7 +257,7 @@ def main() -> None:
         for p in args.eval:
             if sg.is_gate_game(p):
                 raise SystemExit(f"RELEASE-GATE game as a diagnostic eval: {p}")
-    evals = [(p, *_load_dump(p)) for p in args.eval]
+    evals = [(p, *_load_dump(p, size_unknown=args.size_unknown)) for p in args.eval]
 
     def line(name, det, near, far):
         a, nr, fr = _hits(det), _hits(near), _hits(far)

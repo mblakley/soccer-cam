@@ -233,6 +233,12 @@ def main() -> None:
         ef, cands_by_g, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
         d = {"ef": ef, "cands": cands_by_g, "polygon": gj["field_polygon"]}
         src_name = args.fullgame_dir
+    elif args.human_only:
+        from training.cli.selector_guard import read_dump
+
+        # one read: the recorded hash describes exactly the candidates the labels index
+        d, src_hash = read_dump(args.dump)
+        src_name = args.dump
     else:
         with open(args.dump, "rb") as fh:
             d = pickle.load(fh)
@@ -255,18 +261,19 @@ def main() -> None:
             raise SystemExit(
                 f"{gj.get('game_id')}: a release-gate game is never trained on"
             )
+        if args.fullgame_dir:
+            raise SystemExit("--human-only needs a --dump pickle (it is bound by hash)")
+        if d.get("game_id") != gj.get("game_id"):
+            raise SystemExit(
+                f"dump {args.dump} is of {d.get('game_id')!r}, not {gj.get('game_id')!r}"
+            )
         # every person-made frame in active play must be ON the dump grid (no snapping to a
-        # nearby frame), and every candidate row must carry its blob size as in the product
-        missing = sg.check_human_coverage(d["ef"], [*hb, *hn], play)
+        # nearby frame)
+        missing = sg.check_human_coverage(d["ef"], hb, hn, play)
         if missing:
             raise SystemExit(
                 f"{len(missing)} human-labelled in-play frames are not in the dump "
                 f"(first {missing[:5]}): rebuild the dump on exactly the labelled frames"
-            )
-        nosize = sg.rows_without_size(d["cands"])
-        if nosize:
-            raise SystemExit(
-                f"{nosize} candidate rows have no blob size (product rows do)"
             )
         reference_model: dict[int, tuple[float, float]] = {}
     else:
@@ -296,11 +303,13 @@ def main() -> None:
     )
     from training.cli.selector_guard import dump_sha256
 
+    if not args.human_only:
+        src_hash = dump_sha256(src_name)
     payload = {
         "schema": "selector_labels/1",
         "game_id": gj.get("game_id"),
         "dump": str(src_name),
-        "dump_sha256": dump_sha256(src_name),
+        "dump_sha256": src_hash,
         "game_dir": str(gd),
         "params": {
             "snap_m": args.snap_m,

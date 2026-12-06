@@ -91,8 +91,13 @@ def fail(m, code=1):
 
 def check_fit_games():
     for gid, gdir in FIT.items():
-        if sg.is_gate_game(gid, str(gdir)):
+        gj = json.loads(
+            (gdir / "game.json").read_text(encoding="utf-8", errors="ignore")
+        )
+        if sg.is_gate_game(gid, str(gdir), str(gj.get("game_id", ""))):
             fail(f"ABORT {gid} is a release-gate game")
+        if gj.get("game_id") != gid:
+            fail(f"ABORT {gdir} holds {gj.get('game_id')}, not {gid}")
 
 
 def run(args, name, env=None, logdir=None):
@@ -109,7 +114,7 @@ def run(args, name, env=None, logdir=None):
         )
     log(f"EXIT {r.returncode} {name} after {int(time.time() - t0)}s")
     if r.returncode != 0:
-        fail(f"ABORT {name} (see {lf})")
+        fail(f"ABORT {name} (see {lf})", 3 if r.returncode == 3 else 1)
     return lf.read_text(encoding="utf-8")
 
 
@@ -179,6 +184,7 @@ def detect():
     for gid, gdir in FIT.items():
         out = OUT / f"B_{gid}.jsonl"
         rec = OUT / f"B_{gid}.inputs.json"
+        done = OUT / f"B_{gid}.done.json"
         want = detect_record(gid, ck)
         if rec.exists():
             if json.loads(rec.read_text(encoding="utf-8")) != want:
@@ -187,6 +193,12 @@ def detect():
             fail(f"ABORT {gid}: {out.name} exists with no input record")
         else:
             sg.write_json_atomic(rec, want)
+        if done.exists():
+            done.replace(
+                done.with_name(
+                    f"{done.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}"
+                )
+            )
         run(
             [
                 "training.cli.clean_label_proposals",
@@ -214,6 +226,8 @@ def detect():
             ],
             f"props_{gid}",
         )
+        # written only after propose exited 0: an interrupted run leaves no completion record
+        sg.write_json_atomic(done, {**want, "jsonl_sha256": sg.sha256_file(out)})
     log("DONE detect")
 
 
@@ -327,6 +341,8 @@ def inframe(run_dir, gid, cands, selector, tag):
         logdir=run_dir,
     )
     row = json.loads([ln for ln in txt.splitlines() if ln.startswith("{")][-1])
+    if row.get("game") != gid:
+        fail(f"ABORT {tag}: tile_policy_sim scored {row.get('game')}, not {gid}")
     k, n, dig = int(row["k_human"]), int(row["n_human"]), row["frames_sha256_human"]
     log(f"INFRAME {tag} {gid}: {k}/{n} frames {dig[:12]}")
     if n <= 0:
@@ -357,35 +373,75 @@ def selb(exclude, npz, eval_gid, knockouts=()):
         [PY, "-u", *args], cwd=REPO, env={**ENV, "CUDA_VISIBLE_DEVICES": ""}
     )
     if r.returncode != 0:
-        fail(f"ABORT selB train exclude={exclude}")
+        fail(
+            f"ABORT selB train exclude={exclude} (exit {r.returncode})",
+            3 if r.returncode == 3 else 1,
+        )
 
 
 def check_detect_inputs(ck):
+    """B's fit-game proposals must be complete (detect finished) and from the current checkpoint."""
     for gid in FIT:
-        rec = OUT / f"B_{gid}.inputs.json"
-        if not rec.exists() or json.loads(
-            rec.read_text(encoding="utf-8")
-        ) != detect_record(gid, ck):
+        done = OUT / f"B_{gid}.done.json"
+        out = OUT / f"B_{gid}.jsonl"
+        if not done.exists() or not out.exists():
+            fail(
+                f"PRECONDITION FAILED: B_{gid}.jsonl has no completion record (detect unfinished)",
+                3,
+            )
+        d = json.loads(done.read_text(encoding="utf-8"))
+        if {k: v for k, v in d.items() if k != "jsonl_sha256"} != detect_record(
+            gid, ck
+        ):
             fail(
                 f"PRECONDITION FAILED: B_{gid}.jsonl is not bound to the current checkpoint",
                 3,
             )
+        if d.get("jsonl_sha256") != sg.sha256_file(out):
+            fail(f"PRECONDITION FAILED: B_{gid}.jsonl changed after detect finished", 3)
 
 
-def publish(src: Path, dst: Path) -> None:
+def publish(src: Path, dst: Path, run_id: str) -> None:
     """Copy next to the destination, then atomically replace it."""
-    tmp = dst.with_name(dst.name + ".tmp")
+    tmp = dst.with_name(f"{dst.name}.{run_id}.tmp")
     shutil.copyfile(src, tmp)
     os.replace(tmp, dst)
 
 
 def choose():
+    """One publication only: refuses while another choose holds the lock, and once a completion
+    record exists (a rerun is a deliberate operator act: move the record aside first)."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    lock = OUT / "choose.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        fail(
+            f"PRECONDITION FAILED: {lock} exists (another choose is running, or one died: check)",
+            3,
+        )
+    os.write(fd, f"{os.getpid()} {time.strftime('%Y-%m-%d %H:%M:%S')}".encode())
+    os.close(fd)
+    try:
+        _choose()
+    finally:
+        lock.unlink()
+
+
+def _choose():
+    if COMPLETE.exists():
+        r = json.loads(COMPLETE.read_text(encoding="utf-8"))
+        fail(
+            f"PRECONDITION FAILED: run {r.get('run_id')} is already published ({COMPLETE}); "
+            "move the record aside deliberately to choose again",
+            3,
+        )
     check_fit_games()
     if not CKPT.exists():
         fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
     ck = sg.sha256_file(CKPT)
     check_detect_inputs(ck)
-    run_id = time.strftime("%Y%m%d_%H%M%S")
+    run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     run_dir = OUT / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
     log(f"CHOOSE run {run_id} -> {run_dir}")
@@ -492,9 +548,9 @@ def choose():
     # publish: every staged file first, the completion record last
     MAP_GATE.parent.mkdir(exist_ok=True)
     SEL_GATE.parent.mkdir(exist_ok=True)
-    publish(src, SEL_GATE)
-    publish(run_dir / "score_map.json", MAP_GATE)
-    publish(run_dir / "choice.json", CHOICE)
+    publish(src, SEL_GATE, run_id)
+    publish(run_dir / "score_map.json", MAP_GATE, run_id)
+    publish(run_dir / "choice.json", CHOICE, run_id)
     record = {
         "run_id": run_id,
         "run_dir": str(run_dir),
@@ -520,24 +576,49 @@ def choose():
 
 
 def verify_problems() -> list[str]:
+    """The published selector, score map and choice must all be the files of ONE run (the
+    completion record's), identical to that run's staged copies, and the checkpoint unchanged."""
     if not COMPLETE.exists():
         return [f"no completion record {COMPLETE}"]
     r = json.loads(COMPLETE.read_text(encoding="utf-8"))
     probs = []
-    if not Path(r.get("run_dir", "")).is_dir():
-        probs.append(f"run dir {r.get('run_dir')} missing")
+    run_dir = Path(r.get("run_dir", ""))
+    if not run_dir.is_dir() or run_dir.name != r.get("run_id"):
+        probs.append(f"run dir {r.get('run_dir')} missing or not run {r.get('run_id')}")
+    staged = {
+        "selector": Path(r.get("selector_source", "")),
+        "score_map": run_dir / "score_map.json",
+        "choice": run_dir / "choice.json",
+    }
+    if staged["selector"].parent != run_dir:
+        probs.append(
+            f"selector source {staged['selector']} is not in run {r.get('run_id')}"
+        )
     for key, path in (
         ("selector", SEL_GATE),
         ("score_map", MAP_GATE),
         ("choice", CHOICE),
     ):
-        if not path.exists():
-            probs.append(f"{path} missing")
-        elif sg.sha256_file(path) != r.get(f"{key}_sha256"):
-            probs.append(f"{path} does not match run {r.get('run_id')}")
-    src = Path(r.get("selector_source", ""))
-    if not src.exists() or sg.sha256_file(src) != r.get("selector_sha256"):
-        probs.append(f"selector source {src} does not match")
+        want = r.get(f"{key}_sha256")
+        for p in (path, staged[key]):
+            if not p.exists():
+                probs.append(f"{p} missing")
+            elif sg.sha256_file(p) != want:
+                probs.append(f"{p} does not match run {r.get('run_id')}")
+    if CHOICE.exists():
+        c = json.loads(CHOICE.read_text(encoding="utf-8"))
+        if c.get("run_id") != r.get("run_id") or c.get("selB_recipe") != r.get(
+            "recipe"
+        ):
+            probs.append(
+                f"choice.json is run {c.get('run_id')} / {c.get('selB_recipe')}, not the record's"
+            )
+        if c.get("selector_source") != r.get("selector_source"):
+            probs.append("choice.json names another selector source")
+    if not CKPT.exists():
+        probs.append(f"{CKPT} missing")
+    elif sg.sha256_file(CKPT) != r.get("checkpoint_sha256"):
+        probs.append("B's checkpoint changed since the run")
     if not probs:
         try:
             from video_grouper.inference.ball_selector import load_selector
@@ -545,8 +626,6 @@ def verify_problems() -> list[str]:
             load_selector(SEL_GATE)
         except Exception as e:  # noqa: BLE001 - any loader failure is a verify failure
             probs.append(f"product loader rejects {SEL_GATE}: {e}")
-    if CKPT.exists() and sg.sha256_file(CKPT) != r.get("checkpoint_sha256"):
-        probs.append("B's checkpoint changed since the run")
     return probs
 
 

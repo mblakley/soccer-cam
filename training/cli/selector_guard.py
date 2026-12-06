@@ -54,9 +54,26 @@ def dump_sha256(path: str | Path) -> str:
     return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
-def frames_digest(frames: Iterable[int]) -> str:
-    """Order-independent digest of a set of frame indices (to prove two arms scored the same frames)."""
-    s = ",".join(str(g) for g in sorted({int(g) for g in frames}))
+def read_dump(path: str | Path) -> tuple[dict, str]:
+    """Load a candidate-dump pickle and its sha256 from ONE read of its bytes, so the hash always
+    describes the candidates actually used (a dump replaced in between cannot slip through).
+    Directory dumps are refused: the gate's selector is trained from pickles only."""
+    p = Path(path)
+    if p.is_dir():
+        raise SystemExit(
+            f"{p}: a directory dump cannot be bound; use a --dump-cands pickle"
+        )
+    raw = p.read_bytes()
+    import pickle
+
+    return pickle.loads(raw), hashlib.sha256(raw).hexdigest()
+
+
+def label_rows_digest(rows: Iterable[tuple[int, float, float]]) -> str:
+    """Digest of scored label rows (frame, x, y): two arms scored the same labels iff equal."""
+    s = ";".join(
+        f"{int(g)},{float(x):.3f},{float(y):.3f}" for g, x, y in sorted(set(rows))
+    )
     return hashlib.sha256(s.encode()).hexdigest()
 
 
@@ -77,9 +94,11 @@ def check_label_payload(
     *,
     human_only: bool,
     dump_hash: str | None = None,
+    dump_game_id: str | None = None,
 ) -> list[str]:
     """A selector label file must name its game, be bound to the dump it is used with, and (for the
-    gate's selector) be built from person-made labels only."""
+    gate's selector) be built from person-made labels only, name the same game as the dump itself
+    (``dump_game_id``, written into the dump by eval_detector), and supervise at least one frame."""
     probs: list[str] = []
     if payload.get("schema") != LABELS_SCHEMA:
         probs.append(f"schema {payload.get('schema')!r} != {LABELS_SCHEMA!r}")
@@ -95,8 +114,17 @@ def check_label_payload(
             probs.append(
                 f"built from dump {rec[:12]} but {dump_path} is {cur[:12]} (stale)"
             )
-    if human_only and (payload.get("params") or {}).get("human_only") is not True:
-        probs.append("params.human_only is not true")
+    if human_only:
+        if (payload.get("params") or {}).get("human_only") is not True:
+            probs.append("params.human_only is not true")
+        if not dump_game_id:
+            probs.append(f"{dump_path} names no game (rebuild the dump)")
+        elif dump_game_id != gid:
+            probs.append(f"label file names {gid} but its dump is {dump_game_id}")
+        if not payload.get("labels"):
+            probs.append("no labelled frames (this game would contribute nothing)")
+    if is_gate_game(str(dump_game_id or "")):
+        probs.append(f"dump of gate game {dump_game_id} (never trained on)")
     if is_gate_game(str(gid or ""), str(payload.get("game_dir", "")), str(dump_path)):
         probs.append(f"gate game {gid or payload.get('game_dir')} (never trained on)")
     return probs
@@ -155,33 +183,27 @@ def strictly_better(
 
 def check_human_coverage(
     ef: Iterable[int],
-    human_frames: Iterable[int],
+    ball_frames: Iterable[int],
+    novis_frames: Iterable[int],
     play_ranges: list[tuple[int, int]],
 ) -> list[int]:
-    """Human-labelled frames inside active play AND inside the dump's frame span that the dump does
-    not contain exactly (sorted). The human-only selector labels require every such frame to be on
-    the dump grid (no snapping to a nearby frame). Frames outside the span are not in the dump by
-    design (``eval_detector --gt-frames-only --also-novis`` adds not-visible frames only within the
-    ball labels' span) and are not supervised."""
+    """Person-labelled frames in active play that the dump does not contain exactly (sorted).
+
+    Every ball frame must be on the dump grid (no snapping to a nearby frame), and so must every
+    not-visible frame inside the ball labels' span: ``eval_detector --gt-frames-only --also-novis``
+    dumps exactly those frames. The span comes from the labels, not from the dump, so a truncated
+    dump cannot hide missing frames at either end."""
     grid = {int(g) for g in ef}
-    if not grid:
-        return sorted({int(x) for x in human_frames})
-    lo, hi = min(grid), max(grid)
+    balls = {int(g) for g in ball_frames}
 
     def in_play(g: int) -> bool:
         return any(lo <= g < hi for lo, hi in play_ranges) if play_ranges else True
 
-    return sorted(
-        g
-        for g in {int(x) for x in human_frames}
-        if lo <= g <= hi and in_play(g) and g not in grid
-    )
-
-
-def rows_without_size(cands: dict) -> int:
-    """Candidate rows with no blob size. The product's candidates carry a size per row; a training
-    dump without sizes would train the selector's size features on values it never sees in use."""
-    return sum(1 for rows in cands.values() for r in rows if len(r) < 4 or r[3] is None)
+    need = set(balls)
+    if balls:
+        lo, hi = min(balls), max(balls)
+        need |= {int(g) for g in novis_frames if lo <= int(g) <= hi}
+    return sorted(g for g in need if in_play(g) and g not in grid)
 
 
 def write_json_atomic(path: str | Path, obj) -> None:

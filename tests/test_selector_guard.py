@@ -138,29 +138,62 @@ def _payload(dump, **kw):
 @pytest.fixture
 def dump(tmp_path):
     d = tmp_path / "cands.pkl"
-    d.write_bytes(pickle.dumps({"ef": [0], "cands": {0: [(1.0, 2.0, 0.5, 4.0)]}}))
+    d.write_bytes(
+        pickle.dumps(
+            {"game_id": ALLOW[0], "ef": [0], "cands": {0: [(1.0, 2.0, 0.5, 4.0)]}}
+        )
+    )
     return d
 
 
+def _check(payload, dump, gid=ALLOW[0]):
+    return sg.check_label_payload(payload, dump, human_only=True, dump_game_id=gid)
+
+
 def test_bound_label_file_passes(dump):
-    assert sg.check_label_payload(_payload(dump), dump, human_only=True) == []
+    assert _check(_payload(dump), dump) == []
 
 
 def test_stale_label_file_refused(dump):
     p = _payload(dump)
     dump.write_bytes(dump.read_bytes() + b"x")  # dump rebuilt after the labels
-    assert any("stale" in x for x in sg.check_label_payload(p, dump, human_only=True))
+    assert any("stale" in x for x in _check(p, dump))
 
 
 def test_unbound_or_wrong_label_files_refused(dump):
     legacy = _payload(dump)
     del legacy["dump_sha256"], legacy["game_id"]
-    assert len(sg.check_label_payload(legacy, dump, human_only=True)) == 2
-    assert sg.check_label_payload(
-        _payload(dump, params={"human_only": False}), dump, human_only=True
+    assert (
+        len(_check(legacy, dump)) == 3
+    )  # no id, no hash, and so no match with the dump's game
+    assert _check(_payload(dump, params={"human_only": False}), dump)
+    assert _check(_payload(dump, schema="other"), dump)
+    assert _check(_payload(dump, game_id=CHI), dump)
+
+
+def test_label_file_for_another_training_game_refused(dump):
+    # a valid hash, but the label file claims a different (non-gate) game than the dump holds
+    probs = _check(_payload(dump, game_id=ALLOW[1]), dump)
+    assert any("its dump is" in p for p in probs)
+    # and a dump that names no game cannot be checked at all
+    assert any("names no game" in p for p in _check(_payload(dump), dump, gid=None))
+
+
+def test_dump_of_a_gate_game_refused_whatever_the_label_file_claims(dump):
+    assert any("gate game" in p for p in _check(_payload(dump), dump, gid=NIA))
+
+
+def test_label_file_with_no_labels_refused(dump):
+    assert any(
+        "no labelled frames" in p for p in _check(_payload(dump, labels={}), dump)
     )
-    assert sg.check_label_payload(_payload(dump, schema="other"), dump, human_only=True)
-    assert sg.check_label_payload(_payload(dump, game_id=CHI), dump, human_only=True)
+
+
+def test_read_dump_hashes_the_bytes_it_loads(dump, tmp_path):
+    d, h = sg.read_dump(dump)
+    assert d["game_id"] == ALLOW[0] and h == sg.sha256_file(dump)
+    with pytest.raises(SystemExit, match="directory"):
+        sg.read_dump(tmp_path)
 
 
 def test_dump_directory_fingerprint(tmp_path):
@@ -185,6 +218,7 @@ def _write_pair(tmp_path, gid, payload_kw=None):
     with open(dump, "wb") as fh:
         pickle.dump(
             {
+                "game_id": gid,
                 "ef": [0, 1],
                 "cands": {0: [(1000.0, 900.0, 0.9, 4.0)], 1: []},
                 "polygon": poly,
@@ -213,6 +247,21 @@ def test_kill_test_refuses_stale_label_file(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="REFUSED.*stale"):
         _run_kill_test(
             monkeypatch, ["--train", pair, "--eval", dump, "--require-human-only"]
+        )
+
+
+def test_kill_test_refuses_mismatched_game_or_empty_labels(tmp_path, monkeypatch):
+    pair = _write_pair(tmp_path, ALLOW[0], {"game_id": ALLOW[1]})
+    with pytest.raises(SystemExit, match="REFUSED.*its dump is"):
+        _run_kill_test(
+            monkeypatch,
+            ["--train", pair, "--eval", pair.split(";")[0], "--require-human-only"],
+        )
+    pair = _write_pair(tmp_path, ALLOW[2], {"labels": {}})
+    with pytest.raises(SystemExit, match="REFUSED.*no labelled frames"):
+        _run_kill_test(
+            monkeypatch,
+            ["--train", pair, "--eval", pair.split(";")[0], "--require-human-only"],
         )
 
 
@@ -272,17 +321,23 @@ def test_kill_test_allowlist_needs_human_only():
 # ---- exact frame coverage, blob sizes ---------------------------------------------------------
 
 
-def test_coverage_exact_within_span():
+def test_coverage_exact_over_the_labels_span():
     ef = [100, 104, 108, 112]
-    assert sg.check_human_coverage(ef, [100, 108], [(0, 1000)]) == []
-    assert sg.check_human_coverage(ef, [101], [(0, 1000)]) == [
+    play = [(0, 1000)]
+    assert sg.check_human_coverage(ef, [100, 108], [104], play) == []
+    assert sg.check_human_coverage(ef, [101], [], play) == [
         101
     ]  # near, not on the grid
-    assert (
-        sg.check_human_coverage(ef, [50, 200], [(0, 1000)]) == []
-    )  # outside the dump span
-    assert sg.check_human_coverage(ef, [101], [(0, 50)]) == []  # out of play
-    assert sg.check_human_coverage([], [5], []) == [5]
+    # not-visible frames outside the ball labels' span are not dumped by design
+    assert sg.check_human_coverage(ef, [100, 112], [50, 200], play) == []
+    assert sg.check_human_coverage(ef, [100, 112], [106], play) == [106]
+    assert sg.check_human_coverage(ef, [101], [], [(0, 50)]) == []  # out of play
+    # a truncated dump cannot hide missing labels at its ends (span comes from the labels)
+    assert sg.check_human_coverage([100, 104], [100, 104, 108, 112], [110], play) == [
+        108,
+        110,
+        112,
+    ]
 
 
 def test_human_only_labels_do_not_snap_to_a_nearby_frame():
@@ -299,11 +354,6 @@ def test_human_only_labels_do_not_snap_to_a_nearby_frame():
     )
     assert old == {1: (0, 20.0)}  # OLD: the label moved to frame 8
     assert new == {}
-
-
-def test_rows_without_size():
-    assert sg.rows_without_size({0: [(1, 2, 0.5, 3.0)], 1: []}) == 0
-    assert sg.rows_without_size({0: [(1, 2, 0.5), (1, 2, 0.5, None)]}) == 2
 
 
 # ---- recipe rule on integer counts ------------------------------------------------------------
@@ -325,9 +375,13 @@ def test_strictly_better_edges():
         sg.strictly_better(1, 0, 1, 1)
 
 
-def test_frames_digest_is_a_set_digest():
-    assert sg.frames_digest([3, 1, 2]) == sg.frames_digest([1, 2, 3, 3])
-    assert sg.frames_digest([1, 2]) != sg.frames_digest([1, 2, 3])
+def test_label_rows_digest_covers_frames_and_coordinates():
+    a = [(3, 1.0, 2.0), (1, 5.0, 6.0)]
+    assert sg.label_rows_digest(a) == sg.label_rows_digest(list(reversed(a)))
+    assert sg.label_rows_digest(a) != sg.label_rows_digest(a[:1])
+    assert sg.label_rows_digest(a) != sg.label_rows_digest(
+        [(3, 1.0, 2.5), (1, 5.0, 6.0)]
+    )
 
 
 def test_write_json_atomic(tmp_path):
@@ -335,3 +389,92 @@ def test_write_json_atomic(tmp_path):
     sg.write_json_atomic(p, {"a": 1})
     assert json.loads(p.read_text()) == {"a": 1}
     assert not (tmp_path / "x.json.tmp").exists()
+
+
+# ---- build_selector_labels --human-only end to end --------------------------------------------
+
+
+def _game(tmp_path, gid, dump_gid, ef):
+    poly = np.concatenate(
+        [
+            np.column_stack([np.linspace(100.0, 1900.0, 5), np.full(5, 1000.0)]),
+            np.column_stack([np.linspace(1600.0, 400.0, 5), np.full(5, 200.0)]),
+        ]
+    ).tolist()
+    gd = tmp_path / "game"
+    gd.mkdir(exist_ok=True)
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": gid,
+                "field_polygon": poly,
+                "segments": [{"seg": "s0", "global_offset": 0}],
+            }
+        )
+    )
+    rows = [
+        {"seg": "s0", "f": 8, "a": "ball", "p": [1000.0, 900.0], "src": "human"},
+        {"seg": "s0", "f": 16, "a": "ball", "p": [1000.0, 900.0], "src": "human"},
+        {"seg": "s0", "f": 24, "a": "ball", "p": [1000.0, 900.0], "src": "model"},
+    ]
+    (gd / "ball_labels.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    dump = tmp_path / "cands.pkl"
+    dump.write_bytes(
+        pickle.dumps(
+            {
+                "game_id": dump_gid,
+                "polygon": poly,
+                "ef": ef,
+                "cands": {g: [(1000.0, 900.0, 0.9, 4.0)] for g in ef},
+            }
+        )
+    )
+    return gd, dump
+
+
+def _build(monkeypatch, gd, dump, out):
+    from training.cli import build_selector_labels
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "b",
+            "--dump",
+            str(dump),
+            "--game-dir",
+            str(gd),
+            "--out",
+            str(out),
+            "--human-only",
+        ],
+    )
+    build_selector_labels.main()
+
+
+def test_builder_binds_labels_to_the_dump(tmp_path, monkeypatch):
+    gd, dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 16])
+    out = tmp_path / "labels.json"
+    _build(monkeypatch, gd, dump, out)
+    p = json.loads(out.read_text())
+    assert p["game_id"] == ALLOW[0] and p["dump_sha256"] == sg.sha256_file(dump)
+    assert p["params"]["human_only"] is True
+    assert len(p["labels"]) == 2  # the model-sourced row at frame 24 is not a label
+    assert sg.check_label_payload(p, dump, human_only=True, dump_game_id=ALLOW[0]) == []
+
+
+def test_builder_refuses_a_dump_of_another_game(tmp_path, monkeypatch):
+    gd, dump = _game(tmp_path, ALLOW[0], ALLOW[1], [8, 16])
+    with pytest.raises(SystemExit, match="is of"):
+        _build(monkeypatch, gd, dump, tmp_path / "labels.json")
+
+
+def test_builder_refuses_a_dump_off_the_labelled_frames(tmp_path, monkeypatch):
+    gd, dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 12])  # frame 16 missing
+    with pytest.raises(SystemExit, match="not in the dump"):
+        _build(monkeypatch, gd, dump, tmp_path / "labels.json")
+
+
+def test_builder_refuses_a_gate_game(tmp_path, monkeypatch):
+    gd, dump = _game(tmp_path, NIA, NIA, [8, 16])
+    with pytest.raises(SystemExit, match="release-gate"):
+        _build(monkeypatch, gd, dump, tmp_path / "labels.json")
