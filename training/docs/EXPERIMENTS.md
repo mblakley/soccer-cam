@@ -64,7 +64,8 @@ top-1 -.583. B beats D decisively on SPC-18k (ceiling +.145, top-1 +.233).
 
 **Why B goes to the release gate anyway (Orchestrator, 2026-12-05).** The referee's rules were
 written for promoting one detector over another on detector rows. The release gate (DECISIONS
-2026-12-04: rendered in-frame share of active play, 90% on the Wilson lower bound) now decides
+2026-12-04: rendered in-frame share of active play, 90% on the pooled point estimate, as
+confirmed in DECISIONS 2026-12-05; this line first said the Wilson lower bound) now decides
 what ships. A 1.8-point ceiling dip within noise (8 against 17 events) does not outweigh an
 18-65 point top-1 gain. The verdict is recorded here and not overridden silently.
 
@@ -265,6 +266,14 @@ frozen primary arm is B's gate verdict, and the other is reported alongside. Run
 fitted on their own candidates on the same fit games' active play. It runs only if the fallback
 is needed.
 
+**Amendment (2026-12-05 ~19:30, before any result of this experiment exists; Mark, via the
+Orchestrator).** Mark 2026-12-05: the release model must be clean end to end for signing; v7 was
+not trained on clean labels. **B's gate arm is therefore B_selB, whatever the comparison shows.**
+The choice rule above no longer picks the arm. The folds still run, and their pooled rows and the
+pick the original rule would have made go into `choice.json` (`original_rule_pick`), for
+information only. B_cal's gate rows are scored for information only and cannot pass. `b_arm.py
+choose` writes `"primary": "B_selB"`. Recorded in DECISIONS 2026-12-05.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 
@@ -293,7 +302,9 @@ only, the same detections; queue item 014) and scored like every gate model. **S
 selector is compared with B_cal + v7 on held-out training games, and that rule picks B's gate
 arm before any gate score exists. The adopt rule below was the original wording:
 **Adopt** this selector with B if its pooled in-frame share is at least B with v7's. The pooled Wilson lower bound against
-0.90 decides whether B_selB passes the gate, as for any model. `kill_test_selector`'s held-out rows
+0.90 decides whether B_selB passes the gate, as for any model. **Amended 2026-12-05 (Mark):** B_selB
+is B's gate arm (EXP-BALL-79's amendment). It passes when its pooled in-frame point estimate over the
+three gate games is at least 0.90 (DECISIONS 2026-12-05); the Wilson interval is reported only. `kill_test_selector`'s held-out rows
 are reported as diagnostics only. If it loses, B ships with v7 only if B with v7 passes. v7's
 labelling provenance is then recorded as a known gap, as in EXP-BALL-73.
 

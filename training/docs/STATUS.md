@@ -1,6 +1,46 @@
 # Current Status
 
-*Last updated: 2026-12-05 19:15 — release gate: measured schedule, labeller back up, 0 of 600 truth labels; EXP-BALL-75 low-resolution pass queued last; EXP-DEV-5.*
+*Last updated: 2026-12-05 19:40 — release gate: pass on the pooled point estimate, B's arm is B_selB (Mark); B's provenance traced; measured schedule; 0 of 600 truth labels.*
+
+## 2026-12-05 19:40 — Release gate: Mark's two decisions are in force; B's provenance is traced
+
+- **Pass rule (DECISIONS 2026-12-05).** A model passes on its pooled in-frame point estimate over
+  the three games: k/n >= 0.90. `gate_score.py` was changed to match and restarted at 19:14. The
+  Wilson 95% interval is still logged, for information. This replaces the "Wilson lower bound"
+  wording below and in EXP-BALL-78.
+- **B's gate arm is B_selB** (EXP-BALL-79 amendment, DECISIONS 2026-12-05). `b_arm.py choose`
+  writes `"primary": "B_selB"`, and records the original tie rule's pick for information only.
+  B_cal (v7, not clean end to end) and B raw + v7 are scored for information. The scorer never
+  writes PASS for them, so they cannot skip arm A.
+- **B's provenance, labels to checkpoint (checked on the server 2026-12-05):**
+  1. **Labels.**
+     - Each game's `ball_labels.jsonl` rows with `src: human`. The 549 model-sourced rows in the
+       same files (any other `src`) are filtered out by `--human-src human`.
+     - Plus 512 linked labels in `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` (directory sha256
+       prefix 35bdfe3852c42314), all `src: human`. Each was placed or confirmed by Mark in the
+       2026-12-04 reviews (LABELING_LOG: 386 + 175 verdicts). Public pretrained open-vocabulary
+       detectors only proposed the hints he judged. Hints he rejected or moved were not kept as
+       proposed.
+     - `--direct-labels` uses those labels as they are, with no tracker pass. A game with no file
+       in the labels directory is dropped, never filled from another source
+       (`build_reference_label_dataset.game_config`).
+  2. **Training tiles** (`cleanlab/tiles_link`, `detr_arms tiles`).
+     - Every annotation was traced back to a label: 2,585 train (2,073 human ball labels + 512
+       reviewed linked labels) and 416 validation (human).
+     - All 3,001 match a human-sourced label at the same game and frame within 0.2 px; 0 are
+       unmatched.
+     - Annotation file sha256 prefixes: train b7c9daebcdd4293c, valid f5344f5568b4c2c8.
+  3. **Checkpoint.**
+     - `detr_arms train-rfdetr --tiles tiles_link`, fine-tuned from the public pretrained
+       RF-DETR Small weights (the library's default; no other init).
+     - Stage 1 `gate/B_conv` epoch 18 was chosen over stage 2 and chain 2's B by val EMA
+       mAP50-95 and copied to `gate/B_final` (sha256 prefix DD4B2C01F09D0CB9, identical to
+       B_conv's).
+     - Exported to `gate/models/B.onnx` (0207B0C170C69EFB).
+  4. **Selector.** B_selB's selector is trained only on human labels (EXP-BALL-78, `selB_run.py`:
+     `build_selector_labels --human-only`) on B's candidates. It is not built yet; `b_arm_choose`
+     builds it the evening of 12-06.
+
 
 ## 2026-12-05 19:15 — Release gate: measured schedule; the truth labels are the only thing the verdict waits on
 
@@ -22,15 +62,12 @@
 - **Truth labels: 0 of 600.** The scorer needs 200 labels on each gate game's
   `render_gate_truth` set. They hold up no GPU work, only the verdict. The B (raw + v7) row,
   known-invalid, can be scored from about 04:00 on 12-06 once Spencerport is labelled. B's
-  verdict (B_cal and B_selB, all three games) can be computed from about 12:30 on 12-08. If B
+  verdict (B_selB, all three games) can be computed from about 12:30 on 12-08. If B
   passes but the labels are not in by about 11:00 on 12-09, arm A's ~20 GPU-h run starts anyway,
   because its skip reads the PASS flag.
 - **The far-ball labeller was down** from about 19:56 on 12-04 (its scheduled task had been
   stopped). Restarted 19:07 on 12-05 on port 8642. All three truth sets load and serve frames.
-- **Open question on the pass rule.** DECISIONS 2026-12-04 says "Pass = pooled point estimate
-  >= 90%". The scorer (`gate_score.py`), this file and EXP-BALL-78 use the pooled Wilson 95% lower
-  bound >= 0.90, which is stricter (with about 600 scored frames it needs about 92% in frame). The scorer logs in-frame
-  k/n and the lower bound for every model. Which one decides is raised with Mark.
+- **Pass rule:** settled by Mark on 12-05, see the entry above.
 
 ## 2026-12-05 — Ball-detector speed: a low-resolution proposal pass queued (EXP-BALL-75)
 
@@ -135,8 +172,9 @@
   Spencerport frames it matches B's own predict within 3 px on every top-5 candidate.
 - **Scoring is a separate CPU task.** Every 10 minutes it scores each model and game whose chain
   output and 200 labels both exist, and logs per-game and pooled results. Every chain's outputs
-  stay on disk, so a score never needs a GPU re-run. If the champion's pooled Wilson lower bound
+  stay on disk, so a score never needs a GPU re-run. If a selectable model's pooled in-frame share
   over the three games reaches 0.90, the scorer marks it passed; arm A's gate run is then skipped.
+  (This said "Wilson lower bound" until 2026-12-05; see DECISIONS 2026-12-05.)
 - **Setup finding:** in the chain venv, onnxruntime's CUDA provider needs CUDA 12 and cuDNN 9 DLLs on
   PATH. Without them `ball_detect` silently ran on the CPU (8.7 s per detected frame on a test clip).
   The runs put torch's bundled DLLs (cuDNN 9.10) on PATH: 0.95 s per tile on CUDA against 1.75 s on

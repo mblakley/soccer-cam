@@ -79,6 +79,28 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-05: Release gate: pass on the pooled point estimate; B's gate arm is B_selB, clean end to end (Mark)
+
+**Pass rule.** The 2026-12-04 gate stands as written: a model passes when its pooled in-frame
+share over the three gate games (k/n, the point estimate) is at least 90%. The gate scorer had
+used the pooled Wilson 95% lower bound instead, which is stricter (about 92% at 600 frames). It now
+writes `PASS_<model>` on the point estimate. The Wilson interval is still logged, for information
+only.
+
+**B's gate arm.** The release model must be clean end to end, because that is what its signing
+attests. Selector v7 was not trained on clean labels (EXP-BALL-73, EXP-BALL-78), so B_cal (B's
+scores mapped onto the current model's scale, then v7) cannot ship. **B's gate arm is B_selB**:
+B's detections with the selector trained only on human labels on B's candidates (EXP-BALL-78).
+EXP-BALL-79's choice rule is overridden before any of its results exist. Its folds still run and
+are reported, and B_cal's gate rows are still scored, for information only. Neither B_cal nor B
+raw + v7 can pass: the scorer writes no PASS flag for them, so neither can skip arm A's run.
+
+**B's provenance (verified 2026-12-05, recorded in STATUS).** Every annotation in B's training and
+validation tiles matches a human-sourced label: 3,001 of 3,001, none unmatched. The checkpoint was
+fine-tuned from the public pretrained RF-DETR Small weights.
+
+---
+
 ## 2026-12-04: Ship requirement for the ball model: a 90-minute game processed overnight on a laptop without a dedicated GPU, or a recent phone or tablet (Mark)
 
 **Mark's words:** "Ideally I want to be able to run on a laptop without a dedicated GPU, or a
