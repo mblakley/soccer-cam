@@ -627,6 +627,8 @@ def verify_a_problems() -> list[str]:
     if r.get("lineage") != dd.CLEAN:
         # trained before a lineage bump: its labels may hold what the bump excludes
         probs.append(f"published under lineage {r.get('lineage')!r}, not {dd.CLEAN}")
+    if r.get("excluded_targets_sha256") != dd.default_exclusions().sha256:
+        probs.append("published under another exclusion list than the current one")
     # only the canonical files count: 052's gate_run reads a_selector(), and the staged export
     # must be this run's own (a record naming any two matching files proves nothing)
     run_id = str(r.get("run_id") or "")
@@ -691,6 +693,9 @@ def _rebuild_a() -> None:
             "checkpoint_sha256": ckpt_sha(),
             # the label lineage A's selector was trained under (the trainer requires dd.CLEAN)
             "lineage": dd.CLEAN,
+            # the exclusion list its labels went through: a list change that does not bump the
+            # lineage still makes this publication stale (Codex round 4 (2))
+            "excluded_targets_sha256": dd.default_exclusions().sha256,
             "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
         },
     )

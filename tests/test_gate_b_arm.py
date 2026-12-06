@@ -1459,3 +1459,26 @@ def test_b_checkpoint_is_pinned_by_digest_in_the_code(arm, selb, monkeypatch, tm
         selb, "B_CKPT_SHA256", hashlib.sha256(b"a replacement").hexdigest()
     )
     assert selb.ckpt_sha() == selb.B_CKPT_SHA256
+
+
+def test_verify_refuses_a_selector_published_under_another_exclusion_list(
+    arm, sela, monkeypatch
+):
+    """Codex round 4 (2): a list change that did not bump the lineage left both publications
+    verifying; they now record the list they went through and refuse another."""
+    from training.data_prep import reference_label_dataset as dd
+
+    _stub_choose(arm, monkeypatch, COUNTS)
+    arm.choose()
+    assert arm.verify_problems() == []
+    rec = _publish_a(sela, monkeypatch)
+    assert sela.verify_a_problems() == []
+    now = dd.default_exclusions()
+    monkeypatch.setattr(
+        dd,
+        "default_exclusions",
+        lambda: SimpleNamespace(sha256="0" * 64, n_targets=now.n_targets),
+    )
+    assert any("another exclusion list" in p for p in arm.verify_problems())
+    assert any("another exclusion list" in p for p in sela.verify_a_problems())
+    assert rec["excluded_targets_sha256"] == now.sha256

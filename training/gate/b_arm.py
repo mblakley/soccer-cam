@@ -715,6 +715,9 @@ def _choose():
         "checkpoint_sha256": ck,
         # the label lineage the selector was trained under (the trainer requires dd.CLEAN)
         "lineage": dd.CLEAN,
+        # the exclusion list its labels went through: a list change that does not bump the
+        # lineage still makes this publication stale (Codex round 4 (2))
+        "excluded_targets_sha256": dd.default_exclusions().sha256,
         "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     sg.write_json_atomic(COMPLETE, record)
@@ -765,6 +768,8 @@ def verify_problems() -> list[str]:
     if r.get("lineage") != dd.CLEAN:
         # trained before a lineage bump: its labels may hold what the bump excludes
         probs.append(f"published under lineage {r.get('lineage')!r}, not {dd.CLEAN}")
+    if r.get("excluded_targets_sha256") != dd.default_exclusions().sha256:
+        probs.append("published under another exclusion list than the current one")
     run_dir = Path(r.get("run_dir", ""))
     if not run_dir.is_dir() or run_dir.name != r.get("run_id"):
         probs.append(f"run dir {r.get('run_dir')} missing or not run {r.get('run_id')}")
