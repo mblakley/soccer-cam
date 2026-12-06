@@ -18,6 +18,13 @@ import pytest
 from video_grouper.inference import providers
 from video_grouper.inference import providers as providers_mod
 
+
+def _name(entry) -> str:
+    """The provider name of a ``session_providers`` entry (a name, or a
+    ``(name, options)`` pair)."""
+    return entry if isinstance(entry, str) else entry[0]
+
+
 CUDA, DML, CPU = "CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"
 DIRECTML_BUILD = [DML, CPU]
 CUDA_BUILD = ["TensorrtExecutionProvider", CUDA, CPU]
@@ -38,7 +45,7 @@ BOTH = [CUDA, DML, CPU]
 )
 def test_session_providers(available, use_gpu, expected):
     entries = providers.session_providers(available, use_gpu)
-    assert [providers.provider_name(e) for e in entries] == expected
+    assert [_name(e) for e in entries] == expected
 
 
 def test_directml_asks_for_the_high_performance_hardware_gpu():
@@ -77,7 +84,7 @@ def _fake_ort(monkeypatch, module, available):
 
     class _Session:
         def __init__(self, _path, providers, **_kw):
-            names = [providers_mod.provider_name(p) for p in providers]
+            names = [_name(p) for p in providers]
             calls.append(names)
             self._providers = [p for p in names if p in available] or [CPU]
 
@@ -104,9 +111,7 @@ def test_every_model_path_asks_for_the_builds_gpu(monkeypatch, available, gpu):
     fake = MagicMock()
     fake.get_available_providers = lambda: available
     monkeypatch.setattr(secure_loader, "_onnxruntime", lambda: fake)
-    calls.append(
-        [providers.provider_name(p) for p in secure_loader._select_providers()]
-    )
+    calls.append([_name(p) for p in secure_loader._select_providers()])
 
     assert calls == [[gpu, CPU]] * 4
 
@@ -277,7 +282,9 @@ def test_phase_sessions_never_run_concurrently(monkeypatch):
                 state["max"] = max(state["max"], state["active"])
                 if state["active"] > 1:
                     contended.set()
-            assert contended.wait(60)  # set at once, by the other thread
+            # Set at once by the other thread; bounded only so a broken lock
+            # fails the test instead of hanging it.
+            assert contended.wait(5)
             with guard:
                 state["active"] -= 1
             return [np.zeros((1, 0, 6), np.float32)]
@@ -291,7 +298,8 @@ def test_phase_sessions_never_run_concurrently(monkeypatch):
     for t in threads:
         t.start()
     for t in threads:
-        t.join()
+        t.join(10)
+    assert not any(t.is_alive() for t in threads)
     assert state["max"] == 1
 
 
@@ -442,10 +450,8 @@ def test_licensed_models_honour_device_cpu(monkeypatch):
     fake = MagicMock()
     fake.get_available_providers = lambda: DIRECTML_BUILD
     monkeypatch.setattr(secure_loader, "_onnxruntime", lambda: fake)
-    assert [
-        providers.provider_name(p) for p in secure_loader._select_providers(False)
-    ] == [CPU]
-    assert [providers.provider_name(p) for p in secure_loader._select_providers()] == [
+    assert [_name(p) for p in secure_loader._select_providers(False)] == [CPU]
+    assert [_name(p) for p in secure_loader._select_providers()] == [
         DML,
         CPU,
     ]
@@ -584,3 +590,133 @@ async def test_a_fallback_alert_is_sent_per_cause(monkeypatch, tmp_path):
     for cause in ("not_started", "reset_during_run", "reset_during_run"):
         await gpu_fallback.report(ctx, "phase", {**base, "cause": cause}, "rec")
     assert len(sent) == 2
+
+
+def _fallback_ctx(tmp_path, notify):
+    from video_grouper.pipeline.base import StepContext
+
+    return StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+
+
+_FALLBACK = {
+    "gpu_fallback": True,
+    "cause": "not_started",
+    "requested_gpu": [DML],
+    "providers": [CPU],
+}
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_alert_is_sent_again_on_the_next_run(monkeypatch, tmp_path):
+    """Cancelled mid-send (a shutdown, or the step's task): the cause is not
+    marked as alerted, so the next recording with it sends the alert."""
+    import asyncio
+
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    started = asyncio.Event()
+    sent = []
+
+    async def stuck(title, message):
+        started.set()
+        await asyncio.Event().wait()  # until cancelled
+
+    task = asyncio.create_task(
+        gpu_fallback.report(_fallback_ctx(tmp_path, stuck), "phase", _FALLBACK, "a")
+    )
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    async def notify(title, message):
+        sent.append(title)
+        return True
+
+    await gpu_fallback.report(_fallback_ctx(tmp_path, notify), "phase", _FALLBACK, "b")
+    assert sent == ["Phase detection is running on the CPU"]
+
+
+@pytest.mark.asyncio
+async def test_an_alert_that_never_completes_is_given_up(monkeypatch, tmp_path):
+    """A server that keeps the request alive (trickling its answer) does not
+    hold the step: the whole alert is bounded, and a later run tries again."""
+    import asyncio
+
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    monkeypatch.setattr(gpu_fallback, "ALERT_TIMEOUT_SECONDS", 0.01)
+    chunks = []
+
+    async def trickling(title, message):
+        while True:  # each chunk well inside a per-read timeout
+            chunks.append(1)
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(
+        gpu_fallback.report(
+            _fallback_ctx(tmp_path, trickling), "phase", _FALLBACK, "a"
+        ),
+        5,  # only so the old code fails instead of hanging the suite
+    )
+    assert chunks
+    sent = []
+
+    async def notify(title, message):
+        sent.append(title)
+        return True
+
+    await gpu_fallback.report(_fallback_ctx(tmp_path, notify), "phase", _FALLBACK, "b")
+    assert sent == ["Phase detection is running on the CPU"]
+
+
+@pytest.mark.parametrize("raise_on_run", [False, True])
+def test_a_failed_cpu_rebuild_neither_hides_the_error_nor_stays_cached(
+    monkeypatch, raise_on_run
+):
+    """After a GPU failure ONNX Runtime clears the session's providers before it
+    rebuilds it on the CPU; if the rebuild fails too, ``get_providers()`` is
+    ``None``. That is a fallback, the session is dropped, and the run's own
+    error (if any) is what the caller sees."""
+    import numpy as np
+
+    from video_grouper.inference import phase_detector
+
+    shared = _switching_session([DML, CPU], [DML, CPU], raise_on_run=raise_on_run)
+    real_get = shared.get_providers
+    monkeypatch.setattr(
+        phase_detector.ort, "get_available_providers", lambda: DIRECTML_BUILD
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: shared)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    run: dict = {}
+    token = phase_detector._RUN.set(run)
+    try:
+        s = phase_detector.sess("person.onnx")
+        assert real_get() == [DML, CPU]
+        shared.get_providers = lambda: None  # the failed rebuild
+        frame = np.zeros((64, 128, 3), np.uint8)
+        if raise_on_run:
+            with pytest.raises(RuntimeError, match="provider failed"):
+                phase_detector.persons(frame, s)
+        else:
+            phase_detector.persons(frame, s)
+    finally:
+        phase_detector._RUN.reset(token)
+    assert phase_detector.execution_of(run)["gpu_fallback"] is True
+    assert phase_detector._SESS_CACHE == {}
+
+
+def test_a_field_session_whose_cpu_rebuild_failed_is_a_fallback(monkeypatch):
+    from video_grouper.inference import providers as prov
+
+    class Broken:
+        def get_providers(self):
+            return None
+
+    status = prov.session_status("field outline", Broken(), DIRECTML_BUILD)
+    assert status["gpu_fallback"] is True and status["providers"] == []

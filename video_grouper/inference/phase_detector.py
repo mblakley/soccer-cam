@@ -36,7 +36,11 @@ import numpy as np
 import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
-from video_grouper.inference.providers import session_providers, session_status
+from video_grouper.inference.providers import (
+    active_providers,
+    session_providers,
+    session_status,
+)
 
 disable_ort_telemetry(ort)
 
@@ -227,7 +231,7 @@ def _check_after_run(session, raised: bool = False) -> None:
     info = _SESS_INFO.get(session)
     if info is None:  # not a session made by ``sess``
         return
-    changed = list(session.get_providers()) != info["status"]["providers"]
+    changed = active_providers(session) != info["status"]["providers"]
     placement = info["status"].get("placement")
     if info.get("opts") is not None:
         from video_grouper.inference.ball_detector import (
@@ -263,6 +267,28 @@ def _check_after_run(session, raised: bool = False) -> None:
             if cached is session:
                 del _SESS_CACHE[path]
     _note_run(session)
+
+
+def _release_if_never_run(session) -> None:
+    """A session made for this call that never ran (the video could not be read,
+    or was too short to sample) still holds its profiling trace folder: it is
+    ended, its folder deleted, and the session dropped from the cache, so the
+    next recording makes a fresh one that reads its placement as usual."""
+    with _SESS_LOCK:
+        info = _SESS_INFO.get(session)
+        if info is None or info.get("opts") is None:
+            return  # ran (its trace was read) or never profiled
+        from video_grouper.inference.ball_detector import discard_placement_trace
+
+        try:
+            session.end_profiling()
+        except Exception:  # noqa: BLE001 - only cleanup
+            pass
+        discard_placement_trace(info["opts"])
+        info["opts"] = None
+        for path, cached in list(_SESS_CACHE.items()):
+            if cached is session:
+                del _SESS_CACHE[path]
 
 
 # ---------- player-on-field curve ----------
@@ -657,7 +683,10 @@ def compute_signals(
             "or install the bundled model (an un-pulled Git LFS pointer counts as missing)"
         )
     session = sess(model_path)
-    ts, cnt, dur = player_curve(video_path, polyf, rot, step, session)
+    try:
+        ts, cnt, dur = player_curve(video_path, polyf, rot, step, session)
+    finally:
+        _release_if_never_run(session)
     blasts, multis, sr, blast_loud = whistle_blasts(video_path)
     ball_ev, bcenter = ball_restarts(base, gj, poly_src)
     return {

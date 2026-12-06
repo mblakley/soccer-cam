@@ -916,3 +916,70 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
     )
     assert await step.run(m, StepContext(group, None, tmp_path))
     assert seen == [None, False]
+
+
+def test_detect_reports_a_fallback_seen_before_the_run_raised(tmp_path, monkeypatch):
+    """ONNX Runtime moved the session to the CPU, then the run failed before the
+    first progress report: the fallback is still reported, and the run's own
+    error is the one raised."""
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    sess = _ProfiledSession([CUDA, CPU])
+
+    def reset_then_fail(*a, **k):
+        sess.providers = [CPU]
+        raise RuntimeError("decode failed")
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", reset_then_fail)
+    seen: list = []
+    with pytest.raises(RuntimeError, match="decode failed"):
+        _run_detect(ball_detect, tmp_path, sess, seen.append)
+    assert [s["gpu_fallback"] for s in seen] == [True]
+
+
+def test_detect_does_not_report_a_failed_run_on_the_gpu(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import ball_detect
+
+    bd = _gpu_build(monkeypatch)
+    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    sess = _ProfiledSession([CUDA, CPU])
+
+    def fail(*a, **k):
+        raise RuntimeError("decode failed")
+
+    monkeypatch.setattr(ball_detect, "detect_video_candidates", fail)
+    seen: list = []
+    with pytest.raises(RuntimeError, match="decode failed"):
+        _run_detect(ball_detect, tmp_path, sess, seen.append)
+    assert seen == []
+
+
+def test_the_placement_rule_is_a_node_count(monkeypatch):
+    """The threshold counts nodes, not work (``providers.MAX_CPU_COMPUTE_SHARE``):
+    both known edges are pinned here so a change to the rule is deliberate."""
+    bd = _gpu_build(monkeypatch, available=(DML, CPU))
+    session = _ProvidersSession([DML, CPU])
+    # Most of the work in CPU operators the count leaves out (say GridSample),
+    # beside one GPU node: not flagged.
+    heavy_uncounted_cpu = _placement({DML: 1, CPU: 6}, 0)
+    assert (
+        bd.execution_status(session, placement=heavy_uncounted_cpu)["gpu_fallback"]
+        is False
+    )
+    # Two small CPU convolutions beside one large fused GPU partition: flagged.
+    small_cpu_beside_fused_gpu = _placement({DML: 1, CPU: 2}, 2)
+    assert (
+        bd.execution_status(session, placement=small_cpu_beside_fused_gpu)[
+            "gpu_fallback"
+        ]
+        is True
+    )
+    # Exactly half is not more than half.
+    assert (
+        bd.execution_status(session, placement=_placement({DML: 2, CPU: 2}, 2))[
+            "gpu_fallback"
+        ]
+        is False
+    )

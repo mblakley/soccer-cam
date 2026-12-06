@@ -96,11 +96,6 @@ def session_providers(
     return [*gpu, CPU_PROVIDER]
 
 
-def provider_name(entry: ProviderEntry) -> str:
-    """The provider name of a :func:`session_providers` entry."""
-    return entry if isinstance(entry, str) else entry[0]
-
-
 def runtime_report() -> dict:
     """What the installed ONNX Runtime offers, for the bundle check in CI (run
     inside the frozen service, ``SoccerCamService.exe --onnx-runtime-report``):
@@ -129,9 +124,25 @@ def runtime_report() -> dict:
 
 
 # A GPU run with more than this share of its compute nodes on the CPU is reported
-# as a fallback, for every model. Every node on a GPU provider counts as compute:
-# providers fuse whole partitions into one node.
+# as a fallback, for every model. A node-count heuristic, not a measure of time
+# or work: on the CPU only compute operators count (shape and copy nodes are left
+# out), and every node on a GPU provider counts, as one, since providers fuse
+# whole partitions into one node. So a model whose few CPU nodes do most of the
+# work beside a GPU node can pass, and a few small CPU nodes beside one large
+# fused GPU partition can be flagged. It catches the case it is for: a GPU
+# provider that is registered but runs nothing, or almost nothing.
 MAX_CPU_COMPUTE_SHARE = 0.5
+
+
+def active_providers(session: Any) -> list[str]:
+    """``session.get_providers()``, never raising. After a GPU failure ONNX
+    Runtime clears the session's providers before it rebuilds it on the CPU; if
+    that rebuild fails too, ``get_providers()`` returns ``None``. That reads as
+    no provider (a fallback), so the caller's own error is not hidden."""
+    try:
+        return list(session.get_providers() or ())
+    except Exception:  # noqa: BLE001 - a broken session has no providers
+        return []
 
 
 def nodes_on_cpu(placement: dict | None, requested: Sequence[str]) -> bool:
@@ -172,7 +183,7 @@ def session_status(
     ``nodes_on_cpu``.
     """
     requested = gpu_providers(available) if use_gpu else []
-    active = list(session.get_providers())
+    active = active_providers(session)
     note = fallback_note(model, session, available, use_gpu)
     cause = None
     if note:
@@ -215,7 +226,7 @@ def fallback_note(
     """
     if not use_gpu:
         return None
-    active = list(session.get_providers())
+    active = active_providers(session)
     wanted = gpu_providers(available)
     if not wanted:
         return (

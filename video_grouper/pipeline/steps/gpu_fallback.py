@@ -9,6 +9,7 @@ one alert per cause per process.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _alerted: set[tuple] = set()
+# The longest an alert may take, all of it (connect, send, answer).
+ALERT_TIMEOUT_SECONDS = 30.0
 _alerted_lock = threading.Lock()
 
 
@@ -70,14 +73,27 @@ async def alert(
     label = execution_report.MODELS[model]
     sent = False
     try:
+        # Bounded as a whole: a server that trickles its answer must not hold
+        # the step (and its GPU slot) or a shutdown.
         sent = bool(
-            await notify(
-                f"{label[:1].upper()}{label[1:]} is running on the CPU",
-                f"{recording}: {status.get('warning', '')} The dashboard shows the details.",
+            await asyncio.wait_for(
+                notify(
+                    f"{label[:1].upper()}{label[1:]} is running on the CPU",
+                    f"{recording}: {status.get('warning', '')} The dashboard shows the details.",
+                ),
+                ALERT_TIMEOUT_SECONDS,
             )
+        )
+    except TimeoutError:
+        logger.warning(
+            "%s: the CPU fallback alert got no answer in %ss",
+            label,
+            ALERT_TIMEOUT_SECONDS,
         )
     except Exception as e:  # noqa: BLE001 - an alert must not fail the caller
         logger.warning("%s: could not send the CPU fallback alert: %s", label, e)
-    if not sent:
-        with _alerted_lock:
-            _alerted.discard(key)
+    finally:
+        # Not sent (failed, timed out or cancelled): a later run may send it.
+        if not sent:
+            with _alerted_lock:
+                _alerted.discard(key)

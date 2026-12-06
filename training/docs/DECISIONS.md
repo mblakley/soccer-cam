@@ -95,12 +95,22 @@ outline asked only for CUDA and the phase model only for DirectML.
   never started, one ONNX Runtime reset during a run, and one whose nodes ran on the CPU are
   three alerts). As for ball detection, the first inference's node placement is read too: a GPU
   provider can stay registered while most of the compute runs on the CPU, which is a fallback
-  (more than half the compute nodes, the same threshold for every model). A cached phase session
-  that lost its GPU, or whose run raised (a GPU removed or reset under DirectML fails every later
-  run of that session), is dropped, so the next recording gets a fresh one. The phase step
-  writes, saves and pushes its phases first and alerts last (in a `finally`, so a decode that
-  raised is reported too), after it has let go of the game's decode lock: an alert waits on the
-  network, and the step holds neither its phases nor the lock for it.
+  (more than half the compute nodes, the same threshold for every model). That threshold is a
+  node-count heuristic, not a measure of work: CPU shape and copy nodes are left out, and a fused
+  GPU partition counts as one node, so a model whose few uncounted CPU operators do most of the
+  work can pass, and two small CPU nodes beside one large fused GPU partition are flagged. It is
+  for the case seen in practice, a GPU provider that is registered but runs nothing or almost
+  nothing; both edges are pinned by tests. A cached phase session that lost its GPU, or whose
+  run raised (a GPU removed or reset under DirectML fails every later run of that session), is
+  dropped, so the next recording gets a fresh one; so is one whose CPU rebuild failed after a
+  GPU failure (ONNX Runtime then reports no providers at all, read as a fallback, and the run's
+  own error is the one raised), and one made for a video that could not be read or sampled (its
+  profiling folder is deleted). Ball detection reports a fallback seen before a run that then
+  raised. The phase step writes, saves and pushes its phases first and alerts last (in a
+  `finally`, so a decode that raised is reported too), after it has let go of the game's decode
+  lock: an alert waits on the network, and the step holds neither its phases nor the lock for it. An alert is bounded as a whole (30 s: a server
+  that trickles its answer must not hold the step or a shutdown), and one that failed, timed
+  out or was cancelled leaves its cause unmarked, so a later run sends it.
 - **Phase-model inference is serialized.** The cached person-model session is shared by the
   pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
   at a time per session (the CPU provider did not care).
