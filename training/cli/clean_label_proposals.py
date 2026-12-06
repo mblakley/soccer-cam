@@ -754,9 +754,20 @@ def cmd_propose(a) -> None:
         flush=True,
     )
     if not todo:
-        _finish_proposals(out, meta_path, meta, frames, offs)
+        _finish_proposals(out, meta_path, meta, frames, offs, seg_lengths(segs))
         return
-    verifiers = {name: LABELERS[name](a.floor) for name in a.verify_with}
+    placed = ("rfdetr", "dfine")  # the labelers --device applies to
+    verifiers = {
+        name: LABELERS[name](
+            a.floor, **({"device": a.device} if a.device and name in placed else {})
+        )
+        for name in a.verify_with
+    }
+    if a.device and any(name not in placed for name in a.verify_with):
+        raise SystemExit("--device with --verify-with: only rfdetr / dfine verifiers")
+    for name, v in verifiers.items():
+        if a.device:
+            require_device(v, a.device)
     w, h = int(segs[0]["w"]), int(segs[0]["h"])
     rect = field_band_rect(gj["field_polygon"], w, h)
     tl = tiles(rect, a.tile, a.overlap)
@@ -826,7 +837,7 @@ def cmd_propose(a) -> None:
         f"done {n} frames in {time.time() - t0:.0f}s ({len(tl)} tiles/frame)",
         flush=True,
     )
-    _finish_proposals(out, meta_path, meta, frames, offs)
+    _finish_proposals(out, meta_path, meta, frames, offs, seg_lengths(segs))
 
 
 def _resume_key(m: dict) -> dict:
@@ -880,7 +891,14 @@ def _resume_whole_frames(out: Path) -> set[int]:
     return {int(r["_frame"]) for r in parsed[: last + 1] if r and "_frame" in r}
 
 
-def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
+def seg_lengths(segs: list[dict]) -> dict[str, int]:
+    """``{seg: frame count}`` from game.json's segments."""
+    return {s["seg"]: int(s["frames"]) for s in segs}
+
+
+def check_proposal_rows(
+    blob: bytes, frames, offsets: dict[str, int], lengths: dict[str, int] | None = None
+) -> None:
     """Hard-fail unless the dump holds exactly the requested ``frames``: each frame's rows
     (``seg``/``f`` resolving to that frame) followed by ONE ``_frame`` marker whose ``n`` equals
     the rows before it, every requested frame marked once, no other frame, no trailing rows."""
@@ -905,6 +923,13 @@ def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
             seen.add(g)
             pending = []
             continue
+        if lengths is not None and not 0 <= int(r.get("f", -1)) < lengths.get(
+            r.get("seg"), 0
+        ):
+            # a local index past its segment would alias a frame of the next one
+            raise SystemExit(
+                f"line {k}: frame {r.get('f')} is outside segment {r.get('seg')}"
+            )
         if r.get("seg") not in offsets:
             raise SystemExit(f"line {k}: segment {r.get('seg')!r} is not in this game")
         pending.append(offsets[r["seg"]] + int(r["f"]))
@@ -919,13 +944,18 @@ def check_proposal_rows(blob: bytes, frames, offsets: dict[str, int]) -> None:
 
 
 def _finish_proposals(
-    out: Path, meta_path: Path, meta: dict, frames, offsets: dict[str, int]
+    out: Path,
+    meta_path: Path,
+    meta: dict,
+    frames,
+    offsets: dict[str, int],
+    lengths: dict[str, int] | None = None,
 ) -> None:
     """Completion record, written last and atomically; consumers require ``complete``. Checks
     the dump row by row (``check_proposal_rows``) on the same bytes it hashes."""
     blob = out.read_bytes()
     try:
-        check_proposal_rows(blob, frames, offsets)
+        check_proposal_rows(blob, frames, offsets, lengths)
     except SystemExit as e:
         raise SystemExit(f"{out}: {e}") from None
     meta |= {"complete": True, "jsonl_sha256": hashlib.sha256(blob).hexdigest()}
