@@ -1504,10 +1504,13 @@ def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypa
     )
     with pytest.raises(dd.ExcludedTargetError, match="WITHOUT --verdicts"):
         dd.load_confirmed_labels(unchecked, {SEG: 0}, game_id=GAME)
-    # a 0-byte file (the validation game's, detr_arms) supplies no target and needs no record
+    # a 0-byte file supplies no target: accepted only when the caller marks a validation game
+    # (detr_arms); for a training game it is a forgotten link, refused
     empty = tmp_path / "empty.jsonl"
     empty.write_bytes(b"")
-    assert dd.load_confirmed_labels(empty, {SEG: 0}, game_id=GAME) == {}
+    with pytest.raises(dd.ExcludedTargetError, match="validation game"):
+        dd.load_confirmed_labels(empty, {SEG: 0}, game_id=GAME)
+    assert dd.load_confirmed_labels(empty, {SEG: 0}, game_id=GAME, empty_ok=True) == {}
 
 
 # --- review gate round 3 (2026-12-06) -----------------------------------------------------------

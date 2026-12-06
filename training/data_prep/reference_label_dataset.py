@@ -148,6 +148,7 @@ def load_confirmed_labels(
     offsets: dict[str, int],
     exclusions: TargetExclusions | None = None,
     game_id: str | None = None,
+    empty_ok: bool = False,
 ) -> dict[int, list[tuple]]:
     """Linked labels (``clean_label_proposals link --verdicts``) for a ``--direct-labels`` build:
     ``{global_frame: [(x, y, 1.0)]}``. Every row must be backed by a recorded person verdict
@@ -228,8 +229,14 @@ def load_confirmed_labels(
                 )
             g = offsets[o["seg"]] + int(o["f"])
             out[g] = [(float(o["x"]), float(o["y"]), 1.0)]
-    # a file with no lines at all supplies no target (a game used on its person labels only,
-    # e.g. the validation game's empty linked file); one with rows needs the record
+    # a file with no lines at all supplies no target. Only a caller that says so (``empty_ok``:
+    # detr_arms for a validation game) may pass one: for a training game an empty file is a
+    # forgotten link, never silently "no linked labels"
+    if not meta_seen and not empty_ok:
+        raise ExcludedTargetError(
+            f"{jsonl_path}: empty, with no {LINKED_SCHEMA} producer record; re-run link "
+            "--verdicts (an empty file is accepted only for a validation game)"
+        )
     return out
 
 
@@ -1308,7 +1315,13 @@ def build_reference_label_games(
         offsets = seg_offsets(gc["segments"])
         polygon = gc.get("polygon")
         detections = (
-            load_confirmed_labels(gc["detections"], offsets, exclusions, gid)
+            load_confirmed_labels(
+                gc["detections"],
+                offsets,
+                exclusions,
+                gid,
+                empty_ok=bool(gc.get("linked_empty_ok")),
+            )
             if direct
             else load_detections(gc["detections"], offsets)
         )

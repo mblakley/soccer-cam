@@ -199,6 +199,7 @@ def cmd_tiles(a) -> None:
             # a validation game's empty linked file: it is scored on its human GT only, as in
             # B's build; a TRAINING game's file always needs its link record
             link_records[c["game_id"]] = {"empty": True}
+            c["linked_empty_ok"] = True  # the loader refuses an empty file without this
             continue
         rp = Path(str(det) + ".link.json")
         rec = json.loads(rp.read_text(encoding="utf-8")) if rp.is_file() else {}
