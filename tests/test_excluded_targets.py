@@ -2640,3 +2640,34 @@ def test_the_trainer_reads_only_the_checked_index_and_checked_crop_bytes(tmp_pat
     with pytest.raises(SystemExit, match="crop"):
         sv.stage_from(final, tmp_path / "mined")
     assert not list(tmp_path.glob("mined*"))
+
+
+def test_heatmap_training_takes_no_model_targets_and_warm_starts_only_from_clean(
+    tmp_path,
+):
+    # Codex round 8 #5: --person-sidecar made a detector's person boxes loss targets with no
+    # person confirming them; --resume took any checkpoint and recorded none of it
+    from training import train_v4_heatmap as tv
+
+    ok = {"lineage": dd.CLEAN, "excluded_targets": _dump_rec()["excluded_targets"]}
+    tv.require_resumable(ok, "run/best.pt")
+    for bad, why in (
+        (
+            {"model": {}},
+            "not a",
+        ),  # a checkpoint from before lineage (or another trainer)
+        ({**ok, "lineage": "CLEAN"}, "not a"),
+        ({**ok, "excluded_targets": None}, "no exclusion record"),
+        ({}, "not a"),
+    ):
+        with pytest.raises((SystemExit, dd.ExcludedTargetError), match=why):
+            tv.require_resumable(bad, "run/best.pt")
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    assert "--person-sidecar trains on a detector's person boxes" in src
+    assert "rck = torch.load(_io.BytesIO(rblob)" in src  # read once
+    for key in (
+        '"lineage": dd.CLEAN,',
+        '"warm_start": warm_start,',
+        '"excluded_targets": store_summary',
+    ):
+        assert key in src

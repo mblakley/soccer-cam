@@ -71,6 +71,20 @@ def _set_polygon(name: str) -> list:
     return json.loads(Path(DEFAULT_POLY_0527).read_text())["polygon"]
 
 
+def require_resumable(ck, what) -> None:
+    """A warm start only from this trainer's own CLEAN checkpoint, trained under the current
+    exclusion list: an arbitrary checkpoint can carry excluded targets or a model's."""
+    if not isinstance(ck, dict) or ck.get("lineage") != dd.CLEAN:
+        raise SystemExit(
+            f"--resume {what}: not a {dd.CLEAN} checkpoint of this trainer (lineage "
+            f"{ck.get('lineage') if isinstance(ck, dict) else None!r}); refusing to "
+            "warm-start from it"
+        )
+    dd.require_exclusion_record(
+        ck.get("excluded_targets"), f"--resume checkpoint {what}"
+    )
+
+
 def far_label_inputs(far_label_dir, human_crops_from=None) -> dict:
     """Every file a far-label store build reads, by identity (store_versions.file_inputs):
     each set's labels.json and manifest.json (sets reached as the build reaches them,
@@ -653,6 +667,14 @@ def main():
         )
 
     person_on = args.person_sidecar is not None
+    if person_on:
+        # the sidecar's boxes are a detector's (YOLO person) outputs used as loss targets,
+        # with no person confirming them: no model trains on another model's outputs
+        # (DECISIONS 2026-12-05 (g)), and this trainer reads only CLEAN stores
+        raise SystemExit(
+            "--person-sidecar trains on a detector's person boxes no person confirmed; "
+            "refused (DECISIONS 2026-12-05 (g))"
+        )
     if person_on and (dyn_on or far_on):
         raise SystemExit(
             "--person-sidecar cannot combine with --dynamic-sigma/--far-weight yet "
@@ -729,8 +751,22 @@ def main():
     # pre-encoding trainer (guarded by test). The prelude runs in front of the net
     # here AND inside the exported ONNX graph — one module, no train/infer skew.
     eval_model = DetectorWithEncoding(prelude, model)
+    warm_start = None
     if args.resume:
-        rck = torch.load(args.resume, map_location=dev)
+        # read once; the checkpoint must be this trainer's CLEAN output under the current
+        # exclusion list (an arbitrary checkpoint could carry excluded or model targets),
+        # and its identity goes into this run's checkpoint
+        import hashlib as _hashlib  # noqa: PLC0415
+        import io as _io  # noqa: PLC0415
+
+        rblob = Path(args.resume).read_bytes()
+        warm_start = {
+            "path": str(Path(args.resume).resolve()),
+            "sha256": _hashlib.sha256(rblob).hexdigest(),
+        }
+        rck = torch.load(_io.BytesIO(rblob), map_location=dev)
+        del rblob
+        require_resumable(rck, args.resume)
         rck_enc = rck.get("encoding", "gray3") if "model" in rck else "gray3"
         if rck_enc != args.input_encoding:
             raise SystemExit(
@@ -807,6 +843,10 @@ def main():
                     "index_version": tr.index_version,
                     "index_sha": tr.index_sha,
                     "seed": args.seed,
+                    # what it was trained on and from (a later --resume checks these)
+                    "lineage": dd.CLEAN,
+                    "excluded_targets": store_summary.get("excluded_targets"),
+                    "warm_start": warm_start,
                 },
                 runs / "best.pt",
             )
