@@ -461,7 +461,7 @@ def test_server_entry_points_never_sync_the_environment():
                 offenders.append(f"{path.relative_to(root)}:{n}")
     # Commands the tools print or document (repair commands, usage lines): an
     # operator pastes them on the server, so they must not sync either.
-    for pattern in ("*.py", "*.ps1", "*.sh", "*.bat", "*.toml"):
+    for pattern in ("*.py", "*.ps1", "*.sh", "*.bat", "*.toml", "*.yaml", "*.yml"):
         for path in (root / "training").rglob(pattern):
             text = path.read_text(encoding="utf-8", errors="replace")
             for n, line in enumerate(text.splitlines(), 1):

@@ -1,5 +1,5 @@
 # YOLO dataset config for ball detection (ext labels, 5 games)
-# Usage: uv run python -m training.train --data training/configs/ball_dataset_v1.yaml
+# Usage: uv run --no-sync python -m training.train --data training/configs/ball_dataset_v1.yaml
 
 path: F:\training_data\ball_dataset_v1
 train: images/train
