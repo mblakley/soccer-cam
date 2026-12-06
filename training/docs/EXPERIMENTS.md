@@ -4,6 +4,76 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-GATE-SPC-CHECK: is B's first gate score (Spencerport 61/176 = 0.347) real? (2026-12-06)
+
+Information only: the score came from the pre-round-7 gate_score (server gate repo e30c64a0) and
+nothing below was tuned on, or will feed back into, any gate truth set. Read-only runs on the
+existing chain outputs; per-frame data kept with the steward's run notes, not in the repo.
+
+**Scorer.** No error. Clicks and the output outline are both in source pixels (7680x2160,
+rotation 0); in/out recomputed with the scorer's own code matched the score file on 9/9 drawn
+frames; detection candidates near the clicks peak within +-3 frames of the expected global->local
+mapping (g - g_offset, the renderer's own indexing) and fall to about a third at shifts of 32-200;
+the "out" frames really show the camera elsewhere.
+
+**Where the 115 misses come from.**
+
+| Class (definition) | Frames |
+|---|---|
+| Selection: a candidate within 60 px of the click, trajectory more than 150 px away | 87 |
+| Detection: no candidate within 60 px of the click | 28 |
+| Planning: trajectory on the ball, camera elsewhere | 0 |
+
+The selection misses are not teleports. Over the 1 s before each miss, the selected track's
+fastest per-frame step has a median of 0.07 m per source frame. Only 3 exceed 1.5 m per frame
+(none exceed the tracker's 2.5). No stride-4 step is over 30 m, and no re-acquisition jumps more
+than 60 m. Instead the track sits on a near-static object a median 86.6 m from the ball
+(p25 68.9 m). Player positions are not in the chain outputs, so distance from the players was not
+measured.
+
+**The field polygon as an in-field test.** 80 of the 176 scored ball clicks lie outside the
+game.json field polygon (47 by more than 30 px). Drawn on the frames, the polygon is aligned:
+its near corners sit on the corner flags and the camera does not move. But it is 10 points with
+straight edges on a fisheye panorama. The real end lines and far touchline bow outward, so both
+goal mouths and part of the far side fall outside it. Examples:
+
+- In-play balls outside: a ball at the left goal mouth (-66 px), a scramble at the right post
+  (-13 px), the keeper's hands (-29 px), a ground ball on the far-left pitch (-41 px).
+- Genuinely aerial: one ball high in the sky (-457 px).
+
+So the stored polygon cannot be a hard in-field rule. The selector's "off-field" counts against
+it (selected point outside on 65 of the 87 selection misses, and also on 23 of the 61 in-frames)
+are weak evidence for the same reason.
+
+**Constraints in the shipped selection stack** (ball_select + ball_tracker; behaviour identical
+at e30c64a0 and current main):
+
+- Learned selector with an `infield` signed-distance feature.
+- Out-of-bounds pin `oob_w=2.0`. The hard off-field gate `offfield_gate` is off.
+- Speed-priced transitions: `ball_vmax_mpf=2.5` plus depth noise; hops beyond 3x are forbidden.
+- `static_w=2.0` static-persistence penalty and the aerial bridge.
+- Re-acquisition: soft cost beyond 6 m, hard cap 60 m.
+- Kalman smoother.
+- The player-density prior (`action_density_prior`) exists but is not wired into `ball_select`.
+- The planner has no in-field or speed rule of its own.
+
+**Render finding (separate from the gate metric; customers see it).** The product renderer's own
+warp (`render._warp_frame`, cv2 backend, set up as `_render_video` does) shows black wedges where
+the view leaves the panorama. On frames 79379, 78367 and 4411 they cover 22%, 18% and 20% of the
+output. Over every 50th frame of both halves (818 each):
+
+| Black share of the output | Frames |
+|---|---|
+| median | 16-17% |
+| more than 1% | 91% |
+| more than 10% | 65-68% |
+| more than 25% | 7% |
+
+Cause: the yaw limits (field lateral extent plus 8 degrees, clamped to half the source HFOV)
+reach +-90 degrees here, and at large yaw the cylindrical view's corners map outside the source.
+The planner's command x is outside 0..7680 on 4727 (h1) and 2221 (h2) frames. Not fixed here; it
+needs its own change with a comparison video.
+
 ## EXP-PROV-4: did arm A or B train on a negative a model placed? (2026-12-06)
 
 **Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
