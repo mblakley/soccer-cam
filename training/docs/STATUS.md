@@ -12,8 +12,8 @@ lapse. On this side (updated 2026-12-06):
 - **The poll lists this install's own unfinished reels** (`include_claimed`), and the persisted
   queue re-runs one that was in progress.
 - **A render receipt** (`highlights/receipts/<reel id>.json`) is keyed by the render: the clips,
-  their offsets, the kind of source and the renderer version (`RENDER_VERSION`), not the sources'
-  times. It makes a resumed run report an upload Team Tech Tools never recorded instead of
+  their offsets, each source's content (its size and a hash of 1 MiB at its start, middle and end)
+  and the renderer version (`RENDER_VERSION`), not the sources' names or times. It makes a resumed run report an upload Team Tech Tools never recorded instead of
   uploading again, and upload a cut still on disk instead of cutting again.
   - **The YouTube upload session** is saved in it once YouTube opens the session and before any
     byte is sent, and the attempt's start before that. After a stop, the next run asks YouTube
@@ -21,25 +21,37 @@ lapse. On this side (updated 2026-12-06):
   - **Every upload is tagged with its reel and render** (`soccercam-reel-<reel>-<render>`), and
     before any new upload the channel's uploads are searched for that tag: an earlier upload found
     there is used instead (an expired session, a lost answer, another install's run, a corrupt
-    receipt). When an attempt had no outcome, it looks again over about two minutes first.
-    Nothing is ever deleted from YouTube; extra copies are logged.
+    receipt). The search goes back to the reel's creation (the whole channel without it), however
+    many pages; one that can't get there uploads nothing and is tried later. When an attempt had
+    no outcome, it looks again over about two minutes first. Nothing is ever deleted from YouTube;
+    extra copies are logged. Signed in to another channel than an attempt went to, the reel is
+    not uploaded and says why.
   - A saved id whose processing check never finished is checked again before it is reported. A
     rejected or discarded id is recorded in the receipt and never reported, reused or adopted.
   - Nothing an earlier render left unrecorded is discarded (kept as `superseded`). A receipt that
     is there but can't be read stops the run; a corrupt one is kept aside and the channel searched.
-  - When YouTube can't say whether an earlier upload finished, the reel is tried again later (no
-    sooner than YouTube asks), not failed.
+  - When YouTube can't say whether an earlier upload finished, or whether it kept a video (every
+    check failed), or an upload was interrupted once its session was open, the reel is tried
+    again later (no sooner than YouTube asks), not failed and never reported on a guess.
 - **Only the current claim uploads.** A claim without a token is refused. Every report carries the
   install's id and the claim's token; right before uploading, a progress report must be accepted,
   and a refused one (409), a failed check or a failed lookup stops the run before anything is
-  uploaded. A refusal while cutting stops the cut. Reels upload in 8 MiB chunks, and after each
-  one TTT must take a progress report: a refusal, or ten minutes without TTT confirming the claim,
-  stops the upload before the next chunk (the session is kept).
+  uploaded. Each trim and the join also start only after TTT took a report. Chunks are sized from
+  the measured rate to take about 2 minutes (256 KiB multiples, up to 8 MiB); each is sent only
+  after TTT took a report for the one before, and a heartbeat renews the lease every minute while a
+  chunk is in flight. A refusal, a chunk report that fails three times, or ten minutes without TTT
+  confirming the claim stops the upload (the session is kept, to resume later). A check that
+  failed (the claim may still be ours) means try later, not fail.
+- **Work is listed at least every 15 minutes while reels are handled**: a render that stopped on
+  another computer is lapsed only when someone reads its reel.
 - **A reel whose result never got through** (its complete and fail reports both failed) is listed
   again every minute until it is settled or no longer listed.
 - **Cuts go to `highlights/<reel id>/`** and are pruned at startup 30 days after the result is
   recorded (`[STORAGE] highlight_cut_retention_days`); only reel-id folders inside `highlights/`
-  are touched, and a receipt that can't be read or holds an unrecorded upload is kept.
+  are touched, and a receipt that can't be read or holds an unrecorded upload is kept; one
+  recording an earlier render's upload (`superseded`) keeps its receipt when its cut goes. Nothing
+  is pruned through a symlink or junction; corrupt receipts set aside, superseded entries and
+  rejected ids are bounded.
 - Tests: `tests/test_highlight_reel_processor.py`, `tests/test_youtube_upload_session.py` (the
   real insert request over a scripted transport; YouTube simulated),
   `tests/test_highlight_reel_real_media.py` (real cut and concatenation on generated video),
