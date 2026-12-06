@@ -154,13 +154,11 @@ def _load_cands_jsonl(args, offs, eval_frames, geom, Candidate):
 
 
 def load_checked_checkpoint(ckpt, expect_sha256: str, base=None, device="cpu"):
-    """Load ``ckpt`` from a private copy of bytes read once and checked against
-    ``expect_sha256`` (exit otherwise): the hash and the load see the same bytes, whatever
-    happens to the file in between. The copy sits in a fresh ``<name>.checked-*`` directory
-    beside the checkpoint and is removed after loading, also on failure."""
+    """Load ``ckpt`` from bytes read once and checked against ``expect_sha256`` (exit
+    otherwise): torch.load reads the checked bytes from memory (io.BytesIO), so no file can
+    be swapped between the hash and the load, and nothing is written to disk."""
     import hashlib
-    import shutil
-    import tempfile
+    import io
 
     from training.models.heatmap_net import load_detector_checkpoint
 
@@ -171,14 +169,7 @@ def load_checked_checkpoint(ckpt, expect_sha256: str, base=None, device="cpu"):
         raise SystemExit(
             f"{src}: sha256 {got[:12]}, not the expected {expect_sha256[:12]}; refusing"
         )
-    tmp = Path(tempfile.mkdtemp(prefix=f"{src.name}.checked-", dir=src.parent))
-    try:
-        dst = tmp / src.name
-        dst.write_bytes(blob)
-        del blob
-        return load_detector_checkpoint(dst, base=base, device=device)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    return load_detector_checkpoint(io.BytesIO(blob), base=base, device=device)
 
 
 def gt_eval_frames(
@@ -218,8 +209,8 @@ def main() -> None:
         "--expect-ckpt-sha",
         default=None,
         help="with --ckpt: the checkpoint's sha256. Its bytes are read once, checked, and the "
-        "model loads from a private copy of exactly those bytes (removed after), so a file "
-        "replaced after the caller hashed it is refused, never loaded",
+        "model loads exactly those bytes from memory, so a file replaced after the caller "
+        "hashed it is refused, never loaded",
     )
     ap.add_argument(
         "--require-cuda",
