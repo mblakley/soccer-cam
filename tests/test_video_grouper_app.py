@@ -229,7 +229,6 @@ class TestSoccerCamAppRefactored:
             try:
                 assert app.clip_processor is not None
                 assert app.clip_discovery_processor is not None
-                assert not app.clip_discovery_processor._discover_legacy_highlights
                 moment_api.assert_called_once_with(
                     api_base_url="http://127.0.0.1:8080",
                     get_token=app.integrations.shared_ttt_client().access_token_for_request,

@@ -41,7 +41,6 @@ from .services.timestamp_matcher import (
     compute_trimmed_offset,
 )
 from .tasks.clips.clip_extraction_task import ClipExtractionTask, source_version
-from .tasks.clips.highlight_compilation_task import HighlightCompilationTask
 
 logger = logging.getLogger(__name__)
 
@@ -177,14 +176,12 @@ class ClipDiscoveryProcessor(PollingProcessor):
         clip_processor,  # forward ref to ClipProcessor
         poll_interval: int = 60,
         *,
-        discover_legacy_highlights: bool = True,
         changes: RemoteChanges | None = None,
     ):
         super().__init__(storage_path, config, poll_interval)
         self.api_client = api_client
         self.changes = changes
         self.clip_processor = clip_processor
-        self._discover_legacy_highlights = discover_legacy_highlights
         # In-memory set of tag ids currently being processed. Discovery polls
         # can overlap (cycle 2 starts before cycle 1 finishes PATCHing all
         # offsets), so without this guard the same tag is processed twice and
@@ -210,8 +207,6 @@ class ClipDiscoveryProcessor(PollingProcessor):
     async def discover_work(self) -> None:
         """Scan local group dirs for trimmed videos and discover pending tags."""
         await self._discover_pending_tags()
-        if self._discover_legacy_highlights:
-            await self._discover_pending_highlights()
 
     async def _discover_pending_tags(self) -> None:
         """Queue clips for the pending tags of every recording that is ready."""
@@ -643,52 +638,6 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 return False
             self._placed.add(tag_id)
         return True
-
-    async def _discover_pending_highlights(self) -> None:
-        """Find pending highlight reels whose clips are all ready locally."""
-        highlights = await self.api_client.get_pending_highlights()
-
-        for hl in highlights:
-            hl_id = hl["id"]
-            clips = await self.api_client.get_highlight_clips(hl_id)
-            if not clips:
-                continue
-
-            # Check all clips have local file_path and exist on disk
-            clip_paths = []
-            all_ready = True
-            for c in clips:
-                path = c.get("file_path")
-                if not path or not os.path.isfile(path):
-                    all_ready = False
-                    break
-                clip_paths.append(path)
-
-            if not all_ready:
-                continue
-
-            # Determine output directory
-            if clips and clips[0].get("game_session_id"):
-                # Try to find the group dir from the first clip
-                first_clip_dir = os.path.dirname(clips[0]["file_path"])
-                output_dir = os.path.join(os.path.dirname(first_clip_dir), "highlights")
-            else:
-                output_dir = os.path.join(self.storage_path, "highlights")
-
-            task = HighlightCompilationTask(
-                highlight_id=hl_id,
-                title=hl.get("title", "Highlight"),
-                player_name=hl.get("player_name", ""),
-                clip_local_paths=tuple(clip_paths),
-                output_dir=output_dir,
-            )
-            await self.clip_processor.add_work(task)
-            await self.api_client.update_highlight(hl_id, status="generating")
-            logger.info(
-                "CLIP_DISCOVERY: Queued highlight compilation %s (%d clips)",
-                hl_id[:8],
-                len(clip_paths),
-            )
 
     def _get_recording_files(self, state_data: dict) -> list[RecordingFile]:
         """Extract RecordingFile objects from directory state data."""

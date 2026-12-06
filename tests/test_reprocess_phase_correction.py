@@ -555,7 +555,7 @@ async def test_restart_missing_from_step_reports_failure(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_restart_reports_running_not_completed(tmp_path: Path):
-    """Free launch audit finding 5: applying a restart is not completing it.
+    """Applying a restart is not completing it.
     The request goes to running (with a step) and stays in flight until the
     re-run reaches a new upload; the receipt records it was applied once."""
     _seed_group(tmp_path, "grp-1", status="complete")

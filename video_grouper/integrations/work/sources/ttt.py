@@ -96,6 +96,9 @@ class TTTWorkSource(IWorkSource):
         self._cameras = cameras
         # reel id -> our TTT camera that recorded its clips (seen by details)
         self._reel_camera: dict[str, str] = {}
+        # reel id -> the claim this install renders it under (TTT's claim_id): sent with every
+        # report, so TTT refuses a late report from a claim that ended.
+        self._reel_claim: dict[str, str] = {}
 
     @classmethod
     def from_context(cls, context) -> TTTWorkSource | None:
@@ -136,12 +139,25 @@ class TTTWorkSource(IWorkSource):
     def _pending_reels(self) -> list[dict[str, Any]]:
         camera_ids = self._camera_ids()
         machine_id = self._machine()
+        # include_claimed: this install's own unfinished renders come back too
+        # (status generating), so a restart resumes them; TTT gives them back on
+        # claim.
         if not camera_ids:
-            return self._client.get_pending_highlights(None, machine_id) or []
+            return (
+                self._client.get_pending_highlights(
+                    None, machine_id, include_claimed=True
+                )
+                or []
+            )
         rows: list[dict[str, Any]] = []
         seen: set[Any] = set()
         for camera_id in camera_ids:
-            for row in self._client.get_pending_highlights(camera_id, machine_id) or []:
+            for row in (
+                self._client.get_pending_highlights(
+                    camera_id, machine_id, include_claimed=True
+                )
+                or []
+            ):
                 if row.get("id") in seen:
                     continue
                 seen.add(row.get("id"))
@@ -321,12 +337,24 @@ class TTTWorkSource(IWorkSource):
             return result if isinstance(result, dict) else {}
         if item.kind == HIGHLIGHT_REEL:
             # None on 409: another camera-manager has it.
-            return await asyncio.to_thread(
+            claimed = await asyncio.to_thread(
                 self._client.claim_highlight,
                 item.id,
                 self._camera_for(item),
                 self._machine(),
             )
+            self._reel_claim.pop(item.id, None)
+            if claimed is None:
+                return None
+            if not (isinstance(claimed, dict) and claimed.get("claim_id")):
+                # Every report names the claim it renders under; without one TTT can't tell
+                # this run from a later claim's, so nothing is rendered or uploaded.
+                raise RuntimeError(
+                    f"TTT gave reel {item.id} no claim token; this install needs a newer"
+                    " Team Tech Tools to render reels"
+                )
+            self._reel_claim[item.id] = str(claimed["claim_id"])
+            return claimed
         if item.kind == PROCESS_RECORDING:
             # Sent with this install's id: a job is for one install. 409: it is
             # another install's (or another install took it); 404: it is gone.
@@ -418,6 +446,9 @@ class TTTWorkSource(IWorkSource):
                 item.id,
                 stage=step,
                 percent=int(pct) if pct is not None else 0,
+                machine_id=self._machine(),
+                claim_id=self._reel_claim.get(item.id),
+                upload_channel_id=(detail or {}).get("upload_channel_id"),
             )
             return
         if item.kind == PROCESS_RECORDING:
@@ -538,7 +569,12 @@ class TTTWorkSource(IWorkSource):
                 item.id,
                 file_path=result["file_path"],
                 youtube_video_id=result.get("youtube_video_id"),
+                machine_id=self._machine(),
+                claim_id=self._reel_claim.get(item.id),
             )
+            self._reel_claim.pop(
+                item.id, None
+            )  # only once TTT has it: a fail may follow
             return
         if item.kind == PROCESS_RECORDING:
             await asyncio.to_thread(
@@ -558,8 +594,13 @@ class TTTWorkSource(IWorkSource):
             # Capped at 500 characters, as the reel processor always sent it.
             self._reel_camera.pop(item.id, None)
             await asyncio.to_thread(
-                self._client.fail_highlight, item.id, (error or "")[:500]
+                self._client.fail_highlight,
+                item.id,
+                (error or "")[:500],
+                self._machine(),
+                self._reel_claim.get(item.id),
             )
+            self._reel_claim.pop(item.id, None)
             return
         if item.kind == PROCESS_RECORDING:
             await asyncio.to_thread(

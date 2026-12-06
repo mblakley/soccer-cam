@@ -192,34 +192,3 @@ class TestUpdateClip:
         )
         result = await client.update_clip("c1", status="ready", youtube_video_id="yt1")
         assert result["status"] == "ready"
-
-
-# ---------------------------------------------------------------------------
-# highlights
-# ---------------------------------------------------------------------------
-
-
-class TestHighlights:
-    @pytest.mark.asyncio
-    async def test_get_pending_highlights(self, client):
-        client._client.get.return_value = _ok_response(
-            [{"id": "h1", "status": "pending"}]
-        )
-        result = await client.get_pending_highlights()
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_highlight_clips(self, client):
-        client._client.get.return_value = _ok_response([{"id": "c1"}, {"id": "c2"}])
-        result = await client.get_highlight_clips("h1")
-        assert len(result) == 2
-
-    @pytest.mark.asyncio
-    async def test_update_highlight(self, client):
-        client._client.patch.return_value = _ok_response(
-            {"id": "h1", "status": "ready"}
-        )
-        result = await client.update_highlight(
-            "h1", status="ready", youtube_video_id="yt1"
-        )
-        assert result["status"] == "ready"
