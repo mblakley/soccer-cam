@@ -2451,7 +2451,8 @@ def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
     assert not bad.exists() and not (tmp_path / "bad").exists()
     # the trainer reads only a complete store; the human-crop and mining CLIs build new ones
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
-    assert "sv.require_complete_store(out)" in src and "args.rebuild" not in src
+    assert "sv.require_complete_store(out, verify_crops=True)" in src
+    assert "args.rebuild" not in src
     mine = Path("training/cli/mine_hard_negatives.py").read_text(encoding="utf-8")
     assert "sv.stage_from(" in mine and "index.orig" not in mine
     ref = Path("training/cli/build_reference_label_dataset.py").read_text(
@@ -2481,3 +2482,46 @@ def test_stores_are_built_once_into_a_new_directory_and_never_changed(tmp_path):
     finally:
         _os.link = real_link
     assert not list(tmp_path.glob("half.staging-*"))
+
+
+def test_a_store_is_bound_to_its_crop_bytes_and_its_verdicts(tmp_path):
+    # Review gate, round 8: the completion record hashed only index.json, and derived stores
+    # link their base's crops, so a crop changed in place after publication went unseen.
+    # Every crop's sha256 is now recorded and checked before training.
+    from training.data_prep import store_versions as sv
+
+    final = tmp_path / "store"
+    staging = sv.staging_for(final)
+    (staging / "crops").mkdir()
+    (staging / "crops" / "a.npy").write_bytes(b"crop")
+    (staging / "index.json").write_text('{"items": [{"file": "a.npy"}]}')
+    sv.publish_store(staging, final, {"lineage": dd.CLEAN})
+    crop = final / "crops" / "a.npy"
+    assert sv.require_complete_store(final, verify_crops=True)
+    crop.write_bytes(b"swapped")
+    sv.require_complete_store(final)  # the cheap check reads no crops
+    with pytest.raises(SystemExit, match="crop.*changed"):
+        sv.require_complete_store(final, verify_crops=True)
+    crop.unlink()
+    with pytest.raises(SystemExit, match="crop.*changed"):
+        sv.require_complete_store(final, verify_crops=True)
+    (final / sv.CROP_DIGESTS).write_text("{}")
+    with pytest.raises(SystemExit, match="crop digests"):
+        sv.require_complete_store(final)
+    # the verdicts a store was built from: any corrected label changes the snapshot, so a
+    # store built before the correction no longer matches the run (train_v4_heatmap)
+    fld = tmp_path / "far_label" / "set1"
+    fld.mkdir(parents=True)
+    (fld / "labels.json").write_text('[{"frame_idx": 1, "action": "ball"}]')
+    (fld / "manifest.json").write_text("{}")
+    before = sv.tree_digest(fld.parent)
+    (fld / "labels.json").write_text('[{"frame_idx": 1, "action": "not_visible"}]')
+    assert sv.tree_digest(fld.parent) != before
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    for needle in (
+        '"verdicts_sha256"',
+        '"exclusion_list_sha256": dd.default_exclusions().sha256',
+        "sv.require_complete_store(out, verify_crops=True)",
+        'if rec.get("lineage") != dd.CLEAN:',
+    ):
+        assert needle in src
