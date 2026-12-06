@@ -200,9 +200,16 @@ def assemble_games(
     games = []
     for d in sorted(root.iterdir()):
         man = d / "manifest.json"
-        if not man.exists():
-            continue
         if want is not None and d.name not in want:
+            continue
+        if not man.exists():
+            if (d / "labels.json").is_file():
+                # a person's labels with no manifest: their game and clip are unknown, so
+                # they are not read; recorded, never silently dropped (round 12)
+                why = "labels.json with no manifest.json: game unknown, not read"
+                if left_out is not None:
+                    left_out[d.name] = why
+                print(f"  LEFT OUT {d.name}: {why}", flush=True)
             continue
         if d.name in listed:
             # these sets read clicks straight from labels.json, past load_human_labels: a set

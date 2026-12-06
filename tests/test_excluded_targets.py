@@ -564,6 +564,15 @@ def test_a_set_whose_game_cannot_be_resolved_is_left_out_and_named(
         str(tmp_path / "far"), excl=ex, left_out=left_out, identity_less=pinned
     )
     assert got == [] and list(left_out) == ["queue_set"]
+    # round 12 (should-fix 9): a person's labels with no manifest are named, not dropped
+    lonely = tmp_path / "far" / "labels_only"
+    lonely.mkdir()
+    (lonely / "labels.json").write_text("[]")
+    left_out = {}
+    tv.assemble_games(
+        str(tmp_path / "far"), excl=ex, left_out=left_out, identity_less=pinned
+    )
+    assert "no manifest.json" in left_out["labels_only"]
     real = dd.identity_less_sets()
     assert len(real["sets"]) == 16 and len(real["sha256"]) == 64
     assert "spc_tracker_uncertain1" in real["sets"]
