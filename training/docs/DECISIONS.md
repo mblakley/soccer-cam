@@ -719,8 +719,10 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     The server's `selector_humanonly_A.npz` (c2c962f6…) has no publication record naming the
     current exclusion list, and the job that would write one (051a) needs A's candidate dumps,
     which this round refuses. So A_selA cannot earn a release PASS until A is retrained under
-    the current held-out list. 051a is dropped. Gate item 052 runs for information only, if it
-    can. This amends 2026-12-05 (b) ("Only B_selB and A_selA can pass the gate"): until A is
+    the current held-out list. 051a is dropped from the order (it stays held). Gate item 052
+    runs for information only, on the existing npz pinned by digest (`SEL_A_SHA256`
+    c2c962f6d604e408178c9499932afaf8005f4951249d6ed903b4251244374590); any other bytes exit
+    3. This amends 2026-12-05 (b) ("Only B_selB and A_selA can pass the gate"): until A is
     retrained, only B_selB can. The gate-code change is the steward's round-8 commit.
   - **Prior-frame negatives plan parked (Orchestrator, 2026-12-06).** Rev 5 got a Codex NO-GO
     (round 3). It is parked as it stands. Mark labels nothing for it. After round 12 ships,
