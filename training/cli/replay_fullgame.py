@@ -149,8 +149,10 @@ def main() -> None:
     from training.world_model.tbd import Candidate
 
     gd = Path(args.game_dir)
-    ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    # the candidates are this game's (their dump's own record): never scored against
+    # another game's truth
+    ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir), gj["game_id"])
     geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
     if not geom.valid:
         raise SystemExit("field polygon does not fit a valid homography")

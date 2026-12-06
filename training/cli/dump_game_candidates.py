@@ -233,8 +233,17 @@ def main() -> None:
         tmp.rename(part)
         print(f"  chunk {start}-{end}: {len(cands)} frames dumped", flush=True)
 
+    import hashlib  # noqa: PLC0415
+
+    parts = sorted(out.glob("part_*.pkl"))
     meta = {
         "schema": "fullgame_candidates/1",
+        # the dump's own game, and each part's digest: a consumer binds parts to this game
+        # (build_selector_labels.load_fullgame_candidates)
+        "game_id": gj["game_id"],
+        "part_sha256": {
+            p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in parts
+        },
         "game_dir": str(gd),
         "ckpt": str(args.ckpt),
         "params": {

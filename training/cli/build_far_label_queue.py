@@ -736,7 +736,9 @@ def main() -> None:
         from training.cli.build_selector_labels import load_fullgame_candidates
         from training.world_model.geometry import build_field_geometry
 
-        ef, near_cands, fg_meta = load_fullgame_candidates(Path(args.fullgame_dir))
+        ef, near_cands, fg_meta = load_fullgame_candidates(
+            Path(args.fullgame_dir), gj["game_id"]
+        )
         geom = build_field_geometry(np.asarray(poly, float))
         if not geom.valid:
             raise SystemExit("field polygon does not fit a valid homography")

@@ -3627,3 +3627,44 @@ def test_the_pipeline_train_task_refuses_and_is_not_enqueued_by_default(
     assert pulled == []
     assert not issubclass(RuntimeError, SystemExit)
     assert OrchestratorConfig().min_new_games_for_retrain == 999
+
+
+def test_a_full_game_dump_is_bound_to_its_game_by_its_own_record(tmp_path):
+    # Codex r10 (r9 #3 open, should-fix 8): a directory dump's parts carried no game; another
+    # game's parts under a matching meta.game_dir passed label generation, and replay scored
+    # one game's candidates against another game's truth
+    import pickle
+
+    from training.cli import build_selector_labels as bsl
+
+    trainable = "heat__2026.06.04_vs_Irondequoit_away"
+    d = tmp_path / "dump"
+    d.mkdir()
+    part = d / "part_0000000_0000010.pkl"
+    part.write_bytes(pickle.dumps({1: [(1.0, 2.0, 0.9)]}))
+    meta = {
+        "game_id": trainable,
+        "part_sha256": {part.name: hashlib.sha256(part.read_bytes()).hexdigest()},
+        "game_dir": str(tmp_path),
+    }
+    (d / "meta.json").write_text(json.dumps(meta))
+    ef, cands, _m = bsl.load_fullgame_candidates(d, trainable)
+    assert ef == [1] and cands[1] == [(1.0, 2.0, 0.9, None)]
+    with pytest.raises(SystemExit, match="not 'heat__2026.07.12"):
+        bsl.load_fullgame_candidates(d, dd.GATE_GAMES[1])
+    # another game's part swapped in (same name), or one added: refused before unpickling
+    part.write_bytes(pickle.dumps({1: [(9.0, 9.0, 0.9)]}))
+    with pytest.raises(SystemExit, match="not the part its dump recorded"):
+        bsl.load_fullgame_candidates(d, trainable)
+    (d / "part_0000010_0000020.pkl").write_bytes(b"x")
+    with pytest.raises(SystemExit, match="not the ones it recorded"):
+        bsl.load_fullgame_candidates(d, trainable)
+    # a dump from before round 11 (no game, no digests)
+    (d / "meta.json").write_text(json.dumps({"game_dir": str(tmp_path)}))
+    with pytest.raises(SystemExit, match="re-dump"):
+        bsl.load_fullgame_candidates(d, trainable)
+    for f in ("replay_fullgame", "build_far_label_queue", "build_selector_labels"):
+        src = Path(f"training/cli/{f}.py").read_text(encoding="utf-8")
+        assert 'gj["game_id"]' in src.split("load_fullgame_candidates(", 2)[-1][:120]
+    dg = Path("training/cli/dump_game_candidates.py").read_text(encoding="utf-8")
+    assert '"game_id": gj["game_id"],' in dg and '"part_sha256":' in dg

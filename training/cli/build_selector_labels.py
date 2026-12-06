@@ -226,7 +226,9 @@ def _dir_dump_sha256(p: Path) -> str:
     return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
-def load_fullgame_candidates(fullgame_dir: Path) -> tuple[list[int], dict, dict]:
+def load_fullgame_candidates(
+    fullgame_dir: Path, game_id: str | None = None
+) -> tuple[list[int], dict, dict]:
     """Load a `dump_game_candidates` artifact -> (ef, cands, meta). Candidate rows are
     padded to the 4-tuple shape the snapper expects (size_px unknown -> None).
 
@@ -235,15 +237,37 @@ def load_fullgame_candidates(fullgame_dir: Path) -> tuple[list[int], dict, dict]
     diameter (candidates/2 schema). The 3-only unpack silently skipped
     heat__2026.05.07 in every multi-game eval and aborted the Pittsford
     camera-path plan (2026-07-23) before this fix.
+
+    ``game_id`` (a consumer that trains or scores against a game's truth): the dump must be
+    that game's by its own record (meta ``game_id``), and its parts exactly the parts it
+    recorded, each by digest (read once, unpickled only after it matches), so another game's
+    parts can never pass under a matching ``game_dir``. Dumps from before round 11 carry
+    neither and are refused for such a consumer.
     """
     meta = json.loads((fullgame_dir / "meta.json").read_text(encoding="utf-8"))
+    digests = meta.get("part_sha256")
+    if game_id is not None:
+        if meta.get("game_id") != game_id or not isinstance(digests, dict):
+            raise SystemExit(
+                f"{fullgame_dir}: a dump of game {meta.get('game_id')!r} (part digests "
+                f"{'recorded' if isinstance(digests, dict) else 'not recorded'}), not "
+                f"{game_id!r}; refusing (dumps from before round 11: re-dump)"
+            )
+        names = sorted(p.name for p in fullgame_dir.glob("part_*.pkl"))
+        if names != sorted(digests):
+            raise SystemExit(
+                f"{fullgame_dir}: its parts {names} are not the ones it recorded "
+                f"{sorted(digests)}; refusing"
+            )
     cands: dict[int, list[tuple]] = {}
     for p in sorted(fullgame_dir.glob("part_*.pkl")):
-        with open(p, "rb") as fh:
-            for g, rows in pickle.load(fh).items():
-                cands[int(g)] = [
-                    (r[0], r[1], r[2], r[3] if len(r) > 3 else None) for r in rows
-                ]
+        raw = p.read_bytes()
+        if game_id is not None and hashlib.sha256(raw).hexdigest() != digests[p.name]:
+            raise SystemExit(f"{p}: not the part its dump recorded (digest); refusing")
+        for g, rows in pickle.loads(raw).items():
+            cands[int(g)] = [
+                (r[0], r[1], r[2], r[3] if len(r) > 3 else None) for r in rows
+            ]
     return sorted(cands), cands, meta
 
 
@@ -290,7 +314,9 @@ def main() -> None:
     if args.fullgame_dir:
         # hashed before and after the load: the digest is of the candidates used
         dump_hash = _dir_dump_sha256(Path(args.fullgame_dir))
-        ef, cands_by_g, meta = load_fullgame_candidates(Path(args.fullgame_dir))
+        ef, cands_by_g, meta = load_fullgame_candidates(
+            Path(args.fullgame_dir), gj["game_id"]
+        )
         if _dir_dump_sha256(Path(args.fullgame_dir)) != dump_hash:
             raise SystemExit(
                 f"{args.fullgame_dir}: changed while it was read; refusing"
