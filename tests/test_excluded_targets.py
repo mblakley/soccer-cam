@@ -1329,3 +1329,20 @@ def test_render_gate_scores_only_this_games_unhinted_truth_set():
     ):
         with pytest.raises(SystemExit, match="render-gate truth"):
             require_truth_manifest(bad, GAME, "t")
+
+
+def test_static_distractors_are_traceable_and_never_train(tmp_path):
+    import inspect
+
+    from training.cli import mine_static_distractors as msd
+
+    src = inspect.getsource(msd.main)
+    assert '"provenance": "NON_CLEAN"' in src
+    p = tmp_path / "static_distractors.json"
+    p.write_text(json.dumps({"provenance": "NON_CLEAN", "clusters": []}))
+    assert msd.load_static_distractors(p, for_training=False)["clusters"] == []
+    with pytest.raises(dd.ProvenanceError):
+        msd.load_static_distractors(p, for_training=True)
+    p.write_text(json.dumps({"clusters": []}))  # written before the record: refused too
+    with pytest.raises(dd.ProvenanceError):
+        msd.load_static_distractors(p, for_training=True)

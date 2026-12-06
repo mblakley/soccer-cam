@@ -100,6 +100,24 @@ def confirm_clusters(
     return out
 
 
+PROVENANCE_NOTE = (
+    "cleared against the reference tool's track (model output); a diagnostic, NOT a "
+    "training target (DECISIONS 2026-12-05 (g))"
+)
+
+
+def load_static_distractors(path, *, for_training: bool) -> dict:
+    """The one reader of ``static_distractors.json``. Its clusters are cleared against the
+    reference tool's track, so the file is NON_CLEAN: a training builder (``for_training``)
+    is refused, whatever the file says."""
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if for_training:
+        dd.require_clean(payload.get("provenance"), f"static distractors {path}")
+    return payload
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--game-dir", required=True)
@@ -174,6 +192,8 @@ def main() -> None:
     payload = {
         "schema": "static_distractors/1",
         "game_dir": str(gd),
+        "provenance": "NON_CLEAN",
+        "provenance_note": PROVENANCE_NOTE,
         "params": {
             "cell_m": args.cell_m,
             "min_occ": args.min_occ,
