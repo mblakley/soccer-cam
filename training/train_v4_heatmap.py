@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 from training.data_prep import reference_label_dataset as dd
@@ -328,7 +329,12 @@ def main():
         "--sigma 3 run on a σ=4 store trained at σ=4.",
     )
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--rebuild", action="store_true", help="re-render crops")
+    ap.add_argument(
+        "--human-crops-from",
+        default=None,
+        help="far-label directory whose person verdicts add human crops to the store as it "
+        "is built (build_human_crops.add_human_crops). A store is never appended to later",
+    )
     ap.add_argument(
         "--far-weight",
         type=float,
@@ -459,8 +465,13 @@ def main():
     dyn_on = args.dynamic_sigma
     geo_on = args.input_encoding == "gray3geo"
 
+    from training.data_prep import store_versions as sv
+
     out = Path(args.out)
-    if args.rebuild or not (out / "index.json").exists():
+    # a store is built once, into a new directory: staged, checked, given its completion
+    # record and renamed into place; never appended to or rebuilt in place (DECISIONS
+    # 2026-12-05 (g), round 8). An existing --out is only ever read.
+    if not out.exists():
         excl = dd.TargetExclusions()
         games = assemble_games(args.far_label_dir, args.include_sets, excl=excl)
         if args.include_sets:
@@ -472,18 +483,46 @@ def main():
                 )
         val_ids = {g["game_id"] for g in games if g["split"] == "val"}
         print(f"assembled {len(games)} games; val={val_ids}", flush=True)
-        summary = build_heatmap_crops(
-            games,
+        staging = sv.staging_for(out)
+        try:
+            summary = build_heatmap_crops(
+                games,
+                staging,
+                crop=args.crop,
+                sigma=4.0 if args.sigma is None else args.sigma,
+                val_game_ids=val_ids,
+                record_depth=far_on or dyn_on,
+                geo_channel=geo_on,
+                excluded_targets=excl.summary(),
+                provenance=dd.CLEAN,  # far-label sets: a person's clicks only
+            )
+            print("dataset:", summary, flush=True)
+            if args.human_crops_from:
+                from training.cli.build_human_crops import add_human_crops
+
+                add_human_crops(staging, Path(args.human_crops_from), crop=args.crop)
+            built = json.loads((staging / "index.json").read_text())
+            dd.require_store_exclusions(built, f"crop store {out} (as built)")
+            dd.require_clean(
+                (built.get("summary") or {}).get("provenance"),
+                f"crop store {out} (as built)",
+            )
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        sv.publish_store(
+            staging,
             out,
-            crop=args.crop,
-            sigma=4.0 if args.sigma is None else args.sigma,
-            val_game_ids=val_ids,
-            record_depth=far_on or dyn_on,
-            geo_channel=geo_on,
-            excluded_targets=excl.summary(),
-            provenance=dd.CLEAN,  # far-label sets: a person's clicks only (filter_set_clicks)
+            {
+                "lineage": dd.CLEAN,
+                "builder": "train_v4_heatmap",
+                "far_label_dir": str(args.far_label_dir),
+                "include_sets": args.include_sets,
+                "human_crops_from": args.human_crops_from,
+                "excluded_targets": excl.summary(),
+            },
         )
-        print("dataset:", summary, flush=True)
+    sv.require_complete_store(out)
 
     # the EXACT index this run trains on (a pinned --index-version included) must carry a record
     # of the CURRENT exclusion list for its build, every mining round and every human-crop

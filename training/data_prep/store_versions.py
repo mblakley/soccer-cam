@@ -9,6 +9,9 @@ Rules enforced here:
 
 - ``index_vN.json`` files are IMMUTABLE snapshots. Freezing identical content
   twice returns the same version (content-addressed by sha, not by count).
+- Since review round 8 (DECISIONS 2026-12-05 (g)) no store is appended to at all: every
+  build is a NEW directory (``staging_for`` / ``stage_from`` -> ``publish_store``) with a
+  completion record (``require_complete_store``), and its one version is ``index_v1.json``.
 - ``index.json`` stays the CURRENT alias — every existing reader keeps working —
   but mutators MUST pin the store before and after an edit
   (:func:`freeze_index` both sides), so both states are recoverable forever.
@@ -85,3 +88,88 @@ def resolve_index(store, version: int | None = None) -> tuple[dict | list, int, 
     p = store / f"index_v{version}.json"
     data = json.loads(p.read_text())
     return data, version, canonical_sha(data)
+
+
+# ---------------------------------------------------------------------------
+# Immutable stores (DECISIONS 2026-12-05 (g), review round 8): no store is ever appended to.
+# Every build writes a NEW directory: staged under a private name, validated, given a
+# completion record and renamed into place. A published store is never changed.
+
+STORE_RECORD = "store_complete.json"
+
+
+def staging_for(final) -> Path:
+    """A private staging directory for a store about to be built at ``final``. Refuses when
+    ``final`` exists: a published store is never rebuilt in place."""
+    import os  # noqa: PLC0415
+
+    final = Path(final)
+    if final.exists():
+        raise SystemExit(
+            f"{final} exists: a store is never changed after it is built (DECISIONS "
+            "2026-12-05 (g)); build into a new directory"
+        )
+    staging = final.parent / f"{final.name}.staging-{os.getpid()}"
+    staging.mkdir(parents=True)
+    return staging
+
+
+def stage_from(base, final) -> Path:
+    """A staging directory for a store derived from the published store ``base``: its index
+    copied and its crops linked (a published store's files never change; copied where links
+    are not supported)."""
+    import os  # noqa: PLC0415
+    import shutil  # noqa: PLC0415
+
+    base = Path(base)
+    require_complete_store(base)
+    staging = staging_for(final)
+    (staging / "crops").mkdir()
+    for f in (base / "crops").iterdir():
+        try:
+            os.link(f, staging / "crops" / f.name)
+        except OSError:
+            shutil.copy2(f, staging / "crops" / f.name)
+    (staging / "index.json").write_bytes((base / "index.json").read_bytes())
+    return staging
+
+
+def publish_store(staging, final, record: dict) -> None:
+    """Give a validated staging store its completion record (the sha256 of its index.json,
+    plus ``record``) and its one version (``index_v1.json``), then rename it to ``final``. A
+    failure removes the staging directory: nothing half-built is left to be read."""
+    import os  # noqa: PLC0415
+    import shutil  # noqa: PLC0415
+
+    staging, final = Path(staging), Path(final)
+    try:
+        blob = (staging / "index.json").read_bytes()
+        (staging / "index_v1.json").write_bytes(blob)
+        rec = {**record, "index_sha256": hashlib.sha256(blob).hexdigest()}
+        (staging / STORE_RECORD).write_text(json.dumps(rec, indent=1))
+        if final.exists():
+            raise SystemExit(f"{final} appeared while the store was built; refusing")
+        os.replace(staging, final)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def require_complete_store(store) -> dict:
+    """A store's completion record, refused unless it exists and names the bytes of its
+    index.json: a store built before stores were immutable, or never finished, or changed
+    after it was built is never read."""
+    store = Path(store)
+    rp = store / STORE_RECORD
+    if not rp.is_file():
+        raise SystemExit(
+            f"{store}: no {STORE_RECORD} (built before stores were immutable, or never "
+            "finished); build a new store"
+        )
+    rec = json.loads(rp.read_text(encoding="utf-8"))
+    got = hashlib.sha256((store / "index.json").read_bytes()).hexdigest()
+    if rec.get("index_sha256") != got:
+        raise SystemExit(
+            f"{store}: index.json changed after the store was built; refusing"
+        )
+    return rec

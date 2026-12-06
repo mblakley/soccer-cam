@@ -8,7 +8,8 @@ specific ball-like distractors.
 
 This miner runs the detector over sampled reference-model-label frames at band scale and, for every
 high-confidence peak that is **in-field** but **far from the reference_model ball**, writes a 256-crop centred
-on it as an extra NEGATIVE into an existing crop store (append to ``index.json``). A fine-tune on the
+on it as an extra NEGATIVE into a NEW crop store: ``--from-store``'s crops plus the mined ones
+(no store is ever appended to: DECISIONS 2026-12-05 (g), round 8). A fine-tune on the
 augmented store teaches the detector to score those distractors low → clean candidates → the tracker
 we know works (0.85 on AutoCam's clean detections). Off-field peaks are left to ``eval_detector``'s
 in-field gate, so we keep only the in-field residual the gate can't remove.
@@ -17,7 +18,7 @@ in-field gate, so we keep only the in-field residual the gate can't remove.
         --camera reolink --holdout heat__2026.05.31_vs_Spencerport_gold_2_away \
         --val flash__2026.05.09_vs_Cleveland_Force_SC_White_home \
         --ckpt G:/ballresearch/reference_label/runs/hm_reolink/best.pt \
-        --out G:/ballresearch/reference_label/crops_reolink
+        --from-store <published store> --out <new store>
 """
 
 from __future__ import annotations
@@ -45,14 +46,8 @@ def load_index(out: Path) -> tuple[list, dict | None]:
 
 
 def save_index(out: Path, items: list, wrapper: dict | None) -> None:
-    """Write the index back in the SAME form it was read (updating summary counts).
-
-    EXP-BALL-55: the store is pinned BEFORE and AFTER the write, so both the
-    pre-mining and post-mining states are immutable, recoverable versions —
-    in-place mutation cost a full experiment batch its baseline."""
-    from training.data_prep.store_versions import freeze_index
-
-    v0, s0 = freeze_index(out)
+    """Write the index of the store being built (its staging directory) in the SAME form it
+    was read (updating summary counts). The store is versioned once, when published."""
     if wrapper is not None:
         wrapper["items"] = items
         summary = wrapper.get("summary")
@@ -61,8 +56,6 @@ def save_index(out: Path, items: list, wrapper: dict | None) -> None:
         (out / "index.json").write_text(json.dumps(wrapper))
     else:
         (out / "index.json").write_text(json.dumps(items))
-    v1, s1 = freeze_index(out)
-    print(f"STORE VERSIONED: pre=v{v0}({s0}) -> post=v{v1}({s1})", flush=True)
 
 
 def main() -> None:
@@ -70,9 +63,15 @@ def main() -> None:
     ap.add_argument("--roots", nargs="+", required=True)
     ap.add_argument("--ckpt", required=True)
     ap.add_argument(
+        "--from-store",
+        required=True,
+        help="the published crop store to mine on top of (never changed)",
+    )
+    ap.add_argument(
         "--out",
         required=True,
-        help="existing crop store to augment (crops/ + index.json)",
+        help="the NEW store to build (must not exist): --from-store's crops plus the mined "
+        "ones (DECISIONS 2026-12-05 (g), round 8: no store is appended to)",
     )
     ap.add_argument("--camera", default="reolink")
     ap.add_argument("--holdout", nargs="*", default=[])
@@ -156,193 +155,216 @@ def main() -> None:
     from training.world_model.geometry import build_field_geometry
     from video_grouper.inference.iso_warp import BandStabilizer
 
-    out = Path(args.out)
-    crops = out / "crops"
-    index, wrapper = load_index(out)
-    if wrapper is None:
-        raise dd.ExcludedTargetError(
-            f"{out}: a bare-list index cannot record the exclusion list this round applies "
-            "(DECISIONS 2026-12-05 (g)); rebuild the store"
+    final = Path(args.out)
+    from training.data_prep import store_versions as sv
+
+    base_rec = sv.require_complete_store(args.from_store)
+    out = sv.stage_from(
+        args.from_store, final
+    )  # a new store; --from-store never changes
+    try:
+        crops = out / "crops"
+        index, wrapper = load_index(out)
+        if wrapper is None:
+            raise dd.ExcludedTargetError(
+                f"{out}: a bare-list index cannot record the exclusion list this round applies "
+                "(DECISIONS 2026-12-05 (g)); rebuild the store"
+            )
+        # the store mined on top of must pass the trainer's check
+        dd.require_store_exclusions(wrapper, f"store {args.from_store} (before mining)")
+
+        holdout, val = set(args.holdout), set(args.val)
+        cfgs = [c for c in find_configs(args.roots) if c["game_id"] not in holdout]
+        if args.camera:
+            cfgs = [c for c in cfgs if c.get("camera") == args.camera]
+        for c in cfgs:
+            c["split"] = "val" if c["game_id"] in val else "train"
+        excl = dd.TargetExclusions()
+        # mining places negatives away from the reference tool's track: model output, so the
+        # store it appends to becomes NON_CLEAN (DECISIONS 2026-12-05 (g), overnight decisions)
+        if not args.allow_reference_track:
+            raise SystemExit(
+                "hard-negative mining reads the reference tool's track; pass "
+                "--allow-reference-track (the store is then NON_CLEAN)"
+            )
+        games = dd.build_reference_label_games(
+            cfgs,
+            base_stride=args.base_stride,
+            report=False,
+            exclusions=excl,
+            allow_reference_track=True,
         )
-    # the store as it stands must pass the trainer's check: an append never certifies an
-    # earlier item that changed since its round recorded it
-    dd.require_store_exclusions(wrapper, f"store {out} (before mining)")
-    if not (
-        out / "index.orig.json"
-    ).exists():  # one-time backup so mining is revertible
-        shutil.copy2(out / "index.json", out / "index.orig.json")
 
-    holdout, val = set(args.holdout), set(args.val)
-    cfgs = [c for c in find_configs(args.roots) if c["game_id"] not in holdout]
-    if args.camera:
-        cfgs = [c for c in cfgs if c.get("camera") == args.camera]
-    for c in cfgs:
-        c["split"] = "val" if c["game_id"] in val else "train"
-    excl = dd.TargetExclusions()
-    # mining places negatives away from the reference tool's track: model output, so the
-    # store it appends to becomes NON_CLEAN (DECISIONS 2026-12-05 (g), overnight decisions)
-    if not args.allow_reference_track:
-        raise SystemExit(
-            "hard-negative mining reads the reference tool's track; pass "
-            "--allow-reference-track (the store is then NON_CLEAN)"
-        )
-    games = dd.build_reference_label_games(
-        cfgs,
-        base_stride=args.base_stride,
-        report=False,
-        exclusions=excl,
-        allow_reference_track=True,
-    )
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
+        # encoding from its metadata — an explicit --base mismatch is a hard error.
+        model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
 
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    # prelude + net (raw frames in, logits out); geometry inferred from the ckpt,
-    # encoding from its metadata — an explicit --base mismatch is a hard error.
-    model, _meta = load_detector_checkpoint(args.ckpt, base=args.base, device=dev)
-
-    half = args.crop // 2
-    total = 0
-    for g in games:
-        gid = g["game_id"]
-        if g.get("split") == "val":
-            continue
-        labels = {int(k): v for k, v in g["labels"].items()}
-        if args.use_gt:
-            # GT GUARD: replace the reference_model labels with HUMAN ball GT so the exclusion
-            # centre is the true ball, not AutoCam's (possibly wrong) pick. Same global
-            # frame space (global_offset + f) as the reference_model labels.
-            gdir = Path(g["video"]).parent
-            blp, gjp2 = gdir / "ball_labels.jsonl", gdir / "game.json"
-            if not (blp.exists() and gjp2.exists()):
+        half = args.crop // 2
+        total = 0
+        for g in games:
+            gid = g["game_id"]
+            if g.get("split") == "val":
                 continue
-            offs = dd.seg_offsets(
-                json.loads(gjp2.read_text(encoding="utf-8", errors="ignore"))[
+            labels = {int(k): v for k, v in g["labels"].items()}
+            if args.use_gt:
+                # GT GUARD: replace the reference_model labels with HUMAN ball GT so the exclusion
+                # centre is the true ball, not AutoCam's (possibly wrong) pick. Same global
+                # frame space (global_offset + f) as the reference_model labels.
+                gdir = Path(g["video"]).parent
+                blp, gjp2 = gdir / "ball_labels.jsonl", gdir / "game.json"
+                if not (blp.exists() and gjp2.exists()):
+                    continue
+                offs = dd.seg_offsets(
+                    json.loads(gjp2.read_text(encoding="utf-8", errors="ignore"))[
+                        "segments"
+                    ]
+                )
+                hb, _ = dd.load_human_labels(blp, offs, exclusions=excl, game_id=gid)
+                labels = {int(k): (float(v[0]), float(v[1])) for k, v in hb.items()}
+            if args.corroboration_dir:
+                cf = Path(args.corroboration_dir) / f"{gid}.json"
+                if not cf.exists():
+                    continue
+                labels = {
+                    int(k): (float(v[0]), float(v[1]))
+                    for k, v in json.loads(cf.read_text(encoding="utf-8")).items()
+                }
+            if not labels:
+                continue
+            geom = build_field_geometry(np.asarray(g["polygon"], float))
+            if not geom.valid:
+                continue
+            # Rotation is applied inside iter_frames_from_segments; probe only for dims.
+            vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
+            with av.open(str(g["video"])) as _probe:
+                _vs = _probe.streams.video[0]
+                sw, sh = _vs.codec_context.width, _vs.codec_context.height
+            far_poly = _far_margin_polygon(g["polygon"], 400.0)
+            warp = _native_iso_warp(far_poly, sw, sh, g.get("target_width"))
+            bh, bw = warp.shape
+            mpoly = warp.points(far_poly).astype(np.int32)
+            mask = np.zeros((bh, bw), np.uint8)
+            cv2.fillPoly(mask, [mpoly], 255)
+
+            want = sorted(labels)
+            lo, hi = want[0], min(want[-1], want[0] + args.max_frames)
+            infer_set = {
+                f
+                for i, f in enumerate(want)
+                if lo <= f <= hi and i % args.sample_stride == 0
+            }
+            # Raw-segment streaming decode (EXP-BALL-21): only each sampled frame's
+            # 3-frame window is decoded (~one GOP per cluster), corruption-isolated.
+            # Non-combined bases (corrected/trimmed single clip) = one synthetic segment.
+            video_p = Path(str(g["video"]))
+            gjp = video_p.parent / "game.json"
+            if video_p.name == "combined.mp4" and gjp.exists():
+                segments = json.loads(gjp.read_text(encoding="utf-8", errors="ignore"))[
                     "segments"
                 ]
-            )
-            hb, _ = dd.load_human_labels(blp, offs, exclusions=excl, game_id=gid)
-            labels = {int(k): (float(v[0]), float(v[1])) for k, v in hb.items()}
-        if args.corroboration_dir:
-            cf = Path(args.corroboration_dir) / f"{gid}.json"
-            if not cf.exists():
-                continue
-            labels = {
-                int(k): (float(v[0]), float(v[1]))
-                for k, v in json.loads(cf.read_text(encoding="utf-8")).items()
-            }
-        if not labels:
-            continue
-        geom = build_field_geometry(np.asarray(g["polygon"], float))
-        if not geom.valid:
-            continue
-        # Rotation is applied inside iter_frames_from_segments; probe only for dims.
-        vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
-        with av.open(str(g["video"])) as _probe:
-            _vs = _probe.streams.video[0]
-            sw, sh = _vs.codec_context.width, _vs.codec_context.height
-        far_poly = _far_margin_polygon(g["polygon"], 400.0)
-        warp = _native_iso_warp(far_poly, sw, sh, g.get("target_width"))
-        bh, bw = warp.shape
-        mpoly = warp.points(far_poly).astype(np.int32)
-        mask = np.zeros((bh, bw), np.uint8)
-        cv2.fillPoly(mask, [mpoly], 255)
-
-        want = sorted(labels)
-        lo, hi = want[0], min(want[-1], want[0] + args.max_frames)
-        infer_set = {
-            f
-            for i, f in enumerate(want)
-            if lo <= f <= hi and i % args.sample_stride == 0
-        }
-        # Raw-segment streaming decode (EXP-BALL-21): only each sampled frame's
-        # 3-frame window is decoded (~one GOP per cluster), corruption-isolated.
-        # Non-combined bases (corrected/trimmed single clip) = one synthetic segment.
-        video_p = Path(str(g["video"]))
-        gjp = video_p.parent / "game.json"
-        if video_p.name == "combined.mp4" and gjp.exists():
-            segments = json.loads(gjp.read_text(encoding="utf-8", errors="ignore"))[
-                "segments"
-            ]
-        else:
-            segments = [{"seg": video_p.stem, "global_offset": 0, "frames": 10**9}]
-        need: set[int] = set()
-        for f in infer_set:
-            need.update(k for k in (f, f - 1, f - 2) if k >= 0)
-        warped: dict[int, np.ndarray] = {}
-        stab = BandStabilizer() if args.stabilize else None
-        nadd = 0
-        for idx, img in iter_frames_from_segments(
-            video_p.parent, segments, sorted(need), vrot, hwaccel=not args.no_hwaccel
-        ):
-            warped[idx] = _dewarp_mask_gray(img, warp, mask, stab)
-            if idx in infer_set:
-                seq = [warped.get(idx - 2), warped.get(idx - 1), warped.get(idx)]
-                seq = [s for s in seq if s is not None]
-                grays = seq if len(seq) == 3 else [seq[0]] * (3 - len(seq)) + seq
-                for _k in [k for k in warped if k < idx - 2]:
-                    del warped[_k]
-                stack = np.stack(grays, 0).astype(np.float32) / 255.0
-                hm = infer_band(model, dev, stack, args.tile_w, args.overlap)
-                bx, by = warp.points([labels[idx]])[0]
-                if stab is not None:
-                    # label lives on the RAW frame -> aligned-band coords; the
-                    # peaks are already aligned coords (inference ran on the
-                    # aligned band), as is the polygon-registered geometry.
-                    bx, by = bx - stab.last[0], by - stab.last[1]
-                kept = 0
-                for hx, hy, _sc in extract_peaks(
-                    hm, top_k=args.top_k, threshold=args.score_thr, min_distance=6
-                ):
-                    if kept >= args.max_per_frame:
-                        break
-                    if (hx - bx) ** 2 + (hy - by) ** 2 <= args.min_ball_dist_px**2:
-                        continue  # this peak IS (near) the ball — never negate it
-                    sx, sy = hx / warp.scale, hy / warp.scale_y + warp.y_top
-                    if not bool(
-                        geom.is_in_support(
-                            np.asarray([(sx, sy)], float), margin_px=args.infield_margin
-                        )[0]
+            else:
+                segments = [{"seg": video_p.stem, "global_offset": 0, "frames": 10**9}]
+            need: set[int] = set()
+            for f in infer_set:
+                need.update(k for k in (f, f - 1, f - 2) if k >= 0)
+            warped: dict[int, np.ndarray] = {}
+            stab = BandStabilizer() if args.stabilize else None
+            nadd = 0
+            for idx, img in iter_frames_from_segments(
+                video_p.parent,
+                segments,
+                sorted(need),
+                vrot,
+                hwaccel=not args.no_hwaccel,
+            ):
+                warped[idx] = _dewarp_mask_gray(img, warp, mask, stab)
+                if idx in infer_set:
+                    seq = [warped.get(idx - 2), warped.get(idx - 1), warped.get(idx)]
+                    seq = [s for s in seq if s is not None]
+                    grays = seq if len(seq) == 3 else [seq[0]] * (3 - len(seq)) + seq
+                    for _k in [k for k in warped if k < idx - 2]:
+                        del warped[_k]
+                    stack = np.stack(grays, 0).astype(np.float32) / 255.0
+                    hm = infer_band(model, dev, stack, args.tile_w, args.overlap)
+                    bx, by = warp.points([labels[idx]])[0]
+                    if stab is not None:
+                        # label lives on the RAW frame -> aligned-band coords; the
+                        # peaks are already aligned coords (inference ran on the
+                        # aligned band), as is the polygon-registered geometry.
+                        bx, by = bx - stab.last[0], by - stab.last[1]
+                    kept = 0
+                    for hx, hy, _sc in extract_peaks(
+                        hm, top_k=args.top_k, threshold=args.score_thr, min_distance=6
                     ):
-                        continue  # off-field distractor — the eval gate already drops these
-                    x0 = int(np.clip(round(hx) - half, 0, max(0, bw - args.crop)))
-                    y0 = int(np.clip(round(hy) - half, 0, max(0, bh - args.crop)))
-                    cstack = np.zeros((3, args.crop, args.crop), np.uint8)
-                    for i, gr in enumerate(grays):
-                        patch = gr[y0 : y0 + args.crop, x0 : x0 + args.crop]
-                        cstack[i, : patch.shape[0], : patch.shape[1]] = patch
-                    fname = f"{gid}_f{idx:06d}_hardmine{kept}.npy"
-                    np.save(crops / fname, cstack)
-                    index.append(
-                        {
-                            "file": fname,
-                            "x": None,  # NEGATIVE: no ball target (the trainer marker)
-                            "y": None,
-                            "split": "train",
-                            "mine_x": float(
-                                sx
-                            ),  # audit only: source-px distractor centre
-                            "mine_y": float(sy),
-                        }
-                    )
-                    kept += 1
-                    nadd += 1
-        total += nadd
-        print(f"{gid}: +{nadd} hard-neg crops", flush=True)
+                        if kept >= args.max_per_frame:
+                            break
+                        if (hx - bx) ** 2 + (hy - by) ** 2 <= args.min_ball_dist_px**2:
+                            continue  # this peak IS (near) the ball — never negate it
+                        sx, sy = hx / warp.scale, hy / warp.scale_y + warp.y_top
+                        if not bool(
+                            geom.is_in_support(
+                                np.asarray([(sx, sy)], float),
+                                margin_px=args.infield_margin,
+                            )[0]
+                        ):
+                            continue  # off-field distractor — the eval gate already drops these
+                        x0 = int(np.clip(round(hx) - half, 0, max(0, bw - args.crop)))
+                        y0 = int(np.clip(round(hy) - half, 0, max(0, bh - args.crop)))
+                        cstack = np.zeros((3, args.crop, args.crop), np.uint8)
+                        for i, gr in enumerate(grays):
+                            patch = gr[y0 : y0 + args.crop, x0 : x0 + args.crop]
+                            cstack[i, : patch.shape[0], : patch.shape[1]] = patch
+                        fname = f"{gid}_f{idx:06d}_hardmine{kept}.npy"
+                        np.save(crops / fname, cstack)
+                        index.append(
+                            {
+                                "file": fname,
+                                "x": None,  # NEGATIVE: no ball target (the trainer marker)
+                                "y": None,
+                                "split": "train",
+                                "mine_x": float(
+                                    sx
+                                ),  # audit only: source-px distractor centre
+                                "mine_y": float(sy),
+                            }
+                        )
+                        kept += 1
+                        nadd += 1
+            total += nadd
+            print(f"{gid}: +{nadd} hard-neg crops", flush=True)
 
-    # one record per mining round of the exclusion list it applied (DECISIONS 2026-12-05 (g));
-    # the trainer checks every round (require_store_exclusions)
-    assert (
-        wrapper is not None
-    )  # refused above: a bare-list index cannot hold the record
-    wrapper.setdefault("summary", {})["provenance"] = dd.NON_CLEAN
-    wrapper.setdefault("mining_excluded_targets", []).append(
+        # one record per mining round of the exclusion list it applied (DECISIONS 2026-12-05 (g));
+        # the trainer checks every round (require_store_exclusions)
+        assert (
+            wrapper is not None
+        )  # refused above: a bare-list index cannot hold the record
+        wrapper.setdefault("summary", {})["provenance"] = dd.NON_CLEAN
+        wrapper.setdefault("mining_excluded_targets", []).append(
+            {
+                **excl.summary(),
+                "items_added": total,
+                "items_after_sha256": dd.store_items_sha256(index, "mining"),
+            }
+        )
+        save_index(out, index, wrapper)
+        print(f"\nMINED: +{total} hard-negative crops appended to {out}", flush=True)
+    except BaseException:
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+    sv.publish_store(
+        out,
+        final,
         {
-            **excl.summary(),
-            "items_added": total,
-            "items_after_sha256": dd.store_items_sha256(index, "mining"),
-        }
+            "lineage": dd.CLEAN,
+            "provenance": dd.NON_CLEAN,
+            "builder": "mine_hard_negatives",
+            "from_store": str(args.from_store),
+            "from_store_index_sha256": base_rec["index_sha256"],
+            "excluded_targets": excl.summary(),
+        },
     )
-    save_index(out, index, wrapper)
-    print(f"\nMINED: +{total} hard-negative crops appended to {out}", flush=True)
+    print(f"\nMINED: +{total} hard-negative crops; new store {final}", flush=True)
 
 
 if __name__ == "__main__":
