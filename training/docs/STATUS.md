@@ -9,7 +9,7 @@
   wins by more than 0.03 on the folds. A_selA is now the knockout (rebuilt 19:52, previous file
   kept). `b_arm.py` and `selB_run.py` are updated on the server; backups `b_arm.v2.py` and
   `selB_run.v1.py`.
-- **EXP-BALL-80 ON HOLD (19:23) while its design is reviewed; drafted at 19:22 (Mark's ideas; never touches this gate).** Arms for the next
+- **EXP-BALL-80 re-planned (amendment 1, 19:56; drafted 19:22, held 19:23; Mark's ideas; never touches this gate).** Step 0 miss table (CPU 12-06); step 1 noise floor + soft targets (CPU 12-07); step 2 decides on 400 new truth labels on the fit games (after the gate labels); step 3 gated. No GPU before step 3. The original arm list below is replaced. Arms for the next
   model's selector: track context (causal, bidirectional), a viewport objective, a virtual
   candidate on the track, and nearby players. All are trained on human labels only. Step 0
   (CPU, the evening of 12-06) decides which arms are worth running. GPU work runs only after `040`.

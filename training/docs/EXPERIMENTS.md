@@ -197,6 +197,30 @@ are being reviewed first: is this the right direction, and what is the most effi
 Only Step 0's CPU classification runs. Nothing else below runs until the review reports. Its
 changes come as dated amendments, before any result.
 
+**Amendment 1 (2026-12-05 ~19:56, before any result; Orchestrator, adopting the design review).
+This replaces the plan below. The original stays for the record but no longer applies.**
+- **Step 0 (CPU, 12-06, after `b_arm_choose`).** A miss table of B_selB's misses on B's two
+  EXP-BALL-79 folds (selection / detector / planning, as defined below). The track-context arms
+  run only if the track context is within 8 m of the labelled ball on at least 9 labels.
+- **Step 1 (CPU, 12-07).**
+  - First, a noise floor: the selector recipe trained with 5 seeds.
+  - Then (b1): soft targets over candidates within 8 m.
+  - The window-knockout arm is no longer here: it is covered by EXP-BALL-79 amendment 2.
+  - At most one arm survives, and it must beat B_selB by more than 2 noise SDs.
+- **Step 2 (the decision).** 400 time-uniform truth labels that Mark adds on the two fit games,
+  after his gate labels. The surviving arm is adopted only with at least +0.03 in-frame and an
+  exact paired p < .05. It is for the next model only.
+- **Step 3 (gated on step 2).**
+  - Players, through a leave-one-game-out re-rank test first.
+  - A CPU refit of the chain's weights.
+  - B bursts on the training games only if those earn them.
+- **No GPU before step 3.** The person-box export from 008b's decode is not done, and 008b is
+  unchanged.
+- The adopt rule above (> +0.03 pooled on the folds) is replaced by step 2's rule. The provenance
+  clause stands: human labels are the only targets.
+- The review's exact procedures (noise-floor SD, the test, the truth-label sampling and the re-rank
+  test) are added as a further dated amendment, before step 1 runs.
+
 **Why (Mark).** "Would it be better to train the selector to return the frame that it thinks
 contains the ball instead of the selected ball? It could take the previous frame's location and
 guess at ball position as inputs." And: "Could take player positions too, if we detect them, and
