@@ -36,6 +36,7 @@ import itertools
 import json
 import math
 import os
+import re
 import time
 from collections import Counter
 from pathlib import Path
@@ -690,7 +691,14 @@ def cmd_propose(a) -> None:
             # existed): resumable, but never certified as produced by this run
             meta |= {"legacy_resumed": True, "producer": None}
         else:
-            check_resumable(out, old, meta)
+            try:
+                check_resumable(out, old, meta)
+            except SystemExit as e:
+                gone = sorted(set(meta) - set(old))
+                raise SystemExit(
+                    f"{e}"
+                    + (f" (its record predates {gone}: restart it)" if gone else "")
+                ) from None
             meta["legacy_resumed"] = old.get("legacy_resumed", False)
         done = _resume_whole_frames(out)
     meta_path.write_text(json.dumps(meta, indent=1))
@@ -1697,6 +1705,11 @@ def cmd_link(a) -> None:
         raise SystemExit(
             "--verdicts needs --expect-props-sha and --expect-set-sha (the audit's)"
         )
+    if (a.expect_props_sha or a.expect_set_sha) and not a.verdicts:
+        raise SystemExit("--expect-props-sha / --expect-set-sha without --verdicts")
+    for kv in a.expect_set_sha or []:
+        if not re.fullmatch(r"[^=]+=[0-9a-f]{64}", kv):
+            raise SystemExit(f"--expect-set-sha {kv!r}: expected SET=<64 hex>")
     pb = Path(a.props).read_bytes()  # read once: hashed and parsed
     props_sha = hashlib.sha256(pb).hexdigest()
     if a.expect_props_sha and props_sha != a.expect_props_sha:

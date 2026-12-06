@@ -350,7 +350,7 @@ def test_policy_rows_need_a_finished_run_of_this_game(tmp_path):
         tps.read_policy_rows([str(p)], "g")
     sha = hashlib.sha256(p.read_bytes()).hexdigest()
     (tmp_path / "grid.jsonl.complete.json").write_text(
-        json.dumps({"complete": True, "out_sha256": sha})
+        json.dumps({"complete": True, "out_sha256": sha, "schema": tps.SCHEMA})
     )
     assert len(tps.read_policy_rows([str(p)], "g")) == 1
     with pytest.raises(SystemExit, match="not g2"):
@@ -541,3 +541,49 @@ def test_a_finished_dump_whose_bytes_changed_is_not_resumed(tmp_path):
     with pytest.raises(SystemExit, match="changed since"):
         clp.check_resumable(out, rec | {"complete": True}, rec)  # complete, no hash
     clp.check_resumable(out, rec, rec)  # an unfinished dump records no hash yet
+
+
+def test_policy_rows_from_an_older_grid_refused(tmp_path):
+    import hashlib
+
+    p = tmp_path / "grid.jsonl"
+    p.write_text(json.dumps({"game": "g", "policy": "full"}) + chr(10))
+    sha = hashlib.sha256(p.read_bytes()).hexdigest()
+    (tmp_path / "grid.jsonl.complete.json").write_text(
+        json.dumps({"complete": True, "out_sha256": sha})
+    )
+    with pytest.raises(SystemExit, match="re-run the grid"):
+        tps.read_policy_rows([str(p)], "g")
+
+
+def test_tracker_shortlist_has_one_entry_per_setting():
+    full = _grid_row("full", 90, 95)
+    a = _grid_row("tracked", 90, 95, iris=0.5, conf=0.1)
+    f, ok = tps.tracker_qualifying([full, a, dict(a), a | {"conf": 0.2}], 10)
+    assert [r["conf"] for r in ok] == [0.1, 0.2]
+
+
+@pytest.mark.parametrize(
+    "kw,match",
+    [
+        ({"expect_set_sha": ["abc123"]}, "SET=<64 hex>"),
+        ({"verdicts": None}, "without --verdicts"),
+    ],
+)
+def test_link_pin_arguments_checked(kw, match, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(clp, "load_game", lambda d: {"game_id": "g", "segments": [],
+                        "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]})  # fmt: skip
+    monkeypatch.setattr(
+        "training.world_model.geometry.build_field_geometry",
+        lambda p: SimpleNamespace(valid=True),
+    )
+    a = SimpleNamespace(
+        game_dir="g", props="p", verdicts=["d"], expect_props_sha="0" * 64,
+        expect_set_sha=["s=" + "0" * 64],
+    )  # fmt: skip
+    for k, v in kw.items():
+        setattr(a, k, v)
+    with pytest.raises(SystemExit, match=match):
+        clp.cmd_link(a)

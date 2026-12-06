@@ -68,6 +68,8 @@ INPUT_SHA256: dict[
 ] = {}  # every input file this run read -> sha256 of its bytes
 LOWRES_META: dict = {}  # the proposal dump's producer record (clean_label_proposals)
 PROPS_BLOB: dict[str, bytes] = {}  # props dumps' bytes, held until their grid check
+KEEP_PROPS = False  # set for decision runs (--expect-grid)
+SCHEMA = "tile_policy_sim/2"  # integer counts; untracked truth frames count as misses
 RUN_RECORD: dict = {}  # what this run read, written beside --out when the run finishes
 # the setting columns of a grid row (all others are measurements)
 SETTING_KEYS = (
@@ -90,7 +92,10 @@ def load_source(spec: str, seg_off: dict[str, int]) -> tuple[dict[int, list], in
         # it if it is needed). Hashed from the same bytes it is parsed from.
         blob = Path(arg).read_bytes()
         INPUT_SHA256[arg] = hashlib.sha256(blob).hexdigest()
-        PROPS_BLOB[arg] = blob  # for the frame-grid check (popped after it)
+        if KEEP_PROPS:
+            PROPS_BLOB[arg] = (
+                blob  # for the frame-grid check (cleared after the checks)
+            )
         rows: dict[int, list] = {}
         marked: set[int] = set()
         for line in blob.decode("utf-8").splitlines():
@@ -273,7 +278,7 @@ def grid_check(spec, raw, gj, seg_off, a, shas=None) -> dict:
     kind, _, path = spec.partition(":")
     if kind == "props":
         try:
-            check_proposal_rows(PROPS_BLOB.pop(path), grid, seg_off)
+            check_proposal_rows(PROPS_BLOB[path], grid, seg_off)
         except SystemExit as e:
             raise SystemExit(f"{path}: not the declared frame grid: {e}") from None
         return raw
@@ -298,6 +303,11 @@ def read_policy_rows(paths: list[str], game_id: str) -> list[dict]:
         INPUT_SHA256[p] = hashlib.sha256(blob).hexdigest()
         if not rec.get("complete") or rec.get("out_sha256") != INPUT_SHA256[p]:
             raise SystemExit(f"{p}: not a finished run's output (completion record)")
+        if rec.get("schema") != SCHEMA:
+            raise SystemExit(
+                f"{p}: written by {rec.get('schema') or 'an older version'}, not {SCHEMA} "
+                "(no integer counts; old tracker-R denominator): re-run the grid"
+            )
         for ln in blob.decode("utf-8").splitlines():
             if ln.strip():
                 r = json.loads(ln)
@@ -351,7 +361,12 @@ def tracker_qualifying(rows: list[dict], n_max: int) -> tuple[dict, list[dict]]:
     ok.sort(
         key=lambda r: (r["iris_s_raw"], r["tiles_raw"], json.dumps(r, sort_keys=True))
     )
-    return f, ok[:n_max]
+    # one entry per setting: the same setting from two runs is one candidate
+    uniq: dict[str, dict] = {}
+    for r in ok:
+        key = {k: v for k, v in r.items() if k in SETTING_KEYS}
+        uniq.setdefault(json.dumps(key, sort_keys=True), r)
+    return f, list(uniq.values())[:n_max]
 
 
 def recall_by_size(sources, balls, geom, depth, out=None) -> None:
@@ -1088,6 +1103,12 @@ def _main():
         )
     if a.lowres and not a.expect_grid:
         raise SystemExit("--lowres needs --expect-grid (the declared frame set)")
+    global KEEP_PROPS
+    KEEP_PROPS = bool(a.expect_grid)
+    if a.expect_grid and a.cheap:
+        # --cheap pairs frames within --cheap-tol; a decision run needs every source on the
+        # declared grid exactly (routing there uses --scale-dumps)
+        raise SystemExit("--expect-grid takes no --cheap dump; use --scale-dumps")
     if a.expect_grid and (a.range or not a.expect_cands_sha):
         raise SystemExit("--expect-grid needs --expect-cands-sha and no --range")
     if (a.lr_modes or a.lr_propose_only) and a.lr_cost is None:
@@ -1375,6 +1396,7 @@ def _main():
         lowres_raw = {f: lraw[f] for f in ef}
         lowres = gate(lowres_raw, geom)
 
+    PROPS_BLOB.clear()  # every grid check is done
     a.truth_parsed, pols = None, []
     if a.truth_labels:
         from training.cli.render_gate import require_truth_manifest
@@ -1492,9 +1514,14 @@ def _main():
                 "--policies-from: no tracked setting passes the tracker step"
             )
         RUN_RECORD["policies_shortlist_n"] = len(qual)
-        bases = [
-            (route_for(r, tiles, scale_px), {k: r[k] for k in base_keys}) for r in qual
-        ]
+        # rows that differ only in adaptive-stride or proposal settings share one base
+        seen_b: dict[str, tuple] = {}
+        for r in qual:
+            route = route_for(r, tiles, scale_px)
+            base = {k: r[k] for k in base_keys}
+            key = json.dumps([shown(route), base], sort_keys=True, default=str)
+            seen_b.setdefault(key, (route, base))
+        bases = list(seen_b.values())
     else:
         bases = [
             (route, dict(zip(base_keys, g, strict=True)))
@@ -1553,7 +1580,11 @@ def main() -> None:
         tmp = Path(a.out + ".complete.json.tmp")
         tmp.write_text(
             json.dumps(
-                {"complete": True, "out_sha256": hashlib.sha256(blob).hexdigest()}
+                {
+                    "complete": True,
+                    "schema": SCHEMA,
+                    "out_sha256": hashlib.sha256(blob).hexdigest(),
+                }
             )
         )
         os.replace(tmp, a.out + ".complete.json")

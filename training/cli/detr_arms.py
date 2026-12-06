@@ -193,11 +193,11 @@ def cmd_tiles(a) -> None:
     link_records = {}
     for c in cfgs:
         det = c.get("detections")
-        if not det or not Path(det).is_file():
-            continue
-        if Path(det).stat().st_size == 0:
-            # an empty linked file supplies no target (a game trained on its human GT only,
-            # e.g. the validation game); recorded as such
+        if a.allow_reference_track or not det or not Path(det).is_file():
+            continue  # a reference-track build is NON_CLEAN and has no link records
+        if Path(det).stat().st_size == 0 and c["game_id"] in set(a.val):
+            # a validation game's empty linked file: it is scored on its human GT only, as in
+            # B's build; a TRAINING game's file always needs its link record
             link_records[c["game_id"]] = {"empty": True}
             continue
         rp = Path(str(det) + ".link.json")
@@ -770,7 +770,7 @@ def cmd_train_yolox(a) -> None:
     for epoch in range(1, a.epochs + 1):
         model.train()
         order = rng.permutation(len(imgs))
-        tot = 0.0
+        tot, done = 0.0, 0
         for i in range(steps_per_epoch):
             # the cap is checked BEFORE every step, so no step starts past it
             if time.time() - t0 > a.max_minutes * 60:
@@ -799,7 +799,8 @@ def cmd_train_yolox(a) -> None:
                 raise SystemExit(f"non-finite training loss at epoch {epoch}, step {i}")
             tot += lv
             step += 1
-        if capped and i == 0:
+            done += 1
+        if capped and done == 0:
             break  # no step ran in this epoch: nothing new to validate
         rec, thr, rec03, outside, counts = _yolox_val_recall(
             ema.ema, images["valid"], data["valid"], dev, a.input, 8.0
@@ -807,7 +808,8 @@ def cmd_train_yolox(a) -> None:
         log.append(
             {
                 "epoch": epoch,
-                "loss": round(tot / max(1, i + 1), 3),
+                "loss": round(tot / max(1, done), 3),
+                "steps": done,
                 "val_recall_at_budget": round(rec, 3),
                 "budget_threshold": round(thr, 4),
                 # exact values and counts: the checkpoint choice uses these
