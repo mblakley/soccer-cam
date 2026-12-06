@@ -213,9 +213,15 @@ def assemble_games(
             continue
         if not man.exists():
             if (d / "labels.json").is_file():
-                # a person's labels with no manifest: their game and clip are unknown, so
-                # they are not read; recorded, never silently dropped (round 12)
-                why = "labels.json with no manifest.json: game unknown, not read"
+                # a person's labels with no manifest: their game and clip are unknown. Only a
+                # pinned identity-less set may be left out; any other fails (round 13)
+                why = dd.leave_out_unresolved(
+                    d.name,
+                    dd.UnresolvedGameError(
+                        f"{d}: labels.json with no manifest.json, so its game is unknown."
+                    ),
+                    pinned,
+                )
                 if left_out is not None:
                     left_out[d.name] = why
                 print(f"  LEFT OUT {d.name}: {why}", flush=True)
@@ -238,14 +244,21 @@ def assemble_games(
                 left_out[d.name] = why
             print(f"  LEFT OUT {d.name}: {why}", flush=True)
             continue
+        # every set the build sees gets a disposition in the store record (round 13)
         if game_id in dd.HELD_OUT_GAMES:
+            if left_out is not None:
+                left_out[d.name] = "held out (" + game_id + ")"
             continue
         # identity first, then the rest: a set without labels is skipped only once its game
         # is known (an unpinned unresolvable set fails above whatever else it lacks)
         if not (d / "labels.json").is_file():
+            if left_out is not None:
+                left_out[d.name] = "no labels.json"
             continue
         labels = _ball_labels(d / "labels.json", excl, m, read)
         if not labels:
+            if left_out is not None:
+                left_out[d.name] = "no ball click by a person"
             continue
         gjp = dd.set_game_json_path(m)
         gjson = json.loads(read(gjp).decode("utf-8"))
@@ -266,17 +279,23 @@ def assemble_games(
         else:
             set_video = clip_p
         if basis.kind == "own_clip":
-            mapped = dict(labels)
-        else:
-            mapped = {}
-            for fi, xy in labels.items():
-                g = basis.to_global(fi)
-                if g is None:
-                    raise SystemExit(
-                        f"{d.name}: frame_idx {fi} has no place on {game_id}'s segments; "
-                        "refusing"
-                    )
-                mapped[g] = xy
+            # neither a whole recording nor a segment (a trim, a stray copy): its frames have
+            # no place on the game's segments, so it is left out, named (round 13)
+            if left_out is not None:
+                left_out[d.name] = "clip is neither a game recording nor a segment"
+            print(
+                f"  LEFT OUT {d.name}: clip {m['clip']} has no frame basis", flush=True
+            )
+            continue
+        mapped = {}
+        for fi, xy in labels.items():
+            g = basis.to_global(fi)
+            if g is None:
+                raise SystemExit(
+                    f"{d.name}: frame_idx {fi} has no place on {game_id}'s segments; "
+                    "refusing"
+                )
+            mapped[g] = xy
         games.append(
             {
                 "canonical_game_id": game_id,

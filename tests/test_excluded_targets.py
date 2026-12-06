@@ -568,11 +568,17 @@ def test_a_set_whose_game_cannot_be_resolved_is_left_out_and_named(
     lonely = tmp_path / "far" / "labels_only"
     lonely.mkdir()
     (lonely / "labels.json").write_text("[]")
+    # round 13: unpinned, it fails like any unresolvable set; pinned, it is named
+    with pytest.raises(dd.UnresolvedGameError, match="not one of the pinned"):
+        tv.assemble_games(str(tmp_path / "far"), excl=ex, identity_less=pinned)
     left_out = {}
     tv.assemble_games(
-        str(tmp_path / "far"), excl=ex, left_out=left_out, identity_less=pinned
+        str(tmp_path / "far"),
+        excl=ex,
+        left_out=left_out,
+        identity_less={"sets": ["queue_set", "labels_only"], "sha256": "x"},
     )
-    assert "no manifest.json" in left_out["labels_only"]
+    assert "pinned identity-less" in left_out["labels_only"]
     real = dd.identity_less_sets()
     assert len(real["sets"]) == 16 and len(real["sha256"]) == 64
     assert "spc_tracker_uncertain1" in real["sets"]
@@ -4537,3 +4543,27 @@ def test_pre_round_12_clean_artifacts_are_refused():
     with pytest.raises(dd.ProvenanceError, match="before lineage"):
         dd.require_clean("CLEAN:prov6", "store x")
     dd.require_clean(dd.CLEAN, "store y")
+
+
+def test_round_13_frame_basis_and_dispositions(tmp_path, monkeypatch):
+    # round 13 (should-fixes 7, 4): a segment clip is <seg>.mp4 (case-insensitive), s1.mov
+    # is not; every set the base build sees gets a disposition (held out, no labels, no
+    # basis)
+    from training import train_v4_heatmap as tv
+    from training.data_prep.segment_decode import FrameBasis
+
+    segs = [{"seg": "s1", "global_offset": 100, "frames": 50}]
+    assert FrameBasis(tmp_path / "S1.MP4", segs).to_global(3) == 103
+    assert FrameBasis(tmp_path / "s1.mov", segs).kind == "own_clip"
+    monkeypatch.setattr(tv, "_set_polygon", lambda n, read=None: [])
+    ex = dd.TargetExclusions()
+    _far_set(tmp_path, "empty_set", clicks=[])
+    d, m = _far_set(tmp_path, "trim_set", clicks=_CLICKS)
+    m["clip"] = str(Path(m["clip"]).with_name("trim_0001.mp4"))
+    (d / "manifest.json").write_text(json.dumps(m))
+    left_out = {}
+    tv.assemble_games(str(tmp_path / "far"), excl=ex, left_out=left_out)
+    assert left_out["empty_set"] == "no ball click by a person"
+    assert left_out["trim_set"] == "clip is neither a game recording nor a segment"
+    src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
+    assert 'left_out[d.name] = "held out (" + game_id + ")"' in src

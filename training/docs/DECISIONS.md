@@ -707,8 +707,8 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     dump: through its proposals' producer record, its own bytes and published or exempt
     weights); `build_selector_labels` and `kill_test_selector` refuse any other. Selector
     labels record their game.json digest and train only against it; an npz export keeps its
-    training pairs' provenance. A D-FINE publication credits only the one weights file its
-    loader reads.
+    training pairs' provenance. A hub-format box arm's publication credits only the one
+    weights file its loader reads.
   - **Resumes and hashes.** A candidate dump's resume identity holds the checkpoint's sha256
     and every output-changing argument; each part's digest is recorded as written and checked
     on resume and completion. A set polygon is parsed from the hashed bytes. A recording that
@@ -2973,8 +2973,7 @@ shorts. This pass abandoned object detection for class-agnostic echo estimation:
 inside the blend `s(x) = a·b(x) + (1−a)·b(x−d)` for *whatever* `b` is, so only
 horizontal gradient and position in the corridor matter, never identity.
 
-**What was established** (evidence in the stitch-calibration notes, kept in the research
-archive on F:, outside this repo). Grey-level echo estimation fails its null: it recovers a synthetic `a`=0.5,
+**What was established** (evidence kept outside this repo). Grey-level echo estimation fails its null: it recovers a synthetic `a`=0.5,
 `d`=18 ghost injected into the same real grass at 0.23–0.57, but the real
 corridor reads 0.03–0.06, and across 40 archived frames **seam median ÷ control
 p90 = 0.68**. Chroma changes that — excluding L (mown grass *is* a luminance

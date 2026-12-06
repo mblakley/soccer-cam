@@ -161,8 +161,14 @@ class FrameBasis:
         self.offs = {s["seg"]: int(s["global_offset"]) for s in self.segments}
         if is_game_recording_name(self.clip):
             self.kind = "game"
-        elif self.clip.stem in self.offs:
+        elif self.clip.suffix.lower() == ".mp4" and self.clip.stem.lower() in {
+            k.lower() for k in self.offs
+        }:
             self.kind = "segment"
+            # game.json's own id for it (S1.MP4 is segment s1)
+            self.seg_id = next(
+                k for k in self.offs if k.lower() == self.clip.stem.lower()
+            )
         else:
             self.kind = "own_clip"
         if self.kind != "own_clip" and not self.segments:
@@ -193,7 +199,7 @@ class FrameBasis:
         if fi < 0 or self.kind == "own_clip":
             return None
         if self.kind == "segment":
-            seg = next(s for s in self.segments if s["seg"] == self.clip.stem)
+            seg = next(s for s in self.segments if s["seg"] == self.seg_id)
             n = seg.get("frames")
             return (seg["seg"], fi) if n is None or fi < int(n) else None
         for s in reversed(self.segments):
