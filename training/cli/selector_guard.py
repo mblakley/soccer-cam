@@ -85,15 +85,12 @@ def balls_digest(balls: dict) -> str:
 
 
 def dump_identity(dump: dict, payload: dict) -> str | None:
-    """The game a dump holds: its recorded ``game_id``, or for a legacy dump without one, the label
-    file's game when the dump's GT balls are exactly the balls the label builder verified against
-    that game's labels (``dump_balls_sha256``). None = unproven."""
-    if dump.get("game_id"):
-        return dump["game_id"]
-    rec = payload.get("dump_balls_sha256")
-    if rec and "balls" in dump and balls_digest(dump["balls"]) == rec:
-        return payload.get("game_id")
-    return None
+    """The game a dump holds: its recorded ``game_id`` (None = unproven). Every dump a guarded
+    reader accepts carries a current exclusion record, and every such dump names its game, so
+    the earlier proof for dumps without one (their GT balls) is gone. ``payload`` is kept so
+    callers state which label file the dump is checked against."""
+    del payload
+    return dump.get("game_id") or None
 
 
 # The 12 training games of EXP-BALL-73 / EXP-BALL-78 (reolink, field polygon, person-made ball

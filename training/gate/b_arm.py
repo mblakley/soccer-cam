@@ -177,6 +177,19 @@ def detect_record(gid, ck, plan_sha):
     }
 
 
+def detect_done_problems(gid, want) -> list[str]:
+    """Why game ``gid``'s detect output is not complete and current (empty: it is)."""
+    done = OUT / f"B_{gid}.done.json"
+    out = OUT / f"B_{gid}.jsonl"
+    have = json.loads(done.read_text(encoding="utf-8"))
+    probs = []
+    if {k: v for k, v in have.items() if k != "jsonl_sha256"} != want:
+        probs.append("its completion record names other inputs")
+    if not out.exists() or have.get("jsonl_sha256") != sg.sha256_file(out):
+        probs.append("its proposals are not the bytes its completion record names")
+    return probs
+
+
 def detect():
     if not CKPT.exists():
         fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
@@ -194,12 +207,9 @@ def detect():
             fail(f"ABORT {gid}: {out.name} exists with no input record")
         else:
             sg.write_json_atomic(rec, want)
-        if done.exists():
-            done.replace(
-                done.with_name(
-                    f"{done.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}"
-                )
-            )
+        if done.exists() and not detect_done_problems(gid, want):
+            log(f"detect {gid}: complete and current, kept")
+            continue
         run(
             [
                 "training.cli.clean_label_proposals",
@@ -227,8 +237,15 @@ def detect():
             ],
             f"props_{gid}",
         )
-        # written only after propose exited 0: an interrupted run leaves no completion record;
+        # written only after propose exited 0: a refused, failed or interrupted re-run leaves
+        # the previous record where it was (and choose then refuses it if it no longer matches);
         # it binds the active-play plan the proposals cover
+        if done.exists():
+            done.replace(
+                done.with_name(
+                    f"{done.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}"
+                )
+            )
         sg.write_json_atomic(
             done,
             {**want, "jsonl_sha256": sg.sha256_file(out)},

@@ -278,14 +278,14 @@ def main() -> None:
         if args.fullgame_dir:
             raise SystemExit("--human-only needs a --dump pickle (it is bound by hash)")
         labels_digest = sg.human_labels_digest(hb, hn)
-        if d.get("game_id") is not None and d.get("game_id") != gj.get("game_id"):
+        # a dump that carries a current exclusion record (checked above) always names its game
+        if d.get("game_id") != gj.get("game_id"):
             raise SystemExit(
                 f"dump {args.dump} is of {d.get('game_id')!r}, not {gj.get('game_id')!r}"
             )
-        # identity by content: the dump's embedded GT balls must be exactly this game's
-        # person-made ball labels (frames and coordinates); legacy dumps record no game_id. A
-        # dump made before the exclusion list still holds listed points in its GT: the listed
-        # frames are set aside on both sides (the list's own frames, TargetExclusions)
+        # and by content: the dump's embedded GT balls must be exactly this game's person-made
+        # ball labels (frames and coordinates), so labels edited since the dump are caught. The
+        # list's own frames are set aside on both sides (TargetExclusions)
         listed = excl.listed_frames(offs)
         dump_balls = {
             int(g): (float(xy[0]), float(xy[1])) for g, xy in d.get("balls", {}).items()

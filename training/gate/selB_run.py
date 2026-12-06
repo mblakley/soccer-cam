@@ -293,6 +293,7 @@ def props_a() -> None:
                     "training.cli.eval_detector",
                     "--ckpt",
                     str(CKPT),
+                    "--require-cuda",
                     "--game-dir",
                     str(d),
                     "--gt-frames-only",

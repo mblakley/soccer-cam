@@ -10,7 +10,7 @@ Need-Commit 'a2a60ad1'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$repo\training\gate\selB_run.py"
 Need-File "$repo\training\cli\selector_guard.py"
 Need-File G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt
-Need-Flags $py 'training.cli.eval_detector' '' @('--ckpt','--gt-frames-only','--also-novis','--dump-cands')
+Need-Flags $py 'training.cli.eval_detector' '' @('--ckpt','--require-cuda','--gt-frames-only','--also-novis','--dump-cands')
 Need-Flags $py 'training.cli.kill_test_selector' '' @('--require-human-only','--allowlist','--size-unknown')
 & $py -u "$repo\training\gate\selB_run.py" rebuild --arm A
 Must 'A selector rebuild'
