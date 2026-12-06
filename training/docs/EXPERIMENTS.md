@@ -4,6 +4,59 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PROV-3: the reference tool's rows inside the canonical ball_labels.jsonl (2026-12-06, overnight)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** The archived overnight selector recipes appended far-label clicks to `ball_labels.jsonl`
+as `src: "human"` with an integer `ts`, with no source check (Review gate, round 3). The far-label
+sets hold reference-tool rows (EXP-PROV-2). Did any land in the canonical store disguised as a
+person's?
+
+**Method.** Read-only on the server: every game in `F:/training_data/game_registry.json` with a
+`ball_labels.jsonl`. Each row carrying a `set` was matched back to that set's `labels.json` row,
+to get the set row's `source`:
+- by verdict time (`ts` == `submitted_at`) for ISO rows;
+- otherwise by action and point within 0.5 px, or, for rows with no point, by the frame through
+  game.json offsets.
+
+**Result.**
+
+| Rows | Count | What they are |
+|---|---|---|
+| Integer `ts`, `src: "human"` (the recipes' rows: ts 2026-07-11, 07-12 and 07-30) | 816 | All a person's verdict. 778 match a `source: "human"` set row by point; the 38 with no point match one by frame. **0 reference rows disguised as human.** |
+| Integer `ts` 1783890969, set no longer exists | 21 | The 21 bulk-ts entries already on the exclusion list |
+| ISO `ts`, `src: "human"`, matched by time | 5,170 | All `source: "human"` |
+| ISO `ts`, set no longer exists | 24 | 21 are on the exclusion list. **3 are Spencerport 05.31** (held out; evaluation truth only, never trained on). They are untraceable like the 22, and not on the list. |
+| **`src: "autocam"`, `ts: null`** | **549** | The reference tool's positions, saved by the labeller from its hints and honestly marked. Cleveland 104 (`__seg12` 91, `__seg4` 13), Pittsford 05.07 179 (`__seg14` 28, `__seg4` 151), Chili 170 (`heat_0527_b/c/d/segA`), Spencerport 82 (`__seg3`, held out), Fairport 06.06 2, Lakefront 06.07 12. They sit among people's June–July rows, before the recipes ran. |
+
+**Where the 549 reached.** `load_human_labels` dropped them only when a caller passed
+`src="human"`; a caller that left `src` out read them as a person's labels.
+
+| Consumer | `src` | Reached? |
+|---|---|---|
+| B's training data (`--human-src human`, EXP-PROV-1's 2,073 + 416 human-GT targets) | human | **No** |
+| Arm A's `crops_link` (same selection as B) | human | **No** |
+| The gate's human-only selector labels (`gate/selA/*_humanonly.json`, `human_only: true`) and EXP-BALL-81's planned set (`--human-only`) | human | **No** |
+| `eval_detector` truth, `tile_policy_sim`, `tile_runtime_bench`, `roi_tracking_sim` | human | **No** |
+| The gate's truth sets (`*__render_gate_truth`) | own sets, no labels yet | **No** |
+| Selector labels v6, v7, v8, v8base and `*_full` (`G:\ballresearch\selector`, July; all `human_only` null) | none | **Yes:** up to 467 rows in five training games could be gold (weight 20). Exact count not computed. The v7 selector is the gate's `V7` (B, champion, C and B_cal arms, information only). |
+| `build_viewport_benchmark` (human tier), `replay_fullgame`, `render_camera_path`, `validate_tracker`, `mine_hard_negatives`, `mine_static_distractors`, `gt_near_far`, `build_far_label_queue`, `build_viewport_label_queue` | none | Yes, as truth or labels wherever they ran on those games |
+
+**Fix.** `load_human_labels` now drops every row whose `src` is not `human`, whatever the caller
+passes, logged `NOT A PERSON'S LABEL` and counted per game
+(`non_human_label_rows_dropped_per_game`). Any other `src` argument is refused. No list entry is
+needed: the rows are dropped by their recorded provenance, and F: is not edited.
+
+**Conclusion.** B: unaffected (its human GT was read with `src="human"`). A: unaffected (same).
+The v6/v7/v8 selectors, already not clean end to end, also trained on reference rows as gold.
+
+**Open for Mark/Orchestrator:** the 3 untraceable Spencerport rows (evaluation truth of the
+held-out game).
+
+---
+
 ## EXP-PROV-2: did the reference tool's rows in far-label sets reach any heatmap checkpoint? (2026-12-05, overnight)
 
 **Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is

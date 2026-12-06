@@ -366,6 +366,11 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     exclusion record. `replay_fullgame`, `plan_camera_path` and `build_far_label_queue` refuse a
     benchmark without a matching current record.
   - `kill_test_selector` checks every eval dump before it trains or saves a net.
+- **The canonical labels' reference rows (EXP-PROV-3).** `ball_labels.jsonl` holds 549
+  `src: "autocam"` rows (the labeller saved the reference tool's hints). Callers that left
+  `src` out read them as a person's labels. `load_human_labels` now drops every row that is not
+  `src: human` for every caller, by recorded provenance, without a list entry and without
+  editing F:. The recipes' integer-ts rows (816) are all a person's verdicts.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the

@@ -188,15 +188,23 @@ def load_human_labels(
 
     ``a == "ball"`` with a point ``p`` is a positive far/normal label; ``a in {not_visible,
     out_of_play}`` marks a frame with no findable ball (forces removal of any AutoCam pick there).
-    ``src`` keeps only rows with that provenance (e.g. ``"human"``: drops model-sourced rows).
+    Only a person's rows are labels: every row whose ``src`` is not ``human`` is dropped, whatever
+    the caller passes (``ball_labels.jsonl`` also holds the reference tool's positions as
+    ``src: "autocam"``, saved by the labeller from its hints; EXP-PROV-3). The drops are logged and
+    counted per game. ``src`` may only be ``None`` or ``"human"`` (kept for existing callers).
 
     The committed exclusion list (DECISIONS 2026-12-05 (g)) is always applied: listed rows are
     dropped and logged, and drift hard-fails (:class:`TargetExclusions`). Builders pass their own
     ``exclusions`` to record its summary in their output; ``game_id``, when given, is
     cross-checked against the list.
     """
+    if src not in (None, "human"):
+        raise ValueError(
+            f"load_human_labels: src {src!r}; only a person's rows are labels"
+        )
     exclusions = exclusions if exclusions is not None else default_exclusions()
     exclusions.start_game(offsets, game_id)
+    n_other = 0
     try:
         balls: dict[int, tuple[float, float]] = {}
         novis: set[int] = set()
@@ -223,7 +231,8 @@ def load_human_labels(
                     continue
                 if exclusions.drop(o):
                     continue
-                if src is not None and o.get("src") != src:
+                if o.get("src") != "human":
+                    n_other += 1
                     continue
                 g = offsets[o["seg"]] + int(o["f"])
                 a = o.get("a")
@@ -231,6 +240,16 @@ def load_human_labels(
                     balls[g] = (float(o["p"][0]), float(o["p"][1]))
                 elif a in ("not_visible", "out_of_play"):
                     novis.add(g)
+        if n_other:
+            key = game_id or "?"
+            exclusions.non_human_label_rows[key] = (
+                exclusions.non_human_label_rows.get(key, 0) + n_other
+            )
+            print(
+                f"NOT A PERSON'S LABEL {key}: {n_other} ball_labels row(s) with src other "
+                "than human dropped",
+                flush=True,
+            )
         exclusions.finish_game()
     finally:
         exclusions._in_game = False
@@ -556,6 +575,8 @@ class TargetExclusions:
             str, int
         ] = {}  # set rows that are not a person's verdict
         self._copy_frames: set[tuple] = set()  # (seg, f) of those rows
+        # ball_labels rows whose src is not human (the labeller saved the reference tool's hints)
+        self.non_human_label_rows: dict[str, int] = {}
 
     def start_game(self, offsets: dict[str, int], game_id: str | None = None) -> None:
         """Before reading one game's rows: its entries are those on its segments. Also every
@@ -856,6 +877,9 @@ class TargetExclusions:
             "rows_dropped_per_game": dict(sorted(self.rows_dropped.items())),
             "duplicate_rows_per_game": {
                 g: n for g, n in sorted(self.duplicates.items()) if n
+            },
+            "non_human_label_rows_dropped_per_game": {
+                g: n for g, n in sorted(self.non_human_label_rows.items()) if n
             },
             "non_human_set_rows_dropped_per_game": {
                 g: n for g, n in sorted(self.non_human_dropped.items()) if n
