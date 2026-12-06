@@ -238,6 +238,10 @@ def resolve_team(
 class StorageConfig(BaseModel):
     path: str
     min_free_gb: float = 2.0
+    # Days a highlight reel's local cut (highlights/<reel id>/) is kept after Team Tech
+    # Tools has the result; then it and its receipt are deleted at startup. The video is on
+    # YouTube, and an older cut can be made again from the footage.
+    highlight_cut_retention_days: int = Field(default=30, ge=1)
 
 
 class ArchiveConfig(BaseModel):

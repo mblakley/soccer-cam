@@ -1,4 +1,4 @@
-"""Restart requests against the real TTT handler (free launch audit finding 5, 2026-12-05).
+"""Restart requests against the real TTT handler (2026-12-05).
 
 Two installs of the same camera manager share one TTT account: A downloaded the
 recording (its footage is in A's folder), B did not. Driven through the real

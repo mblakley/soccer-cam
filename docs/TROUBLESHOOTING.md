@@ -43,6 +43,9 @@ The app monitors available disk space to prevent running out of storage mid-down
   - Empty your recycle bin (deleted files still consume disk space until the bin is emptied).
   - Move completed recordings to an external drive.
   - Increase the `min_free_gb` threshold if you want a larger safety margin.
+- Highlight reel cuts (`<storage>/highlights/<reel id>/`) are kept for 30 days after Team Tech
+  Tools has the finished reel, then deleted when the app starts. The reel stays on YouTube. Change
+  the number of days with `highlight_cut_retention_days` under `[STORAGE]`.
 
 
 ## YouTube Upload Fails

@@ -1,8 +1,8 @@
 """
-Queue processor that executes clip extraction and highlight compilation tasks.
+Queue processor that executes clip extraction tasks.
 
-Handles ClipExtractionTask (FFmpeg trim) and HighlightCompilationTask (FFmpeg concat),
-then uploads results to YouTube and updates the API.
+Handles ClipExtractionTask (FFmpeg trim), then uploads results to YouTube and updates the
+API. Highlight reels are rendered by HighlightReelProcessor.
 """
 
 import asyncio
@@ -28,8 +28,8 @@ from .tasks.clips.highlight_compilation_task import HighlightCompilationTask
 
 logger = logging.getLogger(__name__)
 
-# Clips and highlights uploaded to YouTube whose id the server has not yet
-# accepted, keyed "clip:<clip_id>" / "highlight:<highlight_id>".
+# Clips uploaded to YouTube whose id the server has not yet accepted, keyed
+# "clip:<clip_id>" ("highlight:<id>" entries are from older versions).
 UPLOAD_LEDGER_FILE = "clip_youtube_uploads.json"
 
 
@@ -137,12 +137,9 @@ class UploadLedger:
 
 
 class ClipProcessor(QueueProcessor):
-    """Processes clip extraction and highlight compilation tasks."""
+    """Processes clip extraction tasks."""
 
     ttt_retry_seconds = 15.0
-    # Tries at reporting a reel "failed" before the task goes back to the queue
-    # (with ttt_retry_seconds between them: about 5 minutes).
-    highlight_report_attempts = 20
     lease_renewal_seconds = 60.0
 
     def __init__(
@@ -171,7 +168,13 @@ class ClipProcessor(QueueProcessor):
         if isinstance(item, ClipExtractionTask):
             await self._process_clip(item)
         elif isinstance(item, HighlightCompilationTask):
-            await self._process_highlight(item)
+            # Left in a saved queue by an older version, which compiled reels here for a
+            # moment-tagging service signed in with a service key. TTT never accepted that
+            # key on its reel API; reels are rendered by HighlightReelProcessor.
+            logger.info(
+                "CLIP_PROC: dropping a reel compilation queued by an older version (%s)",
+                item.highlight_id,
+            )
         else:
             logger.warning("CLIP_PROC: Unknown task type: %s", type(item).__name__)
 
@@ -431,89 +434,6 @@ class ClipProcessor(QueueProcessor):
             except httpx.RequestError:
                 pass
             await asyncio.sleep(self.ttt_retry_seconds)
-
-    async def _fail_highlight(self, task: HighlightCompilationTask) -> None:
-        """Report a reel failed; raise (so the task is retried) if the server didn't
-        record it, rather than leave the reel "generating" forever."""
-        # update_highlight returns None on any failure; wait out a short outage
-        # (the reel's footage work is not redone) before handing it to the queue's
-        # retries.
-        for attempt in range(self.highlight_report_attempts):
-            if attempt:
-                await asyncio.sleep(self.ttt_retry_seconds)
-            if (
-                await self.api_client.update_highlight(
-                    task.highlight_id, status="failed"
-                )
-                is not None
-            ):
-                return
-        raise ServerUpdateFailedError(
-            f"server did not record highlight {task.highlight_id} as failed"
-        )
-
-    async def _highlight_settled(self, task: HighlightCompilationTask) -> bool:
-        """True when TTT already has a final result for this reel."""
-        get = getattr(self.api_client, "get_highlight", None)
-        if get is None:
-            return False
-        try:
-            reel = await get(task.highlight_id)
-        except Exception as exc:  # noqa: BLE001 -- unknown: build it as before
-            logger.warning(
-                "CLIP_PROC: could not check highlight %s: %s", task.highlight_id, exc
-            )
-            return False
-        if reel is None:
-            logger.info("CLIP_PROC: highlight %s no longer exists", task.highlight_id)
-            return True
-        return reel.get("status") in ("ready", "failed")
-
-    async def _process_highlight(self, task: HighlightCompilationTask) -> None:
-        """Compile a highlight reel, upload to YouTube, and update the API."""
-        ledger_key = f"highlight:{task.highlight_id}"
-        youtube_video_id = await self._already_uploaded(ledger_key)
-
-        if youtube_video_id is None and await self._highlight_settled(task):
-            # TTT already recorded this reel (a restart after it acknowledged
-            # and the receipt was cleared, before the queue let go of the task):
-            # don't compile and upload it again.
-            return
-
-        if youtube_video_id is None:
-            success = await task.execute()
-
-            if not success:
-                await self._fail_highlight(task)
-                return
-
-            # Upload to YouTube if configured
-            youtube_video_id = await self._upload_to_youtube(
-                ledger_key,
-                task.output_path,
-                title=task.title,
-                description=f"Highlight reel for {task.player_name}"
-                if task.player_name
-                else "",
-            )
-            if youtube_video_id is None:
-                # A reel is watched on YouTube: without a video it is not ready.
-                await self._fail_highlight(task)
-                return
-
-        # Update highlight record
-        recorded = await self.api_client.update_highlight(
-            task.highlight_id,
-            status="ready",
-            file_path=task.output_path,
-            youtube_video_id=youtube_video_id,
-        )
-        if recorded is None:
-            raise ServerUpdateFailedError(
-                f"server did not record highlight {task.highlight_id}"
-            )
-        self.upload_ledger.forget(ledger_key)
-        logger.info("CLIP_PROC: Highlight %s ready", task.highlight_id[:8])
 
     async def _already_uploaded(self, ledger_key: str) -> str | None:
         """The YouTube id of an earlier upload of this item, if it survived.

@@ -1,6 +1,74 @@
 # Current Status
 
-*Last updated: 2026-12-05 — ball_detect converts only the frames it reads, and decodes ahead when inference runs on a GPU.*
+*Last updated: 2026-12-06 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
+
+## 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back
+
+A reel whose render stopped part-way (crash, restart, auto-update, sleep) stayed "Rendering" in
+Team Tech Tools for good: the re-claim got 409 and was skipped, and only the dead run could have
+reported. Team Tech Tools now treats a claim as a 20-minute lease, extended by progress; the
+install holding it may claim again; a lapsed reel goes back to pending, and fails on the second
+lapse. On this side (updated 2026-12-06):
+- **The poll lists this install's own unfinished reels** (`include_claimed`), and the persisted
+  queue re-runs one that was in progress.
+- **A render receipt** (`highlights/receipts/<reel id>.json`) is keyed by the render: the clips,
+  their offsets, each source's content (its size and a hash of 1 MiB at its start, middle and end)
+  and the renderer version (`RENDER_VERSION`), not the sources' names or times. It makes a resumed run report an upload Team Tech Tools never recorded instead of
+  uploading again, and upload a cut still on disk instead of cutting again.
+  - **The YouTube upload session** is saved in it once YouTube opens the session and before any
+    byte is sent, and the attempt's start before that. After a stop, the next run asks YouTube
+    about that session: finished, its id is used; partly sent (same cut), the upload continues.
+  - **Every upload is tagged with its reel and render** (`soccercam-reel-<reel>-<render>`), and
+    before any new upload the channel's uploads are searched for that tag: an earlier upload found
+    there is used instead (an expired session, a lost answer, another install's run, a corrupt
+    receipt). The search goes back to the reel's creation (the whole channel without it), however
+    many pages; one that can't get there uploads nothing and is tried later. When an attempt had
+    no outcome, it looks again over about two minutes first. Nothing is ever deleted from YouTube;
+    extra copies are logged. Signed in to another channel than an attempt went to, the reel is
+    not uploaded and says why.
+  - A saved id whose processing check never finished is checked again before it is reported. A
+    rejected or discarded id is recorded in the receipt and never reported, reused or adopted.
+  - Nothing an earlier render left unrecorded is discarded (kept as `superseded`). A receipt that
+    is there but can't be read stops the run; a corrupt one is kept aside and the channel searched.
+  - When YouTube can't say whether an earlier upload finished, or whether it kept a video (every
+    check failed), or an upload was interrupted once its session was open, the reel is tried
+    again later (no sooner than YouTube asks), not failed and never reported on a guess.
+- **Only the current claim uploads.** A claim without a token is refused. Every report carries the
+  install's id and the claim's token; right before uploading, a progress report must be accepted,
+  and a refused one (409), a failed check or a failed lookup stops the run before anything is
+  uploaded. Each trim and the join also start only after TTT took a report. Chunks are sized from
+  the measured rate to take about 2 minutes (256 KiB multiples, up to 8 MiB); each is sent only
+  after TTT took a report for the one before, and a heartbeat renews the lease every minute while a
+  chunk is in flight. A refusal, a chunk report that fails three times, or ten minutes without TTT
+  confirming the claim stops the upload (the session is kept, to resume later). A check that
+  failed (the claim may still be ours) means try later, not fail.
+- **Fence and takeovers (2026-12-06):** every request on an upload session (each chunk, the
+  status query, a resend) waits for TTT to take a report from the claim, and the stop is checked
+  again after the report; the transport never re-sends beneath the fence (token refreshed first, a
+  401 is unknown, httplib2's reconnect retry and redirects off). Chunk size is fixed per session; a live 308 is waited out or, claiming the whole
+  file, probed later. Each render request has its own tag; a request keeps the sources it was
+  first cut from, and a resume cut from other sources asks the earlier cut's session and searches
+  its tag first. Receipts never drop an upload TTT didn't take. Upload reports carry the channel:
+  TTT records each claim's channel, a takeover searches patiently, and a takeover on another
+  channel tells the reel's owner (nothing is deleted). Quota at any step waits for the reset; a
+  search fits in a fifth of the daily quota. The remaining duplicate windows are listed in
+  DECISIONS ("What can still upload a reel twice").
+- **Work is listed at least every 15 minutes while reels are handled**: a render that stopped on
+  another computer is lapsed only when someone reads its reel.
+- **A reel whose result never got through** (its complete and fail reports both failed) is listed
+  again every minute until it is settled or no longer listed.
+- **Cuts go to `highlights/<reel id>/`** and are pruned at startup 30 days after the result is
+  recorded (`[STORAGE] highlight_cut_retention_days`); only reel-id folders inside `highlights/`
+  are touched, and a receipt that can't be read or holds an unrecorded upload is kept; one
+  recording an earlier render's upload (`superseded`) keeps its receipt and its cut. Nothing
+  is pruned through a symlink or junction; corrupt receipts set aside and settled superseded
+  entries are bounded (never one that may record an upload); rejected ids aren't.
+- Tests: `tests/test_highlight_reel_processor.py`, `tests/test_youtube_upload_session.py` (the
+  real insert request over a scripted transport; YouTube simulated),
+  `tests/test_highlight_reel_real_media.py` (real cut and concatenation on generated video),
+  `tests/test_ttt_poller.py`, `tests/integrations/work/test_ttt_work_source.py`, and
+  `tests/integration/ttt/test_ttt_highlight_reel_resume.py` against the real Team Tech Tools
+  handler on a local stack.
 
 ## 2026-12-05 — ball_detect converts only the frames it reads, and decodes ahead when inference runs on a GPU
 
@@ -64,11 +132,11 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 
-Free launch audit finding 5. A camera manager's **Restart from here** stayed "claimed" for good:
+A camera manager's **Restart from here** stayed "claimed" for good:
 the restart was applied, then reported `completed` straight from `claimed`, which TTT refuses
 (claimed -> running -> completed), so the request never settled and blocked any later restart. A
 second install of the same team also claimed the owner's request, found no folder and failed it.
-Branch `fix/restart-request-lifecycle`, with the matching TTT change (T3.111):
+Team Tech Tools now runs a restart request through claimed, running and completed. On this side:
 - **The folder is looked up before claiming.** An install without the recording leaves the
   request alone. Claims and reports carry this install's id; TTT gives a request only to the
   install that downloaded the recording. A recording with no install on record goes to the first

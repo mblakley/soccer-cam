@@ -143,7 +143,7 @@ async def test_process_item_lost_claim_is_quiet(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_footage_held_elsewhere_leaves_the_request_alone(tmp_path: Path):
-    """Two installs (free launch audit finding 5): this one does not hold the
+    """Two installs: this one does not hold the
     recording's folder. It must neither claim nor fail the request, so the
     install that holds the footage still gets it."""
     work = _mk_work(_claimed(kind="restart", phases={"from_step": "upload"}))

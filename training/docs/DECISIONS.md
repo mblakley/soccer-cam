@@ -3655,7 +3655,7 @@ until the re-run reaches a new upload, then `completed` with outcome `uploaded` 
 no install on record is adopted by the first install that has its footage. A Download restart
 fetches only the missing camera files and waits, without failing, while the camera is
 unreachable; it fails only when the camera answers and no longer has the files, or a download
-fails after it answered. Decisions by Mark, 2026-12-05 (free launch audit finding 5).
+fails after it answered. Decisions by Mark, 2026-12-05.
 
 **Why.** Completing at "applied" said Done before anything was re-run, and was refused by TTT's
 lifecycle anyway (the request stuck at claimed). A team-wide queue let an install without the
@@ -3665,3 +3665,146 @@ an unreachable camera is the normal state, not an error.
 **Rejected.** Treating `upload_blocked` as failed (the upload exists; its playability is the
 recording's Upload step); failing a Download restart on an unreachable camera; re-applying a
 restart each time it is listed (a receipt in the folder applies it once per request).
+
+## Decision: a highlight reel left rendering resumes on its install, or TTT hands it back (2026-12-05)
+
+**What.** A reel claimed for rendering is a 20-minute lease held by this install, extended by
+every progress report (per clip, during the upload). After a crash, restart, sleep or power loss
+this install resumes its own unfinished reels: its poll asks for them (`include_claimed`), TTT
+gives a reel back to the install holding the claim, and a render receipt
+(`<storage>/highlights/receipts/<reel id>.json`, for the same clips) skips what already happened:
+an upload TTT never heard about is reported, not repeated; a cut still on disk is uploaded, not cut
+again. If nothing reports for 20 minutes, TTT puts the reel back to pending for this install, and
+fails it on the second lapse in a row ("Rendering stopped on <PC> and didn't finish. Retry when
+that computer is on."); the camera manager or the family can Retry it. A reel that already has a
+video (a re-render) keeps it instead: back to ready, saying the new version stopped on that PC. Decided by Mark,
+2026-12-05.
+
+**Why.** The claim moved a reel to `generating` and only a report from the same run moved it on;
+a run that died never sent one, so the reel showed "Rendering" forever, and a re-claim got 409 and
+was skipped. The receipt keeps a resumed run from uploading a second copy of the same reel; it
+records the upload as soon as YouTube assigns the id, since the uploader then waits minutes for
+YouTube's processing check before returning.
+
+**Old reel cuts (2026-12-05).**
+Each reel's cut now has its own folder (`highlights/<reel id>/`) instead of one file per title,
+so nothing bounded them. When Team Tech Tools acknowledges a reel's result, its receipt is marked
+`acknowledged_at` instead of deleted, and a later render never reuses it. At startup, after the
+saved queue loads, the reel processor deletes each cut folder and its receipt acknowledged more
+than `[STORAGE] highlight_cut_retention_days` ago (default 30), and orphans: an unfinished
+receipt, or a cut folder with no receipt, older than that, for no reel in the queue. A reel in
+the queue is never touched, and every deletion is logged. A receipt holding an upload Team Tech Tools
+hasn't recorded is never deleted: it is what stops the reel being uploaded again. Only folders
+directly inside `highlights/` named by a reel id are touched, and a receipt that can't be read is
+kept and reported (2026-12-06: a stray `.json` receipt named `highlights/` itself). Why: disk stays bounded; recent cuts are
+on hand if YouTube processing fails or someone wants the file; an older cut can be made again
+from the footage. Rejected: deleting the cut as soon as the result is acknowledged; keeping every
+cut.
+
+**No second upload, no upload without the claim (2026-12-06).** The resumable upload session is
+saved in the receipt once YouTube opens it and before any byte is sent, because the client opens
+the session and sends the first chunk in one call and a reel fits in one chunk: a stop after
+YouTube took the video would otherwise leave nothing to find it by. A later run asks YouTube about
+that session and never starts another upload while its state is unknown. Every report carries the
+claim's token, and the run uploads only after Team Tech Tools accepted a progress report right
+before; a refused report, a failed check or a failed lookup stops it. A rejected upload drops the
+receipt. A reel whose result never got through is listed again every minute until settled.
+Rejected: searching the channel's uploads for the reel (an upload can take minutes to appear in
+the listing, and the search costs quota); uploading after a failed lookup (the old behaviour).
+
+**One upload per render, found again by its tag (2026-12-06, later the same day).** A saved session
+can't settle every case: it expires, its answer can be lost, a receipt can be corrupt, and after a
+lapse another install renders the reel with no receipt at all. A 404 on an expired session doesn't
+prove YouTube never took the last bytes. So every upload carries a tag naming its reel and render,
+and before any new upload the channel's uploads playlist is read (`playlistItems.list` and
+`videos.list`, two quota units per 50 uploads) for that tag; a video found there is used, unless
+YouTube rejected it or it is the version a re-render replaces. The receipt is keyed by the render
+(clips, offsets, each source's content, renderer version), not by the sources' names or times, so
+renaming or touching a source no longer hides an accepted upload, while a source corrected in place
+makes another render; a rejection is recorded in the receipt rather than relying on deleting it.
+Tags, not the description: a description is public. Never deleted: duplicates are used or logged,
+never removed from YouTube. What remains: a video takes a moment to appear in the uploads playlist,
+so a run that lost the answer and finds nothing waits about two minutes, looking again, before
+uploading; a stop in the seconds between YouTube taking a video and it appearing there, followed by
+a restart after the session expired and the wait, could still upload twice. Rejected: searching
+with `search.list` (100 units a call, slower to index); deleting duplicates (never done
+automatically).
+
+**Bounds that hold on a slow line, a big channel and a flaky network (2026-12-06).** The
+uploads scan stops at its floor (a day before the reel was created: no upload of it, by any
+install, is older) or at the playlist's end; a scan that fails on the way (an error, quota) is
+"unknown" and nothing is uploaded until a later try. Earlier it stopped at a small page cap and took
+a miss for "absent". One search reads at most 1,000 pages across its scans (2,000 quota units, a
+fifth of the default daily quota), so it always finishes within a day's quota. Each scan starts
+again from the newest upload and gets an equal share: a single scan reads up to 50,000 uploads, a
+patient search (four scans) up to 12,500 each. An earlier upload deeper than that is not found:
+the search logs a warning and uploads (an accepted window, below). A processing check that got no
+answer at all is "unknown"
+for a reel, never "present" (which could publish a video YouTube rejected); a game keeps it as
+uploaded, as before, since re-uploading a whole game is the worse mistake. An upload interrupted
+once its session is open is "unknown" too and its session is probed later: the bytes may have
+arrived. The lease can't run out under a slow chunk: each trim, the join and each chunk start only
+after TTT took a report from the claim (a chunk report is tried three times), a heartbeat renews the
+lease every minute while a chunk is in flight, and chunks are sized from the measured rate
+(256 KiB multiples, up to 8 MiB) to take about 2 minutes, a tenth of the 20-minute lease. The size
+is fixed when a session opens and kept with it in the receipt (a resume sends the same size): the
+resumable protocol expects every chunk but the last to be one size, so the rate measured on one
+session sizes the next. A refusal
+stops the work at its next step, and ten minutes without a confirmation stops it to resume later.
+The channel an attempt went to is kept in the receipt, and signed in to another one the reel is
+not uploaded (its earlier upload could only be found on the first channel). While it handles reels,
+an install lists work at least every 15 minutes: TTT lapses a dead render only when its reel is
+read, and nothing else would make anyone read it. What remains: a chunk taking five times longer
+than the one before it, at the moment the network to TTT also fails, could still outlast the lease;
+and an install that takes over a reel after a lapse can't see an upload the first install made to
+a different channel.
+
+**Every request fenced; one render per request; a second channel made visible (2026-12-06).**
+Right before each request on an upload session (every chunk, the first one included, a chunk sent
+again, and the status query on a saved session), TTT must take a report from the claim. The stop
+is checked again once the report is accepted, so a refusal, ten minutes without a confirmation, or
+a cancelled run seen while the report was out still stops the request. The session's transport
+never re-sends a request on its own: the OAuth token is refreshed before the fence when it is near
+expiry, and a 401 is an unknown outcome (the session is probed later) instead of google-auth's
+refresh-and-resend, which would go out beneath the fence. httplib2's own reconnect retry (it sends
+a request again after a failed or malformed answer) and its redirects are off for the session's
+PUTs: such a failure is an unknown outcome too. A live `308` that asks to wait is waited
+out (over 30 s, the upload stops and resumes no sooner), and one claiming the whole file is
+unknown, not continued. A cancelled run waits up to five minutes for its upload thread, and no run
+uploads the reel while that thread is alive. The render id also names the video a re-render replaces, so each
+render request has its own tag: a third render of identical clips never settles with the first
+render's video. A request keeps the files it was first cut from (a broadcast video finishing in
+between doesn't make its resume another render), and a saved upload is reported straight away only
+if the sources haven't changed since; otherwise the tag search finds it. If a source is gone by
+the resume, the reel is cut from another (another render, another tag): the receipt names the
+request (it carries over until TTT takes a result, as TTT's record of the request's attempts does)
+and what it cuts without the source bytes, and before a new upload the sessions of the request's
+other cuts of the same clips are asked how they ended and their tags are searched too. TTT lists
+earlier claims of the request that reached the upload, and a takeover searches the channel
+patiently like an attempt with no outcome. A receipt drops only earlier entries TTT has taken: an id
+or a session TTT never took may be the only record of an upload, and is kept, however many renders
+follow. Rejected ids aren't bounded, a corrupt receipt naming an upload is never deleted, a reel
+with a receipt moved aside as unreadable keeps its cut, and a receipt recording an earlier render's
+upload keeps its cut. Out of YouTube quota (at any step, the channel lookup included), a reel waits
+for the quota to reset (midnight Pacific) and is never failed for it; an outcome that stays unknown
+is tried less and less often (up to hourly). In smoke-test mode nothing asks YouTube anything. **A takeover on another channel is an accepted duplicate
+path, but never a silent one:** the install sends the channel with its upload reports, TTT records
+both uploads' channels against the reel, and the reel's owner is told it may be on two channels.
+Neither video is ever deleted.
+
+**What can still upload a reel twice.** YouTube's insert has no idempotency key, so a duplicate
+can't be ruled out, only narrowed to these windows, each documented and none silent to the code:
+1. A request already sending its last chunk when the claim is lost: the fence stops every later
+   request, but one in flight can't be recalled, and a cancelled run's thread that outlives the
+   five-minute wait finishes its request. A takeover meanwhile could upload too.
+2. A takeover on the same channel whose earlier upload isn't in the uploads playlist after four
+   scans over about two minutes (the takeover searches, then uploads).
+3. A takeover on another channel: it can't search the first channel, so it uploads; TTT records
+   both channels and tells the reel's owner (nothing is deleted).
+4. An earlier upload deeper in the channel's uploads playlist than the search reads: 12,500
+   uploads for a patient search (four scans), 50,000 for a single scan. Past that the search
+   logs a warning and uploads. Accepted: it keeps every search within a day's quota.
+
+**Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
+a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a
+lapsed reel's earlier uploads (never auto-deleted).

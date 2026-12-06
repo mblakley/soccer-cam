@@ -306,8 +306,12 @@ class TestReviewFixes:
         up.youtube.videos.return_value.list.return_value.execute.side_effect = (
             RuntimeError("network")
         )
+        # The check itself says it got no answer ("unknown"); a game keeps the id
+        # as uploaded, the public form's answer (a reel's own path treats unknown as
+        # "try again later", never as present).
         with patch("video_grouper.utils.youtube_upload.time.sleep"):
-            assert up._confirm_upload_settled("vid") == "present"
+            assert up._confirm_upload_settled("vid") == "unknown"
+            assert up.confirm_upload_settled("vid") == "present"
 
     def test_a_rejected_upload_is_a_permanent_failure(self):
         up = _uploader()

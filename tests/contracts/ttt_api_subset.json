@@ -73,6 +73,7 @@
       "status",
       "title",
       "unrenderable_reason",
+      "upload_channel_id",
       "youtube_video_id"
     ],
     "PATCH /api/internal/device-link/clip-requests/recorded/{}/claim": null,

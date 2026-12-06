@@ -37,6 +37,7 @@ def _client(signed_in=True):
     for method in _LISTS.values():
         getattr(c, method).return_value = []
     c.get_recorded_clip_requests.return_value = []
+    c.claim_highlight.return_value = {"id": "w-1", "claim_id": "claim-0"}
     return c
 
 
@@ -115,7 +116,9 @@ async def test_pending_asks_only_for_the_requested_kinds():
 async def test_pending_reels_are_scoped_to_this_camera(camera_id, sent):
     source, client = _source(camera_id=camera_id)
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with(sent, None)
+    client.get_pending_highlights.assert_called_once_with(
+        sent, None, include_claimed=True
+    )
 
 
 @pytest.mark.asyncio
@@ -561,7 +564,12 @@ async def test_progress_per_kind():
 
     await source.progress(_item(HIGHLIGHT_REEL), "trimming", 33)
     client.update_highlight_progress.assert_called_once_with(
-        "w-1", stage="trimming", percent=33
+        "w-1",
+        stage="trimming",
+        percent=33,
+        machine_id=None,
+        claim_id=None,
+        upload_channel_id=None,
     )
 
     await source.progress(
@@ -602,7 +610,11 @@ async def test_complete_per_kind():
         _item(HIGHLIGHT_REEL), {"file_path": "/h/r.mp4", "youtube_video_id": "YT"}
     )
     client.complete_highlight.assert_called_once_with(
-        "w-1", file_path="/h/r.mp4", youtube_video_id="YT"
+        "w-1",
+        file_path="/h/r.mp4",
+        youtube_video_id="YT",
+        machine_id=None,
+        claim_id=None,
     )
 
     await source.complete(_item(PROCESS_RECORDING), {"youtube_url": "https://y"})
@@ -621,7 +633,7 @@ async def test_fail_per_kind():
     source, client = _source()
 
     await source.fail(_item(HIGHLIGHT_REEL), "x" * 600)
-    client.fail_highlight.assert_called_once_with("w-1", "x" * 500)
+    client.fail_highlight.assert_called_once_with("w-1", "x" * 500, None, None)
 
     await source.fail(_item(PROCESS_RECORDING), "Combined video not found")
     client.fail_job.assert_called_once_with("w-1", "Combined video not found", None)
@@ -650,7 +662,7 @@ async def test_cancelled_reprocess():
     )
 
 
-# Free launch audit finding 5 (2026-12-05): TTT moves a request claimed ->
+# Restart requests (2026-12-05): TTT moves a request claimed ->
 # running -> final, and only the install holding the footage may claim it.
 
 
@@ -815,7 +827,7 @@ async def test_pending_reels_ask_once_per_registered_camera_and_dedupe():
     source, client = _self_registered_source(
         _registered(("front", "c-1"), ("back", "c-2"))
     )
-    client.get_pending_highlights.side_effect = lambda cam, machine: {
+    client.get_pending_highlights.side_effect = lambda cam, machine, **_: {
         "c-1": [{"id": "r1"}, {"id": "r2"}],
         "c-2": [{"id": "r2"}, {"id": "r3"}],
     }[cam]
@@ -831,7 +843,9 @@ async def test_pending_reels_ask_once_per_registered_camera_and_dedupe():
 async def test_claim_and_blocker_use_the_only_registered_camera():
     source, client = _self_registered_source(_registered(("front", "c-1")))
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with("c-1", None)
+    client.get_pending_highlights.assert_called_once_with(
+        "c-1", None, include_claimed=True
+    )
     await source.claim(_item(HIGHLIGHT_REEL))
     client.claim_highlight.assert_called_once_with("w-1", "c-1", None)
     await source.blocked(_item(HIGHLIGHT_REEL), "missing")
@@ -877,8 +891,10 @@ async def test_listing_and_claiming_reels_send_this_installs_id():
         client, SimpleNamespace(camera_id="cam-xyz"), machine_id="m-1"
     )
     await source.pending([HIGHLIGHT_REEL])
-    client.get_pending_highlights.assert_called_once_with("cam-xyz", "m-1")
-    client.claim_highlight.return_value = {"id": "w-1"}
+    client.get_pending_highlights.assert_called_once_with(
+        "cam-xyz", "m-1", include_claimed=True
+    )
+    client.claim_highlight.return_value = {"id": "w-1", "claim_id": "claim-1"}
     await source.claim(_item(HIGHLIGHT_REEL))
     client.claim_highlight.assert_called_once_with("w-1", "cam-xyz", "m-1")
 
@@ -897,6 +913,21 @@ def test_the_installs_id_is_read_once_from_storage(tmp_path, monkeypatch):
     assert calls == [str(tmp_path)]
     # Nowhere to keep an id: none is sent, and the server treats the install as before.
     assert TTTWorkSource(_client(), None)._machine() is None
+
+
+@pytest.mark.asyncio
+async def test_reel_reports_name_this_install():
+    """TTT takes a reel's progress and result only from the install holding its claim,
+    so every report names this install, as the claim does."""
+    client = MagicMock()
+    source = TTTWorkSource(client, machine_id="install")
+    item = _item(HIGHLIGHT_REEL)
+    await source.progress(item, "uploading", 50)
+    await source.complete(item, {"file_path": "/h/r.mp4", "youtube_video_id": "YT"})
+    await source.fail(item, "boom")
+    assert client.update_highlight_progress.call_args.kwargs["machine_id"] == "install"
+    assert client.complete_highlight.call_args.kwargs["machine_id"] == "install"
+    assert client.fail_highlight.call_args.args[2] == "install"
 
 
 @pytest.mark.asyncio
@@ -920,3 +951,53 @@ async def test_processing_jobs_name_this_install():
     client.complete_job.assert_called_once_with("w-1", {}, "install")
     await source.fail(_item(PROCESS_RECORDING), "x")
     client.fail_job.assert_called_once_with("w-1", "x", "install")
+
+
+@pytest.mark.asyncio
+async def test_every_reel_report_carries_the_claim_it_renders_under():
+    """TTT refuses a report from a claim that ended (even this install's earlier one): the claim's
+    token goes with every report, and stays for a failure report after a complete that failed."""
+    source, client = _source()
+    client.claim_highlight.return_value = {"id": "w-1", "claim_id": "claim-1"}
+    await source.claim(_item(HIGHLIGHT_REEL))
+    await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
+    assert client.update_highlight_progress.call_args.kwargs["claim_id"] == "claim-1"
+
+    client.complete_highlight.side_effect = RuntimeError("TTT down")
+    with pytest.raises(RuntimeError):
+        await source.complete(
+            _item(HIGHLIGHT_REEL), {"file_path": "/h/r.mp4", "youtube_video_id": "YT"}
+        )
+    assert client.complete_highlight.call_args.kwargs["claim_id"] == "claim-1"
+    await source.fail(_item(HIGHLIGHT_REEL), "upload failed")
+    assert client.fail_highlight.call_args.args[3] == "claim-1"
+
+    # Settled: a later run claims afresh.
+    await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
+    assert client.update_highlight_progress.call_args.kwargs["claim_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_claim_without_a_token_renders_nothing():
+    """An older TTT claims without a token. Reports from that run couldn't be told from a later
+    claim's, so the claim is refused here instead of rendering unfenced."""
+    source, client = _source()
+    client.claim_highlight.return_value = {"id": "w-1"}
+    with pytest.raises(RuntimeError, match="no claim token"):
+        await source.claim(_item(HIGHLIGHT_REEL))
+    await source.progress(_item(HIGHLIGHT_REEL), "trimming", 10)
+    assert client.update_highlight_progress.call_args.kwargs["claim_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_upload_report_names_the_channel_it_uploads_to():
+    """TTT records the channel each claim uploads to, so a takeover that uploads to another
+    channel is made visible to the reel's owner."""
+    source, client = _source()
+    await source.progress(
+        _item(HIGHLIGHT_REEL), "uploading", 10, {"upload_channel_id": "UC-mine"}
+    )
+    assert (
+        client.update_highlight_progress.call_args.kwargs["upload_channel_id"]
+        == "UC-mine"
+    )
