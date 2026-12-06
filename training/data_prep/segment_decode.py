@@ -273,13 +273,16 @@ def require_known_basis(set_name: str, clip, gjson: dict, basis: FrameBasis) -> 
 
 
 def decode_rotation(explicit, gjson: dict, segments: list[dict]) -> int:
-    """The display rotation to apply to the frames of ``segments`` (round 15). An explicit
-    value wins, 0 included (an upright correction is upright): only a missing one (None)
-    falls back to game.json's. A file named ``combined_rotated.mp4`` is already upright and is
-    never turned again."""
-    if any(str(s.get("file", "")).lower() == "combined_rotated.mp4" for s in segments):
+    """The display rotation to apply to the frames of ``segments``: the rotation belongs to
+    the pixels decoded (round 16). game.json's segments take game.json's rotation, whatever
+    the set's manifest says (its clip may be an upright combined_rotated.mp4). A set's own
+    clip (a segment naming its own ``file``) takes the manifest's explicit value, 0 included,
+    else game.json's; a file named ``combined_rotated.mp4`` is already upright and is never
+    turned again."""
+    own = [s for s in segments if s.get("file")]
+    if any(str(s["file"]).lower() == "combined_rotated.mp4" for s in own):
         return 0
-    if explicit is not None:
+    if own and explicit is not None:
         return int(explicit)
     return int((gjson or {}).get("video_rotation") or 0)
 

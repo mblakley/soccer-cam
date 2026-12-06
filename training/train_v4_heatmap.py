@@ -306,7 +306,11 @@ def assemble_games(
                 # a folder clip: probed through one of its recordings (frames: the segments)
                 "video": str(set_video),
                 "game_json": gjson,
-                "polygon": _set_polygon(d.name, read),
+                # the set's own polygon (the one its queue and the human-crop build use), parsed
+                # from its hashed manifest; the name map only when it records none (round 16)
+                "polygon": m["polygon"]
+                if m.get("polygon")
+                else _set_polygon(d.name, read),
                 "labels": mapped,
                 "frame_basis": basis.kind,
                 # the set's own rotation when its manifest records one, 0 included (round 15)

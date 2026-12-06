@@ -4296,7 +4296,13 @@ def test_a_set_polygon_is_parsed_from_the_hashed_bytes(tmp_path, monkeypatch):
 
     assert tv._set_polygon("set_zz", read) == [[9, 9]] and seen == [poly]
     src = Path("training/train_v4_heatmap.py").read_text(encoding="utf-8")
-    assert '"polygon": _set_polygon(d.name, read),' in src
+    # round 16: the set's own polygon from its hashed manifest first (as the human-crop
+    # build); the hashed name map only when the manifest records none
+    flat = " ".join(src.split())
+    assert (
+        '"polygon": m["polygon"] if m.get("polygon") else _set_polygon(d.name, read),'
+        in flat
+    )
 
 
 def test_selector_labels_refuse_candidates_from_a_checkpoint_of_older_ancestry(
@@ -4685,6 +4691,10 @@ def test_an_explicit_rotation_of_zero_is_kept(tmp_path, monkeypatch):
     gj = {"video_rotation": -180}
     assert sd.decode_rotation(0, gj, segs) == 0  # explicit 0 wins
     assert sd.decode_rotation(None, gj, segs) == -180  # missing: game.json
+    # round 16: game.json's segments always take game.json's rotation (the pixels decoded),
+    # even when the set's clip was an upright combined_rotated.mp4 with rotation 0
+    game_segs = [{"seg": "s1", "global_offset": 0, "frames": 4}]
+    assert sd.decode_rotation(0, gj, game_segs) == -180
     got = dict(
         sd.iter_frames_from_segments(tmp_path, segs, [1], 0, hwaccel=False, strict=True)
     )
