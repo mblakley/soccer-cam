@@ -624,7 +624,7 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
 
     def train(b):
         seen.append(b.tiles)
-        assert Path(b.out).name.startswith("run.staging-")
+        assert ".staging-" in Path(b.out).name
         assert not any(Path(b.out).iterdir())  # YOLOX refuses a non-empty --out
         (Path(b.out) / "checkpoint.pth").write_bytes(b"w")
 
@@ -662,6 +662,77 @@ def test_training_publishes_only_a_verified_run(tmp_path, monkeypatch):
             boom, SimpleNamespace(tiles=str(tiles), out=str(out3))
         )
     assert not out3.exists()
+
+    # Codex round 5: the final rename failed outside the rejection handler, leaving staging
+    # with published.json and a loadable checkpoint. Now it is a rejection like any other.
+    real_replace = Path.replace
+
+    def failing_replace(self, target):
+        if Path(target).name == "run4":
+            raise OSError("rename refused")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", failing_replace)
+    out4 = tmp_path / "run4"
+    with pytest.raises(SystemExit, match="publication failed"):
+        da.train_on_unchanged_tiles(
+            train, SimpleNamespace(tiles=str(tiles), out=str(out4))
+        )
+    monkeypatch.setattr(Path, "replace", real_replace)
+    assert not out4.exists()
+    (rej4,) = tmp_path.glob("run4.REJECTED-*")
+    assert (rej4 / "REJECTED.txt").exists() and not (rej4 / "published.json").exists()
+    assert not list(tmp_path.glob("run4.staging-*")) and not list(
+        tmp_path.glob("run4.tiles-*")
+    )
+
+
+def test_checkpoints_load_only_from_a_published_run(tmp_path):
+    # Codex round 5: the YOLOX loader took a hash-matching checkpoint from REJECTED-*, and
+    # RF-DETR opened any weights path
+    from training.cli import clean_label_proposals as clp
+
+    def ck(d):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "best.pth").write_bytes(b"w")
+        return d / "best.pth"
+
+    for d in ("run.REJECTED-12", "run.REJECTED", "run.staging-12", "run.tiles-12"):
+        with pytest.raises(SystemExit, match="never published"):
+            clp.weights_sha256(str(ck(tmp_path / d)))
+        with pytest.raises(SystemExit, match="never published"):
+            clp.yolox_checkpoint(str(ck(tmp_path / d)))
+    marked = ck(tmp_path / "marked")
+    (tmp_path / "marked" / "REJECTED.txt").write_text("x")
+    with pytest.raises(SystemExit, match="never published"):
+        clp.weights_sha256(str(marked))
+    # a published.json naming another directory: the publication never finished
+    moved = ck(tmp_path / "elsewhere")
+    (tmp_path / "elsewhere" / "published.json").write_text(
+        json.dumps({"out": str(tmp_path / "run")})
+    )
+    with pytest.raises(SystemExit, match="unfinished publication"):
+        clp.weights_sha256(str(moved))
+    good = ck(tmp_path / "run")
+    (tmp_path / "run" / "published.json").write_text(
+        json.dumps({"out": str(tmp_path / "run")})
+    )
+    assert clp.weights_sha256(str(good))
+    # a run from before publication records (B's) loads on its path alone
+    assert clp.weights_sha256(str(ck(tmp_path / "B_conv")))
+
+
+def test_the_test_split_images_must_be_the_validation_images(tmp_path):
+    t = _tiles(tmp_path)
+    (t / "test").mkdir()
+    (t / "test" / "a.jpg").write_bytes(b"jpeg")
+    (t / "test" / "_annotations.coco.json").write_bytes(
+        (t / "valid" / "_annotations.coco.json").read_bytes()
+    )
+    da.verify_tile_manifest(t)
+    (t / "test" / "a.jpg").write_bytes(b"other")
+    with pytest.raises(SystemExit, match="images are not the validation"):
+        da.verify_tile_manifest(t)
 
 
 def test_policy_rows_from_an_older_grid_refused(tmp_path):

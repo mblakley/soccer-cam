@@ -164,12 +164,18 @@ def verify_tile_manifest(
             raise SystemExit(f"{tiles}/{split}: no ball annotations")
         data[split] = d
     test = tiles / "test" / "_annotations.coco.json"
-    if (
-        test.exists()
-        and hashlib.sha256(test.read_bytes()).hexdigest()
-        != (m["annotations_sha256"]["valid"])
-    ):
-        raise SystemExit(f"{tiles}/test: not the validation split it was copied from")
+    if test.exists():
+        tb = test.read_bytes()
+        if hashlib.sha256(tb).hexdigest() != m["annotations_sha256"]["valid"]:
+            raise SystemExit(
+                f"{tiles}/test: not the validation split it was copied from"
+            )
+        # its images too: the trainer may read them
+        if (
+            _images_digest(tiles, "test", json.loads(tb)["images"])
+            != m["images_sha256"]["valid"]
+        ):
+            raise SystemExit(f"{tiles}/test: its images are not the validation split's")
     if m.get("tile") != TILE:
         raise SystemExit(f"{tiles}: built with {m.get('tile')} px tiles, not {TILE}")
     return m, data
@@ -1269,7 +1275,18 @@ def train_on_unchanged_tiles(train, a) -> None:
     tiles = Path(a.tiles)
     before, _ = verify_tile_manifest(tiles)
     try:
-        shutil.copytree(tiles, copy)
+        # test/ is the validation split again: hard-linked from the copy's own valid/ rather
+        # than copied a second time (a plain copy where links are not supported)
+        shutil.copytree(
+            tiles, copy, ignore=lambda d, names: ["test"] if Path(d) == tiles else []
+        )
+        if (tiles / "test").is_dir():
+            (copy / "test").mkdir()
+            for f in (copy / "valid").iterdir():
+                try:
+                    os.link(f, copy / "test" / f.name)
+                except OSError:
+                    shutil.copy2(f, copy / "test" / f.name)
         copied, _ = verify_tile_manifest(copy)
         if copied != before:
             raise SystemExit(f"{tiles}: changed while it was copied; refusing")
@@ -1288,33 +1305,71 @@ def train_on_unchanged_tiles(train, a) -> None:
         err: BaseException | None = e
     else:
         err = None
-    shutil.rmtree(copy, ignore_errors=True)
     if why:
-        rejected = final.with_name(f"{final.name}.REJECTED-{os.getpid()}")
+        shutil.rmtree(copy, ignore_errors=True)
+        _reject_run(staging, final, why, err, tiles, copy)
+    # the trainers recorded the private paths: name the real ones beside them. A failure
+    # here (the record or the rename) rejects the run like any other: no published.json
+    # stays in an unpublished directory, and the loaders refuse a staging path anyway
+    published = staging / "published.json"
+    try:
+        published.write_text(
+            json.dumps(
+                {
+                    "tiles": str(tiles),
+                    "out": str(final),
+                    "trained_on_verified_copy_of_tiles": True,
+                    "manifest_annotations_sha256": before.get("annotations_sha256"),
+                    "manifest_images_sha256": before.get("images_sha256"),
+                    "private_paths": {"tiles": str(copy), "out": str(staging)},
+                },
+                indent=1,
+            ),
+            encoding="utf-8",
+        )
+        staging.replace(final)
+    except BaseException as e:
+        published.unlink(missing_ok=True)
+        shutil.rmtree(copy, ignore_errors=True)
+        _reject_run(
+            staging,
+            final,
+            f"publication failed: {type(e).__name__}: {e}",
+            e,
+            tiles,
+            copy,
+        )
+    try:
+        shutil.rmtree(copy)
+    except OSError as e:
+        raise SystemExit(
+            f"published {final}, but the private tile copy {copy} could not be removed ({e}); "
+            "delete it by hand (no loader reads a .tiles-* directory)"
+        ) from e
+
+
+def _reject_run(
+    staging: Path, final: Path, why: str, err, tiles: Path, copy: Path
+) -> None:
+    """Mark the run rejected and stop: REJECTED.txt in it, renamed ``<out>.REJECTED-<pid>``
+    (it keeps its staging name if even that rename fails; loaders refuse both)."""
+    rejected = final.with_name(f"{final.name}.REJECTED-{os.getpid()}")
+    where = staging
+    try:
         (staging / "REJECTED.txt").write_text(
             f"rejected ({why}); no checkpoint here may be used\n", encoding="utf-8"
         )
         staging.replace(rejected)
-        raise SystemExit(
-            f"training on {tiles} rejected ({why}); nothing published at {final} "
-            f"(the run is in {rejected})"
-        ) from err
-    # the trainers recorded the private paths: name the real ones beside them
-    (staging / "published.json").write_text(
-        json.dumps(
-            {
-                "tiles": str(tiles),
-                "out": str(final),
-                "trained_on_verified_copy_of_tiles": True,
-                "manifest_annotations_sha256": before.get("annotations_sha256"),
-                "manifest_images_sha256": before.get("images_sha256"),
-                "private_paths": {"tiles": str(copy), "out": str(staging)},
-            },
-            indent=1,
-        ),
-        encoding="utf-8",
+        where = rejected
+    except OSError:
+        pass
+    left = (
+        f"; the private tile copy {copy} could not be removed" if copy.exists() else ""
     )
-    staging.replace(final)
+    raise SystemExit(
+        f"training on {tiles} rejected ({why}); nothing published at {final} "
+        f"(the run is in {where}){left}"
+    ) from err
 
 
 def _with(a, **kw):

@@ -104,10 +104,41 @@ def tiles(rect, tile: int, overlap: int):
 # ---------------------------------------------------------------------------
 
 
+# what ``detr_arms`` leaves behind a run it did not publish: its staging directory, a
+# rejected run and the private tile copy. No checkpoint is ever read from one.
+UNPUBLISHED_RUN = re.compile(r"\.(staging|tiles|REJECTED)(-\d+)?$")
+
+
+def require_published_run(weights) -> None:
+    """Refuse weights inside a run ``detr_arms`` did not publish: a ``.staging-*``,
+    ``.tiles-*`` or ``.REJECTED*`` directory, or one holding ``REJECTED.txt``; and weights
+    whose nearest ``published.json`` names another directory (a publication that never
+    finished its rename). A run trained before publication records were written has none,
+    and passes on its path alone."""
+    p = Path(weights).resolve()
+    for d in (p, *p.parents):
+        if UNPUBLISHED_RUN.search(d.name) or (d / "REJECTED.txt").is_file():
+            raise SystemExit(
+                f"{weights}: inside {d}, a training run that was never published (staging, "
+                "rejected, or a private tile copy); refusing"
+            )
+        pj = d / "published.json"
+        if pj.is_file():
+            out = json.loads(pj.read_text(encoding="utf-8")).get("out")
+            if not out or Path(out).resolve() != d:
+                raise SystemExit(
+                    f"{weights}: {pj} publishes {out!r}, not {d} (an unfinished publication); "
+                    "refusing"
+                )
+            return
+
+
 def weights_sha256(weights: str | None) -> str | None:
-    """sha256 of a weights file, or of a directory (sorted relative names, then bytes)."""
+    """sha256 of a weights file, or of a directory (sorted relative names, then bytes). Only
+    from a published run (:func:`require_published_run`)."""
     if not weights:
         return None
+    require_published_run(weights)
     p = Path(weights)
     h = hashlib.sha256()
     if p.is_dir():
@@ -421,6 +452,7 @@ def yolox_checkpoint(
     ``complete``) does not name, and a smoke-subset or time-capped run (``partial``) unless
     ``allow_partial``."""
     w = Path(weights)
+    require_published_run(w)
     log_path = w.parent / "train_log.json"
     if not log_path.exists():
         raise SystemExit(
