@@ -486,14 +486,34 @@ def test_train_yolox_needs_full_pins(extra, match):
 
 
 def _fake_rfdetr(monkeypatch):
-    """The rfdetr package with its model class stubbed (no weights load, no inference)."""
+    """The rfdetr package with its model class stubbed as rfdetr 1.12.1 behaves: the network
+    is built on the CPU and moved to the requested device only by the first predict(); a
+    checkpoint that loads partly is reported as a warning on the "rf-detr" logger."""
+    import logging
     import types
 
+    class _Net:
+        def __init__(self):
+            self.dev = "cpu"
+
+        def parameters(self):
+            return iter([types.SimpleNamespace(device=self.dev)])
+
     class RFDETRSmall:
+        predicted: list = []
+
         def __init__(self, pretrain_weights=None, device=None):
-            self.device = device or "cpu"
+            self.model = types.SimpleNamespace(model=_Net(), device=device or "cpu")
+            if pretrain_weights and pretrain_weights.endswith("partial.pth"):
+                logging.getLogger("rf-detr").warning(
+                    "Pretrained weights at %r loaded only partially -- 3 missing",
+                    pretrain_weights,
+                )
 
         def predict(self, imgs, threshold):
+            d = self.model.device
+            self.model.model.dev = "cuda:0" if d == "cuda" else d
+            RFDETRSmall.predicted.append(len(imgs))
             return []
 
     mod = types.ModuleType("rfdetr")
@@ -764,3 +784,45 @@ def test_clip_records_must_be_game_jsons(tmp_path, monkeypatch):
         tps.check_clip_records([h1 | {"n_frames": 199}, h2], gj)
     with pytest.raises(SystemExit, match="not game.json"):
         tps.check_clip_records([h1, h2 | {"g_offset": 100}], gj)
+
+
+def test_rfdetr_device_is_checked_and_recorded_after_placement(tmp_path, monkeypatch):
+    _fake_rfdetr(monkeypatch)
+    w = tmp_path / "B.pth"
+    w.write_bytes(b"weights")
+    lab = clp.RFDETRLabeler(0.05, str(w), "Small", "cuda")
+    # the warm-up prediction placed it: the record and the check see the real device
+    assert (
+        lab.provenance["device"] == "cuda:0"
+        and lab.provenance["device_requested"] == "cuda"
+    )
+    clp.require_device(lab, "cuda")  # by device type: cuda:0 is cuda
+    cpu = clp.RFDETRLabeler(0.05, str(w), "Small", "cpu")
+    assert cpu.provenance["device"] == "cpu"
+    with pytest.raises(SystemExit, match="the model is on cpu"):
+        clp.require_device(cpu, "cuda")
+
+
+def test_rfdetr_partial_checkpoint_is_refused(tmp_path, monkeypatch):
+    _fake_rfdetr(monkeypatch)
+    w = tmp_path / "partial.pth"
+    w.write_bytes(b"weights")
+    with pytest.raises(SystemExit, match="loaded only partially"):
+        clp.RFDETRLabeler(0.05, str(w), "Small")
+
+
+def test_a_half_with_no_frame_past_the_guard_is_refused(monkeypatch):
+    monkeypatch.setattr(
+        clp,
+        "in_play_ranges",
+        lambda g, k: [(100, 200), (300, 310)] if k else [(0, 200), (290, 310)],
+    )
+    gj = {"segments": [{"seg": "s", "global_offset": 0}]}
+    assert clp.active_grid(gj, 4, 1.0)[0] == 100
+    monkeypatch.setattr(
+        clp,
+        "in_play_ranges",
+        lambda g, k: [(100, 200), (320, 310)] if k else [(0, 200), (290, 310)],
+    )
+    with pytest.raises(SystemExit, match="no frame past the kickoff guard"):
+        clp.active_grid(gj, 4, 1.0)

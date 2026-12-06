@@ -781,6 +781,14 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    --expect-weights-sha dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839`
    (`gate\B_final\checkpoint_best_ema.pth`, read 2026-12-06); propose refuses unless the
    model's parameters are on the GPU.
+   rfdetr 1.12.1 keeps the model on the CPU until its first prediction (its own
+   `_build_model_context` docstring), so the labeler makes one throwaway prediction on a blank
+   image before any dump frame, then checks the device by type (`cuda:0` is cuda) and records
+   it. It also refuses a checkpoint rfdetr reports as loaded only partly, a half with no frame
+   past the kickoff guard, a tile batch with a missing result, and a decoded frame whose size
+   is not the tiles' (amended 2026-12-06, deploy review round 2). Checked locally with the real
+   rfdetr 1.12.1 on the CPU on one Spencerport frame: `--device cuda` refused before any frame
+   with no output; `--device cpu` recorded `cpu` and wrote exactly one frame marker.
    **The frame grid (amended 2026-12-06 ~01:30, before any run).** B's gate chain samples
    every 4th frame of each half's clip, and the clip starts at the first frame of the segment
    holding the kickoff (`ball_detect`: clip frame % 4 == 0). `--frames active` started the
