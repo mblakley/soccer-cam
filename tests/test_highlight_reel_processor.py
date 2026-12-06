@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 from datetime import UTC
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -63,6 +64,10 @@ def _make_processor(tmp_path, *, work=None, youtube_uploader=None):
         youtube_uploader = MagicMock()
         youtube_uploader.upload_video = MagicMock(return_value="YT_REEL_123")
         youtube_uploader.confirm_upload = MagicMock(return_value="processed")
+    if isinstance(youtube_uploader, MagicMock) and not isinstance(
+        youtube_uploader.channel_id.return_value, str
+    ):
+        youtube_uploader.channel_id.return_value = "UC-this-install"
     # conftest.mock_file_system autouse-patches os.makedirs to a no-op, so the
     # concat task's makedirs(output_dir, exist_ok=True) silently does nothing —
     # create the highlights dir explicitly so file writes work.
@@ -363,8 +368,8 @@ async def test_refuses_without_youtube_uploader(tmp_path):
 async def test_progress_emitted_per_stage(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Happy path should emit progress at each stage transition,
-    once per trimmed clip, and on upload start."""
+    """Happy path: TTT takes a report from the claim before each trim, before the join and
+    before the upload (each one checks the claim and renews the lease)."""
     _stage_recording(tmp_path, "game-A")
 
     reel = {
@@ -386,16 +391,11 @@ async def test_progress_emitted_per_stage(
     await _drain(processor, reel)
     await asyncio.sleep(0)
 
-    # Expected progress sequence (uploading 0% only, since mocked upload_video
-    # doesn't invoke the on_progress callback):
-    #   ('trimming', 0), then per-clip ('trimming', N/3*100) → 33, 66, 100
-    #   then ('concatenating', 0), ('concatenating', 100)
-    #   then ('uploading', 0)
+    # (uploading 0% only, since the mocked upload_video doesn't call on_progress)
     assert _progress(work) == [
         ("trimming", 0),
         ("trimming", 33),
         ("trimming", 66),
-        ("trimming", 100),
         ("concatenating", 0),
         ("concatenating", 100),
         ("uploading", 0),
@@ -428,32 +428,54 @@ def _progress_fails(clips, stages, error):
 
 
 @pytest.mark.asyncio
-async def test_progress_report_errors_during_the_cut_do_not_stop_the_render(
+async def test_a_claim_check_that_fails_during_the_cut_stops_it_until_later(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """Progress while cutting is fire-and-forget: a failing report is logged, the reel
-    still completes (the claim check right before the upload goes through)."""
+    """Each trim and the join start only once TTT took a report from the claim. A check that
+    fails (the claim may still be ours) stops the run without failing the reel: it is tried
+    again later."""
     _stage_recording(tmp_path, "game-A")
 
     reel = {"id": "reel-prog-err", "title": "Progress errors", "status": "pending"}
     work = _progress_fails(
         {"reel-prog-err": [_make_clip(0, "game-A")]},
-        ("trimming", "concatenating"),
+        ("trimming",),
         RuntimeError("PATCH 500"),
     )
     processor = _make_processor(tmp_path, work=work)
     await _drain(processor, reel)
 
-    assert len(work.called("complete")) == 1
-    assert work.called("fail") == []
+    stub_trim_video.assert_not_called()
+    processor.youtube_uploader.upload_video.assert_not_called()
+    assert work.called("complete") == [] and work.called("fail") == []
+    assert "reel-prog-err" in processor._not_before
+    assert "reel-prog-err" in processor.unsettled_reels()
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_before_the_join_stops_the_cut(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A 409 before the join: nothing more is cut, uploaded or reported."""
+    _stage_recording(tmp_path, "game-A")
+    reel = {"id": "reel-join", "title": "Join", "status": "pending"}
+    work = _progress_fails(
+        {"reel-join": [_make_clip(0, "game-A")]}, ("concatenating",), _Refused()
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, reel)
+
+    stub_combine_videos.assert_not_called()
+    processor.youtube_uploader.upload_video.assert_not_called()
+    assert work.called("complete") == [] and work.called("fail") == []
 
 
 @pytest.mark.asyncio
 async def test_a_claim_check_that_fails_before_the_upload_uploads_nothing(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """the run may have lost its claim; uploading on a guess races the
-    install that holds it. It stops and reports failure (the claim may still be ours)."""
+    """the run may have lost its claim; uploading on a guess races the install that holds it.
+    It stops without failing the reel (the claim may still be ours) and is tried later."""
     _stage_recording(tmp_path, "game-A")
     reel = {"id": "reel-check-err", "title": "Check fails", "status": "pending"}
     work = _progress_fails(
@@ -466,7 +488,8 @@ async def test_a_claim_check_that_fails_before_the_upload_uploads_nothing(
 
     processor.youtube_uploader.upload_video.assert_not_called()
     assert work.called("complete") == []
-    assert len(work.called("fail")) == 1
+    assert work.called("fail") == []
+    assert "reel-check-err" in processor._not_before
 
 
 @pytest.mark.asyncio
@@ -533,22 +556,16 @@ async def test_upload_returns_none_marks_reel_failed(
 
 
 @pytest.mark.asyncio
-async def test_upload_on_progress_throttle_emits_at_5_percent_steps(
+async def test_every_chunk_is_reported_before_the_next_is_sent(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
-    """The upload on_progress callback throttles to 5% increments and always
-    fires at 100%. Verifies the run_coroutine_threadsafe -> progress report
-    plumbing without simulating real chunks.
-    """
+    """Each chunk is sent only after TTT took a report for the one before (no throttle): the
+    claim is confirmed at every step of the upload."""
     _stage_recording(tmp_path, "game-A")
+    reel = {"id": "reel-chunks", "title": "Chunks", "status": "pending"}
+    work = _work({"reel-chunks": [_make_clip(0, "game-A")]})
+    seen_before_next: list[list] = []
 
-    reel = {"id": "reel-throttle", "title": "Throttle test", "status": "pending"}
-    work = _work({"reel-throttle": [_make_clip(0, "game-A")]})
-
-    # Synthetic chunked upload — fire on_progress at 1, 4 (suppressed), 5,
-    # 10, 12 (suppressed), 50, 100. Expected uploading-stage emits:
-    # (0 from pre-call) + (5, 10, 50, 100) = throttle keeps 5%-step increments
-    # plus the guaranteed 100% final.
     def fake_upload(
         video_path,
         title,
@@ -560,48 +577,144 @@ async def test_upload_on_progress_throttle_emits_at_5_percent_steps(
         on_video_id=None,
         **_session,
     ):
-        # The processor's pre-upload report already lands the initial 0%; here
-        # the uploader emits subsequent chunks.
         for pct in (1, 4, 5, 10, 12, 50, 100):
             on_progress(pct)
-        return "YT_THROTTLE_OK"
+            seen_before_next.append(
+                [p for stage, p in _progress(work) if stage == "uploading"]
+            )
+        return "YT_CHUNKS_OK"
 
     yt = MagicMock()
     yt.upload_video = MagicMock(side_effect=fake_upload)
-
     processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
     await _drain(processor, reel)
-    await asyncio.sleep(0)
-    # Let the scheduled run_coroutine_threadsafe coroutines complete.
-    for _ in range(20):
-        await asyncio.sleep(0.05)
 
-    uploading_emits = [pct for stage, pct in _progress(work) if stage == "uploading"]
-    # Contract: the throttle suppresses sub-5%-step increments AND always
-    # emits the final 100%. From a starting baseline of -1:
-    #   1   -> suppressed (1 - (-1) = 2)
-    #   4   -> emitted    (4 - (-1) = 5)
-    #   5   -> suppressed (5 - 4 = 1)
-    #   10  -> emitted    (10 - 4 = 6)
-    #   12  -> suppressed (12 - 10 = 2)
-    #   50  -> emitted    (50 - 10 = 40)
-    #   100 -> emitted    (pct == 100 special-case)
-    # Plus the pre-upload 0 emit from the processor itself.
-    assert 0 in uploading_emits, uploading_emits
-    assert 100 in uploading_emits, uploading_emits
-    # At least one mid-pipeline percent landed (the exact value depends on the
-    # throttle's baseline; we don't pin a specific number to keep the test
-    # robust to small impl tweaks).
-    mid_emits = [p for p in uploading_emits if 0 < p < 100]
-    assert len(mid_emits) >= 2, (
-        f"throttle should emit >=2 mid-pipeline values, got {uploading_emits}"
-    )
-    # Suppressed values must NOT appear.
-    assert 1 not in uploading_emits
-    assert 12 not in uploading_emits
-
+    assert [p for stage, p in _progress(work) if stage == "uploading"] == [
+        0,
+        1,
+        4,
+        5,
+        10,
+        12,
+        50,
+        100,
+    ]
+    # Each report had landed before on_progress returned (before the next chunk).
+    assert [seen[-1] for seen in seen_before_next] == [1, 4, 5, 10, 12, 50, 100]
     assert len(work.called("complete")) == 1
-    assert work.called("fail") == []
+
+
+@pytest.mark.asyncio
+async def test_a_chunk_report_that_keeps_failing_stops_the_upload_to_resume_later(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    reel = {"id": "reel-nochk", "title": "No check", "status": "pending"}
+
+    class _UploadReportsFail(FakeWorkSource):
+        async def progress(self, item, step, pct=None, detail=None):
+            await super().progress(item, step, pct, detail)
+            if step == "uploading" and pct:
+                raise RuntimeError("PATCH 502")
+
+    work = _UploadReportsFail(
+        details={"reel-nochk": {"clips": [_make_clip(0, "game-A")]}}
+    )
+    sent: list[int] = []
+
+    def fake_upload(
+        video_path,
+        title,
+        description,
+        tags,
+        privacy,
+        playlist,
+        on_progress,
+        on_video_id=None,
+        **_session,
+    ):
+        for pct in (10, 20, 30):
+            on_progress(pct)
+            sent.append(pct)
+        return "YT_NEVER"
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=fake_upload)
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    processor.CHUNK_REPORT_RETRY_SECONDS = 0
+    await _drain(processor, reel)
+
+    assert sent == []  # the first chunk's report never landed: no second chunk
+    assert work.called("complete") == [] and work.called("fail") == []
+    assert "reel-nochk" in processor._not_before
+
+
+@pytest.mark.asyncio
+async def test_the_lease_is_renewed_while_a_slow_chunk_is_in_flight(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A chunk on a slow line can take minutes: a heartbeat renews the lease meanwhile, and a
+    refusal it gets stops the upload before the next chunk."""
+    import threading
+
+    _stage_recording(tmp_path, "game-A")
+    reel = {"id": "reel-slow", "title": "Slow", "status": "pending"}
+
+    class _RefusesAfterTwoBeats(FakeWorkSource):
+        beats = 0
+
+        async def progress(self, item, step, pct=None, detail=None):
+            await super().progress(item, step, pct, detail)
+            if step == "uploading" and pct == 0:
+                type(self).beats += 1
+                if type(self).beats > 3:
+                    raise _Refused()
+
+    work = _RefusesAfterTwoBeats(
+        details={"reel-slow": {"clips": [_make_clip(0, "game-A")]}}
+    )
+    sent: list[int] = []
+    released = threading.Event()
+
+    def fake_upload(
+        video_path,
+        title,
+        description,
+        tags,
+        privacy,
+        playlist,
+        on_progress,
+        on_video_id=None,
+        **_session,
+    ):
+        released.wait(5)  # one slow chunk
+        on_progress(40)
+        sent.append(40)
+        on_progress(80)
+        sent.append(80)
+        return "YT_LATE"
+
+    yt = MagicMock()
+    yt.upload_video = MagicMock(side_effect=fake_upload)
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=yt)
+    processor.HEARTBEAT_SECONDS = 0.05
+
+    async def _release_after_beats():
+        # At most 3 s: without a heartbeat the chunk "finishes" unrenewed and the test fails.
+        for _ in range(150):
+            if _RefusesAfterTwoBeats.beats > 3:
+                break
+            await asyncio.sleep(0.02)
+        released.set()
+
+    releaser = asyncio.create_task(_release_after_beats())
+    await _drain(processor, reel)
+    await releaser
+
+    beats = [p for stage, p in _progress(work) if stage == "uploading" and p == 0]
+    assert len(beats) >= 3  # renewed while the chunk was in flight
+    assert sent == []  # refused meanwhile: the next chunk is never sent
+    assert work.called("complete") == [] and work.called("fail") == []
 
 
 @pytest.mark.asyncio
@@ -1186,8 +1299,16 @@ def _receipt(tmp_path, reel_id="reel-r"):
     return json.loads(_shared(path.read_text)) if path.exists() else None
 
 
+REEL_CREATED = "2026-12-01T09:30:00+00:00"
+
+
 def _resume_reel():
-    return {"id": "reel-r", "title": "Resume me", "status": "generating"}
+    return {
+        "id": "reel-r",
+        "title": "Resume me",
+        "status": "generating",
+        "created_at": REEL_CREATED,
+    }
 
 
 @pytest.mark.asyncio
@@ -1855,13 +1976,13 @@ async def test_every_upload_carries_this_renders_marker(
     assert render_identity  # imported for the identity test below
 
 
-def test_the_render_identity_ignores_source_times_and_follows_the_renderer(
+def test_the_render_identity_follows_the_source_content_not_its_name_or_time(
     tmp_path, monkeypatch
 ):
     from video_grouper.task_processors import highlight_reel_processor as hrp
 
     source = tmp_path / "game-raw.mp4"
-    source.write_bytes(b"x")
+    source.write_bytes(b"x" * 3000)
     clips = [({"id": "c1", "start": 1.0, "end": 5.0}, str(source))]
 
     def offsets(clip):
@@ -1869,18 +1990,38 @@ def test_the_render_identity_ignores_source_times_and_follows_the_renderer(
 
     first = hrp.render_identity(clips, offsets)
     os.utime(source, (1, 1))
-    source.write_bytes(b"xy")
-    assert hrp.render_identity(clips, offsets) == first
+    assert hrp.render_identity(clips, offsets) == first  # touched
     renamed = tmp_path / "renamed-game-raw.mp4"
+    shutil.copyfile(source, renamed)
     assert hrp.render_identity([(clips[0][0], str(renamed))], offsets) == first
-    full_field = {**clips[0][0], "video_type": next(iter(hrp._FULL_FIELD_TYPES))}
-    assert hrp.render_identity([(full_field, str(source))], offsets) != first
+    source.write_bytes(b"y" * 3000)  # rendered again in place, same size
+    assert hrp.render_identity(clips, offsets) != first
+    source.write_bytes(b"x" * 3000)
+    assert hrp.render_identity(clips, offsets) == first
     assert (
         hrp.render_identity([({**clips[0][0], "end": 6.0}, str(source))], offsets)
         != first
     )
     monkeypatch.setattr(hrp, "RENDER_VERSION", "stream-copy-2")
     assert hrp.render_identity(clips, offsets) != first
+
+
+def test_a_large_source_is_fingerprinted_from_its_start_middle_and_end(tmp_path):
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    size = 5 * hrp._FINGERPRINT_SAMPLE
+    source = tmp_path / "big.mp4"
+    source.write_bytes(b"\0" * size)
+    first = hrp.source_fingerprint(str(source))
+    for at in (0, size // 2, size - 1):
+        data = bytearray(source.read_bytes())
+        data[at] = 1
+        source.write_bytes(bytes(data))
+        changed = hrp.source_fingerprint(str(source))
+        assert changed != first, at
+        data[at] = 0
+        source.write_bytes(bytes(data))
+    assert hrp.source_fingerprint(str(source)) == first
 
 
 @pytest.mark.asyncio
@@ -1903,7 +2044,7 @@ async def test_a_corrupt_receipt_is_kept_and_the_channel_is_searched_patiently(
 
 
 @pytest.mark.asyncio
-async def test_an_attempt_with_no_outcome_searches_patiently_from_its_start(
+async def test_an_attempt_with_no_outcome_searches_patiently_from_the_reels_creation(
     tmp_path, stub_trim_video, stub_combine_videos
 ):
     """The run stopped after the attempt was recorded and before any id came back."""
@@ -1924,7 +2065,11 @@ async def test_an_attempt_with_no_outcome_searches_patiently_from_its_start(
     await _drain(processor, _resume_reel())
     kwargs = processor.youtube_uploader.upload_video.call_args.kwargs
     assert kwargs["scan_waits"] == processor.SCAN_WAITS
-    assert kwargs["scan_since"] == datetime.fromisoformat(attempted)
+    # Back to the reel's creation: an upload by another install that held it is older than
+    # this install's own attempt.
+    assert kwargs["scan_since"] == datetime.fromisoformat(REEL_CREATED)
+    assert datetime.fromisoformat(attempted) > kwargs["scan_since"]
+    assert kwargs["strict"] is True
 
 
 @pytest.mark.asyncio
@@ -2041,3 +2186,128 @@ async def test_an_upload_whose_outcome_youtube_cant_tell_yet_is_retried_not_fail
 
     await _drain(processor, _resume_reel())
     yt.upload_video.assert_called_once()  # not before the two minutes
+
+
+@pytest.mark.asyncio
+async def test_signed_in_to_another_channel_a_reel_already_attempted_is_not_uploaded(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """Only the channel an attempt went to can be searched for its upload: on another one
+    this install can't tell, so it uploads nothing and says why."""
+    _stage_recording(tmp_path, "game-A")
+    clips = {"reel-r": [_make_clip(0, "game-A")]}
+
+    def stops(*_a, **_kw):
+        raise asyncio.CancelledError()
+
+    first = MagicMock()
+    first.channel_id.return_value = "UC-first"
+    first.upload_video = MagicMock(side_effect=stops)
+    await _stopped_run(tmp_path, clips, first)
+    assert _receipt(tmp_path)["channel"] == "UC-first"
+
+    other = MagicMock()
+    other.channel_id.return_value = "UC-other"
+    work = _work(clips)
+    processor = _make_processor(tmp_path, work=work, youtube_uploader=other)
+    await _drain(processor, _resume_reel())
+
+    other.upload_video.assert_not_called()
+    (failed,) = work.called("fail")
+    assert "different YouTube channel" in str(failed)
+    assert _receipt(tmp_path)["channel"] == "UC-first"
+
+
+@pytest.mark.asyncio
+async def test_without_the_reels_creation_time_the_whole_channel_is_searched(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    _stage_recording(tmp_path, "game-A")
+    processor = _make_processor(
+        tmp_path, work=_work({"reel-r": [_make_clip(0, "game-A")]})
+    )
+    reel = {k: v for k, v in _resume_reel().items() if k != "created_at"}
+    await _drain(processor, reel)
+    assert (
+        processor.youtube_uploader.upload_video.call_args.kwargs["scan_since"] is None
+    )
+
+
+def test_a_receipt_recording_an_earlier_renders_upload_outlives_the_prune(tmp_path):
+    """Once a later render is recorded, the cut goes; the receipt holding the earlier render's
+    upload (never recorded by TTT) stays."""
+    import json
+
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, OLD, acknowledged_days_ago=40, age_days=40)
+    path = tmp_path / "highlights" / "receipts" / f"{OLD}.json"
+    data = json.loads(path.read_text())
+    data["superseded"] = [{"render": "r0", "youtube_video_id": "YTEARLIER"}]
+    path.write_text(json.dumps(data))
+    assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
+    assert not folder.exists()
+    assert _receipt(tmp_path, OLD)["superseded"][0]["youtube_video_id"] == "YTEARLIER"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions are Windows")
+def test_the_prune_never_follows_a_junctioned_receipts_folder(tmp_path):
+    import _winapi
+
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, OLD, acknowledged_days_ago=40, age_days=40)
+    receipts = tmp_path / "highlights" / "receipts"
+    elsewhere = tmp_path / "elsewhere"
+    receipts.rename(elsewhere)
+    _winapi.CreateJunction(str(elsewhere), str(receipts))
+    assert receipts.is_junction()
+    assert prune_highlight_cuts(str(tmp_path), 30, set()) == []
+    assert folder.exists() and (elsewhere / f"{OLD}.json").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions are Windows")
+def test_the_prune_never_deletes_through_a_junctioned_cut_folder(tmp_path):
+    import _winapi
+
+    from video_grouper.task_processors.highlight_reel_processor import (
+        prune_highlight_cuts,
+    )
+
+    folder = _stage_cut(tmp_path, OLD, acknowledged_days_ago=40, age_days=40)
+    target = tmp_path / "precious"
+    folder.rename(target)
+    _winapi.CreateJunction(str(target), str(folder))
+    prune_highlight_cuts(str(tmp_path), 30, set())
+    assert target.is_dir() and any(target.iterdir())
+
+
+def test_what_a_receipt_keeps_across_renders_is_bounded(tmp_path):
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    saved = {
+        "render": "r-old",
+        "youtube_video_id": "YT-unrecorded",
+        "superseded": [{"render": f"r{i}"} for i in range(hrp.KEEP_SUPERSEDED + 5)],
+        "rejected": [f"YT{i}" for i in range(hrp.KEEP_REJECTED + 5)],
+    }
+    fresh = hrp.receipt_for_render(saved, "r-new")
+    assert len(fresh["superseded"]) == hrp.KEEP_SUPERSEDED
+    assert fresh["superseded"][-1]["youtube_video_id"] == "YT-unrecorded"  # newest kept
+    assert len(fresh["rejected"]) == hrp.KEEP_REJECTED
+    assert fresh["rejected"][-1] == f"YT{hrp.KEEP_REJECTED + 4}"
+
+
+def test_corrupt_receipts_set_aside_are_bounded(tmp_path):
+    from video_grouper.task_processors import highlight_reel_processor as hrp
+
+    receipts = tmp_path / "highlights" / "receipts"
+    receipts.mkdir(parents=True)
+    for _ in range(hrp.KEEP_UNREADABLE + 4):
+        (receipts / "reel-x.json").write_text("{not json")
+        assert hrp.load_render_receipt(str(tmp_path), "reel-x") == {"unreadable": True}
+    assert len(list(receipts.glob("reel-x.unreadable-*"))) == hrp.KEEP_UNREADABLE

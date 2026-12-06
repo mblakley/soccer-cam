@@ -719,3 +719,20 @@ async def test_a_game_video_restored_without_a_status_change_lists_work_again(
     clock[0] += 60
     await poller.discover_work()
     assert len(work.pending_kinds) == 2
+
+
+@pytest.mark.asyncio
+async def test_with_reels_wired_work_is_listed_again_after_the_maximum_age(tmp_path):
+    """A render that stopped on another computer is moved on only when its reel is read: TTT
+    lapses leases on reads, with no scheduler, and the lapse changes no counter until then.
+    So nothing announcing a change is no reason never to list again."""
+    work = FakeWorkSource()
+    poller, _, clock = _gated(tmp_path, work, highlight_reel_processor=_mk_processor())
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+    clock[0] += poller.MAX_LISTING_AGE_SECONDS - 1
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 1
+    clock[0] += 1
+    await poller.discover_work()
+    assert len(work.pending_kinds) == 2

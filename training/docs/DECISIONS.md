@@ -3650,16 +3650,37 @@ prove YouTube never took the last bytes. So every upload carries a tag naming it
 and before any new upload the channel's uploads playlist is read (`playlistItems.list` and
 `videos.list`, two quota units per 50 uploads) for that tag; a video found there is used, unless
 YouTube rejected it or it is the version a re-render replaces. The receipt is keyed by the render
-(clips, offsets, kind of source, renderer version), not by the sources' times, so touching a source
-no longer hides an accepted upload; a rejection is recorded in the receipt rather than relying on
-deleting it. Tags, not the description: a description is public. Never deleted: duplicates are
-used or logged, never removed from YouTube. Reels upload in 8 MiB chunks with the claim checked
-after each, so an upload stops within a chunk of losing the reel. What remains: a video takes a
-moment to appear in the uploads playlist, so a run that lost the answer and finds nothing waits
-about two minutes, looking again, before uploading; a stop in the seconds between YouTube taking a
-video and it appearing there, followed by a restart after the session expired and the wait, could
-still upload twice. Rejected: searching with `search.list` (100 units a call, slower to index);
-deleting duplicates (never done automatically).
+(clips, offsets, each source's content, renderer version), not by the sources' names or times, so
+renaming or touching a source no longer hides an accepted upload, while a source corrected in place
+makes another render; a rejection is recorded in the receipt rather than relying on deleting it.
+Tags, not the description: a description is public. Never deleted: duplicates are used or logged,
+never removed from YouTube. What remains: a video takes a moment to appear in the uploads playlist,
+so a run that lost the answer and finds nothing waits about two minutes, looking again, before
+uploading; a stop in the seconds between YouTube taking a video and it appearing there, followed by
+a restart after the session expired and the wait, could still upload twice. Rejected: searching
+with `search.list` (100 units a call, slower to index); deleting duplicates (never done
+automatically).
+
+**Bounds that hold on a slow line, a big channel and a flaky network (2026-12-06, round 4).** The
+uploads scan stops only at its floor (a day before the reel was created: no upload of it, by any
+install, is older) or at the playlist's end, however many pages that takes; a scan that can't get
+there (an error, quota) is "unknown" and nothing is uploaded until a later try. Earlier it stopped at
+a page cap and took a miss for "absent". A processing check that got no answer at all is "unknown"
+for a reel, never "present" (which could publish a video YouTube rejected); a game keeps it as
+uploaded, as before, since re-uploading a whole game is the worse mistake. An upload interrupted
+once its session is open is "unknown" too and its session is probed later: the bytes may have
+arrived. The lease can't run out under a slow chunk: each trim, the join and each chunk start only
+after TTT took a report from the claim (a chunk report is tried three times), a heartbeat renews the
+lease every minute while a chunk is in flight, and chunks are sized from the measured rate
+(256 KiB multiples, up to 8 MiB) to take about 2 minutes, a tenth of the 20-minute lease; a refusal
+stops the work at its next step, and ten minutes without a confirmation stops it to resume later.
+The channel an attempt went to is kept in the receipt, and signed in to another one the reel is
+not uploaded (its earlier upload could only be found on the first channel). While it handles reels,
+an install lists work at least every 15 minutes: TTT lapses a dead render only when its reel is
+read, and nothing else would make anyone read it. What remains: a chunk taking five times longer
+than the one before it, at the moment the network to TTT also fails, could still outlast the lease;
+and an install that takes over a reel after a lapse can't see an upload the first install made to
+a different channel.
 
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a

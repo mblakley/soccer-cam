@@ -84,6 +84,19 @@ class ClaimLostError(Exception):
         self.conflict = conflict
 
 
+class ChannelChangedError(Exception):
+    """The install is signed in to another YouTube channel than the one this reel's earlier
+    upload went to: that upload can't be looked for, so nothing is uploaded."""
+
+
+def _parse_time(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
 def _is_conflict(exc: BaseException) -> bool:
     return getattr(exc, "status_code", None) == 409
 
@@ -121,21 +134,41 @@ def reel_source_for(recording_dir: str, clip: dict) -> str | None:
 RENDER_VERSION = "stream-copy-1"
 
 
+# Bytes read at each of the start, middle and end of a source for its fingerprint.
+_FINGERPRINT_SAMPLE = 1024 * 1024
+
+
+def source_fingerprint(path: str) -> str:
+    """The source's content, as far as a render is concerned: its size and a hash of 1 MiB at
+    its start, middle and end. Not its name or modification time: a file renamed or touched is
+    the same source, and one rendered again in place (another encode) is another."""
+    with open(path, "rb") as f:
+        size = f.seek(0, os.SEEK_END)  # of the file read, not a separate lookup
+        digest = hashlib.sha256(str(size).encode("ascii"))
+        for offset in (0, max(size // 2 - _FINGERPRINT_SAMPLE // 2, 0), size):
+            f.seek(max(min(offset, size - _FINGERPRINT_SAMPLE), 0))
+            digest.update(f.read(_FINGERPRINT_SAMPLE))
+    return digest.hexdigest()[:16]
+
+
 def render_identity(resolved_sources: list[tuple[dict, str]], extract_offsets) -> str:
-    """What this render makes: each clip (its id names its recording), where it's cut, which
-    kind of source it is cut from (the full-field video or the broadcast one), and the renderer.
-    Not the source's path, size or time: a recording renamed or rendered again would look like
-    another render, and an upload YouTube already has would be made again."""
-    parts = [
-        [
-            str(clip.get("id")),
-            *(round(float(x), 3) for x in extract_offsets(clip)),
-            "full-field"
-            if clip.get("video_type") in _FULL_FIELD_TYPES
-            else "broadcast",
-        ]
-        for clip, _source in resolved_sources
-    ]
+    """What this render makes: each clip (its id names its recording), where it's cut, the
+    content it is cut from (``source_fingerprint``), and the renderer. An upload of the same
+    render is found again by it even after a source was renamed or touched; a source corrected
+    in place makes another render, whose upload never settles with the earlier one's video.
+    Reads the sources: call it off the event loop."""
+    prints: dict[str, str] = {}
+    parts = []
+    for clip, source in resolved_sources:
+        if source not in prints:
+            prints[source] = source_fingerprint(source)
+        parts.append(
+            [
+                str(clip.get("id")),
+                *(round(float(x), 3) for x in extract_offsets(clip)),
+                prints[source],
+            ]
+        )
     digest = hashlib.sha256(json.dumps([RENDER_VERSION, parts]).encode("utf-8"))
     return digest.hexdigest()[:16]
 
@@ -197,6 +230,9 @@ def load_render_receipt(storage_path: str, reel_id: str) -> dict:
         pass
     aside = path.with_name(f"{reel_id}.unreadable-{time.time_ns()}")
     _shared(lambda: os.replace(path, aside))
+    # Keep the newest few for diagnosis; a receipt that keeps going bad can't fill the disk.
+    for old in sorted(path.parent.glob(f"{reel_id}.unreadable-*"))[:-KEEP_UNREADABLE]:
+        old.unlink(missing_ok=True)
     logger.warning(
         "HIGHLIGHT_REEL: reel %s's receipt was corrupt; kept as %s, and the channel is"
         " checked for an earlier upload before uploading",
@@ -204,6 +240,27 @@ def load_render_receipt(storage_path: str, reel_id: str) -> dict:
         aside.name,
     )
     return {"unreadable": True}
+
+
+# Bounds on what a receipt keeps across renders. Dropping the oldest loses nothing an upload
+# needs: an upload is found again by its tag on the channel, whatever the receipt says.
+KEEP_UNREADABLE = 3
+KEEP_SUPERSEDED = 20
+KEEP_REJECTED = 200
+
+
+def _bounded(receipt: dict) -> dict:
+    for key, keep in (("superseded", KEEP_SUPERSEDED), ("rejected", KEEP_REJECTED)):
+        entries = receipt.get(key)
+        if isinstance(entries, list) and len(entries) > keep:
+            logger.info(
+                "HIGHLIGHT_REEL: receipt for render %s: dropping the %d oldest %s entries",
+                receipt.get("render"),
+                len(entries) - keep,
+                key,
+            )
+            receipt[key] = entries[-keep:]
+    return receipt
 
 
 def receipt_for_render(saved: dict, render_id: str) -> dict:
@@ -225,11 +282,13 @@ def receipt_for_render(saved: dict, render_id: str) -> dict:
         fresh["superseded"].append(
             {
                 k: saved[k]
-                for k in ("render", "youtube_video_id", "upload_session")
+                for k in ("render", "youtube_video_id", "upload_session", "channel")
                 if saved.get(k)
             }
         )
-    return fresh
+    if saved.get("channel") and not fresh.get("channel"):
+        fresh["channel"] = saved["channel"]
+    return _bounded(fresh)
 
 
 def write_render_receipt(storage_path: str, reel_id: str, data: dict) -> None:
@@ -262,6 +321,7 @@ def reject_in_receipt(receipt: dict, video_id: str) -> None:
     or adopted again, and the upload record goes with it."""
     if video_id not in receipt.setdefault("rejected", []):
         receipt["rejected"].append(video_id)
+    _bounded(receipt)
     # The cut may be why: the next run cuts again.
     for key in (
         "youtube_video_id",
@@ -306,6 +366,11 @@ def _holds_unrecorded_work(data: dict) -> bool:
     return bool(data.get("youtube_video_id") or data.get("upload_session"))
 
 
+def _is_link(path: Path) -> bool:
+    """A symlink or (Windows) a junction: the prune never follows one."""
+    return path.is_symlink() or path.is_junction()
+
+
 def prune_highlight_cuts(
     storage_path: str,
     retention_days: int,
@@ -316,21 +381,38 @@ def prune_highlight_cuts(
     ``retention_days`` ago, and orphans: a receipt not acknowledged, or a cut folder with no
     receipt, older than that and for no reel this install has queued.
 
-    Only names that are reel ids are touched, and only folders directly inside highlights/.
-    Always kept: a receipt that can't be read (reported), and one holding an upload TTT
-    hasn't recorded or one in flight. Returns the reel ids deleted; logs each."""
-    root = (Path(storage_path) / "highlights").resolve()
+    Only names that are reel ids are touched, and only folders directly inside highlights/;
+    nothing is pruned through a symlink or junction. Always kept: a receipt that can't be read
+    (reported), one holding an upload TTT hasn't recorded or one in flight, and one recording an
+    earlier render's upload or session (``superseded``: only its cut folder goes). Returns the
+    reel ids deleted; logs each."""
+    top = Path(storage_path) / "highlights"
+    if _is_link(top) or _is_link(top / "receipts"):
+        logger.warning(
+            "HIGHLIGHT_REEL: not pruning reel cuts: %s or its receipts is a link", top
+        )
+        return []
+    root = top.resolve()
     receipts = root / "receipts"
     cutoff = (time.time() if now is None else now) - retention_days * 86400
     deleted: list[str] = []
 
-    def _delete(reel_id: str, why: str) -> None:
-        folder = (root / reel_id).resolve()
-        if folder.parent != root or folder.name != reel_id:
-            logger.warning("HIGHLIGHT_REEL: not pruning %s: outside %s", folder, root)
+    def _delete(reel_id: str, why: str, keep_receipt: bool = False) -> None:
+        link = root / reel_id
+        folder = link.resolve()
+        if _is_link(link) or folder.parent != root or folder.name != reel_id:
+            logger.warning("HIGHLIGHT_REEL: not pruning %s: outside %s", link, root)
             return
         if folder.is_dir():
             shutil.rmtree(folder)
+        if keep_receipt:
+            logger.info(
+                "HIGHLIGHT_REEL: deleted the local cut of reel %s (%s); its receipt is kept:"
+                " it records an earlier render's upload",
+                reel_id,
+                why,
+            )
+            return
         (receipts / f"{reel_id}.json").unlink(missing_ok=True)
         logger.info(
             "HIGHLIGHT_REEL: deleted the local cut of reel %s (%s)", reel_id, why
@@ -375,6 +457,7 @@ def prune_highlight_cuts(
                     f"result recorded over {retention_days} days ago"
                     if acked
                     else f"no live reel, unfinished for over {retention_days} days",
+                    keep_receipt=bool(data.get("superseded")),
                 )
     if root.is_dir():
         for folder in root.iterdir():
@@ -382,7 +465,7 @@ def prune_highlight_cuts(
             if (
                 reel_id is not None
                 and folder.is_dir()
-                and not folder.is_symlink()
+                and not _is_link(folder)
                 and reel_id not in seen
                 and reel_id not in live_reel_ids
                 and folder.stat().st_mtime < cutoff
@@ -440,6 +523,16 @@ class HighlightReelProcessor(QueueProcessor):
     # How long to wait before trying a reel again when YouTube couldn't tell whether an
     # earlier upload finished (and didn't say how long to wait).
     RETRY_UNKNOWN_SECONDS = 60
+    # While a reel is cut or uploaded, its lease is renewed this often, whatever a chunk is
+    # doing (a slow line can take minutes over one).
+    HEARTBEAT_SECONDS = 60
+    # Chunks are sized to take about this long at the measured rate: well under half the
+    # 20-minute lease, so the claim is checked again long before it could lapse.
+    CHUNK_SECONDS = 120.0
+    # Each chunk is sent only after TTT took a progress report for it; one that fails is tried
+    # this many times, this far apart, before the upload stops (to resume later).
+    CHUNK_REPORT_TRIES = 3
+    CHUNK_REPORT_RETRY_SECONDS = 10.0
 
     def __init__(
         self,
@@ -566,18 +659,39 @@ class HighlightReelProcessor(QueueProcessor):
                 exc,
             )
 
-    async def _hold_claim(self, reel: WorkItem, stage: str) -> None:
-        """Right before uploading: TTT must take a progress report from this claim now (it
-        checks the install and the claim, and renews the lease). Anything else stops the run:
-        uploading without the claim would race the install that holds it."""
+    async def _hold_claim(self, reel: WorkItem, stage: str, percent: int = 0) -> None:
+        """Right before each trim, the join and the upload: TTT must take a progress report
+        from this claim now (it checks the install and the claim, and renews the lease).
+        Anything else stops the run: working without the claim would race the install that
+        holds it."""
         self._stop_if_claim_lost(reel)
         try:
-            await self.work.progress(reel, stage, 0)
+            await self.work.progress(reel, stage, percent)
         except Exception as exc:
             raise ClaimLostError(
                 f"reel {reel.id}: couldn't confirm this install still holds the claim: {exc}",
                 conflict=_is_conflict(exc),
             ) from exc
+
+    async def _heartbeat(self, reel: WorkItem, state: dict) -> None:
+        """Renew the lease every HEARTBEAT_SECONDS while a step runs (``state["stage"]``,
+        ``state["percent"]``), so a slow chunk can't outlast it. A refusal (409) marks the
+        claim lost; going LEASE_GUARD_SECONDS without TTT confirming it sets
+        ``state["stale"]``. Either stops the work at its next check."""
+        while True:
+            await asyncio.sleep(self.HEARTBEAT_SECONDS)
+            try:
+                await self.work.progress(reel, state["stage"], state["percent"])
+                state["held_at"] = time.monotonic()
+            except Exception as exc:
+                if _is_conflict(exc):
+                    self._claim_lost.add(reel.id)
+                    return
+                logger.warning(
+                    "HIGHLIGHT_REEL: couldn't renew reel %s's claim: %s", reel.id, exc
+                )
+                if time.monotonic() - state["held_at"] > self.LEASE_GUARD_SECONDS:
+                    state["stale"] = True
 
     def _stop_if_claim_lost(self, reel: WorkItem) -> None:
         if reel.id in self._claim_lost:
@@ -665,7 +779,6 @@ class HighlightReelProcessor(QueueProcessor):
         reel = work_item.payload
         reel_id = work_item.id
         total_clips = len(resolved_sources)
-        await self._report_progress(work_item, "trimming", 0)
         # Trim each clip into a tmpdir. Use float for start/end to preserve
         # sub-second precision: moment-tag offsets may legitimately carry
         # fractional seconds that int() would otherwise truncate.
@@ -680,6 +793,9 @@ class HighlightReelProcessor(QueueProcessor):
                         f"Clip {idx} has non-positive duration: start={start} end={end}"
                     )
                 out_path = os.path.join(tmpdir, f"clip-{idx:03d}.mp4")
+                await self._hold_claim(
+                    work_item, "trimming", int(idx * 100 / total_clips)
+                )
                 ok = await trim_video(
                     source, out_path, f"{start:.3f}", f"{duration:.3f}"
                 )
@@ -688,15 +804,9 @@ class HighlightReelProcessor(QueueProcessor):
                         f"trim_video failed for clip {idx} ({source} {start}-{end})"
                     )
                 trimmed_paths.append(out_path)
-                await self._report_progress(
-                    work_item,
-                    "trimming",
-                    int((idx + 1) * 100 / total_clips),
-                )
-                self._stop_if_claim_lost(work_item)
 
             # Concatenate via the existing HighlightCompilationTask.
-            await self._report_progress(work_item, "concatenating", 0)
+            await self._hold_claim(work_item, "concatenating", 0)
             # One folder per reel: the file is named by title, and two reels may share one.
             output_dir = Path(self.storage_path) / "highlights" / reel_id
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -849,7 +959,9 @@ class HighlightReelProcessor(QueueProcessor):
             title = reel.get("title") or f"Highlight reel {reel_id}"
             storage_path = self.storage_path
             uploader = self.youtube_uploader
-            render_id = render_identity(resolved_sources, extract_offsets)
+            render_id = await asyncio.to_thread(
+                render_identity, resolved_sources, extract_offsets
+            )
             marker = upload_marker(reel_id, render_id)
             sources = _clips_signature(resolved_sources, extract_offsets)
             receipt = receipt_for_render(
@@ -968,6 +1080,14 @@ class HighlightReelProcessor(QueueProcessor):
 
             # Upload to YouTube, only while this install provably holds the claim.
             await self._hold_claim(work_item, "uploading")
+            # The channel an earlier attempt uploaded to is the only one searched for its
+            # upload: signed in to another, this install can't tell, so it doesn't upload.
+            channel = str(await asyncio.to_thread(uploader.channel_id))
+            if receipt.get("channel") and receipt["channel"] != channel:
+                raise ChannelChangedError(
+                    "This reel was uploaded to a different YouTube channel than the one this"
+                    " computer is signed in to now. Sign in to that channel again, then retry."
+                )
             cut = final_output_path
             cut_stat = os.stat(cut)
             this_cut = [cut, cut_stat.st_size, cut_stat.st_mtime_ns]
@@ -980,61 +1100,69 @@ class HighlightReelProcessor(QueueProcessor):
                 or (attempted and not receipt.get("youtube_video_id"))
             )
             if not attempted:
-                save(attempted_at=datetime.now(UTC).isoformat())
-            since = datetime.fromisoformat(attempted) if attempted else None
+                save(attempted_at=datetime.now(UTC).isoformat(), channel=channel)
+            elif not receipt.get("channel"):
+                save(channel=channel)
+            # Search the channel back to the reel's creation: no upload of it, by this install
+            # or another that held it before, can be older. Without it, the whole channel.
+            since = _parse_time(reel.get("created_at"))
             exclude = set(rejected)
             if superseded_yt_id:
                 exclude.add(superseded_yt_id)
 
             loop = asyncio.get_running_loop()
-            last_reported = [-1]
-            last_report_at = [time.monotonic()]
-            last_held_at = [time.monotonic()]
+            beat = {
+                "stage": "uploading",
+                "percent": 0,
+                "held_at": time.monotonic(),
+                "stale": False,
+            }
 
             def _on_upload_progress(pct: int) -> None:
-                # Runs on the upload thread after each chunk. Reports progress (renewing the
-                # lease) and waits for TTT's answer: a refusal stops the upload before the
-                # next chunk, as does going LEASE_GUARD_SECONDS without TTT confirming the
-                # claim. Reports are throttled to 5% steps or a minute.
+                # Runs on the upload thread after each chunk, before the next is sent: TTT
+                # must take a report for it (renewing the lease), tried a few times. A refusal
+                # stops the upload, as does no answer: it resumes from its session later.
                 if loop.is_closed():
                     return
+                beat["percent"] = pct
                 if reel_id in self._claim_lost:
                     raise UploadAbortedError(
                         f"reel {reel_id}: the claim ended", conflict=True
                     )
-                now = time.monotonic()
-                if not (
-                    pct == 100
-                    or pct - last_reported[0] >= 5
-                    or now - last_report_at[0] >= 60
-                ):
-                    return
-                last_reported[0], last_report_at[0] = pct, now
-                future = asyncio.run_coroutine_threadsafe(
-                    self.work.progress(work_item, "uploading", pct), loop
-                )
-                try:
-                    future.result(timeout=60)
-                    last_held_at[0] = time.monotonic()
-                except Exception as exc:
-                    if _is_conflict(exc):
-                        self._claim_lost.add(reel_id)
-                        raise UploadAbortedError(
-                            f"reel {reel_id}: TTT refused this render's progress",
-                            conflict=True,
-                        ) from exc
-                    logger.warning(
-                        "HIGHLIGHT_REEL: failed to report reel %s uploading=%d%%: %s",
-                        reel_id,
-                        pct,
-                        exc,
+                if beat["stale"]:
+                    raise UploadAbortedError(
+                        f"reel {reel_id}: TTT hasn't confirmed the claim for"
+                        f" {self.LEASE_GUARD_SECONDS}s",
+                        conflict=False,
                     )
-                    if time.monotonic() - last_held_at[0] > self.LEASE_GUARD_SECONDS:
-                        raise UploadAbortedError(
-                            f"reel {reel_id}: TTT hasn't confirmed the claim for"
-                            f" {self.LEASE_GUARD_SECONDS}s",
-                            conflict=False,
-                        ) from exc
+                for attempt in range(self.CHUNK_REPORT_TRIES):
+                    future = asyncio.run_coroutine_threadsafe(
+                        self.work.progress(work_item, "uploading", pct), loop
+                    )
+                    try:
+                        future.result(timeout=60)
+                        beat["held_at"] = time.monotonic()
+                        return
+                    except Exception as exc:
+                        if _is_conflict(exc):
+                            self._claim_lost.add(reel_id)
+                            raise UploadAbortedError(
+                                f"reel {reel_id}: TTT refused this render's progress",
+                                conflict=True,
+                            ) from exc
+                        logger.warning(
+                            "HIGHLIGHT_REEL: failed to report reel %s uploading=%d%%: %s",
+                            reel_id,
+                            pct,
+                            exc,
+                        )
+                        if attempt + 1 == self.CHUNK_REPORT_TRIES:
+                            raise UploadAbortedError(
+                                f"reel {reel_id}: TTT didn't confirm the claim before the"
+                                " next chunk",
+                                conflict=False,
+                            ) from exc
+                        time.sleep(self.CHUNK_REPORT_RETRY_SECONDS)
 
             player_name = reel.get("player_name")
             description = (
@@ -1076,6 +1204,8 @@ class HighlightReelProcessor(QueueProcessor):
                         scan_since=since,
                         scan_waits=self.SCAN_WAITS if uncertain else (),
                         chunk_size=SMALL_UPLOAD_CHUNK,
+                        chunk_seconds=self.CHUNK_SECONDS,
+                        strict=True,
                     )
                 except YouTubeUploadRejectedError as exc:
                     # Rejected: its id is never reported, reused or adopted. If that can't be
@@ -1094,7 +1224,11 @@ class HighlightReelProcessor(QueueProcessor):
                     note_render_receipt(storage_path, reel_id, receipt)
                 return video_id
 
-            youtube_video_id = await asyncio.to_thread(_upload_and_note)
+            heartbeat = asyncio.create_task(self._heartbeat(work_item, beat))
+            try:
+                youtube_video_id = await asyncio.to_thread(_upload_and_note)
+            finally:
+                heartbeat.cancel()
 
             # `upload_video` returns None on internal exceptions (HttpError /
             # auth refresh failures) instead of raising. Treat that as a
@@ -1127,9 +1261,11 @@ class HighlightReelProcessor(QueueProcessor):
                 # The claim ended: this run's result isn't TTT's to take, and a failure
                 # report would be refused too. The receipt stays for a later claim.
                 self._unsettled.discard(reel_id)
-            elif isinstance(e, UploadSessionUnknownError | UploadAbortedError):
-                # Whether an earlier upload finished is unknown right now (or TTT couldn't
-                # confirm the claim): not a failure. The reel stays tracked, so it is listed
+            elif isinstance(
+                e, UploadSessionUnknownError | UploadAbortedError | ClaimLostError
+            ):
+                # Whether an earlier upload finished is unknown right now, or TTT couldn't
+                # confirm the claim (it may still be ours): not a failure. The reel stays tracked, so it is listed
                 # and tried again, no sooner than YouTube asked.
                 wait = getattr(e, "retry_after", None) or self.RETRY_UNKNOWN_SECONDS
                 self._not_before[reel_id] = time.monotonic() + wait

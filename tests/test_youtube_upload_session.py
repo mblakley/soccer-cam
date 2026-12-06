@@ -365,3 +365,184 @@ def test_a_caller_that_lost_the_work_stops_the_upload_between_chunks(cut):
     with pytest.raises(UploadAbortedError):
         _upload(up, cut, on_progress=lost, on_session=lambda _u: None, chunk_size=100)
     assert _methods(log) == ["POST", "PUT"]  # one chunk, then stopped
+
+
+# ---------------------------------------------------------------------------
+# Round 4: a scan answers only once it reached its floor; unknown is never "present"
+# ---------------------------------------------------------------------------
+
+
+def _pages(count, marker_on_last=None, published="2026-12-06T09:00:00Z"):
+    """``count`` pages of the uploads playlist (each with its videos.list answer); the last
+    holds ``marker_on_last``'s upload if given."""
+    responses = []
+    for n in range(count):
+        last = n == count - 1
+        vid = "YTMINE" if last and marker_on_last else f"YT{n:03d}"
+        responses.append(
+            _uploads(vid, published=published, next_page=None if last else f"p{n + 1}")
+        )
+        tags = [marker_on_last] if last and marker_on_last else ["x"]
+        responses.append(_videos((vid, tags, "processed")))
+    return responses
+
+
+def test_without_a_floor_the_scan_reads_the_whole_uploads_playlist(cut):
+    """No time to stop at: it reads to the end, however long, rather than stop at a page cap
+    and call the upload absent."""
+    log: list = []
+    up = _uploader([_channel(), *_pages(6, marker_on_last=MARK)], log)
+    assert _upload(up, cut, marker=MARK) == "YTMINE"
+    assert "POST" not in _methods(log)
+
+
+def test_with_a_floor_the_scan_goes_past_any_page_count_to_reach_it(cut):
+    from datetime import UTC, datetime
+
+    log: list = []
+    up = _uploader([_channel(), *_pages(42, marker_on_last=MARK)], log)
+    since = datetime(2026, 12, 6, tzinfo=UTC)
+    assert _upload(up, cut, marker=MARK, scan_since=since) == "YTMINE"
+    assert "POST" not in _methods(log)
+
+
+def test_a_scan_that_fails_before_its_floor_uploads_nothing(cut):
+    log: list = []
+    up = _uploader([_channel(), *_pages(3)[:4], ({"status": "500"}, b"")], log)
+    with pytest.raises(UploadSessionUnknownError):
+        _upload(up, cut, marker=MARK)
+    assert "POST" not in _methods(log)
+
+
+def test_a_finished_session_whose_video_is_excluded_is_not_used(cut):
+    """The saved session finished as a video this render must not settle with (rejected, or
+    the one a re-render replaces): it is set aside and the channel is searched as usual."""
+    log: list = []
+    up = _uploader(
+        [
+            ({"status": "200"}, b'{"id": "YTOLD"}'),
+            _channel(),
+            _uploads("YTOLD"),
+            _videos(("YTOLD", [MARK], "processed")),
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "200"}, b'{"id": "YTNEW0004"}'),
+        ],
+        log,
+    )
+    assert (
+        _upload(up, cut, session_uri=SESSION, marker=MARK, exclude_ids={"YTOLD"})
+        == "YTNEW0004"
+    )
+
+
+def test_a_reel_whose_processing_check_got_no_answer_is_unknown_not_uploaded(cut):
+    """Every status check failed (network, quota): a reel is never taken as present, which
+    could publish a video YouTube rejected. A game keeps its old behaviour."""
+    log: list = []
+    responses = [
+        ({"status": "200", "location": SESSION}, b""),
+        ({"status": "200"}, b'{"id": "YTQUIET1"}'),
+    ]
+    up = _uploader(list(responses), log)
+    with patch.object(up, "_confirm_upload_settled", return_value="unknown"):
+        with pytest.raises(UploadSessionUnknownError):
+            up.upload_video(cut, "Reel", "desc", strict=True)
+    game = _uploader(list(responses), [])
+    with patch.object(game, "_confirm_upload_settled", return_value="unknown"):
+        assert game.upload_video(cut, "Game", "desc") == "YTQUIET1"
+
+
+def test_a_saved_id_whose_check_got_no_answer_is_unknown():
+    up = YouTubeUploader.__new__(YouTubeUploader)
+    up.youtube = object()
+
+    def all_fail(_video_id):
+        return "unknown"
+
+    with patch.object(up, "_confirm_upload_settled", side_effect=all_fail):
+        with pytest.raises(UploadSessionUnknownError):
+            up.confirm_upload("YTSAVED")
+
+
+def test_every_status_check_failing_is_unknown():
+    class _Down:
+        def videos(self):
+            raise ConnectionError("offline")
+
+    up = YouTubeUploader.__new__(YouTubeUploader)
+    up.youtube = _Down()
+    with patch("video_grouper.utils.youtube_upload.time.sleep"):
+        assert up._confirm_upload_settled("YTX") == "unknown"
+
+
+def test_a_strict_upload_interrupted_mid_session_is_unknown_not_failed(cut):
+    """The last chunk's answer was lost: the bytes may have arrived. A reel probes the session
+    later instead of being failed (and cut and uploaded again)."""
+    responses = [
+        ({"status": "200", "location": SESSION}, b""),
+        ({"status": "500"}, b"server error"),
+    ]
+    with pytest.raises(UploadSessionUnknownError):
+        _upload(_uploader(list(responses), []), cut, strict=True)
+    assert _upload(_uploader(list(responses), []), cut) is None  # a game: unchanged
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _Http(308, range="bytes=0-299"),  # every byte, yet no video
+        _Http(200, b'{"id": ""}'),  # an empty id
+        _Http(200, b'{"id": "   "}'),
+    ],
+)
+def test_more_status_answers_that_are_unknown(answer):
+    with pytest.raises(UploadSessionUnknownError):
+        _session_state(answer, SESSION, 300)
+
+
+def test_a_partial_session_that_says_wait_is_waited_for():
+    with pytest.raises(UploadSessionUnknownError) as err:
+        _session_state(
+            _Http(308, range="bytes=0-99", **{"retry-after": "30"}), SESSION, 300
+        )
+    assert err.value.retry_after == 30.0
+
+
+def test_chunks_are_sized_to_the_measured_rate_in_256k_units():
+    from video_grouper.utils.youtube_upload import CHUNK_UNIT, adaptive_chunk
+
+    ceiling = 8 * 1024 * 1024
+    assert adaptive_chunk(2_000, 120, ceiling) == CHUNK_UNIT  # 16 kbps: the smallest
+    assert (
+        adaptive_chunk(6_000, 120, ceiling) == 2 * CHUNK_UNIT
+    )  # 48 kbps: 720 kB fits 2
+    assert adaptive_chunk(1e9, 120, ceiling) == ceiling
+    mid = adaptive_chunk(20_000, 120, ceiling)  # 2.4 MB in 120 s
+    assert mid % CHUNK_UNIT == 0 and mid <= 20_000 * 120
+
+
+def test_an_adaptive_upload_starts_small_and_grows_with_the_line(cut, tmp_path):
+    from video_grouper.utils.youtube_upload import CHUNK_UNIT
+
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"\x00" * (6 * CHUNK_UNIT))
+    log: list = []
+    sizes: list[int] = []
+    up = _uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "308", "range": f"bytes=0-{4 * CHUNK_UNIT - 1}"}, b""),
+            ({"status": "200"}, b'{"id": "YTGROW01"}'),
+        ],
+        log,
+    )
+    assert (
+        _upload(up, str(big), chunk_size=8 * CHUNK_UNIT, chunk_seconds=120.0)
+        == "YTGROW01"
+    )
+    for method, _uri, headers in log:
+        if method == "PUT":
+            first, last = headers["Content-Range"].split()[1].split("/")[0].split("-")
+            sizes.append(int(last) - int(first) + 1)
+    assert sizes[0] == 4 * CHUNK_UNIT  # 1 MiB first, before the rate is known
+    assert sizes[1] == 2 * CHUNK_UNIT  # then the rest, in one bigger chunk

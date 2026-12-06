@@ -124,6 +124,7 @@ async def test_a_real_cut_is_kept_and_uploaded_on_the_next_run_not_cut_again(tmp
 
     # The first run cuts for real; the upload fails.
     failing = MagicMock()
+    failing.channel_id.return_value = "UC-this-install"  # one channel, both runs
     failing.upload_video = MagicMock(side_effect=RuntimeError("network down"))
     first = FakeWorkSource(details={k: {"clips": v} for k, v in clips.items()})
     await _processor(tmp_path, first, failing).process_item(
@@ -138,6 +139,7 @@ async def test_a_real_cut_is_kept_and_uploaded_on_the_next_run_not_cut_again(tmp
 
     # The next run finds that exact cut by its receipt and uploads it; nothing is cut again.
     uploader = MagicMock()
+    uploader.channel_id.return_value = "UC-this-install"  # one channel, both runs
     uploader.upload_video = MagicMock(return_value="YTREAL00001")
     second = FakeWorkSource(details={k: {"clips": v} for k, v in clips.items()})
     with patch.object(hrp, "trim_video", wraps=hrp.trim_video) as trim:
