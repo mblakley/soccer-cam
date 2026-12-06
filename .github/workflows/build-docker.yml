@@ -27,6 +27,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.get_version.outputs.version || steps.get_version_commit.outputs.version }}
+      build_number: ${{ steps.get_version.outputs.build_number || steps.get_version_commit.outputs.build_number }}
     # Two variants from one Dockerfile (VARIANT build arg): the default tags are
     # the small CPU image; the -cuda tags carry onnxruntime-gpu and the CUDA
     # libraries for NVIDIA hosts. Each has its own size cap, so a change that
@@ -57,6 +60,8 @@ jobs:
         version=${GITHUB_REF#refs/tags/v}
         echo "VERSION=$version" >> $GITHUB_ENV
         echo "BUILD_NUMBER=0" >> $GITHUB_ENV
+        echo "version=$version" >> $GITHUB_OUTPUT
+        echo "build_number=0" >> $GITHUB_OUTPUT
         
     - name: Get version from commit
       id: get_version_commit
@@ -65,6 +70,8 @@ jobs:
         sha=$(git rev-parse --short HEAD)
         echo "VERSION=0.0.0" >> $GITHUB_ENV
         echo "BUILD_NUMBER=$sha" >> $GITHUB_ENV
+        echo "version=0.0.0" >> $GITHUB_OUTPUT
+        echo "build_number=$sha" >> $GITHUB_OUTPUT
     
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v4
@@ -78,8 +85,9 @@ jobs:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
         
-    # Every build is loaded and checked here first; the last step pushes the
-    # tags (except on pull requests) only once every check has passed.
+    # Every build is loaded and checked here first. This job pushes only the
+    # build's own dev-<sha> tag, once every check has passed; the publish job
+    # below moves the release tags, and only when both variants passed.
     - name: Build image
       uses: docker/build-push-action@v7
       with:
@@ -88,8 +96,6 @@ jobs:
         push: false
         load: true
         tags: |
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:latest${{ matrix.suffix }}
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:${{ env.VERSION }}${{ matrix.suffix }}
           ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}
         cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:buildcache${{ matrix.suffix }}
         cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref={0}/soccer-cam:buildcache{1},mode=max', secrets.DOCKERHUB_USERNAME, matrix.suffix) || '' }}
@@ -139,9 +145,40 @@ jobs:
         echo "::error::the dashboard did not answer within the startup window"
         exit 1
 
-    - name: Push the image
+    - name: Push the build's dev tag
       if: github.event_name != 'pull_request'
+      run: docker push "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}"
+
+  # Release tags move together, after both variants built and passed their
+  # checks, so `latest` never moves while the CUDA image failed. The CUDA image
+  # goes to `cuda-candidate` only: `latest-cuda` is set by the promote-cuda-image
+  # workflow once a run on an NVIDIA GPU has accepted it (DECISIONS).
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Login to DockerHub
+      uses: docker/login-action@v4
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+    - name: Move the release tags
+      env:
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+        VERSION: ${{ needs.build.outputs.version }}
+        BUILD_NUMBER: ${{ needs.build.outputs.build_number }}
       run: |
-        for tag in latest ${{ env.VERSION }} dev-${{ env.BUILD_NUMBER }}; do
-          docker push "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:${tag}${{ matrix.suffix }}"
-        done
+        case "$BUILD_NUMBER" in '') echo "::error::no build number from the build job"; exit 1;; esac
+        cpu="$REPO:dev-$BUILD_NUMBER"
+        cuda="$REPO:dev-$BUILD_NUMBER-cuda"
+        # Both sources must exist before any tag moves.
+        docker buildx imagetools inspect "$cpu" > /dev/null
+        docker buildx imagetools inspect "$cuda" > /dev/null
+        docker buildx imagetools create -t "$REPO:latest" -t "$REPO:$VERSION" "$cpu"
+        docker buildx imagetools create -t "$REPO:cuda-candidate" "$cuda"
+        echo "latest, $VERSION <- $cpu; cuda-candidate <- $cuda" >> "$GITHUB_STEP_SUMMARY"

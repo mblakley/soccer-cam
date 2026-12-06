@@ -203,8 +203,15 @@ ENV PATH="/app/.venv/bin:${PATH}"
 RUN VARIANT="$VARIANT" python - <<'EOF'
 import ctypes, os, pathlib
 import onnxruntime
+from video_grouper.inference import providers as p
 capi = pathlib.Path(onnxruntime.__file__).parent / "capi"
 cuda_ep = capi / "libonnxruntime_providers_cuda.so"
+# Exactly the variant's build, checked the way the service checks before its
+# first session (it refuses an environment holding two builds).
+want = {"cpu": ["onnxruntime"], "cuda": ["onnxruntime-gpu"]}[os.environ["VARIANT"]]
+assert p.installed_onnxruntime_builds() == want, p.installed_onnxruntime_builds()
+p.check_one_onnxruntime_build()
+print("onnxruntime build:", want[0])
 if os.environ["VARIANT"] == "cpu":
     providers = onnxruntime.get_available_providers()
     assert "CUDAExecutionProvider" not in providers and not cuda_ep.exists(), providers
@@ -223,6 +230,17 @@ else:
         ctypes.CDLL(soname, mode=os.RTLD_NOW)
         print("loaded", soname)
 EOF
+
+# The CPU image carries no CUDA library anywhere (a stray one means the CUDA
+# runtime or a CUDA wheel leaked in, and the image is no longer the small one).
+RUN if [ "$VARIANT" = cpu ]; then \
+        found=$(find / -xdev \( -name 'libcudart*' -o -name 'libcudnn*' \
+            -o -name 'libcublas*' -o -name 'libnvrtc*' -o -name 'libcufft*' \
+            -o -name 'libcurand*' -o -name 'libonnxruntime_providers_cuda*' \) \
+            -not -path '/proc/*' 2>/dev/null); \
+        if [ -n "$found" ]; then echo "CUDA libraries in the CPU image: $found"; exit 1; fi; \
+        echo "cpu image: no CUDA libraries"; \
+    fi
 
 # Fail the image build if the service would fall back to the Python loader.
 RUN python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'compiled model loader missing from the image'; print('native loader:', s._native.__file__)"

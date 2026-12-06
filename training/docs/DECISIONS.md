@@ -90,6 +90,17 @@ outline asked only for CUDA and the phase model only for DirectML.
   not execution: the image is accepted only after a run on an NVIDIA GPU (Pascal) shows every
   shipped model's nodes on CUDA. The verified Pascal run used CUDA 12.9; this run is the proof for
   12.6.
+- **The CUDA image is published as a candidate, and promoted by hand** (2026-12-06), so that rule
+  holds in the release itself. A build publishes the CUDA image only as `cuda-candidate` (and its
+  `dev-<sha>-cuda` tag). `latest-cuda` (and `<version>-cuda`) is set by the manual
+  `promote-cuda-image` workflow, which takes the accepting experiment's EXPERIMENTS.md id. It
+  refuses unless that entry records the models on `CUDAExecutionProvider` and names the image's
+  digest, then tags that digest, not a tag name, since a tag can move after the GPU run.
+  Promoting is a public release, so it is the maintainer's call. Both variants also publish
+  together: each build job pushes only its `dev-<sha>` tag, and a final job moves `latest`,
+  `<version>` and `cuda-candidate` only once both variants built and passed their checks, so the
+  CPU tags never move while the CUDA build failed. The CPU image's build fails if any CUDA library
+  is in it, and both images' builds check that exactly their ONNX Runtime build is installed.
 - **Two Docker images, so CPU users don't carry CUDA** (2026-12-05, starting from the most
   aggressive size option). The default tags are a CPU
   image: ONNX Runtime's CPU build on plain Ubuntu, 0.24 GB (the old image was 0.94 GB), capped at

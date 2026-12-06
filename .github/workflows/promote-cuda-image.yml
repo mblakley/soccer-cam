@@ -1,0 +1,80 @@
+name: Promote the CUDA Docker image
+
+# The CUDA image is published as `cuda-candidate` (build-docker.yml). Loading its
+# libraries is checked at build time, but running on a GPU is not: an image is
+# accepted only after a run on an NVIDIA GPU shows every shipped model's nodes on
+# CUDA, recorded in training/docs/EXPERIMENTS.md (DECISIONS). This workflow points
+# `latest-cuda` (and, for a release, `<version>-cuda`) at an accepted image. It
+# is run by hand: promoting is a public release.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Image tag to promote (cuda-candidate, or a dev-<sha>-cuda tag)"
+        required: true
+        default: cuda-candidate
+      evidence:
+        description: "The recorded GPU run that accepted it: an EXPERIMENTS.md id (EXP-...)"
+        required: true
+      version:
+        description: "Release version to tag as <version>-cuda as well (optional, e.g. 0.6.0)"
+        required: false
+        default: ""
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Login to DockerHub
+      uses: docker/login-action@v4
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+    # Resolve the tag to its digest first: a tag can move after the GPU run, so
+    # what was accepted is identified, and moved, by digest.
+    - name: Resolve the image
+      id: image
+      env:
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+        SOURCE: ${{ inputs.source }}
+      run: |
+        case "$SOURCE" in cuda-candidate|dev-*-cuda) ;; *) echo "::error::source must be cuda-candidate or a dev-<sha>-cuda tag"; exit 1;; esac
+        digest=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest.Digest}}' | tr -d '"')
+        case "$digest" in sha256:*) ;; *) echo "::error::could not resolve $REPO:$SOURCE"; exit 1;; esac
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+    # The evidence must be a recorded experiment in this repository that shows
+    # the models on CUDA and names this exact image digest.
+    - name: Check the evidence
+      env:
+        EVIDENCE: ${{ inputs.evidence }}
+        DIGEST: ${{ steps.image.outputs.digest }}
+      run: |
+        case "$EVIDENCE" in EXP-*) ;; *) echo "::error::evidence must be an EXPERIMENTS.md id (EXP-...)"; exit 1;; esac
+        section=$(awk -v id="## $EVIDENCE:" 'index($0, id) == 1 {on = 1; print; next} on && /^## / {exit} on {print}' training/docs/EXPERIMENTS.md)
+        if [ -z "$section" ]; then echo "::error::$EVIDENCE is not in training/docs/EXPERIMENTS.md"; exit 1; fi
+        if ! echo "$section" | grep -q "CUDAExecutionProvider"; then
+          echo "::error::$EVIDENCE does not record the models on CUDAExecutionProvider"; exit 1
+        fi
+        if ! echo "$section" | grep -qF "$DIGEST"; then
+          echo "::error::$EVIDENCE does not name the image it tested ($DIGEST)"; exit 1
+        fi
+        echo "evidence: $(echo "$section" | head -1)" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Point latest-cuda at the accepted image
+      env:
+        REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
+        SOURCE: ${{ inputs.source }}
+        DIGEST: ${{ steps.image.outputs.digest }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        tags=(-t "$REPO:latest-cuda")
+        if [ -n "$VERSION" ]; then tags+=(-t "$REPO:$VERSION-cuda"); fi
+        docker buildx imagetools create "${tags[@]}" "$REPO@$DIGEST"
+        echo "latest-cuda${VERSION:+, $VERSION-cuda} <- $REPO:$SOURCE ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"

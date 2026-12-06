@@ -263,6 +263,10 @@ The image comes in two variants built from the same Dockerfile (`VARIANT` build 
 | `latest`, `<version>` | `cpu` (default) | CPU build; the small image | No NVIDIA GPU (models run on the CPU) |
 | `latest-cuda`, `<version>-cuda` | `cuda` | onnxruntime-gpu plus CUDA 12.6, cuBLAS, cuDNN 9.5.1, NVRTC, cuFFT, cuRAND | An NVIDIA GPU, GTX 10-series (Pascal) or newer |
 
+Each build publishes the CUDA image as `cuda-candidate` first. `latest-cuda` moves to it only
+after a run on an NVIDIA GPU has shown the models running on CUDA, so `latest-cuda` is always an
+image that was checked on a GPU. `cuda-candidate` is for testing; use `latest-cuda`.
+
 The `-cuda` image runs ball detection on the GPU when the container can see it (`--gpus all`), and
 otherwise falls back to the CPU and shows the CPU banner. The default image never looks for a GPU.
 The container needs the GPU's `compute` capability: `--gpus all` and the compose block below
