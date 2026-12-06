@@ -57,7 +57,9 @@ class OrchestratorConfig:
     check_interval: int = 60
     stale_heartbeat: int = 7200
     max_staging_concurrent: int = 1
-    min_new_games_for_retrain: int = 2
+    # disabled (as config.toml): the queue's train task refuses (tasks/train.py), and a
+    # missing config must not enqueue it
+    min_new_games_for_retrain: int = 999
     min_new_labels_for_retrain: int = 5000
     coverage_target: float = 0.90
     coverage_min_delta: float = 0.02

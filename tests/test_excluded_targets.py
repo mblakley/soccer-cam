@@ -3539,3 +3539,56 @@ def test_selector_labels_are_bound_to_the_human_truth_they_came_from(tmp_path):
     assert "save_selector(net, keep, args.save_net, provenance=trained_from)" in kts_src
     net = Path("training/models/selector_net.py").read_text(encoding="utf-8")
     assert '"trained_from": provenance,' in net
+
+
+@pytest.mark.parametrize(
+    "mod",
+    [
+        "training.train_temporal",
+        "training.train_v4",
+        "training.data_prep.create_temporal_dataset",
+        "training.train",
+        "training.train_v3",
+    ],
+)
+def test_unguarded_trainers_refuse_to_run(mod):
+    # round 11 #6: trainers with none of the provenance guards are refusal stubs: run or
+    # imported, they exit non-zero naming the guarded trainers
+    import subprocess
+    import sys
+
+    r = subprocess.run(
+        [sys.executable, "-m", mod, "--help"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode != 0
+    assert "REFUSED" in r.stderr and "train_v4_heatmap" in r.stderr
+    r = subprocess.run(
+        [sys.executable, "-c", f"import {mod}"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode != 0 and "REFUSED" in r.stderr
+
+
+def test_the_pipeline_train_task_refuses_and_is_not_enqueued_by_default(
+    tmp_path, monkeypatch
+):
+    # round 11 #6: the queue's "train" task trained YOLO on tile packs past every guard. It
+    # refuses at entry, before reading anything, as an Exception the worker records as the
+    # task's failure (SystemExit would end the worker); and the code default no longer
+    # enqueues it when no config file sets the threshold
+    from training.pipeline.config import OrchestratorConfig
+    from training.tasks import train as tt
+
+    pulled = []
+    monkeypatch.setattr(tt, "_build_split", lambda **k: pulled.append(k) or 0)
+    for payload in ({"train_games": ["g"]}, {"train_games": ["g"], "store": "s"}):
+        with pytest.raises(RuntimeError, match="train task REFUSED"):
+            tt.run_train(item={"payload": payload}, local_work_dir=tmp_path)
+    assert pulled == []
+    assert not issubclass(RuntimeError, SystemExit)
+    assert OrchestratorConfig().min_new_games_for_retrain == 999

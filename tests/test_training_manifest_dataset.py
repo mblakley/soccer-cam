@@ -14,7 +14,6 @@ SQLite manifest with synthetic tiles on a tmp_path.
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 
 import pytest
@@ -313,90 +312,3 @@ def test_camera_balance_in_build_dataset(tmp_path):
     assert len(dahua_frame0_lines) == 1
     assert len(reo_lines) > len(dahua_frame0_lines)
     assert reo_emits  # sanity: stem prefix accounting works
-
-
-# ---------------------------------------------------------------------------
-# D. train.py exposes the v3 hyperparameters
-# ---------------------------------------------------------------------------
-
-
-def test_train_module_constants():
-    from training import train as T
-
-    assert T.V3_MODEL == "yolo26l.pt"
-    assert T.V3_MULTI_SCALE == 0.5
-    assert T.V3_MOSAIC == 0.5
-    assert T.V3_COPY_PASTE == 0.3
-    assert T.V3_CLS == 1.5
-    assert T.V3_COS_LR is True
-    assert 0.001 <= T.V3_LR0 <= 0.005
-    assert T.V3_PATIENCE == 15
-    assert 5 <= T.V3_FREEZE <= 10
-    assert T.V3_HSV_V < 0.4  # lowered from v2's 0.4
-
-
-def test_train_signature_defaults():
-    from training import train as T
-
-    sig = inspect.signature(T.train)
-    p = sig.parameters
-    assert p["model_name"].default == "yolo26l.pt"
-    assert p["multi_scale"].default == 0.5
-    assert p["mosaic"].default == 0.5
-    assert p["copy_paste"].default == 0.3
-    assert p["cls"].default == 1.5
-    assert p["cos_lr"].default is True
-    assert p["patience"].default == 15
-    assert 5 <= p["freeze"].default <= 10
-    assert p["hsv_v"].default < 0.4
-    assert 0.001 <= p["lr0"].default <= 0.005
-
-
-def test_train_passes_v3_args_to_model(monkeypatch, tmp_path):
-    """train() forwards the v3 knobs into model.train(**kwargs).
-
-    ``ultralytics`` is a GPU/training-only dependency and is not installed in
-    the base test environment, so we inject a fake module into sys.modules. The
-    ``train()`` body does ``from ultralytics import YOLO`` at call time, so this
-    fake is what it picks up.
-    """
-    import sys
-    import types
-
-    from training import train as T
-
-    captured = {}
-
-    class _FakeResults:
-        pass
-
-    class _FakeModel:
-        def __init__(self, name):
-            captured["model_name"] = name
-
-        def add_callback(self, *a, **k):
-            pass
-
-        def train(self, **kwargs):
-            captured.update(kwargs)
-            return _FakeResults()
-
-    fake_ultra = types.ModuleType("ultralytics")
-    fake_ultra.YOLO = _FakeModel
-    monkeypatch.setitem(sys.modules, "ultralytics", fake_ultra)
-
-    data_yaml = tmp_path / "dataset.yaml"
-    data_yaml.write_text("path: .\ntrain: train.txt\nval: val.txt\nnc: 1\n")
-
-    T.train(data_yaml, epochs=1)
-
-    assert captured["model_name"] == "yolo26l.pt"
-    assert captured["multi_scale"] == 0.5
-    assert captured["mosaic"] == 0.5
-    assert captured["copy_paste"] == 0.3
-    assert captured["cls"] == 1.5
-    assert captured["cos_lr"] is True
-    assert captured["lr0"] == 0.002
-    assert captured["patience"] == 15
-    assert 5 <= captured["freeze"] <= 10
-    assert captured["hsv_v"] < 0.4
