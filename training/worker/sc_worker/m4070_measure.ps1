@@ -2,12 +2,15 @@
 # calibration clip (TF32 on, then off; as F-OP's 090), then 008c's propose settings
 # on 400 active frames of Fairport 05.30. A GPU timeline (temperature, clocks, power,
 # throttle reasons, every 5 s) runs through all of it. Results go to the server share.
-param([string]$Code = 'C:\sc-worker\code\8db85f72')
+# -Tag names the results folder (here and on the share). -ExpectMode is the Lenovo GameZone
+# smart-fan mode the run declares (FLEET.md section 8.4): it is read at the start and the
+# end, both reads go in status.log, and the run fails if either differs.
+param([string]$Code = 'C:\sc-worker\code\8db85f72', [string]$Tag = 'm4070', [int]$ExpectMode = 0)
 $ErrorActionPreference = 'Continue'
 $py = 'C:\sc-worker\venv\Scripts\python.exe'
 $in = 'C:\sc-worker\inputs'
-$out = 'C:\sc-worker\results\m4070'
-$share = '\\192.168.86.152\training\deploy\results\m4070'
+$out = "C:\sc-worker\results\$Tag"
+$share = "\\192.168.86.152\training\deploy\results\$Tag"
 $bench = 'C:\sc-worker\tools\gpu_stage_bench.py'
 New-Item -ItemType Directory -Force $out, 'C:\sc-worker\scratch' | Out-Null
 $st = Join-Path $out 'status.log'
@@ -27,7 +30,14 @@ foreach ($k in $want.Keys) {
   $h = (Get-FileHash $k -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
   if (-not $h -or $h.ToLower() -ne $want[$k]) { Fail "$k sha256 $h != $($want[$k])" }
 }
-St "START code $(Get-Content "$Code\REVISION")"
+function CheckMode([string]$when) {
+  $gz = Get-CimInstance -Namespace root\WMI -ClassName LENOVO_GAMEZONE_DATA | Select-Object -First 1
+  $m = (Invoke-CimMethod -InputObject $gz -MethodName GetSmartFanMode).Data
+  St "power mode $m ($when)" | Out-Null
+  if ($ExpectMode -and $m -ne $ExpectMode) { Fail "power mode $m at $when, expected $ExpectMode" }
+}
+St "START code $(Get-Content "$Code\REVISION")" | Out-Null
+CheckMode 'start'
 $smi = Start-Process nvidia-smi -ArgumentList '--query-gpu=timestamp,temperature.gpu,clocks.sm,clocks.mem,power.draw,utilization.gpu,memory.used,clocks_throttle_reasons.active', '--format=csv', '-l', '5', '-f', "$out\gpu_timeline.csv" -NoNewWindow -PassThru
 
 $env:PYTHONPATH = $Code
@@ -82,6 +92,7 @@ $a = @($bench, 'profile', '--out', "$out\propose.profile.json", '--label', '4070
 if ((Py 'propose' $a) -ne 0) { Fail 'propose' }
 
 Pop-Location
+CheckMode 'end'
 Stop-Process -Id $smi.Id -ErrorAction SilentlyContinue
 Remove-Item "$props*" -ErrorAction SilentlyContinue
 $files = Get-ChildItem $out -File | Where-Object Name -ne 'done.json' | ForEach-Object { @{ name = $_.Name; sha256 = (Get-FileHash $_.FullName).Hash.ToLower() } }
