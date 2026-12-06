@@ -1,6 +1,33 @@
 # Current Status
 
-*Last updated: 2026-12-05 — Restart requests from Team Tech Tools finish, and go to the install that holds the footage.*
+*Last updated: 2026-12-05 — Ball detection runs on any Windows GPU (DirectML); hardware plan per device.*
+
+## 2026-12-05 — Ball detection runs on any Windows GPU (DirectML)
+
+Branch `fix/gpu-inference-any-windows-vendor` (DECISIONS 2026-12-05).
+- **Windows ships onnxruntime-directml** instead of onnxruntime-gpu, so NVIDIA, AMD, Intel and
+  Qualcomm GPUs run the models. Linux and Docker keep onnxruntime-gpu. All model sessions use one
+  provider list (`video_grouper/inference/providers.py`). The installer build checks the bundle
+  for `DirectML.dll`.
+- Fixed along the way: the field outline asked only for CUDA, and the phase model only for
+  DirectML.
+- Plan for the rest (CUDA and OpenVINO add-ons, hardware video per vendor, phones and tablets,
+  Chromebooks): `.claude/plans/hardware-acceleration/PLAN.md`.
+
+**GPU server: do not `uv sync` the release-gate checkouts onto this change while the gate runs.**
+The gate runs from `G:\pipeline_work\test\gate\repo` with the interpreter of
+`G:\pipeline_work\test\cleanlab\repo\.venv` (both on `experiment/clean-ball-labels`,
+onnxruntime-gpu 1.24.4 on CUDA). Its runner refuses to start a chain whose provider is not CUDA.
+If main is merged into that branch and that venv is synced, the gate's chains stop. Neither
+checkout uses the server's main checkout. To get CUDA back in a Windows venv that has been synced
+onto this change:
+```
+uv pip uninstall onnxruntime-directml
+uv pip install --reinstall "onnxruntime-gpu==1.24.4"
+```
+Add CUDA 12 / cuDNN 9 DLLs to PATH (for example torch's `lib`), then check that
+`get_available_providers()` lists `CUDAExecutionProvider`. Removing one build leaves the shared
+`onnxruntime` folder incomplete, hence the `--reinstall` (checked on this laptop).
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 

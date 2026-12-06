@@ -7,6 +7,54 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-05: Windows ships ONNX Runtime with DirectML; CUDA for NVIDIA becomes an add-on
+
+Closes the pending entry "2026-12-04 (pending): A GPU runtime for the Windows installer" with
+option B, as a first step.
+
+**Context.** The installer bundled onnxruntime-gpu: the CUDA provider without the CUDA libraries it
+loads, and no DirectML. Every customer PC ran every model on the CPU, NVIDIA included. On this
+laptop the installed service logged `field_outline ... provider=CPUExecutionProvider` (2026-12-03),
+from the same loader ball detection uses. Two model paths also hard-coded one provider: the field
+outline asked only for CUDA and the phase model only for DirectML.
+
+**Decision.**
+- **Windows depends on onnxruntime-directml 1.24.4** (`sys_platform == 'win32'`); Linux and Docker
+  keep onnxruntime-gpu. The `<1.25` ceiling from 2026-12-04 stays on both. The two builds cannot be
+  installed together.
+- **One provider list for every model session** (`video_grouper/inference/providers.py`): CUDA,
+  then DirectML, then CPU, using whichever the installed build offers.
+- **The installer build fails** if the bundle has no `DirectML.dll` or carries the CUDA provider.
+- The CPU-fallback reporting (2026-12-04) is unchanged and covers DirectML too.
+
+**Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
+one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).
+Measured on the shipped heatmap model (EXP-DEV-2):
+
+| machine | as installed (CPU) | DirectML | CUDA |
+|---|---|---|---|
+| Iris Xe laptop (i7-1270P), s per detected frame | 26.2 | 4.9 | n/a |
+| GTX 1060, s per tile (product tile) | 2.44 (i5-7600K CPU) | 0.49 | 0.29 |
+
+DirectML takes about 1.6-1.7x CUDA's time for inference on the 1060 (hn4 above; B: 2,860 against
+1,755 ms per 60-tile frame, EXP-BALL-74). End to end the gap is smaller, because decode and tiling
+are the same either way. Customers never had the CUDA speed: the bundle could not load it.
+
+**Next (not in this change).**
+- **CUDA on NVIDIA PCs as an add-on.** The DirectML build loads the CUDA provider DLL as a plugin
+  execution provider: `register_execution_provider_library` succeeded on this laptop with CUDA 12 /
+  cuDNN 9 DLLs on the path. The NVIDIA device itself is untested. Needs one GTX 1060 run once the
+  GPU server is free. Then an NVIDIA PC downloads the provider plus CUDA 12.9 / cuDNN 9.5.1 (option
+  D) and prefers it.
+- **OpenVINO on Intel GPUs** stays a later add-on, decided by EXP-DEV-6. It needs openvino
+  2025.4.x exactly with onnxruntime-openvino 1.24.1, adds about 236 MB, and helps Intel only.
+- Plan per vendor and device: `.claude/plans/hardware-acceleration/PLAN.md`.
+
+**Rejected for now.**
+- Bundling the CUDA libraries for everyone (A): +1.3 GB per install, NVIDIA only.
+- Two installers: one bundle with the plugin route covers it.
+- Install-time selection between ONNX Runtime builds: the same, with more ways to fail.
+
 ## 2026-12-05: Signing keys and worker capabilities come from the release
 
 **Context.** `save_config` writes every default to `config.ini`. That froze `[TTT]
