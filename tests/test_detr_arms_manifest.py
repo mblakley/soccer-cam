@@ -1,5 +1,6 @@
 """Guards on the YOLOX experiment's inputs and outputs (EXP-BALL-81, REVIEW-CHECKLIST)."""
 
+import hashlib
 import io
 import json
 import os
@@ -1436,3 +1437,48 @@ def test_dfine_base_models_load_only_a_hub_base_or_checked_bytes(tmp_path, monke
     assert not Path(got).exists()  # the private copy is removed
     for f in ("training/cli/detr_arms.py", "training/cli/clean_label_proposals.py"):
         assert "with checked_model_source(" in Path(f).read_text(encoding="utf-8")
+
+
+def test_the_gate_checkpoints_still_load_without_a_publication(tmp_path, monkeypatch):
+    # Orchestrator, round 8: the gate deploys B (dd4b2c01, via clean_label_proposals propose
+    # --labeler rfdetr --weights <abs path>, items 008b/008c) and A (9fdedd30, via
+    # eval_detector --ckpt, item 051a); neither has a published.json.
+    from training.cli import clean_label_proposals as clp
+
+    b_digest = next(d for d in da.PRE_PUBLICATION_WEIGHTS if d.startswith("dd4b2c01"))
+    gate = tmp_path / "pipeline_work" / "test" / "gate" / "B_final"
+    gate.mkdir(parents=True)
+    ck = gate / "checkpoint_best_ema.pth"
+    ck.write_bytes(b"B")
+
+    # the exclusion-record check (round 8) applies to published runs only: B loads by
+    # digest before it is reached, whatever the current list is
+    def no_record(*a, **k):
+        raise AssertionError("B never reaches the published-run exclusion check")
+
+    monkeypatch.setattr(dd, "require_exclusion_record", no_record)
+    assert da.require_published_run(ck, shas={ck.resolve(): b_digest}) == b_digest
+    # the whole loader path, with these test bytes standing in for B's digest
+    fake = hashlib.sha256(b"B").hexdigest()
+    monkeypatch.setitem(da.PRE_PUBLICATION_WEIGHTS, fake, "B stand-in")
+    with da.checked_weights(str(ck)) as (path, digest):
+        assert digest == fake and Path(path).read_bytes() == b"B"
+        assert Path(path).parent.parent == gate.parent  # a private copy beside B_final
+    assert clp.weights_sha256(str(ck)) == fake  # the provenance re-check after loading
+    # A's checkpoint is loaded by eval_detector through load_detector_checkpoint, and the
+    # chain's ONNX inference by onnxruntime: neither goes through the published-run guards
+    guards = (
+        "require_published_run",
+        "checked_weights",
+        "weights_sha256",
+        "published.json",
+    )
+    hm = Path("training/models/heatmap_net.py").read_text(encoding="utf-8")
+    db = Path("training/cli/device_bench.py").read_text(encoding="utf-8")
+    run = db[db.index("def cmd_run(") : db.index("def cmd_tile(")]
+    for src in (
+        hm,
+        Path("training/cli/eval_detector.py").read_text(encoding="utf-8"),
+        run,
+    ):
+        assert not any(g in src for g in guards)
