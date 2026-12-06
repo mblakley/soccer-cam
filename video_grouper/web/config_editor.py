@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import html
 import logging
+import types
 import typing
 from pathlib import Path
 from typing import Any
@@ -81,12 +82,20 @@ _SEPARATE_EDITOR_FIELDS = frozenset(
 )
 
 
+def _is_union(annotation: Any) -> bool:
+    """Whether ``annotation`` is a union: ``Optional[X]`` (``typing.Union``) or
+    ``X | None`` (``types.UnionType``). Every optional field in config.py is
+    written ``X | None``, whose origin is not ``typing.Union``: checking only
+    that left all of them, update_api_url among them, off the form."""
+    return typing.get_origin(annotation) in (typing.Union, types.UnionType)
+
+
 def _is_scalar_field(annotation: Any) -> bool:
-    """Return True for scalar types (incl. Optional[scalar])."""
+    """Return True for scalar types (incl. Optional[scalar] and scalar | None)."""
     origin = typing.get_origin(annotation)
     if origin is None:
         return annotation in (str, int, float, bool, type(None))
-    if origin is typing.Union:  # Optional[X] -> Union[X, None]
+    if _is_union(annotation):
         return all(_is_scalar_field(a) for a in typing.get_args(annotation))
     return False
 
@@ -95,7 +104,7 @@ def _input_type_for(annotation: Any, name: str) -> str:
     """HTML <input type=...> attr for a Python field."""
     args = typing.get_args(annotation)
     base = annotation
-    if typing.get_origin(annotation) is typing.Union:
+    if _is_union(annotation):
         base = next((a for a in args if a is not type(None)), str)
 
     if name in _SENSITIVE_FIELDS:
@@ -491,7 +500,7 @@ def _coerce(annotation: Any, raw: str | None) -> Any:
     args = typing.get_args(annotation)
     base = annotation
     nullable = False
-    if typing.get_origin(annotation) is typing.Union:
+    if _is_union(annotation):
         nullable = type(None) in args
         base = next((a for a in args if a is not type(None)), str)
 
@@ -515,6 +524,8 @@ def _coerce(annotation: Any, raw: str | None) -> Any:
             return float(raw)
         except ValueError:
             return raw
+    if raw == "" and nullable:
+        return None  # left empty: unset, so the key stays out of config.ini
     return raw  # str
 
 

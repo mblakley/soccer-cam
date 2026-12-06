@@ -2,6 +2,18 @@
 
 *Last updated: 2026-12-06 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
 
+## 2026-12-06 — Settings shows every optional field (`X | None`), update_api_url among them
+
+The dashboard's Settings editor recognised only `typing.Union` as an optional type. Every optional
+field in `config.py` is written `X | None` (origin `types.UnionType`), so all of them were silently
+left off the form: `APP.update_api_url` (needed to point an install at a local release server),
+`APP.storage_path`, the TeamSnap and PlayMetrics credentials and team fields, `NTFY.topic`, and
+others. The editor now treats both forms alike (`config_editor._is_union`). An optional text field
+left empty saves as unset, so its key stays out of `config.ini` rather than being written empty.
+Secret fields keep their rule: shown masked, and left blank they keep the stored value. Tests in
+`tests/web/test_config_editor.py`, including one that fails if any scalar or optional-scalar field
+of any section is missing from the form.
+
 ## 2026-12-06 — Dev builds carry their own version, so an install can update to one locally without a loop
 
 Every dev build was stamped 0.0.0, and the updater compares only that: an install could not
