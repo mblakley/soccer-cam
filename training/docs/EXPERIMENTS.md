@@ -807,7 +807,12 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    - `--expect-cands-sha` takes B's two gate-chain files in order (`det:<h1>@0,<h2>@40900`).
      Each file's `@offset`, frame count and stride must be its half clip's (the first frame of
      the kickoff's segment; the segments up to half-time; stride 4), checked against game.json.
-     Half 1's file, read on the server: `n_frames` 40900 (segment 0), stride 4.
+     Half 1's file, read on the server: `n_frames` 40900 (its 7 segments), stride 4, frames
+     0, 4, ..., 40896.
+   - Each `--clip-meta` record must equal the one game.json defines (`render_gate.
+     half_clip_metas`: play range, segments, first offset, frame count). Half 1's record on the
+     server equals it (play 3385-38398, offset 0, 40900 frames, 7 segments); half 2's expected
+     record is play 44912-79689, offset 40900, 40900 frames, 7 segments.
    - Tracker-step ties break on the setting's own values as sorted JSON, never on measured
      results.
    - The in-frame shortlist takes the 40 cheapest qualifying B-only settings and, separately,

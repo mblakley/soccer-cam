@@ -746,3 +746,21 @@ def test_link_record_must_be_the_pinned_recipe(tmp_path):
             da.check_link_record(rec | bad, "g", pins, recipe)
     with pytest.raises(SystemExit, match="exactly"):
         da.parse_link_recipe("min_k=1")
+
+
+def test_clip_records_must_be_game_jsons(tmp_path, monkeypatch):
+    from training.cli import render_gate as rg
+
+    gj = {"game_id": "g", "segments": [
+        {"seg": "a", "global_offset": 0, "frames": 100},
+        {"seg": "b", "global_offset": 100, "frames": 100},
+        {"seg": "c", "global_offset": 200, "frames": 100}]}  # fmt: skip
+    monkeypatch.setattr(rg, "in_play_ranges", lambda g, k: [(30, 150), (210, 290)])
+    h1, h2 = rg.half_clip_metas(gj)
+    assert (h1["g_offset"], h1["n_frames"], h1["segments"]) == (0, 200, ["a", "b"])
+    assert (h2["g_offset"], h2["n_frames"], h2["segments"]) == (200, 100, ["c"])
+    tps.check_clip_records([h1, h2], gj)
+    with pytest.raises(SystemExit, match="not game.json"):
+        tps.check_clip_records([h1 | {"n_frames": 199}, h2], gj)
+    with pytest.raises(SystemExit, match="not game.json"):
+        tps.check_clip_records([h1, h2 | {"g_offset": 100}], gj)
