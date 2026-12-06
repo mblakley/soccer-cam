@@ -1687,6 +1687,10 @@ def test_replay_truth_is_human_and_obeys_the_list(tmp_path, monkeypatch):
     "params,match",
     [
         ({"provenance": "CLEAN", "gold_tol": 0}, "before lineage"),  # pre-prov5
+        (
+            {"provenance": "CLEAN:prov5", "gold_tol": 0},
+            "before lineage",
+        ),  # hint negatives
         ({"provenance": dd.CLEAN, "gold_tol": 4}, "gold_tol 4"),  # 4-frame snaps
         ({"provenance": dd.CLEAN}, "gold_tol None"),
     ],
@@ -1886,7 +1890,7 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
                 "polygon": poly,
                 "frames": [
                     {"frame_idx": f, "hint_x": HINT[0], "hint_y": HINT[1]}
-                    for f in (10, 20, 30, 40, 50, 60, 70)
+                    for f in (10, 20, 30, 40, 50, 58, 59, 60, 70, 80)
                 ],
             }
         )
@@ -1898,8 +1902,13 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         {"frame_idx": 30, "action": "obscured", "x": None, "y": None},
         {"frame_idx": 40, "action": "obscured", "x": 1600.0, "y": 350.0},
         {"frame_idx": 50, "action": "out_of_play", "x": None, "y": None},
+        # a negative stacks frames f-2..f: 60 has not_visible on 58 and 59, so it is one;
+        # 58, 59 and the lone 80 lack theirs (a ball may be visible in an earlier frame)
+        {"frame_idx": 58, "action": "not_visible", "x": None, "y": None},
+        {"frame_idx": 59, "action": "not_visible", "x": None, "y": None},
         {"frame_idx": 60, "action": "not_visible", "x": None, "y": None},
         {"frame_idx": 70, "action": "ball", "x": None, "y": None},
+        {"frame_idx": 80, "action": "not_visible", "x": None, "y": None},
     ]
     (sd / "labels.json").write_text(
         json.dumps([{**r, "source": "human", "submitted_at": t} for r in rows])
@@ -1926,12 +1935,15 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         hd, "_dewarp_mask_gray", lambda *a: np.zeros((2000, 4000), np.uint8)
     )
     monkeypatch.setattr(warped_dataset, "resolve_video_rotation", lambda *a: 0)
+    decode_calls = []
+
+    def decode_all(gd_, segs, want, rot, hwaccel=True, strict=False):
+        decode_calls.append(strict)
+        return ((f, np.zeros((2000, 4000, 3), np.uint8)) for f in sorted(want))
+
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
     monkeypatch.setattr(
-        segment_decode,
-        "iter_frames_from_segments",
-        lambda gd_, segs, want, rot, hwaccel=True: (
-            (f, np.zeros((2000, 4000, 3), np.uint8)) for f in sorted(want)
-        ),
+        segment_decode, "segment_frame_counts", lambda gd_, segs: {"clip": 10**6}
     )
     monkeypatch.setattr(store_versions, "freeze_index", lambda o: (0, "s"))
     monkeypatch.setattr(
@@ -1946,14 +1958,33 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     assert HINT not in centres  # no crop is ever placed by a hint
     neg_centre = centres[-1]  # frames are emitted in order: 10 (positive), then 60
     assert bhc.point_in_polygon(*neg_centre, np.asarray(poly, float))
+    assert decode_calls == [True]  # a frame that is not decoded fails the set
     rec = idx["human_crops_excluded_targets"][-1]
-    assert rec["negative_actions"] == ["not_visible"]
-    assert rec["verdicts_skipped_per_action"] == {
+    assert rec["negative_actions"] == ["not_visible"] and rec["lineage"] == dd.CLEAN
+    skipped = {
         "none": 1,
         "obscured": 2,
         "out_of_play": 1,
+        "not_visible without the two frames before it": 3,
         "ball without a point": 1,
     }
+    assert rec["verdicts_skipped_per_action"] == skipped
+    assert not list((out / "crops").glob("*.part*"))  # temporary names all renamed
+    # a re-run never writes an appended set again (its indexed crops stay as they are)
+    before = {p.name: p.read_bytes() for p in (out / "crops").glob("*.npy")}
+    bhc.main()
+    idx = json.loads((out / "index.json").read_text())
+    assert len(idx["items"]) == 2 and decode_calls == [True]
+    assert idx["human_crops_excluded_targets"][-1]["sets_skipped"] == {
+        sd.name: "already in the store"
+    }
+    assert {p.name: p.read_bytes() for p in (out / "crops").glob("*.npy")} == before
+    # a round recorded by an older builder (no lineage) is refused by the trainer's check
+    old = json.loads(json.dumps(idx))
+    for r in old["human_crops_excluded_targets"]:
+        r.pop("lineage")
+    with pytest.raises(dd.ExcludedTargetError, match="before lineage"):
+        dd.require_store_exclusions(old, "store")
     # Codex round 5: an item swapped after its round, then a later append, used to certify
     # the swap with a new digest. The append now checks the store first.
     idx["items"][0] = {**idx["items"][0], "file": "human_other_f000010_hpos.npy"}
@@ -1967,19 +1998,38 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         f.unlink()
     (out / "index.json").write_text(json.dumps(built))
 
-    def dies_after_first(gd_, segs, want, rot, hwaccel=True):
+    def dies_after_first(gd_, segs, want, rot, hwaccel=True, strict=False):
         first = sorted(want)
         for f in first[:3]:  # frame 10's band (8, 9, 10): its positive is emitted
             yield f, np.zeros((2000, 4000, 3), np.uint8)
         raise OSError("corrupt segment")
 
-    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", dies_after_first)
+    def ends_short(gd_, segs, want, rot, hwaccel=True, strict=False):
+        # a decoder that returns normally without the later frames
+        yield from ((f, np.zeros((2000, 4000, 3), np.uint8)) for f in sorted(want)[:3])
+
+    for short in (dies_after_first, ends_short):
+        (out / "index.json").write_text(json.dumps(built))
+        monkeypatch.setattr(segment_decode, "iter_frames_from_segments", short)
+        bhc.main()
+        idx = json.loads((out / "index.json").read_text())
+        rec = idx["human_crops_excluded_targets"][-1]
+        assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
+        assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
+        assert rec["verdicts_skipped_per_action"] == skipped  # judged, counted anyway
+
+    # a gate game is held out by its canonical ID, whatever its set is named
+    from training.cli.detr_arms import GATE_GAMES
+
+    (gd / "game.json").write_text(
+        json.dumps({"game_id": GATE_GAMES[1], "segments": []})
+    )
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
     bhc.main()
-    idx = json.loads((out / "index.json").read_text())
-    rec = idx["human_crops_excluded_targets"][-1]
-    assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
-    assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
-    assert rec["verdicts_skipped_per_action"] == {}  # the set contributed nothing
+    rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
+        -1
+    ]
+    assert rec["items_added"] == 0 and "gate game" in rec["sets_skipped"][sd.name]
 
 
 def test_a_click_with_one_coordinate_is_refused(tmp_path):

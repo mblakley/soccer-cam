@@ -1201,6 +1201,12 @@ def require_store_exclusions(index, what: str) -> None:
             )
         for n, rec in enumerate(rounds):
             require_exclusion_record(rec, f"{what} ({step} round {n + 1})")
+            # a human-crops round made by an older builder may hold hint-centred negatives
+            if step == "human crops" and rec.get("lineage") != CLEAN:
+                raise ExcludedTargetError(
+                    f"{what} (human crops round {n + 1}): recorded before lineage {CLEAN} "
+                    "(its negatives may be centred on a model's hint). Rebuild the store."
+                )
         counts = [rec.get("items_added") for rec in rounds]
         if not all(
             isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts
@@ -1320,10 +1326,12 @@ def reference_model_track(
 # refused by every verifier (require_clean) until it is rebuilt (DECISIONS 2026-12-05 (g),
 # rebuilt lazily by the consuming step's owner). prov5: linked files carry the linker's
 # producer record, selector gold snaps to its own frame (gold_tol 0), set verdicts need an
-# integer frame and an aware UTC time.
-CLEAN = "CLEAN:prov5"
+# integer frame and an aware UTC time. prov6: human-crop negatives come only from not_visible
+# verdicts on all three frames of the crop, never centred on a hint (prov5 stores may hold
+# hint-centred negatives: EXP-PROV-4).
+CLEAN = "CLEAN:prov6"
 NON_CLEAN = "NON_CLEAN"
-_OLDER_CLEAN = ("CLEAN",)
+_OLDER_CLEAN = ("CLEAN", "CLEAN:prov5")
 ALLOW_REFERENCE_TRACK_HELP = (
     "supervise from the reference tool's track (positions no person confirmed). The output is "
     "marked provenance NON_CLEAN and every trainer on a selectable path refuses it "
@@ -1340,8 +1348,9 @@ def require_clean(prov, what: str) -> None:
     record is refused too: it was built before provenance was recorded)."""
     if prov in _OLDER_CLEAN:
         raise ProvenanceError(
-            f"{what}: provenance {prov!r} was recorded before lineage {CLEAN!r} (linked "
-            "producer records, exact-frame selector gold, strict verdict times); rebuild it"
+            f"{what}: provenance {prov!r} was recorded before lineage {CLEAN!r} (person-only "
+            "negatives, linked producer records, exact-frame selector gold, strict verdict "
+            "times); rebuild it"
         )
     if prov != CLEAN:
         raise ProvenanceError(

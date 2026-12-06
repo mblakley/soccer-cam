@@ -812,6 +812,7 @@ def test_tiles_from_before_the_current_lineage_are_refused(tmp_path):
     m = json.loads((t / da.MANIFEST).read_text())
     for bad, match in (
         ({**m, "provenance": "CLEAN"}, "before lineage"),
+        ({**m, "provenance": "CLEAN:prov5"}, "before lineage"),
         ({k: v for k, v in m.items() if k != "link_records"}, "no link_records"),
         ({**m, "link_records": {}}, "no matching link record"),
         ({**m, "link_records": {GAMES[0]: {"empty": True}}}, "no matching link record"),
