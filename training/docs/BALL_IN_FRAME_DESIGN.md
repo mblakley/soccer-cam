@@ -959,8 +959,16 @@ Every design experiment runs here first. Only finalists reach the gate.
   7. **A framing or cost change (E2, E9) adopts on non-inferiority instead.** Its purpose is
      smoothness or run time, not in-frame share.
      - *Adopted:* the lower end of the 95% block-bootstrap interval of the difference is
-       −0.05 or above, and S1 to S9 are met.
-     - *Dropped:* the upper end is below 0, or a guard fails.
+       −0.05 or above, S1 to S9 are met, **and the arm delivers what it is for, by a margin
+       declared before it runs** (Orchestrator, 2026-12-06). An arm may not give up in-frame
+       share for nothing.
+       - E2's margin: quick reversals (S4), counted over all deciding games together, are
+         at most half the base's. S4's own limit already asks for this game by game; the
+         pooled count is the one that must show a real fall.
+       - E9's margin: detection time per game is at least a quarter lower than the
+         full-frame chain's on the reference laptop. Otherwise the full-frame chain stays.
+       - Any other arm judged this way names its measure and margin in EXPERIMENTS first.
+     - *Dropped:* the upper end is below 0, a guard fails, or the declared margin is missed.
      - *Inconclusive:* neither.
      - How it behaves at 350 scored frames (normal approximation, computed here; the arms
        differ on 5% / 10% / 20% of frames):
@@ -1183,7 +1191,7 @@ three-outcome rule with all guards.
 |---|---|---|---|---|
 | E0b | The shipped search replayed with the re-acquisition cap off (`reacq_cap_max_m = 0`), against the base. This is a replay of `rerank` with one field changed: the product step does not expose the field. A second build that also sets `reacq_dist_w = 0` runs only if the first is not adopted, at p < .025 | E0 has run | Section 6 | Fewer than 300 scored working frames |
 | E1 | Track evidence (origin, alibi, local dwell, region) as priors in the existing search, against the base as it stands after E0b | E0b is decided | Section 6 | As above |
-| E2 | The offline planner (section 4.8) on the base's trajectories, against the base's planner | E0 has run | Section 6's non-inferiority rule with the whole S table, absolute limits included, and under 0.05 h per game on the laptop | As above |
+| E2 | The offline planner (section 4.8) on the base's trajectories, against the base's planner | E0 has run | Section 6's non-inferiority rule with its declared margin (hunting halved) and the whole S table, absolute limits included, and under 0.05 h per game on the laptop | As above |
 | E3 | The play-state model (eligibility while out, restart regions, kickoff anchors), against the base | E1 is adopted | On the boundary subset: a gain of +0.08 or more with p < .05. Pooled: the lower end of the 95% interval at −0.03 or above. Guards as in section 6 | Fewer than 40 scored subset frames |
 | E4a | The speed cap and the flight fit, measured alone on human labels. No rendered arm | 20 flights exist, or Mark agrees to the clicks for them | Both: no human-labelled ground step above 36 m/s; and the flight fit's median landing error is 8 m or less and below the launch cone's on the same flights, with failed fits kept in at their error | Fewer than 20 flights with a human-judged landing |
 | E4 | The ground, air and above-view motion model with the cap, in the chain, against the base | E1 is decided, and E4a has not failed | Section 6, and no human-labelled step on a deciding game is forbidden by the model | Fewer than 300 scored working frames |
@@ -1191,7 +1199,7 @@ three-outcome rule with all guards.
 | E6 | Widen on uncertainty and on two hypotheses, one setting named before the run, against the base | E1 is adopted | Section 6. S7 is the cap on widening | As above |
 | E7 | Players as track evidence and as the fallback target, against the base. GPU person pass | E1 is decided | Section 6, and at most 0.25 h per game | As above |
 | E8 | A path over tracks replacing the point search, against the base. E8b, the second design's per-hypothesis filter, runs only if E8 is not adopted, at p < .025 | E1 is adopted | Section 6 | As above |
-| E9 | A tile and frame-step recipe for the finalist, from at most three recipes named before the run, against the full-frame chain | Every other step is decided | The cheapest recipe that meets section 6's non-inferiority rule. It is frozen into the finalist before confirmation | As above |
+| E9 | A tile and frame-step recipe for the finalist, from at most three recipes named before the run, against the full-frame chain | Every other step is decided | The cheapest recipe that meets section 6's non-inferiority rule with its declared margin (detection time a quarter lower). It is frozen into the finalist before confirmation | As above |
 | N1 to N6 | Section 5 | E1 and E2 are decided | As stated there. They are pilots | As stated there |
 
 - **E3's subset** is the working-set frames already labelled when E3 starts whose click is on
@@ -1297,13 +1305,16 @@ Still open:
 2. The clean chain's one-in-four candidates on all four deciding games, once GPU time is
    free. Until then E0 and E0b are a screen only and nothing can be adopted.
 3. S9, the tilt rule (max 15°/s; rate, acceleration and reversals not above baseline). New
-   in draft 3. Binding as a proposal until Mark sees it.
-4. Two kinds of label that the agreed 1,000 list frames do not cover, each to be put to Mark
-   only if its trigger fires: E0c's 300 consecutive frames (about 21 minutes), and E4a's
-   flights (at most 180 frames, about 13 minutes).
-5. The adoption rule now differs from the one first taken from the second design: the
-   per-game guard is −0.08 (was −0.05) and the framing margin is −0.05 (was −0.02), each
-   with its arithmetic in section 6. Neither was Mark's number.
+   in draft 3. The Orchestrator accepted it as a proposal on 2026-12-06, like the 5% black
+   cap, and is telling Mark. It binds until Mark says otherwise.
+
+Ruled by the Orchestrator on draft 3 (2026-12-06):
+- The two asks that the agreed 1,000 list frames do not cover (E0c's 300 consecutive frames,
+  about 21 minutes; E4a's flights, at most 180 frames, about 13 minutes) go to the
+  Orchestrator when their trigger fires, and Mark is asked then.
+- The per-game guard of −0.08 (was −0.05) and the framing margin of −0.05 (was −0.02) are
+  accepted, with one condition added: an arm adopted on non-inferiority must also deliver
+  what it is for by a declared margin (section 6, step 7).
 
 Answered after the venue check (2026-12-06): Mark agreed to the 200 labels on Fairport 05.28,
 and the Orchestrator ruled that the gate stays as written (section 8).

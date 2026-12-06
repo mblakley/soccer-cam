@@ -56,6 +56,14 @@ item stand. No code changes with this entry.
 8. **A reported-only game steers nothing.** BU15 06.07 cannot satisfy a prerequisite, set a
    value or veto an arm.
 
+**Rulings on these (orchestrating session, 2026-12-06, after reading draft 3).** S9 is
+accepted as a proposal, like the 5% black cap, and Mark is being told. The per-game guard of
+−0.08 and the framing margin of −0.05 are accepted, with one condition: an arm adopted on
+non-inferiority must also deliver what it is for by a margin declared before it runs, so it
+cannot give up in-frame share for nothing. The design declares hunting halved for the
+offline planner and detection time a quarter lower for a tile recipe. The two asks outside
+the 1,000 list frames go to the orchestrating session when their trigger fires.
+
 **Mark's time.** The lists cost at most 57 minutes: nothing before the screen, at most 29
 minutes for all comparisons together, then 14 minutes, and 14 more only if the first
 confirmation batch is undecided. Two asks are outside the 1,000 list frames he agreed to and
