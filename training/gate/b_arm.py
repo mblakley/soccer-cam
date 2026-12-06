@@ -166,10 +166,11 @@ def plan():
             )
 
 
-def detect_record(gid, ck):
+def detect_record(gid, ck, plan_sha):
     return {
         "game_id": gid,
         "checkpoint_sha256": ck,
+        "plan_sha256": plan_sha,
         "stride": 8,
         "ko_guard_s": 15,
         "tile": 560,
@@ -185,7 +186,7 @@ def detect():
         out = OUT / f"B_{gid}.jsonl"
         rec = OUT / f"B_{gid}.inputs.json"
         done = OUT / f"B_{gid}.done.json"
-        want = detect_record(gid, ck)
+        want = detect_record(gid, ck, sg.sha256_file(OUT / f"plan_{gid}.json"))
         if rec.exists():
             if json.loads(rec.read_text(encoding="utf-8")) != want:
                 fail(f"ABORT {gid}: existing proposals were made with other inputs")
@@ -230,11 +231,7 @@ def detect():
         # it binds the active-play plan the proposals cover
         sg.write_json_atomic(
             done,
-            {
-                **want,
-                "jsonl_sha256": sg.sha256_file(out),
-                "plan_sha256": sg.sha256_file(OUT / f"plan_{gid}.json"),
-            },
+            {**want, "jsonl_sha256": sg.sha256_file(out)},
         )
     log("DONE detect")
 
@@ -406,20 +403,18 @@ def check_detect_inputs(ck):
                 3,
             )
         d = json.loads(done.read_text(encoding="utf-8"))
-        bound = {k: v for k, v in d.items() if k not in ("jsonl_sha256", "plan_sha256")}
-        if bound != detect_record(gid, ck):
+        plan_f = OUT / f"plan_{gid}.json"
+        if not plan_f.exists():
+            fail(f"PRECONDITION FAILED: {plan_f} missing", 3)
+        bound = {k: v for k, v in d.items() if k != "jsonl_sha256"}
+        if bound != detect_record(gid, ck, sg.sha256_file(plan_f)):
             fail(
-                f"PRECONDITION FAILED: B_{gid}.jsonl is not bound to the current checkpoint",
+                f"PRECONDITION FAILED: B_{gid}.jsonl is not bound to the current checkpoint "
+                "and active-play plan (rerun detect)",
                 3,
             )
         if d.get("jsonl_sha256") != sg.sha256_file(out):
             fail(f"PRECONDITION FAILED: B_{gid}.jsonl changed after detect finished", 3)
-        plan_f = OUT / f"plan_{gid}.json"
-        if not plan_f.exists() or d.get("plan_sha256") != sg.sha256_file(plan_f):
-            fail(
-                f"PRECONDITION FAILED: plan_{gid}.json changed after detect (rerun detect)",
-                3,
-            )
 
 
 def publish(src: Path, dst: Path, run_id: str) -> None:
@@ -566,6 +561,20 @@ def _choose():
         "selector_source": str(src),
     }
     sg.write_json_atomic(run_dir / "choice.json", choice)
+    # validate the staged files the way their consumers load them, before anything is published
+    staged_probs = score_map_problems(run_dir / "score_map.json")
+    if not staged_probs:
+        try:
+            from video_grouper.inference.ball_selector import load_selector
+
+            load_selector(src)
+        except Exception as e:  # noqa: BLE001 - any loader failure stops publication
+            staged_probs.append(f"product loader rejects {src}: {e}")
+    if staged_probs:
+        fail(
+            "ABORT staged outputs invalid, nothing published: "
+            + "; ".join(staged_probs)
+        )
     # publish: every staged file first, the completion record last
     MAP_GATE.parent.mkdir(exist_ok=True)
     SEL_GATE.parent.mkdir(exist_ok=True)
@@ -589,11 +598,36 @@ def _choose():
     sg.write_json_atomic(COMPLETE, record)
     problems = verify_problems()
     if problems:
+        # no completion record may stand for files that do not verify: set it aside (kept for
+        # the post-mortem), so nothing consumes this run and a fresh choose is possible
+        COMPLETE.replace(COMPLETE.with_name(f"{COMPLETE.name}.failed_{run_id}"))
         fail("ABORT published files do not verify: " + "; ".join(problems))
     log(
         f"B GATE ARM: {pick} (frozen, run {run_id}). {why} hn4+v7 {pooled['hn4_v7']['in_frame']}, "
         f"B raw+v7 {pooled['B_raw_v7']['in_frame']}"
     )
+
+
+def score_map_problems(path: Path) -> list[str]:
+    """Read ``path`` the way tile_policy_sim / gate_run read it (``breakpoints`` -> float array)
+    and check it is a usable monotone map with (0, 0) and (1, 1) ends."""
+    import numpy as np
+
+    try:
+        bp = np.asarray(
+            json.loads(path.read_text(encoding="utf-8"))["breakpoints"], float
+        )
+    except Exception as e:  # noqa: BLE001 - any read failure is a problem
+        return [f"{path}: unreadable score map ({e})"]
+    if bp.ndim != 2 or bp.shape[1] != 2 or len(bp) < 2:
+        return [f"{path}: breakpoints are not [[raw, cal], ...]"]
+    if not np.all(np.isfinite(bp)):
+        return [f"{path}: non-finite breakpoint"]
+    if np.any(np.diff(bp[:, 0]) < 0) or np.any(np.diff(bp[:, 1]) < 0):
+        return [f"{path}: breakpoints not monotone"]
+    if tuple(bp[0]) != (0.0, 0.0) or tuple(bp[-1]) != (1.0, 1.0):
+        return [f"{path}: breakpoints do not run (0, 0) .. (1, 1)"]
+    return []
 
 
 def verify_problems() -> list[str]:
@@ -640,6 +674,8 @@ def verify_problems() -> list[str]:
         probs.append(f"{CKPT} missing")
     elif sg.sha256_file(CKPT) != r.get("checkpoint_sha256"):
         probs.append("B's checkpoint changed since the run")
+    if not probs:
+        probs += score_map_problems(MAP_GATE)
     if not probs:
         try:
             from video_grouper.inference.ball_selector import load_selector

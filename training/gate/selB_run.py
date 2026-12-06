@@ -58,20 +58,7 @@ def set_arm(arm: str) -> None:
 
 # The 12 training games of EXP-BALL-73 (reolink, field polygon, person-made ball labels, not held
 # out). Discovery must find exactly these; anything else aborts.
-ALLOWLIST = (
-    "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
-    "heat__2026.05.27_vs_Chili_Vortex_away",
-    "heat__2026.05.28_vs_Fairport_away",
-    "heat__2026.05.30_vs_Fairport_away",
-    "heat__2026.05.30_vs_Western_NY_Flash_away",
-    "heat__2026.06.01_vs_Pittsford_Mustangs_away",
-    "heat__2026.06.04_vs_Irondequoit_away",
-    "heat__2026.06.07_vs_BU15_-_Flaitz_away",
-    "heat__2026.06.07_vs_Lakefront_SC_home",
-    "flash__2026.03.21_vs_Cuyahoga_Valley_SA_home",
-    "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
-    "flash__2026.05.10_vs_Upper_90_FC_home",
-)
+ALLOWLIST = sg.TRAINING_ALLOWLIST
 HOLD = (
     "2026.05.31_vs_Spencerport",
     "2026.06.15_vs_Irondequoit",
@@ -250,6 +237,8 @@ def ensure_labels(gid, d, dump) -> None:
             human_only=True,
             dump_hash=h,
             dump_game_id=sg.dump_identity(pre, payload),
+            exclusion_sha256=sg.exclusion_list()[2]["sha256"],
+            labels_digest=sg.current_human_labels_digest(d),
         )
 
     stale = problems() if lab.exists() else ["missing"]
@@ -316,7 +305,56 @@ def adopt_legacy_dumps() -> None:
     log("DONE adopt")
 
 
+def a_complete() -> Path:
+    """A's completion record, beside A's published selector."""
+    return ARMS["A"][1] / "selector_humanonly_A.complete.json"
+
+
 def rebuild_a() -> None:
+    """One locked rebuild of A's selector; the completion record is withdrawn before the
+    published file changes and written only after it verifies."""
+    lock = OUT / "rebuild.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        fail(
+            f"PRECONDITION FAILED: {lock} exists (another rebuild is running, or one died)",
+            3,
+        )
+    os.write(fd, f"{os.getpid()} {time.strftime('%Y-%m-%d %H:%M:%S')}".encode())
+    os.close(fd)
+    try:
+        _rebuild_a()
+    finally:
+        lock.unlink()
+
+
+def verify_a_problems() -> list[str]:
+    """A's published selector must be the one its completion record names, from a run whose
+    staged export it equals, trained on the current checkpoint, and loadable by the product."""
+    if not a_complete().exists():
+        return [f"no completion record {a_complete()}"]
+    r = json.loads(a_complete().read_text(encoding="utf-8"))
+    dst, staged = Path(r.get("selector", "")), Path(r.get("selector_source", ""))
+    probs = []
+    for p in (dst, staged):
+        if not p.exists():
+            probs.append(f"{p} missing")
+        elif sg.sha256_file(p) != r.get("selector_sha256"):
+            probs.append(f"{p} does not match run {r.get('run_id')}")
+    if staged.parent.name != r.get("run_id"):
+        probs.append(f"{staged} is not in run {r.get('run_id')}")
+    if r.get("checkpoint_sha256") != ckpt_sha():
+        probs.append("A's checkpoint changed since the run")
+    if not probs:
+        try:
+            validate_export(dst, A_RECIPE)
+        except SystemExit as e:
+            probs.append(str(e))
+    return probs
+
+
+def _rebuild_a() -> None:
     adopt_legacy_dumps()
     run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     run_dir = OUT / "runs" / run_id
@@ -328,6 +366,11 @@ def rebuild_a() -> None:
         )
     )
     dst = OUT / "selector_humanonly_A.npz"
+    # withdraw the old record first: no record may name a file that is about to change
+    if a_complete().exists():
+        a_complete().replace(
+            a_complete().with_name(f"{a_complete().name}.superseded_{run_id}")
+        )
     if dst.exists():
         shutil.copyfile(dst, dst.with_name(f"{dst.name}.superseded_{run_id}"))
     tmp = dst.with_name(f"{dst.name}.{run_id}.tmp")
@@ -336,7 +379,7 @@ def rebuild_a() -> None:
     if sg.sha256_file(dst) != sg.sha256_file(staged):
         fail(f"ABORT {dst} does not match the staged export")
     sg.write_json_atomic(
-        OUT / "selector_humanonly_A.complete.json",
+        a_complete(),
         {
             "run_id": run_id,
             "selector": str(dst),
@@ -348,6 +391,12 @@ def rebuild_a() -> None:
             "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
         },
     )
+    probs = verify_a_problems()
+    if probs:
+        a_complete().replace(
+            a_complete().with_name(f"{a_complete().name}.failed_{run_id}")
+        )
+        fail("ABORT A's published selector does not verify: " + "; ".join(probs))
     log(f"PUBLISHED {dst} from run {run_id}")
 
 
@@ -381,7 +430,7 @@ def train(a):
         fail(f"ABORT --exclude {a.exclude} is not an allowlisted game")
     if a.eval_game not in ALLOWLIST or a.eval_game == a.exclude:
         fail(f"ABORT --eval-game {a.eval_game} must be a training game of this run")
-    pairs, labels, dumps = [], {}, {}
+    pairs = []
     for gid, _d, _n in gs:
         if gid == a.exclude:
             continue
@@ -395,7 +444,6 @@ def train(a):
         if json.loads(rec.read_text(encoding="utf-8")).get("checkpoint_sha256") != ck:
             fail(f"ABORT {gid}: candidates were made with another checkpoint")
         pairs.append(f"{dump};{lab}")
-        labels[gid], dumps[gid] = sg.sha256_file(lab), sg.dump_sha256(dump)
     out.parent.mkdir(parents=True, exist_ok=True)
     allow = out.with_name(out.stem + ".allowlist.json")
     sg.write_json_atomic(allow, {"games": list(ALLOWLIST)})
@@ -433,6 +481,12 @@ def train(a):
         logdir=out.parent,
     )
     validate_export(tmp, a.knockouts)
+    # the trainer's own record of the bytes it trained on (one read each), not a re-hash here
+    inputs = json.loads(Path(str(pt) + ".inputs.json").read_text(encoding="utf-8"))
+    if sorted(inputs["games"]) != sorted(g for g in ALLOWLIST if g != a.exclude):
+        fail(f"ABORT {out}: trained on {sorted(inputs['games'])}, not the fold's games")
+    labels = {g: v["labels_sha256"] for g, v in inputs["games"].items()}
+    dumps = {g: v["dump_sha256"] for g, v in inputs["games"].items()}
     tmp.replace(out)
     sg.write_json_atomic(
         out.with_name(out.stem + ".record.json"),
@@ -452,7 +506,7 @@ def train(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("props", "train", "rebuild"))
+    ap.add_argument("mode", choices=("props", "train", "rebuild", "verify"))
     ap.add_argument("--arm", choices=("A", "B"), default="B")
     ap.add_argument("--exclude", default=None)
     ap.add_argument("--out", default=None, help="train: a fresh .npz path (required)")
@@ -467,6 +521,15 @@ if __name__ == "__main__":
         if a.arm != "B":
             ap.error("props is arm B's (arm A's candidates already exist: use rebuild)")
         props()
+    elif a.mode == "verify":
+        if a.arm != "A":
+            ap.error("verify here is arm A's (arm B: b_arm.py verify)")
+        probs = verify_a_problems()
+        if probs:
+            fail("PRECONDITION FAILED: A's selector: " + "; ".join(probs), 3)
+        log(
+            f"VERIFY ok: {json.loads(a_complete().read_text(encoding='utf-8'))['run_id']}"
+        )
     elif a.mode == "rebuild":
         if a.arm != "A":
             ap.error("rebuild is arm A's (arm B is chosen and published by b_arm.py)")

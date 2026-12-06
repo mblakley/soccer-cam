@@ -22,6 +22,7 @@ person-density head is justified next.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pickle
 from dataclasses import replace
@@ -219,12 +220,15 @@ def main() -> None:
     train_ids: list[str] = []
     ex_list = sg.exclusion_list() if args.require_human_only else None
     ex_sha = ex_list[2]["sha256"] if ex_list else None
+    trained_on: dict[str, dict] = {}  # game -> the hashes of the bytes trained on
     eval_ctx: dict[
         str, tuple[dict, dict]
     ] = {}  # training dump hash -> (dump, label payload)
     for pair in args.train:
         dump_path, labels_path = split_train_pair(pair)
-        payload = json.loads(open(labels_path, encoding="utf-8").read())
+        # one read of the label file: the bytes checked, trained on and recorded are the same
+        lab_bytes = open(labels_path, "rb").read()
+        payload = json.loads(lab_bytes)
         check_not_held_out(
             dump_path,
             str(payload.get("game_dir", "")),
@@ -247,6 +251,12 @@ def main() -> None:
             if probs:
                 raise SystemExit(f"REFUSED {labels_path}: " + "; ".join(probs))
             train_ids.append(payload["game_id"])
+            trained_on[payload["game_id"]] = {
+                "dump": str(dump_path),
+                "dump_sha256": h,
+                "labels": str(labels_path),
+                "labels_sha256": hashlib.sha256(lab_bytes).hexdigest(),
+            }
         d, frames, geom = _load_dump(dump_path, pre, args.size_unknown)
         lab = payload["labels"]
         train_sets.append((d, frames, geom, lab, dump_path))
@@ -391,6 +401,17 @@ def main() -> None:
             from training.models.selector_net import save_selector
 
             save_selector(net, keep, args.save_net)
+            if args.require_human_only:
+                # what this net was trained on, hashed from the bytes read (the runner's record)
+                sg.write_json_atomic(
+                    Path(str(args.save_net) + ".inputs.json"),
+                    {
+                        "games": trained_on,
+                        "excluded_targets_sha256": ex_sha,
+                        "exclude_game": args.exclude_game,
+                        "size_unknown": bool(args.size_unknown),
+                    },
+                )
             print(f"saved net -> {args.save_net}")
 
         for path, d, frames, geom in evals:

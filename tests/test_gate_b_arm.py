@@ -287,9 +287,10 @@ def test_choose_needs_a_finished_detect(arm, monkeypatch):
         arm.sg.write_json_atomic(
             arm.OUT / f"B_{gid}.done.json",
             {
-                **arm.detect_record(gid, ck),
+                **arm.detect_record(
+                    gid, ck, arm.sg.sha256_file(arm.OUT / f"plan_{gid}.json")
+                ),
                 "jsonl_sha256": arm.sg.sha256_file(arm.OUT / f"B_{gid}.jsonl"),
-                "plan_sha256": arm.sg.sha256_file(arm.OUT / f"plan_{gid}.json"),
             },
         )
     arm.check_detect_inputs(ck)  # complete and bound
@@ -426,6 +427,19 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
 
     def run(args, name, env=None, logdir=None):
         calls.append(args)
+        if args[0] == "training.cli.kill_test_selector":
+            # the trainer's record of the bytes it trained on
+            trained = [g for g in selb.ALLOWLIST if g != selb.ALLOWLIST[3]]
+            Path(args[args.index("--save-net") + 1] + ".inputs.json").write_text(
+                json.dumps(
+                    {
+                        "games": {
+                            g: {"labels_sha256": "l" + g, "dump_sha256": "d" + g}
+                            for g in trained
+                        }
+                    }
+                )
+            )
         if args[0] == "training.cli.export_ball_selector":
             Path(args[args.index("--out") + 1]).write_bytes(b"npz")
 
@@ -446,6 +460,8 @@ def test_train_runs_the_guarded_recipe(selb, monkeypatch, tmp_path):
     assert sum(1 for x in kt if x.endswith("_humanonly.json")) == 11
     rec = json.loads((tmp_path / "run" / "fold.record.json").read_text())
     assert rec["excluded"] == selb.ALLOWLIST[3] and len(rec["games"]) == 11
+    # recorded hashes are the trainer's (of the bytes it read), not a re-hash by the runner
+    assert rec["labels_sha256"][selb.ALLOWLIST[0]] == "l" + selb.ALLOWLIST[0]
     assert out.read_bytes() == b"npz" and not list(out.parent.glob("*.tmp.npz"))
 
 
@@ -512,6 +528,7 @@ def test_rebuild_a_adopts_relabels_trains_and_publishes(sela, monkeypatch):
         Path(a.out).write_bytes(b"new selector")
 
     monkeypatch.setattr(sela, "train", train)
+    monkeypatch.setattr(sela, "validate_export", lambda npz, ko: None)
     sela.rebuild_a()
     assert labelled == list(sela.ALLOWLIST)
     assert all(
@@ -556,3 +573,71 @@ def test_props_label_check_accepts_valid_labels_and_keeps_them(
     dump.write_bytes(dump.read_bytes() + b"x")  # the dump changed: rebuild
     selb.ensure_labels(ALLOW[0], gd, dump)
     assert len(builds) == 2 and list(selb.OUT.glob("sel_labels_*.superseded_*"))
+    # a person edits the game's labels: the cached label file is stale and is rebuilt (old code
+    # kept it: label files were not bound to ball_labels.jsonl)
+    with open(gd / "ball_labels.jsonl", "a") as fh:
+        # a not-visible verdict outside the labels' span: the dump itself is unchanged
+        row = {"seg": "s0", "f": 100, "a": "not_visible", "src": "human"}
+        fh.write(chr(10) + json.dumps(row))
+    selb.ensure_labels(ALLOW[0], gd, dump)
+    assert len(builds) == 3
+
+
+def test_detect_never_resumes_proposals_of_another_plan(arm, monkeypatch):
+    """Old code: the inputs record lacked the plan, so a changed plan resumed the old jsonl and
+    the completion record then bound the new plan."""
+    monkeypatch.setattr(arm, "plan", lambda: None)
+    runs = []
+    monkeypatch.setattr(arm, "run", lambda args, name, env=None: runs.append(name))
+    ck = arm.sg.sha256_file(arm.CKPT)
+    for gid in arm.FIT:
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
+        (arm.OUT / f"B_{gid}.jsonl").write_text("{}" + chr(10))
+        arm.sg.write_json_atomic(
+            arm.OUT / f"B_{gid}.inputs.json",
+            arm.detect_record(
+                gid, ck, arm.sg.sha256_file(arm.OUT / f"plan_{gid}.json")
+            ),
+        )
+    g = next(iter(arm.FIT))
+    (arm.OUT / f"plan_{g}.json").write_text(json.dumps({"ranges": [[0, 200]]}))
+    with pytest.raises(SystemExit):
+        arm.detect()
+    assert runs == []
+
+
+def test_score_map_problems(arm, tmp_path):
+    p = tmp_path / "m.json"
+    p.write_text(json.dumps({"breakpoints": [[0, 0], [0.5, 0.4], [1, 1]]}))
+    assert arm.score_map_problems(p) == []
+    for bad in (
+        {"breakpoints": [[0, 0], [0.5, 0.6], [0.4, 0.7], [1, 1]]},  # not monotone
+        {"breakpoints": [[0.1, 0], [1, 1]]},  # wrong ends
+        {"breakpoints": [0, 1]},  # not pairs
+        {"x": 1},
+    ):
+        p.write_text(json.dumps(bad))
+        assert arm.score_map_problems(p), bad
+
+
+def test_choose_publishes_nothing_when_a_staged_output_is_invalid(arm, monkeypatch):
+    """Old code published first and validated only the selector, after the completion record."""
+    _stub_choose(arm, monkeypatch, COUNTS)
+    monkeypatch.setattr(
+        arm, "fit_map", lambda gids: {"breakpoints": [[0, 0.5], [1, 1]]}
+    )
+    with pytest.raises(SystemExit):
+        arm.choose()
+    assert not arm.COMPLETE.exists() and not arm.SEL_GATE.exists()
+    assert not arm.MAP_GATE.exists() and not arm.CHOICE.exists()
+
+
+def test_choose_sets_the_record_aside_when_publication_does_not_verify(
+    arm, monkeypatch
+):
+    _stub_choose(arm, monkeypatch, COUNTS)
+    monkeypatch.setattr(arm, "verify_problems", lambda: ["published file differs"])
+    with pytest.raises(SystemExit):
+        arm.choose()
+    assert not arm.COMPLETE.exists()
+    assert list(arm.COMPLETE.parent.glob(arm.COMPLETE.name + ".failed_*"))
